@@ -1,4 +1,5 @@
 /** Human MCP settings over HTTP: validate versioned commands and vault references before discovery or connection configuration changes. */
+import { MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { MCP_CHANGE_ACTIONS, type McpConnectionService, type McpAuthority, type McpCommand, type McpChangeAction } from "../application/index.js";
 import { mcpError, validateMcpCredential, validateMcpAuthentication, type McpCredentialReference, type McpOAuthAuthentication } from "../domain/index.js";
@@ -41,6 +42,16 @@ export function registerMcpConnectionRoutes(server: FastifyInstance, dependencie
     validateMcpAuthentication(authentication, credential);
     return dependencies.service.save({ ...command(request, body), url: body.url, enabled: body.enabled,
       ...(typeof body.id === "string" ? { id: body.id } : {}), ...(credential ? { credential } : {}), ...(authentication ? { authentication } : {}) }, authority);
+  });
+  server.post("/settings/mcp/components/:componentId/provider", async request => {
+    const authority = await authorize(request), body = object(request.body);
+    keys(body, ["expectedVersion", "idempotencyKey", "connectionId"]);
+    const component = MCP_COMPONENTS.find(entry => entry.id === object(request.params).componentId);
+    if (!component) throw mcpError("MCP_COMPONENT_UNKNOWN", 400);
+    if (body.connectionId !== null && !identifier(body.connectionId)) throw mcpError("MCP_REQUEST_INVALID", 400);
+    return dependencies.service.setComponentProvider({
+      ...command(request, body), componentId: component.id, connectionId: body.connectionId,
+    }, authority);
   });
   server.post("/settings/mcp/oauth/start", async request => {
     const authority = await authorize(request), body = object(request.body);

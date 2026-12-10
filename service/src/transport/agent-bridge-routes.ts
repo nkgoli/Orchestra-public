@@ -45,6 +45,7 @@ import { isTaskDesignSkill, ProjectDesignError, ResearchRunError, taskDesignSkil
 import type {
   AgentDeliberationContract,
   AgentDeliberationContributionKind,
+  CorpusSourceKind,
   CanonicalValue,
   ProjectJiraProjection,
   MemoryRecordVersion,
@@ -112,7 +113,9 @@ export function registerAgentBridgeRoutes(
     digest(preimage: string): string;
   },
   projectCorpus?: Pick<ProjectCorpusService, "search" | "fetch" | "verifyRepositoryReference">,
-  projectMemory?: Pick<CollaborationService, "writeAgentMemory" | "readMemory"> & Partial<Pick<CollaborationService, "readReport">>,
+  projectMemory?: Pick<CollaborationService, "writeAgentMemory" | "readMemory"> & Partial<Pick<CollaborationService, "readReport">> & {
+    externalProvider?(correlationId: string): Promise<string | undefined>;
+  },
   clock?: { readonly now: () => string },
   managerContext?: Pick<ManagerContextBridgeService, "authority">,
   projectGit?: {
@@ -173,6 +176,11 @@ export function registerAgentBridgeRoutes(
   /** Diagnostics are best-effort and carry only operation coordinates and counters, never corpus queries or returned bodies. */
   const recordOperation = async (event: OperationalDiagnosticEvent): Promise<void> => {
     await operationalDiagnostics?.record(event).catch(() => undefined);
+  };
+  // Retained runtimes can still advertise the built-in tools after the user switches providers.
+  // Check the current selection before reading or writing notes; old corpus receipts still identify their original source.
+  const requireBuiltInMemory = async (correlationId: string): Promise<void> => {
+    if (await projectMemory?.externalProvider?.(correlationId) !== undefined) throw conflict("MCP_MEMORY_PROVIDER_SELECTED");
   };
   /** ADR-350: keep up to 16 screenshots that a report's browser checks cite; this never blocks the submission. */
   const keepBrowserScreenshots = async (report: TaskWorkReport, packet: AgentBridgeTaskPacket, workspaceRoot: string): Promise<void> => {
@@ -893,6 +901,7 @@ export function registerAgentBridgeRoutes(
         if (manager.sessionKind === "human") throw Object.assign(new Error("MANAGER_TOOL_PROJECT_SESSION_REQUIRED"), {
           statusCode: 403, orchestraReasonCode: "MANAGER_TOOL_PROJECT_SESSION_REQUIRED",
         });
+        await requireBuiltInMemory(request.orchestraCorrelationId);
         const key = identifier(body["key"], "PROJECT_MEMORY_COMMAND_INVALID");
         const written = await projectMemory.writeAgentMemory({
           agentKey: key,
@@ -915,6 +924,7 @@ export function registerAgentBridgeRoutes(
         bridge.workingSetSession(request.orchestraAuth.subjectId);
       const state = await consultantTasks.validate(session.packet);
       requireMemoryAuthority(session, state);
+      await requireBuiltInMemory(request.orchestraCorrelationId);
       const key = identifier(body["key"], "PROJECT_MEMORY_COMMAND_INVALID");
       const recordId = `memory:${createHash("sha256")
         .update(`${state.projectId}\u0000${key}`, "utf8")
@@ -1592,7 +1602,15 @@ export function registerAgentBridgeRoutes(
       ...(body["canonicalObjectIds"] === undefined ? [] : ["canonicalObjectIds"])], "PROJECT_CORPUS_COMMAND_INVALID");
     try {
       const authority = await retrievalAuthority(request.orchestraAuth.subjectId);
-      const sourceKinds = corpusSourceKinds(body["sourceKinds"]);
+      const requested = corpusSourceKinds(body["sourceKinds"]);
+      let sourceKinds = requested;
+      if (requested.length > 0 && requested.every(kind => kind === "projectMemory")) {
+        await requireBuiltInMemory(request.orchestraCorrelationId);
+      } else if ((requested.length === 0 || requested.includes("projectMemory")) &&
+          await projectMemory?.externalProvider?.(request.orchestraCorrelationId) !== undefined) {
+        // An empty request means all corpus sources. Preserve that scope except for externalized memory.
+        sourceKinds = (requested.length === 0 ? CORPUS_SOURCE_KINDS : requested).filter(kind => kind !== "projectMemory");
+      }
       const result = await projectCorpus.search({
         idempotencyKey: identifier(body["idempotencyKey"], "PROJECT_CORPUS_COMMAND_INVALID"),
         query: {
@@ -2374,21 +2392,19 @@ function boundedInteger(value: unknown, minimum: number, maximum: number, reason
   return value as number;
 }
 
+const CORPUS_SOURCE_KINDS: readonly CorpusSourceKind[] = [
+  "projectContext", "projectMemory", "requirementSet", "plan", "jira", "evidence", "artifact",
+  "attachment", "repository", "browserCapture", "pdf", "serenaReference",
+];
+
 /** Restrict requested retrieval lanes to known source kinds and bound the list length. */
-function corpusSourceKinds(value: unknown) {
-  const allowed = new Set([
-    "projectContext",
-    "projectMemory", "requirementSet", "plan", "jira", "evidence", "artifact",
-    "attachment", "repository", "browserCapture", "pdf", "serenaReference",
-  ]);
-  if (!Array.isArray(value) || value.length > allowed.size) {
+function corpusSourceKinds(value: unknown): CorpusSourceKind[] {
+  if (!Array.isArray(value) || value.length > CORPUS_SOURCE_KINDS.length) {
     throw invalid("PROJECT_CORPUS_COMMAND_INVALID");
   }
   return value.map((entry) => {
-    if (typeof entry !== "string" || !allowed.has(entry)) {
-      throw invalid("PROJECT_CORPUS_COMMAND_INVALID");
-    }
-    return entry as import("../domain/index.js").CorpusSourceKind;
+    if (!CORPUS_SOURCE_KINDS.includes(entry)) throw invalid("PROJECT_CORPUS_COMMAND_INVALID");
+    return entry as CorpusSourceKind;
   });
 }
 

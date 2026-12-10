@@ -1,12 +1,37 @@
-/** Stable release-owned identities; saved settings contain switches, never commands. */
-export const BUNDLED_MCP_SERVERS = Object.freeze([
-  Object.freeze({ id: "bundled:windows-mcp", name: "Windows-MCP" }),
-  Object.freeze({ id: "bundled:serena", name: "Serena" }),
-  Object.freeze({ id: "bundled:semgrep", name: "Semgrep" }),
-  Object.freeze({ id: "bundled:playwright", name: "Playwright" }),
-  // ADR-475: accessibility and performance audits in the same packaged browser.
-  Object.freeze({ id: "bundled:chrome-devtools", name: "Chrome DevTools" }),
+/** Capabilities assigned by the human. A missing override uses the default implementation. */
+export const MCP_COMPONENTS = Object.freeze([
+  Object.freeze({ id: "memory", name: "Project memory", defaultName: "Orchestra memory" }),
+  Object.freeze({ id: "desktop", name: "Desktop control", defaultName: "Windows-MCP", bundledId: "bundled:windows-mcp" }),
+  Object.freeze({ id: "code-navigation", name: "Code navigation", defaultName: "Serena", bundledId: "bundled:serena" }),
+  Object.freeze({ id: "code-scanning", name: "Code scanning", defaultName: "Semgrep", bundledId: "bundled:semgrep" }),
+  Object.freeze({ id: "browser-automation", name: "Browser automation", defaultName: "Playwright", bundledId: "bundled:playwright" }),
+  Object.freeze({ id: "browser-debugging", name: "Browser debugging", defaultName: "Chrome DevTools", bundledId: "bundled:chrome-devtools" }),
 ]);
+
+/** Stable release-owned identities; saved settings contain switches, never commands. */
+export const BUNDLED_MCP_SERVERS = Object.freeze(MCP_COMPONENTS
+  .filter(component => component.bundledId !== undefined)
+  .map(component => Object.freeze({ id: component.bundledId, name: component.defaultName })));
+
+/** Older registries have no overrides. Missing and disabled connections retain their binding until the human changes it. */
+export function parseMcpComponentProviders(value) {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("MCP_CONFIGURATION_INVALID");
+  const providers = {};
+  for (const [id, connectionId] of Object.entries(value)) {
+    if (!MCP_COMPONENTS.some(component => component.id === id) ||
+        typeof connectionId !== "string" || !/^[A-Za-z0-9:._-]{1,128}$/u.test(connectionId)) {
+      throw new Error("MCP_CONFIGURATION_INVALID");
+    }
+    providers[id] = connectionId;
+  }
+  return providers;
+}
+
+/** The connection offers its own advertised tool names and schemas for the role selected by the human. */
+export function isMcpComponentProvider(connection) {
+  return connection?.enabled === true && connection.discovery.capabilities.tools && connection.discovery.tools > 0;
+}
 /**
  * ADR-481: bundled servers whose browser windows the human may show. Their browsers run hidden unless the human turns
  * `showWindow` on; Chrome DevTools always runs headless.

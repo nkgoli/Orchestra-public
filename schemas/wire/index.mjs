@@ -30,4 +30,5 @@ export function parseExecutionFailure(value) {
 
 
 export { validateCanvasProjection, validateCanvasProjections, validateChatrooms, ACTIVE_AGENT_TASK_STATES, ACTIVE_AGENT_TASK_ATTENTION, AGENT_ACTIVITY_STATUSES, CLAIM_KINDS } from "./cockpit-semantics.mjs";
+export { MCP_COMPONENTS, parseMcpComponentProviders, isMcpComponentProvider } from "./bundled-mcp.mjs";
 export { CANVAS_VIEW_KINDS } from "./cockpit-semantics.mjs";

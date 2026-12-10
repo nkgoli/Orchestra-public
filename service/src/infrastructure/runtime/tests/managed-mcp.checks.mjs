@@ -611,7 +611,8 @@ process.stdin.resume();
   const runtimeRoot = fileURLToPath(
     new URL("../../../../../integrations/acp/managed-runtime", import.meta.url),
   );
-  const entries = Array.from({ length: 36 }, (_, index) => ({
+  const { BUNDLED_MCP_SERVERS } = await import("@orchestra/schemas/wire/mcp");
+  const entries = Array.from({ length: 32 + BUNDLED_MCP_SERVERS.length }, (_, index) => ({
     name: `mcp_${index}`,
     path: `/agent/v1/mcp/connection:${index}`,
   }));
@@ -626,7 +627,7 @@ process.stdin.resume();
     fetchImpl: async () => new Response(JSON.stringify({ version: 1, connections: entries })),
   });
   try {
-    assert.equal(fullRegistry.servers.filter((entry) => entry.name.startsWith("mcp_")).length, 36);
+    assert.equal(fullRegistry.servers.filter((entry) => entry.name.startsWith("mcp_")).length, entries.length);
   } finally {
     await fullRegistry.close();
   }

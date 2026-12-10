@@ -1,10 +1,16 @@
 // Verifies cockpit memory preview and curation commands through composed services.
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
+import { FakeMcpConnections, FakeProjectRegistryFactory } from "../../../../../testkit/src/index.mjs";
 import { CockpitMemoryCommandPort } from "../../../../dist/composition/sidecar/cockpit-memory-command.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
+  await verifyMemoryComponentSwitch();
   const authority = {
     tenantId: "local",
     projectId: "project-1",
@@ -273,5 +279,101 @@ export async function verifyContract() {
       }),
       /COCKPIT_COMMAND_NOT_AVAILABLE/u,
     );
+  });
+}
+
+/** Use the live Settings and chat routes to verify the context supplied to new Manager turns. */
+async function verifyMemoryComponentSwitch() {
+  await assertContractCase("MEM-103/FR-TOOL-001: changing memory provider updates fresh briefs and preserves accepted local notes", { timeout: 20000 }, async t => {
+    const dataRoot = await mkdtemp(join(tmpdir(), "orchestra-memory-component-"));
+    const projectId = "switch-memory", content = "Release notes should include a canary section.";
+    const turns = [], connections = new FakeMcpConnections();
+    let dependencies;
+    const rejected = Promise.withResolvers();
+    const runtime = await startSidecar({ dataRoot, mcpConnections: connections, workExecutorFactory: async ports => {
+      dependencies = ports;
+      return { managerTurns: { prepare: async () => {}, decide: async turn => {
+        const rejection = turn.projectContext.commandReceipts.find(receipt => receipt.action === "memoryWrite" && receipt.status === "rejected");
+        if (rejection) rejected.resolve(rejection);
+        turns.push({ memory: turn.projectContext.projectMemory, selected: JSON.parse(turn.preparedMcpOverview).knowledge.memory,
+          sourceMessageId: turn.sourceMessageId, contextReceiptId: turn.contextReceiptId, contextReceiptHash: turn.contextReceiptHash });
+        const memoryWrites = turns.length === 1 ? [{ key: "release-notes", content }]
+          : turn.trigger === "humanMessage" && turn.conversation.at(-1)?.content === "Try to save another note."
+            ? [{ key: "another-note", content: "This note should never reach the local store." }] : [];
+        return { kind: "conversation", reply: "Checked the release notes.", memoryWrites };
+      } } };
+    } });
+    t.after(async () => { await runtime.close(); await rm(dataRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+    const request = async (path, payload, status = 200) => {
+      const response = await fetch("http://127.0.0.1:" + runtime.port + path, {
+        method: payload ? "POST" : "GET",
+        headers: { "x-orchestra-session": runtime.sessionToken, ...(payload ? { "content-type": "application/json", "idempotency-key": payload.idempotencyKey } : {}) },
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
+      });
+      assert.equal(response.status, status, await response.clone().text());
+      return response.json();
+    };
+    const factory = new FakeProjectRegistryFactory();
+    const registry = (await request("/projects")).registry;
+    await request("/projects", { project: factory.project({ id: projectId, team: factory.team({ consultants: [] }) }),
+      expectedVersion: registry.version, idempotencyKey: "create-switch-memory" }, 201);
+    const cockpit = async () => (await request("/client/cockpit?projectId=" + projectId)).projection;
+    const chat = async key => {
+      const project = await cockpit();
+      const sent = await request("/phase3/channels/" + project.selectedChannelId + "/messages", {
+        projectId, expectedVersion: project.selectedChannelVersion, idempotencyKey: key, content: "What is the release notes canary convention?",
+      }, 202);
+      const turnId = sent.channel.messages.at(-1).messageId;
+      for (let i = 0; i < 200; i++) {
+        const latest = await cockpit();
+        if (latest.memoryInspector?.turnId === turnId && latest.memoryInspector.current.length === 1 &&
+            turns.length > 0 && latest.selectedChannelVersion > sent.channel.version) return latest.memoryInspector;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.fail("Timed out waiting for committed Manager memory and response: " + key);
+    };
+    await chat("write-note");
+    const saved = (await chat("before-switch")).current[0];
+    assert.equal(saved.content, content);
+    assert.ok(turns.at(-1).selected.some(note => note.recordId === saved.recordId));
+    const { connections: [remote] } = await request("/settings/mcp", {
+      expectedVersion: 0, idempotencyKey: "connect-memory", enabled: true, url: "https://memory.example.test/mcp",
+    });
+    const project = await dependencies.loadProject(projectId), prior = turns.at(-1);
+    const session = dependencies.managerContextBridge.provision({ projectId, projectRevision: project.revision,
+      agentId: project.team.manager.id, workspaceRoot: dataRoot, runtimeKind: "codex-cli" });
+    await dependencies.managerContextBridge.activate(session.subjectId, { sourceMessageId: prior.sourceMessageId,
+      attemptId: "memory-component-fetch", contextReceiptId: prior.contextReceiptId, contextReceiptHash: prior.contextReceiptHash, inputAttachments: [] });
+    try {
+      const corpus = async (operation, payload) => {
+        const response = await fetch(dependencies.agentBridgeEndpoint() + "/agent/v1/corpus/" + operation, { method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + session.bearerToken }, body: JSON.stringify(payload) });
+        assert.equal(response.status, 200, await response.clone().text());
+        return response.json();
+      };
+      const search = await corpus("search", { idempotencyKey: "prior-search", text: content, sourceKinds: ["projectMemory"],
+        canonicalObjectIds: [saved.recordId], resultLimit: 1, maxTokens: 2048 });
+      assert.equal(search.results[0]?.source.canonicalObjectId, saved.recordId);
+      await request("/settings/mcp/components/memory/provider", { expectedVersion: 1, connectionId: remote.id, idempotencyKey: "select-memory" });
+      const recovered = await corpus("fetch", { idempotencyKey: "old-ref", searchOperationId: search.operationId, resultId: search.results[0].resultId });
+      assert.equal(recovered.receipt.rootContextReceiptId, prior.contextReceiptId);
+      assert.ok(recovered.body.includes(content));
+    } finally { dependencies.managerContextBridge.revoke(session.subjectId); }
+    const inspector = await chat("after-switch");
+    const replaced = turns.at(-1);
+    assert.ok(replaced.memory.some(note => note.factKind === "project"), "canonical project observations remain available");
+    assert.ok(!replaced.memory.some(note => note.recordId === saved.recordId));
+    assert.ok(!replaced.selected.some(note => note.recordId === saved.recordId));
+    assert.equal(inspector.current.find(note => note.recordId === saved.recordId)?.content, content, "the human can inspect the original note");
+    assert.equal(connections.calls.filter(call => call.operation === "request").length, 0, "switching never transfers local notes");
+    await request("/settings/mcp/components/memory/provider", { expectedVersion: 2, connectionId: null, idempotencyKey: "restore-memory" });
+    await chat("after-restore");
+    assert.ok(turns.at(-1).selected.some(note => note.recordId === saved.recordId && note.content === content));
+    await request("/settings/mcp/components/memory/provider", { expectedVersion: 3, connectionId: remote.id, idempotencyKey: "select-memory-again" });
+    const current = await cockpit();
+    await request("/phase3/channels/" + current.selectedChannelId + "/messages", { projectId,
+      expectedVersion: current.selectedChannelVersion, idempotencyKey: "legacy-write", content: "Try to save another note." }, 202);
+    assert.equal((await rejected.promise).reasonCode, "MCP_MEMORY_PROVIDER_SELECTED");
+    assert.deepEqual((await cockpit()).memoryInspector.current.map(note => note.recordId), [saved.recordId]);
   });
 }

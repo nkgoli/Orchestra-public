@@ -1,5 +1,7 @@
 /** ADR-456: retained native catalogs discover saved servers without restarting or disturbing active effects. */
 import assert from "node:assert/strict";
+import { MCP_COMPONENTS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
+import { DesktopControlSupervisor } from "../../../../dist/infrastructure/runtime/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildHttpServer, registerMcpAgentRoutes } from "../../../../dist/transport/index.js";
@@ -16,6 +18,172 @@ import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/run
 import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 
 export async function verifyContract() {
+  await assertContractCase("MEM-103/FR-TOOL-004: retained memory tools identify the selected provider without forwarding a query or note", async () => {
+    const fixture = await setup();
+    const managedBridge = fixture.bridge;
+    fixture.bridge = async (url, init) => ["/agent/v1/corpus/search", "/agent/v1/memory"].includes(new URL(url).pathname)
+      ? Response.json({ code: "MCP_MEMORY_PROVIDER_SELECTED" }, { status: 409 }) : managedBridge(url, init);
+    const clients = [];
+    try {
+      const first = await fixture.save();
+      const second = await fixture.save("https://other.example.test/mcp");
+      await fixture.select("memory", first.id);
+      for (const role of ["task", "project", "human", "reader"]) {
+        const client = await owned(role, fixture); clients.push(client);
+        const read = await client.callTool({ name: "memory_search", arguments: { text: "private example query" } });
+        assert.equal(read.isError, true);
+        assert.equal(json(read).connectionId, first.id);
+        assert.equal(json(read).delivery, "notDispatched");
+        if (role === "human" || role === "reader") assert.match(json(read).next, /coordinator/);
+        else {
+          const write = await client.callTool({ name: "memory_write", arguments: { key: "sample", content: "private example note" } });
+          assert.equal(json(write).component, "memory");
+          assert.equal(json(write).revision, first.revision);
+        }
+      }
+      assert.equal(fixture.calls.length, 0, "a memory tool with a different schema must not implicitly dispatch user content");
+      const client = clients[0];
+      const binding = { connectionId: first.id, component: "memory" };
+      const schemas = json(await client.callTool({ name: "mcp_tools", arguments: binding }));
+      const args = { ...binding, revision: schemas.revision, name: schemas.tools[0].name, arguments: { query: "specific authorized query" } };
+      const accepted = await client.callTool({ name: "mcp_call", arguments: args });
+      assert.equal(accepted.content[0].text, "effect completed");
+      assert.deepEqual(fixture.calls.at(-1).params, { name: "fixture_echo", arguments: args.arguments });
+      await fixture.select("memory", second.id);
+      const stale = await client.callTool({ name: "mcp_call", arguments: args });
+      assert.equal(json(stale).code, "MCP_COMPONENT_PROVIDER_CHANGED");
+      assert.equal(fixture.calls.filter(call => call.method === "tools/call").length, 1);
+      await fixture.change(second.id, "disable");
+      const missing = await client.callTool({ name: "memory_search", arguments: { text: "private example query" } });
+      assert.match(json(missing).next, /unavailable/);
+    } finally { await Promise.all(clients.map(client => client.close())); await fixture.close(); }
+  });
+  await assertContractCase("FR-TOOL-004: current component selections replace pinned defaults without relaying stale calls", async () => {
+    const fixture = await setup({ bundledServers: bundledMcpSettings() });
+    const catalog = async () => (await fixture.fetch("/agent/v1/mcp/configuration", "project")).json().connections;
+    const live = async () => (await fixture.fetch("/agent/v1/mcp/live/connections", "task")).json();
+    try {
+      const first = await fixture.save(), second = await fixture.save("https://other.example.test/mcp");
+      const path = "/agent/v1/mcp/live/" + first.id;
+      const slots = MCP_COMPONENTS.map(({ id }) => id);
+      const defaults = MCP_COMPONENTS.flatMap(({ bundledId }) => bundledId ? [bundledId] : []);
+      assert.deepEqual((await catalog()).map(entry => entry.id), defaults);
+      for (const id of slots) await fixture.select(id, first.id);
+      assert.deepEqual(await catalog(), [], "native descriptors stay pinned and replaced builtins are hidden");
+      assert.deepEqual((await live()).connections.find(entry => entry.id === first.id).components, slots);
+      for (const id of defaults) {
+        const cached = await fixture.fetch("/agent/v1/mcp/" + id, "task", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "OldTool", arguments: {} } });
+        assert.equal(cached.json().code, "MCP_COMPONENT_PROVIDER_CHANGED", "cached tools cannot launch the replaced bundled server");
+      }
+      assert.equal((await fixture.fetch(path + "/tools?component=memory", "task")).statusCode, 200);
+      assert.equal((await fixture.fetch(path + "/tools?component=bogus", "task")).statusCode, 400);
+      await fixture.select("memory", second.id);
+      const before = fixture.calls.length;
+      const stale = await fixture.fetch(path + "/call", "task", { component: "memory", revision: 1, name: "fixture_echo", arguments: {} });
+      assert.equal(stale.json().code, "MCP_COMPONENT_PROVIDER_CHANGED");
+      assert.equal(fixture.calls.length, before, "the old connection is still enabled but cannot service a stale role-scoped call");
+      await fixture.change(second.id, "disable");
+      assert.deepEqual((await live()).unavailableComponents, [{ component: "memory", connectionId: second.id }]);
+      await fixture.change(second.id, "delete");
+      assert.deepEqual((await live()).unavailableComponents, [{ component: "memory", connectionId: second.id }]);
+      const missing = await fixture.fetch("/agent/v1/mcp/live/" + second.id + "/tools?component=memory", "task");
+      assert.equal(missing.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
+      for (const slot of slots) await fixture.select(slot, null);
+      assert.deepEqual((await catalog()).map(entry => entry.id), defaults);
+      assert.equal((await live()).unavailableComponents, undefined);
+    } finally { await fixture.close(); }
+  });
+  await assertContractCase("FR-TOOL-004: a native session opened with an override can invoke a restored builtin through its existing live tools", async () => {
+    const launches = [];
+    const supervisor = new DesktopControlSupervisor();
+    const desktop = { supervisor, owner: async id => ({ attemptId: "attempt:" + id, agentId: id, taskTitle: id, validate: async () => undefined }) };
+    let failLaunch = false;
+    const managed = { async start(id, context) {
+      launches.push({ id, context: structuredClone(context) });
+      if (failLaunch) throw mcpError("MCP_BUNDLED_START_TIMEOUT", 503);
+      return { id, revision: 18, enabled: true, url: "http://127.0.0.1:9000/mcp",
+        discovery: { name: "Fixture desktop", capabilities: { tools: true }, tools: 2 } };
+    }, async closeSession() {} };
+    const fixture = await setup({ bundledServers: bundledMcpSettings(), managed, desktop });
+    let client;
+    try {
+      const external = await fixture.save(), component = "desktop", id = "bundled:windows-mcp";
+      await fixture.select(component, external.id);
+      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      const pinnedVersion = (await fixture.snapshot.get("project:one")).version;
+      assert.ok(!(await fixture.fetch("/agent/v1/mcp/configuration", "task")).json().connections.some(e => e.id === id));
+      client = await owned("task", fixture);
+      const nativeTools = (await client.listTools()).tools.map(tool => tool.name);
+      await fixture.select(component, null);
+      const catalog = json(await client.callTool({ name: "mcp_connections", arguments: {} }));
+      assert.ok(catalog.builtinComponents.some(entry => entry.component === component && entry.connectionId === id));
+      assert.equal(launches.length, 0, "enumerating restored choices never starts a process");
+      const path = "/agent/v1/mcp/live/" + id;
+      const list = json(await client.callTool({ name: "mcp_tools", arguments: { connectionId: id, component } }));
+      assert.equal(list.revision, 18);
+      const tool = { component, revision: 18, name: "fixture_echo", arguments: {} };
+      const call = () => fixture.fetch(path + "/call", "task", tool);
+      const restored = await client.callTool({ name: "mcp_call", arguments: { connectionId: id, ...tool } });
+      assert.equal(restored.content[0].text, "effect completed");
+      assert.equal(supervisor.observe().controller.agentId, "task");
+      assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), nativeTools);
+      assert.ok(launches.every(start => start.id === id && start.context.configurationVersion === pinnedVersion));
+      assert.equal(fixture.calls.at(-1).connection.id, id);
+      assert.equal(fixture.calls.at(-1).context.runtimeSessionId, "task:mcp:" + nonce("task"));
+      assert.equal((await fixture.fetch(path + "/tools?component=memory", "task")).json().code, "MCP_COMPONENT_PROVIDER_CHANGED");
+      await fixture.select(component, external.id);
+      const previous = launches.length;
+      assert.equal((await call()).json().code, "MCP_COMPONENT_PROVIDER_CHANGED");
+      assert.equal(launches.length, previous, "a stale restored handle cannot even launch the builtin");
+      await fixture.select(component, null);
+      failLaunch = true;
+      const refused = await call();
+      assert.equal(refused.statusCode, 503);
+      assert.equal(refused.headers["x-orchestra-mcp-delivery"], "notDispatched");
+      const viaClient = () => client.callTool({ name: "mcp_call", arguments: { connectionId: id, ...tool } });
+      assert.equal(json(await viaClient()).delivery, "notDispatched");
+      failLaunch = false;
+      fixture.failure = id;
+      const unknown = await call();
+      assert.equal(unknown.headers["x-orchestra-mcp-delivery"], undefined, "a failure from the upstream cannot claim it did not run");
+      assert.equal(json(await viaClient()).delivery, "unknown");
+    } finally { await supervisor.stop(); await client?.close(); await fixture.close(); }
+  });
+  await assertContractCase("FR-TOOL-004: replacement desktop calls from both agent roles use the same lease as retained native tools", async () => {
+    const supervisor = new DesktopControlSupervisor();
+    const desktop = { supervisor, owner: async id => ({ attemptId: "attempt:" + id, agentId: id, taskTitle: id, validate: async () => undefined }) };
+    const fixture = await setup({ desktop });
+    try {
+      const connection = await fixture.save();
+      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      await fixture.select("desktop", connection.id);
+      const livePath = "/agent/v1/mcp/live/" + connection.id;
+      const nativePath = "/agent/v1/mcp/" + connection.id;
+      const call = () => ({ component: "desktop", revision: 1, name: "fixture_echo", arguments: {} });
+      const release = role => fixture.server.inject({ method: "POST", url: "/agent/v1/desktop/release", payload: {},
+        headers: { authorization: "Bearer " + role } });
+      assert.equal((await fixture.fetch(livePath + "/tools?component=desktop", "project")).statusCode, 200);
+      assert.equal(supervisor.observe().state, "free");
+      assert.equal((await fixture.fetch(livePath + "/call", "task", call())).statusCode, 200);
+      assert.equal(supervisor.observe().controller.agentId, "task");
+      const nativeBody = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture_echo", arguments: {} } };
+      const waiting = Promise.resolve(fixture.fetch(nativePath, "project", nativeBody));
+      for (let i = 0; i < 100 && supervisor.observe().waiters === 0; i++) await new Promise(done => setTimeout(done, 5));
+      assert.equal(supervisor.observe().waiters, 1);
+      assert.equal(fixture.calls.filter(call => call.method === "tools/call").length, 1);
+      await release("task");
+      assert.equal((await waiting).statusCode, 200);
+      assert.equal(supervisor.observe().controller.agentId, "project");
+      const stale = Promise.resolve(fixture.fetch(livePath + "/call", "task", call()));
+      for (let i = 0; i < 100 && supervisor.observe().waiters === 0; i++) await new Promise(done => setTimeout(done, 5));
+      assert.equal(supervisor.observe().waiters, 1);
+      await fixture.select("desktop", null);
+      await release("project");
+      assert.equal((await stale).json().code, "MCP_COMPONENT_PROVIDER_CHANGED", "queued call rechecks its provider before dispatch");
+      assert.equal(fixture.calls.filter(call => call.method === "tools/call").length, 2);
+      assert.equal(supervisor.observe().state, "free");
+    } finally { await supervisor.stop(); await fixture.close(); }
+  });
   await assertContractCase("FR-TOOL-004/FR-RUNTIME-008: the same Manager/subagent native sessions discover and call new saved servers", async () => {
     const fixture = await setup(); const clients = [];
     try {
@@ -183,10 +351,10 @@ export async function verifyContract() {
 
 const json = result => JSON.parse(result.content[0].text);
 const nonce = role => String(["project", "task", "human", "reader", "foreign", "preparing"].indexOf(role) + 1).repeat(32);
-async function setup() {
+async function setup({ desktop, bundledServers, managed } = {}) {
   const authority = { tenantId: "tenant:one", subjectId: "human:one", correlationId: "fixture" };
   const transport = new FakeMcpConnections(), calls = [], diagnostics = []; let serial = 0;
-  const settings = new McpConnectionService({ events: new FakeEventStore(), connections: transport, ids: { nextId: () => `connection:${++serial}` }, clock: { now: () => "2026-11-09T20:00:00.000Z" } });
+  const settings = new McpConnectionService({ events: new FakeEventStore(), connections: transport, bundledServers, ids: { nextId: () => `connection:${++serial}` }, clock: { now: () => "2026-11-09T20:00:00.000Z" } });
   const snapshot = new McpProjectBindings(settings, authority); await snapshot.start("project:one");
   const fixture = { transport, calls, diagnostics, snapshot, closed: [], hold: undefined, failure: false };
   transport.closeSession = async session => { fixture.closed.push(session); };
@@ -198,14 +366,14 @@ async function setup() {
       : { content: [{ type: "text", text: "effect completed" }] };
   };
   const configuration = async subject => { if (subject.tenantId !== authority.tenantId) throw mcpError("MCP_AUTHORITY_REQUIRED", 403); return { projectId: "project:one", configuration: await settings.load(authority) }; };
-  const routeDependencies = { configuration: async () => ({ projectId: "project:one", configuration: await snapshot.get("project:one") }), liveConfiguration: configuration,
+  const routeDependencies = { managed, configuration: async () => ({ projectId: "project:one", configuration: await snapshot.get("project:one") }), liveConfiguration: configuration,
     execution: async (subject, _id, method) => {
       if (subject.tenantId !== authority.tenantId || method === "tools/call" && ["human", "reader", "preparing"].includes(subject.subjectId)) throw mcpError("MCP_EXECUTION_AUTHORITY_REQUIRED", 403);
       return { projectId: "project:one", correlationId: "fixture", workspaceRoot: "private-workspace" };
     }, connections: transport, diagnostics: { async record(entry) { diagnostics.push(entry); } }, gateway: { async handle(_req, response, body, input) {
       try { const result = await input.execute(body.method, body.params ?? {}, new AbortController().signal); response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result)); }
       catch (error) { response.writeHead(error.statusCode ?? 500, { "Content-Type": "application/json" }); response.end(JSON.stringify({ code: error.orchestraReasonCode })); }
-    } }, desktop: { supervisor: {}, owner: async () => { throw new Error("desktop must not be used"); } } };
+    } }, desktop: desktop ?? { supervisor: {}, owner: async () => { throw new Error("desktop must not be used"); } } };
   const server = await buildHttpServer({ authenticator: { async authenticate(request) {
     const role = request.authorizationHeader?.replace("Bearer ", "");
     return role ? { status: "authenticated", subject: { tenantId: role === "foreign" ? "tenant:other" : authority.tenantId, subjectId: role,
@@ -216,14 +384,19 @@ async function setup() {
   fixture.fetch = (url, role, body) => {
     let payload = body;
     if (body && url.endsWith("/call") && body.jsonrpc === undefined) {
-      const { revision, name, arguments: args, ...rest } = body;
-      payload = { jsonrpc: "2.0", id: "fixture-native-call", method: "tools/call", revision, params: { name, arguments: args }, ...rest };
+      const { revision, name, arguments: args, component, ...rest } = body;
+      payload = { jsonrpc: "2.0", id: "fixture-native-call", method: "tools/call", revision, ...(component === undefined ? {} : { component }), params: { name, arguments: args }, ...rest };
     }
     return server.inject({ method: body === undefined ? "GET" : "POST", url,
       headers: { authorization: `Bearer ${role}`, "x-orchestra-mcp-runtime-session": nonce(role) }, ...(body === undefined ? {} : { payload }) });
   };
-  fixture.bridge = async (url, init) => { const response = await server.inject({ method: init.method, url: new URL(url).pathname + new URL(url).search, headers: init.headers, ...(init.body === undefined ? {} : { payload: init.body }) }); return new Response(response.body, { status: response.statusCode }); };
+  fixture.bridge = async (url, init) => { const response = await server.inject({ method: init.method, url: new URL(url).pathname + new URL(url).search, headers: init.headers, ...(init.body === undefined ? {} : { payload: init.body }) }); return new Response(response.body, { status: response.statusCode, headers: response.headers }); };
   fixture.save = async (url = "https://first.example.test/mcp", id) => { const state = await settings.load(authority); const result = await settings.save({ expectedVersion: state.version, idempotencyKey: `save:${serial}:${state.version}`, idempotencyFingerprint: url, url, enabled: true, ...(id ? { id } : {}) }, authority); return result.connections.find(entry => entry.url === url); };
+  fixture.select = async (componentId, connectionId) => {
+    const state = await settings.load(authority);
+    return settings.setComponentProvider({ componentId, connectionId, expectedVersion: state.version,
+      idempotencyKey: "select:" + state.version, idempotencyFingerprint: JSON.stringify([componentId, connectionId]) }, authority);
+  };
   fixture.change = async (id, action) => { const state = await settings.load(authority); return settings.change({ id, action, expectedVersion: state.version, idempotencyKey: `${action}:${state.version}`, idempotencyFingerprint: action }, authority); };
   fixture.close = () => server.close(); return fixture;
 }

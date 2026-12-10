@@ -113,7 +113,7 @@ export function consultantTaskContextSection(
         section: "get_current_task_context(section, part)",
         relatedWork: "get_related_work lists dependencies, dependents, review subjects and Tasks from the same request; get_related_work(workItemId) reads one item's contract, submissions and checks.",
         requirements: "corpus_search with sourceKinds=[requirementSet] or [plan] and canonicalObjectIds from sources, then corpus_fetch.",
-        memory: "memory_search / memory_fetch",
+        memory: "memory_search / memory_fetch (built-in), or the memory component in mcp_connections",
       },
     };
   }

@@ -1,7 +1,9 @@
 /** ADR-456: stable discovery/call tools read saved MCP connections at each request boundary. */
+import { MCP_COMPONENTS, isMcpComponentProvider } from "@orchestra/schemas/wire";
+import { externalComponentConnection, requireLiveBuiltin, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { mcpError, type McpConfiguration } from "../domain/index.js";
-import type { McpConnectionPort, McpRequestContext, OperationalDiagnosticsPort } from "../ports/index.js";
+import type { McpConnectionPort, McpRequestContext, McpTransportConnection, OperationalDiagnosticsPort } from "../ports/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
 
 /** Existing sessions keep their native catalog; these stable tools reach newly saved endpoints without replacing it. */
@@ -9,6 +11,9 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
   configuration(subject: AuthenticatedSubject): Promise<{ configuration: McpConfiguration; projectId: string }>;
   execution(subject: AuthenticatedSubject, id: string, method: string, params: Record<string, unknown>): Promise<Omit<McpRequestContext, "configurationVersion">>;
   connections: McpConnectionPort;
+  desktopCall: DesktopMcpCall;
+  openBuiltin(subject: AuthenticatedSubject, id: string, authority: Omit<McpRequestContext, "configurationVersion">,
+    session: string): Promise<{ connection: McpTransportConnection; configurationVersion: number }>;
   diagnostics?: OperationalDiagnosticsPort;
 }) {
   const read = async (request: FastifyRequest) => {
@@ -19,17 +24,29 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
   };
   server.get("/agent/v1/mcp/live/connections", async request => {
     const { configuration } = await read(request);
-    return { version: configuration.version, connections: configuration.connections.filter(entry => entry.enabled).map(entry => ({
+    const selected = MCP_COMPONENTS.flatMap(({ id: component }) => {
+      const connectionId = configuration.componentProviders?.[component];
+      return connectionId === undefined ? [] : [{ component, connectionId }];
+    });
+    const enabled = configuration.connections.filter(entry => entry.enabled);
+    const unavailable = selected.filter(provider => !isMcpComponentProvider(enabled.find(entry => entry.id === provider.connectionId)));
+    const builtinComponents = MCP_COMPONENTS.flatMap(({ id: component, bundledId }) =>
+      bundledId && configuration.componentProviders?.[component] === undefined &&
+      configuration.bundledServers?.some(entry => entry.id === bundledId && entry.enabled)
+        ? [{ component, connectionId: bundledId }] : []);
+    return { version: configuration.version, ...(builtinComponents.length ? { builtinComponents } : {}), connections: enabled.map(entry => ({
       id: entry.id, name: entry.discovery.name, revision: entry.revision, tools: entry.discovery.tools,
       skills: entry.discovery.capabilities.skills === true,
-    })) };
+      components: isMcpComponentProvider(entry) ? selected.filter(provider => provider.connectionId === entry.id).map(provider => provider.component) : [],
+    })), ...(unavailable.length ? { unavailableComponents: unavailable } : {}) };
   });
-  const execute = async (request: FastifyRequest, reply: FastifyReply, method: "tools/list" | "tools/call", params: Record<string, unknown>, revision?: number) => {
+  const execute = async (request: FastifyRequest, reply: FastifyReply, method: "tools/list" | "tools/call",
+    params: Record<string, unknown>, revision?: number, component?: unknown) => {
     const { projectId, configuration } = await read(request);
     const id = (request.params as { connectionId: string }).connectionId;
-    const connection = configuration.connections.find(entry => entry.id === id && entry.enabled);
-    if (!connection) throw mcpError("MCP_CONNECTION_NOT_AVAILABLE", 404);
-    if (revision !== undefined && connection.revision !== revision) throw mcpError("MCP_CONNECTION_CHANGED", 409);
+    const builtin = id.startsWith("bundled:");
+    if (builtin) requireLiveBuiltin(configuration, id, component);
+    const external = builtin ? undefined : externalComponentConnection(configuration, id, revision, component);
     // Capture one immutable binding. Later edits affect later calls, never this request or another runtime.
     const authority = await dependencies.execution(request.orchestraAuth, id, method, params);
     if (authority.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
@@ -41,9 +58,40 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
     if (request.raw.aborted || reply.raw.destroyed) controller.abort();
     // Preserve upstream session state (for example Render's selected workspace)
     // when another connection changes. Only this connection's revision rotates it.
-    const context = { ...authority, projectId, runtimeSessionId: `${request.orchestraAuth.subjectId}:mcp:${session}`, configurationVersion: connection.revision, correlationId: request.orchestraCorrelationId };
+    const sessionId = `${request.orchestraAuth.subjectId}:mcp:${session}`;
+    const binding = external ? { connection: external, configurationVersion: external.revision }
+      : await dependencies.openBuiltin(request.orchestraAuth, id, authority, sessionId).catch(error => {
+        // Only local startup can set this header. No tools/call reached the selected MCP.
+        reply.header("X-Orchestra-MCP-Delivery", "notDispatched");
+        throw error;
+      });
+    const { connection, configurationVersion } = binding;
+    const context = { ...authority, projectId, runtimeSessionId: sessionId, configurationVersion, correlationId: request.orchestraCorrelationId };
+    const checkCurrentBinding = async () => {
+      const latest = await dependencies.configuration(request.orchestraAuth);
+      if (latest.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
+      if (builtin) requireLiveBuiltin(latest.configuration, id, component);
+      else {
+        externalComponentConnection(latest.configuration, id, connection.revision, component);
+        if (usesDesktopControl(configuration, connection) && !usesDesktopControl(latest.configuration, connection))
+          throw mcpError("MCP_COMPONENT_PROVIDER_CHANGED", 409);
+      }
+    };
     try {
-      const result = await dependencies.connections.request(connection, context, method, params, controller.signal);
+      // A cold start or process replacement can outlive an assignment or a saved component choice.
+      if (builtin) {
+        if (revision !== undefined && revision !== connection.revision) throw mcpError("MCP_CONNECTION_CHANGED", 409);
+        const current = await dependencies.execution(request.orchestraAuth, id, method, params);
+        if (current.projectId !== projectId || current.attemptId !== authority.attemptId || current.workspaceRoot !== authority.workspaceRoot)
+          throw mcpError("MCP_AUTHORITY_CHANGED", 409);
+        await checkCurrentBinding();
+      }
+      const invoke = (signal: AbortSignal) => dependencies.connections.request(connection, context, method, params, signal);
+      const result = method === "tools/call" && usesDesktopControl(configuration, connection)
+        ? await dependencies.desktopCall(request.orchestraAuth.subjectId, context.runtimeSessionId, id, controller.signal, async signal => {
+          await checkCurrentBinding();
+          return invoke(signal);
+        }) : await invoke(controller.signal);
       await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded");
       return { ...result, connectionId: id, revision: connection.revision };
     } catch (error) {
@@ -54,23 +102,23 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       const { workspaceRoot: _workspaceRoot, ...coordinates } = authority;
       await dependencies.diagnostics?.record({ ...coordinates, correlationId: context.correlationId, severity: outcome === "failed" ? "warning" : "info",
         subsystem: "toolGateway", stage: "liveMcp", code, outcome, instanceId: id,
-        counters: { configurationVersion: configuration.version, connectionRevision: connection!.revision } }).catch(() => undefined);
+        counters: { configurationVersion: configuration.version, connectionRevision: connection.revision } }).catch(() => undefined);
     }
   };
   server.get("/agent/v1/mcp/live/:connectionId/tools", async (request, reply) => {
     const query = request.query as Record<string, unknown>;
-    if (Object.keys(query).some(key => key !== "cursor") || query.cursor !== undefined && (typeof query.cursor !== "string" || query.cursor.length > 2048)) throw mcpError("MCP_REQUEST_INVALID", 400);
-    return execute(request, reply, "tools/list", query.cursor === undefined ? {} : { cursor: query.cursor });
+    if (Object.keys(query).some(key => key !== "cursor" && key !== "component") || query.cursor !== undefined && (typeof query.cursor !== "string" || query.cursor.length > 2048)) throw mcpError("MCP_REQUEST_INVALID", 400);
+    return execute(request, reply, "tools/list", query.cursor === undefined ? {} : { cursor: query.cursor }, undefined, query.component);
   });
   server.post("/agent/v1/mcp/live/:connectionId/call", async (request, reply) => {
     const body = request.body as Record<string, unknown>;
     const params = body?.params as Record<string, unknown> | undefined;
-    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["jsonrpc", "id", "method", "revision", "params"].includes(key)) ||
+    if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some(key => !["jsonrpc", "id", "method", "revision", "params", "component"].includes(key)) ||
       body.jsonrpc !== "2.0" || body.method !== "tools/call" || !(typeof body.id === "string" && body.id.length > 0 && body.id.length <= 128 || typeof body.id === "number" && Number.isFinite(body.id)) ||
       !Number.isSafeInteger(body.revision) || Number(body.revision) < 1 || !params || typeof params !== "object" || Array.isArray(params) ||
       Object.keys(params).some(key => !["name", "arguments"].includes(key)) || typeof params.name !== "string" || params.name.length < 1 || params.name.length > 256 ||
       !params.arguments || typeof params.arguments !== "object" || Array.isArray(params.arguments)) throw mcpError("MCP_REQUEST_INVALID", 400);
-    const result = await execute(request, reply, "tools/call", { name: params.name, arguments: params.arguments }, Number(body.revision));
+    const result = await execute(request, reply, "tools/call", { name: params.name, arguments: params.arguments }, Number(body.revision), body.component);
     const { connectionId: _connectionId, revision: _revision, ...toolResult } = result;
     return toolResult;
   });

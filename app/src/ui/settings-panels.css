@@ -437,7 +437,7 @@
 }
 .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > :not(button, div) { grid-column: 1; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-switch-button { grid-column: 2; grid-row: 1 / span 2; }
-.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > div:last-child { grid-column: 1 / -1; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > div:last-child:not(.settings-mcp__provider-choice) { grid-column: 1 / -1; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > p { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > p:first-of-type::before {
   content: "";
@@ -448,8 +448,28 @@
   background: var(--settings-switch-off);
 }
 .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li[data-enabled="true"] > p:first-of-type::before { background: var(--o-positive); }
+/* Keep each provider beside its capability at desktop width and readable in narrow Settings panels. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__intro { margin: 0 2px 12px; color: var(--o-reading-muted); font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li:has(.settings-mcp__provider-choice) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(44%, 17rem)) 36px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-mcp__provider-choice {
+  grid-column: 2; grid-row: 1 / span 2; min-width: 0;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__provider-choice select { width: 100%; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li:has(.settings-mcp__provider-choice) > .settings-switch-button {
+  grid-column: 3;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-mcp__hint {
+  grid-column: 1 / -1; color: var(--o-reading-muted); font-size: 12px; margin-top: 4px;
+}
+@media (max-width: 760px) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li:has(.settings-mcp__provider-choice) { grid-template-columns: minmax(0, 1fr) auto; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-mcp__provider-choice { grid-column: 1 / -1; grid-row: auto; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li:has(.settings-mcp__provider-choice) > .settings-switch-button { grid-column: 2; grid-row: 1; }
+}
 /* ADR-481: a bundled browser's window switch sits under its server, ruled off from it. */
-.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window {
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-mcp__window:last-child:has(button) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

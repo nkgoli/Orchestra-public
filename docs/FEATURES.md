@@ -41,4 +41,4 @@ Chat floats over these three views. Move it aside or minimize it while inspectin
 
 Open **View → Memory** to see notes the agents saved and which records reached an agent turn. Open **Usage** from the Chat toolbar to inspect tokens and spend by model. The dashboard distinguishes provider-reported costs, estimates and missing cost data. **Edit → Settings → Token budget** sets limits for new executions. In **Settings → Checks**, you can add a project test command and choose whether a failure holds up a merge.
 
-For browser testing and other connected tools, see [Connect tools with MCP](MCP.md). To use this project's chat from a paired phone, see [Phone access](REMOTE_CHAT.md). For the path a request takes from chat to a saved result, see [How Orchestra works](ARCHITECTURE.md).
+To connect tools or choose a different provider for memory, desktop control or browser testing, see [Connect tools with MCP](MCP.md). To use this project's chat from a paired phone, see [Phone access](REMOTE_CHAT.md). For the path a request takes from chat to a saved result, see [How Orchestra works](ARCHITECTURE.md).

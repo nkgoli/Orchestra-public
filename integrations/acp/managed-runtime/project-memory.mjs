@@ -51,9 +51,9 @@ export async function writeProjectMemory(input, options = {}) {
 }
 
 /** Return the memory write receipt as MCP text or a bounded failure code. */
-export async function projectMemoryWriteToolResult(input) {
+export async function projectMemoryWriteToolResult(input, options = {}) {
   try {
-    const result = await writeProjectMemory(input);
+    const result = await writeProjectMemory(input, options);
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
   } catch (error) {
     return {

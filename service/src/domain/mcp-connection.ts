@@ -1,5 +1,7 @@
 /** Validate MCP registry state against the mcp-configuration.v1 schema contract; no executable paths or secret values belong in this domain model. */
 /** FR-TOOL-001/002, ADR-239/246: HTTP connections and bundled switches; no executable configuration. */
+import { parseMcpComponentProviders, type McpComponentProviders } from "@orchestra/schemas/wire/mcp";
+
 /** Opaque native-vault coordinate; replacing a key creates a new versioned reference. */
 export interface McpCredentialReference {
   readonly credentialRef: string;
@@ -45,6 +47,7 @@ export interface McpConfiguration {
   readonly version: number;
   readonly connections: readonly McpConnection[];
   readonly bundledServers?: readonly BundledMcpSetting[];
+  readonly componentProviders?: McpComponentProviders;
 }
 
 /** Accept an explicit HTTP endpoint without embedded credentials; preserve its path and trailing slash. */
@@ -115,7 +118,7 @@ export function parseMcpConfiguration(value: unknown): McpConfiguration {
       ids.add(server.id);
     }
   }
-  return structuredClone(value) as McpConfiguration;
+  return { ...structuredClone(value) as McpConfiguration, componentProviders: parseMcpComponentProviders(state.componentProviders) };
 }
 /** Require an object before reading untrusted configuration fields. */
 function mcpObject(value: unknown): Record<string, unknown> {

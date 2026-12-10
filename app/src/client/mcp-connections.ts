@@ -1,5 +1,6 @@
 /** Authenticated Settings client for the shared MCP registry. Credentials cross this boundary as vault references; server launch and discovery remain service-owned. */
 import { parseMcpConfiguration, parseMcpDiscovery } from "../core/mcp-connection.js";
+import type { McpComponentId } from "@orchestra/schemas/wire/mcp";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type { McpConfiguration, McpCredentialReference, McpDiscovery, McpOAuthAuthentication } from "../core/mcp-connection.js";
 import { parseMcpOAuthFlow } from "@orchestra/schemas/wire/mcp-oauth";
@@ -18,6 +19,8 @@ export interface McpConnectionClientPort {
   oauthStatus?(flowId: string, signal?: AbortSignal): Promise<McpOAuthFlow>;
   cancelOAuth?(flowId: string): Promise<void>;
   signOutOAuth?(id: string, expectedVersion: number): Promise<void>;
+  /** Select a saved connection for one capability, or use null to restore its built-in implementation. */
+  setComponentProvider?(componentId: McpComponentId, connectionId: string | null, expectedVersion: number): Promise<McpConfiguration>;
   /** Enable, disable or delete the exact saved connection, or show or hide a bundled browser's windows (ADR-481), under optimistic concurrency. */
   change(id: string, action: McpChangeAction, expectedVersion: number): Promise<McpConfiguration>;
   /** Request discovery for the saved server without exposing its credential to the renderer. */
@@ -37,6 +40,11 @@ export class McpConnectionClient implements McpConnectionClientPort {
   load(signal?: AbortSignal) { return this.request<McpConfiguration>("", undefined, signal); }
   /** Submit endpoint settings with a fresh idempotency identity and the caller’s expected version. */
   save(input: Parameters<McpConnectionClientPort["save"]>[0]) { return this.request<McpConfiguration>("", { ...input, idempotencyKey: crypto.randomUUID() }); }
+  setComponentProvider(componentId: McpComponentId, connectionId: string | null, expectedVersion: number) {
+    return this.request<McpConfiguration>(`/components/${encodeURIComponent(componentId)}/provider`, {
+      expectedVersion, connectionId, idempotencyKey: crypto.randomUUID(),
+    });
+  }
   /** Address one saved connection and retain the registry version fence for lifecycle changes. */
   change(id: string, action: McpChangeAction, expectedVersion: number) {
     return this.request<McpConfiguration>(`/${encodeURIComponent(id)}/change`, { expectedVersion, action, idempotencyKey: crypto.randomUUID() });
