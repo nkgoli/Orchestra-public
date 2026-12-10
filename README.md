@@ -1,12 +1,20 @@
 # Orchestra
 
-Orchestra is a Windows desktop workspace for building projects with AI agents. You describe an outcome in chat, choose which agents can work on it, and review their changes, reports and previews in one place. Project history and working files stay on your computer. Models and tools you connect can receive the context they need for a task.
+Orchestra is a Windows desktop app for building software with a team of AI coding agents. Open a project folder and describe the result you want in chat. The **project lead** is the agent you talk to. It can answer a question directly or assign work to a **subagent** with a model you’ve chosen. Chat, changes and test reports stay together, so you can see what happened after you asked.
+
+[Walk through your first project](docs/FIRST_PROJECT.md) · [Explore the features](docs/FEATURES.md) · [See how Orchestra works](docs/ARCHITECTURE.md)
+
+## From a request to a result
+
+Suppose people can save a task with a blank title in your app. Ask the lead to fix it and add a regression test. In **View → Work**, you can see who owns the Task and open its result. In **Code**, you can inspect the changed files. If the fix rejects empty titles but still accepts spaces, tell the lead what you observed and ask it to correct the behavior before you publish.
+
+For larger projects, use **Mind map** to explore the idea, **Design** to try screen layouts, and **Plan** to agree on the work. Once the team has built a supported web app, open **Preview** to try it. If the deliverable is a report, open it from **Artifacts → Deliverables**.
 
 ## Run Orchestra on Windows
 
-This repository distributes source. To run the development build, use an x64 Windows machine with Git, Node.js and npm, Rust, Visual Studio C++ Build Tools, and WebView2. The [development guide](DEVELOPMENT.md) lists the versions and Windows components.
+This repository distributes source. On x64 Windows, install Git, Node.js and npm, Rust, Visual Studio C++ Build Tools and WebView2. Check the required versions and components in the [development guide](DEVELOPMENT.md).
 
-From PowerShell:
+Then run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/nkgoli/Orchestra-public.git
@@ -14,31 +22,25 @@ cd Orchestra-public
 npm.cmd run dev:refresh
 ```
 
-The command downloads dependencies, builds the desktop app and its local service, then opens **Orchestra Development**. Allow time for the first build. Later builds reuse downloaded tools.
+The first build downloads dependencies, builds the app and its local service, and opens **Orchestra Development**. Choose **Open folder…** for an existing project or **New project** to start fresh. In **Edit → Team setup**, choose **Connect** under **Project lead** and select a provider and model. You can start with the lead alone. [First project walkthrough](docs/FIRST_PROJECT.md)
 
-## Install a signed Windows release
+### If you have a signed Windows release
 
-If you have a release download, its **Install-Windows.md** includes a PowerShell command with the update address. If you already downloaded **Orchestra.appinstaller**, open Windows PowerShell in its folder and run:
+Follow the `Install-Windows.md` included with the release. If you already have `Orchestra.appinstaller`, open Windows PowerShell in its folder and run this command.
 
-~~~powershell
+```powershell
 Add-AppxPackage -AppInstallerFile -Path .\Orchestra.appinstaller
-~~~
+```
 
-Open **Orchestra** from Start after installation. Windows checks the release feed for updates.
+Open **Orchestra** from Start. Windows checks the release feed for updates.
 
-## Start your first project
+## Data and connections
 
-1. Choose **New project** for a fresh workspace, or **Open folder…** to work with an existing folder.
-2. Open **Edit → Team setup**. Under **Project lead**, select **Connect** and choose the provider and model you want to use.
-3. Return to the workspace and describe the first outcome in **Chat**. Add subagent profiles in **Team setup** when you want the lead to delegate work.
+Orchestra stores project history and managed checkouts on your computer. When you connect a model provider or an external tool, it can receive the context needed for its work. You choose which provider each agent uses. [Architecture and storage](docs/ARCHITECTURE.md)
 
-## Explore
-
-- [Development setup](DEVELOPMENT.md) covers prerequisites, testing and rebuilding.
-- [Architecture](docs/ARCHITECTURE.md) explains how a message becomes a task and where work is saved.
-- [Connect tools](docs/MCP.md) explains bundled tools, OAuth and API-key connections.
-- [Phone access](docs/REMOTE_CHAT.md) explains how to pair a browser with your local project chat.
+- **Connect tools** to give agents browser testing, code navigation or access to an external service. [MCP setup](docs/MCP.md)
+- **Use chat from a phone** by pairing a browser with a project on your running Windows computer. [Phone access setup](docs/REMOTE_CHAT.md)
 
 ## Licensing
 
-The project owner is still choosing a license for Orchestra's own code. Third-party tools, themes and design templates retain their licenses. Their notices are included alongside the respective components.
+The project owner is still choosing a license for Orchestra’s own code. Third-party tools, themes and design templates retain their licenses. Their notices are included alongside the respective components.
