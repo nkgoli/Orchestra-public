@@ -1,0 +1,100 @@
+# Design mode
+
+Design mode holds the project's screens. The Agent designs them with you, and subagents build the product from them. Open it with the **Design** pill in the top bar. [Project flow](../concepts/project-flow.md) shows where design fits.
+
+## What a design is
+
+A design is a set of linked screens with a shared look, saved with every revision. The Agent writes new designs in **HTML and CSS**. Orchestra checks every save: a design holds no scripts, no web addresses and no remote styles. Links go to other screens, pictures are the project's own, and fonts are the ones bundled with Orchestra.
+
+Older designs made of typed blocks still work, and you can edit those by hand. See [Edit a block design](#edit-a-block-design).
+
+```mermaid
+flowchart LR
+    ask(["Your request"]) --> agent["Agent<br/>writes screens"]
+    tpl["Template<br/>(optional)"] --> agent
+    theme["Theme<br/>(optional)"] --> agent
+    agent --> save{"Orchestra checks<br/>the save"}
+    save -- "stored as a<br/>new revision" --> design[("Designs/name")]
+    save -. "warnings: unreadable text,<br/>links to missing screens" .-> agent
+    design --> view["Design mode<br/>Click through · Device · Themes"]
+    design --> tasks["Build Tasks<br/>get the screens' outline"]
+```
+
+## Start a design
+
+The quickest way is to ask in chat: "Design the main screens of this app." With no design yet, the **Design** step leaves a request like that in the message box.
+
+To start one yourself, select **New design**:
+
+1. Under **Start from**, choose **Blank** or one of 25 templates, such as a dashboard, a landing page, a sign-in flow, a shop, a blog, a phone app with tabs or game menus. Filter them with **All purposes**.
+2. **Preview** a template's screens at **Desktop**, **Tablet** or **Phone** size.
+3. Select **Use template**, enter a **Title** and select **Start**.
+
+A design you start from a template is the project's own copy. Ask the Agent to make every screen your product's own.
+
+![Support inbox template preview with the Screen selector on the left and Use template on the right](../images/support-inbox-template-preview.png)
+
+*A template preview. Choose a screen to see what opens when someone selects a link, then select **Use template**.*
+
+## Look at a design
+
+| Control | What it does |
+| --- | --- |
+| **Designs** | Choose which design to open. |
+| **Click through** | On by default: links and buttons go to the screens they name, as they would for a person. Turn it off to see the editing tools. |
+| **Device** | Preview the screens as **Web**, **Desktop**, **Tablet** or **Phone**. The design itself doesn't change. |
+| **Themes** | Apply a ready-made look. See [Themes](#themes). |
+| **History** | Open an earlier revision to read. **Back to the latest** returns. |
+
+The bar shows the revision you're looking at and who saved it, the Agent, a subagent or you. HTML designs are shown in an isolated view with scripts and network access turned off. If Orchestra's browser isn't set up on this computer, Design mode says so: install it with **Settings → General → Install agent tools**.
+
+## Change a design by talking
+
+The chat floats over Design mode. Drag it by its bar or move it with the arrow keys, or select **Minimize** to leave a chat bubble you can drag anywhere. A dot on the bubble means something waits on you.
+
+A message you send from Design mode includes the design and screen in view, so you can talk about what you see:
+
+- "Make the due date stand out on this screen."
+- "Add an empty state for when there are no loans."
+- "Try a warmer palette and a serif heading font."
+- "Draw this as a wireframe first, so we can settle the layout."
+
+When the Agent saves, Orchestra tells it about words that won't be readable on their background (below WCAG contrast of 4.5:1, or 3:1 for large text) and links to screens that don't exist yet. The design is still saved; the Agent fixes what it can see.
+
+## Themes
+
+**Themes** lists about seventy themes, light and dark, with readable text measured for each. Themes the Agent picked for this design appear first, under **Suggested for this design**, with its reasons. Filter by **Light**, **Dark** or **Light and dark** and by the kind of project. **Apply** saves the theme as a new revision.
+
+Orchestra filters and converts themes; it never picks one. Save your own edits before applying a theme, because a theme applies to the saved design. A design drawn as a wireframe shows no theme until you turn off **Wireframe** under **Look**.
+
+## Pictures
+
+Templates mark places for pictures. To fill them:
+
+- Attach a PNG, JPEG, GIF or WebP to a message and ask the Agent to use it on a screen.
+- Ask for a Task that makes pictures: a design Task's subagent can generate images and place them in the design.
+
+A design can show only the project's own pictures, never a web address.
+
+## Edit a block design
+
+Block designs can be edited by hand. HTML designs are changed by asking the Agent. Turn off **Click through** to edit:
+
+- **Blocks** lists the blocks you can drag onto the screen: layout, content, navigation, controls and more. Choose a block on the screen to change its properties.
+- **Goes to** on a button or link sets the screen it opens.
+- **Make component** turns the selected block into a component that other screens can place. Changing it changes every screen that places it.
+- **Look** sets the title, what the screens are for, colors, fonts, corner radius and spacing.
+- The screen bar adds, renames, moves and deletes screens.
+- **Save** stores your edits as a new revision.
+
+**Remove** takes a design out of Design mode for you and the Agent; its earlier revisions stay on record. Only you and the Agent can remove a design.
+
+## From design to code
+
+When the plan cites a design, each build Task carries the outline of the screens it builds. The Agent can also read a design's look as design tokens, one variables file for colors, fonts and spacing, so build Tasks use the same names in code instead of copying values. A subagent checking its work in a browser can compare its result with the screen it built.
+
+## Related
+
+- [From idea to plan](../get-started/idea-to-plan.md): design as part of the whole flow
+- [Plans and review](plans-and-review.md): plans that cite screens
+- [Bundled tools](../reference/bundled-tools.md): the browser that draws designs

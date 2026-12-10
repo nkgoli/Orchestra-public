@@ -41,6 +41,15 @@ npm.cmd test --workspace @orchestra/service
 cargo test -p orchestra-runner
 ```
 
+Before you open a pull request, run the local gates. `verify` reports every gate instead of stopping at the first failure:
+
+```powershell
+npm.cmd run verify -- --quick   # checks and focused tests
+npm.cmd run verify              # also builds and tests every workspace and the Rust crates
+```
+
+See [Contributing](CONTRIBUTING.md) for the repository layout and the rules of the codebase, and the [architecture overview](docs/architecture/overview.md) for how the parts fit together.
+
 Settings that use the Windows credential store and integrations that control native windows need the desktop build for an end-to-end check. Use generated test data in fixtures. Enter provider secrets through the app’s secure prompt.
 
 ## Rebuild and reopen
@@ -55,3 +64,5 @@ With the app running, you can also inspect the current project from this checkou
 npm.cmd run orchestra -- status
 npm.cmd run orchestra -- tasks
 ```
+
+See [Command line](docs/reference/cli.md) for every command, and [Troubleshooting](docs/troubleshooting.md#building-from-source) if a rebuild refuses to start.

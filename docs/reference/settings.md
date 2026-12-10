@@ -1,0 +1,113 @@
+# Settings
+
+Open Settings with **Edit → Settings…**. The tabs are grouped by what they affect. Type in the search box to find a tab by what it controls, and press **Escape** to leave Settings.
+
+Tabs in the **Project** group act on the project that's open. With no project selected, they ask you to select one. The agent tabs appear once the local service is running.
+
+| Group | Tab | Use it to |
+| --- | --- | --- |
+| Personal | [Personalization](#personalization) | Choose the app's theme on this device. |
+| Agents & tools | [Agents](#agents) | Connect AI providers, sign in to agent runtimes and choose models. |
+| | [MCP](#mcp) | Manage the bundled tool servers and add your own HTTP MCP servers. |
+| | [Token budget](#token-budget) | Cap the tokens and model requests one Task execution can use. |
+| | [Limits](#limits) | Adjust retries, timeouts, sizes and how much the agents see. |
+| | [Remote machines](#remote-machines) | Pair other computers so their agents can run Tasks. |
+| Project | [Own tools](#own-tools) | Choose which of the agents' own servers and connectors this project allows. |
+| | [Checks](#checks) | Set commands, such as tests, lint or build, that run on every result. |
+| | [Project GitHub](#project-github) | Inspect the project's local Git source and connect it to GitHub. |
+| Application | [Phone access](#phone-access) | Use Project Chat from your phone through your own Orchestra server. |
+| | [General](#general) | See the installed components and install the agent tools. |
+| | [Data & support](#data--support) | Save a support bundle and import a project definition. |
+
+## Personalization
+
+**Editor theme** offers **Match system**, **Light** and **Dark**. The change applies at once, on this device only.
+
+## Agents
+
+This is where agents get their models. Every runtime you choose in [Team setup](../guides/team-and-models.md) must be ready here first.
+
+- **Available providers** lists each provider and agent runtime Orchestra found and whether it can run. A card says what's missing, such as **Not installed** or a sign-in. Select **Refresh** after you fix something.
+- **Sign in.** Claude Code and Codex sign in from their cards with their own sign-in flow, which opens in your browser. Nothing from the sign-in page reaches Orchestra.
+- **Add provider account** connects an OpenAI-compatible API. Choose a well-known API, whose base URL is filled in, or **Other OpenAI-compatible API**. Enter an **Account name**, then select **Add account & API key**. You type the key into a native Windows prompt, never into the app window. Orchestra then shows three steps as they run: it saves the key, tests the API and lists its models, then adds the account to your agents.
+- **Models.** For each provider, choose which models are offered for new agents, pick the **Default for new selections**, and select **Save models**. Ollama shows **Optional benchmarks**. Their results are information only; you can choose any model without one.
+- **Replace key** and **Remove** change or delete an account.
+
+Keys are stored in Windows Credential Manager. See [Team and models](../guides/team-and-models.md#connect-a-provider).
+
+## MCP
+
+- **Bundled servers** are the tool servers that ship with Orchestra: Playwright, Chrome DevTools, Windows-MCP, Serena and Semgrep. Each has a switch, and an enabled server starts when it's needed. Changes apply when a project next starts or resumes. Playwright also has **Show browser windows**; when it's off, the agents' browsers run hidden.
+- **Your servers** are HTTP MCP servers you add with **Add MCP**. A server can use an API key (**Add API key** opens the secure prompt) or a browser sign-in (**Sign in**; **Open sign-in again** if you closed that window). **Discover and save** connects and lists the server's tools. **Edit** changes a server.
+
+See [Tools and MCP](../guides/tools-and-mcp.md) and [Bundled tools](bundled-tools.md).
+
+## Token budget
+
+The token budget is a safety ceiling for each Task execution. It isn't an estimate.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Limit tokens per Task execution** | On | When an execution spends this many weighted tokens, the Task pauses. Cache reads count at 10%. |
+| **Tokens per execution** | 10,000,000 | Any whole number from 10,000 to 10,000,000,000. |
+| **Limit model requests per execution** | On | Applies to OpenRouter, Ollama, NVIDIA and custom API agents. A response after tool results counts as another request. |
+| **Model requests per execution** | 500 | From 1 to 10,000. It counts only while the provider reports no token use, or every request when the token budget is off. |
+| **Use limits.json or default for model requests** | | Uses `executionRequestLimit` from [`limits.json`](limits.md#using-limitsjson) instead of the saved number. |
+
+When a Task pauses at its budget, its card says so. Raise the limit if the Task was making progress, then select **Retry**. A retry starts a fresh budget, and earlier usage stays in the Task's history. Saved changes apply to new executions without restarting the app.
+
+## Limits
+
+28 limits for retries, time, what the agents see, files, capacity and logs, each with its default and range. Another 99 live in `limits.json`. See the [Limits reference](limits.md).
+
+## Remote machines
+
+Pair another Windows computer so its installed agents can run Tasks for this one. See [Remote machines](../guides/remote-machines.md).
+
+- **Agents this computer can share.** **Test agents and make this computer available** tests the installed agents and copies a pairing code to paste into Orchestra on the other computer. **Make a new pairing code** replaces it, and **Stop sharing this computer** ends sharing.
+- **Nearby computers** lists computers found on your network. Select **Scan again** to look again.
+- **Connected computers.** To add one, enter its computer name, LAN address or VPN address, paste its pairing code and select **Connect computer**. **Disconnect** removes it.
+
+## Own tools
+
+Claude Code and Codex can bring MCP servers and connectors from their own settings. This tab lists them for the open project, and you choose which ones the project allows. Select **Save**.
+
+## Checks
+
+Checks are commands that run on every submitted result of the open project, such as tests, lint or a build.
+
+- Add each command in **Command**. **Suggested checks** offers common checks to add. Orchestra never adds a check itself.
+- **When a check fails**: turn on **Hold the merge when a check fails** to stop a failing result from merging. When it's off, results merge as before, and a failure only shows on the result's **Changes** card.
+- **Stop a check after** sets a time limit in minutes.
+
+Select **Save**. See [Review and ship](../guides/review-and-ship.md#checks).
+
+## Project GitHub
+
+- **Local Git source** shows the project's Git coordinates and the refs its source advertises. **Refresh source status** reads them again.
+- **GitHub** connects the project to one GitHub repository with **Connect GitHub**. It uses your GitHub CLI login (run `gh auth login` first), or a protected token under **Advanced: protected token connection**. Enter the owner and repository name, not a URL. **Enabled operations** lists what the connection allows: reading the repository, and reading or writing issues and pull requests. **Refresh GitHub status** checks the connection. **Disconnect GitHub**, then **Confirm disconnect**, removes it; your GitHub CLI login stays.
+
+Connecting GitHub doesn't let agents push or publish on their own. That still needs a Task that asks for it. See [Review and ship](../guides/review-and-ship.md#push-to-github).
+
+## Phone access
+
+Enter your Orchestra server's address and select **Save address**. Add the enrollment key you gave the server with **Enter key…**; **Replace key…** and **Remove key** change it later. The key is kept in Windows Credential Manager and never shown again. See [Phone access](../guides/phone-access.md).
+
+## General
+
+Lists the installed components and their versions, grouped as **Agent core**, **Browser automation**, **Code intelligence**, **Desktop control** and **Bundled runtime**.
+
+If the agent tools aren't installed, select **Install agent tools**, or **Use downloaded packs…** to install from packs you've already downloaded. After a failure, **Try again** appears.
+
+## Data & support
+
+- **Local support bundle** saves a bundle of restricted diagnostic records around one diagnostic ID:
+  1. Enter the **Diagnostic ID** from an error message.
+  2. Optionally open **Narrow the diagnostic scope** to set the time window, the number of records, the link depth and the segments.
+  3. Select **Preview bundle**. The preview shows the time window, the record count, the size, the SHA-256 checksum, and which categories are included and always left out.
+  4. Select **Save support bundle…** and choose where to save it.
+
+  Prompts, chat, credentials, paths, provider content and project data are always left out. The bundle is saved on your computer and never uploaded. Share it only if you choose to.
+- **Project data**
+  - **Backups.** Orchestra saves a copy of its database before an update changes it, and puts the copy back if the update fails. You can't make or restore your own backups here yet; see [Data and storage](data-and-storage.md#backups).
+  - **Project definition.** A definition holds configuration only: no runs, messages, Tasks or credentials. **Import definition…** creates a project from one, and so does **File → Import definition…**.

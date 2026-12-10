@@ -1,0 +1,96 @@
+# Agent runtime
+
+Orchestra doesn't contain a model. It drives existing coding agents through the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/) and gives them Orchestra's own tools through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). This page explains how agent sessions run, how their prompts are built and which tools each role receives.
+
+## Runtimes
+
+| Runtime | How Orchestra runs it |
+| --- | --- |
+| **Claude Code** | Your installed Claude Code, through its ACP adapter. You sign in and out from its card in **Settings → Agents**. |
+| **Codex** | Your installed Codex, through its ACP adapter. You sign in and out from its card in **Settings → Agents**. |
+| **GitHub Copilot** | Through its ACP support. It keeps its built-in servers and your MCP configuration. |
+| **Muse** | Through its ACP adapter. |
+| **OpenCode** | Runs models from **Ollama**, **OpenRouter**, **NVIDIA** and any OpenAI-compatible API you add, such as an API account with your own base URL |
+
+Claude Code and Codex always run from your own installation, with your own sign-in. Orchestra never substitutes another program, provider or model. If a saved agent's runtime becomes unavailable, Orchestra reports that and starts nothing for it until you choose another.
+
+```mermaid
+flowchart LR
+    service["Local service"] --> host["Agent runtime host"]
+    host --> claude["Claude Code<br/>ACP adapter"] --> cc["Your installed<br/>Claude Code"]
+    host --> codex["Codex<br/>ACP adapter"] --> cx["Your installed<br/>Codex"]
+    host --> copilot["GitHub Copilot"]
+    host --> muse["Muse"]
+    host --> opencode["OpenCode"] --> models["Ollama, OpenRouter,<br/>NVIDIA, your API"]
+    shell["Native shell"] -. "supervises in a<br/>Windows job object" .-> host
+```
+
+The native shell starts agent processes inside Windows job objects, so closing Orchestra or stopping a Task ends every process it started. [Runtime host](../../integrations/acp/runtime-host/) · [ACP backend](../../service/src/infrastructure/runtime/acp-agent-backend.ts)
+
+## Sessions
+
+**The Agent keeps two sessions** with the same model in the same workspace:
+
+- **The conversation session** talks with you. It reads the project and forwards your requests.
+- **The project session** coordinates the work. It files Tasks, reviews results and makes every change.
+
+The two have separate queues. A long review never delays a reply to you, and a quick question never interrupts coordination.
+
+**Each subagent has one session for its Task.** The session lasts across retries, so a retried subagent continues with everything it learned. It ends when the Task settles.
+
+## How prompts are built
+
+Every session starts with **standing instructions**: the rules shared by every session of that role and runtime. They go into the runtime's system channel: Claude Code's appended system prompt, Codex's developer instructions, or OpenCode's instruction file.
+
+A subagent's first prompt continues with:
+
+1. The instructions from its profile.
+2. The **assigned Task**: its goal, bullets, done-when, checks, paths, dependencies and artifacts.
+3. Notes from earlier attempts, if any.
+4. Any designs or inputs the Task cites, such as a screen's outline or an attached image.
+5. The repository's own rules.
+
+A retry in the same conversation sends only what changed: new attempt notes, a patch to the brief, and new images. When a runtime compacts or replaces a conversation, the next turn sends the complete prompt again.
+
+The Agent's turns carry a compact **overview** of the project's state. Source files and Git history aren't included; the Agent reads them on demand.
+
+## Tools by role
+
+Orchestra serves each role a different set of tools over MCP. A tool call is a typed command: it is validated, recorded and refused with a reason when it isn't allowed.
+
+| Role | Tools (examples) |
+| --- | --- |
+| **The Agent** | `get_work`, `delegate_work`, `retry_work`, `restart_work`, `accept_work`, `request_changes`, `ask_human`, `read_project_context`, `plan_read`, `plan_propose`, `plan_edit`, `diagram_read`, `design_read`, `design_write`, `design_screen_edit`, `design_from_template`, `design_themes`, `artifact_list` |
+| **A subagent** | Its Task updates: a question, a blocker or its completion. Design, research, collaboration and image tools such as `generate_image` are added only when its Task needs them. |
+| **Both** | `take_desktop` and `release_desktop` to take turns controlling the Windows desktop |
+
+Agents use their own tools first for web search, reading pages, desktop control and Windows automation. Orchestra's bundled servers are the fallback. See [Bundled tools](../reference/bundled-tools.md).
+
+## Permissions
+
+When an agent wants to use a tool that needs permission, Orchestra shows the request, with the tool, the command and the working folder when provided:
+
+- **Allow once** allows this request.
+- **Deny** refuses it.
+- **Approve for me**, when offered, allows that agent's tool requests for the rest of its current Task turn.
+
+Agents can't grant themselves authority. A subagent can't create Tasks, and no agent can change Orchestra's limits.
+
+## Limits that shape a session
+
+| Limit | Default | Where to change it |
+| --- | --- | --- |
+| Subagents at once | 6 | **Settings → Limits** |
+| Model requests per minute | 60 | **Settings → Limits** |
+| Longest agent turn | 24 hours | **Settings → Limits** |
+| Shell command timeout | 120 seconds | **Settings → Limits** |
+| Subagent starting brief | 64 KiB | **Settings → Limits** |
+| Token budgets | Per model | **Settings → Token budget** |
+
+See [Limits](../reference/limits.md) for the complete list.
+
+## Related pages
+
+- [Security model](security-model.md): credentials, isolation and authority.
+- [Team and models](../guides/team-and-models.md): choosing runtimes and models.
+- [Tools and MCP](../guides/tools-and-mcp.md): connecting more tools.

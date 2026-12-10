@@ -1,0 +1,91 @@
+# Plans and review
+
+A plan breaks a goal into **phases** of Tasks that you approve before building starts. Each phase ends with a review where you approve its result or send it back. Small requests don't need a plan; ask for them in chat. Open plans with the **Plan** pill in the top bar.
+
+## Ask for a plan
+
+Ask in chat: "Plan this in phases before building anything." If the project has a design, the **Plan** step leaves a request in the message box that cites it, such as "Plan how to build the screens in Designs/tool-library, in phases."
+
+The Agent proposes the plan. Every phase has a goal and Tasks, and each Task names its owner and what it builds. Phase 0 is the planning phase: its review is your approval of the plan.
+
+## Read the plan
+
+**Phases** shows the plan in four layouts:
+
+| Layout | Best for |
+| --- | --- |
+| **Flow** | Seeing which phases wait for which |
+| **List** | Reading every phase and its Tasks in order |
+| **Board** | Following progress, in columns: **Not started**, **Running**, **Waiting on you**, **Failed** and **Done** |
+| **Outline** | Scanning a long plan |
+
+Beside **Phases**, optional **Architecture**, **Flowchart** and **Sequence** tabs hold diagrams the Agent drew for the plan.
+
+Each phase shows its status: **Active**, **Next**, **Later**, **Waiting on you** or **Done**. Under a phase, **After Phase 1** or **After Phases 1 and 2** says what it waits for.
+
+## Phases run side by side
+
+A phase waits only for the phases it names. Every phase whose prerequisites are done is active: it takes work, counts its own rounds and gets its own review.
+
+```mermaid
+flowchart LR
+    p0["Phase 0<br/>Planning"] --> p1["Phase 1<br/>Accounts"]
+    p0 --> p2["Phase 2<br/>Catalog"]
+    p1 --> p3["Phase 3<br/>Loans and reminders"]
+    p2 --> p3
+```
+
+Here Accounts and Catalog are built at the same time, and Loans waits for both. To change what a phase waits for, open the phase's menu and choose **Wait for Phase 1** or **Run alongside Phase 1**. A phase that's already running never starts waiting.
+
+## Edit the plan
+
+You can shape the plan yourself, or ask the Agent: "Move exports to a later phase."
+
+- A **phase's menu** has **Rename**, **Add task**, **Add phase after**, **Wait for…** or **Run alongside…**, and **Delete phase**.
+- A **Task's menu** has **Rename**, **Add task after**, **Open Task** and **Delete task**. Open a Task to change its words and owner, move it up or down, and select **Save changes**.
+- **Start the plan here**, on a later phase of a plan that isn't approved yet, starts the plan at that phase. The phases before it count as done, and their unanswered tasks are removed.
+- **Start from a template** replaces the plan with one of the plan templates. **Switch template** changes it later. Switching replaces the plan's phases and Tasks, so you choose **Keep my plan** or **Switch and lose changes**.
+
+Done phases never change, and an active phase can't be deleted.
+
+## Approve the plan
+
+When the plan is ready, the Plan step says **Waiting for your approval** and the Plan pill marks what waits on you. The decision appears in **Waiting on you**, above the message box:
+
+- **Approve and accept the plan** starts building.
+- **Another round…** lets you write a note, then **Send back for another round** returns the plan to the Agent.
+
+Later changes the Agent proposes to an approved plan show as their own card: **Accept change** or **Decline**.
+
+## Review each phase
+
+When a phase's work is done, the phase waits for you, and the Code step says, for example, **Phase 1 of 3 waits for you**. The review card shows:
+
+- The Agent's check of what finishes this phase, marking each criterion that's **Not met**, with notes.
+- **Play the Preview**, when there's a web app to try.
+
+Then choose **Approve and continue**, or **Another round…** and **Send back for another round** with a note.
+
+## Reviews inside a request
+
+Inside a phase, results settle when their owner submits them, after your [checks](review-and-ship.md#checks) run. When a request's last Task ends, the Agent reviews the merged results once. It puts every finding into one fix Task for one subagent. A fix isn't reviewed again. Only Tasks that ask for review, approvals and work you directed wait for a decision.
+
+```mermaid
+flowchart LR
+    t1["Task A"] --> s{"All Tasks<br/>of the request<br/>ended?"}
+    t2["Task B"] --> s
+    s -- yes --> r["Agent reviews<br/>the merged results once"]
+    r -- "findings" --> f["One fix Task"]
+    r -- "all good" --> reply(["Reply to you"])
+    f --> reply
+```
+
+## When you're away
+
+If you don't decide within your wait time, 10 minutes by default, a phase review is approved and a plan change accepted by default. Each card shows when its default applies. Change the wait in **Settings → Limits → Decide by default after**. See [Recovery](../concepts/recovery.md#when-you-dont-answer).
+
+## Related
+
+- [From idea to plan](../get-started/idea-to-plan.md): the whole flow, step by step
+- [Agents and Tasks](../concepts/agents-and-tasks.md): how Tasks settle
+- [Review and ship](review-and-ship.md): checks, changes and Preview
