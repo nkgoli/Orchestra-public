@@ -1,6 +1,6 @@
 # Data and storage
 
-Orchestra keeps everything on your computer, in two places: the **Orchestra data folder** for its own records, and a hidden **`.orchestra` folder inside each project** for Task checkouts.
+Orchestra keeps its records in the **Orchestra data folder** and Task checkouts in a hidden **`.orchestra` folder inside each project**. If you select an external memory provider, notes saved there stay with that provider.
 
 ## The Orchestra data folder
 

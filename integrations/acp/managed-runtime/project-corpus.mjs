@@ -33,13 +33,13 @@ export async function verifyProjectCorpusRepositoryReference(input, options = {}
 }
 
 /** Dispatch the requested corpus operation and return its JSON receipt or a bounded MCP error. */
-export async function projectCorpusToolResult(operation, input) {
+export async function projectCorpusToolResult(operation, input, options = {}) {
   try {
     const result = operation === "search"
-      ? await searchProjectCorpus(input)
+      ? await searchProjectCorpus(input, options)
       : operation === "repository-reference"
-        ? await verifyProjectCorpusRepositoryReference(input)
-        : await fetchProjectCorpus(input);
+        ? await verifyProjectCorpusRepositoryReference(input, options)
+        : await fetchProjectCorpus(input, options);
     return {
       content: [{ type: "text", text: JSON.stringify(result) }],
     };

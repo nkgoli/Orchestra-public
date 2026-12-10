@@ -1,5 +1,6 @@
 /** Public types and runtime parser signatures for the cockpit and execution-failure wire contracts, and the project diagram, design and quick status view types. */
 
+export { MCP_COMPONENTS, parseMcpComponentProviders, isMcpComponentProvider, type McpComponentId, type McpComponentProviders } from './bundled-mcp.mjs';
 export type * from './cockpit.v1.js';
 /** Authority returned with an authenticated opening page for the current project room. */
 export interface OpeningChatControls {

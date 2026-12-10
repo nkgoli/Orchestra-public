@@ -322,6 +322,54 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     expect(windowSwitch()[0]!.getAttribute("aria-checked")).toBe("false");
     await act(async () => root.render(<div />));
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("UI-157/FR-TOOL-004: choose a component provider, preserve an unavailable selection, and restore the built-in", async () => {
+    const discovery = { name: "Team tools", version: "1", observedAt: "2026-09-19T00:00:00.000Z",
+      tools: 2, resources: 0, resourceTemplates: 0, prompts: 0, capabilities: { tools: true, resources: false, prompts: false } };
+    const provider = { id: "connection:tools", enabled: true, revision: 1, url: "https://team.example.test/mcp", discovery };
+    let configuration: import("../../core/mcp-connection.js").McpConfiguration = {
+      version: 2, connections: [provider, { ...provider, id: "connection:off", enabled: false },
+        { ...provider, id: "connection:empty", discovery: { ...discovery, tools: 0 } }],
+      bundledServers: bundledMcpSettings(), componentProviders: {},
+    };
+    // Route the real HTTP client through a versioned fixture response so the selection and transport agree.
+    const fetchImpl = vi.fn(async (url: URL | RequestInfo, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        expect(new URL(String(url)).pathname).toBe("/settings/mcp/components/desktop/provider");
+        expect(body.expectedVersion).toBe(configuration.version);
+        expect(body.idempotencyKey).toMatch(/^[a-f0-9-]{36}$/u);
+        expect(new Headers(init.headers).get("Idempotency-Key")).toBe(body.idempotencyKey);
+        configuration = { ...configuration, version: configuration.version + 1,
+          componentProviders: body.connectionId === null ? {} : { desktop: body.connectionId } };
+      }
+      return Response.json(configuration);
+    });
+    const client = new McpConnectionClient({
+      serviceBaseUrl: "http://127.0.0.1:8000", sessionAuthorization: "human-session-token",
+    } as import("../../shell/ports.js").ConnectionBootstrap, fetchImpl);
+    const selector = () => container.querySelector<HTMLSelectElement>('select[aria-label="Provider for Desktop control"]')!;
+    const choose = async (value: string) => {
+      await act(async () => { selector().value = value; selector().dispatchEvent(new Event("change", { bubbles: true })); });
+    };
+    await act(async () => root.render(<SettingsMcpConnections client={client} />));
+    expect(container.querySelectorAll('[aria-label="Component providers"] select')).toHaveLength(6);
+    expect(container.querySelector('select[aria-label="Provider for Project memory"]')).not.toBeNull();
+    expect([...selector().options].map(option => option.value)).toEqual(["", provider.id]);
+    await choose(provider.id);
+    expect(selector().value).toBe(provider.id);
+    expect(container.querySelector('button[role="switch"][aria-label="Windows-MCP"]')).toBeNull();
+    await act(async () => root.render(<div />));
+    configuration = { ...configuration, connections: [], version: configuration.version + 1 };
+    await act(async () => root.render(<SettingsMcpConnections client={client} />));
+    expect(selector().selectedOptions[0]?.textContent).toContain("Removed server (unavailable)");
+    expect(selector().disabled).toBe(false);
+    await choose("");
+    expect(selector().value).toBe("");
+    expect(container.querySelector('button[role="switch"][aria-label="Windows-MCP"]')).not.toBeNull();
+    expect(container.textContent).toContain("Built-in provider restored.");
+    expect(parseMcpConfiguration({ version: 0, connections: [] }).componentProviders).toBeUndefined();
+    expect(() => parseMcpConfiguration({ version: 0, connections: [], componentProviders: { invalid: provider.id } })).toThrow();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("UI-157/FR-TOOL-001: MCP settings discover, toggle and delete user-owned endpoints", async () => {
     const discovery = { name: "Fixture MCP", version: "1", observedAt: "2026-09-19T00:00:00.000Z", tools: 2, resources: 0, resourceTemplates: 0, prompts: 0, capabilities: { tools: true, resources: false, prompts: false } };
     let configuration = { version: 0, connections: [] as import("../../core/mcp-connection.js").McpConnection[] };

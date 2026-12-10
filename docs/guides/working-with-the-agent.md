@@ -71,7 +71,7 @@ When an agent asks to use a tool that needs your permission, the request shows t
 | **Mind map**, **Design**, **Plan** | The [project flow](../concepts/project-flow.md). The chat floats over these views; drag it aside or minimize it to a bubble. |
 | **Code** | Browse and search the project's files. **Ctrl+P** opens a file by name, **Ctrl+Shift+F** searches, **Ctrl+S** saves an edit. |
 | **View → Work** | Tasks grouped by request: owner, instructions, what finishes them, latest report or result. |
-| **View → Memory** | Notes the agents saved, and which records reached each agent turn. |
+| **View → Memory** | Notes saved in Orchestra memory and the local records supplied to each agent turn. Notes saved to an [external memory provider](tools-and-mcp.md#replace-a-built-in-component) stay with that provider. |
 | **Artifacts** menu (**Alt+A**) | The latest mind map, designs and plan, plus **Inputs**, **Deliverables**, **Evidence**, **Research** and **Assets**. |
 | **Usage** in the toolbar | Tokens and spend by model, telling provider-reported costs apart from estimates and missing data. |
 | **Open Preview** in the toolbar | Run the app the team built. See [Review and ship](review-and-ship.md#try-it-in-preview). |

@@ -138,7 +138,7 @@ export function registerManagerCommandTools(server, options = {}) {
       ownerId: id.optional(), parentId: id.optional(), requestId: id.optional().describe("Only Tasks filed by this delegation's requestId."),
       limit: z.number().int().min(1).optional().describe("Requested page size. Orchestra caps each page at 20 items and warns when a larger positive integer is supplied; use nextCursor for the remaining items."), cursor,
     } },
-    read_project_context: { description: "Read only the needed section. Collections return a small record index; use recordId to fetch an exact record (or receipt requestId). Large records return JSON fragments: join text in cursor order from the same snapshot before interpreting. Memory uses memory_search/memory_fetch.", inputSchema: {
+    read_project_context: { description: "Read only the needed section. Collections return a small record index; use recordId to fetch an exact record (or receipt requestId). Large records return JSON fragments: join text in cursor order from the same snapshot before interpreting. For memory use the selected component from mcp_connections, or memory_search/memory_fetch with the built-in.", inputSchema: {
       section: z.enum(["team", "repository", "updates", "receipts", "requirements", "plans", "outputs", "consultations", "rooms", "failures"]),
       recordId: id.optional(), cursor,
     } },

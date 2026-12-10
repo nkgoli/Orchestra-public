@@ -14,7 +14,7 @@ The versions are pinned. Each tool's files are locked by size and SHA-256, and a
 
 ## Agents' own tools come first
 
-Agents use their own tools first for web search and reading pages, desktop control and Windows automation. The bundled Playwright and Windows-MCP are the fallback. Copilot keeps its built-in servers and your MCP configuration. OpenCode uses the `mcp` servers from your own configuration and from the project's. **Settings → Own tools** shows which of an agent's own servers this project allows.
+Agents use their own tools first for web search and reading pages, desktop control and Windows automation. Playwright and Windows-MCP are the default providers for browser automation and desktop control. You can [choose a different provider](../guides/tools-and-mcp.md#replace-a-built-in-component) for either. Private Preview and design links require the corresponding bundled browser. Copilot keeps its built-in servers and your MCP configuration. OpenCode uses the `mcp` servers from your own configuration and from the project's. **Settings → Own tools** shows which of an agent's own servers this project allows.
 
 ## How each server is protected
 

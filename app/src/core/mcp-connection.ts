@@ -1,5 +1,5 @@
 /** Validate MCP configuration received by the Settings client. Match schemas/mcp-connection while keeping vault secrets outside the renderer. */
-import { bundledMcpSettings, type BundledMcpSetting } from "@orchestra/schemas/wire/mcp";
+import { bundledMcpSettings, parseMcpComponentProviders, type McpComponentProviders, type BundledMcpSetting } from "@orchestra/schemas/wire/mcp";
 /** ADR-239: wire projection validated against schemas/mcp-connection in contract tests. */
 /** Opaque native-vault coordinate; replacing a key creates a new versioned reference. */
 export interface McpCredentialReference {
@@ -37,6 +37,7 @@ export interface McpConfiguration {
   readonly version: number;
   readonly connections: readonly McpConnection[];
   readonly bundledServers?: readonly BundledMcpSetting[];
+  readonly componentProviders?: McpComponentProviders;
 }
 
 /** Accept an explicit HTTP endpoint without embedded credentials; preserve its path and trailing slash. */
@@ -90,7 +91,11 @@ export function parseMcpConfiguration(value: unknown): McpConfiguration {
     }
     parseMcpDiscovery(c.discovery); ids.add(c.id);
   }
-  return { ...structuredClone(value) as McpConfiguration, ...(state.bundledServers === undefined ? {} : { bundledServers: bundledMcpSettings(state.bundledServers) }) };
+  return {
+    ...structuredClone(value) as McpConfiguration,
+    ...(state.bundledServers === undefined ? {} : { bundledServers: bundledMcpSettings(state.bundledServers) }),
+    ...(state.componentProviders === undefined ? {} : { componentProviders: parseMcpComponentProviders(state.componentProviders) }),
+  };
 }
 /** Require an object before reading untrusted configuration fields. */
 function mcpObject(value: unknown): Record<string, unknown> {

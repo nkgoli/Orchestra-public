@@ -1,9 +1,9 @@
 # Tools and MCP
 
-Agents reach tools in three ways, and they use them in this order:
+Agents can use tools from three sources.
 
 1. **Their own tools.** Claude Code, Codex and the other agents come with their own tools for web search and reading, desktop control and Windows automation. They use these first.
-2. **Bundled tools.** Orchestra ships tool servers for browser testing, audits, desktop control, code navigation and scanning. They're the fallback, and the only way agents open Orchestra's Preview and design links.
+2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning and browser work. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
 3. **Your servers.** HTTP MCP servers you connect, such as Supabase or Render, give agents your own services.
 
 All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Manage them in **Settings → MCP** and **Settings → Own tools**.
@@ -12,10 +12,10 @@ All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (M
 flowchart LR
     agent["An agent<br/>Agent or subagent"]
     own["Own tools<br/>from Claude Code, Codex,<br/>Copilot or OpenCode settings"]
-    bundled["Bundled servers<br/>Playwright · Chrome DevTools ·<br/>Windows-MCP · Serena · Semgrep"]
+    providers["Selected component providers<br/>Built-in or connected server"]
     yours["Your servers<br/>HTTP MCP"]
     agent -- "1st" --> own
-    agent -- "fallback" --> bundled
+    agent -- "component tools" --> providers
     agent -- "your services" --> yours
     project{{"This project allows"}} -.-> own
 ```
@@ -30,9 +30,19 @@ flowchart LR
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
 
-They start only when an agent needs them. Turn each on or off under **Bundled servers** in **Settings → MCP**; changes apply when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
+They start only when an agent needs them. When a built-in server is selected under **Settings → MCP → Component providers**, you can switch it on or off. Its launch preference applies when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
 
 The desktop is shared: an agent takes it before using Windows-MCP and gives it back when it's done, and the hold ends with its turn at the latest. See [Bundled tools](../reference/bundled-tools.md) for versions and protections.
+
+## Replace a built-in component
+
+Open **Settings → MCP → Component providers**. Each row names a capability agents use and the server that supplies it. With the default settings, project memory uses Orchestra memory, desktop control uses Windows-MCP, code navigation uses Serena, code scanning uses Semgrep, browser automation uses Playwright, and browser debugging uses Chrome DevTools.
+
+1. Connect the replacement using **Add MCP** and **Discover and save**. An enabled Streamable HTTP connection that advertises tools appears in the provider lists. Choose a server that offers the capability you need.
+2. For example, choose your notes server under **Project memory**, or choose your desktop server under **Desktop control**. The selection saves immediately. Agents discover the selected server’s own tools and arguments. An operation already sent to the old provider can finish there.
+3. To switch back, select the entry marked **(built-in)**. If you disable or remove a selected connection, the row shows it as unavailable until you re-enable it or choose another provider.
+
+These are settings for this Orchestra installation. Before selecting a shared memory server, configure its account and project scope for the projects that will use it. New memory queries and notes can go to that server. Existing notes stay with the provider that stored them. Orchestra keeps local Task and chat history, previous reports and their citations. Desktop tool calls through a replacement use the same control queue as Windows-MCP.
 
 ## Connect your own server
 

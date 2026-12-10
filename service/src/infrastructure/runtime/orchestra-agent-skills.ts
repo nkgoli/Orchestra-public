@@ -19,19 +19,19 @@ export const ORCHESTRA_MANAGER_DECISION_SKILL: OrchestraAgentSkill = Object.free
 // ADR-410: the agent's own web tools come first; Preview and design links open only in Orchestra's Playwright.
 const ORCHESTRA_BROWSER_SKILL = `---
 name: orchestra-browser
-description: Use the configured Playwright MCP browser for Preview and design links, for UI, responsive, keyboard, navigation, interaction and screenshot checks in an Orchestra managed runtime, and for web research when your own web tools are missing or fail.
+description: Use the selected browser components for UI, accessibility, navigation, interaction and screenshot checks. Use bundled browsers for private Preview and design targets.
 ---
 
 # Orchestra browser
 
-For web search and reading pages, use your own tools first. Use the Playwright MCP connection configured
-by the user when you have none or yours fail, for browser-observable checks, and always for Preview targets
-and design targets: they are private links that open only in Orchestra's bundled browsers, this one and,
-for audits, Chrome DevTools.
-Orchestra discovers its tools over HTTP at project start. Use the exact advertised tool names;
-do not assume the server is present or that Orchestra installed a browser.
+For web search and reading pages, use your own tools first. For browser checks, consult mcp_connections
+for browser-automation and browser-debugging. When the user assigned an external provider, list its tools
+and invoke them with that component, using its advertised names and arguments. Playwright and Chrome
+DevTools are the defaults. The instructions below describe those defaults.
+Private Preview and design targets open only in Orchestra's bundled browsers. If the relevant bundled
+browser was replaced, report that private check as unavailable. Never pass those targets to an external server.
 
-## Direct Playwright workflow
+## With bundled Playwright
 
 - Start with Playwright's \`browser_navigate\`, then use \`browser_snapshot\` for semantic state.
 - Prefer accessible roles and names from the current snapshot. Refresh the snapshot after navigation
@@ -47,7 +47,7 @@ do not assume the server is present or that Orchestra installed a browser.
 - Use the dedicated automation profile configured on that server. Never attach to a user's Chrome, Edge,
   or other personal profile.
 
-## Audit with Chrome DevTools
+## With bundled Chrome DevTools
 
 Orchestra's bundled Chrome DevTools server (\`mcp_bundled_chrome_devtools\`) checks what a screenshot cannot show.
 When you built a page, an app or a game people use in a browser, audit it before you report:
@@ -86,7 +86,7 @@ description: Use when publishing, verifying, or recovering a Managed Preview; pu
 
 Managed Preview is Orchestra's service-owned publication and lifecycle surface for sealed project
 output. The embedded Preview is for the user. Agents inspect the same READY output with their
-configured Playwright MCP browser.
+bundled Playwright MCP browser. Replacing browser automation enables the chosen server's own tools for other targets. A private Preview link must stay with Orchestra's bundled browser; if unavailable, report the missing private check.
 
 ## Choose the admitted road
 
@@ -153,7 +153,7 @@ description: Use when understanding, searching, editing, or validating code with
 
 # Orchestra code intelligence
 
-Orchestra launches enabled bundled Serena and Semgrep servers through the common HTTP gateway. Users may disable them or add external endpoints in Settings → MCP; changes apply on project start/resume. Use the tool names and schemas actually advertised by this runtime. Choose them when they improve the work; this skill is usage guidance, not an additional permission check.
+Orchestra launches enabled bundled Serena and Semgrep servers through the common HTTP gateway. Settings → MCP can replace code-navigation and code-scanning independently. Look up the selected components in mcp_connections. For replacements, read mcp_tools and invoke mcp_call with the component and its advertised arguments. The Serena and Semgrep instructions below apply when using those servers.
 
 ## Serena: semantic navigation and edits
 
@@ -177,7 +177,7 @@ Pass repository-relative paths to Serena. Keep searches bounded by path, symbol 
 
 ## Boundaries and failure behavior
 
-Serena's memory tools belong to Serena and are not Orchestra project memory. Use Orchestra's project-memory commands for durable cross-agent knowledge.
+Use the memory component selected in Settings for durable cross-agent knowledge. Selecting a code-navigation provider does not also select it for memory.
 
 If either MCP server or a language server fails, preserve the actual error in the Task evidence and choose another available agent-native technique when appropriate. Orchestra does not filter calls, rewrite results, or invent a fallback.
 `;
@@ -326,18 +326,17 @@ description: Take turns on the Windows desktop with take_desktop and release_des
 
 # Windows MCP
 
-Use your own desktop and Windows tools first. Orchestra's bundled Windows-MCP server is there when you
-have none or yours fail; Orchestra launches it over HTTP when enabled in Settings → MCP.
-Settings changes apply at project start/resume. Use orchestra.read_trace for MCP_BUNDLED_* launch failures;
-missing tools do not establish a library defect or a stale build.
+Use your own desktop and Windows tools first. For MCP-based desktop control, check mcp_connections for
+the desktop component. If the user chose a replacement, use mcp_tools to discover its actual operations
+and mcp_call with component desktop to invoke them. Windows-MCP is the bundled default.
 
 One agent drives the desktop at a time. Call take_desktop before you drive the desktop with your own
 tools: it waits your turn in Orchestra's queue and answers granted when the desktop is yours, or tells you
 to call it again. Call release_desktop when you finish; the desktop also passes on when your turn ends or
-the hold time runs out. Orchestra queues calls to its bundled Windows-MCP for you, and they use a desktop
+the hold time runs out. Orchestra queues calls to the selected desktop MCP for you, and they use a desktop
 you took.
 
-Use the configured Windows MCP tools and their schemas; server prefixes are connection IDs, so do not guess tool names. DisplayInventory locates displays;
+Use the selected server's tool schemas. On bundled Windows-MCP, DisplayInventory locates displays;
 Snapshot provides current windows, screenshot and interaction targets. Observe before
 acting, and refresh targets after material changes. Prefer browser tools for browser work.
 

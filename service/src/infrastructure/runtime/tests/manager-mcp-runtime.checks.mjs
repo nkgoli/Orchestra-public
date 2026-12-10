@@ -542,7 +542,7 @@ export async function verifyContract() {
     // evolve. The full startup packet is measured separately.
     assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 5800);
     // ADR-410: the Agent uses its own web, desktop and Windows tools first and takes turns at the desktop.
-    assert.match(MANAGER_MCP_INSTRUCTIONS, /Own tools first for web, desktop and Windows; bundled Windows-MCP\/Playwright as fallback\. take_desktop before driving the desktop yourself, release_desktop after\./u);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Own tools first for web and desktop\. For MCP use the selected component in mcp_connections\. take_desktop before driving the desktop yourself, release_desktop after\./u);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Default to one Task per outcome\. One subagent implements, verifies and submits it\. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task\./u);
     // ADR-319/356/358/374: a stalled Task is recovered in order: the same subagent, a fresh subagent (other models first), the Agent's
     // rescue, which asks the human, a restart whose copy starts every step over, then the human. The Agent takes the step Orchestra names.

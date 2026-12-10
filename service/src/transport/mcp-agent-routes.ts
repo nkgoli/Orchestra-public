@@ -10,12 +10,9 @@ import type { DesktopControlSupervisorPort } from "../ports/index.js";
 import { registerReadStreamShutdown } from "./read-stream-shutdown.js";
 import { registerLiveMcpRoutes } from "./mcp-live-routes.js";
 
-const MCP_RUNTIME_SESSION_HEADER = "x-orchestra-mcp-runtime-session";
-/** Apply the same desktop classification to catalog discovery and per-call authorization. */
-function isDesktopConnection(id: string, name: string): boolean {
-  return id === "bundled:windows-mcp" || /windows[ _-]*mcp/iu.test(name);
-}
+import { bundledComponentReplaced, externalComponentConnection, requireBuiltinComponent, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
 
+const MCP_RUNTIME_SESSION_HEADER = "x-orchestra-mcp-runtime-session";
 /** Longest a desktop call waits in the queue by default; below the adapters' own MCP tool-call timeouts. ADR-327: the human may change it. */
 const DESKTOP_LEASE_WAIT_MS = 45_000;
 /** How long a holder keeps control after its last desktop call, so a short run of calls stays together. */
@@ -127,7 +124,6 @@ export function registerMcpAgentRoutes(
     };
   },
 ) {
-  if (dependencies.liveConfiguration) registerLiveMcpRoutes(server, { ...dependencies, configuration: dependencies.liveConfiguration });
   const trackReadStream = registerReadStreamShutdown(server);
   /** Desktop calls from one attempt run in order, never rejected as busy by their own sibling. */
   const desktopTails = new Map<string, Promise<unknown>>();
@@ -178,6 +174,88 @@ export function registerMcpAgentRoutes(
     void tail.finally(() => { if (desktopTails.get(attemptId) === tail) desktopTails.delete(attemptId); });
     return run;
   };
+  /** Both the native relay and stable live tools use the same desktop queue, Stop and attempt ownership. */
+  const desktopCall: DesktopMcpCall = async (subjectId, session, connectionId, signal, invoke) => {
+    const owner = await dependencies.desktop.owner(subjectId);
+    await owner.validate();
+    // ADR-255/281: one agent controls the desktop at a time. Other agents wait
+    // first-in-first-out for control instead of being told "busy"; the
+    // holder keeps control across a short run of calls and gives it up
+    // after DESKTOP_LEASE_IDLE_MS without a call or when its host closes.
+    const attemptId = owner.attemptId;
+    return await inDesktopOrder(attemptId, async () => {
+      await owner.validate();
+      const supervisor = dependencies.desktop.supervisor;
+      let held = desktopLeases.get(attemptId);
+      if (held) {
+        clearTimeout(held.idleTimer);
+        delete held.idleTimer;
+        const renewed = await supervisor.renew({ attemptId, leaseEpoch: held.leaseEpoch });
+        if (!renewed.granted) {
+          await releaseDesktopLease(attemptId);
+          held = undefined;
+        }
+      }
+      if (!held) {
+        const leaseRequest = { attemptId, agentId: owner.agentId, taskTitle: owner.taskTitle,
+          idempotencyKey: `mcp:${connectionId}` };
+        let lease;
+        try {
+          lease = supervisor.waitForLease
+            ? await supervisor.waitForLease({ ...leaseRequest, timeoutMs: dependencies.desktop.waitMs?.() ?? DESKTOP_LEASE_WAIT_MS, ...(signal ? { signal } : {}) })
+            : await supervisor.acquire(leaseRequest);
+        } catch (error) {
+          throw desktopContentionError(error);
+        }
+        if (!lease.granted || lease.leaseEpoch === undefined) throw mcpError("DESKTOP_CONTROL_BUSY", 409);
+        held = holdDesktopLease(attemptId, lease.leaseEpoch, session);
+        desktopLeases.set(attemptId, held);
+      }
+      const current = held;
+      const unlisten = supervisor.onStop?.(() => current.lost.abort());
+      try {
+        // The turn can end while waiting in FIFO. Never dispatch its queued call.
+        await owner.validate();
+        return await invoke(signal ? AbortSignal.any([signal, current.lost.signal]) : current.lost.signal);
+      } catch (error) {
+        // A stale turn must not retain the lease during the idle grace period. ADR-410: a taken desktop is
+        // checked by its own hold, so one failed call does not give it away.
+        if (!current.taken) await releaseDesktopLease(attemptId);
+        throw error;
+      } finally {
+        unlisten?.();
+        if (current.lost.signal.aborted) await releaseDesktopLease(attemptId);
+        else if (desktopLeases.get(attemptId) === current && !current.taken) {
+          current.idleTimer = setTimeout(() => void releaseDesktopLease(attemptId), dependencies.desktop.idleMs?.() ?? DESKTOP_LEASE_IDLE_MS);
+          current.idleTimer.unref?.();
+        }
+      }
+    });
+  };
+  if (dependencies.liveConfiguration) registerLiveMcpRoutes(server, {
+    ...dependencies, configuration: dependencies.liveConfiguration, desktopCall,
+    async openBuiltin(subject, id, authority, session) {
+      if (!dependencies.managed) throw mcpError("MCP_BUNDLED_RUNTIME_UNAVAILABLE", 503);
+      const { projectId, configuration } = await dependencies.configuration(subject);
+      if (authority.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
+      // Use the native host's pinned launch identity, including its checkout and project.
+      // Unrelated settings edits must never fork an upstream process or invalidate a session.
+      const context = { ...authority, projectId, runtimeSessionId: session, configurationVersion: configuration.version };
+      const connection = await dependencies.managed.start(id, context, {
+        showWindow: async () => (await currentSettings(subject, projectId, configuration))
+          .bundledServers?.find(entry => entry.id === id)?.showWindow === true,
+      });
+      return { connection, configurationVersion: configuration.version };
+    },
+  });
+
+  /** Component choices are current even when an ACP host keeps its previously discovered descriptors. */
+  const currentSettings = async (subject: AuthenticatedSubject, projectId: string, snapshot: McpConfiguration) => {
+    if (!dependencies.liveConfiguration) return snapshot;
+    const current = await dependencies.liveConfiguration(subject);
+    if (current.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
+    return current.configuration;
+  };
   /** Bundled launches whose inventory was already refreshed in this process (session and server). */
   const refreshedInventories = new Set<string>();
   /** Store the complete single-page tool list a started bundled server reports; failures only skip the cache. */
@@ -189,7 +267,8 @@ export function registerMcpAgentRoutes(
       .catch(() => undefined);
   };
   server.get("/agent/v1/mcp/configuration", async (request) => {
-    const { configuration } = await dependencies.configuration(request.orchestraAuth);
+    const { configuration, projectId } = await dependencies.configuration(request.orchestraAuth);
+    const settings = await currentSettings(request.orchestraAuth, projectId, configuration);
     return {
       version: configuration.version,
       connections: [
@@ -202,7 +281,7 @@ export function registerMcpAgentRoutes(
             displayName: connection.discovery.name,
           })),
         ...(configuration.bundledServers ?? [])
-          .filter((server) => server.enabled)
+          .filter((server) => server.enabled && !bundledComponentReplaced(settings, server.id))
           .map((server) => ({
             id: server.id,
             name: `mcp_${server.id.replaceAll(/[^A-Za-z0-9_]/gu, "_")}`,
@@ -328,6 +407,7 @@ export function registerMcpAgentRoutes(
       let launch: Promise<McpConnection> | undefined;
       let inventory: BundledMcpInventory | undefined;
       if (!connection && bundled) {
+        requireBuiltinComponent(await currentSettings(request.orchestraAuth, projectId, configuration), id);
         // Launch only after the same catalog authority check used by external MCPs.
         const execution = await dependencies.execution(request.orchestraAuth, id, "tools/list", {});
         if (execution.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
@@ -398,18 +478,12 @@ export function registerMcpAgentRoutes(
         execute: async (method, params, signal) => {
           const execution = await dependencies.execution(request.orchestraAuth, id, method, params);
           if (execution.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
-          // Human removal/rotation affects new external calls, never an exchange already dispatched.
-          // A stale native schema must not silently switch to another endpoint or credential.
-          if (!id.startsWith("bundled:") && method !== "tools/list" && dependencies.liveConfiguration) {
-            const latest = await dependencies.liveConfiguration(request.orchestraAuth);
-            if (latest.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
-            const current = latest.configuration.connections.find(entry => entry.id === id && entry.enabled);
-            if (!current) throw mcpError("MCP_CONNECTION_NOT_AVAILABLE", 404);
-            if (current.revision !== listedConnection.revision) throw mcpError("MCP_CONNECTION_CHANGED", 409);
-          }
           if (inventory && method === "tools/list" && params["cursor"] === undefined) return structuredClone(inventory.toolsList);
-          // Wait for a bundled server that is still starting; a failed start fails this call only.
           const boundConnection = launch ? await launch : listedConnection;
+          // Recheck after any cold start. Never forward a stale native tool to a different implementation.
+          const settings = await currentSettings(request.orchestraAuth, projectId, configuration);
+          if (bundled) requireBuiltinComponent(settings, id);
+          else if (method !== "tools/list") externalComponentConnection(settings, id, listedConnection.revision);
           /** Forward the authorized call using the bound connection and current cancellation signal. */
           const invoke = (abort = signal) =>
             dependencies.connections.request(
@@ -428,65 +502,14 @@ export function registerMcpAgentRoutes(
             await recordInventory(id, boundConnection, listed);
             return listed;
           }
-          if (
-            method !== "tools/call" ||
-            !isDesktopConnection(boundConnection.id, boundConnection.discovery.name)
-          )
-            return invoke();
-          const owner = await dependencies.desktop.owner(request.orchestraAuth.subjectId);
-          await owner.validate();
-          // ADR-255/281: one agent controls the desktop at a time. Other agents wait
-          // first-in-first-out for control instead of being told "busy"; the
-          // holder keeps control across a short run of calls and gives it up
-          // after DESKTOP_LEASE_IDLE_MS without a call or when its host closes.
-          const attemptId = owner.attemptId;
-          return await inDesktopOrder(attemptId, async () => {
-            await owner.validate();
-            const supervisor = dependencies.desktop.supervisor;
-            let held = desktopLeases.get(attemptId);
-            if (held) {
-              clearTimeout(held.idleTimer);
-              delete held.idleTimer;
-              const renewed = await supervisor.renew({ attemptId, leaseEpoch: held.leaseEpoch });
-              if (!renewed.granted) {
-                await releaseDesktopLease(attemptId);
-                held = undefined;
-              }
-            }
-            if (!held) {
-              const leaseRequest = { attemptId, agentId: owner.agentId, taskTitle: owner.taskTitle,
-                idempotencyKey: `mcp:${listedConnection.id}` };
-              let lease;
-              try {
-                lease = supervisor.waitForLease
-                  ? await supervisor.waitForLease({ ...leaseRequest, timeoutMs: dependencies.desktop.waitMs?.() ?? DESKTOP_LEASE_WAIT_MS, ...(signal ? { signal } : {}) })
-                  : await supervisor.acquire(leaseRequest);
-              } catch (error) {
-                throw desktopContentionError(error);
-              }
-              if (!lease.granted || lease.leaseEpoch === undefined) throw mcpError("DESKTOP_CONTROL_BUSY", 409);
-              held = holdDesktopLease(attemptId, lease.leaseEpoch, session);
-              desktopLeases.set(attemptId, held);
-            }
-            const current = held;
-            const unlisten = supervisor.onStop?.(() => current.lost.abort());
-            try {
-              // The turn can end while waiting in FIFO. Never dispatch its queued call.
-              await owner.validate();
-              return await invoke(signal ? AbortSignal.any([signal, current.lost.signal]) : current.lost.signal);
-            } catch (error) {
-              // A stale turn must not retain the lease during the idle grace period. ADR-410: a taken desktop is
-              // checked by its own hold, so one failed call does not give it away.
-              if (!current.taken) await releaseDesktopLease(attemptId);
-              throw error;
-            } finally {
-              unlisten?.();
-              if (current.lost.signal.aborted) await releaseDesktopLease(attemptId);
-              else if (desktopLeases.get(attemptId) === current && !current.taken) {
-                current.idleTimer = setTimeout(() => void releaseDesktopLease(attemptId), dependencies.desktop.idleMs?.() ?? DESKTOP_LEASE_IDLE_MS);
-                current.idleTimer.unref?.();
-              }
-            }
+          if (method !== "tools/call" || !usesDesktopControl(settings, boundConnection)) return invoke();
+          return desktopCall(request.orchestraAuth.subjectId, session, id, signal, async abort => {
+            // Relisting, disabling or replacing a provider while this call waited must not redirect it.
+            const current = await currentSettings(request.orchestraAuth, projectId, configuration);
+            if (bundled) requireBuiltinComponent(current, id);
+            else externalComponentConnection(current, id, listedConnection.revision,
+              settings.componentProviders?.desktop === id ? "desktop" : undefined);
+            return invoke(abort);
           });
         },
       });

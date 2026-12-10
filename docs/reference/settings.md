@@ -8,7 +8,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | --- | --- | --- |
 | Personal | [Personalization](#personalization) | Choose the app's theme on this device. |
 | Agents & tools | [Agents](#agents) | Connect AI providers, sign in to agent runtimes and choose models. |
-| | [MCP](#mcp) | Manage the bundled tool servers and add your own HTTP MCP servers. |
+| | [MCP](#mcp) | Choose component providers and connect HTTP MCP servers. |
 | | [Token budget](#token-budget) | Cap the tokens and model requests one Task execution can use. |
 | | [Limits](#limits) | Adjust retries, timeouts, sizes and how much the agents see. |
 | | [Remote machines](#remote-machines) | Pair other computers so their agents can run Tasks. |
@@ -37,7 +37,8 @@ Keys are stored in Windows Credential Manager. See [Team and models](../guides/t
 
 ## MCP
 
-- **Bundled servers** are the tool servers that ship with Orchestra: Playwright, Chrome DevTools, Windows-MCP, Serena and Semgrep. Each has a switch, and an enabled server starts when it's needed. Changes apply when a project next starts or resumes. Playwright also has **Show browser windows**; when it's off, the agents' browsers run hidden.
+- **Component providers** lets you select a built-in or a connected server for each capability. Provider changes apply across projects immediately, including running agent sessions. See [Replace a built-in component](../guides/tools-and-mcp.md#replace-a-built-in-component).
+- Each selected bundled server has an on/off switch for its next project start or resume. Playwright also has **Show browser windows**. Its browser runs hidden by default.
 - **Your servers** are HTTP MCP servers you add with **Add MCP**. A server can use an API key (**Add API key** opens the secure prompt) or a browser sign-in (**Sign in**; **Open sign-in again** if you closed that window). **Discover and save** connects and lists the server's tools. **Edit** changes a server.
 
 See [Tools and MCP](../guides/tools-and-mcp.md) and [Bundled tools](bundled-tools.md).

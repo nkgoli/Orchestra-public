@@ -1,5 +1,8 @@
 /** Persist the human MCP registry using mcp-configuration.v1.schema.json. Project snapshots are owned by McpProjectBindings, not changed by Settings mutations. */
 import {
+  isMcpComponentId,
+  isMcpComponentProvider,
+  type McpComponentId,
   parseMcpConfiguration,
   mcpError,
   normalizeMcpUrl,
@@ -148,6 +151,27 @@ export class McpConnectionService {
                 : entry,
             ),
     });
+  }
+
+  /** Bind a component to one existing connection, or restore its default. This command never starts a server. */
+  async setComponentProvider(
+    command: McpCommand & { componentId: McpComponentId; connectionId: string | null },
+    authority: McpAuthority,
+  ): Promise<McpConfiguration> {
+    const recovered = await this.recover(command, authority);
+    if (recovered) return recovered;
+    const state = await this.load(authority);
+    this.expected(state, command);
+    if (!isMcpComponentId(command.componentId)) throw mcpError("MCP_COMPONENT_UNKNOWN", 400);
+    const componentProviders = { ...state.componentProviders };
+    if (command.connectionId === null) {
+      delete componentProviders[command.componentId];
+    } else {
+      const connection = state.connections.find(entry => entry.id === command.connectionId);
+      if (!isMcpComponentProvider(connection)) throw mcpError("MCP_COMPONENT_PROVIDER_UNAVAILABLE", 409);
+      componentProviders[command.componentId] = command.connectionId;
+    }
+    return this.append(command, authority, { ...state, version: state.version + 1, componentProviders });
   }
 
   /** Probe a saved external endpoint without rewriting its discovery record or active project snapshots. */

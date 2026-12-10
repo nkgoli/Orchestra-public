@@ -801,7 +801,7 @@ export async function verifyContract() {
     assert.match(prompt, /efficient evidence-complete execution/u);
     assert.equal(instructionProtocol.artifactPolicy, "workspaceChanges");
     assert.equal(instructionProtocol.completionRequires, "taskEvidence");
-    assert.match(prompt, /user-configured Playwright MCP browser is usable when advertised/u);
+    assert.match(prompt, /selected browser-automation provider for browser checks/u);
     assert.doesNotMatch(prompt, /Preview browser-operation budget/u);
     assert.match(prompt, /Typed notification is the durable checkpoint\./u);
     assert.match(prompt, /optional files: selected workspace-relative evidence\/deliverables, never directories/u);
@@ -976,7 +976,7 @@ export async function verifyContract() {
     assert.match(standing(first), /^TOOL STOP \| .*source is unknown.*original receipt and effects.*same requestId/mu);
     assert.equal(standing(first).split("TOOL STOP | ").length, 2);
     // ADR-410: every subagent uses its own web, desktop and Windows tools first and takes turns at the desktop.
-    assert.match(standing(first), /^Use your own tools first for web search and reading, desktop control and Windows automation; Orchestra's bundled Windows-MCP and Playwright are there when you have none or yours fail\. Call take_desktop before you drive the desktop with your own tools and release_desktop when you finish\. Open Preview and design links only in Orchestra's Playwright\.$/mu);
+    assert.match(standing(first), /^Use your own tools first for web search and reading, desktop control and Windows automation;.*mcp_connections.*take_desktop.*release_desktop.*never send them to external MCPs\.$/mu);
     assert.match(standing(first), /^TOOL RECOVERY \| .*retryable:true with delivery:notDispatched.*one explicit retry or read-only availability probe.*authorized and was not cancelled.*resumed retained runtime or replacement runtime.*current read-only availability probe before treating a prior transport failure as current.*Respect Stop and cancellation.*Never blindly retry cancelled calls or sent calls with uncertain outcomes;/mu,
       "P10MCPCONTROLLER-01: recovery distinguishes proven non-dispatch, fresh availability and uncertain effects");
     assert.match(first, /^You are Codex, a subagent assigned one Orchestra Task\. /u);
@@ -1017,7 +1017,7 @@ export async function verifyContract() {
       },
       resolved,
     );
-    assert.match(prompt, /user-configured Playwright MCP browser is usable when advertised/u);
+    assert.match(prompt, /selected browser-automation provider for browser checks/u);
     assert.match(prompt, /orchestra-agent preview target --session-generation N/u);
     assert.match(prompt, /never drive the embedded Preview WebView/u);
     assert.match(prompt, /Browser availability does not authorize publication or unrelated work/u);
@@ -1050,7 +1050,7 @@ export async function verifyContract() {
       },
       resolved,
     );
-    assert.match(prompt, /user-configured Playwright MCP browser is usable when advertised/u);
+    assert.match(prompt, /selected browser-automation provider for browser checks/u);
     assert.match(prompt, /orchestra-agent preview target --session-generation N/u);
     assert.doesNotMatch(prompt, /Preview browser-operation budget:/u);
     assert.doesNotMatch(prompt, /orchestra-agent preview publish/u);
@@ -1097,7 +1097,7 @@ export async function verifyContract() {
     assert.match(prompt, /Preview is ABSENT, STOPPED, FAILED, or generation 0/u);
     assert.match(prompt, /Do not fabricate a generation, republish, or continue/u);
     assert.match(prompt, /orchestra-agent preview target --session-generation N/u);
-    assert.match(prompt, /configured Playwright MCP browser/u);
+    assert.match(prompt, /bundled Playwright MCP browser/u);
   });
 
   await assertContractCase("ADR-134: consultant prompt exposes only the exact bounded pull-based deliberation", () => {

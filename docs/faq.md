@@ -46,7 +46,7 @@ Yes. If a merge would touch a file you've changed and not committed, the merge w
 No. Nothing goes to a remote unless you ask. Even with GitHub connected, a push or pull request needs a Task that asks for it. See [Review and ship](guides/review-and-ship.md#push-to-github).
 
 **Where is my data, and what leaves my computer?**
-Everything stays in `%USERPROFILE%\.orchestra` and your project folders. Model providers and tool servers you connect receive the context their work needs. Orchestra sends no telemetry. See [Data and storage](reference/data-and-storage.md) and [What leaves your computer](architecture/security-model.md#what-leaves-your-computer).
+Orchestra stores its local records in `%USERPROFILE%\.orchestra` and your project folders. Model providers and connected tool servers receive the context their work needs. If you choose an external memory provider, it also stores the notes agents save there. Orchestra sends no telemetry. See [Data and storage](reference/data-and-storage.md) and [What leaves your computer](architecture/security-model.md#what-leaves-your-computer).
 
 **Where are my API keys kept?**
 In Windows Credential Manager. You type them into a native Windows prompt, and the app window never sees them.

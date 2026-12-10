@@ -64,7 +64,7 @@ Orchestra serves each role a different set of tools over MCP. A tool call is a t
 | **A subagent** | Its Task updates: a question, a blocker or its completion. Design, research, collaboration and image tools such as `generate_image` are added only when its Task needs them. |
 | **Both** | `take_desktop` and `release_desktop` to take turns controlling the Windows desktop |
 
-Agents use their own tools first for web search, reading pages, desktop control and Windows automation. Orchestra's bundled servers are the fallback. See [Bundled tools](../reference/bundled-tools.md).
+Agents use their own tools first for web search, reading pages, desktop control and Windows automation. For Orchestra component tools, agents use the [provider selected in Settings](../guides/tools-and-mcp.md#replace-a-built-in-component). The bundled servers are the defaults. See [Bundled tools](../reference/bundled-tools.md).
 
 ## Permissions
 

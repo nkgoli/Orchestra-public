@@ -1,5 +1,6 @@
 /** Render service-owned MCP configuration through HTTP; secret entry remains in the native vault. */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SettingsMcpProviders } from "./SettingsMcpProviders.js";
 import type { McpConnectionClientPort, McpOAuthFlow } from "../client/mcp-connections.js";
 import type { McpConfiguration, McpCredentialReference, McpConnection, McpOAuthAuthentication } from "../core/mcp-connection.js";
 import type { KeychainPort, ShellPorts } from "../shell/ports.js";
@@ -85,8 +86,7 @@ export function SettingsMcpConnections({ client, keychain, mcpBrowser }: { clien
   };
   return <section className="factory-settings__providers settings-mcp" aria-label="MCP connections">
     <header className="factory-settings__provider-header"><div>
-    <p>Orchestra launches its bundled servers. Add other servers using a Streamable HTTP endpoint.</p>
-    <p>New connections become available to agents without restarting. Active work keeps running.</p></div>
+    <p>Add a server using its Streamable HTTP endpoint. Agents can use new connections while work is running.</p></div>
       {configuration && !editing && <button className="factory-settings__provider-primary" type="button" disabled={busy} onClick={() => edit("new")}>Add MCP</button>}
     </header>
     {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
@@ -142,28 +142,17 @@ export function SettingsMcpConnections({ client, keychain, mcpBrowser }: { clien
         <button type="submit" disabled={busy || !url.trim() || mode === "oauth" && (!authentication || (flow?.status === "waiting" || flow?.status === "preparing"))}>{busy ? "Connecting…" : "Discover and save"}</button>
         <button type="button" disabled={busy} onClick={() => void perform(async () => { if ((flow?.status === "waiting" || flow?.status === "preparing")) await client.cancelOAuth?.(flow.flowId); await discardNewCredential(); setEditing(undefined); setCredential(undefined); setFlow(undefined); })}>Cancel</button>
       </form>}
-      {configuration.bundledServers !== undefined && configuration.bundledServers.length > 0 && <div className="settings-mcp__group">
-        <h4 className="settings-section-title">Bundled servers</h4>
-        <ul className="factory-settings__provider-profiles settings-mcp__list" aria-label="Bundled MCP servers">{configuration.bundledServers.map(server => <li key={server.id} data-enabled={server.enabled}>
-          <h4>{server.name}</h4><p>Bundled · {server.enabled ? "Enabled — starts when needed" : "Disabled"}</p>
-          {/* P10SETTINGSDESIGN-01: a switch named for the server; it turns the server on or off. */}
-          <button type="button" className="settings-switch-button" role="switch" aria-checked={server.enabled} aria-label={server.name} disabled={busy}
-            onClick={() => void perform(async () => {
-              setConfiguration(await client.change(server.id, server.enabled ? "disable" : "enable", configuration.version));
-              setStatus("Changes apply when projects next start or resume.");
-            })} />
-          {/* ADR-481: the service sends showWindow only for a server that opens browser windows; they run hidden unless shown. */}
-          {server.showWindow !== undefined && <div className="settings-mcp__window">
-            <span id={`${server.id}-window`}>Show browser windows</span>
-            <small>{server.showWindow ? "Agents' browsers open on your desktop." : "Agents' browsers run hidden. Turn on to watch them."}</small>
-            <button type="button" className="settings-switch-button" role="switch" aria-checked={server.showWindow} aria-labelledby={`${server.id}-window`} disabled={busy}
-              onClick={() => void perform(async () => {
-                setConfiguration(await client.change(server.id, server.showWindow ? "hideWindow" : "showWindow", configuration.version));
-                setStatus(server.showWindow ? "Browsers agents open from now on run hidden." : "Browsers agents open from now on show their windows.");
-              })} />
-          </div>}
-        </li>)}</ul>
-      </div>}
+      <SettingsMcpProviders configuration={configuration} busy={busy}
+        onBundledChange={(id, action) => void perform(async () => {
+          setConfiguration(await client.change(id, action, configuration.version));
+          setStatus(action === "hideWindow" ? "Browsers agents open from now on run hidden."
+            : action === "showWindow" ? "Browsers agents open from now on show their windows."
+            : "Changes apply when projects next start or resume.");
+        })}
+        onSelectProvider={client.setComponentProvider && ((componentId, connectionId) => void perform(async () => {
+          setConfiguration(await client.setComponentProvider!(componentId, connectionId, configuration.version));
+          setStatus(connectionId === null ? "Built-in provider restored." : "Component provider saved.");
+        }))} />
       <div className="settings-mcp__group">
         <h4 className="settings-section-title">Your servers</h4>
         {configuration.connections.length > 0 ? <ul className="factory-settings__provider-profiles settings-mcp__list" aria-label="MCP connections">{configuration.connections.map(connection => <li key={connection.id} data-enabled={connection.enabled}>
@@ -203,6 +192,8 @@ function mcpFailureText(error: unknown): string {
     MCP_OAUTH_SIGN_IN_FAILED: "Browser sign-in did not complete. Try again or check the registered client ID.",
     MCP_OAUTH_CONNECTION_UNAVAILABLE: "The sign-in service is temporarily unavailable. Try again; your saved account is preserved.",
     MCP_OAUTH_ACCOUNT_INVALID: "The saved OAuth account could not be opened. Reset sign-in and connect again.",
+    MCP_COMPONENT_PROVIDER_UNAVAILABLE: "This provider is unavailable. Choose an enabled connection that offers tools.",
+    MCP_COMPONENT_UNKNOWN: "This version of the service does not recognize the component.",
     MCP_CONFIGURATION_CHANGED: "MCP settings changed elsewhere. The list has been refreshed; retry your change.",
     MCP_BUNDLED_WINDOW_UNSUPPORTED: "This server has no browser windows to show.",
     MCP_CREDENTIAL_UNAVAILABLE: "The saved API key is unavailable. Add the key again.",

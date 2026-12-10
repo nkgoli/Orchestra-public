@@ -12,6 +12,8 @@ import { buildHttpServer, registerMcpConnectionRoutes } from "../../../../dist/t
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { MCP_COMPONENTS, isMcpComponentProvider as wireComponentProvider, parseMcpComponentProviders } from "@orchestra/schemas/wire/mcp";
+import { MCP_COMPONENT_IDS, isMcpComponentProvider, parseMcpConfiguration } from "../../../../dist/domain/mcp-connection.js";
 import { adjustableLimits } from "../../../../dist/domain/index.js";
 import { fakeDeadlineClock } from "../../../../../testkit/src/fake-command-process.mjs";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -25,6 +27,22 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 
 /** Verify discovery, session isolation, durable configuration snapshots, cancellation and settings authority. */
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-004: the registry and Settings accept the same component bindings", () => {
+    assert.deepEqual(MCP_COMPONENT_IDS, MCP_COMPONENTS.map(component => component.id));
+    const providers = Object.fromEntries(MCP_COMPONENT_IDS.map(id => [id, "server:" + id]));
+    for (const value of [undefined, {}, providers]) {
+      assert.deepEqual(parseMcpConfiguration({ version: 0, connections: [], componentProviders: value }).componentProviders,
+        parseMcpComponentProviders(value));
+    }
+    for (const value of [{ unsupported: "server" }, { memory: "bad id" }, null, []]) {
+      assert.throws(() => parseMcpConfiguration({ version: 0, connections: [], componentProviders: value }), /MCP_CONFIGURATION_INVALID/u);
+      assert.throws(() => parseMcpComponentProviders(value), /MCP_CONFIGURATION_INVALID/u);
+    }
+    for (const enabled of [false, true]) for (const tools of [false, true]) for (const count of [0, 1]) {
+      const connection = { enabled, discovery: { capabilities: { tools }, tools: count } };
+      assert.equal(isMcpComponentProvider(connection), wireComponentProvider(connection));
+    }
+  });
   await assertContractCase("P10MCPRECEIPTCONTINUITY-01/FR-TOOL-001: configured MCP deadlines apply to the next call and stop it without replay", async () => {
     const clock = fakeDeadlineClock(), deadlines = [], sdkTimeouts = [], servers = [];
     let seconds = 300, effects = 0;
@@ -316,10 +334,55 @@ export async function verifyContract() {
       assert.equal(validate(response.json()), true, JSON.stringify(validate.errors));
       assert.equal((await server.inject({ method: "POST", url: "/settings/mcp", headers, payload })).statusCode, 200);
       assert.equal(connections.calls.length, 1, "duplicate command does not rediscover or create a second connection");
+      await verifyComponentSelection(server, response.json(), connections, validate);
       assert.equal((await server.inject({ method: "POST", url: "/settings/mcp", headers: { ...headers, "idempotency-key": "mismatch" }, payload })).statusCode, 400);
     } finally { await server.close(); }
   });
 
+}
+
+/** A component override survives unrelated changes and provider removal until explicitly reset. */
+async function verifyComponentSelection(server, initial, connections, validate) {
+  const id = initial.connections[0].id;
+  const post = (url, expectedVersion, key, body, human = true) => server.inject({
+    method: "POST", url, payload: { expectedVersion, idempotencyKey: key, ...body },
+    headers: { ...(human ? { "x-orchestra-session": "human" } : { authorization: "Bearer agent" }), "idempotency-key": key },
+  });
+  const url = component => "/settings/mcp/components/" + component + "/provider";
+  const assign = (component, expectedVersion, key, connectionId) => post(url(component), expectedVersion, key, { connectionId });
+  assert.deepEqual(initial.componentProviders, {});
+  assert.equal((await post(url("memory"), 1, "denied", { connectionId: id }, false)).statusCode, 404);
+  assert.equal((await assign("unknown", 1, "unknown-slot", id)).statusCode, 400);
+  assert.equal((await post(url("memory"), 1, "missing-field", {})).statusCode, 400);
+  assert.equal((await assign("memory", 1, "missing-provider", "nonexistent")).statusCode, 409);
+  const first = await assign("memory", 1, "select-memory", id);
+  assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(first.json().componentProviders, { memory: id });
+  assert.equal(validate(first.json()), true, JSON.stringify(validate.errors));
+  assert.equal((await assign("memory", 1, "select-memory", id)).json().version, 2, "exact replay uses the recorded receipt");
+  assert.equal((await assign("memory", 1, "select-memory", null)).statusCode, 409, "same key with changed intent");
+  assert.equal((await assign("desktop", 1, "stale", id)).statusCode, 409);
+  const both = await assign("desktop", 2, "select-desktop", id);
+  assert.deepEqual(both.json().componentProviders, { memory: id, desktop: id });
+  const change = (version, action) => post("/settings/mcp/" + id + "/change", version, action, { action });
+  const disabled = await change(3, "disable");
+  assert.deepEqual(disabled.json().componentProviders, both.json().componentProviders);
+  assert.equal((await assign("browser-debugging", 4, "disabled-provider", id)).statusCode, 409);
+  const enabled = await change(4, "enable");
+  assert.equal(enabled.json().connections[0].enabled, true);
+  assert.deepEqual(enabled.json().componentProviders, both.json().componentProviders);
+  const deleted = await change(5, "delete");
+  assert.deepEqual(deleted.json().connections, []);
+  assert.deepEqual(deleted.json().componentProviders, both.json().componentProviders);
+  const reset = await assign("memory", 6, "restore-memory", null);
+  assert.deepEqual(reset.json().componentProviders, { desktop: id });
+  assert.equal((await assign("desktop", 7, "restore-desktop", null)).json().version, 8);
+  connections.discovery = { ...connections.discovery, tools: 0 };
+  const empty = await post("/settings/mcp", 8, "empty", { url: "https://empty.example.test/mcp", enabled: true });
+  assert.equal(empty.statusCode, 200);
+  assert.equal((await assign("memory", 9, "no-tools", empty.json().connections[0].id)).statusCode, 409);
+  const current = await server.inject({ method: "GET", url: "/settings/mcp", headers: { "x-orchestra-session": "human" } });
+  assert.deepEqual(current.json().componentProviders, {});
 }
 
 /** Launch the real adapter entrypoint against a loopback stub and verify key substitution and session headers. */

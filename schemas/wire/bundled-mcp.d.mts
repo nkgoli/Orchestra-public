@@ -1,4 +1,17 @@
 /** Typed catalog and switch projections shared by the renderer and service composition; launch commands stay in the native manifest. */
+export type McpComponentId = "memory" | "desktop" | "code-navigation" | "code-scanning" | "browser-automation" | "browser-debugging";
+export type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
+export const MCP_COMPONENTS: readonly {
+  readonly id: McpComponentId;
+  readonly name: string;
+  readonly defaultName: string;
+  readonly bundledId?: string;
+}[];
+export function parseMcpComponentProviders(value?: unknown): McpComponentProviders;
+export function isMcpComponentProvider(connection: {
+  readonly enabled: boolean;
+  readonly discovery: { readonly capabilities: { readonly tools: boolean }; readonly tools: number };
+} | undefined): boolean;
 /** A stable bundled identity, release-owned display name and persisted human enablement choice. */
 export interface BundledMcpSetting {
   readonly id: string;

@@ -167,6 +167,17 @@
         }
       }
     },
+    "componentProviders": {
+      "type": "object",
+      "description": "User-selected saved connection IDs by component. An absent component uses its default.",
+      "propertyNames": {
+        "enum": ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging"]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9:._-]{1,128}$"
+      }
+    },
     "bundledServers": {
       "type": "array",
       "maxItems": 5,

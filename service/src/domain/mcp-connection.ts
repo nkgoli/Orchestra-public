@@ -1,5 +1,30 @@
 /** Validate MCP registry state against the mcp-configuration.v1 schema contract; no executable paths or secret values belong in this domain model. */
 /** FR-TOOL-001/002, ADR-239/246: HTTP connections and bundled switches; no executable configuration. */
+/** Stable component keys accepted in the persisted MCP registry. */
+export const MCP_COMPONENT_IDS = ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging"] as const;
+export type McpComponentId = typeof MCP_COMPONENT_IDS[number];
+type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
+
+export function isMcpComponentId(value: string): value is McpComponentId {
+  return MCP_COMPONENT_IDS.some(id => id === value);
+}
+
+export function isMcpComponentProvider(connection: McpConnection | undefined): boolean {
+  return connection?.enabled === true && connection.discovery.capabilities.tools && connection.discovery.tools > 0;
+}
+
+function parseMcpComponentProviders(value: unknown): McpComponentProviders {
+  const providers: Partial<Record<McpComponentId, string>> = {};
+  if (value === undefined) return providers;
+  for (const [id, connectionId] of Object.entries(mcpObject(value))) {
+    if (!isMcpComponentId(id) || typeof connectionId !== "string" || !/^[A-Za-z0-9:._-]{1,128}$/u.test(connectionId)) {
+      throw new Error("MCP_CONFIGURATION_INVALID");
+    }
+    providers[id] = connectionId;
+  }
+  return providers;
+}
+
 /** Opaque native-vault coordinate; replacing a key creates a new versioned reference. */
 export interface McpCredentialReference {
   readonly credentialRef: string;
@@ -45,6 +70,7 @@ export interface McpConfiguration {
   readonly version: number;
   readonly connections: readonly McpConnection[];
   readonly bundledServers?: readonly BundledMcpSetting[];
+  readonly componentProviders?: McpComponentProviders;
 }
 
 /** Accept an explicit HTTP endpoint without embedded credentials; preserve its path and trailing slash. */
@@ -115,7 +141,7 @@ export function parseMcpConfiguration(value: unknown): McpConfiguration {
       ids.add(server.id);
     }
   }
-  return structuredClone(value) as McpConfiguration;
+  return { ...structuredClone(value) as McpConfiguration, componentProviders: parseMcpComponentProviders(state.componentProviders) };
 }
 /** Require an object before reading untrusted configuration fields. */
 function mcpObject(value: unknown): Record<string, unknown> {

@@ -820,7 +820,7 @@ export { refreshCustomProviderProfile } from "./provider-account.js";
 
 export { parseMcpConfiguration, parseMcpDiscovery, normalizeMcpUrl, validateMcpCredential, validateMcpAuthentication, mcpError } from "./mcp-connection.js";
 export type { McpConfiguration, McpConnection, McpDiscovery, McpCredentialReference, McpOAuthAuthentication } from "./mcp-connection.js";
-export { MCP_SKILL_TOOLS, isMcpSkillCall } from "./mcp-connection.js";
+export { MCP_SKILL_TOOLS, isMcpSkillCall, isMcpComponentId, isMcpComponentProvider, type McpComponentId } from "./mcp-connection.js";
 
 export { spawnSubagentId, subagentProfileId, subagentShortLabel, isSubagentId, resolveTeamAgent, resolveSubagent, isTeamAgent, teamAgentName, isValidSubagentProfileId, isAgentAssignableProfile, agentAssignableProfileIds, subagentsDoTheWork, activeTasksByProfile, agentRescue, agentModelFailed, subagentModel, triedModels, untriedModelProfileIds, waitsForReview, dependencySatisfied, canUseSubmittedDependency, completedTaskDependency, AGENT_REVIEW_FINDING_PREFIX, localModelEndpointKey, MAX_PARALLEL_SUBAGENTS } from "./subagent.js";
 export type { DependencyState, TaskOwnership } from "./subagent.js";

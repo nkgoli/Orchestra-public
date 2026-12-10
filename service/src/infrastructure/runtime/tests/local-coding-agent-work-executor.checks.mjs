@@ -745,7 +745,7 @@ export async function verifyContract() {
       );
       assert.match(
         ORCHESTRA_AGENT_SKILLS.find(({ name }) => name === "orchestra-code-intelligence").contents,
-        /Serena's memory tools belong to Serena and are not Orchestra project memory/u,
+        /Selecting a code-navigation provider does not also select it for memory/u,
       );
       await assert.rejects(
         readFile(join(implementation.path, "MEMORY.md"), "utf8"),

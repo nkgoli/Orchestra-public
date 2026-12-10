@@ -1589,6 +1589,8 @@ export async function startSidecar(
   // Bundled and external servers share the HTTP connection service; project bindings capture the selected configuration.
   const mcpConnections = options.mcpConnections ?? new HttpMcpClient({ limits, ...(options.diagnostics ? { diagnostics: options.diagnostics } : {}) });
   const mcpSettings = new McpConnectionService({ events, clock: { now }, ids: { nextId: () => randomUUID() }, connections: mcpConnections, bundledServers: bundledMcpSettings() });
+  const externalMemoryProvider = async (correlationId: string) =>
+    (await mcpSettings.load({ tenantId: TENANT_ID, subjectId: SUBJECT_ID, correlationId })).componentProviders?.memory;
   const mcpProjects = new McpProjectBindings(mcpSettings, { tenantId: TENANT_ID, subjectId: SUBJECT_ID }, options.diagnostics);
   const agentSignIn = options.agentSignIn === undefined ? undefined : new AgentSignInService({
     port: options.agentSignIn, ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }) });
@@ -1720,6 +1722,7 @@ export async function startSidecar(
     readonly events: readonly CommittedDomainEvent[];
     readonly observedAt: string;
     readonly retrieval?: boolean;
+    readonly includeSavedNotes?: boolean;
   }) => [
     ...selectOrchestraObservedMemory({
       ...input,
@@ -1727,7 +1730,7 @@ export async function startSidecar(
       digest: (content) =>
         createHash("sha256").update(content, "utf8").digest("hex"),
     }),
-    ...selectProjectMemory(input.events, input.project.id, input.retrieval === true, limits),
+    ...(input.includeSavedNotes === false ? [] : selectProjectMemory(input.events, input.project.id, input.retrieval === true, limits)),
   ];
   const bridgeProjectRoomAppendTails = new Map<string, Promise<void>>();
   // ADR-382: what follows a submission or an Agent command (settlement, the Tasks it starts, joins, the Agent's notice) runs
@@ -2451,8 +2454,12 @@ export async function startSidecar(
       : undefined;
   // Knowledge reads use the incremental event projection, independent of Git,
   // output directories, Preview and runtime availability.
-  const projectKnowledgeContext = async (projectId: string, retrieval = true, readerId?: string) => {
-    const currentRegistry = await projectRegistry.load(registryAuthority());
+  const projectKnowledgeContext = async (projectId: string, retrieval = true, readerId?: string, forAgent = false) => {
+    const [currentRegistry, includeSavedNotes] = await Promise.all([
+      projectRegistry.load(registryAuthority()),
+      // Keep Task history available when Settings cannot be read, without selecting a notes provider on the user's behalf.
+      forAgent ? externalMemoryProvider(projectId).then(id => id === undefined, () => false) : true,
+    ]);
     const project = currentRegistry?.projects.find(({ id }) => id === projectId);
     if (project === undefined) throw new Error("PROJECT_REGISTRY_PROJECT_MISSING");
     const page = await readSnapshotEvents({
@@ -2473,7 +2480,7 @@ export async function startSidecar(
       },
     );
     const projectMemory = projectMemoryProjection({
-      project, retrieval, requirementSets, plans: planVersions, jira, events: page.events, observedAt: now(),
+      project, retrieval, includeSavedNotes, requirementSets, plans: planVersions, jira, events: page.events, observedAt: now(),
       ...(channel === undefined || readerId === undefined ? {} : {
         communication: {
           channel: { ...channel, messages: channel.messages.filter(message => !isInternalProjectRoomAuthor(message.authorId)) },
@@ -2600,7 +2607,7 @@ export async function startSidecar(
       Promise.resolve({ projectPlans: [], reviewGroups: [] }));
     const repositoryRead = settled(promptOnly ? Promise.resolve(undefined) : managerRepository(projectId));
     const { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory } =
-      await projectKnowledgeContext(projectId, retrieval, readerId);
+      await projectKnowledgeContext(projectId, retrieval, readerId, true);
     const attention = projectManagerAttention(page.events);
     const materialUpdates: readonly ManagerConsultantUpdate[] =
       attention.consultantUpdates;
@@ -6854,6 +6861,14 @@ export async function startSidecar(
             });
             break;
           }
+        }
+      }
+      // A legacy structured decision may arrive after the user switches the memory provider.
+      // Its note has the built-in schema. Return a receipt instead of saving locally or translating the note into an external write.
+      if (decision.memoryWrites?.length && await externalMemoryProvider(correlationId) !== undefined) {
+        for (const write of decision.memoryWrites) {
+          await recordStructuredCommandReceipt({ action: "memoryWrite", clientRef: `memory:${write.key}`, targetId: write.key,
+            expectedVersion: write.expectedHeadVersion ?? 0, status: "rejected", reasonCode: "MCP_MEMORY_PROVIDER_SELECTED" });
         }
       }
       const rejectedStructuredReceipts = structuredCommandReceipts.filter(
@@ -11765,7 +11780,12 @@ export async function startSidecar(
             createHash("sha256").update(preimage, "utf8").digest("hex"),
         },
         projectCorpus,
-        collaboration,
+        {
+          readReport: collaboration.readReport.bind(collaboration),
+          readMemory: collaboration.readMemory.bind(collaboration),
+          writeAgentMemory: collaboration.writeAgentMemory.bind(collaboration),
+          externalProvider: externalMemoryProvider,
+        },
         { now },
         managerContextBridge,
         projectWorkspaces === undefined ? undefined : {

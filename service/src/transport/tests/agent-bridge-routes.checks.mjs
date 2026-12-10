@@ -881,6 +881,7 @@ export async function verifyContract() {
   });
   await assertContractCase("ADR-151/MEM-103: Manager memory/corpus access is turn-fenced and grants no Task commands", async () => {
     let current = true;
+    let externalMemoryProvider;
     const reads = [];
     const artifactCalls = [];
     const writes = [];
@@ -918,6 +919,7 @@ export async function verifyContract() {
         { /** Records the typed agent-memory write issued through the bridge. */ async writeAgentMemory(command, authority) { writes.push({ command, authority });
             return { recordId: command.recordId, version: 1, governance: "accepted", epistemic: "unverified", trust: "untrusted_data", contentHash: "hash" }; },
           readMemory: denyTask,
+          externalProvider: async () => externalMemoryProvider,
           readReport: async (recordId, authority) => ({ recordId, projectId: authority.projectId, content: "# Report", trust: "untrusted_data" }) },
         undefined, context, undefined, undefined, undefined, operationalDiagnostics, undefined,
         // ADR-315: the project's diagrams, as the Agent's tools shape them.
@@ -963,9 +965,9 @@ export async function verifyContract() {
     });
     const headers = { authorization: "Bearer lead-token" };
 
-    const search = () => server.inject({ method: "POST", url: "/agent/v1/corpus/search", headers,
-      payload: { idempotencyKey: "search:1", text: "prior decision", resultLimit: 1, maxTokens: 100,
-        sourceKinds: ["projectMemory"], canonicalObjectIds: ["memory:1"] } });
+    const search = (key = "search:1", sourceKinds = ["projectMemory"]) => server.inject({ method: "POST", url: "/agent/v1/corpus/search", headers,
+      payload: { idempotencyKey: key, text: "prior decision", resultLimit: 1, maxTokens: 100,
+        sourceKinds, canonicalObjectIds: ["memory:1"] } });
     try {
       assert.equal((await search()).statusCode, 401, "readiness is not an active turn");
       await context.activate(session.subjectId, { sourceMessageId: "message:1", attemptId: "turn:1",
@@ -975,9 +977,34 @@ export async function verifyContract() {
       assert.equal(reads[0].authority.rootContextReceiptId, "receipt:1");
       assert.equal(reads[0].authority.workItemId, "message:1", "no invented executable Jira Task");
       assert.deepEqual(reads[0].command.query.canonicalObjectIds, ["memory:1"]);
+      for (const selection of ["remote-memory", "other-memory"]) {
+        externalMemoryProvider = selection;
+        const externalSearch = await search("search:" + selection);
+        const externalWrite = await server.inject({ method: "POST", url: "/agent/v1/memory", headers,
+          payload: { key: "private-note", content: "A private draft.", idempotencyKey: "write:" + selection } });
+        for (const response of [externalSearch, externalWrite]) {
+          assert.deepEqual([response.statusCode, response.json().code], [409, "MCP_MEMORY_PROVIDER_SELECTED"], response.body);
+          assert.doesNotMatch(response.body, /prior decision|A private draft|receipt:memory/u);
+        }
+      }
+      assert.equal(reads.length, 1, "only the original built-in search reached the local corpus");
+      assert.equal(writes.length, 0, "selected providers never write to the built-in memory through this route");
+      const onlyMemory = await search("search:repeat-kind", ["projectMemory", "projectMemory"]);
+      assert.deepEqual([onlyMemory.statusCode, onlyMemory.json().code], [409, "MCP_MEMORY_PROVIDER_SELECTED"]);
+      const mixed = await search("search:mixed", ["repository", "projectMemory", "artifact"]);
+      assert.equal(mixed.statusCode, 200, mixed.body);
+      assert.deepEqual(reads.at(-1).command.query.sourceKinds, ["repository", "artifact"]);
+      const all = await search("search:all", []);
+      assert.equal(all.statusCode, 200, all.body);
+      assert.deepEqual([...reads.at(-1).command.query.sourceKinds].sort(), [
+        "artifact", "attachment", "browserCapture", "evidence", "jira", "pdf", "plan",
+        "projectContext", "repository", "requirementSet", "serenaReference",
+      ], "unfiltered search retains every built-in corpus source except memory");
       const fetched = await server.inject({ method: "POST", url: "/agent/v1/corpus/fetch", headers,
         payload: { idempotencyKey: "fetch:1", searchOperationId: "corpus-search:memory", resultId: "corpus-result:memory" } });
       assert.equal(fetched.statusCode, 200, fetched.body);
+      assert.equal(fetched.json().receipt.receiptId, "receipt:memory", "an already-issued reference resolves after changing providers");
+      externalMemoryProvider = undefined;
       const report = await server.inject({ method: "POST", url: "/agent/v1/reports/read", headers, payload: { recordId: "memory:report" } });
       assert.equal(report.statusCode, 200, report.body);
       assert.equal(report.json().projectId, "project:1");
@@ -1105,7 +1132,7 @@ export async function verifyContract() {
       const calledBeforeStale = artifactCalls.length;
       assert.equal((await server.inject({ method: "POST", url: "/agent/v1/artifacts/list", headers, payload: {} })).statusCode, 409, "stale Manager cannot list artifacts");
       assert.equal(artifactCalls.length, calledBeforeStale, "a stale turn never reaches the catalog");
-      assert.equal(reads.length, 2, "one search and one exact fetch occurred before revocation");
+      assert.equal(reads.length, 4, "three authorized searches and one exact fetch occurred before revocation");
       context.deactivate(session.subjectId, "turn:1");
       assert.equal((await search()).statusCode, 401);
       context.revoke(session.subjectId);
@@ -1116,6 +1143,7 @@ export async function verifyContract() {
     const calls = [];
     const memoryWrites = [];
     const memoryRecords = new Map();
+    let externalMemoryProvider = "remote-memory";
     let deliberationParticipantIds = ["agent:1", "agent:2"];
     let taskLifecycle = "IN_PROGRESS";
     const artifactScopes = [];
@@ -1211,6 +1239,7 @@ export async function verifyContract() {
             return record;
           },
 
+          externalProvider: async () => externalMemoryProvider,
           /** Returns current memory state for version and authorization checks. */ async readMemory(recordId) { return memoryRecords.get(recordId); },
         }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
         // ADR-316: the artifact catalog, recording the scope each Task read is given.
@@ -1234,6 +1263,12 @@ export async function verifyContract() {
     });
     assert.equal(reference.statusCode, 200);
     assert.equal(calls[1].operation, "repository-reference");
+    const replaced = await server.inject({ method: "POST", url: "/agent/v1/memory", headers: { authorization: "Bearer attempt-token" },
+      payload: { key: "release-branch", content: "Task-local draft", idempotencyKey: "memory:replaced" } });
+    assert.deepEqual([replaced.statusCode, replaced.json().code], [409, "MCP_MEMORY_PROVIDER_SELECTED"], replaced.body);
+    assert.equal(memoryWrites.length, 0);
+    assert.doesNotMatch(replaced.body, /Task-local draft/u);
+    externalMemoryProvider = undefined;
     const memory = await server.inject({
       method: "POST",
       url: "/agent/v1/memory",

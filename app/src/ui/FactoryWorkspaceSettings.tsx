@@ -201,7 +201,7 @@ function FactoryWorkspaceSettingsView({
           summary: "AI providers, models, and installed agent tools.",
           searchTerms: "agents providers accounts ollama cloud api acp local models default runtime installed tools",
         } satisfies SettingsTab, { id: "mcp", label: "MCP", group: "Agents & tools",
-          summary: "Connections to tools and data from HTTP MCP servers.", searchTerms: "mcp tools servers connections endpoint http" } satisfies SettingsTab,
+          summary: "Choose providers for agent capabilities and manage connected servers.", searchTerms: "mcp tools servers connections endpoint http components providers memory desktop" } satisfies SettingsTab,
         { id: "token-budget", label: "Token budget", group: "Agents & tools",
           summary: "Token budgets and model request limits for agents.", searchTerms: "token budget limit usage spend cost pause continue model requests turns" } satisfies SettingsTab,
         // ADR-327: retries, timeouts, sizes and context the human may adjust.
