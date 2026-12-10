@@ -1,0 +1,43 @@
+# Bundled tools
+
+Orchestra ships five MCP servers that agents can use without any setup. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
+
+| Server | Version | What agents use it for |
+| --- | --- | --- |
+| **Playwright MCP** | 0.0.86, with Chrome for Testing 159 | Browsing, testing web apps, filling forms, taking screenshots, checking a Preview |
+| **Chrome DevTools MCP** | 1.14.0, on the same Chrome | Lighthouse audits, performance traces, network and console inspection |
+| **Windows-MCP** | 0.8.5 | Seeing and controlling Windows applications on your desktop |
+| **Serena** | 1.7.0, with the TypeScript language server | Finding symbols, references and definitions across the code |
+| **Semgrep** | 1.188.0 | Scanning code for bugs and security issues with rules |
+
+The versions are pinned. Each tool's files are locked by size and SHA-256, and an update is a re-qualification, not a version bump. Components are verified when they're installed, and nothing is downloaded while agents work.
+
+## Agents' own tools come first
+
+Agents use their own tools first for web search and reading pages, desktop control and Windows automation. The bundled Playwright and Windows-MCP are the fallback. Copilot keeps its built-in servers and your MCP configuration. OpenCode uses the `mcp` servers from your own configuration and from the project's. **Settings → Own tools** shows which of an agent's own servers this project allows.
+
+## How each server is protected
+
+Every bundled server:
+
+- starts per launch with a random private credential, and its listener refuses any request without it;
+- receives no provider, Orchestra or project credential: its launcher removes them from the environment;
+- has its usage statistics and analytics turned off.
+
+Server-specific protections:
+
+| Server | Protections |
+| --- | --- |
+| Playwright MCP | Runs headless unless you turn on **Show browser windows** in **Settings → MCP**. Its browser state is private to Orchestra. Pages can't add tools to an agent's tool list. |
+| Chrome DevTools MCP | Always headless, in a throwaway profile, without `file:` pages. No usage statistics, Chrome UX Report lookups, update checks or configuration discovery. |
+| Windows-MCP | Its analytics key is forced empty. Agents take turns at the desktop: an agent takes it with `take_desktop` and gives it back with `release_desktop`. The hold also ends with the agent's turn, with **Stop** or after a time limit. |
+| Serena | Keeps its project data in private state. Uses the bundled TypeScript language server instead of downloading one. |
+| Semgrep | Scans only inside the Task's workspace and refuses files outside it. Metrics are off. |
+
+## Previews
+
+Agents can open your project's **Preview** in the bundled Playwright to check their work. A Task can also run its own Preview of its work in progress, separate from the project's Preview, within a limit on how many run at once.
+
+## Connect more tools
+
+To add your own HTTP MCP servers, such as a database, a design tool or a hosting provider, see [Tools and MCP](../guides/tools-and-mcp.md).

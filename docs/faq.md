@@ -1,0 +1,75 @@
+# FAQ
+
+## About Orchestra
+
+**What is Orchestra?**
+A Windows desktop app for building software with a team of AI coding agents. You talk to one Agent, the project lead. It plans the work, splits it into Tasks and hands each Task to a subagent running a model you chose. See [How Orchestra works](concepts/how-orchestra-works.md).
+
+**How is it different from using one coding agent directly?**
+One agent works on one thing at a time, in one conversation. Orchestra gives you a lead that splits work across several agents and models in parallel, keeps every Task's instructions, changes and checks on record, recovers stalled work, and merges results with your checks in front of them. You use the agents you already have, each in its own checkout.
+
+**Which operating systems does it run on?**
+x64 Windows 11, and x64 Windows 10 version 2004 or later. There's no macOS or Linux version.
+
+**Is it open source?**
+The source is public, but the owner hasn't chosen a license for Orchestra's own code yet. Third-party components keep their own licenses. See the [README](../README.md#license).
+
+**What does it cost?**
+Orchestra doesn't charge for model use; your providers do, on your accounts. **Usage** in the toolbar shows tokens and spend by model, and **Settings → Token budget** caps what one Task execution may spend.
+
+## Models and agents
+
+**Which models can I use?**
+Claude Code, Codex, GitHub Copilot and Muse Code with your own installation and sign-in, plus Ollama, OpenRouter, NVIDIA Kimi and any OpenAI-compatible API through the bundled OpenCode. See [Team and models](guides/team-and-models.md).
+
+**Can I mix models in one team?**
+Yes. The Agent can use one model and each subagent profile another. Mixing models also helps recovery: a stalled Task can be handed to a subagent of a different model.
+
+**Will Orchestra ever switch my model to another one?**
+No. Orchestra never substitutes a provider or model. If the one you chose can't run, the Task waits and the card tells you why.
+
+**Can it run entirely offline?**
+With a local model through Ollama, agents don't need the internet. Building Orchestra from source, installing agent tools and any hosted model or tool you connect do.
+
+**How many agents work at once?**
+Up to six subagent Tasks per project by default, plus the Agent. Change it in **Settings → Limits → Subagents at once**. Tasks on the same local model server take turns.
+
+## Your code and data
+
+**Does Orchestra change my files directly?**
+Tasks change files in their own checkout under your project's `.orchestra` folder. A result is merged into your project's branch after your checks run. Orchestra never discards your uncommitted or untracked files. See [Workspaces and Git](concepts/workspaces-and-git.md).
+
+**Can I keep working in the project while agents work?**
+Yes. If a merge would touch a file you've changed and not committed, the merge waits and tells you, instead of overwriting your work.
+
+**Does it push to GitHub on its own?**
+No. Nothing goes to a remote unless you ask. Even with GitHub connected, a push or pull request needs a Task that asks for it. See [Review and ship](guides/review-and-ship.md#push-to-github).
+
+**Where is my data, and what leaves my computer?**
+Everything stays in `%USERPROFILE%\.orchestra` and your project folders. Model providers and tool servers you connect receive the context their work needs. Orchestra sends no telemetry. See [Data and storage](reference/data-and-storage.md) and [What leaves your computer](architecture/security-model.md#what-leaves-your-computer).
+
+**Where are my API keys kept?**
+In Windows Credential Manager. You type them into a native Windows prompt, and the app window never sees them.
+
+## Using it
+
+**Do I have to use Mind map, Design and Plan?**
+No. They help with a new product or a large goal. For a fix or a small feature, just ask in chat. See [Project flow](concepts/project-flow.md).
+
+**What happens if I don't answer the Agent?**
+After your wait time, 10 minutes by default, things go ahead under your standing default: a phase review is approved, a plan change accepted, a takeover allowed, and a question goes back to the Agent to decide. See [Recovery](concepts/recovery.md#when-you-dont-answer).
+
+**What if a Task gets stuck?**
+Orchestra retries what it safely can, then names the next recovery step: retry, a fresh subagent of another model, the Agent's takeover with your permission, or a restart. See [Recovery](concepts/recovery.md).
+
+**What happens when I close the window?**
+Orchestra hides in the tray and agents keep working. Use **Quit Orchestra** from the tray icon to exit. When you open a project again, it starts paused until you select **Resume**.
+
+**Can I use it from my phone?**
+Yes, through a small gateway server you run. See [Phone access](guides/phone-access.md).
+
+**Can I script it?**
+The `orchestra` command shows status, chats with the Agent and runs your recovery commands. Add `--json` for scripts. See [Command line](reference/cli.md).
+
+**Can agents control my desktop or browser?**
+Agents use their own tools first. The bundled Windows-MCP lets one agent at a time take the desktop, and gives it back when it's done. Browsers the bundled Playwright opens run hidden unless you turn on **Show browser windows**. See [Tools and MCP](guides/tools-and-mcp.md).

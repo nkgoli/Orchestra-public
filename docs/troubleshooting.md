@@ -1,0 +1,100 @@
+# Troubleshooting
+
+Find the message you see, or the symptom, and follow the fix. Messages are quoted as the app shows them.
+
+**Start here when work stops:**
+
+1. Look at **Waiting on you** above the message box. A question, approval or recovery choice may be waiting for you.
+2. Open **All agents** in Project Chat and expand **Details** on the Task. It says why the Task is waiting.
+3. If the project says **Project paused**, select **Resume** beside the project name.
+4. Still stuck? [Collect diagnostics](#collect-diagnostics).
+
+## Agents and models
+
+| Message or symptom | Fix |
+| --- | --- |
+| **Not installed** on an agent's card | Install that agent on this computer, then restart Orchestra. Orchestra uses your installation; it doesn't install agents for you. |
+| **Sign-in required**; "Sign in to Claude Code from its card in Settings → Agents." | Sign in from the agent's card in **Settings → Agents**. Codex works the same way. |
+| "Install GitHub Copilot, sign in with copilot login, then restart Orchestra." | Install the GitHub Copilot CLI, run `copilot login` in a terminal, then restart Orchestra. |
+| "This installed version of the agent has no ACP server. Update the agent, then restart Orchestra." | Update the agent to a version that supports the Agent Client Protocol. |
+| "The selected model is unavailable. Refresh its provider in Settings > Agents." | Select **Refresh** in **Settings → Agents**, then pick an available model with **Change runtime** in Team setup. |
+| "The provider is rate limited or out of quota. Retry later or update the account." | Wait, or add credit to the provider account. The Agent's stopped turns retry on their own; Tasks retry within their limits. |
+| "Resume the project to use agent runtimes" | Select **Resume** beside the project name. |
+| A model you expect isn't in the picker | In **Settings → Agents**, refresh the provider, check the model is offered for new selections, and select **Save models**. |
+| Two Tasks on one Ollama server run one after another | That's by design: Tasks on a model server on this computer or your network run one at a time per server. Raise it in [`limits.json`](reference/limits.md) if your hardware allows. |
+| An API account test fails | Check the base URL and key. The URL must use `https://` unless the API runs on this computer or your local network. Select **Try again** to test the saved key, or **Replace key**. |
+
+## Tasks and the Agent
+
+| Message or symptom | Fix |
+| --- | --- |
+| "Paused: this execution reached its token budget." | Raise **Tokens per execution** in **Settings → Token budget** if the Task was making progress, then select **Retry**. A retry starts a fresh budget. |
+| A Task on OpenRouter, Ollama, NVIDIA or a custom API stops after many model requests | Raise **Model requests per execution** in **Settings → Token budget**, then retry the Task. |
+| A Task shows **Stale** | It has made no recent progress. Check **Details**; select **Retry** if it's stuck. |
+| A Task keeps failing | Follow the [recovery ladder](concepts/recovery.md): retry the same subagent, hand it to a fresh subagent of another model, let the Agent take over, then **Reset and retry**. |
+| The Agent stopped responding | Select **Retry Agent** in the agent activity list. Turns stopped by a rate limit, a silent model or a lost connection also continue on their own. |
+| The Agent is busy and your message waits | Your messages run before any other queued work, but a running turn finishes first. Send your message anyway: it joins the running turn when the runtime allows. |
+| You want everything to stop | Select **Pause** on the Agent's progress line, or **Stop** on one agent's current step. From a terminal: `npm.cmd run orchestra -- stop <task or agent>`. |
+
+## Changes and merges
+
+| Message | Fix |
+| --- | --- |
+| "The project folder has uncommitted changes to files this merge changes, or changes staged in Git." | Commit or set aside your own changes to those files, then ask the Agent to try again. Orchestra never discards your work to make a merge fit. |
+| "These changes conflict with the project branch." | Ask the Agent to resolve it; the Task's owner repairs the conflict. |
+| "The project folder is not on the project branch." | Switch your folder back to the project's branch. |
+| "Another Git operation was using the project folder. Try again." | Let your own Git command finish, then try again. |
+| "Later changes touched the same lines, so undoing would conflict." | Undo can't apply cleanly. Ask the Agent to reverse the change instead. |
+| "This diff exceeds the review limit (1 MiB or 20,000 lines)." | Inspect the change in Git, using **Copy identifiers** on the **Changes** card. |
+
+## Preview and designs
+
+| Message | Fix |
+| --- | --- |
+| **Nothing to preview yet** | The project has nothing runnable yet. Ask the Agent for a web app it can preview. |
+| **Needs attention**; "Preview couldn't start" | Select **Reload preview**, or ask the Agent to check how the app starts. |
+| "The preview server has stopped. Reload to start it again." | Select **Reload preview**. |
+| "Showing HTML designs needs Orchestra's browser, which isn't set up on this computer." | Select **Install agent tools** in **Settings → General**. |
+| A theme doesn't seem to apply | Save your own edits first: a theme applies to the saved design. A wireframe shows no theme until you turn off **Wireframe** under **Look**. |
+
+## Settings, tools and phone
+
+| Message or symptom | Fix |
+| --- | --- |
+| "Agent tools aren't installed yet." | Select **Install agent tools** in **Settings → General**, or **Use downloaded packs…**. |
+| An MCP server won't connect | See [Tools and MCP](guides/tools-and-mcp.md#if-it-doesnt-connect). |
+| Phone access errors | See [Phone access](guides/phone-access.md#if-it-doesnt-work). |
+| A remote computer won't connect | See [Remote machines](guides/remote-machines.md#if-it-doesnt-connect). |
+| "GitHub CLI is unavailable." or "No authenticated GitHub CLI account is available." | Install the GitHub CLI and run `gh auth login`, then select **Refresh GitHub status** in **Settings → Project GitHub**. |
+| An edit to `limits.json` has no effect | The file is read when Orchestra starts, so restart it. Unknown keys, keys that belong in Settings and invalid values are skipped. See [Limits](reference/limits.md#using-limitsjson). |
+| The `orchestra` command exits with code 3 | Orchestra isn't running. Start it, then run the command again. |
+
+## Building from source
+
+| Message | Fix |
+| --- | --- |
+| "Orchestra has active work. Let its Tasks finish before rebuilding." | Let the Tasks finish, or pause the project, then run `npm.cmd run dev:refresh` again. |
+| "Run the Development rebuild from an external PowerShell window…" | Run the rebuild from a PowerShell window outside Orchestra, not from an agent's Task. |
+| "This older service cannot stop gracefully…" | Let its Tasks finish, then run `npm.cmd run dev:refresh -- -StopLegacyService` once. |
+| "Windows refused to register the Development package…" | `reset-orchestra-development.ps1` registers a package, which needs Windows Developer Mode: **Settings → System → For developers**. |
+| A tool isn't found after installing it | Open a new PowerShell window so it picks up the updated PATH. |
+
+See [Development setup](../DEVELOPMENT.md) for prerequisites.
+
+## Collect diagnostics
+
+Orchestra's logs are content-free: they hold identifiers, outcomes and timings, never prompts, code, credentials, paths, URLs or model output. Many error messages show a **Diagnostic ID** that finds the matching records.
+
+1. Copy the diagnostic ID from the message.
+2. Open **Settings → Data & support**. Under **Local support bundle**, paste it into **Diagnostic ID**.
+3. Optionally, open **Narrow the diagnostic scope** to change the time window or record count.
+4. Select **Preview bundle** and check what's included and what's always left out.
+5. Select **Save support bundle…** and choose where to save it.
+
+The bundle is saved on your computer and never uploaded; share it only if you choose to. The raw logs are in `%USERPROFILE%\.orchestra\logs`. See [Data and storage](reference/data-and-storage.md).
+
+## Still stuck?
+
+- Read the [FAQ](faq.md).
+- For a security problem, follow the [security policy](../SECURITY.md) instead of opening a public issue.
+- Otherwise, open an issue with the steps to reproduce, the message you saw and its diagnostic ID. Don't attach prompts, code or credentials.

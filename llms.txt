@@ -1,0 +1,61 @@
+# Orchestra
+
+> Orchestra is a Windows desktop app for building software with a team of AI coding agents. You talk to one Agent, the project lead, which plans the work, splits it into Tasks and assigns each Task to a subagent running a model you chose (Claude Code, Codex, GitHub Copilot, Muse Code, or Ollama, OpenRouter, NVIDIA Kimi and OpenAI-compatible APIs through OpenCode). A local service records every message, Task, change and check as events in SQLite on your computer.
+
+Key facts:
+
+- Runs on x64 Windows 10 (version 2004 or later) and Windows 11. Data lives in `%USERPROFILE%\.orchestra`; Task checkouts live in each project's `.orchestra` folder.
+- The service never invents work or chooses an owner: the human and the Agent decide; Orchestra validates, records and runs the bookkeeping.
+- Agents run over the Agent Client Protocol (ACP); tools reach them over the Model Context Protocol (MCP).
+- Orchestra sends no telemetry. Logs are content-free. Credentials are kept in Windows Credential Manager.
+
+## Get started
+
+- [Install](docs/get-started/install.md): requirements, signed release or source build, and the agents you need
+- [Your first project](docs/get-started/first-project.md): connect the Agent, ask for one change and check the result
+- [From idea to plan](docs/get-started/idea-to-plan.md): Mind map, Design, Plan and Code, step by step
+
+## Concepts
+
+- [How Orchestra works](docs/concepts/how-orchestra-works.md): the mental model, who decides what, and the life of a request
+- [Agents and Tasks](docs/concepts/agents-and-tasks.md): the Agent, subagent profiles, the Task lifecycle and how results settle
+- [Project flow](docs/concepts/project-flow.md): Mind map › Design › Plan › Code
+- [Workspaces and Git](docs/concepts/workspaces-and-git.md): checkouts, merges and project output
+- [Recovery](docs/concepts/recovery.md): automatic retries, the recovery ladder and human defaults
+
+## Guides
+
+- [Team and models](docs/guides/team-and-models.md): set up the Agent and subagent profiles, connect providers
+- [Working with the Agent](docs/guides/working-with-the-agent.md): requests, steering, attachments and decisions
+- [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices and pictures
+- [Plans and review](docs/guides/plans-and-review.md): phases, plan editing, approval and phase reviews
+- [Review and ship](docs/guides/review-and-ship.md): checks, the Changes card, Preview, deliverables and GitHub
+- [Tools and MCP](docs/guides/tools-and-mcp.md): bundled tools, your own MCP servers and agents' own tools
+- [Phone access](docs/guides/phone-access.md): deploy the gateway and pair a phone
+- [Remote machines](docs/guides/remote-machines.md): share agents between Orchestra computers
+
+## Reference
+
+- [Settings](docs/reference/settings.md): every Settings tab
+- [Limits](docs/reference/limits.md): all adjustable limits with defaults and ranges, and limits.json
+- [Command line](docs/reference/cli.md): the orchestra command, options and exit codes
+- [Keyboard shortcuts](docs/reference/keyboard-shortcuts.md)
+- [Bundled tools](docs/reference/bundled-tools.md): versions and protections
+- [Data and storage](docs/reference/data-and-storage.md): files, credentials, logs and backups
+- [Glossary](docs/reference/glossary.md): terms, and older names used in the source code
+
+## Architecture
+
+- [Overview](docs/architecture/overview.md): system context, containers and principles
+- [Request lifecycle](docs/architecture/request-lifecycle.md): sequence diagrams from message to merged result
+- [Events and state](docs/architecture/events-and-state.md): event store, projections, fences and effect certainty
+- [Agent runtime](docs/architecture/agent-runtime.md): runtimes, sessions, prompts and tools
+- [Security model](docs/architecture/security-model.md): trust boundaries and what leaves the computer
+
+## Optional
+
+- [Troubleshooting](docs/troubleshooting.md): messages, causes, fixes and diagnostics
+- [FAQ](docs/faq.md)
+- [Development setup](DEVELOPMENT.md): build and test from source
+- [Contributing](CONTRIBUTING.md): repository layout and codebase rules
+- [Security policy](SECURITY.md)

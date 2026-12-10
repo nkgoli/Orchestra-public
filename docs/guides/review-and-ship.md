@@ -1,0 +1,92 @@
+# Review and ship
+
+When a subagent submits a result that changes files, Orchestra runs your checks and merges it into the project's branch. This guide covers what you can inspect along the way, how to try the result, and how to get it to GitHub. [Workspaces and Git](../concepts/workspaces-and-git.md) explains where the changes are made.
+
+```mermaid
+flowchart LR
+    sub["Subagent submits<br/>a result"] --> checks{"Your checks"}
+    checks -- "pass, or failures<br/>don't hold merges" --> merge["Merged into<br/>the project branch"]
+    checks -- "fail, and failures<br/>hold merges" --> held["Not merged<br/>owner repairs"]
+    merge --> card["Changes card<br/>in Project Chat"]
+    card --> inspect["Show changed files<br/>Review changes"]
+    card --> preview["Open Preview"]
+    card --> undo["Undo request"]
+    merge --> push["Push or pull request<br/>when you ask"]
+```
+
+## Checks
+
+Checks are commands that run on every submitted result: tests, lint, a type check or a build. Set them per project in **Settings → Checks**:
+
+1. Add each command under **Command**, or pick from **Suggested checks**. Orchestra never adds a check on its own.
+2. Choose **When a check fails**. With **Hold the merge when a check fails** on, a failing result isn't merged and its owner repairs it. With it off, results merge anyway and the failure shows on the result's **Changes** card.
+3. Set **Stop a check after** to a time limit in minutes, and select **Save**.
+
+Checks run in their own checkout, `<project>\.orchestra\checks\repository`, so they never touch your working files. They run in order; once one fails, the rest show "Not run, because an earlier check did not pass." Agents also run their own checks while they work. Yours are the ones that gate the merge.
+
+## The Changes card
+
+Each request that changes files posts a **Changes** card in Project Chat. Its status reads **Merged into** *branch*, **Not merged yet** or **Not merged**.
+
+![A Changes card under the Agent's reply. It reads Merged into main, names the Task, lists two passed checks, Tests and Lint, and offers Show check output, Show changed files, Review changes, Undo request and Copy identifiers.](../images/project-chat.png)
+
+*A Changes card after a merge: the checks that ran, and the actions you can take.*
+
+| Action | What it does |
+| --- | --- |
+| **Show changed files** | Lists the files the request changed, with line counts. |
+| **Review changes** | Opens a read-only diff. Diffs over 1 MiB or 20,000 lines aren't shown, rather than shown partly. |
+| **Show check output** | Shows each check's output for this result. |
+| **Copy identifiers** | Copies the full candidate, commit and branch identifiers, for Git or a bug report. |
+| **Undo request** | Adds one commit that reverses every merge of this request on the project branch. History keeps both the merge and the undo. |
+
+Undo refuses when later changes touched the same lines; nothing changes, and you can ask the Agent to sort it out.
+
+### When a merge doesn't happen
+
+| The card says | What to do |
+| --- | --- |
+| The project folder has uncommitted changes to files this merge changes, or changes staged in Git. | Commit or set aside your own changes to those files, then ask the Agent to try again. |
+| These changes conflict with the project branch. | Ask the Agent to resolve it. The Task's owner repairs the conflict. |
+| The project folder is not on the project branch. | Switch your folder back to the project's branch. |
+| Another Git operation was using the project folder. | Wait for your own Git command to finish, then try again. |
+
+Orchestra never discards your uncommitted or untracked files to make a merge work.
+
+## Try it in Preview
+
+Select **Open Preview** in the toolbar to run what the team built. Preview starts the project's app on this computer and shows it as soon as its server answers.
+
+| Preview shows | Meaning |
+| --- | --- |
+| **Preparing preview**, **Starting server** | It's starting. |
+| **Live** | The app is running. Use it as you would in a browser. |
+| **Needs attention** | It couldn't start. Reload to try again, or ask the Agent to check how the app starts. |
+| **Stopped** | The server stopped. **Reload preview** starts it again. |
+| **Nothing to preview yet** | The project has nothing runnable yet. When the Agent delivers something you can run, it opens here. |
+
+Subagents can also run a Preview of their own Task to test their work, without changing yours. Updating the project's Preview to a new result is a Task the Agent files.
+
+## Deliverables and evidence
+
+Not every result is code.
+
+- A report, an image or an exported file appears as a delivery card in Project Chat. Find it later under **Artifacts → Deliverables**.
+- Check results and other proof appear under **Artifacts → Evidence**.
+- In **View → Work**, a Task's **Result** shows its report, any **Check references** and the risks its owner reported.
+
+## Push to GitHub
+
+Orchestra merges into your local project branch. Nothing goes to a remote unless you ask.
+
+1. In **Settings → Project GitHub**, select **Connect GitHub**. Orchestra uses your GitHub CLI login; run `gh auth login` in a terminal first if you haven't. For an advanced setup, a protected token is also supported.
+2. Enter the owner and repository name, not a URL.
+3. Ask the Agent, for example: "Push the project branch to GitHub and open a pull request for this change."
+
+Connecting GitHub doesn't let agents push or publish on their own; that still needs a Task that asks for it. The connection's **Enabled operations** lists what it allows: reading the repository, and reading or writing issues and pull requests. **Disconnect GitHub** removes the project's connection; your GitHub CLI login stays.
+
+## Related
+
+- [Settings → Checks](../reference/settings.md#checks)
+- [Workspaces and Git](../concepts/workspaces-and-git.md)
+- [Troubleshooting](../troubleshooting.md)
