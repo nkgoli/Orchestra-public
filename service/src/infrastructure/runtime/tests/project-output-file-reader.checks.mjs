@@ -1,0 +1,98 @@
+/** Checks project-relative text and media reads, attempt selection, and traversal/format limits. */
+
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ProjectOutputFileError,
+  ProjectOutputFileReader,
+} from "../../../../dist/infrastructure/runtime/index.js";
+import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+
+/** Exercises temporary output files and a junction escape without opening an installed project workspace. */
+export async function verifyContract() {
+  await assertContractCase("ADR-075: project output file reads are bounded and project-relative", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "orchestra-output-reader-"));
+    const root = join(parent, "output");
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.html"), "<h1>SprintFlow</h1>");
+    await writeFile(join(root, "payload.bin"), Buffer.from([0, 1, 2]));
+    const reader = new ProjectOutputFileReader((projectId, attemptId) =>
+      projectId === "project:one" && (attemptId === undefined || attemptId === "attempt:current") ? root : undefined,
+    );
+    try {
+      const file = await reader.read("project:one", "src/index.html");
+      assert.deepEqual(file, {
+        relativePath: "src/index.html",
+        content: "<h1>SprintFlow</h1>",
+        mediaType: "text/html",
+        language: "html",
+        byteLength: 19,
+        truncated: false,
+      });
+      await assert.rejects(
+        reader.read("project:one", "../outside.txt"),
+        (error) =>
+          error instanceof ProjectOutputFileError &&
+          error.code === "OUTPUT_FILE_PATH_REFUSED",
+      );
+      await assert.rejects(
+        reader.read("project:one", "payload.bin"),
+        (error) =>
+          error instanceof ProjectOutputFileError &&
+          error.code === "OUTPUT_FILE_FORMAT_UNSUPPORTED",
+      );
+      await assert.rejects(
+        reader.read("project:other", "src/index.html"),
+        (error) =>
+          error instanceof ProjectOutputFileError &&
+          error.code === "OUTPUT_FILE_ROOT_UNAVAILABLE",
+      );
+      // UI-160/166: binary previews are separate from the frozen text response.
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+      const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+      const jpeg = Buffer.from([255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 17, 0, 255, 217]);
+      // ADR-488: WebP in each of its three forms: lossless (VP8L), lossy (VP8) and extended (VP8X), each one pixel.
+      const webp = Buffer.from("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==", "base64");
+      const riff = (chunk, body) => Buffer.concat([Buffer.from("RIFF"), Buffer.from([body.length + 12, 0, 0, 0]), Buffer.from("WEBP"), Buffer.from(chunk),
+        Buffer.from([body.length, 0, 0, 0]), body]);
+      const lossy = riff("VP8 ", Buffer.from([0x30, 0x01, 0x00, 0x9d, 0x01, 0x2a, 0x01, 0x00, 0x01, 0x00, 0, 0]));
+      const extended = (width, height) => riff("VP8X", Buffer.from([0x10, 0, 0, 0, (width - 1) & 0xff, ((width - 1) >> 8) & 0xff, ((width - 1) >> 16) & 0xff,
+        (height - 1) & 0xff, ((height - 1) >> 8) & 0xff, ((height - 1) >> 16) & 0xff]));
+      for (const [name, bytes, mediaType] of [["plot.PNG", png, "image/png"], ["plot.jpg", jpeg, "image/jpeg"], ["plot.jpeg", jpeg, "image/jpeg"], ["plot.gif", gif, "image/gif"],
+        ["photo.webp", webp, "image/webp"], ["lossy.WEBP", lossy, "image/webp"], ["extended.webp", extended(1, 1), "image/webp"],
+        ["report.pdf", Buffer.from("%PDF-1.7\nfixture\n%%EOF"), "application/pdf"]]) {
+        await writeFile(join(root, name), bytes);
+        const file = await reader.readMedia("project:one", name, "attempt:current");
+        assert.equal(file.mediaType, mediaType);
+        assert.deepEqual(file.content, bytes);
+        await assert.rejects(reader.read("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      }
+      await writeFile(join(root, "large.pdf"), Buffer.alloc(30 * 1_048_576 + 1));
+      await writeFile(join(root, "spoof.png"), "<svg onload='fail()'></svg>");
+      const huge = Buffer.from(png);
+      huge.writeUInt32BE(100_000, 16);
+      await writeFile(join(root, "huge.png"), huge);
+      await writeFile(join(root, "empty.gif"), "");
+      // A WebP is read only when its header says WebP and its canvas is within bounds.
+      await writeFile(join(root, "spoof.webp"), png);
+      await writeFile(join(root, "giant.webp"), extended(20_000, 20_000));
+      await writeFile(join(root, "unknown.webp"), riff("ALPH", Buffer.alloc(14)));
+      for (const name of ["spoof.webp", "giant.webp", "unknown.webp"]) {
+        await assert.rejects(reader.readMedia("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" }, name);
+      }
+      for (const [path, code] of [["../outside.png", "OUTPUT_FILE_PATH_REFUSED"], ["/absolute.png", "OUTPUT_FILE_PATH_REFUSED"], ["C:/absolute.png", "OUTPUT_FILE_PATH_REFUSED"], ["src", "OUTPUT_FILE_PATH_REFUSED"], ["src/index.html", "OUTPUT_FILE_FORMAT_UNSUPPORTED"], ["spoof.png", "OUTPUT_FILE_FORMAT_UNSUPPORTED"], ["huge.png", "OUTPUT_FILE_FORMAT_UNSUPPORTED"], ["empty.gif", "OUTPUT_FILE_FORMAT_UNSUPPORTED"], ["large.pdf", "OUTPUT_FILE_TOO_LARGE"], ["missing.png", "OUTPUT_FILE_NOT_FOUND"]]) {
+        await assert.rejects(reader.readMedia("project:one", path), { code });
+      }
+      await assert.rejects(reader.readMedia("project:one", "plot.PNG", "attempt:stale"), { code: "OUTPUT_FILE_ROOT_UNAVAILABLE" });
+      await assert.rejects(reader.readMedia("project:hidden", "plot.PNG"), { code: "OUTPUT_FILE_ROOT_UNAVAILABLE" });
+      await mkdir(join(parent, "outside"));
+      await writeFile(join(parent, "outside", "plot.png"), png);
+      await symlink(join(parent, "outside"), join(root, "escape"), "junction");
+      await assert.rejects(reader.readMedia("project:one", "escape/plot.png"), { code: "OUTPUT_FILE_PATH_REFUSED" });
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+}

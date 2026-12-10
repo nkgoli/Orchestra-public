@@ -1,0 +1,43 @@
+{
+  "id": "storefront",
+  "name": "Storefront",
+  "summary": "An outdoor gear shop with illustrated shelters, a capacity and weight comparison, a product page and a sample checkout with an order receipt.",
+  "fits": [
+    "shops"
+  ],
+  "device": "desktop",
+  "theme": "nature",
+  "screens": [
+    {
+      "id": "catalog",
+      "title": "Catalog"
+    },
+    {
+      "id": "product",
+      "title": "Product"
+    },
+    {
+      "id": "bag",
+      "title": "Shopping bag"
+    },
+    {
+      "id": "checkout",
+      "title": "Review order"
+    },
+    {
+      "id": "receipt",
+      "title": "Order receipt"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/storefront/1.html",
+      "public/examples/templates/storefront/2.html"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:work-item-resolution:v1",
+  "title": "Work Item Resolution v1",
+  "description": "A typed resolution generation (baseline 6.7, 14.11). Supersession over overwrite — reopen appends a new generation. Only `verify-resolution` changes state; a proposal alone does not (14.11). Additive-only after M0 freeze.",
+  "type": "object",
+  "required": ["workItemId", "generation", "code", "summaryRef", "proposedBy", "verifiedBy", "policyDecisionId", "resolvedAt"],
+  "properties": {
+    "workItemId": { "type": "string", "minLength": 1 },
+    "generation": { "type": "integer", "minimum": 1 },
+    "code": {
+      "type": "string",
+      "enum": ["COMPLETED", "FIXED", "VERIFIED", "DUPLICATE", "WONT_DO", "OBSOLETE", "CANNOT_REPRO", "NOT_APPLICABLE", "SUPERSEDED", "FAILED"]
+    },
+    "summaryRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "evidenceRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+    "checkVersionRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+    "proposedBy": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+    "verifiedBy": {
+      "type": "array",
+      "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+      "description": "Independent verifiers; the owner cannot self-verify a required gate (SoD, 6.7)."
+    },
+    "policyDecisionId": { "type": "string", "minLength": 1 },
+    "resolvedAt": { "type": "string", "format": "date-time" },
+    "supersedesGeneration": { "type": "integer", "minimum": 1 }
+  }
+}

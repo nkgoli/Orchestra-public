@@ -1,0 +1,1268 @@
+/*
+ * ADR-360/UI-175: the design canvas and the design's own blocks, wherever the canvas draws them:
+ * in Design mode's editor and, read only, on a phase review (ADR-360 step 4). Design mode's bar,
+ * screens and Look panel keep their styles in design-workspace.css.
+ */
+/* The canvas: palette and outline, the screen at its device's width, and the chosen block's fields. */
+.design-editor {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: 188px minmax(0, 1fr) 248px;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  min-height: 0;
+  margin: 8px 0 12px;
+}
+
+/* ADR-390: the editor takes the height left under Design mode's bars, so the palette, the canvas and the fields each scroll on their own
+   and a screen's bars stay in view. Puck's root, and the wrapper inside it, pass that height down. */
+.design-workspace > .Puck { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
+.design-workspace > .Puck > div:not(#puck-portal-root) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+
+.design-editor__palette,
+.design-editor__fields {
+  min-height: 0;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  background: var(--o-surface);
+}
+
+.design-editor__palette h2 {
+  margin: 4px 2px 6px;
+  color: var(--o-ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.design-editor__palette h2 + * { margin-bottom: 12px; }
+
+/* Puck's palette: the catalog's blocks as compact labels, two to a row. */
+.design-editor__palette [data-puck-drawer] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.design-palette__item {
+  overflow: hidden;
+  padding: 5px 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: grab;
+}
+
+/* NFR-UX-001: the editor's palette items are focusable; Puck's own styles drop the ring, so it is drawn here as everywhere else. */
+.design-workspace [data-puck-drawer-item]:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; border-radius: 6px; }
+
+.design-palette__item:hover {
+  border-color: var(--o-accent);
+  background: var(--o-accent-soft);
+}
+
+.design-editor__hint {
+  margin: 10px 6px;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+}
+
+/* ADR-390: the This place field: a placed component's settings in words, each removable, and a setting added by block, property and value. */
+.design-settings-field { display: grid; gap: 6px; font-size: 12px; }
+.design-settings-field p { margin: 0; color: var(--o-ink-muted); }
+.design-settings-field ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.design-settings-field li { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--o-ink); }
+.design-settings-field li span { min-width: 0; overflow-wrap: anywhere; }
+.design-settings-field__add { display: grid; gap: 4px; }
+
+.design-settings-field select,
+.design-settings-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+}
+
+.design-settings-field button {
+  justify-self: start;
+  padding: 3px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.design-settings-field button:disabled { cursor: default; opacity: 0.5; }
+
+/* ADR-389 stage B: the Picture field: the picture shown, Choose and None, and the project's pictures to choose from. */
+.design-picture-field { display: grid; gap: 6px; }
+
+.design-picture-field__current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--o-ink);
+  font-size: 12px;
+}
+
+.design-picture-field__current span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.design-picture-field__thumb {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--o-surface-soft);
+  object-fit: cover;
+}
+
+.design-picture-field__actions { display: flex; gap: 6px; }
+
+.design-picture-field__actions button,
+.design-picture-field__choices p button {
+  padding: 3px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.design-picture-field__choices {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+}
+
+.design-picture-field__choices p { margin: 8px; color: var(--o-ink-muted); font-size: 12px; }
+.design-picture-field__choices ul { margin: 0; padding: 4px; list-style: none; }
+
+.design-picture-field__choices li button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.design-picture-field__choices li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-picture-field__choices li button small { color: var(--o-ink-muted); }
+
+.design-picture-field__choices li button:hover,
+.design-picture-field__choices li button[aria-pressed="true"] { background: var(--o-accent-soft); }
+
+.design-canvas {
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--o-surface-soft);
+}
+
+.design-canvas--read {
+  flex: 1 1 auto;
+  margin: 8px 0 12px;
+}
+
+.design-canvas__frame {
+  width: 100%;
+  max-width: 1280px;
+}
+
+.design-device--tablet .design-canvas__frame { max-width: 768px; }
+.design-device--phone .design-canvas__frame { max-width: 390px; }
+/* ADR-402: Web fills the canvas, as a browser window does. */
+.design-device--web .design-canvas__frame { max-width: none; }
+
+/*
+ * ADR-402: in Design mode Desktop, Tablet and Phone keep their own width, so a screen wraps the same however wide the canvas is.
+ * A narrower canvas scales the screen down while it is drawn to read, and scrolls while it is edited. Auto margins centre it
+ * without hiding the part of a wider screen that would otherwise fall off the left edge.
+ */
+.design-canvas--fit { justify-content: flex-start; align-items: flex-start; }
+.design-canvas--fit > .design-canvas__fit,
+.design-canvas--fit > .design-canvas__frame { flex: none; margin-inline: auto; }
+.design-canvas--fit .design-canvas__frame { max-width: none; transform-origin: top left; }
+.design-canvas__fit { overflow: hidden; }
+
+/* Puck's panels follow the explicit dark theme. */
+:root[data-theme="dark"] .design-editor__palette,
+:root[data-theme="dark"] .design-editor__fields {
+  --puck-color-white: var(--o-surface);
+  --puck-color-black: var(--o-ink);
+  --puck-color-grey-01: #fafafa;
+  --puck-color-grey-02: #f0f0f0;
+  --puck-color-grey-03: #dcdcdc;
+  --puck-color-grey-04: #c3c3c3;
+  --puck-color-grey-05: #ababab;
+  --puck-color-grey-06: #949494;
+  --puck-color-grey-07: #767676;
+  --puck-color-grey-08: #5a5a5a;
+  --puck-color-grey-09: #45493f;
+  --puck-color-grey-10: #33372e;
+  --puck-color-grey-11: #2b2f27;
+  --puck-color-grey-12: #252821;
+}
+
+/* The design's own look: every block reads the screen's token variables. */
+.design-screen {
+  --design-positive: #16a34a;
+  /* ADR-403: words take the ink of the fill they sit on (designTokenStyle sets each fill's ink); the screen's is its background's. */
+  --design-ink: var(--design-on-background, var(--design-text));
+  --design-ink-muted: var(--design-on-background-muted, var(--design-muted));
+  --design-link: var(--design-on-background-link, var(--design-primary));
+}
+
+/* ADR-403: each font a design names, bundled ones first with a system face to fall back on (design-fonts.css loads them). ADR-484: a
+   theme card in Design mode's Themes shows its theme's faces from the same families. */
+.design-screen,
+.design-theme-card__preview {
+  --design-family-sans: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-serif: ui-serif, Georgia, "Times New Roman", serif;
+  --design-family-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --design-family-rounded: "Nunito Variable", ui-rounded, "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --design-family-inter: "Inter Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-outfit: "Outfit Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-space-grotesk: "Space Grotesk Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-playfair-display: "Playfair Display Variable", ui-serif, Georgia, serif;
+  --design-family-bebas-neue: "Bebas Neue", "Arial Narrow", Impact, sans-serif;
+  --design-family-caveat: "Caveat Variable", "Segoe Print", "Comic Sans MS", cursive;
+  /* ADR-479: ten more bundled families. */
+  --design-family-instrument-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --design-family-instrument-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-newsreader: "Newsreader Variable", ui-serif, Georgia, serif;
+  --design-family-bitter: "Bitter Variable", ui-serif, Georgia, serif;
+  --design-family-bricolage-grotesque: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-manrope: "Manrope Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-dm-sans: "DM Sans Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-sora: "Sora Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-ibm-plex-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --design-family-jetbrains-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+.design-screen {
+  min-height: 480px;
+  border-radius: 6px;
+  background: var(--design-background);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.14);
+  color: var(--design-text);
+  font-size: 15px;
+  line-height: 1.45;
+  /* P10DESIGN-08: a word too long for its line breaks rather than running off the screen, and phone-width rules ask the screen's
+     width. A frame that would take its width from the screen gets the widest device's, which the frame's own limit narrows. */
+  overflow-wrap: break-word;
+  container: design-screen / inline-size;
+  contain-intrinsic-inline-size: 1280px;
+  /* ADR-390: the screen holds what is fixed inside it, such as a dialog drawn over it. */
+  contain: layout;
+}
+
+/* ADR-390: a screen is drawn at least as tall as its device's view: its top bar first, then its content, and its bottom bar at its bottom
+   edge. A component's canvas keeps the screen's plain frame. */
+.design-screen--viewport { display: flex; flex-direction: column; min-height: 800px; }
+.design-device--tablet .design-screen--viewport { min-height: 1024px; }
+.design-device--phone .design-screen--viewport { min-height: 844px; }
+.design-screen__content { display: flex; flex: 1 0 auto; flex-direction: column; }
+.design-screen__content > * { flex: 1 0 auto; }
+
+/* The bars stay in view while the screen scrolls, drawn on the screen's background above its content. */
+.design-screen__bar { position: sticky; z-index: 3; background: var(--design-background); }
+.design-screen__bar--top { top: 0; }
+.design-screen__bar--bottom { bottom: 0; }
+/* A bar without blocks is left out when the screen is drawn to read; while editing, it is a drop area that says what it is for. */
+.design-canvas--read .design-screen__bar:empty { display: none; }
+.design-editor .design-screen__bar:empty { display: grid; place-items: center; }
+.design-editor .design-screen__bar:empty::before { padding: 0 12px; color: var(--design-muted); font-size: 12px; text-align: center; }
+.design-editor .design-screen__bar--top:empty::before { content: "Top bar: blocks here stay at the top, such as an app bar"; }
+.design-editor .design-screen__bar--bottom:empty::before { content: "Bottom bar: blocks here stay at the bottom, such as a tab bar"; }
+
+.design-font--sans { font-family: var(--design-family-sans); }
+.design-font--serif { font-family: var(--design-family-serif); }
+.design-font--mono { font-family: var(--design-family-mono); }
+.design-font--rounded { font-family: var(--design-family-rounded); }
+.design-font--inter { font-family: var(--design-family-inter); }
+.design-font--outfit { font-family: var(--design-family-outfit); }
+.design-font--space-grotesk { font-family: var(--design-family-space-grotesk); }
+.design-font--playfair-display { font-family: var(--design-family-playfair-display); }
+.design-font--bebas-neue { font-family: var(--design-family-bebas-neue); }
+.design-font--caveat { font-family: var(--design-family-caveat); }
+.design-font--instrument-serif { font-family: var(--design-family-instrument-serif); }
+.design-font--instrument-sans { font-family: var(--design-family-instrument-sans); }
+.design-font--newsreader { font-family: var(--design-family-newsreader); }
+.design-font--bitter { font-family: var(--design-family-bitter); }
+.design-font--bricolage-grotesque { font-family: var(--design-family-bricolage-grotesque); }
+.design-font--manrope { font-family: var(--design-family-manrope); }
+.design-font--dm-sans { font-family: var(--design-family-dm-sans); }
+.design-font--sora { font-family: var(--design-family-sora); }
+.design-font--ibm-plex-sans { font-family: var(--design-family-ibm-plex-sans); }
+.design-font--jetbrains-mono { font-family: var(--design-family-jetbrains-mono); }
+
+/* ADR-403: headings, quotes, stat values and nav bar titles draw in the heading font. Bebas Neue has one weight, which is never faked bolder. */
+.design-heading-font--sans { --design-heading-family: var(--design-family-sans); }
+.design-heading-font--serif { --design-heading-family: var(--design-family-serif); }
+.design-heading-font--mono { --design-heading-family: var(--design-family-mono); }
+.design-heading-font--rounded { --design-heading-family: var(--design-family-rounded); }
+.design-heading-font--inter { --design-heading-family: var(--design-family-inter); }
+.design-heading-font--outfit { --design-heading-family: var(--design-family-outfit); }
+.design-heading-font--space-grotesk { --design-heading-family: var(--design-family-space-grotesk); }
+.design-heading-font--playfair-display { --design-heading-family: var(--design-family-playfair-display); }
+.design-heading-font--bebas-neue { --design-heading-family: var(--design-family-bebas-neue); }
+.design-heading-font--caveat { --design-heading-family: var(--design-family-caveat); }
+.design-heading-font--instrument-serif { --design-heading-family: var(--design-family-instrument-serif); }
+.design-heading-font--instrument-sans { --design-heading-family: var(--design-family-instrument-sans); }
+.design-heading-font--newsreader { --design-heading-family: var(--design-family-newsreader); }
+.design-heading-font--bitter { --design-heading-family: var(--design-family-bitter); }
+.design-heading-font--bricolage-grotesque { --design-heading-family: var(--design-family-bricolage-grotesque); }
+.design-heading-font--manrope { --design-heading-family: var(--design-family-manrope); }
+.design-heading-font--dm-sans { --design-heading-family: var(--design-family-dm-sans); }
+.design-heading-font--sora { --design-heading-family: var(--design-family-sora); }
+.design-heading-font--ibm-plex-sans { --design-heading-family: var(--design-family-ibm-plex-sans); }
+.design-heading-font--jetbrains-mono { --design-heading-family: var(--design-family-jetbrains-mono); }
+/* Bebas Neue and Instrument Serif have one weight each, which is never faked bolder. */
+.design-font--bebas-neue, .design-heading-font--bebas-neue, .design-font--instrument-serif, .design-heading-font--instrument-serif { font-synthesis: none; }
+
+.design-heading,
+.design-variant--quote,
+.design-stat__value,
+.design-navbar > strong { font-family: var(--design-heading-family, inherit); }
+
+/* ADR-403: the type scale: compact sets smaller, expressive larger and further apart; headings' display sizes follow it too. */
+.design-scale--compact { --design-scale-factor: 0.9; font-size: 14px; line-height: 1.4; }
+.design-scale--expressive { --design-scale-factor: 1.15; font-size: 16px; line-height: 1.55; }
+
+.design-stack {
+  display: flex;
+  gap: calc(var(--design-gap, 2) * var(--design-spacing));
+  min-height: 24px;
+  padding: calc(var(--design-pad, 0) * var(--design-spacing));
+}
+
+.design-stack--column { flex-direction: column; }
+.design-stack--row { flex-direction: row; }
+.design-stack--wrap { flex-wrap: wrap; }
+/* ADR-390: a row that scrolls sideways, as a carousel does: its blocks keep their width, and cards, images, stacks, grids and maps take
+   about two thirds of the row, so the next one shows at its edge; drawn alone or in the editor's block wrappers. */
+.design-stack--scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.design-stack--scroll::-webkit-scrollbar { display: none; }
+.design-stack--scroll > * { flex: none; }
+.design-stack--scroll > :is(.design-card, .design-image, .design-stack, .design-grid, .design-map),
+.design-stack--scroll > :has(> :is(.design-card, .design-image, .design-stack, .design-grid, .design-map)) { width: 68%; }
+/* P10DESIGN-08: in a crowded row, buttons, words and stacks give up width before the row runs off the screen, drawn alone or in the
+   editor's block wrappers. */
+.design-stack--row > :is(.design-button, .design-text, .design-heading, .design-stack),
+.design-stack--row > :has(> :is(.design-button, .design-text, .design-heading, .design-stack)) { min-width: 0; }
+.design-align--stretch { align-items: stretch; }
+.design-align--start { align-items: flex-start; }
+.design-align--center { align-items: center; }
+.design-align--end { align-items: flex-end; }
+.design-justify--start { justify-content: flex-start; }
+.design-justify--center { justify-content: center; }
+.design-justify--end { justify-content: flex-end; }
+.design-justify--between { justify-content: space-between; }
+.design-rounded { border-radius: var(--design-radius); }
+.design-border { border: 1px solid color-mix(in srgb, var(--design-muted) 40%, transparent); }
+
+/* ADR-403: a fill sets the ink of the words on it, light on a dark fill and dark on a light one, as designTokenStyle computes. */
+.design-bg--primary { --design-ink: var(--design-on-primary); --design-ink-muted: var(--design-on-primary-muted); --design-link: var(--design-on-primary-link); background: var(--design-primary); }
+.design-bg--background { --design-ink: var(--design-on-background); --design-ink-muted: var(--design-on-background-muted); --design-link: var(--design-on-background-link); background: var(--design-background); }
+.design-bg--surface { --design-ink: var(--design-on-surface); --design-ink-muted: var(--design-on-surface-muted); --design-link: var(--design-on-surface-link); background: var(--design-surface); }
+.design-bg--text { --design-ink: var(--design-on-text); --design-ink-muted: var(--design-on-text-muted); --design-link: var(--design-on-text-link); background: var(--design-text); }
+.design-bg--muted { --design-ink: var(--design-on-muted); --design-ink-muted: var(--design-on-muted-muted); --design-link: var(--design-on-muted-link); background: var(--design-muted); }
+.design-bg--accent { --design-ink: var(--design-on-accent); --design-ink-muted: var(--design-on-accent-muted); --design-link: var(--design-on-accent-link); background: var(--design-accent); }
+.design-bg--danger { --design-ink: var(--design-on-danger); --design-ink-muted: var(--design-on-danger-muted); --design-link: var(--design-on-danger-link); background: var(--design-danger); }
+.design-bg--primary, .design-bg--background, .design-bg--surface, .design-bg--text, .design-bg--muted, .design-bg--accent, .design-bg--danger { color: var(--design-ink); }
+
+/*
+ * ADR-403: what a Stack or Card draws behind its blocks, in layers: a pattern over a tint over a picture over a gradient over its fill.
+ * Each surface starts with none, so a nested one never inherits its parent's layers.
+ */
+.design-stack,
+.design-card {
+  --design-pattern-layer: none;
+  --design-pattern-size: auto;
+  --design-tint-layer: none;
+  --design-picture-layer: none;
+  --design-gradient-layer: none;
+}
+
+.design-surface {
+  background-image: var(--design-pattern-layer), var(--design-tint-layer), var(--design-picture-layer), var(--design-gradient-layer);
+  background-position: 0 0, 0 0, center, 0 0;
+  background-repeat: repeat, no-repeat, no-repeat, no-repeat;
+  background-size: var(--design-pattern-size), 100% 100%, cover, 100% 100%;
+}
+
+/* A gradient passes through colors its fill's link color may not read on, so links and quiet buttons take the words' ink there. */
+.design-gradient { --design-gradient-layer: linear-gradient(135deg, var(--design-gradient-from), var(--design-gradient-to)); --design-link: var(--design-ink); }
+.design-gradient-from--primary { --design-gradient-from: var(--design-primary); }
+.design-gradient-from--background { --design-gradient-from: var(--design-background); }
+.design-gradient-from--surface { --design-gradient-from: var(--design-surface); }
+.design-gradient-from--text { --design-gradient-from: var(--design-text); }
+.design-gradient-from--muted { --design-gradient-from: var(--design-muted); }
+.design-gradient-from--accent { --design-gradient-from: var(--design-accent); }
+.design-gradient-from--danger { --design-gradient-from: var(--design-danger); }
+.design-gradient-to--primary { --design-gradient-to: var(--design-primary); }
+.design-gradient-to--background { --design-gradient-to: var(--design-background); }
+.design-gradient-to--surface { --design-gradient-to: var(--design-surface); }
+.design-gradient-to--text { --design-gradient-to: var(--design-text); }
+.design-gradient-to--muted { --design-gradient-to: var(--design-muted); }
+.design-gradient-to--accent { --design-gradient-to: var(--design-accent); }
+.design-gradient-to--danger { --design-gradient-to: var(--design-danger); }
+
+/* A tint veils the picture and sets the words' ink: light under a dark tint, dark under a light one, the primary's under a primary one. */
+.design-tint--dark {
+  --design-tint-layer: linear-gradient(rgb(0 0 0 / 0.42), rgb(0 0 0 / 0.66));
+  --design-ink: var(--design-on-dark-tint);
+  --design-ink-muted: var(--design-on-dark-tint-muted);
+  --design-link: var(--design-on-dark-tint-link);
+  color: var(--design-ink);
+}
+
+.design-tint--light {
+  --design-tint-layer: linear-gradient(rgb(255 255 255 / 0.74), rgb(255 255 255 / 0.84));
+  --design-ink: var(--design-on-light-tint);
+  --design-ink-muted: var(--design-on-light-tint-muted);
+  --design-link: var(--design-on-light-tint-link);
+  color: var(--design-ink);
+}
+
+.design-tint--primary {
+  --design-tint-layer: linear-gradient(color-mix(in srgb, var(--design-primary) 72%, transparent), color-mix(in srgb, var(--design-primary) 86%, transparent));
+  --design-ink: var(--design-on-primary);
+  --design-ink-muted: var(--design-on-primary-muted);
+  --design-link: var(--design-on-primary-link);
+  color: var(--design-ink);
+}
+
+/* A faint pattern in the words' ink over the rest. */
+.design-pattern--dots { --design-pattern-layer: radial-gradient(circle, color-mix(in srgb, currentColor 22%, transparent) 1.3px, transparent 1.7px); --design-pattern-size: 18px 18px; }
+.design-pattern--grid { --design-pattern-layer: conic-gradient(from 90deg at 1px 1px, transparent 90deg, color-mix(in srgb, currentColor 12%, transparent) 0); --design-pattern-size: 28px 28px; }
+.design-pattern--lines { --design-pattern-layer: repeating-linear-gradient(135deg, color-mix(in srgb, currentColor 10%, transparent) 0 1px, transparent 1px 14px); }
+
+/* ADR-403: a section's least height; screen is its device's own height. */
+.design-min-height--short { min-height: 180px; }
+.design-min-height--medium { min-height: 360px; }
+.design-min-height--tall { min-height: 560px; }
+.design-min-height--screen { min-height: 800px; }
+.design-device--tablet .design-min-height--screen { min-height: 1024px; }
+.design-device--phone .design-min-height--screen { min-height: 844px; }
+
+/* ADR-403: a centred column at most this wide; the Stack's own fill still spans its row. */
+.design-max-width--narrow { padding-inline: max(calc(var(--design-pad, 0) * var(--design-spacing)), calc((100% - 560px) / 2)); }
+.design-max-width--medium { padding-inline: max(calc(var(--design-pad, 0) * var(--design-spacing)), calc((100% - 840px) / 2)); }
+.design-max-width--wide { padding-inline: max(calc(var(--design-pad, 0) * var(--design-spacing)), calc((100% - 1120px) / 2)); }
+
+.design-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--design-columns, 2), minmax(0, 1fr));
+  gap: calc(var(--design-gap, 2) * var(--design-spacing));
+  min-height: 24px;
+}
+
+/* ADR-403: uneven columns by their shares of the width; on a phone-width screen they stack, as a page's sections do. */
+.design-grid--t1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.design-grid--t2-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.design-grid--t1-3 { grid-template-columns: minmax(0, 1fr) minmax(0, 3fr); }
+.design-grid--t3-1 { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); }
+.design-grid--t1-1-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+.design-grid--t1-2-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+.design-grid--t2-1-1 { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+
+@container design-screen (max-width: 480px) {
+  .design-grid--template { grid-template-columns: minmax(0, 1fr); }
+}
+
+.design-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--design-spacing);
+  min-height: 24px;
+  padding: calc(var(--design-pad, 4) * var(--design-spacing));
+  border: 1px solid color-mix(in srgb, var(--design-muted) 25%, transparent);
+  border-radius: var(--design-radius);
+}
+
+.design-card--raised {
+  border-color: transparent;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--design-text) 14%, transparent);
+}
+
+/* ADR-403: a card with a shadow needs no outline. */
+.design-card--shadowed { border-color: transparent; }
+
+/* ADR-403: on a phone-width screen a section or card keeps at most four spacing units of padding, so a generous desktop section, such as a
+   hero, leaves its words room; centred sections pad the same. */
+@container design-screen (max-width: 480px) {
+  .design-stack { padding: calc(min(var(--design-pad, 0), 4) * var(--design-spacing)); }
+  .design-card { padding: calc(min(var(--design-pad, 4), 4) * var(--design-spacing)); }
+  .design-max-width--narrow, .design-max-width--medium, .design-max-width--wide { padding-inline: calc(min(var(--design-pad, 0), 4) * var(--design-spacing)); }
+}
+
+.design-heading { margin: 0; font-weight: 700; line-height: 1.2; }
+.design-heading--1 { font-size: 2em; }
+.design-heading--2 { font-size: 1.5em; }
+.design-heading--3 { font-size: 1.25em; }
+.design-heading--4 { font-size: 1.05em; }
+.design-scale--compact .design-heading--1 { font-size: 1.7em; }
+.design-scale--compact .design-heading--2 { font-size: 1.35em; }
+.design-scale--compact .design-heading--3 { font-size: 1.15em; }
+.design-scale--compact .design-heading--4 { font-size: 1em; }
+.design-scale--expressive .design-heading--1 { font-size: 2.75em; }
+.design-scale--expressive .design-heading--2 { font-size: 2em; }
+.design-scale--expressive .design-heading--3 { font-size: 1.45em; }
+.design-scale--expressive .design-heading--4 { font-size: 1.15em; }
+
+/* ADR-403: headline sizes that follow the screen's width, from a phone's to a desktop's, within the type scale. */
+.design-heading.design-heading-size--large {
+  font-size: clamp(calc(1.75em * var(--design-scale-factor, 1)), calc(4.2cqi * var(--design-scale-factor, 1)), calc(2.75em * var(--design-scale-factor, 1)));
+  line-height: 1.12;
+}
+
+.design-heading.design-heading-size--display {
+  font-size: clamp(calc(2.25em * var(--design-scale-factor, 1)), calc(6.5cqi * var(--design-scale-factor, 1)), calc(4.25em * var(--design-scale-factor, 1)));
+  line-height: 1.05;
+}
+
+.design-heading.design-heading-size--hero {
+  font-size: clamp(calc(2.75em * var(--design-scale-factor, 1)), calc(9cqi * var(--design-scale-factor, 1)), calc(6.5em * var(--design-scale-factor, 1)));
+  line-height: 1;
+}
+
+.design-text { margin: 0; white-space: pre-line; }
+.design-text--small { font-size: 0.85em; }
+.design-text--large { font-size: 1.2em; }
+.design-weight--regular { font-weight: 400; }
+.design-weight--medium { font-weight: 500; }
+.design-weight--bold { font-weight: 700; }
+.design-weight--black { font-weight: 900; }
+/* ADR-403: capitals and letter spacing. */
+.design-uppercase { text-transform: uppercase; }
+.design-tracking--tight { letter-spacing: -0.025em; }
+.design-tracking--wide { letter-spacing: 0.12em; }
+
+/* ADR-403: an eyebrow over a heading, a lead paragraph, a pull quote in the heading font and a quiet caption. */
+.design-variant--eyebrow { font-size: 0.75em; font-weight: 700; letter-spacing: 0.16em; line-height: 1.3; text-transform: uppercase; }
+.design-variant--lead { font-size: 1.22em; line-height: 1.55; }
+
+.design-variant--quote {
+  padding-inline-start: calc(var(--design-spacing) * 2);
+  border-inline-start: 3px solid var(--design-link, var(--design-primary));
+  font-size: 1.3em;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.design-variant--caption { font-size: 0.8em; opacity: 0.72; }
+.design-text-align--center { text-align: center; }
+.design-text-align--end { text-align: end; }
+.design-color--primary { color: var(--design-primary); }
+.design-color--background { color: var(--design-background); }
+.design-color--surface { color: var(--design-surface); }
+/* ADR-403: words in text or muted read in the ink of the fill under them. */
+.design-color--text { color: var(--design-ink, var(--design-text)); }
+.design-color--muted { color: var(--design-ink-muted, var(--design-muted)); }
+.design-color--accent { color: var(--design-accent); }
+.design-color--danger { color: var(--design-danger); }
+
+.design-image {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  margin: 0;
+  border-radius: var(--design-radius);
+  background: color-mix(in srgb, var(--design-muted) 18%, var(--design-surface));
+  color: var(--design-muted);
+}
+
+.design-image--16x9, .design-ratio--16x9 { aspect-ratio: 16 / 9; }
+.design-image--4x3, .design-ratio--4x3 { aspect-ratio: 4 / 3; }
+.design-image--1x1, .design-ratio--1x1 { aspect-ratio: 1 / 1; }
+.design-image--3x4, .design-ratio--3x4 { aspect-ratio: 3 / 4; }
+.design-image--9x16, .design-ratio--9x16 { aspect-ratio: 9 / 16; }
+.design-image svg { width: 32px; height: 32px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+/* NFR-UX-001: the placeholder's caption reads in the design's text colour, which keeps its contrast on the placeholder's tint. */
+.design-image__caption { padding: 0 8px; color: var(--design-text); font-size: 0.8em; text-align: center; }
+
+/* ADR-389 stage B: an Image showing one of the project's pictures fills its shape; the placeholder under it keeps the box's size. */
+.design-image--shown { position: relative; overflow: hidden; }
+.design-image__photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.design-image--shown svg,
+.design-image--shown .design-image__caption { visibility: hidden; }
+
+/* ADR-389 stage B: a Component block draws its component's blocks; one the design lacks says so. */
+.design-component {
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--design-spacing));
+}
+
+.design-component--missing {
+  padding: calc(2 * var(--design-spacing));
+  border: 1.5px dashed var(--design-muted);
+  border-radius: var(--design-radius);
+  color: var(--design-muted);
+  font-size: 0.85em;
+}
+
+.design-badge {
+  display: inline-flex;
+  width: max-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.design-tone--neutral { background: color-mix(in srgb, var(--design-muted) 20%, transparent); color: var(--design-ink, var(--design-text)); }
+.design-tone--info { background: color-mix(in srgb, var(--design-primary) 18%, transparent); color: var(--design-primary); }
+.design-tone--positive { background: color-mix(in srgb, var(--design-positive) 18%, transparent); color: var(--design-positive); }
+.design-tone--warning { background: color-mix(in srgb, var(--design-accent) 22%, transparent); color: var(--design-ink, var(--design-text)); }
+.design-tone--danger { background: color-mix(in srgb, var(--design-danger) 18%, transparent); color: var(--design-danger); }
+
+.design-stat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+/* P10DESIGN-08: a stat in a grid cell, drawn alone or in the editor's block wrapper, sizes its value to the cell, so four across a phone
+   keep their numbers whole. Only a cell's own stat measures itself: one that took its width from its words would have none. */
+.design-grid > .design-stat,
+.design-grid > [data-puck-component] > .design-stat { container-type: inline-size; }
+.design-stat__label,
+.design-stat__detail,
+.design-progress__label { color: var(--design-ink-muted, var(--design-muted)); font-size: 0.8em; }
+.design-stat__value { font-size: clamp(1em, 22cqi, 1.5em); }
+
+.design-progress { display: grid; gap: 4px; min-width: 120px; }
+
+.design-progress__track {
+  display: block;
+  overflow: hidden;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--design-muted) 22%, transparent);
+}
+
+.design-progress__fill { display: block; width: var(--design-value, 0%); height: 100%; }
+.design-fill--primary { background: var(--design-primary); }
+.design-fill--background { background: var(--design-background); }
+.design-fill--surface { background: var(--design-surface); }
+.design-fill--text { background: var(--design-text); }
+.design-fill--muted { background: var(--design-muted); }
+.design-fill--accent { background: var(--design-accent); }
+.design-fill--danger { background: var(--design-danger); }
+
+.design-divider {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--design-muted) 35%, transparent);
+}
+
+.design-spacer { height: calc(var(--design-size, 4) * var(--design-spacing)); }
+
+.design-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  padding: var(--design-spacing) 0;
+  border: 1px solid transparent;
+  border-radius: var(--design-radius);
+  font-weight: 600;
+  --design-button-side: calc(var(--design-spacing) * 2);
+}
+
+/* P10DESIGN-08: a button's sides are spacers that grow back to their width only where there is room, so a crowded row takes them
+   first; only then does the label wrap between its words, and a word that still does not fit ends in an ellipsis. */
+.design-button::before,
+.design-button::after {
+  flex: 1 1 0;
+  width: var(--design-button-side);
+  min-width: calc(var(--design-spacing) * 0.25);
+  max-width: var(--design-button-side);
+  content: "";
+}
+
+.design-button__label { flex: 0 1 auto; min-width: 0; overflow: hidden; overflow-wrap: normal; text-align: center; text-overflow: ellipsis; }
+
+.design-button--small { --design-button-side: calc(var(--design-spacing) * 1.5); padding-block: calc(var(--design-spacing) * 0.5); font-size: 0.85em; }
+.design-button--large { --design-button-side: calc(var(--design-spacing) * 3); padding-block: calc(var(--design-spacing) * 1.5); font-size: 1.1em; }
+.design-button--full { width: 100%; }
+/* ADR-403: a filled button's words read on its fill; outlined and quiet ones take the primary color where it reads on the fill under them. */
+.design-button--primary { background: var(--design-primary); color: var(--design-on-primary, var(--design-background)); }
+.design-button--secondary { border-color: var(--design-link, var(--design-primary)); color: var(--design-link, var(--design-primary)); }
+.design-button--quiet { color: var(--design-link, var(--design-primary)); }
+.design-button--danger { background: var(--design-danger); color: var(--design-on-danger, var(--design-background)); }
+
+.design-input { display: grid; gap: 4px; }
+.design-input__label { font-size: 0.85em; font-weight: 500; }
+
+.design-input__box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--design-muted) 50%, transparent);
+  border-radius: var(--design-radius);
+  background: var(--design-background);
+  color: var(--design-muted);
+}
+
+.design-input__box--multiline { align-items: flex-start; min-height: 84px; padding-top: 8px; }
+/* ADR-390: what was typed reads as text, not as a placeholder. */
+.design-input__box--typed { color: var(--design-text); }
+.design-select { color: var(--design-text); }
+
+.design-toggle { display: inline-flex; align-items: center; gap: 8px; width: max-content; }
+
+.design-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--design-muted) 45%, transparent);
+}
+
+.design-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--design-background);
+  content: "";
+}
+
+.design-switch.design-toggle--on { background: var(--design-primary); }
+.design-switch.design-toggle--on::after { left: 16px; }
+.design-checkbox { width: 16px; height: 16px; border: 1.5px solid var(--design-muted); border-radius: 4px; }
+.design-checkbox.design-toggle--on { border-color: var(--design-primary); background: var(--design-primary); }
+
+.design-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: var(--design-spacing) calc(var(--design-spacing) * 2);
+  border-bottom: 1px solid color-mix(in srgb, var(--design-muted) 30%, transparent);
+}
+
+.design-navbar > strong { flex: none; }
+/* P10DESIGN-08: links that do not fit scroll sideways, as on a phone, rather than leaving the screen. */
+.design-navbar__links { display: flex; gap: calc(var(--design-spacing) * 2); min-width: 0; overflow-x: auto; scrollbar-width: none; color: var(--design-ink-muted, var(--design-muted)); }
+.design-navbar__links::-webkit-scrollbar { display: none; }
+.design-navbar__links > * { flex: none; white-space: nowrap; }
+.design-navbar__links .design-active { color: var(--design-link, var(--design-primary)); font-weight: 600; }
+
+/* P10DESIGN-08: tabs that do not fit scroll sideways, as on a phone; the base line is drawn inside, so scrolling cuts nothing. */
+.design-tabs {
+  display: flex;
+  gap: calc(var(--design-spacing) * 2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--design-muted) 30%, transparent);
+}
+
+.design-tabs::-webkit-scrollbar { display: none; }
+
+.design-tabs__tab {
+  flex: none;
+  padding: var(--design-spacing) 0;
+  border-bottom: 2px solid transparent;
+  color: var(--design-ink-muted, var(--design-muted));
+  white-space: nowrap;
+}
+
+.design-tabs__tab.design-active { border-bottom-color: var(--design-link, var(--design-primary)); color: var(--design-link, var(--design-primary)); font-weight: 600; }
+
+.design-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.design-list li { display: grid; gap: 2px; padding: var(--design-spacing) 0; }
+.design-list li small { color: var(--design-ink-muted, var(--design-muted)); }
+.design-list--dividers li + li { border-top: 1px solid color-mix(in srgb, var(--design-muted) 25%, transparent); }
+
+/* ADR-389: icons the design names, drawn as strokes in the current color. */
+.design-icon__svg,
+.design-button__icon,
+.design-alert__icon,
+.design-modal__close,
+.design-accordion__chevron,
+.design-map__label-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.design-icon { display: inline-flex; width: max-content; }
+.design-icon .design-icon__svg { width: 24px; height: 24px; }
+.design-icon--small .design-icon__svg { width: 16px; height: 16px; }
+.design-icon--large .design-icon__svg { width: 32px; height: 32px; }
+.design-button__icon { width: 1.1em; height: 1.1em; margin-inline-end: calc(var(--design-spacing) * 0.75); }
+
+.design-sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: calc(var(--design-gap, 2) * var(--design-spacing));
+  box-sizing: border-box;
+  min-height: 120px;
+  padding: calc(var(--design-pad, 3) * var(--design-spacing));
+  border-inline-end: 1px solid color-mix(in srgb, var(--design-muted) 25%, transparent);
+}
+
+.design-sidebar--narrow { width: 160px; }
+.design-sidebar--medium { width: 220px; }
+.design-sidebar--wide { width: 280px; }
+
+/* In a row, what sits beside a Sidebar takes the rest of the row, drawn alone or in the editor's block wrappers. */
+.design-stack--row:has(> .design-sidebar) > :not(.design-sidebar),
+.design-stack--row:has(> * > .design-sidebar) > :not(:has(> .design-sidebar)) {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* A dialog drawn over a dimmed stand-in for the screen behind it. */
+.design-modal {
+  display: flex;
+  justify-content: center;
+  padding: calc(var(--design-spacing) * 3);
+  border-radius: var(--design-radius);
+  background: color-mix(in srgb, var(--design-text) 32%, transparent);
+}
+
+.design-modal__panel {
+  box-sizing: border-box;
+  width: 480px;
+  max-width: 100%;
+  border-radius: var(--design-radius);
+  background: var(--design-background);
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--design-text) 28%, transparent);
+  color: var(--design-text);
+  /* ADR-403: a dialog's words read on its own background, wherever it is drawn. */
+  --design-ink: var(--design-on-background, var(--design-text));
+  --design-ink-muted: var(--design-on-background-muted, var(--design-muted));
+  --design-link: var(--design-on-background-link, var(--design-primary));
+}
+
+.design-modal--small { width: 320px; }
+.design-modal--large { width: 640px; }
+
+.design-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(var(--design-spacing) * 1.5) calc(var(--design-spacing) * 2);
+  border-bottom: 1px solid color-mix(in srgb, var(--design-muted) 25%, transparent);
+}
+
+.design-modal__close { width: 16px; height: 16px; color: var(--design-muted); }
+
+.design-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--design-spacing);
+  min-height: 24px;
+  padding: calc(var(--design-spacing) * 2);
+}
+
+/* ADR-390: a dialog over the screen: the screen's first view dimmed and the dialog in its middle. The screen holds it (its layout
+   containment makes the screen the box it is placed in, past the editor's block wrappers), so on a long screen it covers the top.
+   The dimmed backdrop lets clicks through to the blocks under it, which stay editable; the dialog itself takes them. */
+.design-modal--overlay {
+  position: fixed;
+  z-index: 5;
+  top: 0;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  height: min(100%, 800px);
+  align-items: center;
+  border-radius: 0;
+  pointer-events: none;
+}
+
+.design-device--tablet .design-modal--overlay { height: min(100%, 1024px); }
+.design-device--phone .design-modal--overlay { height: min(100%, 844px); }
+.design-modal--overlay .design-modal__panel { pointer-events: auto; }
+
+/* ADR-390: at the bottom, a sheet along the edge, as far as the screen is wide, with a grip. */
+.design-modal--sheet { align-items: flex-end; padding-bottom: 0; }
+.design-modal--overlay.design-modal--sheet { padding: 0; }
+.design-modal--sheet .design-modal__panel { width: 100%; border-radius: calc(var(--design-radius) * 2) calc(var(--design-radius) * 2) 0 0; }
+
+.design-modal__grip {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--design-muted) 50%, transparent);
+}
+
+/* ADR-390: a drawn map in the design's colors: streets, a park, water, the pin, an optional route and the place. It loads nothing. */
+.design-map {
+  position: relative;
+  overflow: hidden;
+  margin: 0;
+  border-radius: var(--design-radius);
+  background: color-mix(in srgb, var(--design-muted) 14%, var(--design-surface));
+}
+
+.design-map__art { position: absolute; inset: 0; width: 100%; height: 100%; }
+.design-map__road { fill: none; stroke: var(--design-background); stroke-width: 3; }
+.design-map__road--main { stroke-width: 5; }
+.design-map__park { fill: color-mix(in srgb, var(--design-positive) 28%, var(--design-surface)); }
+.design-map__water { fill: color-mix(in srgb, var(--design-primary) 22%, var(--design-surface)); }
+.design-map__route { fill: none; stroke: var(--design-primary); stroke-dasharray: 4 3; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5; }
+.design-map__start { fill: var(--design-background); stroke: var(--design-primary); stroke-width: 2; }
+.design-map__pin { fill: var(--design-danger); }
+.design-map__pin-dot { fill: var(--design-background); }
+
+.design-map__label {
+  position: absolute;
+  bottom: var(--design-spacing);
+  left: var(--design-spacing);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  max-width: calc(100% - 2 * var(--design-spacing));
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  background: var(--design-background);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--design-text) 16%, transparent);
+  color: var(--design-text);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+
+.design-map__label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.design-map__label-icon { width: 14px; height: 14px; color: var(--design-danger); }
+
+/* ADR-390: a rating's stars, its number and its count. */
+.design-rating { display: inline-flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; }
+.design-rating__stars { display: inline-flex; flex: none; gap: 1px; }
+.design-rating__star { width: 1.1em; height: 1.1em; }
+.design-rating__empty { fill: color-mix(in srgb, var(--design-muted) 35%, transparent); }
+.design-rating__fill { fill: var(--design-accent); }
+.design-rating__value { font-size: 0.9em; }
+.design-rating__count { overflow: hidden; color: var(--design-ink-muted, var(--design-muted)); font-size: 0.85em; text-overflow: ellipsis; white-space: nowrap; }
+.design-rating--small { font-size: 0.85em; }
+.design-rating--large { font-size: 1.25em; }
+
+.design-table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+
+.design-table th,
+.design-table td {
+  padding: var(--design-spacing) calc(var(--design-spacing) * 1.5);
+  border-bottom: 1px solid color-mix(in srgb, var(--design-muted) 25%, transparent);
+  text-align: start;
+}
+
+.design-table th { color: var(--design-ink-muted, var(--design-muted)); font-size: 0.85em; font-weight: 600; }
+.design-table--striped tbody tr:nth-child(even) { background: var(--design-surface); }
+
+.design-chart { display: grid; gap: 6px; margin: 0; }
+.design-chart__title { font-weight: 600; }
+.design-chart__plot { width: 100%; height: 160px; }
+.design-chart__bar,
+.design-chart__slice { fill: currentColor; }
+.design-chart__line { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.design-chart__area { fill: currentColor; opacity: 0.18; }
+.design-chart__slice { stroke: var(--design-background); stroke-width: 0.6; }
+.design-chart__slice--1 { opacity: 0.8; }
+.design-chart__slice--2 { opacity: 0.62; }
+.design-chart__slice--3 { opacity: 0.46; }
+.design-chart__slice--4 { opacity: 0.32; }
+.design-chart__slice--5 { opacity: 0.2; }
+
+.design-chart__labels {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  color: var(--design-ink-muted, var(--design-muted));
+  font-size: 0.75em;
+  text-align: center;
+}
+
+.design-chart--primary { color: var(--design-primary); }
+.design-chart--background { color: var(--design-background); }
+.design-chart--surface { color: var(--design-surface); }
+.design-chart--text { color: var(--design-text); }
+.design-chart--muted { color: var(--design-muted); }
+.design-chart--accent { color: var(--design-accent); }
+.design-chart--danger { color: var(--design-danger); }
+.design-chart .design-chart__title { color: var(--design-ink, var(--design-text)); }
+
+.design-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--design-primary) 20%, var(--design-surface));
+  color: var(--design-primary);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.design-avatar--small { width: 28px; height: 28px; font-size: 0.7em; }
+.design-avatar--large { width: 56px; height: 56px; font-size: 1.2em; }
+.design-avatar--square { border-radius: var(--design-radius); }
+
+.design-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--design-spacing);
+  padding: calc(var(--design-spacing) * 1.5) calc(var(--design-spacing) * 2);
+  border-radius: var(--design-radius);
+}
+
+.design-alert p { margin: 0; color: var(--design-text); }
+.design-alert__title { display: block; margin-bottom: 2px; }
+.design-alert__icon { width: 20px; height: 20px; }
+
+.design-form { display: grid; gap: calc(var(--design-spacing) * 1.5); }
+.design-form__title { font-size: 1.1em; font-weight: 600; }
+.design-form__fields { display: flex; flex-direction: column; gap: calc(var(--design-spacing) * 1.5); min-height: 24px; }
+.design-form__actions { display: flex; justify-content: flex-end; gap: var(--design-spacing); }
+
+.design-radio { display: grid; gap: 4px; }
+.design-radio__options { display: flex; flex-direction: column; gap: 6px; }
+.design-radio__options--row { flex-flow: row wrap; gap: calc(var(--design-spacing) * 2); }
+.design-radio__option { display: inline-flex; align-items: center; gap: 8px; }
+
+.design-radio__dot {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--design-muted);
+  border-radius: 50%;
+}
+
+.design-radio__dot--on {
+  border-color: var(--design-primary);
+  background: var(--design-primary);
+  box-shadow: inset 0 0 0 3px var(--design-background);
+}
+
+.design-slider { display: grid; gap: 8px; min-width: 120px; }
+
+.design-slider__track {
+  position: relative;
+  display: block;
+  height: 6px;
+  margin: 5px 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--design-muted) 22%, transparent);
+}
+
+.design-slider__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--design-value, 50%);
+  border-radius: 999px;
+  background: var(--design-primary);
+}
+
+.design-slider__knob {
+  position: absolute;
+  top: -5px;
+  left: calc(var(--design-value, 50%) - 8px);
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--design-primary);
+  border-radius: 50%;
+  background: var(--design-background);
+}
+
+.design-link { display: block; width: max-content; color: var(--design-link, var(--design-primary)); text-decoration: underline; text-underline-offset: 2px; }
+
+.design-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--design-ink-muted, var(--design-muted)); font-size: 0.9em; }
+.design-breadcrumbs__place { display: inline-flex; align-items: center; gap: 6px; }
+.design-breadcrumbs__sep { opacity: 0.6; }
+.design-breadcrumbs__current { color: var(--design-ink, var(--design-text)); font-weight: 500; }
+
+.design-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; width: max-content; }
+
+.design-pagination__page {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--design-muted) 35%, transparent);
+  border-radius: var(--design-radius);
+  font-size: 0.9em;
+}
+
+.design-pagination__page.design-active { border-color: var(--design-primary); background: var(--design-primary); color: var(--design-on-primary, var(--design-background)); }
+.design-pagination__gap { padding: 0 4px; color: var(--design-ink-muted, var(--design-muted)); }
+
+.design-steps { display: flex; gap: var(--design-spacing); margin: 0; padding: 0; list-style: none; }
+
+.design-steps__step {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--design-ink-muted, var(--design-muted));
+  font-size: 0.9em;
+}
+
+.design-steps__step:not(:last-child)::after {
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 1px;
+  background: color-mix(in srgb, var(--design-muted) 40%, transparent);
+  content: "";
+}
+
+.design-steps__mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid color-mix(in srgb, var(--design-muted) 60%, transparent);
+  border-radius: 50%;
+  font-size: 0.8em;
+}
+
+.design-steps__step.design-active { color: var(--design-ink, var(--design-text)); font-weight: 600; }
+.design-steps__step.design-active .design-steps__mark { border-color: var(--design-primary); color: var(--design-primary); }
+.design-steps__step--done .design-steps__mark { border-color: var(--design-primary); background: var(--design-primary); color: var(--design-on-primary, var(--design-background)); }
+
+/* P10DESIGN-08: on a phone-width screen each label sits under its mark and wraps, and a line joins the marks. */
+@container design-screen (max-width: 480px) {
+  .design-steps__step { position: relative; flex-direction: column; gap: 4px; text-align: center; }
+  .design-steps__step > :not(.design-steps__mark) { font-size: 0.9em; line-height: 1.25; }
+  .design-steps__step:not(:last-child)::after { position: absolute; top: 12px; right: calc(16px - 50% - var(--design-spacing)); left: calc(50% + 16px); min-width: 0; }
+}
+
+.design-accordion { border: 1px solid color-mix(in srgb, var(--design-muted) 30%, transparent); border-radius: var(--design-radius); }
+.design-accordion__row + .design-accordion__row { border-top: 1px solid color-mix(in srgb, var(--design-muted) 30%, transparent); }
+
+.design-accordion__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: calc(var(--design-spacing) * 1.25) calc(var(--design-spacing) * 2);
+  font-weight: 500;
+}
+
+.design-accordion__chevron { width: 16px; height: 16px; color: var(--design-ink-muted, var(--design-muted)); }
+.design-accordion__detail { margin: 0; padding: 0 calc(var(--design-spacing) * 2) calc(var(--design-spacing) * 1.5); color: var(--design-ink-muted, var(--design-muted)); }
+
+/* ADR-403: shadows in the design's dark ink, from a soft lift to a dramatic one. */
+.design-shadow--soft {
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--design-shadow-color, #000) 10%, transparent), 0 4px 14px color-mix(in srgb, var(--design-shadow-color, #000) 10%, transparent);
+}
+
+.design-shadow--lifted {
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--design-shadow-color, #000) 10%, transparent), 0 16px 36px color-mix(in srgb, var(--design-shadow-color, #000) 18%, transparent);
+}
+
+.design-shadow--dramatic {
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--design-shadow-color, #000) 16%, transparent), 0 36px 80px color-mix(in srgb, var(--design-shadow-color, #000) 32%, transparent);
+}
+
+/* ADR-403: corners: square, large, a pill, and for a picture a circle or an arch, which crop it. */
+.design-corners--square { border-radius: 0; }
+.design-corners--large { border-radius: max(18px, calc(var(--design-radius) * 2)); }
+.design-corners--pill { border-radius: 999px; }
+.design-image.design-corners--circle { aspect-ratio: 1 / 1; border-radius: 50%; }
+.design-image.design-corners--arch { border-radius: 999px 999px var(--design-radius) var(--design-radius); }
+.design-image.design-corners--circle,
+.design-image.design-corners--arch,
+.design-image.design-corners--large { overflow: hidden; }
+
+/*
+ * ADR-389: the wireframe look. The screen's colors are greys (designTokenStyle); controls draw as
+ * outlines, raised surfaces lose their shadows and image boxes are crossed, so the structure reads
+ * before the look is chosen.
+ */
+.design-screen--wireframe { --design-positive: #4b5563; }
+
+.design-screen--wireframe .design-button { border: 1.5px solid var(--design-text); }
+.design-screen--wireframe .design-button--primary { border-color: var(--design-primary); }
+.design-screen--wireframe .design-button--secondary,
+.design-screen--wireframe .design-button--quiet { color: var(--design-text); }
+.design-screen--wireframe .design-button--danger { background: transparent; color: var(--design-text); }
+
+.design-screen--wireframe .design-card,
+.design-screen--wireframe .design-input__box,
+.design-screen--wireframe .design-accordion { border: 1.5px solid var(--design-muted); }
+
+.design-screen--wireframe .design-card--raised,
+.design-screen--wireframe .design-modal__panel { box-shadow: none; border: 1.5px solid var(--design-text); }
+
+.design-screen--wireframe .design-image {
+  border: 1.5px solid var(--design-muted);
+  background:
+    linear-gradient(to top right, transparent calc(50% - 0.75px), var(--design-muted) 50%, transparent calc(50% + 0.75px)),
+    linear-gradient(to bottom right, transparent calc(50% - 0.75px), var(--design-muted) 50%, transparent calc(50% + 0.75px)),
+    var(--design-background);
+  color: var(--design-text);
+}
+
+.design-screen--wireframe .design-image svg { display: none; }
+.design-screen--wireframe .design-image__caption { padding: 2px 8px; background: var(--design-background); }
+/* ADR-389 stage B: a wireframe keeps the crossed box and caption where a picture would show. */
+.design-screen--wireframe .design-image__photo { display: none; }
+.design-screen--wireframe .design-image--shown .design-image__caption { visibility: visible; }
+.design-screen--wireframe .design-avatar { border: 1.5px solid var(--design-muted); background: var(--design-surface); color: var(--design-text); }
+.design-screen--wireframe .design-link { color: var(--design-text); }
+.design-screen--wireframe .design-rating__fill { fill: var(--design-text); }
+/* ADR-403: a wireframe outlines what the look would lift with a shadow; it draws no gradients, patterns or pictures behind blocks. */
+.design-screen--wireframe :is(.design-shadow--soft, .design-shadow--lifted, .design-shadow--dramatic) { box-shadow: 0 0 0 1.5px var(--design-muted); }
+
+/* ADR-389: while Click through is on, a linked block shows it can be followed. */
+.design-follow { display: grid; }
+.design-canvas--follow [data-goes-to] { cursor: pointer; }
+
+.design-canvas--follow [data-goes-to]:hover,
+.design-canvas--follow [data-goes-to]:focus-visible {
+  outline: 2px solid var(--o-accent);
+  outline-offset: 2px;
+}

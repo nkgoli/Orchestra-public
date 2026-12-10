@@ -1,0 +1,64 @@
+/* ADR-368: the Use on phone sheet and the Phone access settings. The QR code stays dark on white in both themes, so phone cameras can read it. */
+
+.phone-access-sheet.factory-selection-sheet { width: min(620px, calc(100vw - 32px)); }
+.phone-access { display: grid; gap: 16px; min-width: 0; }
+.phone-access p { margin: 0; color: var(--o-ink-muted); font-size: var(--o-type-ui); line-height: 1.5; }
+.phone-access h3 { margin: 0; color: var(--o-ink); font: 650 15px/1.35 var(--o-font-text); }
+.phone-access strong { color: var(--o-ink); }
+.phone-access__origin { color: var(--o-ink); font-weight: 600; overflow-wrap: anywhere; }
+.phone-access__error { color: var(--o-danger); }
+
+.phone-access button {
+  min-height: 36px; padding: 7px 14px; border: 1px solid var(--o-line); border-radius: 10px;
+  background: var(--o-surface); color: var(--o-ink); font: 600 13px/1.3 var(--o-font-text); cursor: pointer;
+}
+.phone-access button:hover:not(:disabled) { border-color: var(--o-line-strong); }
+.phone-access button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.phone-access button:disabled { cursor: not-allowed; opacity: .55; }
+.phone-access button.phone-access__primary { border-color: var(--o-accent); background: var(--o-accent); color: var(--o-bg); }
+
+.phone-access__setup { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.phone-access__setup > p { flex: 1 1 100%; }
+
+.phone-access__status { display: flex; align-items: center; gap: 8px; }
+.phone-access__status::before {
+  content: ""; flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--o-ink-muted);
+}
+.phone-access__status[data-connected="true"]::before { background: var(--o-positive); }
+
+.phone-access__pair {
+  display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 20px; align-items: start;
+  padding: 16px; border: 1px solid var(--o-line); border-radius: 16px; background: var(--o-surface);
+}
+.phone-access__qr { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 10px; }
+.phone-access__qr-light { fill: #ffffff; }
+.phone-access__qr-dark { fill: #000000; }
+.phone-access__pair-text { display: grid; gap: 10px; min-width: 0; }
+.phone-access__link {
+  display: block; max-height: 4.8em; overflow: auto; padding: 8px 10px; border-radius: 8px;
+  background: var(--o-surface-soft); color: var(--o-ink); font: 12px/1.5 var(--o-font-mono); overflow-wrap: anywhere;
+  user-select: all;
+}
+.phone-access__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.phone-access__phones { display: grid; gap: 8px; }
+.phone-access__phones ul { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.phone-access__phones li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0;
+  border-top: 1px solid var(--o-line); color: var(--o-ink); font-size: var(--o-type-ui);
+}
+.phone-access__phones li:first-child { border-top: 0; }
+.phone-access__note { padding: 8px 12px; border-radius: 10px; background: var(--o-accent-soft); }
+.phone-access__footer {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding-top: 14px; border-top: 1px solid var(--o-line);
+}
+
+.settings-phone-access__key-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.settings-phone-access .settings-text { width: min(320px, 100%); }
+
+@media (max-width: 600px) {
+  .phone-access__pair { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .phone-access__qr { max-width: 220px; }
+  .phone-access__pair-text { justify-items: stretch; width: 100%; }
+}

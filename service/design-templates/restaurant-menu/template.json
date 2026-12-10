@@ -1,0 +1,36 @@
+{
+  "id": "restaurant-menu",
+  "name": "Ember & Olive",
+  "summary": "A wood-fired restaurant with an illustrated house dish, a seasonal menu with dietary keys, and opening hours.",
+  "fits": [
+    "shops",
+    "marketing"
+  ],
+  "device": "desktop",
+  "theme": "mocha-mousse",
+  "screens": [
+    {
+      "id": "home",
+      "title": "The kitchen"
+    },
+    {
+      "id": "menu",
+      "title": "Seasonal menu"
+    }
+  ],
+  "look": {
+    "font": "dm-sans",
+    "headingFont": "newsreader"
+  },
+  "source": {
+    "key": "zumatools",
+    "name": "ZumaTools",
+    "url": "https://github.com/Novpix/free-html-templates",
+    "licence": "MIT",
+    "commit": "9765e791bf4033c41a9c9a6bff817cae7363befa",
+    "pages": [
+      "templates/restaurant/index.html",
+      "templates/restaurant/menu.html"
+    ]
+  }
+}

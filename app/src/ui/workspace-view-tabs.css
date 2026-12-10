@@ -1,0 +1,134 @@
+/* File: app/src/ui/workspace-view-tabs.css. ADR-409: the project's views as pill tabs in the top bar, and the bar's hover descriptions. */
+
+/* One track of pills after the project's name; the view on show is raised. */
+.workspace-view-tabs {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 999px;
+  background: var(--o-reading-rail);
+}
+
+.workspace-view-tabs > button {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--o-reading-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.workspace-view-tabs > button:hover:not(:disabled) { color: var(--o-reading-ink); background: var(--o-reading-selected); }
+.workspace-view-tabs > button[aria-selected="true"] {
+  background: var(--o-reading-bg);
+  color: var(--o-reading-ink);
+  font-weight: 650;
+  box-shadow: 0 0 0 1px var(--o-reading-line), 0 1px 2px rgb(0 0 0 / 12%);
+}
+.workspace-view-tabs > button:disabled { opacity: .45; cursor: default; }
+.workspace-view-tabs > button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+
+/* ADR-405's numbers: filled for the step in hand, a check for a step done behind it. */
+.workspace-view-tabs__number {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 999px;
+  color: var(--o-reading-muted);
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.workspace-view-tabs__number:empty::before { content: attr(data-number); }
+.workspace-view-tabs > button[data-flow="current"] .workspace-view-tabs__number {
+  border-color: var(--o-accent);
+  background: var(--o-accent);
+  color: var(--o-bg);
+}
+.workspace-view-tabs > button[data-flow="done"] .workspace-view-tabs__number { border-color: var(--o-positive); color: var(--o-positive); }
+.workspace-view-tabs__icon { display: inline-flex; flex: none; }
+/* A step shows its number beside its name; its icon stands in for the name in a narrow window. */
+.workspace-view-tabs > button:has(.workspace-view-tabs__number) .workspace-view-tabs__icon { display: none; }
+.workspace-view-tabs > button .workspace-toolbar__badge { margin-left: -1px; }
+.workspace-view-tabs > button .workspace-toolbar__badge::before { content: attr(data-count); }
+
+/* The bar (a size container, workspace-appearance.css) running short leaves the raised pill its name and the others their icon. */
+@container workspace-bar (max-width: 960px) {
+  .workspace-view-tabs > button:not([aria-selected="true"]) { padding-inline: 8px; }
+  .workspace-view-tabs > button:not([aria-selected="true"]) .workspace-view-tabs__label { display: none; }
+  .workspace-view-tabs > button:not([aria-selected="true"]):has(.workspace-view-tabs__number) .workspace-view-tabs__icon { display: inline-flex; }
+}
+
+@media (pointer: coarse) {
+  .workspace-view-tabs > button { height: 40px; }
+}
+
+/*
+ * ADR-409: the bar's pills and icons, and the floating chat's view options, show a short description below
+ * them on hover and keyboard focus, drawn from their data-tip by the stylesheet alone: no script and no
+ * inline style.
+ */
+:is(.workspace-toolbar, .plan-dock__views) [data-tip] { position: relative; }
+:is(.workspace-toolbar, .plan-dock__views) [data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  z-index: 30;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 24px));
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--o-ink);
+  color: var(--o-surface);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .1s ease, visibility 0s linear .1s;
+}
+.workspace-view-tabs > button[data-tip]::after { right: auto; left: 50%; transform: translateX(-50%); }
+/* In a narrow bar the descriptions open toward the middle, so none runs off the window. */
+@container workspace-bar (max-width: 600px) {
+  .workspace-view-tabs > button:first-child[data-tip]::after,
+  .workspace-toolbar__actions > :first-child[data-tip]::after { right: auto; left: 0; transform: none; }
+  .workspace-view-tabs > button:nth-last-child(-n + 2)[data-tip]::after { right: 0; left: auto; transform: none; }
+}
+/* A mouse shows them after a moment; a tap on a touch screen never leaves one behind. The keyboard shows them on focus. */
+@media (hover: hover) {
+  :is(.workspace-toolbar, .plan-dock__views) [data-tip]:hover::after {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity .12s ease .3s, visibility 0s linear .3s;
+  }
+}
+:is(.workspace-toolbar, .plan-dock__views) [data-tip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity .12s ease .3s, visibility 0s linear .3s;
+}
+/* An open menu covers its button's description. */
+:is(.workspace-toolbar, .plan-dock__views) details[open] > summary[data-tip]::after { display: none; }

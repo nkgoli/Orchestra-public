@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/task-agent-tool-calls.v1",
+  "title": "TaskAgentToolCallsView",
+  "description": "ADR-346/P10TOOLCALLS-01: one Task's calls to the agents' own MCP servers, by server and tool, most recent first. Names and outcomes only, never inputs or results.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["workItemId", "calls", "truncated"],
+  "properties": {
+    "workItemId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" },
+    "calls": { "type": "array", "items": { "$ref": "#/definitions/TaskAgentToolCallView" } },
+    "truncated": { "type": "boolean", "description": "More calls than one read lists." }
+  },
+  "definitions": {
+    "TaskAgentToolCallView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server", "tool", "calls", "failed", "lastAt", "lastOutcome", "blocked"],
+      "properties": {
+        "server": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+        "tool": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$" },
+        "calls": { "type": "integer", "minimum": 1 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "lastAt": { "type": "string", "maxLength": 64 },
+        "lastOutcome": { "enum": ["running", "succeeded", "failed"] },
+        "lastReasonCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$", "description": "Why the latest call failed, when its runtime could tell." },
+        "blocked": { "type": "boolean", "description": "The project blocks this server now." }
+      }
+    }
+  }
+}

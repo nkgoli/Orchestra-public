@@ -1,0 +1,40 @@
+{
+  "id": "mem_01J9ZKN000000000000000MEM1",
+  "version": 2,
+  "scope": {
+    "tenantId": "ten_01J9ZK0000000000000000TEN1",
+    "workspaceId": "wsp_01J9ZK0000000000000000WSP1",
+    "projectId": "prj_01J9ZK2222222222222222PRJ1",
+    "runId": "run_01J9ZK3333333333333333RUN1"
+  },
+  "kind": "decision",
+  "sourceRef": { "type": "channel_message", "id": "msg_01J9ZKO000000000000000MSG1" },
+  "content": { "ref": "blob://sha256/2c26b4...", "hash": "sha256:2c26b46b68ffc6", "mediaType": "text/markdown", "bytes": 812 },
+  "provenance": {
+    "origin": { "type": "channel", "id": "chn_01J9ZKP000000000000000CHN1" },
+    "actor": { "kind": "human", "id": "usr_01J9ZK5555555555555555USR1" },
+    "createdAt": "2026-07-24T11:00:00Z",
+    "derivedFrom": [{ "memoryId": "mem_01J9ZKN000000000000000MEM1", "version": 1 }]
+  },
+  "security": {
+    "classification": ["internal"],
+    "aclSnapshotId": "acl_01J9ZKD000000000000000ACL1",
+    "allowedDestinations": ["provider:anthropic"],
+    "processingLocations": ["us"],
+    "retentionPolicyId": "ret_default",
+    "purposeTags": ["delivery"]
+  },
+  "governance": {
+    "state": "accepted",
+    "decidedBy": { "kind": "human", "id": "usr_01J9ZK5555555555555555USR1" },
+    "decisionRef": { "type": "decision", "id": "dec_01J9ZKQ000000000000000DEC1" },
+    "decidedAt": "2026-07-24T11:05:00Z"
+  },
+  "semantics": {
+    "trust": "authorized_data",
+    "epistemicStatus": "verified",
+    "confidence": 0.9,
+    "verificationMethod": "human_review"
+  },
+  "contentHash": "sha256:9f2a1c0d5e"
+}

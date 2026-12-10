@@ -1,0 +1,149 @@
+/** Checks project-scoped preview requests, safe entry points, and declared nodeWeb isolation; no preview process is launched. */
+
+import { it, expect, vi } from "vitest";
+import { DeliveryPreviewClient } from "../delivery-preview.js";
+import { assertUICase, assertUICases } from "../../tests/scenario-case.js";
+
+const bootstrap = {
+  serviceBaseUrl: "http://127.0.0.1:4317/",
+  sessionAuthorization: "session-authorization-value",
+  contractVersion: "1.0.0",
+  serviceVersion: "0.0.1",
+  instanceId: "instance-1",
+};
+
+const ready = {
+  projectId: "project:one",
+  state: "ready",
+  sessionGeneration: 2,
+  descriptor: {
+    kind: "staticWeb",
+    entryPoint: "index.html",
+    outputRevision: "a".repeat(64),
+  },
+  url:
+    "http://127.0.0.1:49152/orchestra-preview/" +
+    "abcdefghijklmnopqrstuvwxyzABCDEF/",
+  files: ["app.js", "index.html"],
+  logs: [{
+    sequence: 1,
+    observedAt: "2026-07-30T00:00:00.000Z",
+    stream: "lifecycle",
+    message: "Preview is ready.",
+  }],
+};
+
+it("UI-157/NFR-MNT-001: delivery-preview scenario", async () => {
+  {
+    await assertUICase("loads and controls only the authenticated project-scoped lifecycle", async () => {
+        /** Returns the ready projection while Vitest records lifecycle request arguments. */
+        const fetchPort = vi.fn(
+          async (
+            _input: string | URL | Request,
+            _init?: RequestInit,
+          ) =>
+            new Response(JSON.stringify(ready), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        );
+        const client = new DeliveryPreviewClient(bootstrap, fetchPort);
+
+        await expect(client.observe("project:one")).resolves.toEqual(ready);
+        await expect(client.start("project:one")).resolves.toEqual(ready);
+
+        const observed = fetchPort.mock.calls[0];
+        expect(String(observed?.[0])).toContain(
+          "/phase5/delivery-preview?projectId=project%3Aone",
+        );
+        expect(observed?.[1]?.headers).toMatchObject({
+          "X-Orchestra-Session": "session-authorization-value",
+        });
+        expect(fetchPort.mock.calls[1]?.[1]?.body).toBe(
+          JSON.stringify({ projectId: "project:one" }),
+        );
+      }, { before: [], after: [] });
+
+    await assertUICase("rejects public or malformed preview URLs at the client boundary", async () => {
+        const client = new DeliveryPreviewClient(
+          bootstrap,
+
+          async () =>
+            new Response(
+              JSON.stringify({
+                ...ready,
+                url: "https://example.com/generated-app",
+              }),
+              { status: 200 },
+            ),
+        );
+        await expect(client.observe("project:one")).rejects.toThrow(
+          "DELIVERY_PREVIEW_RESPONSE_INVALID",
+        );
+      }, { before: [], after: [] });
+
+    await assertUICase("UI-159/160: preserves the exact service-projected HTML report entry point", async () => {
+        const report = {
+          ...ready,
+          descriptor: { ...ready.descriptor, entryPoint: "market-outlook-2026.html" },
+          files: ["market-outlook-2026.html"],
+        };
+        const client = new DeliveryPreviewClient(bootstrap, async () =>
+          new Response(JSON.stringify(report), { status: 200 }));
+        await expect(client.observe("project:one")).resolves.toEqual(report);
+      }, { before: [], after: [] });
+
+    await assertUICases([
+        "../report.html", "nested/report.html", "C:\\report.html", "/report.html",
+        "https://example.com/report.html", ".hidden.html", "script.js",
+        "report.html?x", "report.html#x", "report.html\0", `${"a".repeat(256)}.html`,
+        "\u212a-report.html", "\u017f-report.html",
+      ], "UI-160: rejects an unsafe static entry point: %s", async (entryPoint) => {
+        const client = new DeliveryPreviewClient(bootstrap, async () =>
+          new Response(JSON.stringify({
+            ...ready, descriptor: { ...ready.descriptor, entryPoint },
+          }), { status: 200 }));
+        await expect(client.observe("project:one")).rejects.toThrow(
+          "DELIVERY_PREVIEW_RESPONSE_INVALID",
+        );
+      }, { before: [], after: [] });
+
+    await assertUICase("accepts only a strongly isolated typed nodeWeb descriptor", async () => {
+        const nodeReady = {
+          ...ready,
+          descriptor: {
+            kind: "nodeWeb",
+            packageRoot: ".",
+            packageScript: "preview",
+            initialRoute: "/app",
+            readinessPath: "/health",
+            expectedStatusClass: 2,
+            outputRevision: "b".repeat(64),
+            effectiveIsolationProfile: "containerStrong",
+            isolationMechanism: "windowsNativeRestrictedUser",
+          },
+        };
+        const client = new DeliveryPreviewClient(
+          bootstrap,
+
+          async () => new Response(JSON.stringify(nodeReady), { status: 200 }),
+        );
+        await expect(client.observe("project:one")).resolves.toEqual(nodeReady);
+
+        const weak = new DeliveryPreviewClient(
+          bootstrap,
+
+          async () => new Response(JSON.stringify({
+            ...nodeReady,
+            descriptor: {
+              ...nodeReady.descriptor,
+              effectiveIsolationProfile: "trustedLocalProcess",
+            },
+          }), { status: 200 }),
+        );
+        await expect(weak.observe("project:one")).rejects.toThrow(
+          "DELIVERY_PREVIEW_RESPONSE_INVALID",
+        );
+      }, { before: [], after: [] });
+  }
+}, 120_000);

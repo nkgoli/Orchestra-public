@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:role-switch-decision:v1",
+  "title": "Role switch decision command v1 (approve / reject / cancel)",
+  "description": "A human/policy decision on a pending role switch (A4.4 optional `approval_requested|approval_resolved`, plus cancel). The approver is server-derived (14.12); a requester cannot approve its own switch and a logical agent cannot satisfy independence by changing executor/attempt/role (STAFF-111, 14.12). An SoD-blocked switch may only proceed via an explicit policy waiver.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "roleSwitchId", "expectedVersion", "action", "reasonRef"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "roleSwitchId": { "type": "string", "minLength": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 1, "description": "Expected role-switch aggregate version (14.12)." },
+    "action": { "type": "string", "enum": ["approve", "reject", "cancel"] },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "waiver": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Only present when approving despite a separation-of-duties block (STAFF-111). Requires a recorded reason and the policy that permits the override.",
+      "required": ["reasonRef", "policyRef"],
+      "properties": {
+        "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "policyRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "not": { "const": "approve" } } }, "required": ["action"] },
+      "then": { "properties": { "waiver": false } }
+    }
+  ]
+}

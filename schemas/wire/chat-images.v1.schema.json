@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/chat-images.v1",
+  "title": "ChatImageWireValue",
+  "description": "ADR-351/UI-174: generated-image catalog and bounded authenticated bytes; no workspace paths or remote URLs.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ChatImageGalleryProjection"
+        },
+        "value": {
+          "$ref": "cockpit.v1.schema.json#/definitions/ChatImageGalleryProjection"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ChatImageChunk"
+        },
+        "value": {
+          "$ref": "cockpit.v1.schema.json#/definitions/ChatImageChunk"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ]
+    }
+  ]
+}

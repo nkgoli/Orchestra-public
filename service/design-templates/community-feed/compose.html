@@ -1,0 +1,19 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><a class="back" href="screen:feed"><svg data-icon="x"></svg>Cancel</a><a class="btn btn-primary" href="screen:feed">Post</a></header>
+    <div class="title"><h1>New post</h1></div>
+    <label class="field">What’s growing?<textarea class="input" rows="4" placeholder="Share a harvest, a question or a swap">Courgette flowers opened this morning. Stuffed ones for the potluck?</textarea></label>
+    <div class="attached">
+      <div class="photo flowers" role="img" aria-label="Yellow courgette flowers opening at dawn" data-picture="flowers" data-ratio="1:1"></div>
+      <a class="remove" href="screen:compose" aria-label="Remove photo"><svg data-icon="x"></svg></a>
+    </div>
+    <a class="btn" href="screen:compose"><svg data-icon="image-plus"></svg>Add another photo</a>
+    <label class="field">Who sees it<select class="input"><option>Everyone at Plotline</option><option>My row</option></select></label>
+    <fieldset class="topics"><legend>Topic</legend>
+      <label class="chip"><input type="radio" name="topic" checked>Harvest</label>
+      <label class="chip"><input type="radio" name="topic">Swap</label>
+      <label class="chip"><input type="radio" name="topic">Question</label>
+    </fieldset>
+  </main>
+  {{> tabs active=compose}}
+</div>

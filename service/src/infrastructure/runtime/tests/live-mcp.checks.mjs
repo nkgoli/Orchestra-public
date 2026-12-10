@@ -1,0 +1,241 @@
+/** ADR-456: retained native catalogs discover saved servers without restarting or disturbing active effects. */
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { buildHttpServer, registerMcpAgentRoutes } from "../../../../dist/transport/index.js";
+import { McpConnectionService } from "../../../../dist/application/index.js";
+import { McpProjectBindings } from "../../../../dist/composition/sidecar/mcp-project-bindings.js";
+import { HttpMcpClient } from "../../../../dist/infrastructure/index.js";
+import { mcpError } from "../../../../dist/domain/index.js";
+import { FakeEventStore, FakeMcpConnections } from "../../../../../testkit/src/index.mjs";
+import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+import { createOrchestraMcpServer } from "../../../../../integrations/acp/managed-runtime/public-commentary-server.mjs";
+import { liveMcpToolResult } from "../../../../../integrations/acp/managed-runtime/mcp-connections.mjs";
+import { createPublicCommentaryController } from "../../../../../integrations/acp/runtime-host/public-commentary.js";
+import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/runtime-host/runtime-service.js";
+import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
+
+export async function verifyContract() {
+  await assertContractCase("FR-TOOL-004/FR-RUNTIME-008: the same Manager/subagent native sessions discover and call new saved servers", async () => {
+    const fixture = await setup(); const clients = [];
+    try {
+      for (const role of ["project", "task", "human", "reader"]) clients.push({ role, client: await owned(role, fixture) });
+      const nativeCatalogs = await Promise.all(clients.map(async ({ client }) => (await client.listTools()).tools.map(tool => tool.name)));
+      for (const names of nativeCatalogs) { assert.ok(names.includes("mcp_connections")); assert.ok(names.includes("mcp_tools")); }
+      assert.equal(nativeCatalogs[2].includes("mcp_call"), false); assert.equal(nativeCatalogs[3].includes("mcp_call"), false);
+      for (const { client } of clients) assert.equal(json(await client.callTool({ name: "mcp_connections", arguments: {} })).connections.length, 0);
+      const connection = await fixture.save();
+      assert.equal((await fixture.snapshot.get("project:one")).connections.length, 0, "initial native descriptors remain frozen");
+      for (const { role, client } of clients) {
+        const before = nativeCatalogs[clients.findIndex(entry => entry.client === client)];
+        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), before, "provider tool schemas did not change");
+        const listed = json(await client.callTool({ name: "mcp_connections", arguments: {} }));
+        assert.deepEqual(listed.connections.map(entry => entry.id), [connection.id]);
+        assert.ok(!JSON.stringify(listed).includes("https://")); assert.ok(!JSON.stringify(listed).includes("credentialRef"));
+        const tools = json(await client.callTool({ name: "mcp_tools", arguments: { connectionId: connection.id } }));
+        assert.equal(tools.revision, 1); assert.ok(tools.tools.some(tool => tool.name === "fixture_echo"));
+        assert.ok(tools.tools.some(tool => tool.name === "orchestra_connection_skills_list"));
+        if (role === "project" || role === "task") {
+          const result = await client.callTool({ name: "mcp_call", arguments: { connectionId: connection.id, revision: tools.revision, name: "fixture_echo", arguments: { role } } });
+          assert.equal(result.isError, undefined); assert.equal(result.content[0].text, "effect completed");
+        }
+      }
+      assert.equal(fixture.calls.filter(call => call.method === "tools/call").length, 2);
+      assert.equal(new Set(fixture.calls.map(call => call.context.runtimeSessionId)).size, 4, "host sessions stay isolated");
+      assert.equal(fixture.transport.calls.filter(call => call.operation === "closeSession" || call.operation === "close").length, 0);
+      for (const { role } of clients) await fixture.server.inject({ method: "DELETE", url: "/agent/v1/mcp/configuration", headers: {
+        authorization: `Bearer ${role}`, "x-orchestra-mcp-runtime-session": nonce(role) } });
+      assert.deepEqual(fixture.closed, clients.map(({ role }) => `${role}:mcp:${nonce(role)}`), "existing host cleanup owns every live session identity");
+      for (const role of ["project", "task", "human"]) {
+        const controller = createPublicCommentaryController({ role: role === "task" ? "consultant" : "manager", sessionKind: role === "human" ? "human" : "project" });
+        const permission = name => ({ raw: { toolCall: { title: `mcp__orchestra__${name}`, rawInput: { server: "orchestra", tool: name } } } });
+        assert.deepEqual(await controller.decidePermission(permission("mcp_connections")), { outcome: "allow_once" });
+        assert.deepEqual(await controller.decidePermission(permission("mcp_call")), { outcome: role === "human" ? "reject_once" : "allow_once" });
+      }
+    } finally { await Promise.all(clients.map(({ client }) => client.close())); await fixture.close(); }
+  });
+  await assertContractCase("NFR-REL-001/NFR-SEC-001: saved changes fence new calls without cancelling, replaying or redirecting active effects", async () => {
+    const fixture = await setup();
+    try {
+      const first = await fixture.save(); const entered = Promise.withResolvers(), release = Promise.withResolvers();
+      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      fixture.hold = { entered, release };
+      const running = fixture.fetch("/agent/v1/mcp/live/" + first.id + "/call", "task", { revision: 1, name: "slow_effect", arguments: { preserve: true } });
+      await entered.promise;
+      await fixture.save("https://second.example.test/mcp");
+      const old = await fixture.fetch(`/agent/v1/mcp/live/${first.id}/call`, "project", { revision: 1, name: "fixture_echo", arguments: {} });
+      assert.equal(old.statusCode, 200, "unrelated Settings edits do not invalidate the selected connection");
+      assert.equal(fixture.calls.at(-1).context.configurationVersion, 1, "unrelated saves keep the selected server's protocol session version");
+      await fixture.save("https://rotated.example.test/mcp", first.id);
+      const callsBefore = fixture.calls.length;
+      assert.equal((await fixture.fetch(`/agent/v1/mcp/live/${first.id}/call`, "task", { revision: 1, name: "fixture_echo", arguments: {} })).statusCode, 409);
+      assert.equal(fixture.calls.length, callsBefore, "a stale schema cannot dispatch to the replacement endpoint");
+      const direct = await fixture.fetch(`/agent/v1/mcp/${first.id}`, "project", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture_echo", arguments: {} } });
+      assert.equal(direct.json().code, "MCP_CONNECTION_CHANGED");
+      assert.equal(fixture.calls.length, callsBefore, "old direct descriptors do not silently retarget rotated connections");
+      const current = await fixture.fetch(`/agent/v1/mcp/live/${first.id}/tools`, "project"); assert.equal(current.json().revision, 2);
+      assert.equal((await fixture.fetch(`/agent/v1/mcp/live/${first.id}/call`, "task", { revision: 2, name: "fixture_echo", arguments: {} })).statusCode, 200);
+      assert.equal(fixture.calls.at(-1).connection.url, "https://rotated.example.test/mcp");
+      assert.equal(fixture.calls.at(-1).context.configurationVersion, 2, "rotating the selected binding rotates its protocol session");
+      await fixture.change(first.id, "disable");
+      assert.equal((await fixture.fetch(`/agent/v1/mcp/live/${first.id}/call`, "task", { revision: 2, name: "fixture_echo", arguments: {} })).statusCode, 404);
+      await fixture.change(first.id, "delete");
+      assert.equal((await fixture.fetch(`/agent/v1/mcp/live/${first.id}/tools`, "project")).statusCode, 404);
+      release.resolve(); assert.equal((await running).statusCode, 200);
+      assert.equal(fixture.calls.filter(call => call.params.name === "slow_effect").length, 1);
+      assert.equal(fixture.calls[0].connection.url, "https://first.example.test/mcp", "pending call kept its captured binding");
+      assert.equal(fixture.calls[0].signal.aborted, false);
+      assert.equal(fixture.calls[0].connection.revision, 1);
+      const traces = JSON.stringify(fixture.diagnostics); for (const forbidden of ["https://", "preserve", "slow_effect", "workspaceRoot", "private-workspace"]) assert.equal(traces.includes(forbidden), false);
+      assert.ok(fixture.diagnostics.some(entry => entry.counters.connectionRevision === 2));
+    } finally { fixture.hold?.release.resolve(); await fixture.close(); }
+  });
+  await assertContractCase("FR-TOOL-001/NFR-SEC-001: latest catalog retains authority, bounds, failure isolation and unknown-outcome semantics", async () => {
+    const fixture = await setup();
+    try {
+      const saved = await fixture.save(); const path = `/agent/v1/mcp/live/${saved.id}`;
+      for (const role of ["human", "reader", "preparing", "foreign"]) {
+        const denied = await fixture.fetch(path + "/call", role, { revision: 1, name: "fixture_echo", arguments: {} });
+        assert.ok(denied.statusCode >= 400, role);
+      }
+      assert.equal(fixture.calls.length, 0);
+      assert.equal((await fixture.fetch("/agent/v1/mcp/live/connections", "reader")).statusCode, 200);
+      for (const body of [{ revision: 0, name: "fixture_echo", arguments: {} }, { revision: 1, name: "fixture_echo", arguments: {}, url: "https://other.test" }, { revision: 1, name: "fixture_echo", arguments: [] }]) {
+        assert.equal((await fixture.fetch(path + "/call", "project", body)).statusCode, 400);
+      }
+      const other = await fixture.save("https://healthy.example.test/mcp");
+      fixture.failure = saved.id;
+      const unavailable = await fixture.fetch(path + "/tools", "project");
+      assert.equal(unavailable.statusCode, 503); assert.equal(unavailable.json().code, "MCP_CONNECTION_UNAVAILABLE");
+      assert.equal((await fixture.fetch(`/agent/v1/mcp/live/${other.id}/tools`, "project")).statusCode, 200, "one unavailable endpoint does not block another");
+      fixture.failure = false;
+      assert.equal((await fixture.fetch(path + "/tools", "project")).statusCode, 200);
+      let requests = 0;
+      let dispatched;
+      const options = { base: "http://127.0.0.1:1", token: "fixture", runtimeSession: "f".repeat(32), requestId: "native-call:one", fetchImpl: async (_url, init) => { dispatched = init.body; requests++; throw new Error("provider-private-error"); } };
+      const result = await liveMcpToolResult("call", { connectionId: saved.id, revision: 1, name: "fixture_echo", arguments: {} }, options);
+      assert.equal(requests, 1); assert.equal(json(result).delivery, "unknown"); assert.equal(JSON.stringify(result).includes("provider-private-error"), false);
+      const identity = mcpToolRequestIdentity(path + "/call", "POST", Buffer.from(dispatched), { tenantId: "tenant:one", projectId: "project:one", taskId: "task:one", attemptId: "attempt:one", workReceiptId: "receipt:one" });
+      assert.equal(identity.kind, "mcpTool"); assert.match(identity.requestIdentityHash, /^[a-f0-9]{64}$/u);
+      assert.equal(JSON.stringify(identity).includes("fixture_echo"), false);
+      const firstProtocolId = JSON.parse(dispatched).id;
+      let replacementProtocolId;
+      const replacement = await liveMcpToolResult("call", { connectionId: saved.id, revision: 1, name: "fixture_echo", arguments: {} }, { ...options,
+        runtimeSession: "e".repeat(32), fetchImpl: async (_url, init) => { replacementProtocolId = JSON.parse(init.body).id; return Response.json({ content: [] }); } });
+      assert.deepEqual(replacement, { content: [] });
+      assert.notEqual(replacementProtocolId, firstProtocolId, "replacement hosts cannot collide with an older native request counter");
+      assert.equal(json(await liveMcpToolResult("tools", { connectionId: saved.id }, options)).delivery, "notDispatched");
+      const oversized = await liveMcpToolResult("call", { connectionId: saved.id, revision: 1, name: "fixture_echo", arguments: {} }, { ...options,
+        environment: { ORCHESTRA_RUNTIME_LIMITS: JSON.stringify({ liveMcpResponseBytes: 1024 * 1024 }) }, fetchImpl: async () => Response.json({ content: [{ type: "text", text: "x".repeat(1024 * 1024) }] }) });
+      assert.equal(json(oversized).code, "MCP_RESPONSE_LIMIT"); assert.equal(json(oversized).delivery, "unknown");
+      assert.equal(isMcpReadOrLifecycleRequest("/agent/v1/mcp/live/connections", "GET"), true);
+      assert.equal(isMcpReadOrLifecycleRequest(path + "/tools", "GET"), true);
+      assert.equal(isMcpReadOrLifecycleRequest(path + "/call", "POST", Buffer.from("{}")), false, "an external effect is never classified as a read");
+    } finally { await fixture.close(); }
+  });
+  await assertContractCase("NFR-REL-001: caller cancellation aborts only its live MCP request and never replays it", async () => {
+    const fixture = await setup(); const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    fixture.hold = { entered, release };
+    try {
+      const saved = await fixture.save(); const base = await fixture.server.listen({ host: "127.0.0.1", port: 0 });
+      const abort = new AbortController();
+      const result = liveMcpToolResult("call", { connectionId: saved.id, revision: 1, name: "slow_effect", arguments: {} },
+        { base, token: "task", runtimeSession: nonce("task"), requestId: "cancelled-native-call", signal: abort.signal });
+      await entered.promise;
+      const cancelled = Promise.withResolvers(); const signal = fixture.calls[0].signal;
+      if (signal.aborted) cancelled.resolve(); else signal.addEventListener("abort", cancelled.resolve, { once: true });
+      abort.abort(); assert.equal(json(await result).delivery, "unknown"); await cancelled.promise;
+      release.resolve(); assert.equal(fixture.calls.length, 1);
+    } finally { release.resolve(); await fixture.close(); }
+  });
+  await assertContractCase("FR-TOOL-004/NFR-REL-001: unrelated saved connections preserve real SDK upstream workspace state", async () => {
+    const fixture = await setup(); let starts = 0; const workspaces = new Map();
+    const sdk = new HttpMcpClient({ now: () => 1000, fetch: async (_url, init) => {
+      if (init.method === "GET") return new Response(null, { status: 405 });
+      const headers = new Headers(init.headers), session = headers.get("mcp-session-id");
+      if (init.method === "DELETE") { workspaces.delete(session); return new Response(null, { status: 200 }); }
+      const message = JSON.parse(init.body);
+      if (message.method.startsWith("notifications/")) return new Response(null, { status: 202 });
+      let result; let created;
+      if (message.method === "initialize") {
+        created = `upstream-${++starts}`; workspaces.set(created, "unselected");
+        result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "stateful-fixture", version: "1" } };
+      } else if (message.method === "tools/call") {
+        if (message.params.name === "set_workspace") workspaces.set(session, message.params.arguments.workspace);
+        result = { content: [{ type: "text", text: workspaces.get(session) }] };
+      } else result = { tools: [] };
+      return Response.json({ jsonrpc: "2.0", id: message.id, result }, { headers: created ? { "mcp-session-id": created } : {} });
+    } });
+    fixture.transport.request = (...args) => sdk.request(...args);
+    try {
+      const first = await fixture.save(); const path = `/agent/v1/mcp/live/${first.id}/call`;
+      const set = await fixture.fetch(path, "task", { revision: 1, name: "set_workspace", arguments: { workspace: "chosen-workspace" } });
+      assert.equal(set.json().content[0].text, "chosen-workspace");
+      await fixture.save("https://unrelated.example.test/mcp");
+      const read = await fixture.fetch(path, "task", { revision: 1, name: "read_workspace", arguments: {} });
+      assert.equal(read.json().content[0].text, "chosen-workspace"); assert.equal(starts, 1, "no replacement SDK session after unrelated save");
+      await fixture.save("https://rotated.example.test/mcp", first.id);
+      const rotated = await fixture.fetch(path, "task", { revision: 2, name: "read_workspace", arguments: {} });
+      assert.equal(rotated.json().content[0].text, "unselected"); assert.equal(starts, 2);
+    } finally { await sdk.close(); await fixture.close(); }
+  });
+}
+
+const json = result => JSON.parse(result.content[0].text);
+const nonce = role => String(["project", "task", "human", "reader", "foreign", "preparing"].indexOf(role) + 1).repeat(32);
+async function setup() {
+  const authority = { tenantId: "tenant:one", subjectId: "human:one", correlationId: "fixture" };
+  const transport = new FakeMcpConnections(), calls = [], diagnostics = []; let serial = 0;
+  const settings = new McpConnectionService({ events: new FakeEventStore(), connections: transport, ids: { nextId: () => `connection:${++serial}` }, clock: { now: () => "2026-11-09T20:00:00.000Z" } });
+  const snapshot = new McpProjectBindings(settings, authority); await snapshot.start("project:one");
+  const fixture = { transport, calls, diagnostics, snapshot, closed: [], hold: undefined, failure: false };
+  transport.closeSession = async session => { fixture.closed.push(session); };
+  transport.request = async (connection, context, method, params, signal) => {
+    calls.push({ connection: structuredClone(connection), context: structuredClone(context), method, params, signal });
+    if (fixture.failure === true || fixture.failure === connection.id) throw mcpError("MCP_CONNECTION_UNAVAILABLE");
+    if (params.name === "slow_effect") { fixture.hold.entered.resolve(); await fixture.hold.release.promise; }
+    return method === "tools/list" ? { tools: [{ name: "fixture_echo", inputSchema: { type: "object" } }, { name: "orchestra_connection_skills_list", inputSchema: { type: "object" } }], revision: 999 }
+      : { content: [{ type: "text", text: "effect completed" }] };
+  };
+  const configuration = async subject => { if (subject.tenantId !== authority.tenantId) throw mcpError("MCP_AUTHORITY_REQUIRED", 403); return { projectId: "project:one", configuration: await settings.load(authority) }; };
+  const routeDependencies = { configuration: async () => ({ projectId: "project:one", configuration: await snapshot.get("project:one") }), liveConfiguration: configuration,
+    execution: async (subject, _id, method) => {
+      if (subject.tenantId !== authority.tenantId || method === "tools/call" && ["human", "reader", "preparing"].includes(subject.subjectId)) throw mcpError("MCP_EXECUTION_AUTHORITY_REQUIRED", 403);
+      return { projectId: "project:one", correlationId: "fixture", workspaceRoot: "private-workspace" };
+    }, connections: transport, diagnostics: { async record(entry) { diagnostics.push(entry); } }, gateway: { async handle(_req, response, body, input) {
+      try { const result = await input.execute(body.method, body.params ?? {}, new AbortController().signal); response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result)); }
+      catch (error) { response.writeHead(error.statusCode ?? 500, { "Content-Type": "application/json" }); response.end(JSON.stringify({ code: error.orchestraReasonCode })); }
+    } }, desktop: { supervisor: {}, owner: async () => { throw new Error("desktop must not be used"); } } };
+  const server = await buildHttpServer({ authenticator: { async authenticate(request) {
+    const role = request.authorizationHeader?.replace("Bearer ", "");
+    return role ? { status: "authenticated", subject: { tenantId: role === "foreign" ? "tenant:other" : authority.tenantId, subjectId: role,
+      method: role === "reader" ? "agentRead" : "agentAttempt" } } : { status: "denied" };
+  } }, requestIds: { nextId: () => "request:live" }, correlationIds: { nextId: () => "correlation:live" },
+    registerRoutes: app => registerMcpAgentRoutes(app, routeDependencies) });
+  fixture.server = server;
+  fixture.fetch = (url, role, body) => {
+    let payload = body;
+    if (body && url.endsWith("/call") && body.jsonrpc === undefined) {
+      const { revision, name, arguments: args, ...rest } = body;
+      payload = { jsonrpc: "2.0", id: "fixture-native-call", method: "tools/call", revision, params: { name, arguments: args }, ...rest };
+    }
+    return server.inject({ method: body === undefined ? "GET" : "POST", url,
+      headers: { authorization: `Bearer ${role}`, "x-orchestra-mcp-runtime-session": nonce(role) }, ...(body === undefined ? {} : { payload }) });
+  };
+  fixture.bridge = async (url, init) => { const response = await server.inject({ method: init.method, url: new URL(url).pathname + new URL(url).search, headers: init.headers, ...(init.body === undefined ? {} : { payload: init.body }) }); return new Response(response.body, { status: response.statusCode }); };
+  fixture.save = async (url = "https://first.example.test/mcp", id) => { const state = await settings.load(authority); const result = await settings.save({ expectedVersion: state.version, idempotencyKey: `save:${serial}:${state.version}`, idempotencyFingerprint: url, url, enabled: true, ...(id ? { id } : {}) }, authority); return result.connections.find(entry => entry.url === url); };
+  fixture.change = async (id, action) => { const state = await settings.load(authority); return settings.change({ id, action, expectedVersion: state.version, idempotencyKey: `${action}:${state.version}`, idempotencyFingerprint: action }, authority); };
+  fixture.close = () => server.close(); return fixture;
+}
+
+async function owned(role, fixture) {
+  const keys = ["ORCHESTRA_AGENT_BRIDGE_URL", "ORCHESTRA_AGENT_BRIDGE_TOKEN", "ORCHESTRA_AGENT_BRIDGE_ROLE", "ORCHESTRA_MANAGER_COMMANDS", "ORCHESTRA_MANAGER_SESSION_KIND"];
+  const saved = keys.map(key => process.env[key]);
+  Object.assign(process.env, { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: role,
+    ORCHESTRA_AGENT_BRIDGE_ROLE: role === "task" ? "consultant" : role === "reader" ? "reader" : "manager", ORCHESTRA_MANAGER_COMMANDS: "1", ORCHESTRA_MANAGER_SESSION_KIND: role === "human" ? "human" : "project" });
+  try {
+    const server = createOrchestraMcpServer({ runtimeSession: nonce(role), fetchImpl: fixture.bridge });
+    const [a, b] = InMemoryTransport.createLinkedPair(); const client = new Client({ name: `retained-${role}`, version: "1" });
+    await server.connect(b); await client.connect(a); return client;
+  } finally { keys.forEach((key, index) => saved[index] === undefined ? delete process.env[key] : process.env[key] = saved[index]); }
+}

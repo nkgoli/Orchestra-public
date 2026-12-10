@@ -1,0 +1,21 @@
+{
+  "id": "evt_01J9ZKAAAAAAAAAAAAAAAAAA02",
+  "schema": "local_executor.registered.v1",
+  "tenantId": "ten_01J9ZK0000000000000000TEN1",
+  "aggregate": {
+    "type": "local_executor",
+    "id": "lex_01J9ZKBBBBBBBBBBBBBBBBLEX1",
+    "sequence": 1
+  },
+  "occurredAt": "2026-07-23T14:35:00Z",
+  "recordedAt": "2026-07-23T14:35:00Z",
+  "actor": {
+    "kind": "system",
+    "id": "sys_control_plane"
+  },
+  "correlationId": "corr_01J9ZKCCCCCCCCCCCCCCCCCO02",
+  "classification": [],
+  "payload": {
+    "profileHash": "sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+  }
+}

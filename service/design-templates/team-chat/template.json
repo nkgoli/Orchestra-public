@@ -1,0 +1,14 @@
+{
+  "id": "team-chat",
+  "name": "Team chat",
+  "summary": "A phone messaging app for a small team: conversations with unread counts, a channel thread with a shared photo, the channel's members and settings, and a new message.",
+  "fits": ["dashboards"],
+  "device": "phone",
+  "theme": "clean-slate",
+  "screens": [
+    { "id": "inbox", "title": "Chats" },
+    { "id": "thread", "title": "#morning-shift" },
+    { "id": "details", "title": "Channel details" },
+    { "id": "new", "title": "New message" }
+  ]
+}

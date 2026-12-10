@@ -1,0 +1,213 @@
+/** Project output custody contracts for concurrent sealing, immutable reads and process-termination recovery. */
+
+import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
+import { chmod, mkdtemp, open, readFile, readdir, stat, writeFile, realpath, symlink, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { LocalCodingAgentWorkspacePool, ProjectOutputFileReader } from "../../../../dist/infrastructure/index.js";
+import { ProjectArtifactCatalog } from "../../../../dist/application/index.js";
+import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+import { recordOutputManifest } from "../../../../dist/infrastructure/runtime/recorded-output-manifest.js";
+
+const NOW = "2026-09-12T00:00:00.000Z";
+
+/** Build a task allocation with a distinct owner and lineage for the supplied fixture ID. */
+const input = (id) => ({ projectId: "project", workItemId: `task:${id}`, workKind: "implementation", agentId: `owner:${id}`,
+  displayName: id, assignedRole: "Builder", responsibility: "consultant", lineageId: `lineage:${id}`, executorId: "executor", action: "work" });
+const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+/** Verify sealing never selects output, submissions remain addressable and recovery preserves prior bytes. */
+export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-004/NFR-REL-001/UI-159: concurrent identical manifests retain one immutable file and reject conflicting metadata", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-manifest-publication-"));
+    const revision = "a".repeat(64), files = ["shared.csv"], path = join(root, "manifests", `${revision}.json`);
+    let reader;
+    try {
+      await Promise.all([0, 1, 2].map(() => recordOutputManifest(root, revision, files)));
+      reader = await open(path, "r");
+      const before = await reader.stat({ bigint: true });
+      await Promise.all([0, 1, 2].map(() => recordOutputManifest(root, revision, files)));
+      assert.equal((await stat(path, { bigint: true })).ino, before.ino, "an identical result does not replace an open manifest");
+      await assert.rejects(recordOutputManifest(root, revision, ["other.csv"]), /PROJECT_OUTPUT_MANIFEST_INVALID/u);
+      assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { revision, files });
+      assert.deepEqual(await readdir(join(root, "manifests")), [`${revision}.json`], "publication leaves no temporary files");
+    } finally {
+      await reader?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  await assertContractCase("ADR-207/UI-159: publisher captures its existing input in the same Task; verifier cannot invent an input", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-publish-capture-"));
+    let selected;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW, selectedOutputRevision: async () => selected });
+    try {
+      await assert.rejects(pool.allocate({ ...input("empty-verifier"), action: "verifyPreview", artifactPolicy: "evidenceOnly" }), /OUTPUT/);
+      const publisher = await pool.allocate({ ...input("publisher"), action: "publishPreview", artifactPolicy: "evidenceOnly" });
+      assert.notEqual(await pool.writableOutputRoot(publisher), null);
+      await writeFile(join(publisher.path, "output", "index.html"), "<h1>Existing authorized result</h1>");
+      const sealed = await pool.sealOutput(publisher.assignment.attemptId);
+      selected = sealed.revision;
+      const verifier = await pool.allocate({ ...input("verifier"), action: "verifyPreview", artifactPolicy: "evidenceOnly" });
+      assert.equal(await pool.writableOutputRoot(verifier), null);
+      assert.equal((await pool.requireSealedOutput(verifier.assignment.attemptId)).revision, sealed.revision);
+      assert.equal(await readFile(join(verifier.path, "output", "index.html"), "utf8"), "<h1>Existing authorized result</h1>");
+    } finally { await pool.removeAll(); }
+  });
+
+  for (const mode of ["distinct", "identical", "overlap"]) await assertContractCase(`ADR-173/FR-RUNTIME-004: three ${mode} results survive every completion order and concurrent sealing`, async () => {
+    for (const order of [...orders, "concurrent"]) {
+      const root = await mkdtemp(join(tmpdir(), "orchestra-parallel-output-"));
+      let selected;
+      const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW, selectedOutputRevision: async () => selected });
+      try {
+        const base = await pool.allocate(input("base"));
+        await writeFile(join(base.path, "output", "base.md"), "selected baseline");
+        const baseline = await pool.sealOutput(base.assignment.attemptId);
+        assert.equal(await pool.currentOutputRoot(), undefined);
+        // Explicitly scripted selection; sealing itself is never selection authority.
+        selected = baseline.revision;
+        const leases = await Promise.all([0, 1, 2].map((index) => pool.allocate(input(String(index)))));
+        const names = leases.map((_, index) => mode === "distinct" ? `result-${index}.csv` : "shared.csv");
+        const contents = leases.map((_, index) => `title,author\n${mode === "identical" ? "same" : index},author\n`);
+        await Promise.all(leases.map((lease, index) => writeFile(join(lease.path, "output", names[index]), contents[index])));
+        const results = [];
+
+        /** Seal one attempt and retain its result at the matching fixture index. */
+        const seal = async (index) => { results[index] = await pool.sealOutput(leases[index].assignment.attemptId); };
+        if (order === "concurrent") await Promise.all([0, 1, 2].map(seal));
+        else for (const index of order) await seal(index);
+        assert.equal(await pool.currentOutputRoot(), baseline.path);
+        assert.equal(await pool.legacyOutputRevision(), null);
+        assert.deepEqual(await pool.outputFiles(), [join(baseline.path, "base.md")]);
+        assert.equal(new Set(results.map(({ revision }) => revision)).size, mode === "identical" ? 1 : 3);
+        const restarted = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW, selectedOutputRevision: async () => selected });
+        const reader = new ProjectOutputFileReader(async (project, attempt, reference) => {
+          assert.equal(project, "project"); assert.equal(attempt, undefined);
+          const index = Number(reference.workItemId.slice("task:".length));
+          assert.equal(reference.outputRevision, results[index].revision);
+          return (await restarted.submittedOutput(reference.outputRevision)).root;
+        });
+        for (let index = 0; index < 3; index++) {
+          assert.deepEqual(await pool.sealOutput(leases[index].assignment.attemptId), results[index]);
+          assert.equal(await pool.writableOutputRoot(leases[index]), null);
+          const reference = { workItemId: `task:${index}`, submissionId: `submission:${index}`, outputRevision: results[index].revision };
+          assert.equal((await reader.read("project", names[index], undefined, reference)).content, contents[index]);
+          assert.equal((await restarted.submittedOutput(results[index].revision.slice(0, 32))).revision, results[index].revision);
+        }
+        selected = results[2].revision;
+        assert.equal(await restarted.currentOutputRoot(), results[2].path);
+        assert.equal(await readFile(join(results[0].path, names[0]), "utf8"), contents[0], "selection cannot redirect an older result");
+      } finally { await pool.removeAll(); }
+    }
+  });
+
+  for (const stage of ["sealed", "bindingRemoved"]) await assertContractCase(`ADR-173/NFR-REL-001: actual process termination after ${stage} recovers the exact seal`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-crash-"));
+    const child = fork(fileURLToPath(new URL("./project-output-seal-worker.mjs", import.meta.url)), [root, stage],
+      { windowsHide: true, stdio: ["ignore", "ignore", "inherit", "ipc"], execArgv: [] });
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW });
+    try {
+      const [message] = await once(child, "message", { signal: AbortSignal.timeout(30_000) });
+      const exited = once(child, "exit"); child.kill("SIGKILL"); await exited;
+      const record = JSON.parse(await readFile(join(root, "recovery-fixture.json"), "utf8"));
+      await pool.restoreRecoveryLease(record);
+      /** Seal one attempt and retain its result at the matching fixture index. */
+      const seal = await pool.sealOutput(record.assignment.attemptId);
+      assert.equal(seal.revision, message.revision);
+      assert.equal(await realpath(join(record.workspace.path, "output")), seal.path);
+      assert.equal(await readFile(join(seal.path, "books.csv"), "utf8"), "title,author\nA,B\n");
+      assert.equal(await pool.currentOutputRoot(), undefined);
+      assert.equal((await readdir(join(root, "project-output", "submissions"))).length, 1);
+      const additive = structuredClone(record);
+      additive.assignment.managerTask = { assignedByAgentId: "manager", kind: "documentation" };
+      await pool.restoreRecoveryLease(additive);
+      const stale = structuredClone(record); stale.assignment.fence += 1;
+      stale.workspace.leaseId = `workspace-lease:${stale.assignment.attemptId}:${stale.assignment.fence}`;
+      await assert.rejects(pool.restoreRecoveryLease(stale), /PROJECT_OUTPUT_SEAL_INVALID/u);
+      const recovery = await pool.copyRecoveryLease(record);
+      const fresh = pool.load(record.workItemId, recovery);
+      assert.notEqual(fresh.assignment.attemptId, record.assignment.attemptId);
+      assert.notEqual(await pool.writableOutputRoot(fresh), null, "explicit handover gets its own writable copy");
+      await writeFile(join(fresh.path, "output", "books.csv"), "recovered edit");
+      const successor = await pool.sealOutput(fresh.assignment.attemptId);
+      assert.notEqual(successor.revision, seal.revision);
+      assert.equal(await readFile(join(seal.path, "books.csv"), "utf8"), "title,author\nA,B\n");
+    } finally { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await pool.removeAll(); }
+  });
+
+  await assertContractCase("ADR-173: legacy selection remains unchanged; altered sealed bytes are refused", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-legacy-output-"));
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW });
+    try {
+      const first = await pool.allocate(input("legacy"));
+      await writeFile(join(first.path, "output", "result.txt"), "legacy");
+      const original = await pool.sealOutput(first.assignment.attemptId);
+      await symlink(original.path, pool.outputPath(), "junction");
+      const later = await pool.allocate(input("later"));
+      await writeFile(join(later.path, "output", "result.txt"), "later");
+      const next = await pool.sealOutput(later.assignment.attemptId);
+      assert.equal(await pool.legacyOutputRevision(), original.revision);
+      assert.equal(await pool.currentOutputRoot(), original.path);
+      await chmod(join(next.path, "result.txt"), 0o600);
+      await writeFile(join(next.path, "result.txt"), "tampered");
+      const restarted = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW });
+      assert.deepEqual(await restarted.recordedOutput(next.revision), { revision: next.revision, files: ["result.txt"] },
+        "ADR-224: restart reads saved Orchestra metadata even when delivered bytes changed");
+      assert.deepEqual(await restarted.recordedOutput(next.revision.slice(0, 32)), await restarted.recordedOutput(next.revision));
+      assert.equal(await restarted.recordedOutput("f".repeat(64)), undefined);
+      await assert.rejects(pool.submittedOutput(next.revision), /PROJECT_OUTPUT_REVISION_CHANGED/u);
+      await rm(join(next.path, "result.txt"));
+      assert.deepEqual((await restarted.recordedOutput(next.revision)).files, ["result.txt"],
+        "opening recorded history does not require source files to exist");
+    } finally { await pool.removeAll(); }
+  });
+  await assertContractCase("ADR-206/ADR-316 step 2/UI-159: the Deliverables folder reads the existing sealed result without a second copy", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-managed-output-"));
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW });
+    try {
+      const directory = await pool.ensureOutputDirectory();
+      assert.deepEqual(await readdir(directory), []);
+      assert.equal(await pool.currentOutputRoot(), undefined, "creating the folder does not invent current output");
+      const attempt = await pool.allocate(input("report"));
+      await writeFile(join(attempt.path, "output", "result.md"), "# Final result");
+      await writeFile(join(attempt.path, "output", "guide.pdf"), "%PDF-1.4\n% guide\n");
+      await writeFile(join(attempt.path, "output", "bundle.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]));
+      const sealed = await pool.sealOutput(attempt.assignment.attemptId);
+      const { files } = await pool.submittedOutput(sealed.revision);
+      const output = { workItemId: "task:report", submissionId: "submission:report", outputRevision: sealed.revision, title: "Report",
+        submittedAt: NOW, files, fileCount: files.length };
+      /** The sealed revision a submission names, as the Output store returns it. */
+      const reader = async (projectId, reference) => {
+        assert.equal(projectId, "project"); assert.equal(reference.submissionId, output.submissionId);
+        const stored = await pool.submittedOutput(reference.outputRevision);
+        return new ProjectOutputFileReader(() => stored.root);
+      };
+      const catalog = new ProjectArtifactCatalog({
+        sources: async () => ({ inputs: [], memory: [], diagrams: [], outputs: { submissions: [output] } }),
+        readInput: async () => undefined, readReport: async () => "", readDiagram: async () => undefined, readDesign: async () => undefined,
+        readOutputFile: async (projectId, reference, path) => (await reader(projectId, reference)).read(projectId, path),
+        readOutputMedia: async (projectId, reference, path) => (await reader(projectId, reference)).readMedia(projectId, path),
+      });
+      const scope = { tenantId: "tenant", projectId: "project", inputs: "all", authority: {} };
+      const { artifacts } = await catalog.list(scope, { type: "deliverable" });
+      assert.deepEqual(artifacts.map(({ id, title, files }) => [id, title, files]), [["deliverable:task:report", "Report", 3]]);
+      assert.deepEqual([...(await catalog.read(scope, "deliverable:task:report")).files].sort(), ["bundle.zip", "guide.pdf", "result.md"]);
+      assert.equal((await catalog.read(scope, "deliverable:task:report", { path: "result.md" })).content, "# Final result");
+      // A delivered PDF previews as its bytes; text is read, not previewed, and a path outside the result is refused.
+      const media = await catalog.media(scope, "deliverable:task:report", { path: "guide.pdf" });
+      assert.deepEqual([media.mediaType, Buffer.from(media.content).toString("utf8")], ["application/pdf", "%PDF-1.4\n% guide\n"]);
+      await assert.rejects(catalog.media(scope, "deliverable:task:report", { path: "result.md" }), (error) => error.code === "ARTIFACT_MEDIA_UNAVAILABLE");
+      await assert.rejects(catalog.read(scope, "deliverable:task:report", { path: "../outside.md" }), (error) => error.code === "ARTIFACT_PATH_INVALID");
+      // An archive is named with a note, and a file the result does not hold is not found.
+      const bundle = await catalog.read(scope, "deliverable:task:report", { path: "bundle.zip" });
+      assert.deepEqual([bundle.path, bundle.content, /not text/u.test(bundle.note)], ["bundle.zip", undefined, true]);
+      await assert.rejects(catalog.read(scope, "deliverable:task:report", { path: "missing.md" }), (error) => error.code === "ARTIFACT_NOT_FOUND");
+      await assert.rejects(catalog.media(scope, "deliverable:task:report"), (error) => error.code === "ARTIFACT_PATH_INVALID");
+      assert.deepEqual((await readdir(directory)).sort(), ["manifests", "revisions", "staging", "submissions"], "metadata creates no extra deliverable tree");
+    } finally { await pool.removeAll(); }
+  });
+
+}

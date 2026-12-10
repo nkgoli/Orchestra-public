@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:common:v1",
+  "title": "Common shared definitions v1",
+  "description": "Shared $defs referenced by the aggregate and command schemas. camelCase wire convention (see error-envelope README — pending naming-convention ADR). Additive-only after M0 freeze (NFR-COMP-001).",
+  "$defs": {
+    "ActorRef": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "description": "Who performed an action. The baseline uses ActorRef ~30x without defining it; this is the v1 definition, kept identical to the event-envelope inline ActorRef (consolidate the two before M0 freeze).",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Open set — currently `human`, `agent`, `system`, `scheduler`, `policy`. Consumers MUST tolerate unknown kinds."
+        },
+        "id": { "type": "string", "minLength": 1 },
+        "agentAttemptId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For agent actors: the attempt this action is attributed to (FR-WORK-012)."
+        },
+        "executorId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For agent actors: concrete executor (provider/model or local profile) per UI-122."
+        }
+      }
+    },
+    "ResourceRef": {
+      "type": "object",
+      "required": ["type", "id"],
+      "description": "Reference to another platform resource. The baseline uses ResourceRef pervasively without defining it; this is the v1 minimal definition.",
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Optional pinned version of the referenced resource, where the resource is versioned."
+        }
+      }
+    },
+    "Money": {
+      "type": "object",
+      "required": ["currency", "amount"],
+      "description": "Money as decimal string + ISO 4217 currency (baseline 14.1: 'money is decimal string plus ISO currency').",
+      "properties": {
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "amount": {
+          "type": "string",
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "description": "Decimal string — never a float, to avoid precision loss."
+        }
+      }
+    },
+    "Classification": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Data-classification labels."
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "description": "Client-supplied idempotency key required on every mutating command (baseline 14.1/14.2). Conflicting reuse with a different payload is a 409 IDEMPOTENCY_KEY_REUSED."
+    }
+  }
+}

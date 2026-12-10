@@ -1,0 +1,49 @@
+{
+  "id": "wi_01J9ZK1111111111111111WIT1",
+  "key": "ORCH-142",
+  "version": 7,
+  "tenantId": "ten_01J9ZK0000000000000000TEN1",
+  "workspaceId": "wsp_01J9ZK0000000000000000WSP1",
+  "projectId": "prj_01J9ZK2222222222222222PRJ1",
+  "runIds": ["run_01J9ZK3333333333333333RUN1"],
+  "origin": {
+    "kind": "plan_task",
+    "ref": { "type": "plan_task", "id": "ptk_01J9ZK4444444444444444PTK1" },
+    "actor": { "kind": "human", "id": "usr_01J9ZK5555555555555555USR1" },
+    "createdAt": "2026-07-23T10:00:00Z"
+  },
+  "planTaskRef": {
+    "planVersionId": "plv_01J9ZK6666666666666666PLV1",
+    "taskKey": "implement-auth",
+    "taskId": "tsk_01J9ZK7777777777777777TSK1"
+  },
+  "kind": "implementation",
+  "titleRef": { "type": "text_blob", "id": "txt_title_1" },
+  "descriptionRef": { "type": "text_blob", "id": "txt_desc_1" },
+  "state": "IN_PROGRESS",
+  "waitKind": "NONE",
+  "attention": "NORMAL",
+  "resolutionGeneration": 0,
+  "priority": "P1",
+  "severity": "high",
+  "labels": ["auth", "backend"],
+  "componentRefs": [{ "type": "component", "id": "cmp_auth" }],
+  "ownership": {
+    "assignmentGeneration": 2,
+    "accountableOwner": { "kind": "agent", "id": "agt_01J9ZK8888888888888888AGT1", "agentAttemptId": "att_01J9ZK9999999999999999ATT1", "executorId": "anthropic/claude-sonnet-5" },
+    "accountableResponsibilityAssignmentId": "rsa_01J9ZKA000000000000000RSA1"
+  },
+  "responsibilityAssignmentIds": ["rsa_01J9ZKA000000000000000RSA1"],
+  "scheduling": {
+    "readyPolicyVersionId": "rpv_01J9ZKB000000000000000RPV1",
+    "donePolicyVersionId": "dpv_01J9ZKC000000000000000DPV1",
+    "estimate": { "unit": "points", "value": 5, "confidence": 0.7 },
+    "dueAt": "2026-07-30T00:00:00Z"
+  },
+  "security": {
+    "classification": ["internal"],
+    "aclSnapshotId": "acl_01J9ZKD000000000000000ACL1",
+    "purposeTags": ["delivery"],
+    "retentionPolicyId": "ret_default"
+  }
+}

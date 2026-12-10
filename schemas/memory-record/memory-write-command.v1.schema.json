@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:memory-write:v1",
+  "title": "Memory write command v1",
+  "description": "Proposes a new memory record or a new version (baseline 10.8 MemoryWriteCommand, 14.10). A proposal always enters governance state `proposed` — a caller cannot self-accept. `expectedHeadVersion` gives optimistic concurrency; a conflict creates a merge/conflict object, never an overwrite (10.8). The server derives actor/tenant/authorization (14.10). Project-scoped per A3 (the proposed record's scope requires projectId).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["proposedRecord", "idempotencyKey"],
+  "properties": {
+    "proposedRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A MemoryRecord without server-assigned version/contentHash; governance is fixed to state=proposed.",
+      "required": ["id", "scope", "kind", "sourceRef", "content", "provenance", "security", "governance", "semantics"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "agentKey": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" },
+        "scope": {
+          "type": "object",
+          "required": ["tenantId", "projectId"],
+          "properties": {
+            "tenantId": { "type": "string", "minLength": 1 },
+            "workspaceId": { "type": "string", "minLength": 1 },
+            "projectId": { "type": "string", "minLength": 1 },
+            "runId": { "type": "string", "minLength": 1 },
+            "taskId": { "type": "string", "minLength": 1 },
+            "channelId": { "type": "string", "minLength": 1 },
+            "agentInstanceId": { "type": "string", "minLength": 1 }
+          }
+        },
+        "kind": { "type": "string", "minLength": 1 },
+        "sourceRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "content": { "type": "object" },
+        "provenance": { "type": "object" },
+        "security": { "type": "object" },
+        "governance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "description": "A write can only propose. state MUST be `proposed` (10.8) — no self-accept.",
+          "properties": {
+            "state": { "const": "proposed" }
+          }
+        },
+        "semantics": { "type": "object" }
+      }
+    },
+    "expectedHeadVersion": { "type": "integer", "minimum": 1, "description": "Absent only for the first version / a new independent claim (10.8)." },
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" }
+  }
+}

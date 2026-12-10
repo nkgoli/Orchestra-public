@@ -1,0 +1,1133 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-design.v1",
+  "title": "ProjectDesignView",
+  "description": "ADR-360/UI-175: one project design as Design mode draws it and agents read it: its document at one revision, and who saved it when. The Agent and subagents design with design_write and design_screen_write (ADR-389); the human edits in Design mode and each save is the next revision.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "revision", "title", "tokens", "screens", "savedAt", "savedBy"],
+  "properties": {
+    "name": { "description": "Its name, cited as Designs/<name>.", "$ref": "#/definitions/name" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "title": { "$ref": "#/definitions/title" },
+    "summary": { "$ref": "#/definitions/summary" },
+    "format": { "description": "ADR-404: html for a design written in HTML and CSS, which an isolated view shows; absent for blocks.", "type": "string", "enum": ["html"] },
+    "wireframe": { "description": "ADR-389: drawn as a wireframe, in greys with outlined controls; absent when false.", "type": "boolean" },
+    "tokens": { "$ref": "#/definitions/ProjectDesignTokens" },
+    "theme": { "description": "ADR-484: the catalog theme the design's look started from; absent when none.", "$ref": "#/definitions/name" },
+    "themeSuggestions": {
+      "type": "array",
+      "description": "ADR-484: the catalog themes the Agent suggested for the design, first choice first, each with why in one line; absent when none.",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": { "$ref": "#/definitions/ProjectDesignThemeSuggestion" },
+      "tsType": "ProjectDesignThemeSuggestion[]"
+    },
+    "css": { "description": "ADR-404: an HTML design's shared stylesheet, checked and canonical; absent when empty.", "type": "string", "minLength": 1, "maxLength": 131072 },
+    "screens": {
+      "type": "array",
+      "description": "The screens, in the design's order; the service admits at least one. ADR-390: up to 40.",
+      "maxItems": 40,
+      "items": { "$ref": "#/definitions/ProjectDesignScreen" },
+      "tsType": "ProjectDesignScreen[]"
+    },
+    "components": {
+      "type": "array",
+      "description": "ADR-389 stage B: the design's components, which Component blocks place; absent when it has none.",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/definitions/ProjectDesignComponent" },
+      "tsType": "ProjectDesignComponent[]"
+    },
+    "savedAt": { "type": "string", "minLength": 20, "maxLength": 40 },
+    "savedBy": { "type": "string", "enum": ["agent", "human", "subagent"] },
+    "savedByAgent": { "description": "ADR-389: the subagent that saved it, when savedBy is subagent.", "type": "string", "minLength": 1, "maxLength": 512 },
+    "history": {
+      "type": "array",
+      "description": "The design's saved revisions, newest first, so people can open an earlier one. The human's read names them; at most 50.",
+      "maxItems": 50,
+      "items": { "$ref": "#/definitions/ProjectDesignRevision" }
+    }
+  },
+  "definitions": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "ProjectDesignThemeSuggestion": {
+      "type": "object",
+      "description": "ADR-484: a catalog theme suggested for the design, with why it fits in one line.",
+      "additionalProperties": false,
+      "required": ["theme", "reason"],
+      "properties": {
+        "theme": { "$ref": "#/definitions/name" },
+        "reason": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+      }
+    },
+    "blockId": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,79}$" },
+    "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "summary": { "type": "string", "maxLength": 280, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "hex": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
+    "ProjectDesignColor": { "type": "string", "description": "A token color.", "enum": ["primary", "background", "surface", "text", "muted", "accent", "danger"] },
+    "ProjectDesignColorOrNone": {
+      "type": "string",
+      "description": "A token color, or none for no background.",
+      "enum": ["none", "primary", "background", "surface", "text", "muted", "accent", "danger"]
+    },
+    "ProjectDesignFont": {
+      "type": "string",
+      "description": "ADR-403: a font the app draws; the six after rounded are bundled, and bebas-neue and caveat are for headings. ADR-479: the ten after caveat are bundled too, and instrument-serif is for headings.",
+      "enum": ["sans", "serif", "mono", "rounded", "inter", "outfit", "space-grotesk", "playfair-display", "bebas-neue", "caveat", "instrument-serif", "instrument-sans", "newsreader", "bitter", "bricolage-grotesque", "manrope", "dm-sans", "sora", "ibm-plex-sans", "jetbrains-mono"]
+    },
+    "ProjectDesignPicture": {
+      "type": "string",
+      "description": "ADR-403: an image the project holds, as an Image names it, drawn behind a Stack's or Card's blocks.",
+      "maxLength": 400,
+      "pattern": "^(?:input:[a-f0-9]{64}|deliverable:[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}/(?:(?!\\.\\.?/)[^\\s\\u0000-\\u001f\\u007f\\\\/](?:[^\\u0000-\\u001f\\u007f\\\\/]*[^\\s\\u0000-\\u001f\\u007f\\\\/])?/)*[^\\s\\u0000-\\u001f\\u007f\\\\/][^\\u0000-\\u001f\\u007f\\\\/]*\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Gg][Ii][Ff]))$"
+    },
+    "ProjectDesignShadow": { "type": "string", "description": "ADR-403: how far a block lifts off the screen; absent for none.", "enum": ["none", "soft", "lifted", "dramatic"] },
+    "ProjectDesignTokens": {
+      "type": "object",
+      "description": "The design's look in full: seven colors, a font, a corner radius and a spacing unit, in pixels. Gaps, padding and sizes count the spacing unit; block colors name these tokens. ADR-403: a heading font and a type scale, absent when headings use the font and the scale is regular.",
+      "additionalProperties": false,
+      "required": ["colors", "font", "radius", "spacing"],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primary", "background", "surface", "text", "muted", "accent", "danger"],
+          "properties": {
+            "primary": { "$ref": "#/definitions/hex" },
+            "background": { "$ref": "#/definitions/hex" },
+            "surface": { "$ref": "#/definitions/hex" },
+            "text": { "$ref": "#/definitions/hex" },
+            "muted": { "$ref": "#/definitions/hex" },
+            "accent": { "$ref": "#/definitions/hex" },
+            "danger": { "$ref": "#/definitions/hex" }
+          }
+        },
+        "font": { "type": "string", "enum": ["sans", "serif", "mono", "rounded", "inter", "outfit", "space-grotesk", "playfair-display", "bebas-neue", "caveat", "instrument-serif", "instrument-sans", "newsreader", "bitter", "bricolage-grotesque", "manrope", "dm-sans", "sora", "ibm-plex-sans", "jetbrains-mono"] },
+        "headingFont": { "description": "ADR-403: the font headings, quotes, stat values and nav bar titles draw in; absent for font.", "$ref": "#/definitions/ProjectDesignFont" },
+        "scale": { "description": "ADR-403: how large the type runs; absent for regular.", "type": "string", "enum": ["compact", "regular", "expressive"] },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "spacing": { "type": "integer", "minimum": 2, "maximum": 16 }
+      }
+    },
+    "ProjectDesignListItem": {
+      "type": "object",
+      "description": "A List's row.",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "detail": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "goesTo": { "$ref": "#/definitions/name" }
+      }
+    },
+    "ProjectDesignAccordionItem": {
+      "type": "object",
+      "description": "ADR-389: an Accordion's row.",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "detail": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+      }
+    },
+    "ProjectDesignItemLink": {
+      "type": "object",
+      "description": "ADR-389: one of a block's items and the screen it goes to.",
+      "additionalProperties": false,
+      "required": ["item", "goesTo"],
+      "properties": {
+        "item": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "goesTo": { "$ref": "#/definitions/name" }
+      }
+    },
+    "ProjectDesignBlocks": { "type": "array", "maxItems": 200, "items": { "$ref": "#/definitions/ProjectDesignBlock" } },
+    "ProjectDesignBlock": {
+      "description": "One block of the catalog: its type and properties. Stack, Grid, Card, Sidebar, Modal and Form hold blocks in props.content. Defaults are omitted. ADR-389: goesTo and links name screens of the same design; stage B: an Image may name an image the project holds, and a Component block places one of the design's components.",
+      "oneOf": [
+        { "$ref": "#/definitions/ProjectDesignStackBlock" },
+        { "$ref": "#/definitions/ProjectDesignGridBlock" },
+        { "$ref": "#/definitions/ProjectDesignCardBlock" },
+        { "$ref": "#/definitions/ProjectDesignHeadingBlock" },
+        { "$ref": "#/definitions/ProjectDesignTextBlock" },
+        { "$ref": "#/definitions/ProjectDesignImageBlock" },
+        { "$ref": "#/definitions/ProjectDesignBadgeBlock" },
+        { "$ref": "#/definitions/ProjectDesignStatBlock" },
+        { "$ref": "#/definitions/ProjectDesignProgressBlock" },
+        { "$ref": "#/definitions/ProjectDesignDividerBlock" },
+        { "$ref": "#/definitions/ProjectDesignSpacerBlock" },
+        { "$ref": "#/definitions/ProjectDesignButtonBlock" },
+        { "$ref": "#/definitions/ProjectDesignInputBlock" },
+        { "$ref": "#/definitions/ProjectDesignSelectBlock" },
+        { "$ref": "#/definitions/ProjectDesignToggleBlock" },
+        { "$ref": "#/definitions/ProjectDesignNavBarBlock" },
+        { "$ref": "#/definitions/ProjectDesignTabsBlock" },
+        { "$ref": "#/definitions/ProjectDesignListBlock" },
+        { "$ref": "#/definitions/ProjectDesignSidebarBlock" },
+        { "$ref": "#/definitions/ProjectDesignModalBlock" },
+        { "$ref": "#/definitions/ProjectDesignTableBlock" },
+        { "$ref": "#/definitions/ProjectDesignChartBlock" },
+        { "$ref": "#/definitions/ProjectDesignAvatarBlock" },
+        { "$ref": "#/definitions/ProjectDesignIconBlock" },
+        { "$ref": "#/definitions/ProjectDesignAlertBlock" },
+        { "$ref": "#/definitions/ProjectDesignFormBlock" },
+        { "$ref": "#/definitions/ProjectDesignRadioBlock" },
+        { "$ref": "#/definitions/ProjectDesignSliderBlock" },
+        { "$ref": "#/definitions/ProjectDesignLinkBlock" },
+        { "$ref": "#/definitions/ProjectDesignBreadcrumbsBlock" },
+        { "$ref": "#/definitions/ProjectDesignPaginationBlock" },
+        { "$ref": "#/definitions/ProjectDesignStepsBlock" },
+        { "$ref": "#/definitions/ProjectDesignAccordionBlock" },
+        { "$ref": "#/definitions/ProjectDesignComponentBlock" },
+        { "$ref": "#/definitions/ProjectDesignMapBlock" },
+        { "$ref": "#/definitions/ProjectDesignRatingBlock" }
+      ]
+    },
+    "ProjectDesignStackBlock": {
+      "type": "object",
+      "description": "Blocks in a column or a row, with a gap, padding, alignment and an optional token background, rounded corners and border. ADR-403: a gradient, a picture behind its blocks with a tint, a shadow, corners, a least height, a centered width and a pattern.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Stack"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "direction": { "type": "string", "enum": ["column", "row"] },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "align": { "type": "string", "enum": ["stretch", "start", "center", "end"] },
+            "justify": { "type": "string", "enum": ["start", "center", "end", "between"] },
+            "background": { "$ref": "#/definitions/ProjectDesignColorOrNone" },
+            "rounded": { "type": "boolean" },
+            "border": { "type": "boolean" },
+            "wrap": { "type": "boolean" },
+            "scroll": { "description": "ADR-390: a row that scrolls sideways; absent when false.", "type": "boolean" },
+            "gradient": { "description": "ADR-403: the token color the background blends into across the block; absent for none.", "$ref": "#/definitions/ProjectDesignColorOrNone" },
+            "image": { "$ref": "#/definitions/ProjectDesignPicture" },
+            "tint": { "description": "ADR-403: a veil over the picture behind the blocks; absent for dark.", "type": "string", "enum": ["dark", "none", "light", "primary"] },
+            "shadow": { "$ref": "#/definitions/ProjectDesignShadow" },
+            "corners": { "description": "ADR-403: absent for the block's own: square unless rounded.", "type": "string", "enum": ["default", "square", "large", "pill"] },
+            "minHeight": { "description": "ADR-403: how tall the block is at least, as a hero section is; absent for none.", "type": "string", "enum": ["none", "short", "medium", "tall", "screen"] },
+            "maxWidth": { "description": "ADR-403: a centered column at most this wide; absent for none.", "type": "string", "enum": ["none", "narrow", "medium", "wide"] },
+            "pattern": { "description": "ADR-403: a faint pattern over the background; absent for none.", "type": "string", "enum": ["none", "dots", "grid", "lines"] },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignGridBlock": {
+      "type": "object",
+      "description": "Blocks in one to six equal columns. ADR-403: or uneven columns by their shares of the width, with the cells lined up.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Grid"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "columns": { "type": "integer", "minimum": 1, "maximum": 6 },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "template": { "description": "ADR-403: uneven columns in place of columns; absent for equal.", "type": "string", "enum": ["equal", "1:2", "2:1", "1:3", "3:1", "1:1:2", "1:2:1", "2:1:1"] },
+            "align": { "description": "ADR-403: how the cells line up; absent for stretch.", "type": "string", "enum": ["stretch", "start", "center", "end"] },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignCardBlock": {
+      "type": "object",
+      "description": "A padded panel on a token background, raised when elevated. ADR-403: a gradient, a picture behind its blocks with a tint, a shadow and corners.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Card"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "background": { "$ref": "#/definitions/ProjectDesignColor" },
+            "elevated": { "type": "boolean" },
+            "goesTo": { "$ref": "#/definitions/name" },
+            "gradient": { "description": "ADR-403: the token color the background blends into across the card; absent for none.", "$ref": "#/definitions/ProjectDesignColorOrNone" },
+            "image": { "$ref": "#/definitions/ProjectDesignPicture" },
+            "tint": { "description": "ADR-403: a veil over the picture behind the blocks; absent for dark.", "type": "string", "enum": ["dark", "none", "light", "primary"] },
+            "shadow": { "$ref": "#/definitions/ProjectDesignShadow" },
+            "corners": { "description": "ADR-403: absent for the token radius.", "type": "string", "enum": ["default", "square", "large", "pill"] },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignHeadingBlock": {
+      "type": "object",
+      "description": "A heading of level 1 to 4. ADR-403: in a display size that follows the screen's width, a weight, capitals and letter spacing.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Heading"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 160,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "level": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "align": { "type": "string", "enum": ["start", "center", "end"] },
+            "color": { "$ref": "#/definitions/ProjectDesignColor" },
+            "size": { "description": "ADR-403: absent for the level's own size.", "type": "string", "enum": ["default", "large", "display", "hero"] },
+            "weight": { "description": "ADR-403: absent for bold.", "type": "string", "enum": ["bold", "regular", "medium", "black"] },
+            "uppercase": { "description": "ADR-403: drawn in capitals; absent when false.", "type": "boolean" },
+            "tracking": { "description": "ADR-403: letter spacing; absent for normal.", "type": "string", "enum": ["normal", "tight", "wide"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignTextBlock": {
+      "type": "object",
+      "description": "Paragraphs: line breaks are kept. ADR-403: an eyebrow, a lead paragraph, a quote or a caption.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Text"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "size": { "type": "string", "enum": ["small", "body", "large"] },
+            "weight": { "type": "string", "enum": ["regular", "medium", "bold"] },
+            "color": { "$ref": "#/definitions/ProjectDesignColor" },
+            "align": { "type": "string", "enum": ["start", "center", "end"] },
+            "variant": { "description": "ADR-403: an eyebrow over a heading, a lead paragraph, a quote or a caption; absent for plain.", "type": "string", "enum": ["plain", "eyebrow", "lead", "quote", "caption"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignImageBlock": {
+      "type": "object",
+      "description": "A labeled placeholder in one of five shapes, or (ADR-389 stage B) an image the project holds, named by its artifact; a design carries no image URLs. ADR-403: corners that crop the picture, and a shadow.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Image"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "alt"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "alt": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "ratio": { "type": "string", "enum": ["16:9", "4:3", "1:1", "3:4", "9:16"] },
+            "image": { "type": "string", "maxLength": 400, "pattern": "^(?:input:[a-f0-9]{64}|deliverable:[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}/(?:(?!\\.\\.?/)[^\\s\\u0000-\\u001f\\u007f\\\\/](?:[^\\u0000-\\u001f\\u007f\\\\/]*[^\\s\\u0000-\\u001f\\u007f\\\\/])?/)*[^\\s\\u0000-\\u001f\\u007f\\\\/][^\\u0000-\\u001f\\u007f\\\\/]*\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Gg][Ii][Ff]))$" },
+            "corners": { "description": "ADR-403: absent for the token radius; circle and arch crop the picture.", "type": "string", "enum": ["default", "square", "large", "circle", "arch"] },
+            "shadow": { "$ref": "#/definitions/ProjectDesignShadow" }
+          }
+        }
+      }
+    },
+    "ProjectDesignBadgeBlock": {
+      "type": "object",
+      "description": "A short label in a tone.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Badge"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "tone": { "type": "string", "enum": ["neutral", "info", "positive", "warning", "danger"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignStatBlock": {
+      "type": "object",
+      "description": "A label over a value, with an optional detail.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Stat"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label", "value"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 20,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            }
+          }
+        }
+      }
+    },
+    "ProjectDesignProgressBlock": {
+      "type": "object",
+      "description": "A bar from 0 to 100, with an optional label.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Progress"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "value"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "color": { "$ref": "#/definitions/ProjectDesignColor" }
+          }
+        }
+      }
+    },
+    "ProjectDesignDividerBlock": {
+      "type": "object",
+      "description": "A horizontal rule.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Divider"] },
+        "props": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "$ref": "#/definitions/blockId" } } }
+      }
+    },
+    "ProjectDesignSpacerBlock": {
+      "type": "object",
+      "description": "Empty space of one to sixteen spacing units.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Spacer"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/definitions/blockId" }, "size": { "type": "integer", "minimum": 1, "maximum": 16 } }
+        }
+      }
+    },
+    "ProjectDesignButtonBlock": {
+      "type": "object",
+      "description": "A button in a variant and size. ADR-403: square or pill corners.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Button"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "variant": { "type": "string", "enum": ["primary", "secondary", "quiet", "danger"] },
+            "size": { "type": "string", "enum": ["small", "medium", "large"] },
+            "fullWidth": { "type": "boolean" },
+            "icon": { "type": "string", "enum": ["none", "home", "search", "settings", "user", "users", "bell", "mail", "chat", "phone", "heart", "star", "cart", "plus", "minus", "close", "check", "menu", "more", "arrow-left", "arrow-right", "chevron-left", "chevron-right", "chevron-down", "calendar", "clock", "trash", "edit", "share", "download", "upload", "lock", "eye", "filter", "play", "pause", "image", "file", "folder", "map-pin", "info", "warning", "help", "logout", "refresh", "camera", "mic", "video", "send", "bookmark", "flag", "gift", "tag", "truck", "credit-card", "wallet", "bag", "globe", "sun", "moon", "wifi", "zap", "grid", "list", "sliders", "navigation", "thumbs-up", "smile", "award"] },
+            "goesTo": { "$ref": "#/definitions/name" },
+            "corners": { "description": "ADR-403: absent for the token radius.", "type": "string", "enum": ["default", "square", "pill"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignInputBlock": {
+      "type": "object",
+      "description": "A labeled text field of one kind.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Input"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "placeholder": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": {
+              "description": "ADR-390: what the field shows as typed, in place of its placeholder.",
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "kind": { "type": "string", "enum": ["text", "email", "password", "number", "search", "multiline"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignSelectBlock": {
+      "type": "object",
+      "description": "A labeled list of options, showing its value.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Select"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "options"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 60,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              },
+              "tsType": "string[]"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            }
+          }
+        }
+      }
+    },
+    "ProjectDesignToggleBlock": {
+      "type": "object",
+      "description": "A labeled switch or checkbox.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Toggle"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "on": { "type": "boolean" },
+            "kind": { "type": "string", "enum": ["switch", "checkbox"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignNavBarBlock": {
+      "type": "object",
+      "description": "A title bar with links, one of them active.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["NavBar"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "title"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "title": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 30,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              },
+              "tsType": "string[]"
+            },
+            "active": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "links": { "type": "array", "maxItems": 8, "items": { "$ref": "#/definitions/ProjectDesignItemLink" }, "tsType": "ProjectDesignItemLink[]" }
+          }
+        }
+      }
+    },
+    "ProjectDesignTabsBlock": {
+      "type": "object",
+      "description": "Two to eight tabs, one of them active.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Tabs"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 30,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              },
+              "tsType": "string[]"
+            },
+            "active": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "links": { "type": "array", "maxItems": 8, "items": { "$ref": "#/definitions/ProjectDesignItemLink" }, "tsType": "ProjectDesignItemLink[]" }
+          }
+        }
+      }
+    },
+    "ProjectDesignListBlock": {
+      "type": "object",
+      "description": "Rows with a title and an optional detail.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["List"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 20,
+              "items": { "$ref": "#/definitions/ProjectDesignListItem" },
+              "tsType": "ProjectDesignListItem[]"
+            },
+            "dividers": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "ProjectDesignSidebarBlock": {
+      "type": "object",
+      "description": "ADR-389: a vertical panel for navigation or filters, holding blocks.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Sidebar"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "width": { "type": "string", "enum": ["narrow", "medium", "wide"] },
+            "background": { "$ref": "#/definitions/ProjectDesignColor" },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignModalBlock": {
+      "type": "object",
+      "description": "ADR-389: a dialog with a title over a dimmed band, holding blocks.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Modal"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "title", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "type": "string", "enum": ["small", "medium", "large"] },
+            "overlay": { "description": "ADR-390: drawn over the screen with the rest dimmed; absent when false.", "type": "boolean" },
+            "placement": { "description": "ADR-390: a dialog in the middle, or a sheet along the bottom edge.", "type": "string", "enum": ["center", "bottom"] },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignTableBlock": {
+      "type": "object",
+      "description": "ADR-389: columns and rows of cells; a row has at most one cell per column, and a cell may be empty.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Table"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "columns"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "columns": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "rows": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": { "type": "string", "maxLength": 60, "pattern": "^(?:[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?)?$" }
+              },
+              "tsType": "string[][]"
+            },
+            "striped": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "ProjectDesignChartBlock": {
+      "type": "object",
+      "description": "ADR-389: a bar, line, area or pie chart of 2 to 12 values from 0 to 100, with at most one label per value.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Chart"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "values"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "kind": { "type": "string", "enum": ["bar", "line", "area", "pie"] },
+            "title": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "values": { "type": "array", "minItems": 2, "maxItems": 12, "items": { "type": "integer", "minimum": 0, "maximum": 100 }, "tsType": "number[]" },
+            "labels": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 16, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "color": { "$ref": "#/definitions/ProjectDesignColor" }
+          }
+        }
+      }
+    },
+    "ProjectDesignAvatarBlock": {
+      "type": "object",
+      "description": "ADR-389: a person's initials from their name.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Avatar"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "name": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "type": "string", "enum": ["small", "medium", "large"] },
+            "shape": { "type": "string", "enum": ["circle", "square"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignIconBlock": {
+      "type": "object",
+      "description": "ADR-389: one icon of the set the app draws; never a file or URL.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Icon"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "name": {
+              "type": "string",
+              "enum": ["home", "search", "settings", "user", "users", "bell", "mail", "chat", "phone", "heart", "star", "cart", "plus", "minus", "close", "check", "menu", "more", "arrow-left", "arrow-right", "chevron-left", "chevron-right", "chevron-down", "calendar", "clock", "trash", "edit", "share", "download", "upload", "lock", "eye", "filter", "play", "pause", "image", "file", "folder", "map-pin", "info", "warning", "help", "logout", "refresh", "camera", "mic", "video", "send", "bookmark", "flag", "gift", "tag", "truck", "credit-card", "wallet", "bag", "globe", "sun", "moon", "wifi", "zap", "grid", "list", "sliders", "navigation", "thumbs-up", "smile", "award"]
+            },
+            "size": { "type": "string", "enum": ["small", "medium", "large"] },
+            "color": { "$ref": "#/definitions/ProjectDesignColor" }
+          }
+        }
+      }
+    },
+    "ProjectDesignAlertBlock": {
+      "type": "object",
+      "description": "ADR-389: a message in a tone, with an optional title.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Alert"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "tone": { "type": "string", "enum": ["info", "positive", "warning", "danger"] },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "text": { "type": "string", "maxLength": 300, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+          }
+        }
+      }
+    },
+    "ProjectDesignFormBlock": {
+      "type": "object",
+      "description": "ADR-389: fields with an optional title, submit and cancel labels, and the screen its submit goes to.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Form"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "submit": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "cancel": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "goesTo": { "$ref": "#/definitions/name" },
+            "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+          }
+        }
+      }
+    },
+    "ProjectDesignRadioBlock": {
+      "type": "object",
+      "description": "ADR-389: 2 to 8 options with one chosen, in a column or a row.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Radio"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "options"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "value": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "direction": { "type": "string", "enum": ["column", "row"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignSliderBlock": {
+      "type": "object",
+      "description": "ADR-389: a label and a value from 0 to 100.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Slider"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "value": { "type": "integer", "minimum": 0, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "ProjectDesignLinkBlock": {
+      "type": "object",
+      "description": "ADR-389: a text that goes to a screen.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Link"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "text": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "goesTo": { "$ref": "#/definitions/name" }
+          }
+        }
+      }
+    },
+    "ProjectDesignBreadcrumbsBlock": {
+      "type": "object",
+      "description": "ADR-389: 2 to 6 places, the last one current, some linked to screens.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Breadcrumbs"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "links": { "type": "array", "maxItems": 6, "items": { "$ref": "#/definitions/ProjectDesignItemLink" }, "tsType": "ProjectDesignItemLink[]" }
+          }
+        }
+      }
+    },
+    "ProjectDesignPaginationBlock": {
+      "type": "object",
+      "description": "ADR-389: pages with the current one marked; the current page is at most the page count.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Pagination"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/definitions/blockId" }, "pages": { "type": "integer", "minimum": 1, "maximum": 99 }, "current": { "type": "integer", "minimum": 1, "maximum": 99 } }
+        }
+      }
+    },
+    "ProjectDesignStepsBlock": {
+      "type": "object",
+      "description": "ADR-389: 2 to 8 steps with the current one marked.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Steps"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "current": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+          }
+        }
+      }
+    },
+    "ProjectDesignAccordionBlock": {
+      "type": "object",
+      "description": "ADR-389: rows of a title and a detail, with one row open (0 for none).",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Accordion"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "items": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/definitions/ProjectDesignAccordionItem" }, "tsType": "ProjectDesignAccordionItem[]" },
+            "open": { "type": "integer", "minimum": 0, "maximum": 12 }
+          }
+        }
+      }
+    },
+    "ProjectDesignComponentBlock": {
+      "type": "object",
+      "description": "ADR-389 stage B: places one of the design's components by its id. ADR-390: set gives, for blocks of the component by id, the properties that differ where it is placed.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Component"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "use"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "use": { "$ref": "#/definitions/name" },
+            "set": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 40,
+              "propertyNames": { "$ref": "#/definitions/blockId" },
+              "additionalProperties": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": { "type": ["string", "integer", "boolean", "array"] }
+              },
+              "tsType": "Record<string, Record<string, unknown>>"
+            }
+          }
+        }
+      }
+    },
+    "ProjectDesignMapBlock": {
+      "type": "object",
+      "description": "ADR-390: a drawn map, never a real one: an optional place label, a shape and a route from a start point to the pin.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Map"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "ratio": { "type": "string", "enum": ["16:9", "4:3", "1:1", "3:4", "9:16"] },
+            "route": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "ProjectDesignRatingBlock": {
+      "type": "object",
+      "description": "ADR-390: stars from 0 to 5 in halves, written as text such as 4.5, with an optional count.",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "type": "string", "enum": ["Rating"] },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "value"],
+          "properties": {
+            "id": { "$ref": "#/definitions/blockId" },
+            "value": { "type": "string", "maxLength": 3, "pattern": "^(?:[0-4](?:\\.5)?|5)$" },
+            "count": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "type": "string", "enum": ["small", "medium", "large"] }
+          }
+        }
+      }
+    },
+    "ProjectDesignComponent": {
+      "type": "object",
+      "description": "ADR-389 stage B: a reusable part of the design, which Component blocks place; it holds no Component blocks, and changing it changes every place it is used.",
+      "additionalProperties": false,
+      "required": ["id", "title", "content"],
+      "properties": {
+        "id": { "$ref": "#/definitions/name" },
+        "title": { "$ref": "#/definitions/title" },
+        "content": { "$ref": "#/definitions/ProjectDesignBlocks" }
+      }
+    },
+    "ProjectDesignScreen": {
+      "type": "object",
+      "description": "One screen: its id, title, device (desktop unless named) and blocks from the top. ADR-390: top and bottom hold blocks pinned to the screen's edges, such as an app bar or a tab bar; an empty bar is left out.",
+      "additionalProperties": false,
+      "required": ["id", "title", "content"],
+      "properties": {
+        "id": { "$ref": "#/definitions/name" },
+        "title": { "$ref": "#/definitions/title" },
+        "device": { "type": "string", "enum": ["tablet", "phone"] },
+        "html": { "description": "ADR-404: an HTML design's screen markup (its body), checked and canonical; its content is then empty.", "type": "string", "maxLength": 98304 },
+        "top": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/definitions/ProjectDesignBlock" }, "tsType": "ProjectDesignBlock[]" },
+        "content": { "$ref": "#/definitions/ProjectDesignBlocks" },
+        "bottom": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/definitions/ProjectDesignBlock" }, "tsType": "ProjectDesignBlock[]" }
+      }
+    },
+    "ProjectDesignRevision": {
+      "type": "object",
+      "description": "One saved revision: its number, title, and who saved it when.",
+      "additionalProperties": false,
+      "required": ["revision", "title", "savedAt", "savedBy"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "title": { "$ref": "#/definitions/title" },
+        "savedAt": { "type": "string", "minLength": 20, "maxLength": 40 },
+        "savedBy": { "type": "string", "enum": ["agent", "human", "subagent"] }
+      }
+    }
+  }
+}

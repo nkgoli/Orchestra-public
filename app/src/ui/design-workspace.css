@@ -1,0 +1,413 @@
+/*
+ * ADR-360/UI-175 Design mode: the bar picks the design, the row below it the screen, and the
+ * Puck canvas takes the rest beside the conversation docked on the right, as in Plan mode.
+ */
+.design-workspace__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.design-workspace__bar h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.design-workspace__picker { max-width: min(320px, 36cqw); }
+
+.design-workspace__meta {
+  color: var(--o-ink-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.design-workspace__spacer { flex: 1 1 auto; }
+
+.design-workspace__new,
+.design-workspace__create-row button,
+.design-workspace__banner button,
+.design-workspace__look > button,
+.design-workspace__themes > button,
+.design-workspace__follow,
+.design-workspace__back,
+.design-workspace__make-component,
+.design-workspace__save,
+.design-workspace__remove {
+  padding: 3px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.design-workspace__save:not(:disabled) {
+  border-color: var(--o-accent);
+  background: var(--o-accent);
+  color: var(--o-bg);
+}
+
+/* ADR-389: the screen row's tools on the right: the wireframe note, Back, Click through and the device. */
+.design-workspace__screen-tools {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.design-workspace__wireframe {
+  padding: 1px 8px;
+  border: 1px dashed var(--o-line);
+  border-radius: 999px;
+  color: var(--o-ink-muted);
+  font-size: 11px;
+}
+
+/* ADR-404: an HTML design says so where Click through would be; the Agent changes it. */
+.design-workspace__html {
+  padding: 1px 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 999px;
+  color: var(--o-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/*
+ * ADR-404: the hole the isolated design view docks into. The native view paints above it, so what shows here is only the
+ * note while it opens, or the screen's picture where there is no native view.
+ */
+.design-html-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  overflow: auto;
+  background: var(--o-surface-soft);
+}
+
+.design-html-view__state {
+  margin: 32px 24px;
+  color: var(--o-ink-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.design-html-view__state button {
+  padding: 2px 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.design-html-view__figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 16px 0;
+}
+
+.design-html-view__figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.design-html-view__figure figcaption {
+  color: var(--o-ink-muted);
+  font-size: 12px;
+}
+
+/* ADR-389: Click through is on while pressed; the screen follows links instead of editing. */
+.design-workspace__follow[aria-pressed="true"] {
+  border-color: var(--o-accent);
+  background: var(--o-accent-soft);
+  color: var(--o-ink);
+}
+
+.design-workspace__create-row button:disabled,
+.design-workspace__save:disabled,
+.design-workspace__remove:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.design-workspace__create {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 2px 0 4px;
+}
+
+/* ADR-485: the title and its buttons, with the templates under them. */
+.design-workspace__create-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.design-workspace__create-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+}
+
+.design-workspace__create-row input { width: 200px; }
+
+.design-workspace__create-row input,
+.design-workspace__device select,
+.design-workspace__history select {
+  padding: 3px 6px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.design-workspace__screenbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+  border-bottom: 1px solid var(--o-line);
+}
+
+/* ADR-360 step 3: the tabs, then the add and screen-actions buttons, which sit outside the tab list. ADR-390: up to forty screens'
+   tabs stay on one line and scroll sideways, so the canvas keeps its height. */
+.design-workspace__screen-row {
+  display: flex;
+  flex: 1 1 320px;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.design-workspace__screens {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.design-workspace__screens > * { flex: none; white-space: nowrap; }
+
+.design-workspace__screens button,
+.design-workspace__add,
+.design-workspace__screen-actions {
+  padding: 4px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--o-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.design-workspace__screens button[aria-selected="true"] {
+  border-bottom-color: var(--o-accent);
+  color: var(--o-ink);
+  font-weight: 600;
+}
+
+.design-workspace__add { font-weight: 600; }
+
+/* ADR-389 stage B: the design's components, as tabs after the screens. */
+.design-workspace__parts {
+  align-self: center;
+  margin: 0 4px 0 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--o-line);
+  color: var(--o-ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.design-workspace__screens .design-workspace__component-tab::before {
+  content: "◇ ";
+  color: var(--o-ink-muted);
+}
+
+.design-workspace__screen-actions { letter-spacing: 1px; }
+
+/* A screen's title typed in place of its tab. */
+.design-workspace__rename {
+  width: 12em;
+  margin: 1px 0 3px;
+  padding: 3px 6px;
+  border: 1px solid var(--o-accent);
+  border-radius: 4px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.design-workspace__screen-confirm {
+  flex: 1 1 100%;
+  margin: 4px 0 6px;
+}
+
+/* The Look panel opens under its button, above the canvas. */
+.design-workspace__look,
+.design-workspace__themes {
+  position: relative;
+  display: inline-flex;
+}
+
+.design-look {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  width: min(420px, 80cqw);
+  padding: 12px;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  background: var(--o-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  color: var(--o-ink);
+  font-size: 12px;
+}
+
+.design-look label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--o-ink-muted);
+}
+
+.design-look__wide { grid-column: 1 / -1; }
+
+/* ADR-389: the wireframe switch reads as one line, its box before its words. */
+.design-look .design-look__check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--o-ink);
+}
+
+.design-look__colors:disabled { opacity: 0.55; }
+
+.design-look input:not([type="color"]),
+.design-look select {
+  padding: 3px 6px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.design-look__unit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.design-look__unit input { width: 5em; }
+
+.design-look__colors {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+}
+
+.design-look__colors legend {
+  padding: 0 4px;
+  color: var(--o-ink-muted);
+}
+
+.design-look__colors label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--o-ink);
+}
+
+.design-look__colors input[type="color"] {
+  width: 28px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--o-line);
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+
+.design-look__done {
+  grid-column: 1 / -1;
+  justify-self: end;
+  padding: 3px 12px;
+  border: 1px solid var(--o-accent);
+  border-radius: 6px;
+  background: var(--o-accent);
+  color: var(--o-bg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.design-workspace__device,
+.design-workspace__history {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+}
+
+.design-workspace__banner,
+.design-workspace__notice {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--o-surface-soft);
+  font-size: 13px;
+}
+
+.design-workspace__notice--alert { border-left: 3px solid var(--o-accent-strong); }
+
+.design-workspace__empty { margin-top: 12px; }
+
+.design-workspace__ask {
+  align-self: flex-start;
+  padding: 6px 12px;
+  border: 1px solid var(--o-accent);
+  border-radius: 6px;
+  background: var(--o-accent);
+  color: var(--o-bg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}

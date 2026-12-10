@@ -1,0 +1,92 @@
+{
+  "apiVersion": "orchestration.platform/v1",
+  "kind": "Workflow",
+  "schemaVersion": "1.0.0",
+  "interpreterVersion": "orchestra-interpreter@1.0.0",
+  "expressionLanguage": {
+    "name": "cel",
+    "version": "orchestra-cel@1"
+  },
+  "metadata": {
+    "name": "single-turn",
+    "version": 1
+  },
+  "spec": {
+    "inputs": {},
+    "outputs": {
+      "answer": {
+        "schemaId": "urn:orchestra:value:answer:v1",
+        "required": true
+      }
+    },
+    "budgets": {
+      "maxWallTime": "PT30M",
+      "maxProviderCalls": 1,
+      "maxToolCalls": 0,
+      "maxMessages": 4,
+      "maxTokens": 10000,
+      "maxCost": {
+        "currency": "USD",
+        "amount": "5.00"
+      }
+    },
+    "concurrency": {
+      "maxActiveNodes": 1
+    },
+    "graphChangePolicy": {
+      "mode": "new_version_proposal",
+      "schemaValidation": true,
+      "policyEvaluation": true,
+      "diffRequired": true,
+      "approvalWhenRiskIncreases": true,
+      "boundedTemplateSchemaIds": []
+    },
+    "entryNode": "answer",
+    "outcomeDefaults": {
+      "success": {
+        "target": "done"
+      },
+      "failure": {
+        "target": "failed"
+      },
+      "cancelled": {
+        "target": "failed"
+      },
+      "timeout": {
+        "target": "failed"
+      },
+      "unknown": {
+        "target": "reconcile"
+      }
+    },
+    "nodes": {
+      "answer": {
+        "type": "agent_turn",
+        "inputMappings": [],
+        "outputSchemaId": "urn:orchestra:value:answer:v1",
+        "agent": "solution-agent@1"
+      },
+      "done": {
+        "type": "terminal",
+        "result": {
+          "kind": "success",
+          "outputSchemaId": "urn:orchestra:value:answer:v1"
+        }
+      },
+      "failed": {
+        "type": "terminal",
+        "result": {
+          "kind": "failure",
+          "code": "WORKFLOW_FAILED"
+        }
+      },
+      "reconcile": {
+        "type": "terminal",
+        "result": {
+          "kind": "unknown",
+          "reconciliationSchemaId": "urn:orchestra:reconciliation:v1"
+        }
+      }
+    }
+  }
+}

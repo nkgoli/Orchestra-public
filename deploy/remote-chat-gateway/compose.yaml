@@ -1,0 +1,47 @@
+# ADR-368: the remote chat gateway behind Caddy, which obtains and renews the HTTPS certificate.
+# Steps are in docs/REMOTE_CHAT.md ("Deploy the gateway"). On a server whose DNS name points at it,
+# with ports 80 and 443 open, from this folder:
+#   ORCHESTRA_GATEWAY_DOMAIN=chat.example.com docker compose up -d --build
+# The enrollment key is read from enrollment-key.txt beside this file, which is never committed.
+# The gateway keeps its state in memory: run one gateway container, never replicas.
+
+name: orchestra-remote-chat
+
+services:
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/remote-chat-gateway/Dockerfile
+    restart: unless-stopped
+    init: true
+    environment:
+      ORCHESTRA_REMOTE_CHAT_PUBLIC_ORIGIN: https://${ORCHESTRA_GATEWAY_DOMAIN:?Set ORCHESTRA_GATEWAY_DOMAIN to the gateway's DNS name}
+      ORCHESTRA_REMOTE_CHAT_ENROLLMENT_KEY_FILE: /run/secrets/enrollment_key
+    secrets:
+      - enrollment_key
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - gateway
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      ORCHESTRA_GATEWAY_DOMAIN: ${ORCHESTRA_GATEWAY_DOMAIN:?Set ORCHESTRA_GATEWAY_DOMAIN to the gateway's DNS name}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+secrets:
+  enrollment_key:
+    file: ./enrollment-key.txt
+
+volumes:
+  caddy_data:
+  caddy_config:

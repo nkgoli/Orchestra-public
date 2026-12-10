@@ -1,0 +1,27 @@
+[package]
+name = "orchestra-test-command-supervisor"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+# Test-only standalone owner: compile the production supervision module without
+# linking the GUI or replacing the installed/running application's executable.
+[workspace]
+
+[dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+uuid = { version = "=1.24.0", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+] }

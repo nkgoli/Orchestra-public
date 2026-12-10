@@ -1,0 +1,83 @@
+/** ADR-344/P10CHECKS-01: the human's check commands for a project, and the record of one run on a submitted result. */
+
+/** The check list's bounds; the output bound protects the stored record. */
+export const PROJECT_CHECK_LIMITS = Object.freeze({
+  commands: 8,
+  name: 60,
+  command: 2000,
+  timeoutMinutes: { minimum: 1, maximum: 120, default: 10 },
+  outputBytes: 16_384,
+});
+
+/** One named command, run in the project's check folder. */
+export interface ProjectCheckCommand {
+  readonly name: string;
+  readonly command: string;
+}
+
+/** The human's checks: run in order on every submitted result with changes. */
+export interface ProjectCheckSettings {
+  readonly commands: readonly ProjectCheckCommand[];
+  /** A failing check keeps the result from merging. */
+  readonly holdMerge: boolean;
+  /** Each command is stopped after this many minutes. */
+  readonly timeoutMinutes: number;
+}
+
+export type ProjectCheckStatus = "passed" | "failed" | "timedOut" | "skipped" | "error";
+
+/** What one command did on one result. */
+export interface ProjectCheckResult {
+  readonly name: string;
+  readonly command: string;
+  readonly status: ProjectCheckStatus;
+  readonly exitCode?: number;
+  readonly durationMs?: number;
+  /** The end of the command's combined output, at most PROJECT_CHECK_LIMITS.outputBytes. */
+  readonly output?: string;
+  /** Earlier output was left out. */
+  readonly outputTruncated?: boolean;
+  /** Why a command could not run; a typed code, never output. */
+  readonly reasonCode?: string;
+}
+
+/** A typed refusal of a check list. */
+export class ProjectCheckError extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
+/** No checks: every result merges as before. */
+export const EMPTY_PROJECT_CHECKS: ProjectCheckSettings = Object.freeze({
+  commands: Object.freeze([]), holdMerge: false, timeoutMinutes: PROJECT_CHECK_LIMITS.timeoutMinutes.default,
+});
+
+/** Validate the human's check list: bounded names and commands, unique names, and a timeout within its range. */
+export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  const input = value as Record<string, unknown>;
+  if (Object.keys(input).some(key => !["commands", "holdMerge", "timeoutMinutes"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  if (!Array.isArray(input["commands"]) || input["commands"].length > PROJECT_CHECK_LIMITS.commands) throw new ProjectCheckError("PROJECT_CHECKS_TOO_MANY");
+  if (typeof input["holdMerge"] !== "boolean") throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  const timeout = input["timeoutMinutes"] ?? PROJECT_CHECK_LIMITS.timeoutMinutes.default;
+  if (!Number.isSafeInteger(timeout) || Number(timeout) < PROJECT_CHECK_LIMITS.timeoutMinutes.minimum ||
+    Number(timeout) > PROJECT_CHECK_LIMITS.timeoutMinutes.maximum) throw new ProjectCheckError("PROJECT_CHECKS_TIMEOUT_INVALID");
+  const names = new Set<string>();
+  const commands = input["commands"].map((entry): ProjectCheckCommand => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
+      Object.keys(entry).some(key => key !== "name" && key !== "command")) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    const { name: rawName, command: rawCommand } = entry as Record<string, unknown>;
+    if (typeof rawName !== "string" || typeof rawCommand !== "string") throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    const name = rawName.replace(/\s+/gu, " ").trim(), command = rawCommand.trim();
+    if (!name || name.length > PROJECT_CHECK_LIMITS.name || /[\u0000-\u001f\u007f]/u.test(name)) throw new ProjectCheckError("PROJECT_CHECKS_NAME_INVALID");
+    if (!command || command.length > PROJECT_CHECK_LIMITS.command || command.includes("\0")) throw new ProjectCheckError("PROJECT_CHECKS_COMMAND_INVALID");
+    if (names.has(name.toLowerCase())) throw new ProjectCheckError("PROJECT_CHECKS_NAME_REPEATED");
+    names.add(name.toLowerCase());
+    return { name, command };
+  });
+  return { commands, holdMerge: input["holdMerge"], timeoutMinutes: Number(timeout) };
+}
+
+/** A run fails when any check failed, timed out or could not run. */
+export function projectChecksPassed(results: readonly ProjectCheckResult[]): boolean {
+  return results.every(result => result.status === "passed" || result.status === "skipped");
+}

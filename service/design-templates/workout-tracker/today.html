@@ -1,0 +1,27 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><span class="wordmark"><svg data-icon="activity"></svg>Stride</span><a class="initial" href="screen:progress" aria-label="Sam Rivera’s progress">SR</a></header>
+    <div class="title"><p>Thursday, March 12</p><h1>Good morning, Sam</h1></div>
+    <ol class="week" aria-label="This week">
+      <li class="done"><span>M</span><i aria-label="Done"></i></li>
+      <li class="done"><span>T</span><i aria-label="Done"></i></li>
+      <li class="rest"><span>W</span><i aria-label="Rest day"></i></li>
+      <li class="today"><span>T</span><i aria-label="Today"></i></li>
+      <li><span>F</span><i aria-label="Planned"></i></li>
+      <li><span>S</span><i aria-label="Planned"></i></li>
+      <li class="rest"><span>S</span><i aria-label="Rest day"></i></li>
+    </ol>
+    <a class="plan" href="screen:workout">
+      <div class="scene hills" role="img" aria-label="A path over green hills at sunrise" data-picture="sunrise" data-ratio="16:9"></div>
+      <span class="plan-copy"><span class="eyebrow">Today’s workout</span><strong>Lower body strength</strong><span class="plan-meta"><span><svg data-icon="timer"></svg>45 min</span><span><svg data-icon="list-checks"></svg>6 exercises</span><span><svg data-icon="flame"></svg>Moderate</span></span></span>
+    </a>
+    <section>
+      <div class="section-title"><h2>This week</h2><span>3 of 5 workouts</span></div>
+      <div class="goals">
+        <div class="goal"><span>Active minutes</span><strong>142<small> / 200</small></strong><span class="bar"><span class="w71"></span></span></div>
+        <div class="goal"><span>Distance</span><strong>11.4<small> / 15 km</small></strong><span class="bar"><span class="w76"></span></span></div>
+      </div>
+    </section>
+  </main>
+  {{> tabs active=today}}
+</div>

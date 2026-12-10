@@ -1,0 +1,15 @@
+{
+  "id": "auth",
+  "name": "Sign-in and onboarding",
+  "summary": "A weekly planner with an agenda preview, returning and new account paths, selectable focus areas and a seven-day planning sheet.",
+  "fits": ["learning", "shops", "dashboards"],
+  "device": "phone",
+  "theme": "soft-pop",
+  "screens": [
+    { "id": "welcome", "title": "Welcome" },
+    { "id": "sign-in", "title": "Sign in" },
+    { "id": "sign-up", "title": "Sign up" },
+    { "id": "interests", "title": "Focus areas" },
+    { "id": "ready", "title": "Weekly planner" }
+  ]
+}

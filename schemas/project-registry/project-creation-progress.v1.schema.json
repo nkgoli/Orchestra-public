@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orchestra.projectCreationProgress.v1",
+  "title": "Provisional project creation progress",
+  "description": "UI-106/120: authenticated latest setup observation, scoped by tenant, subject, project and creation idempotency key. Not durable command authority. Null means unavailable, including after restart or bounded eviction. Only the create response acknowledges creation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["progress"],
+  "properties": {
+    "progress": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stage", "completedFiles", "totalFiles"],
+          "properties": {
+            "stage": { "enum": ["checking", "materializing"] },
+            "completedFiles": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "totalFiles": { "type": "integer", "minimum": 0, "maximum": 10000 }
+          },
+          "description": "Actual files inspected or written in this step. completedFiles must not exceed totalFiles. These counts do not estimate overall completion."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stage"],
+          "properties": {
+            "stage": {
+              "type": "string", "minLength": 1, "maxLength": 64,
+              "not": { "enum": ["checking", "materializing"] },
+              "description": "Known stages: validating, inspecting, copying, preparing, saving, opening, complete, failed. Future stages render an indeterminate fallback. No paths, names, contents or free-form error details."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

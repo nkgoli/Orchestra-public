@@ -1,0 +1,29 @@
+{
+  "id": "agency",
+  "name": "Agency one-pager",
+  "summary": "A studio's one-page site: a bold hero, services, a portfolio grid, a timeline, the team, clients and a contact block.",
+  "fits": [
+    "marketing"
+  ],
+  "device": "desktop",
+  "theme": "bumblebee",
+  "screens": [
+    {
+      "id": "home",
+      "title": "Home"
+    }
+  ],
+  "look": {
+    "headingFont": "sora"
+  },
+  "source": {
+    "key": "startbootstrap-agency",
+    "name": "Start Bootstrap Agency",
+    "url": "https://github.com/StartBootstrap/startbootstrap-agency",
+    "licence": "MIT",
+    "commit": "b2d5d5c6b1396bc5b0e8dd92c693b106cfb7cee1",
+    "pages": [
+      "dist/index.html"
+    ]
+  }
+}

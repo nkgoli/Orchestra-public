@@ -1,0 +1,21 @@
+/* File: app/src/ui/workspace-sidebar-tabs.css. The rail's conversation and Code panels. */
+
+/* UI-105/159: switching views never unmounts the conversation or file tree. ADR-409: the views switch in the top bar. */
+.factory-rail .workspace-sidebar-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.factory-rail .workspace-sidebar-panel[hidden] { display: none; }
+.factory-workspace__content[hidden] { display: none; }
+.factory-rail .workspace-sidebar-panel--code { overflow: hidden; }
+.workspace-sidebar-panel__loading { padding: 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+
+@media (max-width: 600px) {
+  .factory-rail .workspace-sidebar-panel { flex: 0 0 auto; overflow: visible; }
+  .factory-rail .workspace-sidebar-panel--code { min-height: 140px; max-height: 240px; }
+}

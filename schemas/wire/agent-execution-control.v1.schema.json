@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/agent-execution-control.v1.schema.json",
+  "title": "AgentExecutionControl",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "agentId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "paused": {
+      "type": "boolean"
+    },
+    "state": {
+      "enum": [
+        "running",
+        "pausing",
+        "paused"
+      ]
+    },
+    "heldByProfile": {
+      "type": "boolean",
+      "description": "The containing subagent profile has a separate human hold."
+    }
+  },
+  "required": [
+    "agentId",
+    "version",
+    "paused",
+    "state"
+  ]
+}

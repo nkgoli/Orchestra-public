@@ -1,0 +1,448 @@
+/** P10TOKENS-01/ADR-256: the user-configurable Task token budget, its executor gate, human-only routes and retry accounting. */
+
+import assert from "node:assert/strict";
+import { buildHttpServer } from "../../../dist/transport/index.js";
+import { registerTaskTokenBudgetRoutes } from "../../../dist/transport/task-token-budget-routes.js";
+import { TaskTokenBudgetService, withTaskTokenBudget, buildTaskUsage, TASK_USAGE_TURN_LIMIT } from "../../../dist/application/index.js";
+import { parseTaskUsage, parseTaskTokenBudgetSettings } from "@orchestra/schemas/wire/task-usage";
+import { managerTaskRetriesWithoutSubmission } from "../../../dist/application/manager-mcp-controller.js";
+import { executionFailureOf, executionFailureRetryable } from "../../../dist/ports/index.js";
+import {
+  DEFAULT_TASK_TOKEN_LIMIT,
+  taskTokenBudgetContinueAssignmentId,
+} from "../../../dist/domain/index.js";
+import { FakeEventStore, FakeUsageTelemetryStore } from "../../../../testkit/src/index.mjs";
+import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
+
+const scope = { tenantId: "local", projectId: "project-1", taskId: "task-1" };
+
+/** A budget over fake events and usage, with helpers to record spend. */
+function fixture(executionStartedAt, defaultExecutionRequestLimit) {
+  const usage = new FakeUsageTelemetryStore();
+  const events = new FakeEventStore();
+  let id = 0;
+  const budget = new TaskTokenBudgetService({
+    events, usage,
+    clock: { now: () => "2026-09-23T00:00:00.000Z" }, ids: { nextId: () => `event-${++id}` },
+    settingsOwner: { tenantId: "local", subjectId: "human" },
+    ...(executionStartedAt === undefined ? {} : { executionStartedAt }),
+    ...(defaultExecutionRequestLimit === undefined ? {} : { defaultExecutionRequestLimit }),
+  });
+  /** Record one measured increment for the Task. */
+  const spend = (tokens, extra = {}) => usage.append({ id: `usage-${++id}`, tenantId: "local", projectId: scope.projectId,
+    taskId: scope.taskId, attemptId: "attempt-1", provider: "claude", model: "m", measuredAt: `2026-09-23T00:00:${String(id).padStart(2, "0")}.000Z`,
+    inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, totalTokens: tokens, costUsd: null, costProvenance: "unknown", ...extra });
+  const command = (key) => ({ subjectId: "human", correlationId: `correlation-${key}`, idempotencyKey: key });
+  return { budget, events, usage, spend, command };
+}
+
+/** Verify defaults, weighting, limits, grants and the typed pause outcome. */
+export async function verifyBudgetService() {
+  await assertContractCase("P10LIMITGUIDANCETOKENS-01/FR-COST-003: a 10M default, weighted spend, a configurable limit and human grants", async () => {
+    const f = fixture();
+    assert.deepEqual(await f.budget.settings(), { version: 0, taskTokenLimit: DEFAULT_TASK_TOKEN_LIMIT, executionRequestLimit: 500,
+      useDefaultExecutionRequestLimit: true });
+    f.spend(400_000);
+    // Cache reads count at a tenth: 1,000,000 cache-read tokens spend 100,000.
+    f.spend(0, { cacheReadTokens: 1_000_000 });
+    let status = await f.budget.status(scope);
+    assert.deepEqual(status, { limit: 10_000_000, granted: 0, spent: 500_000, remaining: 9_500_000, reached: false });
+
+    const updated = await f.budget.updateSettings({ ...f.command("limit-1"), expectedVersion: 0, taskTokenLimit: 500_000 });
+    assert.equal(updated.taskTokenLimit, 500_000);
+    assert.equal((await f.budget.updateSettings({ ...f.command("limit-1"), expectedVersion: 0, taskTokenLimit: 500_000 })).version, updated.version,
+      "a replayed settings command is idempotent");
+    await assert.rejects(f.budget.updateSettings({ ...f.command("limit-2"), expectedVersion: 0, taskTokenLimit: 2_000_000 }),
+      { message: "TASK_TOKEN_BUDGET_SETTINGS_CHANGED" });
+    for (const invalid of [0, 9_999, 1.5, "1000000", -1]) {
+      await assert.rejects(f.budget.updateSettings({ ...f.command(`bad-${invalid}`), expectedVersion: updated.version, taskTokenLimit: invalid }),
+        { message: "TASK_TOKEN_BUDGET_LIMIT_INVALID" });
+    }
+
+    status = await f.budget.status(scope);
+    assert.equal(status.reached, true);
+    const refused = await f.budget.assertAvailable(scope).then(() => undefined, (error) => error);
+    const failure = executionFailureOf(refused);
+    assert.equal(failure?.cause, "TASK_TOKEN_BUDGET_REACHED");
+    assert.equal(failure?.effect, "notStarted");
+    assert.equal(executionFailureRetryable(failure), false, "no automatic layer may retry a budget pause");
+
+    const granted = await f.budget.grant(scope, { ...f.command("grant-1"), tokens: 250_000 });
+    assert.deepEqual(granted, { limit: 500_000, granted: 250_000, spent: 500_000, remaining: 250_000, reached: false });
+    assert.equal((await f.budget.grant(scope, { ...f.command("grant-1"), tokens: 250_000 })).granted, 250_000, "a replayed grant counts once");
+    await assert.rejects(f.budget.grant(scope, { ...f.command("grant-2"), tokens: 5 }), { message: "TASK_TOKEN_BUDGET_GRANT_INVALID" });
+
+    const off = await f.budget.updateSettings({ ...f.command("off"), expectedVersion: updated.version, taskTokenLimit: null });
+    assert.equal(off.taskTokenLimit, null);
+    f.spend(50_000_000);
+    assert.deepEqual(await f.budget.status(scope), { limit: null, granted: 250_000, spent: 50_500_000, remaining: null, reached: false });
+
+    const requestCommand = { ...f.command("requests"), expectedVersion: off.version, taskTokenLimit: null, executionRequestLimit: 80 };
+    const requestSettings = await f.budget.updateSettings(requestCommand);
+    assert.equal(requestSettings.executionRequestLimit, 80);
+    assert.equal((await f.budget.updateSettings(requestCommand)).version, requestSettings.version);
+    await assert.rejects(f.budget.updateSettings({ ...requestCommand, executionRequestLimit: 81 }), { message: "TASK_TOKEN_BUDGET_SETTINGS_CHANGED" });
+    const legacy = await f.budget.updateSettings({ ...f.command("legacy"), expectedVersion: requestSettings.version, taskTokenLimit: 2_000_000 });
+    assert.equal(legacy.executionRequestLimit, 80, "older clients preserve the saved request limit");
+    const disabled = await f.budget.updateSettings({ ...f.command("requests-off"), expectedVersion: legacy.version, taskTokenLimit: null, executionRequestLimit: null });
+    assert.equal(disabled.executionRequestLimit, null);
+    const reopened = new TaskTokenBudgetService({ events: f.events, usage: f.usage,
+      clock: { now: () => "2026-09-23T00:00:00.000Z" }, ids: { nextId: () => "unused" },
+      settingsOwner: { tenantId: "local", subjectId: "human" } });
+    assert.equal((await reopened.settings()).executionRequestLimit, null, "off survives a service restart");
+    for (const invalid of [0, -1, 1.5, 10_001, "200"]) {
+      await assert.rejects(f.budget.updateSettings({ ...f.command(`requests-bad-${invalid}`), expectedVersion: disabled.version,
+        taskTokenLimit: null, executionRequestLimit: invalid }), { message: "EXECUTION_REQUEST_LIMIT_INVALID" });
+    }
+  });
+
+  await assertContractCase("P10LIMITGUIDANCETOKENS-01/FR-COST-003: a large execution passes the former default and stops exactly at 10M", async () => {
+    const f = fixture();
+    f.spend(1_500_000);
+    assert.equal((await f.budget.assertAvailable(scope)).remaining, 8_500_000,
+      "an unsaved default supports work beyond the former 1M ceiling");
+    f.spend(8_500_000);
+    assert.deepEqual(await f.budget.status(scope), { limit: 10_000_000, granted: 0, spent: 10_000_000, remaining: 0, reached: true });
+    const refused = await f.budget.assertAvailable(scope).then(() => undefined, error => error);
+    assert.equal(executionFailureOf(refused)?.cause, "TASK_TOKEN_BUDGET_REACHED");
+    assert.equal(executionFailureRetryable(executionFailureOf(refused)), false,
+      "the higher default retains the hard stop and never authorizes automatic retries");
+  });
+
+  await assertContractCase("P10LIMITMIGRATE-01/ADR-338: earlier records' former defaults follow today's; other saved values and off stay", async () => {
+    /** A settings record as an earlier Orchestra saved it. */
+    const earlier = (f, payload) => f.events.append({ expectedVersion: 0, idempotencyKey: "earlier-settings", idempotencyFingerprint: "earlier-settings",
+      event: { id: "earlier-event", schema: "orchestra.taskTokenBudgetSettings.event.v1", tenantId: "local",
+        aggregateType: "task_token_budget_settings", aggregateId: "human", occurredAt: "2026-09-27T00:00:00.000Z",
+        actor: { kind: "human", id: "human" }, correlationId: "earlier-correlation", classification: ["internal"], payload } });
+    // Saved before 2026-10-02, and by the 2026-10-02 build: each save stored the defaults the form showed.
+    for (const payload of [{ taskTokenLimit: 1_000_000, executionRequestLimit: 200 },
+      { taskTokenLimit: 1_000_000, executionRequestLimit: 200, useDefaultExecutionRequestLimit: false }]) {
+      const f = fixture(undefined, () => 900);
+      await earlier(f, payload);
+      const saved = await f.budget.settings();
+      assert.deepEqual([saved.taskTokenLimit, saved.executionRequestLimit, saved.useDefaultExecutionRequestLimit], [DEFAULT_TASK_TOKEN_LIMIT, 900, true],
+        JSON.stringify(payload));
+      // Saving the shown values again keeps following both defaults.
+      const resaved = await f.budget.updateSettings({ ...f.command("resave"), expectedVersion: saved.version, taskTokenLimit: saved.taskTokenLimit });
+      assert.deepEqual([resaved.taskTokenLimit, resaved.executionRequestLimit, resaved.useDefaultExecutionRequestLimit], [DEFAULT_TASK_TOKEN_LIMIT, 900, true]);
+    }
+    // Values the person chose, and off, stay as saved; a record from before the request limit follows its default.
+    for (const [payload, tokens, requests] of [[{ taskTokenLimit: 2_000_000, executionRequestLimit: 80 }, 2_000_000, 80],
+      [{ taskTokenLimit: null, executionRequestLimit: null }, null, null], [{ taskTokenLimit: 1_000_000 }, DEFAULT_TASK_TOKEN_LIMIT, 900]]) {
+      const f = fixture(undefined, () => 900);
+      await earlier(f, payload);
+      const saved = await f.budget.settings();
+      assert.deepEqual([saved.taskTokenLimit, saved.executionRequestLimit], [tokens, requests], JSON.stringify(payload));
+    }
+    // From now on, 1,000,000 tokens or 200 requests is the person's own choice and stays, also after a restart.
+    const f = fixture(undefined, () => 900);
+    let saved = await f.budget.updateSettings({ ...f.command("chosen"), expectedVersion: 0, taskTokenLimit: 1_000_000, executionRequestLimit: 200 });
+    assert.deepEqual([saved.taskTokenLimit, saved.executionRequestLimit], [1_000_000, 200]);
+    const restarted = new TaskTokenBudgetService({ events: f.events, usage: f.usage, clock: { now: () => "2026-10-03T00:00:00.000Z" },
+      ids: { nextId: () => "unused" }, settingsOwner: { tenantId: "local", subjectId: "human" }, defaultExecutionRequestLimit: () => 800 });
+    const reread = await restarted.settings();
+    assert.deepEqual([reread.taskTokenLimit, reread.executionRequestLimit], [1_000_000, 200]);
+    // A token limit saved at today's default follows the default, so a later default reaches it.
+    saved = await f.budget.updateSettings({ ...f.command("at-default"), expectedVersion: saved.version, taskTokenLimit: DEFAULT_TASK_TOKEN_LIMIT });
+    const [latest] = await f.events.loadAggregate({ tenantId: "local", aggregateType: "task_token_budget_settings", aggregateId: "human", limit: 1 });
+    assert.equal(latest.payload.useDefaultTaskTokenLimit, true);
+    assert.equal(saved.taskTokenLimit, DEFAULT_TASK_TOKEN_LIMIT);
+  });
+
+  await assertContractCase("ADR-334/FR-COST-003: file defaults, explicit Settings and off survive restart; older clients preserve the selection", async () => {
+    let fileLimit = 700;
+    const f = fixture(undefined, () => fileLimit);
+    assert.equal((await f.budget.settings()).executionRequestLimit, 700);
+    let settings = await f.budget.updateSettings({ ...f.command("explicit"), expectedVersion: 0,
+      taskTokenLimit: 2_000_000, executionRequestLimit: 200 });
+    assert.equal(settings.useDefaultExecutionRequestLimit, false);
+    fileLimit = 900;
+    assert.equal((await f.budget.settings()).executionRequestLimit, 200, "a saved older value keeps priority over the new file/default");
+    settings = await f.budget.updateSettings({ ...f.command("off"), expectedVersion: settings.version,
+      taskTokenLimit: 2_000_000, executionRequestLimit: null });
+    const reopened = new TaskTokenBudgetService({ events: f.events, usage: f.usage,
+      clock: { now: () => "2026-10-02T00:00:00.000Z" }, ids: { nextId: () => "reopened" },
+      settingsOwner: { tenantId: "local", subjectId: "human" }, defaultExecutionRequestLimit: () => 800 });
+    assert.equal((await reopened.settings()).executionRequestLimit, null, "a restart preserves explicit off");
+    const selectDefault = { ...f.command("file"), expectedVersion: settings.version, taskTokenLimit: 2_000_000,
+      useDefaultExecutionRequestLimit: true };
+    settings = await f.budget.updateSettings(selectDefault);
+    assert.equal(settings.executionRequestLimit, 900);
+    assert.equal((await reopened.settings()).executionRequestLimit, 800, "file mode resolves the admitted value at the new startup");
+    assert.equal((await f.budget.updateSettings(selectDefault)).version, settings.version);
+    await assert.rejects(f.budget.updateSettings({ ...selectDefault, useDefaultExecutionRequestLimit: false }),
+      { message: "TASK_TOKEN_BUDGET_SETTINGS_CHANGED" });
+    settings = await f.budget.updateSettings({ ...f.command("old-client"), expectedVersion: settings.version, taskTokenLimit: 3_000_000 });
+    assert.equal(settings.useDefaultExecutionRequestLimit, true);
+    assert.equal(settings.taskTokenLimit, 3_000_000);
+    for (const update of [{ useDefaultExecutionRequestLimit: "true" }, { useDefaultExecutionRequestLimit: true, executionRequestLimit: 500 }]) {
+      await assert.rejects(f.budget.updateSettings({ ...f.command(`bad-source-${JSON.stringify(update)}`), expectedVersion: settings.version,
+        taskTokenLimit: 3_000_000, ...update }), { message: "EXECUTION_REQUEST_LIMIT_SOURCE_INVALID" });
+    }
+    settings = await f.budget.updateSettings({ ...f.command("new-explicit"), expectedVersion: settings.version,
+      taskTokenLimit: 3_000_000, executionRequestLimit: 500 });
+    assert.equal(settings.useDefaultExecutionRequestLimit, false);
+    assert.equal(settings.executionRequestLimit, 500);
+    assert.equal(settings.taskTokenLimit, 3_000_000, "the request choice leaves the token choice intact");
+  });
+
+  await assertContractCase("ADR-256: a turn guard trips once the in-turn spend reaches the remaining budget", async () => {
+    const f = fixture();
+    f.spend(DEFAULT_TASK_TOKEN_LIMIT - 10_000);
+    const guard = await f.budget.turnGuard(scope);
+    assert.equal(guard.remainingAtStart, 10_000);
+    assert.equal(guard.add({ inputTokens: 4_000, outputTokens: 1_000, cacheReadTokens: 10_000 }), false);
+    assert.equal(guard.add({ inputTokens: 4_000, outputTokens: 0, cacheReadTokens: 0 }), true);
+  });
+
+  await assertContractCase("ADR-308: an explicit assignment retry starts a fresh budget while Task totals retain prior spend", async () => {
+    let assignedAt = "2026-09-23T00:00:00.000Z";
+    const f = fixture(async () => assignedAt);
+    f.spend(DEFAULT_TASK_TOKEN_LIMIT + 50_000);
+    assert.equal((await f.budget.status(scope)).reached, true);
+    assignedAt = "2026-09-23T00:01:00.000Z";
+    assert.deepEqual(await f.budget.status(scope), { limit: 10_000_000, granted: 0, spent: 0, remaining: 10_000_000, reached: false });
+    await f.budget.assertAvailable(scope);
+    f.spend(400_000, { measuredAt: "2026-09-23T00:01:01.000Z", attemptId: "attempt-2" });
+    assert.equal((await f.budget.status(scope)).remaining, 9_600_000);
+    assert.equal((await f.usage.readTask(scope)).length, 2, "both executions remain in durable usage history");
+  });
+
+  await assertContractCase("ADR-304: cached input crosses one million raw tokens but pauses only at the saved weighted Task limit", async () => {
+    const f = fixture();
+    await f.budget.updateSettings({ ...f.command("saved-token-ceiling"), expectedVersion: 0, taskTokenLimit: 1_000_000 });
+    f.spend(0, { cacheReadTokens: 9_000_000 });
+    assert.equal((await f.budget.assertAvailable(scope)).remaining, 100_000);
+    const guard = await f.budget.turnGuard(scope);
+    assert.equal(guard.add({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 999_990 }), false);
+    assert.equal(guard.add({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 10 }), true);
+    f.spend(0, { cacheReadTokens: 1_000_000 });
+    assert.equal((await f.budget.status(scope)).spent, 1_000_000);
+    await assert.rejects(f.budget.assertAvailable(scope));
+  });
+}
+
+/** Verify every automatic entry into a Task turn passes the budget. */
+export async function verifyExecutorGate() {
+  await assertContractCase("ADR-308: automatic turns refuse an exhausted execution, but explicit retry preflight is admitted", async () => {
+    const f = fixture();
+    const calls = [];
+    class Executor {
+      #owner = "executor";
+      async assign() { return { agentId: this.#owner }; }
+      async execute(input) { calls.push(["execute", input.workItemId]); return {}; }
+      async continue(input) { calls.push(["continue", input.workItemId]); return {}; }
+      async recover(input) { calls.push(["recover", input.workItem.id]); return undefined; }
+      async prepareRetry(input) { calls.push(["prepareRetry", input.workItem.id]); }
+    }
+    const gated = withTaskTokenBudget(new Executor(), f.budget, "local");
+    assert.deepEqual(await gated.assign(), { agentId: "executor" }, "other members forward bound to the executor");
+    const workItem = { id: scope.taskId };
+    await gated.execute({ projectId: scope.projectId, workItemId: scope.taskId });
+    f.spend(DEFAULT_TASK_TOKEN_LIMIT);
+    for (const run of [
+      () => gated.execute({ projectId: scope.projectId, workItemId: scope.taskId }),
+      () => gated.continue({ projectId: scope.projectId, workItemId: scope.taskId }),
+      () => gated.recover({ projectId: scope.projectId, workItem }),
+    ]) {
+      const error = await run().then(() => undefined, (caught) => caught);
+      assert.equal(executionFailureOf(error)?.cause, "TASK_TOKEN_BUDGET_REACHED");
+    }
+    assert.deepEqual(calls, [["execute", scope.taskId]], "nothing past the budget reaches automatic execution");
+    await gated.prepareRetry({ projectId: scope.projectId, workItem, executionStarted: true });
+    assert.deepEqual(calls.at(-1), ["prepareRetry", scope.taskId]);
+    await f.budget.grant(scope, { ...f.command("grant"), tokens: 100_000 });
+    await gated.prepareRetry({ projectId: scope.projectId, workItem, executionStarted: true });
+    assert.deepEqual(calls.at(-1), ["prepareRetry", scope.taskId]);
+  });
+}
+
+/** Verify human-only routes and the Continue hand-off. */
+export async function verifyRoutes() {
+  await assertContractCase("ADR-256: settings and Continue are local-human only and validated", async (t) => {
+    const f = fixture();
+    const continued = [];
+    const server = await buildHttpServer({
+      authenticator: { authenticate: async (request) => ({ status: "authenticated", subject: {
+        tenantId: "local", subjectId: request.authorizationHeader ? "agent" : "human", method: request.authorizationHeader ? "agentAttempt" : "localSession",
+      } }) },
+      requestIds: { nextId: () => "request:1" }, correlationIds: { nextId: () => "correlation:1" },
+      registerRoutes(instance) {
+        registerTaskTokenBudgetRoutes(instance, {
+          budget: f.budget,
+          async continueTask(input) {
+            continued.push(input);
+            await f.budget.grant({ tenantId: "local", projectId: input.projectId, taskId: input.workItemId },
+              { subjectId: input.subjectId, correlationId: input.correlationId, idempotencyKey: input.idempotencyKey, tokens: input.tokens });
+            return { resume: "resumed", workItemVersion: 7 };
+          },
+          async taskUsage(target) {
+            return buildTaskUsage({ projectId: target.projectId, taskId: target.taskId, records: await f.usage.readTask(target),
+              budget: await f.budget.status(target), now: "2026-09-23T00:01:00.000Z" });
+          },
+          authorize: (subject, projectId) => subject.subjectId === "human" && (projectId === undefined || projectId === scope.projectId),
+        });
+      },
+    });
+    t.after(() => server.close());
+    const settings = await server.inject({ method: "GET", url: "/settings/token-budget" });
+    assert.equal(settings.statusCode, 200, settings.body);
+    assert.equal(settings.json().taskTokenLimit, 10_000_000);
+    assert.equal(settings.json().defaultTaskTokenLimit, 10_000_000);
+    assert.equal(parseTaskTokenBudgetSettings(settings.json()).executionRequestLimit, 500);
+    assert.equal(parseTaskTokenBudgetSettings(settings.json()).useDefaultExecutionRequestLimit, true);
+    const legacyView = { ...settings.json() }; delete legacyView.useDefaultExecutionRequestLimit;
+    assert.equal(parseTaskTokenBudgetSettings(legacyView).executionRequestLimit, 500, "the source field stays additive");
+    assert.throws(() => parseTaskTokenBudgetSettings({ ...settings.json(), useDefaultExecutionRequestLimit: "true" }));
+    assert.equal(parseTaskTokenBudgetSettings(settings.json()).cacheReadWeight, 0.1);
+    // Agent credentials are refused before or at the route; either way nothing is disclosed.
+    assert.ok([403, 404].includes((await server.inject({ method: "GET", url: "/settings/token-budget", headers: { authorization: "Bearer agent" } })).statusCode));
+    const put = (payload, key = payload.idempotencyKey) => server.inject({ method: "PUT", url: "/settings/token-budget",
+      headers: key === undefined ? {} : { "idempotency-key": key }, payload });
+    const saved = await put({ expectedVersion: 0, idempotencyKey: "limit-1", taskTokenLimit: 2_000_000, executionRequestLimit: 75 });
+    assert.equal(saved.json().taskTokenLimit, 2_000_000);
+    assert.equal(saved.json().executionRequestLimit, 75);
+    assert.equal(saved.json().useDefaultExecutionRequestLimit, false);
+    assert.equal((await put({ expectedVersion: 1, idempotencyKey: "bad-source", taskTokenLimit: 2_000_000,
+      useDefaultExecutionRequestLimit: "true" })).statusCode, 400);
+    assert.equal((await put({ expectedVersion: 1, idempotencyKey: "conflicting-source", taskTokenLimit: 2_000_000,
+      useDefaultExecutionRequestLimit: true, executionRequestLimit: 500 })).statusCode, 400);
+    assert.equal((await put({ expectedVersion: 1, idempotencyKey: "bad-requests", taskTokenLimit: 2_000_000, executionRequestLimit: 0 })).statusCode, 400);
+    const agentSettings = await server.inject({ method: "PUT", url: "/settings/token-budget",
+      headers: { authorization: "Bearer agent", "idempotency-key": "agent-settings" },
+      payload: { expectedVersion: 1, idempotencyKey: "agent-settings", taskTokenLimit: null, executionRequestLimit: null } });
+    assert.ok([403, 404].includes(agentSettings.statusCode));
+    assert.equal((await f.budget.settings()).executionRequestLimit, 75);
+    assert.equal((await put({ expectedVersion: 0, idempotencyKey: "limit-2", taskTokenLimit: 1 })).statusCode, 400);
+    assert.equal((await put({ expectedVersion: 1, idempotencyKey: "limit-3", taskTokenLimit: 3_000_000 }, "other")).statusCode, 400);
+    assert.equal((await put({ expectedVersion: 0, idempotencyKey: "limit-4", taskTokenLimit: 3_000_000 })).statusCode, 409);
+    assert.equal((await put({ expectedVersion: 1, idempotencyKey: "limit-5", taskTokenLimit: 3_000_000, extra: true })).statusCode, 400);
+    const restored = await put({ expectedVersion: 1, idempotencyKey: "use-file", taskTokenLimit: 2_000_000, useDefaultExecutionRequestLimit: true });
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.equal(parseTaskTokenBudgetSettings(restored.json()).executionRequestLimit, 500);
+    assert.equal(restored.json().useDefaultExecutionRequestLimit, true);
+
+    const task = `/projects/${scope.projectId}/tasks/${scope.taskId}/token-budget`;
+    f.spend(2_000_000);
+    const usage = await server.inject({ method: "GET", url: `/projects/${scope.projectId}/tasks/${scope.taskId}/usage` });
+    assert.equal(parseTaskUsage(usage.json()).budget.reached, true);
+    assert.equal((await server.inject({ method: "GET", url: `/projects/other/tasks/${scope.taskId}/usage` })).statusCode, 404);
+    const agentContinue = await server.inject({ method: "POST", url: `${task}/continue`,
+      headers: { authorization: "Bearer agent", "idempotency-key": "c1" }, payload: { idempotencyKey: "c1", tokens: 500_000 } });
+    assert.ok([403, 404].includes(agentContinue.statusCode), "an agent credential never continues a Task");
+    const human = await server.inject({ method: "POST", url: `${task}/continue`, headers: { "idempotency-key": "c1" }, payload: { idempotencyKey: "c1", tokens: 500_000 } });
+    assert.equal(human.statusCode, 200, human.body);
+    const resumed = parseTaskUsage(human.json());
+    assert.equal(resumed.resume, "resumed");
+    assert.equal(resumed.workItemVersion, 7);
+    assert.equal(resumed.budget.remaining, 500_000);
+    assert.equal(continued.length, 1);
+  });
+}
+
+/** Verify a human budget Continue restarts the Manager's same-owner retry allowance. */
+export async function verifyRetryAccounting() {
+  await assertContractCase("ADR-256: a human Continue is not a Manager retry", () => {
+    const owner = { kind: "agent", id: "worker" };
+    const assignment = (generation, responsibilityAssignmentId, active = false) => ({ generation, owner, responsibilityAssignmentId,
+      assignedAt: `2026-09-23T00:00:0${generation}.000Z`, active });
+    const plain = (generation, active) => assignment(generation, "responsibility:task-1:worker", active);
+    const state = (assignments) => ({ assignments, submissions: [] });
+    assert.equal(managerTaskRetriesWithoutSubmission(state([plain(1), plain(2), plain(3, true)])), 2);
+    const continuedId = taskTokenBudgetContinueAssignmentId("task-1", "worker", "human-token-budget:1");
+    assert.equal(managerTaskRetriesWithoutSubmission(state([plain(1), plain(2), assignment(3, continuedId, true)])), 0);
+    assert.equal(managerTaskRetriesWithoutSubmission(state([plain(1), plain(2), assignment(3, continuedId), plain(4, true)])), 1);
+  });
+}
+
+/** Verify the per-turn and per-Task usage view. */
+export async function verifyTaskUsageView() {
+  await assertContractCase("ADR-256: a Task's usage groups increments by turn and totals every attempt", () => {
+    const record = (id, attemptId, turnId, measuredAt, counts) => ({ id, tenantId: "local", projectId: "p", taskId: "t", attemptId, turnId,
+      provider: "codex", model: "gpt", measuredAt, inputTokens: null, outputTokens: null, cacheReadTokens: null,
+      costUsd: null, costProvenance: "unknown", ...counts });
+    const view = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "2026-09-23T01:00:00.000Z",
+      budget: { limit: 1_000_000, granted: 0, spent: 1_620, remaining: 998_380, reached: false },
+      records: [
+        record("r3", "a2", "turn-3", "2026-09-23T00:00:03.000Z", { inputTokens: 500, outputTokens: 20 }),
+        record("r1", "a1", "turn-1", "2026-09-23T00:00:01.000Z", { inputTokens: 100, outputTokens: 50, cacheReadTokens: 1_000, reasoningTokens: 10,
+          costUsd: "0.010000", costProvenance: "providerReported" }),
+        record("r2", "a1", "turn-1", "2026-09-23T00:00:02.000Z", { inputTokens: 200, outputTokens: 50, cacheWriteTokens: 600,
+          costUsd: "0.020000", costProvenance: "estimated" }),
+        record("r0", "a0", undefined, "2026-09-23T00:00:00.000Z", { inputTokens: 1 }),
+      ] }));
+    // ADR-347: the Task's spend is the known costs, labeled incomplete while any turn has none.
+    assert.deepEqual(view.cost, { costUsd: "0.030000", costProvenance: "unknown" });
+    const priced = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n", budget: { limit: null, granted: 0, spent: 0, remaining: null, reached: false },
+      records: [record("e1", "a", "turn-1", "2026-09-23T00:00:00.000Z", { inputTokens: 10, costUsd: "0.500000", costProvenance: "estimated" })] }));
+    assert.deepEqual(priced.cost, { costUsd: "0.500000", costProvenance: "estimated" });
+    const unmeasured = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n", records: [],
+      budget: { limit: null, granted: 0, spent: 0, remaining: null, reached: false } }));
+    assert.equal("cost" in unmeasured, false, "no spend figure before the first measurement");
+    assert.deepEqual(view.turns.map(turn => [turn.attemptId, turn.turnId, turn.usage.measurements]),
+      [["a0", null, 1], ["a1", "turn-1", 2], ["a2", "turn-3", 1]], "records without a turn group by attempt, in measured order");
+    assert.deepEqual(view.turns[1].usage, { inputTokens: 300, outputTokens: 100, cacheReadTokens: 1_000, cacheWriteTokens: 600,
+      reasoningTokens: 10, weightedTokens: 1_100, measurements: 2 });
+    assert.equal(view.turns[1].firstMeasuredAt, "2026-09-23T00:00:01.000Z");
+    assert.equal(view.turns[1].lastMeasuredAt, "2026-09-23T00:00:02.000Z");
+    assert.deepEqual(view.totals, { inputTokens: 801, outputTokens: 120, cacheReadTokens: 1_000, cacheWriteTokens: 600,
+      reasoningTokens: 10, weightedTokens: 1_621, measurements: 4 });
+    assert.equal(view.turnsTruncated, false);
+
+    const many = Array.from({ length: TASK_USAGE_TURN_LIMIT + 2 }, (_, index) =>
+      record(`m${index}`, "a", `turn-${index}`, `2026-09-23T00:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}.000Z`, { inputTokens: 1 }));
+    const bounded = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n", records: many,
+      budget: { limit: null, granted: 0, spent: many.length, remaining: null, reached: false } }));
+    assert.equal(bounded.turns.length, TASK_USAGE_TURN_LIMIT);
+    assert.equal(bounded.turnsTruncated, true);
+    assert.equal(bounded.turns.at(-1).turnId, `turn-${TASK_USAGE_TURN_LIMIT + 1}`, "the newest turns are kept");
+    assert.equal(bounded.totals.inputTokens, many.length, "older turns stay in the totals");
+  });
+}
+
+/** Verify the per-Task attempt ledger. */
+export async function verifyAttemptLedger() {
+  await assertContractCase("ADR-257: the attempt ledger names how each generation began, its start record and its tokens", () => {
+    const agent = (id) => ({ kind: "agent", id });
+    const assignments = [
+      { generation: 1, owner: agent("worker"), responsibilityAssignmentId: "responsibility:t:worker", assignedAt: "2026-09-23T00:00:00.000Z", active: false },
+      { generation: 2, owner: agent("worker"), responsibilityAssignmentId: "responsibility:t:worker", assignedAt: "2026-09-23T00:10:00.000Z", active: false },
+      { generation: 3, owner: agent("worker"), responsibilityAssignmentId: taskTokenBudgetContinueAssignmentId("t", "worker", "human-token-budget:1"),
+        assignedAt: "2026-09-23T00:20:00.000Z", active: false },
+      { generation: 4, owner: agent("reviewer"), responsibilityAssignmentId: "responsibility:t:reviewer", assignedAt: "2026-09-23T00:30:00.000Z", active: true },
+    ];
+    const starts = new Map([
+      [1, { attempt: 1, maximumAttempts: 3, executionStarted: true, status: "completed" }],
+      [2, { attempt: 3, maximumAttempts: 3, executionStarted: false, status: "failed", reasonCode: "TASK_TOKEN_BUDGET_REACHED",
+        failure: { version: 1, cause: "TASK_TOKEN_BUDGET_REACHED", stage: "admission", effect: "notStarted", recovery: "none", identity: { taskId: "t" } } }],
+      [4, { attempt: 1, maximumAttempts: 3, executionStarted: false, status: "pending", reasonCode: "not a code" }],
+    ]);
+    const record = (id, measuredAt, inputTokens) => ({ id, tenantId: "local", projectId: "p", taskId: "t", attemptId: `a-${id}`, turnId: id,
+      provider: "claude", model: "m", measuredAt, inputTokens, outputTokens: 0, cacheReadTokens: 0 });
+    const view = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n",
+      budget: { limit: 1_000_000, granted: 0, spent: 0, remaining: 1_000_000, reached: false },
+      records: [record("r1", "2026-09-23T00:05:00.000Z", 100), record("r2", "2026-09-23T00:25:00.000Z", 40), record("r3", "2026-09-23T00:25:30.000Z", 2)],
+      assignments: [...assignments].reverse(), starts, retries: { usedWithoutSubmission: 0, limit: 2 } }));
+    assert.deepEqual(view.attempts.map(({ generation, ownerId, trigger, active }) => [generation, ownerId, trigger, active]), [
+      [1, "worker", "dispatch", false], [2, "worker", "retry", false], [3, "worker", "humanContinue", false], [4, "reviewer", "handover", true],
+    ]);
+    assert.deepEqual(view.attempts[0].start, { status: "completed", startAttempts: 1, maximumStartAttempts: 3, executionStarted: true });
+    assert.deepEqual(view.attempts[1].start, { status: "failed", startAttempts: 3, maximumStartAttempts: 3, executionStarted: false,
+      reasonCode: "TASK_TOKEN_BUDGET_REACHED", retryable: false });
+    assert.equal(view.attempts[2].start, null);
+    assert.equal(view.attempts[3].start.reasonCode, undefined, "only bounded symbolic reason codes are shown");
+    assert.deepEqual(view.attempts.map(({ usage }) => usage.inputTokens), [100, 0, 42, 0], "tokens belong to the generation in force when measured");
+    assert.deepEqual(view.retries, { usedWithoutSubmission: 0, limit: 2 });
+  });
+}
+
+/** Run every budget contract. */
+export async function verifyContract() {
+  await verifyBudgetService();
+  await verifyExecutorGate();
+  await verifyRoutes();
+  await verifyRetryAccounting();
+  await verifyTaskUsageView();
+  await verifyAttemptLedger();
+}

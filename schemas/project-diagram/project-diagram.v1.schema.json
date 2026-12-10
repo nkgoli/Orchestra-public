@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:project-diagram:v1",
+  "title": "ProjectDiagram v1",
+  "description": "ADR-315 project diagram: a named flowchart, mind map, architecture or sequence diagram that the Agent draws and Orchestra keeps with every revision, outside the repository. The payload of each orchestra.project-diagram.transitioned.v1 event: the action and the diagram's full next state, so a revision is the aggregate version. Document is what the Agent submits with diagram_write.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "state"],
+  "properties": {
+    "action": { "enum": ["saved", "removed"] },
+    "state": { "$ref": "#/$defs/ProjectDiagramState" }
+  },
+  "$defs": {
+    "Identifier": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "Instant": { "type": "string", "minLength": 20, "maxLength": 40 },
+    "Name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "Title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "Summary": { "type": "string", "maxLength": 280, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "Label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "EdgeLabel": {
+      "description": "At most 24 characters, or 48 for a sequence's message; the service domain enforces which.",
+      "type": "string", "maxLength": 48, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "Group": { "type": "string", "maxLength": 24, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": { "kind": { "enum": ["human", "agent"] }, "id": { "$ref": "#/$defs/Identifier" } }
+    },
+    "CodeRef": {
+      "description": "A project-relative file, with an optional line, that a node describes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "maxLength": 240, "pattern": "^[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+(?:/[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+)*$" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 1000000 }
+      }
+    },
+    "Node": {
+      "description": "One box. A flowchart's steps are start, end, step, decision, input and note (step by default); an architecture's components are service, client, database, queue, external, person and note, and a sequence's participants the same without note (service by default); a mind map's nodes have no shape. Tone defaults to neutral. Defaults are omitted. Only an architecture's components take a group, which colors them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Name" },
+        "label": { "$ref": "#/$defs/Label" },
+        "shape": { "enum": ["start", "end", "step", "decision", "input", "note", "service", "client", "database", "queue", "external", "person"] },
+        "tone": { "enum": ["neutral", "info", "positive", "warning", "danger"] },
+        "group": { "$ref": "#/$defs/Group" },
+        "ref": { "$ref": "#/$defs/CodeRef" }
+      }
+    },
+    "Edge": {
+      "description": "One connector between two nodes, or a sequence's message in order from top to bottom. Every kind but a mind map may label, dash and color it; solid and neutral are the defaults and are omitted. A sequence's message may go from a participant to itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "#/$defs/Name" },
+        "to": { "$ref": "#/$defs/Name" },
+        "label": { "$ref": "#/$defs/EdgeLabel" },
+        "style": { "enum": ["solid", "dashed"] },
+        "tone": { "enum": ["neutral", "info", "positive", "warning", "danger"] }
+      }
+    },
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title", "nodes", "edges"],
+      "properties": {
+        "kind": { "enum": ["flowchart", "mindmap", "architecture", "sequence"] },
+        "title": { "$ref": "#/$defs/Title" },
+        "summary": { "$ref": "#/$defs/Summary" },
+        "nodes": { "type": "array", "minItems": 1, "maxItems": 80, "items": { "$ref": "#/$defs/Node" } },
+        "edges": { "type": "array", "maxItems": 160, "items": { "$ref": "#/$defs/Edge" } }
+      }
+    },
+    "ProjectDiagramState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregateId", "tenantId", "projectId", "name", "version", "savedAt", "savedBy", "createdAt"],
+      "properties": {
+        "aggregateId": { "$ref": "#/$defs/Identifier" },
+        "tenantId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "name": { "$ref": "#/$defs/Name" },
+        "version": { "type": "integer", "minimum": 1 },
+        "document": { "$ref": "#/$defs/Document" },
+        "savedAt": { "$ref": "#/$defs/Instant" },
+        "savedBy": { "$ref": "#/$defs/Actor" },
+        "createdAt": { "$ref": "#/$defs/Instant" }
+      }
+    }
+  }
+}

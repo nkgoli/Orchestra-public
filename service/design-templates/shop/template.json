@@ -1,0 +1,14 @@
+{
+  "id": "shop",
+  "name": "Online shop",
+  "summary": "A small-edition print shop with companion artwork, paper and edition specifications, a shopping bag and delivery checkout.",
+  "fits": ["shops"],
+  "device": "desktop",
+  "theme": "sage-garden",
+  "screens": [
+    { "id": "catalog", "title": "Editions" },
+    { "id": "product", "title": "Print details" },
+    { "id": "cart", "title": "Bag" },
+    { "id": "checkout", "title": "Checkout" }
+  ]
+}

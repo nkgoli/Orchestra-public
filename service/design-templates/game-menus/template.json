@@ -1,0 +1,14 @@
+{
+  "id": "game-menus",
+  "name": "Game menus",
+  "summary": "A game's screens around play: a title menu, level select, the in-game HUD and settings.",
+  "fits": ["games"],
+  "device": "desktop",
+  "theme": "synthwave",
+  "screens": [
+    { "id": "title", "title": "Title screen" },
+    { "id": "levels", "title": "Level select" },
+    { "id": "hud", "title": "In-game HUD" },
+    { "id": "settings", "title": "Settings" }
+  ]
+}

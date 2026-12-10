@@ -1,0 +1,14 @@
+{
+  "id": "community-feed",
+  "name": "Community feed",
+  "summary": "A phone community app for a shared garden: a feed of posts and events with photos, a post with its comments, a new post with a photo, and a member profile.",
+  "fits": ["editorial", "marketing"],
+  "device": "phone",
+  "theme": "kodama-grove",
+  "screens": [
+    { "id": "feed", "title": "Feed" },
+    { "id": "post", "title": "Post" },
+    { "id": "compose", "title": "New post" },
+    { "id": "profile", "title": "Amara Osei" }
+  ]
+}

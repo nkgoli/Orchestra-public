@@ -1,0 +1,29 @@
+/* File: app/src/ui/settings-agent-tools.css. ADR-346: the Own tools panel in Settings. */
+
+/* P10SETTINGSDESIGN-01: one row per server: its name and use on the left, an Allowed switch on the right. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__list > li.settings-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name switch" "meta switch";
+  row-gap: 2px;
+}
+/* The label keeps the name and switch together for assistive technology; the row lays them apart. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__server { display: contents; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__server > input { grid-area: switch; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__server > span {
+  grid-area: name;
+  color: var(--o-reading-ink);
+  font-family: var(--o-font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__list > li > small { grid-area: meta; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__add-field { display: flex; align-items: center; gap: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-agent-tools__add-field input { width: 200px; font-family: var(--o-font-mono); }
+
+@media (max-width: 640px) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-agent-tools__add-field { flex-wrap: wrap; }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-agent-tools__add-field input { flex: 1 1 160px; width: auto; }
+}

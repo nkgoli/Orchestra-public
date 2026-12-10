@@ -1,0 +1,173 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-archive.v1",
+  "title": "ProjectArchiveWireValue",
+  "description": "ADR-353/P10ARCHIVE-01: exporting a settled project to a file and importing one through a checked preview. The renderer holds grant and import IDs and labels, never paths, bytes or archive content.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ProjectArchiveSelection" }, "value": { "$ref": "#/definitions/ProjectArchiveSelectionView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ProjectArchiveReadiness" }, "value": { "$ref": "#/definitions/ProjectArchiveReadinessView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ProjectArchiveExportReceipt" }, "value": { "$ref": "#/definitions/ProjectArchiveExportReceiptView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ProjectArchiveImportPreview" }, "value": { "$ref": "#/definitions/ProjectArchiveImportPreviewView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ProjectArchiveImportReceipt" }, "value": { "$ref": "#/definitions/ProjectArchiveImportReceiptView" } }
+    }
+  ],
+  "definitions": {
+    "ProjectArchiveSelectionView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selectionId", "label", "mode"],
+      "description": "A single-use grant for the file the human picked in the native dialog.",
+      "properties": {
+        "selectionId": { "type": "string", "pattern": "^archive-selection:[A-Za-z0-9._:-]{1,128}$" },
+        "label": { "$ref": "#/definitions/ProjectArchiveFileLabel" },
+        "mode": { "type": "string", "enum": ["exportArchive", "importArchive"] }
+      }
+    },
+    "ProjectArchiveReadinessView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "ready", "blockers"],
+      "description": "What still keeps the project from leaving; empty when it can be exported.",
+      "properties": {
+        "projectId": { "$ref": "#/definitions/ProjectArchiveProjectId" },
+        "ready": { "type": "boolean" },
+        "blockers": { "type": "array", "description": "At most one of each kind.", "items": { "$ref": "#/definitions/ProjectArchiveBlockerView" } }
+      }
+    },
+    "ProjectArchiveBlockerView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "PROJECT_ARCHIVE_WORK_RUNNING",
+            "PROJECT_ARCHIVE_AGENT_TURN_RUNNING",
+            "PROJECT_ARCHIVE_AGENT_COMMANDS_QUEUED",
+            "PROJECT_ARCHIVE_TASKS_OPEN",
+            "PROJECT_ARCHIVE_UNCOMMITTED_CHANGES",
+            "PROJECT_ARCHIVE_FOLDER_UNAVAILABLE"
+          ]
+        },
+        "count": { "type": "integer", "minimum": 1, "description": "How many, when the blocker counts something." }
+      }
+    },
+    "ProjectArchiveExportReceiptView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "bytes", "counts", "fileLabel", "repository"],
+      "properties": {
+        "projectId": { "$ref": "#/definitions/ProjectArchiveProjectId" },
+        "bytes": { "type": "integer", "minimum": 1, "description": "The written file's size." },
+        "counts": { "$ref": "#/definitions/ProjectArchiveCountsView" },
+        "fileLabel": { "$ref": "#/definitions/ProjectArchiveFileLabel" },
+        "repository": { "$ref": "#/definitions/ProjectArchiveRepositoryView" }
+      }
+    },
+    "ProjectArchiveImportPreviewView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["importId", "expiresAt", "project", "exportedAt", "counts", "repository", "arrival"],
+      "description": "What the checked archive would bring and change; nothing is imported until the human confirms and chooses the folder holding the code.",
+      "properties": {
+        "importId": { "type": "string", "pattern": "^project-import:[A-Za-z0-9-]{1,64}$" },
+        "expiresAt": { "type": "string", "minLength": 20, "maxLength": 40 },
+        "project": { "$ref": "#/definitions/ProjectArchiveProjectView" },
+        "exportedAt": { "type": "string", "minLength": 20, "maxLength": 40 },
+        "counts": { "$ref": "#/definitions/ProjectArchiveCountsView" },
+        "repository": { "$ref": "#/definitions/ProjectArchiveRepositoryView" },
+        "arrival": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["checksTurnedOff", "agentsNeedingSetup"],
+          "properties": {
+            "checksTurnedOff": { "type": "array", "description": "Names of the checks the project ran; at most 50.", "items": { "type": "string", "minLength": 1, "maxLength": 60 } },
+            "githubDisconnected": { "type": "string", "minLength": 3, "maxLength": 201, "description": "owner/name of the repository the project was connected to." },
+            "agentsNeedingSetup": {
+              "type": "array",
+              "description": "Agents this machine cannot run as configured; at most the Agent and 64 subagents.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+                  "runtimeKind": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+                  "model": { "type": "string", "minLength": 1, "maxLength": 512 }
+                }
+              }
+            }
+          }
+        },
+        "blocked": { "type": "string", "enum": ["PROJECT_ARCHIVE_PROJECT_KNOWN"], "description": "Set when this installation already knows the project." }
+      }
+    },
+    "ProjectArchiveImportReceiptView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project"],
+      "properties": {
+        "project": { "$ref": "#/definitions/ProjectArchiveProjectView" },
+        "registry": { "type": "object", "description": "The registry after the import; parsed by the registry client." }
+      }
+    },
+    "ProjectArchiveProjectView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "$ref": "#/definitions/ProjectArchiveProjectId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "ProjectArchiveCountsView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "tasks", "measurements", "files", "bytes"],
+      "properties": {
+        "events": { "type": "integer", "minimum": 0 },
+        "tasks": { "type": "integer", "minimum": 0 },
+        "measurements": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ProjectArchiveRepositoryView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch", "commit"],
+      "description": "The code travels through Git, never in the archive: the branch to push and to clone or pull, and the commit it must hold.",
+      "properties": {
+        "branch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "commit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" }
+      }
+    },
+    "ProjectArchiveProjectId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "ProjectArchiveFileLabel": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[^\\\\/\\u0000-\\u001f\\u007f]+$" }
+  }
+}

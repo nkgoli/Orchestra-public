@@ -1,0 +1,25 @@
+/* File: app/src/ui/project-editor-layout.css. Implements the project editor layout module for the ui area. */
+
+/* P10UIFORM-01/NFR-UX-001: preserve field order while sharing desktop space. */
+.factory-dialog.factory-project-editor--create {
+  width: min(920px, calc(100vw - 48px));
+}
+.project-creation-progress {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--factory-line);
+  border-radius: 12px;
+  background: var(--factory-panel);
+}
+
+.project-creation-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--factory-accent);
+}
+
+.project-creation-progress small {
+  color: var(--factory-muted);
+  line-height: 1.5;
+}

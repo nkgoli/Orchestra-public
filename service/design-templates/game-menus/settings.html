@@ -1,0 +1,18 @@
+<main class="stage">
+  <div class="stars"></div>
+  <section class="panel stack" style="gap: 22px">
+    <div class="row spread"><h1 style="font-size: 32px; letter-spacing: 0.04em; text-transform: uppercase">Settings</h1><a class="icon-btn" href="screen:title" aria-label="Close"><svg data-icon="x"></svg></a></div>
+    <nav class="row"><span class="chip chip-on"><svg data-icon="volume-2"></svg>Audio</span><span class="chip"><svg data-icon="monitor"></svg>Video</span><span class="chip"><svg data-icon="keyboard"></svg>Controls</span></nav>
+    <div>
+      <label class="setting"><strong>Master volume</strong><input type="range" min="0" max="100" value="80"><span class="muted">80</span></label>
+      <label class="setting"><strong>Music</strong><input type="range" min="0" max="100" value="60"><span class="muted">60</span></label>
+      <label class="setting"><strong>Effects</strong><input type="range" min="0" max="100" value="90"><span class="muted">90</span></label>
+      <label class="setting"><strong>Voices</strong><input type="range" min="0" max="100" value="70"><span class="muted">70</span></label>
+    </div>
+    <div class="stack">
+      <strong>Keys</strong>
+      <ul class="keys small"><li>Move<span><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></span></li><li>Jump<kbd>Space</kbd></li><li>Interact<kbd>E</kbd></li><li>Map<kbd>M</kbd></li></ul>
+    </div>
+    <div class="row" style="justify-content: flex-end"><a class="btn btn-lg" href="screen:title">Back</a><a class="btn btn-primary btn-lg" href="screen:hud">Apply and resume</a></div>
+  </section>
+</main>

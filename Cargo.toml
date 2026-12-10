@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["runner", "app/src-tauri", "app/src-tauri/cli"]
+
+# Keep full agent-tool and native executable verification fast in Development builds.
+# Byte-level integrity checks remain identical to release verification.
+[profile.dev.package.sha2]
+opt-level = 3

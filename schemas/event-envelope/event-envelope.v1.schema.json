@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:event-envelope:v1",
+  "title": "PlatformEvent envelope v1",
+  "description": "Envelope for every committed platform event (baseline 14.6). The payload is validated separately against the family schema named in `schema`. Envelope evolution is additive-only after the M0 freeze (NFR-COMP-001): consumers MUST tolerate unknown fields and unknown enum-like string values.",
+  "type": "object",
+  "required": [
+    "id",
+    "schema",
+    "tenantId",
+    "aggregate",
+    "occurredAt",
+    "recordedAt",
+    "actor",
+    "correlationId",
+    "classification",
+    "payload"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Globally unique opaque event ID (UUIDv7/ULID; string prefixes are presentation only, 14.1). Global IDs do NOT establish cross-aggregate order (14.6)."
+    },
+    "schema": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+\\.v[0-9]+$",
+      "description": "Versioned payload schema name, `family.event.vN` style, e.g. `orchestration.agent.phase_changed.v1` or `work_item.evidence_recorded.v1` (14.6 families)."
+    },
+    "tenantId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Owning tenant. Present from day one even while single-tenant (Plan §1 principle 4)."
+    },
+    "aggregate": {
+      "type": "object",
+      "required": ["type", "id", "sequence"],
+      "properties": {
+        "type": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Gap-free per-aggregate sequence, optimistic-concurrency protected (14.6)."
+        }
+      }
+    },
+    "projectFeed": {
+      "type": "object",
+      "required": ["projectId", "position"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "position": { "$ref": "#/$defs/FeedPosition" }
+      },
+      "description": "Present on every event visible on a project feed. Position allocation is transactional with event/outbox append (14.6)."
+    },
+    "runFeed": {
+      "type": "object",
+      "required": ["runId", "position"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1 },
+        "position": { "$ref": "#/$defs/FeedPosition" }
+      },
+      "description": "Present on every event visible on a run timeline (14.6)."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC — when the fact happened (14.1)."
+    },
+    "recordedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC — when the event was committed to the store."
+    },
+    "actor": { "$ref": "#/$defs/ActorRef" },
+    "correlationId": { "type": "string", "minLength": 1 },
+    "causationId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ID of the command/event that directly caused this one. With correlationId and timestamps this provides the causal graph (14.6)."
+    },
+    "traceId": { "type": "string", "minLength": 1 },
+    "classification": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Data-classification labels; may be empty, never absent."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Family-specific body. Validated against the schema named in `schema`; the envelope treats it as opaque."
+    }
+  },
+  "$defs": {
+    "FeedPosition": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "description": "Gap-free, monotonically increasing, per-feed position. Decimal string (unsigned 64-bit range; string to survive JSON number precision limits). Feed order is defined by numeric value."
+    },
+    "ActorRef": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Open set — currently `human`, `agent`, `system`, `scheduler`, `policy`. Consumers MUST tolerate unknown kinds (additive evolution). NOTE: the baseline references ActorRef without defining it; this shape is the v1 definition (see README interpretation note)."
+        },
+        "id": { "type": "string", "minLength": 1 },
+        "agentAttemptId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For agent actors: the attempt this action is attributed to (FR-WORK-012 provenance)."
+        },
+        "executorId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For agent actors: concrete executor (provider/model or local profile) per UI-122 attribution."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# ADR-368: HTTPS in front of the remote chat gateway. Caddy obtains the certificate for the domain and
+# redirects HTTP to HTTPS. It keeps no access log, so message bodies and tokens are never written down.
+# Paths pass through unchanged; responses are not compressed, because they can carry pairing secrets.
+{$ORCHESTRA_GATEWAY_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy gateway:8080
+}

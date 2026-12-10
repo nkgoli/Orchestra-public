@@ -1,0 +1,20 @@
+{
+  "releaseVersion": "0.0.1",
+  "channel": "stable",
+  "releaseOrdinal": 1,
+  "schemaBaseline": "schemas-v1.0.0",
+  "migrationIds": [],
+  "minUpgradeFromOrdinal": 0,
+  "rollbackEligibleOrdinals": [],
+  "revokedOrdinals": [],
+  "freshnessDays": 30,
+  "timeRecovery": false,
+  "msix": {
+    "direct": {
+      "identityName": "Orchestra.Desktop",
+      "publisher": "CN=Orchestra",
+      "publisherDisplayName": "Orchestra"
+    },
+    "store": null
+  }
+}

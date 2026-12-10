@@ -1,0 +1,543 @@
+{
+  "sources": {
+    "zumatools": {
+      "name": "ZumaTools",
+      "url": "https://github.com/Novpix/free-html-templates",
+      "commit": "9765e791bf4033c41a9c9a6bff817cae7363befa",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    },
+    "hyperui": {
+      "name": "HyperUI",
+      "url": "https://github.com/markmead/hyperui",
+      "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    },
+    "startbootstrap-agency": {
+      "name": "Start Bootstrap Agency",
+      "url": "https://github.com/StartBootstrap/startbootstrap-agency",
+      "commit": "b2d5d5c6b1396bc5b0e8dd92c693b106cfb7cee1",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    },
+    "startbootstrap-resume": {
+      "name": "Start Bootstrap Resume",
+      "url": "https://github.com/StartBootstrap/startbootstrap-resume",
+      "commit": "c6fbe5ef431642984d0f17960194632f20cf67bc",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    },
+    "startbootstrap-new-age": {
+      "name": "Start Bootstrap New Age",
+      "url": "https://github.com/StartBootstrap/startbootstrap-new-age",
+      "commit": "5f619773a873e44545b9e1e049d6565d3a9e81d7",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    },
+    "startbootstrap-clean-blog": {
+      "name": "Start Bootstrap Clean Blog",
+      "url": "https://github.com/StartBootstrap/startbootstrap-clean-blog",
+      "commit": "1ebc4f8f3b6194335df237a2a7837955a5a4a9aa",
+      "licence": "MIT",
+      "licenceFile": "LICENSE"
+    }
+  },
+  "templates": [
+    {
+      "id": "restaurant-menu",
+      "source": "zumatools",
+      "name": "Ember & Olive",
+      "summary": "A wood-fired restaurant with an illustrated house dish, a seasonal menu with dietary keys, and opening hours.",
+      "fits": ["shops", "marketing"],
+      "device": "desktop",
+      "theme": "mocha-mousse",
+      "look": { "font": "dm-sans", "headingFont": "newsreader" },
+      "palette": { "background": "var(--bg)", "text": "var(--text)", "primary": "var(--brand)", "accent": "var(--accent)" },
+      "fonts": { "heading": "Fraunces" },
+      "illustrations": ["assets/img/hero-plate.svg", "assets/img/dish-bread.svg", "assets/img/dish-pizza.svg", "assets/img/dish-salad.svg", "assets/img/dish-soup.svg", "assets/img/dish-dessert.svg", "assets/img/dish-tart.svg", "assets/img/dish-wine.svg"],
+      "staticStyles": true,
+      "screens": [
+        { "id": "home", "title": "The kitchen", "page": "templates/restaurant/index.html" },
+        { "id": "menu", "title": "Seasonal menu", "page": "templates/restaurant/menu.html" }
+      ],
+      "links": { "Ember & Olive": "home", "Menu": "menu", "View the menu": "menu", "Full menu": "menu", "See the full menu*": "menu" },
+      "remove": [".menu-toggle", ".stamp", ".hero-badge", ".hero-meta", ".filters", ".no-results", "section[aria-labelledby='reviews-title']", "section[aria-labelledby='cta-title']", "#reserve", "#gallery", "a[href*='#gallery']", "a[href*='#reserve']", "a[href*='index.html#']", ".site-footer"]
+    },
+    {
+      "id": "conference-program",
+      "source": "zumatools",
+      "name": "SHIFT conference",
+      "summary": "An event program with an orbital masthead, illustrated speakers, a two-day schedule and practical venue information.",
+      "fits": ["marketing", "learning"],
+      "device": "desktop",
+      "theme": "dracula",
+      "look": { "font": "inter", "headingFont": "space-grotesk" },
+      "palette": { "background": "var(--bg)", "text": "var(--text)", "primary": "var(--brand)", "accent": "var(--accent)" },
+      "fonts": { "heading": "Unbounded" },
+      "illustrations": ["assets/img/hero-orbit.svg", "assets/img/speaker-1.svg", "assets/img/speaker-2.svg", "assets/img/speaker-3.svg", "assets/img/speaker-4.svg", "assets/img/speaker-5.svg", "assets/img/speaker-6.svg", "assets/img/speaker-7.svg", "assets/img/speaker-8.svg", "assets/img/venue-map.svg"],
+      "staticStyles": true,
+      "screens": [{ "id": "program", "title": "Conference program", "page": "templates/event-conference/index.html" }],
+      "remove": [".menu-btn", ".countdown", ".early", ".tablist", ".cta-band", ".sponsors", ".footer", "#tickets", "a[href='#tickets']", ".stats", ".hero-copy .eyebrow"]
+    },
+    {
+      "id": "analytics-admin",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Analytics admin",
+      "summary": "A business admin behind a sidebar: an overview with figures and charts, customers, orders, billing and settings.",
+      "fits": [
+        "dashboards"
+      ],
+      "device": "desktop",
+      "theme": "clean-slate",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-indigo-600)",
+        "accent": "var(--color-green-700)",
+        "danger": "var(--color-red-600)"
+      },
+      "screens": [
+        {
+          "id": "overview",
+          "title": "Overview",
+          "page": "public/examples/templates/analytics-dashboard/1.html"
+        },
+        {
+          "id": "customers",
+          "title": "Customers",
+          "page": "public/examples/templates/analytics-dashboard/2.html"
+        },
+        {
+          "id": "orders",
+          "title": "Orders",
+          "page": "public/examples/templates/analytics-dashboard/3.html"
+        },
+        {
+          "id": "billing",
+          "title": "Billing",
+          "page": "public/examples/templates/analytics-dashboard/4.html"
+        },
+        {
+          "id": "settings",
+          "title": "Settings",
+          "page": "public/examples/templates/analytics-dashboard/5.html"
+        }
+      ],
+      "links": {
+        "Overview": "overview",
+        "Customers": "customers",
+        "Orders": "orders",
+        "Billing": "billing",
+        "Settings": "settings"
+      }
+    },
+    {
+      "id": "support-inbox",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Support inbox",
+      "summary": "A help desk: a ticket queue with views, tags and priorities, and a ticket's conversation with its details beside it.",
+      "fits": [
+        "dashboards"
+      ],
+      "device": "desktop",
+      "theme": "daisy-light",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-indigo-600)",
+        "danger": "var(--color-red-600)"
+      },
+      "screens": [
+        {
+          "id": "inbox",
+          "title": "Inbox",
+          "page": "public/examples/templates/support-inbox/1.html"
+        },
+        {
+          "id": "ticket",
+          "title": "Ticket",
+          "page": "public/examples/templates/support-inbox/2.html"
+        }
+      ],
+      "links": {
+        "My tickets*": "inbox"
+      },
+      "wrap": [
+        {
+          "words": "Team seats not syncing after upgrade",
+          "screen": "ticket"
+        }
+      ],
+      "slots": {
+        "inbox:picture-1": {
+          "label": "Portrait of the signed-in support agent"
+        },
+        "ticket:picture-1": {
+          "label": "Portrait of the signed-in support agent"
+        }
+      }
+    },
+    {
+      "id": "storefront",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Storefront",
+      "summary": "An outdoor gear shop with illustrated shelters, a capacity and weight comparison, a product page and a sample checkout with an order receipt.",
+      "fits": [
+        "shops"
+      ],
+      "device": "desktop",
+      "theme": "nature",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-emerald-700)",
+        "accent": "var(--color-amber-500)",
+        "danger": "var(--color-red-600)"
+      },
+      "screens": [
+        {
+          "id": "catalog",
+          "title": "Catalog",
+          "page": "public/examples/templates/storefront/1.html",
+          "adaptedScreen": true
+        },
+        {
+          "id": "product",
+          "title": "Product",
+          "page": "public/examples/templates/storefront/2.html",
+          "adaptedScreen": true
+        },
+        {
+          "id": "bag",
+          "title": "Shopping bag",
+          "adaptedScreen": true
+        },
+        {
+          "id": "checkout",
+          "title": "Review order",
+          "adaptedScreen": true
+        },
+        {
+          "id": "receipt",
+          "title": "Order receipt",
+          "adaptedScreen": true
+        }
+      ],
+      "staticStyles": true
+    },
+    {
+      "id": "portfolio",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Portfolio",
+      "summary": "A product designer’s work index and an illustrated case study of an offline inspection editor, from field research through the measured result.",
+      "fits": [
+        "marketing",
+        "editorial"
+      ],
+      "device": "desktop",
+      "theme": "catppuccin",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-violet-600)",
+        "accent": "var(--color-emerald-500)"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "public/examples/templates/portfolio/1.html",
+          "adaptedScreen": true
+        },
+        {
+          "id": "case-study",
+          "title": "Case study",
+          "page": "public/examples/templates/portfolio/2.html",
+          "adaptedScreen": true
+        }
+      ],
+      "staticStyles": true
+    },
+    {
+      "id": "saas-landing",
+      "source": "hyperui",
+      "root": "public",
+      "name": "SaaS landing page",
+      "summary": "A product's landing page: a hero with a call to action, customer logos, figures, features, testimonials and sign-up.",
+      "fits": [
+        "marketing"
+      ],
+      "device": "desktop",
+      "theme": "soft-pop",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-indigo-600)"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "public/examples/templates/saas-landing-page/1.html"
+        }
+      ],
+      "slots": {
+        "home:picture-1": {
+          "label": "The Orbitly dashboard on a laptop",
+          "ratio": "16:9"
+        }
+      }
+    },
+    {
+      "id": "pricing-page",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Pricing page",
+      "summary": "Plans side by side with a monthly or yearly switch, a feature comparison and answers to common questions.",
+      "fits": [
+        "marketing",
+        "shops"
+      ],
+      "device": "desktop",
+      "theme": "violet-bloom",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-violet-700)"
+      },
+      "screens": [
+        {
+          "id": "pricing",
+          "title": "Pricing",
+          "page": "public/examples/templates/pricing-page/1.html"
+        }
+      ]
+    },
+    {
+      "id": "developer-tool",
+      "source": "hyperui",
+      "root": "public",
+      "name": "Developer tool site",
+      "summary": "A developer product's home: a hero with a code sample, how it works, an API tour, pricing and documentation links.",
+      "fits": [
+        "marketing"
+      ],
+      "device": "desktop",
+      "theme": "perpetuity",
+      "palette": {
+        "background": "var(--color-white)",
+        "text": "var(--color-gray-900)",
+        "primary": "var(--color-teal-700)",
+        "accent": "var(--color-sky-300)",
+        "danger": "var(--color-red-600)"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "public/examples/templates/developer-tool/1.html"
+        }
+      ]
+    },
+    {
+      "id": "agency",
+      "source": "startbootstrap-agency",
+      "name": "Agency one-pager",
+      "summary": "A studio's one-page site: a bold hero, services, a portfolio grid, a timeline, the team, clients and a contact block.",
+      "fits": [
+        "marketing"
+      ],
+      "device": "desktop",
+      "theme": "bumblebee",
+      "look": {
+        "headingFont": "sora"
+      },
+      "palette": {
+        "background": "#ffffff",
+        "text": "#212529",
+        "primary": "#ffc800",
+        "danger": "#dc3545"
+      },
+      "fonts": {
+        "heading": "Montserrat|Kaushan"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "dist/index.html"
+        }
+      ],
+      "remove": [
+        ".portfolio-modal"
+      ],
+      "text": [
+        {
+          "screen": "home",
+          "from": "Lorem ipsum dolor sit amet consectetur.",
+          "to": [
+            "Strategy, design and engineering under one roof.",
+            "Recent work for brands we are proud to stand beside.",
+            "How a two-person studio grew into a full-service agency.",
+            "The people who will answer your email and ship your project.",
+            "Tell us about your project and we will reply within one business day."
+          ]
+        },
+        {
+          "screen": "home",
+          "from": "Lorem ipsum dolor sit amet, consectetur adipisicing elit. Minima maxime quam architecto quo inventore harum ex magni, dicta impedit.",
+          "to": [
+            "Storefronts that load fast, read clearly and turn a first visit into a second order.",
+            "Layouts designed for the phone first, then fitted with care to every screen your customers use.",
+            "Audited dependencies, careful sign-in and regular reviews keep your customers' data where it belongs."
+          ]
+        },
+        {
+          "screen": "home",
+          "from": "Lorem ipsum dolor sit amet, consectetur adipisicing elit. Sunt ut voluptatum eius sapiente, totam reiciendis temporibus qui quibusdam, recusandae sit vero unde, sed, incidunt et ea quo dolore laudantium consectetur!",
+          "to": [
+            "Two designers, one borrowed desk and a list of local shops that needed a better website. Our first three clients still work with us.",
+            "A third partner, our first office and our first developer. We started taking on brand work alongside websites.",
+            "Strategy, writing and engineering joined the team, so a client could bring us an idea and leave with a launched product.",
+            "A second studio opened in the harbour district, with a research practice that tests every design with the people who will use it."
+          ]
+        },
+        {
+          "screen": "home",
+          "from": "Lorem ipsum dolor sit amet, consectetur adipisicing elit. Aut eaque, laboriosam veritatis, quos non quis ad perspiciatis, totam corporis ea, alias ut unde.",
+          "to": [
+            "Every project has a lead you can call, with the same designer and engineer from the first meeting to launch day."
+          ]
+        }
+      ],
+      "slots": {
+        "home:picture-7": {
+          "label": "Our humble beginnings"
+        },
+        "home:picture-8": {
+          "label": "An agency is born"
+        },
+        "home:picture-9": {
+          "label": "Transition to full service"
+        },
+        "home:picture-10": {
+          "label": "Phase two expansion"
+        }
+      }
+    },
+    {
+      "id": "resume",
+      "source": "startbootstrap-resume",
+      "name": "Resume",
+      "summary": "A one-page CV beside a fixed sidebar: about, experience, education, skills, interests and awards, in a condensed display face.",
+      "fits": [
+        "editorial",
+        "marketing"
+      ],
+      "device": "desktop",
+      "theme": "solar-dusk",
+      "look": {
+        "headingFont": "bebas-neue"
+      },
+      "palette": {
+        "background": "#ffffff",
+        "text": "#343a40",
+        "primary": "#bd5d38",
+        "danger": "#dc3545"
+      },
+      "fonts": {
+        "heading": "Saira"
+      },
+      "screens": [
+        {
+          "id": "cv",
+          "title": "CV",
+          "page": "dist/index.html"
+        }
+      ]
+    },
+    {
+      "id": "app-launch",
+      "source": "startbootstrap-new-age",
+      "name": "App launch page",
+      "summary": "A mobile app's launch page: a hero beside a phone, a quote band, features around a device, a call to action and store badges.",
+      "fits": [
+        "marketing"
+      ],
+      "device": "desktop",
+      "theme": "winter",
+      "look": {
+        "headingFont": "newsreader"
+      },
+      "palette": {
+        "background": "#ffffff",
+        "text": "#212529",
+        "primary": "#2937f0",
+        "accent": "#9f1ae2",
+        "danger": "#dc3545"
+      },
+      "fonts": {
+        "heading": "Newsreader|Kanit"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "dist/index.html"
+        }
+      ],
+      "remove": [
+        ".modal"
+      ],
+      "slots": {
+        "home:picture-1": {
+          "label": "The app's main screen inside the phone",
+          "ratio": "9:16"
+        },
+        "home:picture-2": {
+          "label": "The app's features screen inside the phone",
+          "ratio": "9:16"
+        },
+        "home:picture-3": {
+          "label": "Someone using the app outdoors"
+        }
+      }
+    },
+    {
+      "id": "clean-blog",
+      "source": "startbootstrap-clean-blog",
+      "name": "Clean blog",
+      "summary": "A quiet serif blog: a photo masthead over a list of posts with their dates and authors, and a link to older posts.",
+      "fits": [
+        "editorial"
+      ],
+      "device": "desktop",
+      "theme": "corporate",
+      "look": {
+        "font": "newsreader",
+        "headingFont": "ibm-plex-sans"
+      },
+      "palette": {
+        "background": "#ffffff",
+        "text": "#212529",
+        "primary": "#0085a1",
+        "danger": "#dc3545"
+      },
+      "fonts": {
+        "heading": "Open Sans"
+      },
+      "screens": [
+        {
+          "id": "home",
+          "title": "Home",
+          "page": "dist/index.html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+/* File: app/src/ui/workspace-browser-start.css. Implements the workspace browser start module for the ui area. */
+
+/* File: app/src/ui/workspace-browser-start.css. Implements the workspace browser start module for the ui area. */
+
+.workspace-new-browser { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 30px; width: 30px; min-height: 30px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--o-ink-muted); cursor: pointer; }
+.workspace-new-browser:hover { background: var(--o-hover-surface); color: var(--o-ink); }
+.workspace-new-browser:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
+.workspace-tabs__bar > .workspace-new-browser { align-self: stretch; margin-inline-start: 4px; }
+.workspace-browser-start { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; color: var(--o-ink); }
+.workspace-browser-start[hidden] { display: none; }
+.workspace-browser-start__empty { display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; justify-content: center; gap: 12px; overflow: auto; padding: 28px; text-align: center; }
+.workspace-browser-start h2, .workspace-browser-start p { margin: 0; }
+.workspace-browser-start h2 { font-size: 19px; font-weight: 600; }
+.workspace-browser-start p, .workspace-browser-start small { color: var(--o-ink-muted); }
+.workspace-browser-toolbar { flex: 0 0 auto; min-width: 0; border-bottom: 1px solid var(--o-line); background: var(--o-surface-soft); }
+.workspace-browser-toolbar > nav { display: flex; min-height: 48px; align-items: center; gap: 4px; padding: 6px 10px; }
+.workspace-browser-toolbar button { flex: 0 0 30px; width: 30px; height: 32px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--o-ink-muted); cursor: pointer; font-size: 18px; }
+.workspace-browser-toolbar button:hover:not(:disabled) { background: var(--o-hover-surface); color: var(--o-ink); }
+.workspace-browser-toolbar button:disabled { opacity: .45; cursor: default; }
+.workspace-browser-toolbar form { display: flex; flex: 1; min-width: 0; align-items: center; margin: 0 0 0 4px; border: 1px solid var(--o-line-strong); border-radius: 14px; background: var(--o-surface); }
+.workspace-browser-toolbar input { flex: 1; min-width: 0; width: 0; padding: 7px 11px; border: 0; border-radius: inherit; outline: none; background: transparent; color: var(--o-ink); font: inherit; font-size: var(--o-type-ui); }
+.workspace-browser-toolbar form:focus-within { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+.workspace-browser-toolbar button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
+.workspace-browser-toolbar form button { margin-right: 3px; }
+.workspace-browser-toolbar > p[role="alert"] { margin: 0; padding: 0 12px 8px; color: var(--o-danger); font-size: var(--o-type-ui); }
+@media (pointer: coarse) {
+  .workspace-new-browser { flex-basis: 44px; width: 44px; min-height: 44px; }
+  .workspace-browser-toolbar button { flex-basis: 44px; width: 44px; height: 44px; }
+  .workspace-browser-toolbar input { min-height: 44px; }
+}

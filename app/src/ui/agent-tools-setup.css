@@ -1,0 +1,20 @@
+/* ADR-329: the first-launch agent tools card sits bottom-right so it never covers the reconnect notice. */
+.agent-tools-setup {
+  position: fixed; z-index: 1000; inset: auto 16px 16px auto;
+  width: min(420px, calc(100% - 32px));
+  display: grid; gap: 10px;
+  padding: 12px 16px; color: var(--o-ink); background: var(--o-surface);
+  border: 1px solid var(--o-line); border-radius: var(--o-editor-radius); box-shadow: var(--o-shadow);
+  font: 400 var(--o-type-ui)/var(--o-leading-ui) var(--o-font-text);
+}
+.agent-tools-setup strong { font-weight: 600; }
+.agent-tools-setup p { margin: 4px 0 0; color: var(--o-ink-muted); }
+.agent-tools-setup__progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.agent-tools-setup__progress progress { width: 100%; }
+.agent-tools-setup__progress span { color: var(--o-ink-muted); font-variant-numeric: tabular-nums; }
+.agent-tools-setup__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-tools-setup button {
+  padding: 6px 10px; border: 1px solid var(--o-line); border-radius: var(--o-editor-radius);
+  color: var(--o-ink); background: var(--o-surface-soft); font: inherit; cursor: pointer;
+}
+.agent-tools-setup button.is-primary { color: var(--o-bg); background: var(--factory-accent); border-color: var(--factory-accent); }

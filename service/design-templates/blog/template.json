@@ -1,0 +1,13 @@
+{
+  "id": "blog",
+  "name": "Blog and articles",
+  "summary": "A journal issue with an illustrated lead story, a long-form reading view and time-stamped field notes.",
+  "fits": ["editorial", "marketing", "learning"],
+  "device": "desktop",
+  "theme": "silk",
+  "screens": [
+    { "id": "home", "title": "Current issue" },
+    { "id": "article", "title": "Feature story" },
+    { "id": "topic", "title": "Field notes" }
+  ]
+}

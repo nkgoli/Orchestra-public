@@ -1,0 +1,155 @@
+/** ADR-379 quick status contracts: written from the project view and the Agent's turn queue alone, bounded and schema-valid. */
+
+import assert from "node:assert/strict";
+import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
+import { renderQuickStatus } from "../../../dist/application/index.js";
+import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
+
+const AS_OF = "2026-10-08T12:00:00.000Z";
+
+/** A Work view Task with controlled lifecycle, owner and waits. */
+const task = (key, title, overrides = {}) => ({
+  id: `task:${key}`, version: 1, key, level: "task", title, kind: "implementation", workKind: "implementation", priority: "P2",
+  state: "IN_PROGRESS", waitKind: "NONE", attention: "NORMAL", waitReason: null, reconciliationRequired: false,
+  assignedTo: { kind: "agent", id: "coder.sub-ab12" }, assignedBy: { kind: "agent", id: "agent" }, parentId: null, iterationId: null,
+  dependencyWorkItemIds: [], hierarchyStatus: "linked", progress: { completed: 0, total: 1, percent: 0 }, executionContract: null,
+  checks: [], evidence: [], submissions: [], resolutionProposal: null, latestResolution: null, description: "", ...overrides,
+});
+
+/** A project view with one of every kind of Task and two things that wait on the human. */
+const projection = (items, extra = {}) => ({
+  workspaceTeam: { manager: { id: "agent", name: "Mischief Manager", role: "manager", color: "#000" },
+    consultants: [{ id: "coder", name: "Coder", role: "consultant", color: "#111" }] },
+  workHierarchy: { asOfPosition: "1", truncated: false, items },
+  agentActivity: { asOfPosition: "1", rosterCount: 2, activeAgentCount: 1, agents: [{ agent: { id: "coder", name: "Coder", role: "consultant", color: "#111" },
+    responsibility: "consultant", status: "working", activeTaskCount: 1, narrative: [], narrativeTruncated: false,
+    tasks: [{ id: "task:EMB-1", key: "EMB-1", title: "Build the title screen", state: "IN_PROGRESS", attention: "NORMAL", execution: "running",
+      currentActivity: { label: "Running tests", occurredAt: AS_OF } }] }] },
+  ...extra,
+});
+
+const ITEMS = [
+  task("EMB-1", "Build the title screen"),
+  task("EMB-2", "Draw the map", { state: "BACKLOG", dependencyWorkItemIds: ["task:EMB-1"] }),
+  task("EMB-3", "Wire the sound", { recovery: "needsYou" }),
+  task("EMB-4", "Write tests", { state: "RESOLVED" }),
+  task("EMB-5", "Fix the menu", { overlay: { kind: "blocked", reason: "The build tool is missing", startedAt: AS_OF, elapsed: { minutes: 3, asOf: AS_OF } } }),
+  task("EMB-6", "Plan the level", { state: "CLOSED", detail: "summary" }),
+  task("EMB-7", "Old idea", { state: "CANCELLED", detail: "summary" }),
+];
+
+/** Verify the Agent's activity and queue, Tasks by state, what waits on the human, focus, and bounded valid output. */
+export async function verifyContract() {
+  await assertContractCase("PM-124/UI-122: a completed background reply is shown as conversation reconciliation without exposing draft text", () => {
+    const status = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: projection([]),
+      concurrentSessions: true, queued: { human: 0, forYou: 0, routine: 0 },
+      turns: [{ sessionKind: "human", trigger: "replyReconciliation", answersHuman: false, startedAt: AS_OF }] });
+    assert.deepEqual(parseStatusAnswer(status, "project:one"), status);
+    assert.match(status.headline, /updating the conversation/u);
+    assert.equal(status.sections[0].items[0].text, "Conversation: updating the conversation (for less than a minute).");
+  });
+
+  await assertContractCase("P10AGENTFIRST-02/ADR-379/UI-131/UI-132: the quick status says what the Agent does and where every Task stands", () => {
+    const answer = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true,
+      projection: projection(ITEMS, {
+        agentQuestions: [{ questionId: "question:1", messageId: "message:1", question: "Which art style?", askedAt: AS_OF }],
+        workHierarchy: { asOfPosition: "1", truncated: false, items: ITEMS, plan: { version: 1, goal: "Ship", guardrails: [], accepted: true,
+          activeStageId: "phase:1", waitingOnYou: [], decisions: [], progress: { completed: 0, total: 1 },
+          phases: [{ id: "phase:1", number: 1, title: "Prototype", goal: "Play it", doneWhen: [] }],
+          reviews: [{ stageId: "phase:1", approvalId: "approval:1", summary: "Ready", submittedAt: AS_OF, artifacts: [], criteria: [] }] } },
+      }),
+      turns: [{ trigger: "taskSettled", answersHuman: true, startedAt: "2026-10-08T11:57:00.000Z" }], queued: { human: 1, routine: 2 } });
+    assert.deepEqual(parseStatusAnswer(answer, "project:one"), answer, "the answer is valid against status-answer.v1");
+    assert.equal(answer.headline,
+      "The Agent is checking in on a finished Task and answering you. 1 Task working, 1 waiting, 1 awaiting review, 1 stuck. 3 things need you.");
+    assert.deepEqual(answer.sections.map(({ kind }) => kind), ["agent", "needsYou", "stuck", "working", "review", "waiting", "closed"]);
+    const text = kind => answer.sections.find(section => section.kind === kind).items.map(item => item.text);
+    assert.deepEqual(text("agent"), [
+      "The Agent is checking in on a finished Task and answering you (for 3 minutes).",
+      "1 message or decision of yours waits for the Agent; it runs before its other wake-ups.",
+      "2 other wake-ups (finished Tasks, updates, reviews) wait after yours.",
+    ]);
+    assert.deepEqual(text("needsYou"), ["The Agent asks: “Which art style?”", "Phase 1 “Prototype” waits for your review.",
+      "EMB-3 Wire the sound — Coder, working; every recovery step is used up, so you decide how it goes on"]);
+    assert.deepEqual(text("stuck"), ["EMB-5 Fix the menu — Coder, working, blocked: The build tool is missing"]);
+    assert.deepEqual(text("working"), ["EMB-1 Build the title screen — Coder, working: Running tests"]);
+    assert.deepEqual(text("review"), ["EMB-4 Write tests — Coder, submitted, awaiting review"]);
+    assert.deepEqual(text("waiting"), ["EMB-2 Draw the map — Coder, starts after EMB-1"]);
+    assert.deepEqual(text("closed"), ["1 Task done, 1 cancelled."], "only the lifecycle closes a Task");
+    assert.equal(answer.sections.find(({ kind }) => kind === "working").items[0].workItemId, "task:EMB-1", "a Task line opens its Task");
+  });
+
+  await assertContractCase("ADR-379: Tasks the question names by key or title come first; other words focus nothing", () => {
+    const ask = question => renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: projection(ITEMS),
+      queued: { human: 0, routine: 0 }, question });
+    const byKey = ask("how is emb-2 going?");
+    assert.equal(byKey.sections[0].kind, "focus");
+    assert.deepEqual(byKey.sections[0].items, [{ text: "EMB-2 Draw the map — Coder, starts after EMB-1", workItemId: "task:EMB-2" }]);
+    assert.deepEqual(ask("is the level plan done?").sections[0].items.map(({ text }) => text), ["EMB-6 Plan the level — Coder, done"]);
+    assert.deepEqual(ask("what about the sound").sections[0].items.map(({ workItemId }) => workItemId), ["task:EMB-3"]);
+    for (const question of ["status", "what is going on?", "EMB-20?"]) {
+      assert.notEqual(ask(question).sections[0].kind, "focus", question);
+    }
+  });
+
+  await assertContractCase("ADR-373/378: a paused project, a failed start, a stopped turn and an idle Agent each say how work goes on", () => {
+    const base = { projectId: "project:one", asOf: AS_OF, projection: projection([]), queued: { human: 0, routine: 0 } };
+    const paused = renderQuickStatus({ ...base, running: false });
+    assert.equal(paused.headline, "The project is paused. No open Tasks.");
+    assert.match(paused.sections[0].items[0].text, /Resume it to continue\./u);
+    const failed = renderQuickStatus({ ...base, running: true, projection: projection([], { managerCommunication: { state: "failed",
+      observedAt: AS_OF, reasonCode: "RUNTIME_LAUNCH_FAILED", retryAt: "2026-10-08T12:04:30.000Z" } }) });
+    assert.equal(failed.headline, "The Agent could not start. No open Tasks.");
+    assert.deepEqual(failed.sections[0].items.map(({ text }) => text),
+      ["The Agent could not start (RUNTIME_LAUNCH_FAILED). Orchestra tries again in about 5 minutes."]);
+    const continuing = renderQuickStatus({ ...base, running: true, stoppedTurn: { continueAt: "2026-10-08T12:01:30.000Z" } });
+    assert.match(continuing.sections[0].items.at(-1).text, /continues it on its own in about 2 minutes\.$/u);
+    const retry = renderQuickStatus({ ...base, running: true, stoppedTurn: {} });
+    assert.equal(retry.sections[0].items.at(-1).text, "The Agent's last turn stopped before it finished and waits for your Retry.");
+    const resumed = renderQuickStatus({ ...base, running: true, stoppedTurn: {},
+      turns: [{ trigger: "managerTurnFailure", answersHuman: false, startedAt: AS_OF }] });
+    assert.deepEqual(resumed.sections[0].items.map(({ text }) => text), ["The Agent is continuing a turn that stopped (for less than a minute)."],
+      "a running continuation is the stopped turn going on");
+    const idle = renderQuickStatus({ ...base, running: true });
+    assert.equal(idle.headline, "The Agent is idle. No open Tasks.");
+    assert.deepEqual(idle.sections.map(({ kind }) => kind), ["agent"]);
+  });
+
+  await assertContractCase("ADR-393: the quick status shows both of the Agent's sessions and counts the human's requests for coordination apart", () => {
+    const base = { projectId: "project:one", asOf: AS_OF, running: true, projection: projection([]), concurrentSessions: true };
+    const both = renderQuickStatus({ ...base, queued: { human: 1, forYou: 2, routine: 1 },
+      turns: [{ sessionKind: "project", trigger: "taskSettled", answersHuman: false, startedAt: "2026-10-08T11:57:00.000Z" },
+        { sessionKind: "human", trigger: "humanMessage", answersHuman: true, startedAt: "2026-10-08T11:59:30.000Z" }] });
+    assert.deepEqual(parseStatusAnswer(both, "project:one"), both);
+    assert.equal(both.headline, "The Agent is answering you while coordination is checking in on a finished Task. No open Tasks.");
+    assert.deepEqual(both.sections[0].items.map(({ text }) => text), [
+      "Conversation: answering you (for less than a minute).",
+      "Coordination: checking in on a finished Task (for 3 minutes).",
+      "1 message of yours waits for the conversation.",
+      "2 requests or decisions of yours wait for coordination; they run before its other wake-ups.",
+      "1 other wake-up (finished Tasks, updates, reviews) waits for coordination after yours.",
+    ], "a running coordinator is never hidden and the human's own requests are not routine wake-ups");
+    const forwarded = renderQuickStatus({ ...base, queued: { human: 0, forYou: 0, routine: 0 },
+      turns: [{ sessionKind: "project", trigger: "projectHandoff", answersHuman: true, startedAt: AS_OF }] });
+    assert.equal(forwarded.headline, "The Agent is working on your request. No open Tasks.");
+    const decision = renderQuickStatus({ ...base, queued: { human: 0, forYou: 0, routine: 0 },
+      turns: [{ sessionKind: "project", trigger: "humanMessage", answersHuman: true, startedAt: AS_OF }] });
+    assert.deepEqual(decision.sections[0].items.map(({ text }) => text), ["Coordination: acting on your decision (for less than a minute)."]);
+    const single = renderQuickStatus({ ...base, concurrentSessions: false, queued: { human: 0, forYou: 1, routine: 1 } });
+    assert.deepEqual(single.sections[0].items.map(({ text }) => text), [
+      "1 message or decision of yours waits for the Agent; it runs before its other wake-ups.",
+      "1 other wake-up (finished Tasks, updates, reviews) waits after yours.",
+    ], "with one session, a waiting turn the human waits on counts as theirs");
+  });
+
+  await assertContractCase("ADR-379: long lists and long text stay within the answer's bounds", () => {
+    const many = Array.from({ length: 20 }, (_, index) => task(`EMB-${index + 10}`, `${"Long title ".repeat(80)}${index}`, { state: "READY" }));
+    const answer = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: projection(many), queued: { human: 0, routine: 0 } });
+    assert.deepEqual(parseStatusAnswer(answer, "project:one"), answer);
+    const waiting = answer.sections.find(({ kind }) => kind === "waiting");
+    assert.equal(waiting.items.length, 8);
+    assert.equal(waiting.more, 12);
+    assert.ok(waiting.items.every(({ text }) => text.length <= 600 && text.endsWith("…")));
+    assert.throws(() => parseStatusAnswer(answer, "project:other"), /STATUS_ANSWER_INVALID/u);
+  });
+}

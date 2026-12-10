@@ -1,0 +1,15 @@
+{{> nav}}
+<main class="site-wrap setup">
+  <div class="setup-fields">
+    <p class="caption">Workspace setup</p><h1>Start your changelog.</h1>
+    <p class="lead">Choose the name readers will see and the address for release approvals.</p>
+    <label class="field">Workspace name<input class="input" type="text" placeholder="Your product or team" autocomplete="organization"></label>
+    <label class="field">Work email<input class="input" type="email" placeholder="you@company.com" autocomplete="email"></label>
+    <p class="small muted">Starter includes one public changelog and two editors.</p>
+    <button class="btn btn-primary" type="button" disabled>Create workspace</button>
+    <p class="small muted">Account creation is disabled in this preview.</p>
+    <a class="text-link" href="screen:release">Explore the sample changelog</a>
+  </div>
+  <aside class="setup-aside"><p class="caption">Example publication</p>{{> issue}}</aside>
+</main>
+{{> footer}}

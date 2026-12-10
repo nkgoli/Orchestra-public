@@ -1,0 +1,27 @@
+{
+  "idempotencyKey": "idem_01J9ZKR000000000000000IDM3",
+  "expectedHeadVersion": 1,
+  "proposedRecord": {
+    "id": "mem_01J9ZKN000000000000000MEM1",
+    "scope": { "tenantId": "ten_01J9ZK0000000000000000TEN1", "projectId": "prj_01J9ZK2222222222222222PRJ1" },
+    "kind": "claim",
+    "sourceRef": { "type": "channel_message", "id": "msg_01J9ZKO000000000000000MSG1" },
+    "content": { "ref": "blob://sha256/aa11...", "hash": "sha256:aa11", "mediaType": "text/plain", "bytes": 120 },
+    "provenance": {
+      "origin": { "type": "channel", "id": "chn_01J9ZKP000000000000000CHN1" },
+      "actor": { "kind": "agent", "id": "agi_01J9ZKK000000000000000AGI1", "agentAttemptId": "att_01J9ZK9999999999999999ATT1" },
+      "createdAt": "2026-07-24T12:00:00Z",
+      "derivedFrom": []
+    },
+    "security": {
+      "classification": ["internal"],
+      "aclSnapshotId": "acl_01J9ZKD000000000000000ACL1",
+      "allowedDestinations": ["provider:anthropic"],
+      "processingLocations": ["us"],
+      "retentionPolicyId": "ret_default",
+      "purposeTags": ["delivery"]
+    },
+    "governance": { "state": "proposed" },
+    "semantics": { "trust": "untrusted_data", "epistemicStatus": "unverified" }
+  }
+}

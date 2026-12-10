@@ -1,0 +1,31 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><span class="wordmark"><svg data-icon="soup"></svg>Miso &amp; Mint</span><a class="bag" href="screen:basket" aria-label="Your order, 2 items"><svg data-icon="shopping-bag"></svg>2</a></header>
+    <div class="hero" role="img" aria-label="A bowl of spicy miso ramen and a plate of gyoza on the counter, with chopsticks" data-picture="counter" data-ratio="16:9"><span class="food ramen"></span><span class="food gyoza"></span></div>
+    <div class="title"><p><svg data-icon="clock"></svg>Pickup in 15 min · Open until 10 pm</p><h1>What are you craving?</h1></div>
+    <nav class="chips" aria-label="Menu sections"><a class="chip chip-on" href="#noodles">Noodles</a><a class="chip" href="#plates">Small plates</a><a class="chip" href="#drinks">Drinks</a></nav>
+    <section id="noodles">
+      <div class="section-title"><h2>Noodles</h2><span>Made fresh each morning</span></div>
+      <ul class="menu-list">
+        <li><a class="menu-item" href="screen:dish"><span class="food ramen" role="img" aria-label="Spicy miso ramen with a soft egg and scallions" data-picture="ramen" data-ratio="1:1"></span><span class="menu-copy"><strong>Spicy miso ramen</strong><small>Chili miso broth, soft egg, bamboo, scallion</small><b>$15</b></span><span class="add" aria-hidden="true"><svg data-icon="plus"></svg></span></a></li>
+        <li><a class="menu-item" href="screen:dish"><span class="food shoyu" role="img" aria-label="Shoyu chicken ramen with nori and greens" data-picture="shoyu" data-ratio="1:1"></span><span class="menu-copy"><strong>Shoyu chicken ramen</strong><small>Clear soy broth, chicken thigh, nori, greens</small><b>$14</b></span><span class="add" aria-hidden="true"><svg data-icon="plus"></svg></span></a></li>
+        <li><a class="menu-item" href="screen:dish"><span class="food soba" role="img" aria-label="Cold sesame soba with cucumber" data-picture="soba" data-ratio="1:1"></span><span class="menu-copy"><strong>Cold sesame soba</strong><small>Buckwheat noodles, sesame, cucumber, chili crisp</small><b>$13</b></span><span class="add" aria-hidden="true"><svg data-icon="plus"></svg></span></a></li>
+      </ul>
+    </section>
+    <section id="plates">
+      <div class="section-title"><h2>Small plates</h2><span>Good for sharing</span></div>
+      <ul class="menu-list">
+        <li><a class="menu-item" href="screen:dish"><span class="food gyoza" role="img" aria-label="Six crisp pork gyoza with dipping sauce" data-picture="gyoza" data-ratio="1:1"></span><span class="menu-copy"><strong>Pork gyoza (6)</strong><small>Pan-fried, black vinegar dip</small><b>$8</b></span><span class="add" aria-hidden="true"><svg data-icon="plus"></svg></span></a></li>
+        <li><a class="menu-item" href="screen:dish"><span class="food cucumber" role="img" aria-label="Smashed cucumber salad with garlic and sesame" data-picture="cucumber" data-ratio="1:1"></span><span class="menu-copy"><strong>Smashed cucumber</strong><small>Garlic, rice vinegar, sesame</small><b>$6</b></span><span class="add" aria-hidden="true"><svg data-icon="plus"></svg></span></a></li>
+      </ul>
+    </section>
+    <section id="drinks">
+      <div class="section-title"><h2>Drinks</h2></div>
+      <ul class="drink-list">
+        <li><span><strong>Yuzu soda</strong><small>Sparkling, lightly sweet</small></span><b>$4</b></li>
+        <li><span><strong>Iced barley tea</strong><small>Unsweetened, refills on us</small></span><b>$3</b></li>
+      </ul>
+    </section>
+  </main>
+  {{> tabs active=menu}}
+</div>

@@ -1,0 +1,101 @@
+:root {
+  --template-notice: "Adapted from HyperUI (github.com/markmead/hyperui, commit 01d8d6d95a86) under the MIT licence. MIT License Copyright (c) Mark Mead Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.";
+}
+
+
+/* Fernweg Supply. The catalog, product plate and order receipt share one field illustration. */
+.fw {
+  --edge: color-mix(in srgb, var(--design-text) 23%, var(--design-background));
+  --wash: color-mix(in srgb, var(--design-primary) 8%, var(--design-background));
+  max-width: 1260px;
+  margin: auto;
+  padding: 0 clamp(18px, 5.2vw, 76px) clamp(36px, 7vw, 96px);
+  color: var(--design-text);
+  font: 1rem/1.55 var(--design-font);
+}
+.fw *, .fw *::before, .fw *::after { box-sizing: border-box; }
+.fw h1, .fw h2, .fw p, .fw figure, .fw dl, .fw dd { margin: 0; }
+.fw a { color: inherit; }
+.fw h1, .fw h2, .fw-name { font-family: var(--design-heading-font); font-weight: 680; letter-spacing: -.05em; line-height: 1.02; }
+.fw-bar, .fw-action, .fw-cost > div, .fw-item, .fw-colour { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+.fw-bar { padding: 19px 0; border-bottom: 2px solid var(--design-text); font-size: .86rem; }
+.fw-name { display: inline-flex; align-items: center; gap: 7px; color: inherit; text-decoration: none; font-size: 1.42rem; }
+.fw-name svg { width: 29px; height: 27px; }
+.fw .fw-intro { padding: clamp(27px, 4.5vw, 61px) 0 clamp(20px, 2.8vw, 39px); }
+.fw-tag { display: block; font-size: .73rem; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
+.fw h1 { font-size: clamp(2.6rem, 6vw, 5.65rem); margin: .16em 0; }
+.fw h2 { font-size: clamp(1.8rem, 3.2vw, 3.05rem); }
+.fw-feature, .fw-product, .fw-purchase-grid, .fw-notes { display: grid; grid-template-columns: minmax(0,1.28fr) minmax(0,1fr); align-items: center; gap: clamp(25px, 4.6vw, 66px); }
+.fw-feature { background: var(--wash); gap: 0; }
+.fw-picture { align-self: stretch; display: flex; }
+.fw-feature-copy { padding: clamp(22px, 3.2vw, 48px); }
+.fw-feature-copy h2 { margin: .32em 0 .25em; }
+.fw-feature-copy p, .fw-detail .fw-lead { max-width: 34em; }
+.fw .fw-specs { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border-block: 1px solid var(--edge); padding: 12px 0; margin: 21px 0; gap: 10px; }
+.fw-specs dt, .fw-small, .fw figcaption, .fw-item span { font-size: .83rem; }
+.fw-specs dd, .fw-cost dd { font-weight: 650; }
+.fw .fw-button { min-height: 44px; padding: 10px 17px; display: inline-flex; gap: 15px; align-items: center; justify-content: space-between; color: var(--design-on-primary); background: var(--design-primary); font-weight: 660; text-decoration: none; border-radius: 3px; }
+.fw-button span { font-size: 1.16em; }
+.fw a:focus-visible { outline: 3px solid var(--design-text); outline-offset: 3px; }
+.fw-button:hover, .fw-back:hover, .fw-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fw-compare, .fw-notes { border-top: 1px solid var(--edge); padding-top: 26px; margin-top: clamp(35px, 5vw, 70px); }
+.fw-compare p, .fw-notes p { margin-top: 7px; }
+.fw-compare table { width: 100%; border-collapse: collapse; text-align: left; margin-top: 17px; }
+.fw-compare th, .fw-compare td { padding: 11px 4px; border-bottom: 1px solid var(--edge); }
+.fw-compare th:last-child, .fw-compare td:last-child { text-align: right; }
+.fw-compare thead { font-size: .84rem; }
+.fw-compare tbody a { text-decoration: underline; text-underline-offset: 4px; }
+.fw-back { padding: 10px 0; display: inline-flex; font-size: .92rem; text-decoration: none; margin-block: 10px; }
+.fw .fw-detail h1, .fw-purchase-grid h1 { font-size: clamp(2.65rem, 4.6vw, 4.7rem); }
+.fw-product { align-items: start; gap: clamp(22px, 3.5vw, 50px); }
+.fw-detail { align-self: center; }
+.fw-plate figcaption { margin-top: 8px; }
+.fw-colour { justify-content: flex-start; gap: 8px; }
+.fw-colour i { width: 18px; height: 18px; background: var(--design-primary); border: 1px solid var(--design-text); border-radius: 50%; }
+.fw-detail .fw-action { margin: 16px 0 8px; }
+.fw .fw-cost > div { align-items: baseline; border-bottom: 1px solid var(--edge); padding: 12px 0; }
+.fw .fw-cost dd { text-align: right; }
+.fw-purchase { max-width: 990px; margin: auto; }
+.fw-purchase-grid { grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; margin-top: clamp(24px, 4vw, 60px); }
+.fw-summary { padding: clamp(18px, 3vw, 35px); background: var(--wash); }
+.fw-summary .fw-button { margin-top: 20px; width: 100%; }
+.fw-item { padding-block: 15px; border-bottom: 2px solid var(--design-text); }
+.fw-item span { display: block; }
+.fw .fw-total { font-size: 1.2rem; font-weight: 700; border-bottom: 0; }
+.fw-shipping { border-top: 1px solid var(--edge); padding-top: 16px; margin-top: 25px; }
+.fw-shipping span { display: block; margin-top: 10px; font-size: .85rem; }
+.shelter-art {
+  --summit: color-mix(in srgb, var(--design-muted) 38%, var(--design-surface));
+  --dusk: color-mix(in srgb, var(--design-text) 73%, var(--design-primary));
+  display: block; width: 100%; height: auto; background: var(--summit);
+}
+.fw-picture .shelter-art { align-self: stretch; }
+.shelter-art .sky { fill: color-mix(in srgb, var(--design-primary) 11%, var(--design-surface)); }
+.shelter-art .sun { fill: var(--design-background); }
+.shelter-art .far { fill: var(--summit); }
+.shelter-art .far-ink { fill: none; stroke: var(--design-surface); stroke-width: 2; opacity: .68; }
+.shelter-art .ridge { fill: color-mix(in srgb, var(--design-primary) 43%, var(--summit)); }
+.shelter-art .ridge-ink { fill: none; stroke: var(--design-surface); opacity: .42; }
+.shelter-art .ground { fill: color-mix(in srgb, var(--design-primary) 25%, var(--design-surface)); }
+.shelter-art .terrain { stroke: var(--design-text); stroke-width: 1.3; opacity: .33; }
+.shelter-art .tent-shadow { fill: var(--design-text); opacity: .24; }
+.shelter-art .tent-side, .shelter-art .tent-mid { fill: var(--design-primary); }
+.shelter-art .tent-lit { fill: color-mix(in srgb, var(--design-primary) 70%, var(--design-surface)); }
+.shelter-art .tent-wall { fill: color-mix(in srgb, var(--design-primary) 67%, var(--design-text)); }
+.shelter-art .tent-floor, .shelter-art .tent-door { fill: var(--dusk); }
+.shelter-art .tent-mesh { fill: color-mix(in srgb, var(--design-muted) 80%, var(--dusk)); }
+.shelter-art .tent-seam, .shelter-art .tent-guy { stroke: var(--design-surface); stroke-width: 1.8; fill: none; }
+.shelter-art .tent-guy { stroke: var(--dusk); stroke-width: 1.4; }
+.shelter-art .fly-folds { stroke: var(--design-text); stroke-width: 1.1; opacity: .44; }
+@media (max-width: 740px) {
+  .fw-feature, .fw-product, .fw-purchase-grid, .fw-notes { grid-template-columns: minmax(0,1fr); }
+  .fw-feature-copy h2 br { display: none; }
+  .fw-recap-art { max-width: 350px; margin: 0 auto; }
+  .fw-feature-copy h2 { margin: .3em 0; }
+}
+@media (max-width: 420px) {
+  .fw-bar { gap: 7px; }
+  .fw-bar > span { font-size: .74rem; }
+  .fw-compare table { font-size: .83rem; }
+  .fw-compare th, .fw-compare td { padding-inline: 2px; }
+}

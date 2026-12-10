@@ -1,0 +1,220 @@
+<div class="font-sans antialiased group flex h-screen flex-col overflow-hidden bg-gray-50">
+    <header class="flex h-14 shrink-0 items-center gap-4 border-b border-gray-200 bg-white px-4 sm_px-6">
+      <button type="button" id="rail-toggle" aria-expanded="false" aria-controls="queue-rail" class="rounded-md p-2 text-gray-600 transition hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset lg_hidden">
+        <span class="sr-only">Toggle queues</span>
+        <svg aria-hidden="true" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"></path>
+        </svg>
+      </button>
+      <p class="text-sm font-semibold text-gray-900">
+        Orbitly <span class="font-normal text-gray-500">/ Support</span>
+      </p>
+      <label for="TicketSearch" class="ms-4 hidden max-w-sm flex-1 sm_block">
+        <span class="sr-only">Search tickets</span>
+        <div class="relative">
+          <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="pointer-events-none absolute start-3 top-1-2 size-4 -translate-y-1-2 text-gray-400">
+            <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"></path>
+          </svg>
+          <input type="search" id="TicketSearch" placeholder="Search tickets" class="w-full rounded-md border-gray-200 ps-9 text-sm shadow-xs focus_border-indigo-600 focus_ring-indigo-600">
+        </div>
+      </label>
+      <div class="ms-auto flex items-center gap-3">
+        <button type="button" class="hidden rounded-md bg-indigo-600 px-3 py-1_5 text-xs font-medium text-white transition hover_bg-indigo-700 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset sm_block tpl-on-primary">
+          New ticket
+        </button>
+        <span class="tpl-art tpl-round size-8 rounded-full object-cover" role="img" aria-label="Portrait of the signed-in support agent" data-picture="picture-1" data-ratio="1:1"></span>
+      </div>
+    </header>
+    <div class="flex flex-1 overflow-hidden">
+      <div aria-hidden="true" class="fixed inset-x-0 top-14 bottom-0 z-30 hidden bg-gray-900-50 max-lg_group-data-_raileqopen_block"></div>
+      <nav id="queue-rail" aria-label="Queues" class="fixed start-0 top-14 bottom-0 z-40 w-56 overflow-y-auto border-e border-gray-200 bg-white p-3 transition-_transform_visibility duration-300 max-lg_invisible max-lg_-translate-x-full max-lg_group-data-_raileqopen_visible max-lg_group-data-_raileqopen_translate-x-0 lg_static max-lg_rtl_translate-x-full max-lg_rtl_group-data-_raileqopen_translate-x-0">
+        <ul class="space-y-1">
+          <li>
+            <a href="screen:inbox" class="flex items-center justify-between rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              My tickets
+              <span class="rounded-full bg-white px-2 py-0_5 text-xs text-indigo-700">4</span>
+            </a>
+          </li>
+          <li>
+            <a class="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-gray-600 transition hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              Unassigned
+              <span class="rounded-full bg-gray-100 px-2 py-0_5 text-xs text-gray-600">11</span>
+            </a>
+          </li>
+          <li>
+            <a class="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-gray-600 transition hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              All open
+              <span class="rounded-full bg-gray-100 px-2 py-0_5 text-xs text-gray-600">37</span>
+            </a>
+          </li>
+          <li>
+            <a class="flex items-center justify-between rounded-lg px-3 py-2 text-sm text-gray-600 transition hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              Closed
+            </a>
+          </li>
+        </ul>
+        <p class="mt-6 px-3 text-xs font-medium tracking-wide text-gray-500 uppercase">Tags</p>
+        <ul class="mt-2 space-y-1">
+          <li>
+            <a class="flex items-center gap-2 rounded-lg px-3 py-1_5 text-sm text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              <span class="size-2 rounded-full bg-rose-500"></span>
+              Billing
+            </a>
+          </li>
+          <li>
+            <a class="flex items-center gap-2 rounded-lg px-3 py-1_5 text-sm text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              <span class="size-2 rounded-full bg-amber-500"></span>
+              Bug
+            </a>
+          </li>
+          <li>
+            <a class="flex items-center gap-2 rounded-lg px-3 py-1_5 text-sm text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+              <span class="size-2 rounded-full bg-emerald-500"></span>
+              Onboarding
+            </a>
+          </li>
+        </ul>
+      </nav>
+      <main class="flex-1 overflow-y-auto">
+        <div class="border-b border-gray-200 bg-white px-4 py-4 sm_px-6">
+          <h1 class="text-lg font-semibold text-gray-900">My tickets</h1>
+          <div role="group" aria-label="Filter tickets by status" class="mt-3 flex gap-1">
+            <button type="button" aria-pressed="true" class="rounded-md px-3 py-1_5 text-xs font-medium text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset aria-pressed_bg-gray-900 aria-pressed_text-white aria-pressed_hover_bg-gray-900">
+              All
+            </button>
+            <button type="button" aria-pressed="false" class="rounded-md px-3 py-1_5 text-xs font-medium text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset aria-pressed_bg-gray-900 aria-pressed_text-white aria-pressed_hover_bg-gray-900">
+              Open
+            </button>
+            <button type="button" aria-pressed="false" class="rounded-md px-3 py-1_5 text-xs font-medium text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset aria-pressed_bg-gray-900 aria-pressed_text-white aria-pressed_hover_bg-gray-900">
+              Pending
+            </button>
+            <button type="button" aria-pressed="false" class="rounded-md px-3 py-1_5 text-xs font-medium text-gray-600 hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset aria-pressed_bg-gray-900 aria-pressed_text-white aria-pressed_hover_bg-gray-900">
+              Closed
+            </button>
+          </div>
+        </div>
+        <div class="p-4 sm_p-6">
+          <div class="overflow-hidden rounded-lg border border-gray-200 bg-white">
+            <table class="min-w-full divide-y divide-gray-200">
+              <thead class="bg-gray-50">
+                <tr class="x_px-4 x_py-3 x_text-start x_text-xs x_font-medium x_text-gray-500">
+                  <th scope="col">Ticket</th>
+                  <th scope="col" class="hidden sm_table-cell">Requester</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" class="hidden md_table-cell">Priority</th>
+                  <th scope="col" class="hidden md_table-cell">Updated</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <tr class="cursor-pointer hover_bg-gray-50">
+                  <td class="px-4 py-3">
+                    <p class="text-sm font-medium text-gray-900">Can't export invoices as CSV</p>
+                    <p class="text-xs text-gray-500">#4821</p>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-600 sm_table-cell">Marcus Boyle</td>
+                  <td class="px-4 py-3">
+                    <span class="rounded-full bg-blue-100 px-2_5 py-0_5 text-xs text-blue-700">
+                      Open
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 md_table-cell">
+                    <span class="rounded-full bg-red-100 px-2_5 py-0_5 text-xs text-red-700">
+                      High
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-500 md_table-cell">
+                    12 minutes ago
+                  </td>
+                </tr>
+                <tr class="cursor-pointer bg-indigo-50-60 hover_bg-indigo-50">
+                  <td class="px-4 py-3">
+                    <p class="text-sm font-medium text-gray-900"><a href="screen:ticket">
+                      Team seats not syncing after upgrade
+                    </a></p>
+                    <p class="text-xs text-gray-500">#4819</p>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-600 sm_table-cell">
+                    Priya Natarajan
+                  </td>
+                  <td class="px-4 py-3">
+                    <span class="rounded-full bg-blue-100 px-2_5 py-0_5 text-xs text-blue-700">
+                      Open
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 md_table-cell">
+                    <span class="rounded-full bg-red-100 px-2_5 py-0_5 text-xs text-red-700">
+                      High
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-500 md_table-cell">
+                    41 minutes ago
+                  </td>
+                </tr>
+                <tr class="cursor-pointer hover_bg-gray-50">
+                  <td class="px-4 py-3">
+                    <p class="text-sm font-medium text-gray-900">
+                      Question about annual billing discount
+                    </p>
+                    <p class="text-xs text-gray-500">#4812</p>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-600 sm_table-cell">
+                    Owen Baptiste
+                  </td>
+                  <td class="px-4 py-3">
+                    <span class="rounded-full bg-amber-100 px-2_5 py-0_5 text-xs text-amber-700">
+                      Pending
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 md_table-cell">
+                    <span class="rounded-full bg-gray-100 px-2_5 py-0_5 text-xs text-gray-600">
+                      Low
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-500 md_table-cell">3 hours ago</td>
+                </tr>
+                <tr class="cursor-pointer hover_bg-gray-50">
+                  <td class="px-4 py-3">
+                    <p class="text-sm font-medium text-gray-900">
+                      Feature request: dark mode for reports
+                    </p>
+                    <p class="text-xs text-gray-500">#4790</p>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-600 sm_table-cell">
+                    Freya Lindqvist
+                  </td>
+                  <td class="px-4 py-3">
+                    <span class="rounded-full bg-amber-100 px-2_5 py-0_5 text-xs text-amber-700">
+                      Pending
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 md_table-cell">
+                    <span class="rounded-full bg-gray-100 px-2_5 py-0_5 text-xs text-gray-600">
+                      Low
+                    </span>
+                  </td>
+                  <td class="hidden px-4 py-3 text-sm text-gray-500 md_table-cell">1 day ago</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <nav aria-label="Pagination" class="mt-4 flex items-center justify-between">
+            <p class="text-xs text-gray-500">Showing 4 of 37 open tickets</p>
+            <div class="flex gap-1">
+              <a class="inline-flex size-8 items-center justify-center rounded-md border border-gray-200 text-gray-400 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+                <span class="sr-only">Previous</span>
+                <svg aria-hidden="true" class="size-3 rtl_rotate-180" viewBox="0 0 20 20" fill="currentColor">
+                  <path fill-rule="evenodd" d="M11.78 5.22a.75.75 0 0 1 0 1.06L8.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06l-4.25-4.25a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0Z" clip-rule="evenodd"></path>
+                </svg>
+              </a>
+              <a class="inline-flex size-8 items-center justify-center rounded-md border border-gray-200 text-gray-600 focus-visible_ring-2 focus-visible_ring-indigo-600 focus-visible_ring-inset">
+                <span class="sr-only">Next</span>
+                <svg aria-hidden="true" class="size-3 rtl_rotate-180" viewBox="0 0 20 20" fill="currentColor">
+                  <path fill-rule="evenodd" d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"></path>
+                </svg>
+              </a>
+            </div>
+          </nav>
+        </div>
+      </main>
+    </div>
+</div>

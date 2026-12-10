@@ -1,0 +1,152 @@
+/** Launch one packaged HTTP server inside the existing native process-tree supervisor.
+ * stdin carries a single private launch packet; stdout only returns its loopback URL.
+ * No upstream output, command text or paths enter operational diagnostics.
+ */
+import { spawn } from "node:child_process";
+import { readFile, mkdir, access } from "node:fs/promises";
+import { createServer, createConnection } from "node:net";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+/** Resolve only packaged manifest commands, start one server and return its private loopback address. */
+export async function launchManagedMcp(config) {
+  if (
+    !config ||
+    !/^[a-f0-9]{64}$/u.test(config.bearerToken ?? "") ||
+    ![config.runtimeRoot, config.stateRoot, config.temporaryRoot, config.workspaceRoot].every(
+      (value) => typeof value === "string" && path.isAbsolute(value),
+    )
+  )
+    throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  const manifest = JSON.parse(
+    await readFile(path.join(config.runtimeRoot, "managed-mcp", "launch-manifest.json"), "utf8"),
+  );
+  const descriptor = manifest.servers?.[config.id];
+  if (manifest.schemaVersion !== "orchestra.managed-mcp-launch.v1" || !descriptor)
+    throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  const reservation = createServer();
+  await new Promise((resolve, reject) => {
+    reservation.once("error", reject);
+    reservation.listen(0, "127.0.0.1", resolve);
+  });
+  const port = reservation.address().port;
+  const tokens = {
+    ROOT: config.runtimeRoot,
+    STATE: config.stateRoot,
+    TEMP: config.temporaryRoot,
+    WORKSPACE: config.workspaceRoot,
+    NODE: process.execPath,
+    PORT: String(port),
+  };
+  /** Expand the closed manifest token vocabulary; unknown placeholders are configuration errors. */
+  const expand = (value) =>
+    value.replaceAll(/\$\{([A-Z]+)\}/gu, (_, key) => {
+      if (!(key in tokens)) throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+      return tokens[key];
+    });
+  let child;
+  try {
+    for (const directory of [config.stateRoot, config.temporaryRoot, "app-data", "local-app-data"].map(
+      (value) => (path.isAbsolute(value) ? value : path.join(config.stateRoot, value)),
+    ))
+      await mkdir(directory, { recursive: true });
+    // A Manager/catalog-only session gets its own empty workspace, never an inferred checkout.
+    await access(config.workspaceRoot);
+    const executable =
+      descriptor.command === "${NODE}"
+        ? process.execPath
+        : path.resolve(config.runtimeRoot, descriptor.command);
+    const distance = path.relative(config.runtimeRoot, executable);
+    if (executable !== process.execPath && (distance.startsWith("..") || path.isAbsolute(distance)))
+      throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+    await access(executable);
+    const inherited = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => manifest.inheritEnvironment.includes(key.toUpperCase())),
+    );
+    const env = {
+      ...inherited,
+      // Wrappers consume and erase this before upstream tools can spawn children.
+      ORCHESTRA_MCP_BEARER_TOKEN: config.bearerToken,
+      ...Object.fromEntries(
+        Object.entries({ ...manifest.environment, ...descriptor.environment }).map(([key, value]) => [
+          key,
+          expand(value),
+        ]),
+      ),
+    };
+    await new Promise((resolve) => reservation.close(resolve));
+    child = spawn(
+      executable,
+      [
+        ...descriptor.arguments,
+        ...(config.hasWorkspaceRoot ? (descriptor.workspaceArguments ?? []) : []),
+        // ADR-481: a browser server runs hidden unless the human chose to show its windows.
+        ...(config.showBrowserWindow === true ? [] : (descriptor.hiddenArguments ?? [])),
+      ].map(expand),
+      { cwd: config.workspaceRoot, env, windowsHide: true, stdio: ["ignore", "ignore", "ignore"] },
+    );
+    let failed = false;
+    child.on("error", () => {
+      failed = true;
+    });
+    child.on("exit", () => {
+      failed = true;
+    });
+    // ADR-327: the service sends its start timeout less five seconds (50 seconds by default).
+    const listenTimeoutMs = Number.isSafeInteger(config.listenTimeoutMs) && config.listenTimeoutMs >= 5_000 && config.listenTimeoutMs <= 600_000
+      ? config.listenTimeoutMs : 50_000;
+    const deadline = Date.now() + listenTimeoutMs;
+    while (!failed && Date.now() < deadline) {
+      if (await listening(port)) {
+        return { url: `http://127.0.0.1:${port}${descriptor.endpoint}`, child };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(failed ? "MCP_BUNDLED_PROCESS_EXITED" : "MCP_BUNDLED_START_TIMEOUT");
+  } catch (error) {
+    reservation.close();
+    child?.kill();
+    throw error;
+  }
+}
+/** Probe TCP readiness only; the parent performs MCP initialization and tool discovery separately. */
+function listening(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    /** Close each readiness probe socket whether it connects, fails or times out. */
+    const finish = (value) => {
+      socket.destroy();
+      resolve(value);
+    };
+    socket.setTimeout(200, () => finish(false));
+    socket.once("error", () => finish(false));
+    socket.once("connect", () => finish(true));
+  });
+}
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  let input = "",
+    started = false;
+  process.stdin.setEncoding("utf8");
+  // Exiting this process causes the native Job Object to terminate all descendants.
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("error", () => process.exit(1));
+  process.stdin.on("data", (chunk) => {
+    if (started) return;
+    input += chunk;
+    if (Buffer.byteLength(input) > 16_384) process.exit(1);
+    if (!input.includes("\n")) return;
+    started = true;
+    void launchManagedMcp(JSON.parse(input.slice(0, input.indexOf("\n")))).then(
+      ({ url, child }) => {
+        child.once("exit", () => process.exit(1));
+        process.stdout.write(JSON.stringify({ url }) + "\n");
+      },
+      (error) => {
+        const reason = /^MCP_BUNDLED_[A-Z_]+$/u.test(error?.message)
+          ? error.message
+          : "MCP_BUNDLED_RUNTIME_UNAVAILABLE";
+        process.stdout.write(JSON.stringify({ error: reason }) + "\n", () => process.exit(1));
+      },
+    );
+  });
+}

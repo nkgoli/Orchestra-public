@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Orchestra",
+  "version": "0.0.1",
+  "identifier": "com.orchestra.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Orchestra",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "devtools": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src http://ipc.localhost 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "externalBin": [
+      "binaries/orchestra-sidecar",
+      "binaries/orchestra-preview-node",
+      "binaries/orchestra-runner",
+      "binaries/orchestra-agent-node"
+    ],
+    "resources": {
+      "resources/agent-runtime/runtime-manifest.json": "agent-runtime-manifest.json",
+      "resources/release-trust/installed-payload-manifest.json": "installed-payload-manifest.json",
+      "resources/release-trust/installed-payload-manifest.json.p7": "installed-payload-manifest.json.p7",
+      "resources/release-trust/trusted-time-recovery.json": "trusted-time-recovery.json",
+      "resources/release-trust/trusted-time-recovery.json.p7": "trusted-time-recovery.json.p7"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "Orchestra",
+    "shortDescription": "Orchestra desktop cockpit"
+  }
+}

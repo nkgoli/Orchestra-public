@@ -1,0 +1,12 @@
+{
+  "workItemId": "wi_01J9ZK1111111111111111WIT1",
+  "generation": 1,
+  "code": "FIXED",
+  "summaryRef": { "type": "text_blob", "id": "txt_resolution_1" },
+  "evidenceRefs": [{ "type": "evidence", "id": "evd_01J9ZKF000000000000000EVD1" }],
+  "checkVersionRefs": [{ "type": "work_item_check", "id": "chk_01J9ZKE000000000000000CHK1", "version": 3 }],
+  "proposedBy": { "kind": "agent", "id": "agt_01J9ZK8888888888888888AGT1", "agentAttemptId": "att_01J9ZK9999999999999999ATT1" },
+  "verifiedBy": [{ "kind": "human", "id": "usr_01J9ZK5555555555555555USR1" }],
+  "policyDecisionId": "pol_01J9ZKG000000000000000POL1",
+  "resolvedAt": "2026-07-24T16:20:00Z"
+}

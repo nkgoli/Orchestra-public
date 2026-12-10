@@ -1,0 +1,290 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-artifacts.v1",
+  "title": "ProjectArtifactsWireValue",
+  "description": "ADR-316 step 2 (UI-173): the project's artifact catalog as people browse it in the Code tab: a page of one type's artifacts with the counts per type, or one artifact's content. Text read from an artifact is project data, rendered as text and never followed.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ProjectArtifactList"
+        },
+        "value": {
+          "$ref": "#/definitions/ProjectArtifactList"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ProjectArtifactRead"
+        },
+        "value": {
+          "$ref": "#/definitions/ProjectArtifactRead"
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "ProjectArtifactType": {
+      "type": "string",
+      "description": "What an artifact is for (ADR-316, section 2).",
+      "enum": [
+        "input",
+        "design",
+        "research",
+        "asset",
+        "deliverable",
+        "evidence"
+      ]
+    },
+    "ProjectArtifactEntry": {
+      "type": "object",
+      "description": "One artifact at its current version, with the same metadata whatever its type.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(input|report|diagram|design|deliverable):[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "description": "Cited as Artifacts/<id>."
+        },
+        "type": {
+          "$ref": "#/definitions/ProjectArtifactType"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "The detected media type; absent for a deliverable's set of files."
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "savedBy": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent"
+          ]
+        },
+        "savedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "attachmentId": {
+          "type": "string",
+          "pattern": "^attachment:[a-f0-9]{64}$",
+          "description": "An Input's attachment, which a Task receives when the Agent assigns it."
+        },
+        "workItemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The Task that delivered a deliverable."
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many files a deliverable holds."
+        },
+        "cite": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "title",
+        "version",
+        "savedBy",
+        "savedAt",
+        "cite"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectArtifactCounts": {
+      "type": "object",
+      "description": "How many artifacts of each type the project has; every type is named.",
+      "properties": {
+        "input": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "design": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "research": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "asset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deliverable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evidence": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "input",
+        "design",
+        "research",
+        "asset",
+        "deliverable",
+        "evidence"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectArtifactList": {
+      "type": "object",
+      "description": "One page of artifacts, newest first, with the counts per type and the id the next page starts after.",
+      "properties": {
+        "artifacts": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/definitions/ProjectArtifactEntry"
+          },
+          "description": "At most the human's artifacts-per-page limit."
+        },
+        "counts": {
+          "$ref": "#/definitions/ProjectArtifactCounts"
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "artifacts",
+        "counts"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectArtifactRead": {
+      "type": "object",
+      "description": "One artifact's content: text (a report, a text Input or a deliverable's file), an outline in words (a diagram or a design, with a design's screens so each can be shown as an image), the files a deliverable holds, or a note for a file that is not read as text, such as a binary Input or a delivered archive.",
+      "properties": {
+        "artifact": {
+          "$ref": "#/definitions/ProjectArtifactEntry"
+        },
+        "content": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean",
+          "const": true
+        },
+        "outline": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "filesOmitted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "screens": {
+          "type": "array",
+          "description": "ADR-366: a design's screens in its order, each with the device it is drawn for, so the reader can ask for each screen's image. ADR-390: up to 40.",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "device": {
+                "type": "string",
+                "enum": [
+                  "desktop",
+                  "tablet",
+                  "phone"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "device"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "artifact"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

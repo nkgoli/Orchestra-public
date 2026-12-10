@@ -1,0 +1,23 @@
+{
+  "productName": "Orchestra Development",
+  "identifier": "com.orchestra.desktop.development",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Orchestra Development",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "devtools": false
+      }
+    ]
+  },
+  "bundle": {
+    "publisher": "Orchestra Development",
+    "active": false
+  }
+}

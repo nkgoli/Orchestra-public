@@ -1,0 +1,31 @@
+{
+  "id": "support-inbox",
+  "name": "Support inbox",
+  "summary": "A help desk: a ticket queue with views, tags and priorities, and a ticket's conversation with its details beside it.",
+  "fits": [
+    "dashboards"
+  ],
+  "device": "desktop",
+  "theme": "daisy-light",
+  "screens": [
+    {
+      "id": "inbox",
+      "title": "Inbox"
+    },
+    {
+      "id": "ticket",
+      "title": "Ticket"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/support-inbox/1.html",
+      "public/examples/templates/support-inbox/2.html"
+    ]
+  }
+}

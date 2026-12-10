@@ -1,0 +1,190 @@
+/* ADR-484: Design mode's Themes, under the bar's Themes button. The panel takes the app's look; each card shows its theme in the
+   theme's own colours and fonts, which designTokenStyle and the design font classes set on its preview. */
+.design-themes {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(720px, 92cqw);
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  background: var(--o-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+  color: var(--o-ink);
+  font-size: 12px;
+}
+
+.design-themes__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.design-themes__head strong { font-size: 13px; }
+
+.design-themes__started {
+  flex: 1 1 auto;
+  color: var(--o-ink-muted);
+}
+
+.design-themes__done,
+.design-themes__note button {
+  padding: 3px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.design-themes__note {
+  margin: 0;
+  color: var(--o-ink-muted);
+}
+
+.design-themes__section h3 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.design-themes__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.design-themes__filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--o-ink-muted);
+}
+
+.design-themes__filters select {
+  padding: 3px 6px;
+  border: 1px solid var(--o-line);
+  border-radius: 6px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: inherit;
+}
+
+.design-themes__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.design-theme-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  background: var(--o-bg);
+}
+
+.design-theme-card[aria-current="true"] { border-color: var(--o-accent); }
+
+.design-theme-card__preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 16px 14px 0;
+  border: 0;
+  background: var(--design-background);
+  color: var(--design-on-background);
+  text-align: start;
+  cursor: pointer;
+}
+
+.design-theme-card__preview:disabled { cursor: default; }
+.design-theme-card__preview:focus-visible {
+  outline: 2px solid var(--design-on-background);
+  outline-offset: -3px;
+}
+
+.design-theme-card__name {
+  overflow-wrap: anywhere;
+  font-family: var(--design-heading-family, inherit);
+  font-size: calc(24px * var(--design-scale-factor, 1));
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+}
+
+.design-theme-card__description {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 6px;
+  color: var(--design-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.design-theme-card__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: auto -14px 0;
+  padding: 9px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--design-text) 12%, transparent);
+  background: var(--design-surface);
+}
+
+.design-theme-card__swatches {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--design-text) 24%, transparent);
+  border-radius: 3px;
+}
+
+.design-theme-card__swatch { width: 9px; height: 14px; }
+.design-theme-card__swatch--primary { background: var(--design-primary); }
+.design-theme-card__swatch--accent { background: var(--design-accent); }
+.design-theme-card__swatch--danger { background: var(--design-danger); }
+.design-theme-card__swatch--text { background: var(--design-text); }
+.design-theme-card__swatch--muted { background: var(--design-muted); }
+.design-theme-card__swatch--background { background: var(--design-background); }
+
+.design-theme-card__button {
+  padding: 5px 10px;
+  border-radius: var(--design-radius);
+  background: var(--design-primary);
+  color: var(--design-on-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.design-theme-card__preview:hover:enabled .design-theme-card__button { text-decoration: underline; }
+.design-theme-card__preview:disabled .design-theme-card__button { opacity: 0.6; }
+.design-theme-card__reason { padding: 8px 14px; color: var(--o-ink); }
+
+.design-themes__sources {
+  margin: 0;
+  color: var(--o-ink-muted);
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .design-theme-card { transition: border-color 120ms ease; }
+}

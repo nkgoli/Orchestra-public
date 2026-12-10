@@ -1,0 +1,19 @@
+<div class="app">
+  {{> sidebar active=customers}}
+  <main class="main">
+    <header class="page-head"><div><p class="context">Harbor Studio</p><h1>Customers</h1></div>{{> top}}</header>
+    <section class="ledger-section">
+      <div class="section-head"><h2>Account balances</h2><span class="muted">4 customers · USD</span></div>
+      <table class="accounts">
+        <thead><tr><th scope="col">Customer</th><th scope="col">Terms</th><th scope="col">Payment status</th><th scope="col" class="money">Open balance</th></tr></thead>
+        <tbody>
+          <tr><td><a class="customer-link" href="screen:customer"><span class="monogram">AV</span><strong>Alder &amp; Vale</strong><svg data-icon="arrow-up-right"></svg></a></td><td>Net 30</td><td><span class="overdue">Past due</span></td><td class="money">$3,200</td></tr>
+          <tr><td><span class="customer-name"><span class="monogram">BK</span><strong>Birch Kiln</strong></span></td><td>Net 30</td><td>Due July 2</td><td class="money">$4,500</td></tr>
+          <tr><td><span class="customer-name"><span class="monogram">PD</span><strong>Pond Editions</strong></span></td><td>Net 15</td><td>Due July 14</td><td class="money">$1,800</td></tr>
+          <tr><td><span class="customer-name"><span class="monogram">WS</span><strong>Wren Studio</strong></span></td><td>Net 30</td><td>Paid in full</td><td class="money">$0</td></tr>
+        </tbody>
+        <tfoot><tr><th scope="row">Total outstanding</th><td></td><td></td><td class="money">$9,500</td></tr></tfoot>
+      </table>
+    </section>
+  </main>
+</div>

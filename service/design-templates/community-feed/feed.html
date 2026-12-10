@@ -1,0 +1,26 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><span class="wordmark"><svg data-icon="sprout"></svg>Plotline</span><a class="icon-btn" href="screen:profile" aria-label="Your profile"><svg data-icon="bell"></svg></a></header>
+    <div class="segments" role="radiogroup" aria-label="Show">
+      <label><input type="radio" name="show" checked><span>Everyone</span></label>
+      <label><input type="radio" name="show"><span>My row</span></label>
+    </div>
+    <article class="post">
+      <header class="byline"><a class="avatar" href="screen:profile" aria-label="Amara Osei’s profile">AO</a><span><strong>Amara Osei</strong><small>Plot 14 · 2 h</small></span></header>
+      <p class="post-text">First tomatoes of the season, three weeks early thanks to the new cold frame. Who wants seeds from these?</p>
+      {{> tomatoes}}
+      <footer class="actions"><a class="action on" href="screen:post"><svg data-icon="heart"></svg>24</a><a class="action" href="screen:post"><svg data-icon="message-circle"></svg>6 comments</a><a class="action" href="screen:post" aria-label="Share"><svg data-icon="share-2"></svg></a></footer>
+    </article>
+    <article class="post event">
+      <div class="photo seeds" role="img" aria-label="Seed packets laid out on the potting bench" data-picture="seeds" data-ratio="16:9"></div>
+      <div class="event-copy"><span class="badge badge-primary"><svg data-icon="calendar-days"></svg>Saturday, 10 am</span><h2>Seed swap at the shed</h2><p>Bring what you saved last autumn and leave with something new. Labels and envelopes provided.</p>
+        <div class="row"><a class="btn btn-primary" href="screen:post">I’m going</a><span class="muted small">31 going</span></div></div>
+    </article>
+    <article class="post">
+      <header class="byline"><span class="avatar alt">JP</span><span><strong>Jun Park</strong><small>Plot 3 · 5 h</small></span></header>
+      <p class="post-text">Does anyone have spare bean poles? I can trade courgettes, I have far too many.</p>
+      <footer class="actions"><a class="action" href="screen:post"><svg data-icon="heart"></svg>9</a><a class="action" href="screen:post"><svg data-icon="message-circle"></svg>4 comments</a><a class="action" href="screen:post" aria-label="Share"><svg data-icon="share-2"></svg></a></footer>
+    </article>
+  </main>
+  {{> tabs active=feed}}
+</div>

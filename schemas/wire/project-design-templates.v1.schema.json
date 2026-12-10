@@ -1,0 +1,67 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-design-templates.v1",
+  "title": "ProjectDesignTemplatesView",
+  "description": "ADR-485/UI-175: the design templates as Design mode's New design lists them: ready-made HTML designs of linked screens that a new design starts from, each with the kinds of project it suits, its device, the catalog theme it starts on and its screens. The service lists them and copies the one the human picks; the client renders.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["templates"],
+  "properties": {
+    "templates": {
+      "type": "array",
+      "description": "Every template, in the order Design mode lists them.",
+      "maxItems": 64,
+      "items": { "$ref": "#/definitions/ProjectDesignTemplateEntry" },
+      "tsType": "ProjectDesignTemplateEntry[]"
+    }
+  },
+  "definitions": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "word": { "type": "string", "pattern": "^[a-z][a-z-]{0,23}$" },
+    "ProjectDesignTemplateEntry": {
+      "type": "object",
+      "description": "One template: what it is, what it suits, the device and theme it starts on, and its screens.",
+      "additionalProperties": false,
+      "required": ["id", "name", "summary", "fits", "device", "theme", "themeName", "screens"],
+      "properties": {
+        "id": { "description": "The template's id, which a new design names to start from it.", "$ref": "#/definitions/name" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "fits": { "description": "The kinds of project it suits, as the theme catalog names them.", "type": "array", "minItems": 1, "maxItems": 6, "items": { "$ref": "#/definitions/word" }, "tsType": "Word[]" },
+        "device": { "description": "The device its screens are drawn for.", "type": "string", "enum": ["desktop", "tablet", "phone"] },
+        "theme": { "description": "The catalog theme a design made from it starts on, unless another is picked.", "$ref": "#/definitions/name" },
+        "themeName": { "description": "That theme's name as the catalog shows it.", "type": "string", "minLength": 1, "maxLength": 60 },
+        "screens": {
+          "type": "array",
+          "description": "Its screens in order; the first is the one its picture shows.",
+          "minItems": 1,
+          "maxItems": 40,
+          "items": { "$ref": "#/definitions/ProjectDesignTemplateScreen" },
+          "tsType": "ProjectDesignTemplateScreen[]"
+        },
+        "source": { "$ref": "#/definitions/ProjectDesignTemplateSourceView" }
+      }
+    },
+    "ProjectDesignTemplateScreen": {
+      "type": "object",
+      "description": "One of a template's screens: its id and title.",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": { "$ref": "#/definitions/name" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "ProjectDesignTemplateSourceView": {
+      "type": "object",
+      "description": "ADR-486: the open-source project an imported template was adapted from: its name, its repository and its licence. Orchestra's own templates have none.",
+      "additionalProperties": false,
+      "required": ["name", "url", "licence"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "url": { "type": "string", "pattern": "^https://github\\.com/[\\w.-]+/[\\w.-]+$", "maxLength": 200 },
+        "licence": { "type": "string", "enum": ["MIT", "ISC", "Apache-2.0", "CC0-1.0"] }
+      }
+    }
+  }
+}

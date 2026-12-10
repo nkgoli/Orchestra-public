@@ -1,0 +1,12 @@
+<main class="gate">
+  <header class="mast">{{> brand}}<a class="back" href="screen:welcome"><svg data-icon="arrow-left"></svg>Welcome</a></header>
+  <div class="form-layout">
+    <section class="form-content"><h1>Welcome back.</h1><p class="lead">Sign in to open your weekly planner.</p>
+      <div class="fields"><label class="field">Email address<input class="input" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <label class="field">Password<input class="input" type="password" autocomplete="current-password"></label></div>
+      <div class="actions"><a class="btn btn-primary" href="screen:ready">Sign in <svg data-icon="arrow-right"></svg></a>
+        <p>New to Weekfold? <a class="quiet-link" href="screen:sign-up">Create an account</a></p></div>
+    </section>
+    <aside class="wide-sample">{{> sample}}</aside>
+  </div>
+</main>

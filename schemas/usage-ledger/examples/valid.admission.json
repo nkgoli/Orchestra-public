@@ -1,0 +1,23 @@
+{
+  "id": "ule_01JA000000000000000000UL2",
+  "operationId": "op_01JA000000000000000000OP1",
+  "channel": "admission",
+  "attribution": {
+    "tenantId": "ten_01J9ZK0000000000000000TEN1",
+    "projectId": "prj_01J9ZK2222222222222222PRJ1",
+    "runId": "run_01J9ZK3333333333333333RUN1"
+  },
+  "provider": {
+    "connectionId": "pcn_01JA000000000000000000PC1",
+    "surface": "anthropic-messages",
+    "model": "claude-opus-4-8"
+  },
+  "unit": "estimated_cost",
+  "quantity": "1",
+  "source": "estimated",
+  "confidence": "estimated",
+  "amount": { "currency": "USD", "value": "0.0500" },
+  "reservationRef": "rsv_01JA000000000000000000RS1",
+  "measuredAt": "2026-07-23T18:00:00Z",
+  "recordedAt": "2026-07-23T18:00:00Z"
+}

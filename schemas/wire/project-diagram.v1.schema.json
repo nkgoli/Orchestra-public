@@ -1,0 +1,189 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-diagram.v1",
+  "title": "ProjectDiagramView",
+  "description": "ADR-315/UI-172: one project diagram as the app draws it and agents read it: its document at one revision, and who saved it when. The Agent draws diagrams; the app renders this view and never changes one except to remove it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "revision", "kind", "title", "nodes", "edges", "savedAt", "savedBy"],
+  "properties": {
+    "name": {
+      "description": "Its name, cited as Diagrams/<name>.",
+      "$ref": "#/definitions/name"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["flowchart", "mindmap", "architecture", "sequence"]
+    },
+    "title": {
+      "$ref": "#/definitions/title"
+    },
+    "summary": {
+      "$ref": "#/definitions/summary"
+    },
+    "nodes": {
+      "type": "array",
+      "description": "The boxes, in the Agent's order; the service admits at least one. A mind map's first node is its topic; a sequence's nodes are its participants, left to right.",
+      "maxItems": 80,
+      "items": {
+        "$ref": "#/definitions/ProjectDiagramViewNode"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "description": "The connectors; a sequence's are its messages, in order from top to bottom.",
+      "maxItems": 160,
+      "items": {
+        "$ref": "#/definitions/ProjectDiagramViewEdge"
+      }
+    },
+    "savedAt": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 40
+    },
+    "savedBy": {
+      "type": "string",
+      "enum": ["agent", "human"]
+    },
+    "history": {
+      "type": "array",
+      "description": "The diagram's saved revisions, newest first, so people can open an earlier one. The human's read names them; at most 50.",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/definitions/ProjectDiagramRevision"
+      }
+    }
+  },
+  "definitions": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+    },
+    "title": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "summary": {
+      "type": "string",
+      "maxLength": 280,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "label": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "edgeLabel": {
+      "description": "At most 24 characters, or 48 for a sequence's message.",
+      "type": "string",
+      "maxLength": 48,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "group": {
+      "type": "string",
+      "maxLength": 24,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+    },
+    "ProjectDiagramViewNode": {
+      "type": "object",
+      "description": "One box. A flowchart's step, an architecture's or a sequence's service, and a neutral tone are the defaults, so they are omitted. `group` colors an architecture's component; `ref` is a project file and line the node describes, which the app opens in Code mode.",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/name"
+        },
+        "label": {
+          "$ref": "#/definitions/label"
+        },
+        "shape": {
+          "type": "string",
+          "enum": ["start", "end", "step", "decision", "input", "note", "service", "client", "database", "queue", "external", "person"]
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["neutral", "info", "positive", "warning", "danger"]
+        },
+        "group": {
+          "$ref": "#/definitions/group"
+        },
+        "ref": {
+          "$ref": "#/definitions/ProjectDiagramCodeRef"
+        }
+      }
+    },
+    "ProjectDiagramCodeRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "^[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+(?:/[^/\\\\:*?\"<>|\\u0000-\\u001f\\u007f]+)*$"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        }
+      }
+    },
+    "ProjectDiagramViewEdge": {
+      "type": "object",
+      "description": "One connector between two nodes, or a sequence's message. Every kind but a mind map may label it (such as Yes), dash it and color it with a tone; solid and neutral are the defaults, so they are omitted. A sequence's message may go from a participant to itself.",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {
+          "$ref": "#/definitions/name"
+        },
+        "to": {
+          "$ref": "#/definitions/name"
+        },
+        "label": {
+          "$ref": "#/definitions/edgeLabel"
+        },
+        "style": {
+          "type": "string",
+          "enum": ["solid", "dashed"]
+        },
+        "tone": {
+          "type": "string",
+          "enum": ["neutral", "info", "positive", "warning", "danger"]
+        }
+      }
+    },
+    "ProjectDiagramRevision": {
+      "type": "object",
+      "description": "One saved revision: its number, its title then, and who saved it when.",
+      "additionalProperties": false,
+      "required": ["revision", "title", "savedAt", "savedBy"],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "$ref": "#/definitions/title"
+        },
+        "savedAt": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 40
+        },
+        "savedBy": {
+          "type": "string",
+          "enum": ["agent", "human"]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><span class="wordmark"><svg data-icon="sunrise"></svg>Dayline</span></header>
+    <div class="title profile-title"><span class="initial">SR</span><div><p>Your profile</p><h1>Sam Rivera</h1></div></div>
+    <section class="preferences"><h2>Routine reminders</h2>
+      <label class="choice"><span><strong>Morning stretch</strong><small>Daily at 7:00 am</small></span><input type="checkbox" checked></label>
+      <label class="choice"><span><strong>Read a chapter</strong><small>Daily at 8:00 am</small></span><input type="checkbox"></label>
+      <label class="choice"><span><strong>Evening walk</strong><small>Daily at 6:30 pm</small></span><input type="checkbox" checked></label>
+    </section>
+    <section class="preferences"><h2>Journal preferences</h2>
+      <label class="choice"><strong>Week starts on</strong><select aria-label="Week starts on"><option>Monday</option><option>Sunday</option></select></label>
+      <label class="choice"><strong>Distance unit</strong><select aria-label="Distance unit"><option>Miles</option><option>Kilometers</option></select></label>
+    </section>
+  </main>
+  {{> tabs active=profile}}
+</div>

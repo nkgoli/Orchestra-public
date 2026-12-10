@@ -1,0 +1,99 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/remote-chat-access.v1",
+  "title": "RemoteChatAccessView",
+  "description": "ADR-368/P10REMOTEWIRE-01: phone access as the local service reports it to the desktop. The service authors every state, reason and time; the client renders them. The pairing link is the only credential in it (ADR-345); the gateway key stays in the native vault and appears only as its reference.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "keyStorage", "access"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 0, "description": "The settings record version a change must name." },
+    "gatewayOrigin": { "type": "string", "minLength": 8, "maxLength": 512, "pattern": "^https?://[^/?#\\s]+$", "description": "The saved gateway address: an HTTPS origin, or plain HTTP on 127.0.0.1 for development." },
+    "key": { "$ref": "#/definitions/RemoteChatKeyReference" },
+    "keyStorage": { "enum": ["available", "unavailable"], "description": "available: the native vault can hold and return the gateway key on this installation." },
+    "access": { "$ref": "#/definitions/RemoteChatAccessState" }
+  },
+  "definitions": {
+    "RemoteChatKeyReference": {
+      "type": "object",
+      "description": "The gateway key's native vault reference and version, never the key.",
+      "additionalProperties": false,
+      "required": ["credentialRef", "vaultVersion"],
+      "properties": {
+        "credentialRef": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+        "vaultVersion": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "RemoteChatAccessState": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": { "state": { "type": "string", "const": "off" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "projectId"],
+          "properties": {
+            "state": { "type": "string", "const": "starting" },
+            "projectId": { "$ref": "#/definitions/RemoteChatAccessIdentifier" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "projectId", "connected", "settingsChanged"],
+          "properties": {
+            "state": { "type": "string", "const": "on" },
+            "projectId": { "$ref": "#/definitions/RemoteChatAccessIdentifier" },
+            "connected": { "type": "boolean", "description": "Whether the bridge's last poll reached the gateway." },
+            "settingsChanged": { "type": "boolean", "description": "The settings changed after phone access turned on; they apply the next time it turns on." },
+            "pairing": { "$ref": "#/definitions/RemoteChatAccessPairing" },
+            "phones": {
+              "type": "array",
+              "maxItems": 256,
+              "description": "The paired phones' sessions for this project, absent when the gateway could not list them just now.",
+              "items": { "$ref": "#/definitions/RemoteChatAccessPhone" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "projectId", "reason"],
+          "properties": {
+            "state": { "type": "string", "const": "stopped" },
+            "projectId": { "$ref": "#/definitions/RemoteChatAccessIdentifier" },
+            "reason": {
+              "enum": ["keyRefused", "keyUnavailable", "serverUnreachable", "serverRestarted", "projectUnavailable"],
+              "description": "keyRefused: the gateway refused the key; keyUnavailable: the native vault could not return it; serverUnreachable: the gateway was not reached or could not take this computer; serverRestarted: the gateway restarted or ended this computer's access; projectUnavailable: the local project could not be read."
+            }
+          }
+        }
+      ]
+    },
+    "RemoteChatAccessPairing": {
+      "type": "object",
+      "description": "The pairing code still waiting for a phone. The link carries the one-use code in its fragment.",
+      "additionalProperties": false,
+      "required": ["pairingUrl", "expiresAt"],
+      "properties": {
+        "pairingUrl": { "type": "string", "minLength": 16, "maxLength": 2048, "pattern": "^https?://[^\\s]+#pairingToken=[A-Za-z0-9_-]+$" },
+        "expiresAt": { "type": "string", "minLength": 1, "maxLength": 64, "description": "RFC 3339, by the gateway's clock." }
+      }
+    },
+    "RemoteChatAccessPhone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessionId", "expiresAt"],
+      "properties": {
+        "sessionId": { "$ref": "#/definitions/RemoteChatAccessIdentifier" },
+        "pairedAt": { "type": "string", "minLength": 1, "maxLength": 64, "description": "RFC 3339, by the gateway's clock; gateways before ADR-368 omit it." },
+        "expiresAt": { "type": "string", "minLength": 1, "maxLength": 64, "description": "RFC 3339, by the gateway's clock." }
+      }
+    },
+    "RemoteChatAccessIdentifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "food-order",
+  "name": "Food ordering",
+  "summary": "A phone ordering flow for a noodle bar: a menu with dish pictures, a dish with sizes and extras, the order with pickup or delivery, and live order status.",
+  "fits": ["shops"],
+  "device": "phone",
+  "theme": "sunset-horizon",
+  "screens": [
+    { "id": "menu", "title": "Menu" },
+    { "id": "dish", "title": "Spicy miso ramen" },
+    { "id": "basket", "title": "Your order" },
+    { "id": "status", "title": "Order status" }
+  ]
+}

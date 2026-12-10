@@ -1,0 +1,15 @@
+/* File: app/src/ui/chatroom-participants.css. Implements the chatroom participants module for the ui area. */
+
+/* File: app/src/ui/chatroom-participants.css. Implements the chatroom participants module for the ui area. */
+
+.factory-rail__channels .chatroom-link--compact { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 7px; align-items: start; padding-block: 8px; }
+.chatroom-link__topic, .chatroom-link__empty-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; }
+.chatroom-link__empty { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.chatroom-link__empty > svg { flex-shrink: 0; }
+.chatroom-participants { display: block; width: 100%; min-width: 0; height: var(--room-avatar-size); text-align: start; }
+.chatroom-participants__faces { display: flex; align-items: center; width: max-content; max-width: 100%; }
+.chatroom-participants__avatar, .chatroom-participants__overflow { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; flex: 0 0 var(--room-avatar-size); width: var(--room-avatar-size); height: var(--room-avatar-size); border: 2px solid var(--o-surface); border-radius: 50%; background: var(--o-surface-soft); color: var(--o-ink-muted); overflow: hidden; }
+.chatroom-participants__faces > span + span { margin-inline-start: calc(var(--room-avatar-step) - var(--room-avatar-size)); }
+.chatroom-participants__avatar .factory-agent-face { width: 100%; height: 100%; border-radius: 50%; }
+.chatroom-participants__overflow { font-size: var(--o-type-micro); line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--o-ink); }
+.chatroom-participants__description { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

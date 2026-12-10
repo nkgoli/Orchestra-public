@@ -1,0 +1,6 @@
+{
+  "idempotencyKey": "idem_01J9ZKM000000000000000IDM2",
+  "affectedWorkItemId": "wi_01J9ZK1111111111111111WIT1",
+  "suggestedRoleKey": "tax-calculation-reviewer",
+  "reasonRef": { "type": "text_blob", "id": "txt_suggestion_reason_1" }
+}

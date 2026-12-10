@@ -1,0 +1,42 @@
+<main class="stage">
+  <div class="scene"></div>
+  <div class="ground"></div>
+  <section class="hud">
+    <div class="hud-top">
+      <div class="vitals">
+        <span class="avatar">K</span>
+        <div>
+          <div class="meter hp"><div class="row spread small"><strong>Health</strong><span>82 / 100</span></div><div class="bar"><span style="width: 82%"></span></div></div>
+          <div class="meter mp"><div class="row spread small"><strong>Ember</strong><span>45 / 100</span></div><div class="bar"><span style="width: 45%"></span></div></div>
+        </div>
+      </div>
+      <div class="scoreboard stack" style="align-items: center; gap: 8px">
+        <div class="score">12,480</div>
+        <span class="badge"><svg data-icon="timer"></svg>04:12</span>
+      </div>
+      <div class="radar stack" style="align-items: flex-end">
+        <a class="icon-btn" href="screen:settings" aria-label="Pause"><svg data-icon="pause"></svg></a>
+        <div class="minimap"><span class="me"></span><span class="foe" style="top: 30%; left: 64%"></span><span class="foe" style="top: 62%; left: 28%"></span></div>
+      </div>
+    </div>
+    <div class="hud-bottom">
+      <div class="quest">
+        <strong class="small">Rekindle the beacon</strong>
+        <ul>
+          <li><svg data-icon="circle-check"></svg><span class="muted">Find the flint</span></li>
+          <li><svg data-icon="circle"></svg><span>Climb the north ridge</span></li>
+          <li><svg data-icon="circle"></svg><span>Light the beacon (0/3)</span></li>
+        </ul>
+      </div>
+      <div class="slots">
+        <span class="slot ready"><kbd>1</kbd><svg data-icon="sword"></svg></span>
+        <span class="slot ready"><kbd>2</kbd><svg data-icon="flame"></svg></span>
+        <span class="slot"><kbd>3</kbd><svg data-icon="shield"></svg></span>
+        <span class="slot"><kbd>4</kbd><svg data-icon="zap"></svg></span>
+        <span class="slot"><kbd>5</kbd><svg data-icon="heart-pulse"></svg></span>
+        <span class="slot"><kbd>6</kbd><svg data-icon="map"></svg></span>
+      </div>
+      <div class="badge badge-accent"><svg data-icon="coins"></svg>1,240</div>
+    </div>
+  </section>
+</main>

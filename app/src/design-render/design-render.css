@@ -1,0 +1,32 @@
+/*
+ * ADR-366: the render page. A design inherits these few rules from the app's base stylesheet, so a
+ * screen draws here as it does in Design mode and on reviews. One screen draws edge to edge at its
+ * device's width; a whole design lists its screens with their titles.
+ */
+:root { color-scheme: only light; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #eef0f3; }
+body {
+  color: #1f2328;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: -0.006em;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-synthesis: none;
+  text-rendering: optimizelegibility;
+}
+.design-render { display: grid; gap: 28px; justify-items: center; padding: 24px 16px 40px; }
+.design-render__header { justify-self: center; width: 100%; max-width: 1280px; }
+.design-render__header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+.design-render__header p { margin: 2px 0 0; color: #57606a; font-size: 12px; }
+.design-render__screen { display: grid; width: 100%; }
+.design-render__screen h2 { justify-self: center; width: 100%; max-width: 1280px; margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.design-render__screen h2 small { margin-left: 6px; color: #57606a; font-weight: 400; }
+/* One screen fills the window, so the renderer's window width is the screen's width. */
+.design-render--single { display: block; padding: 0; }
+.design-render--single .design-canvas--read { margin: 0; padding: 0; border-radius: 0; background: none; }
+.design-render--single .design-screen { border-radius: 0; box-shadow: none; }
+.design-render__error { margin: 24px; color: #9a3412; }

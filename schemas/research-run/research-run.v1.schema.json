@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:research-run:v1",
+  "title": "ResearchRun v1",
+  "description": "ADR-354 research run: the payload of each orchestra.research-run.transitioned.v1 event, one aggregate per research Task (<projectId>:<taskId>). Each event carries one journal entry, whose step number is the aggregate version, and the run's bounded summary. Step is what the agent submits with record_research_step.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "entry", "state"],
+  "properties": {
+    "action": { "enum": ["started", "stepRecorded", "paused", "resumed", "finishRequested", "stopped"] },
+    "entry": { "$ref": "#/$defs/Entry" },
+    "state": { "$ref": "#/$defs/State" }
+  },
+  "$defs": {
+    "Identifier": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "Instant": { "type": "string", "minLength": 20, "maxLength": 40 },
+    "StepNumber": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "Count": { "type": "integer", "minimum": 0 },
+    "Text": { "type": "string", "minLength": 1, "maxLength": 4000, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "Method": { "enum": ["sources", "experiments", "both"] },
+    "Role": { "enum": ["baseline", "candidate"] },
+    "Direction": { "enum": ["higher", "lower"] },
+    "Standing": { "enum": ["source", "inference", "contradiction", "unresolved"] },
+    "QuestionStatus": { "enum": ["open", "supported", "contradicted", "unresolved"] },
+    "PauseReason": { "enum": ["human", "timeLimit", "attemptLimit"] },
+    "QuestionId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "Minutes": { "type": "integer", "minimum": 5, "maximum": 1440 },
+    "Attempts": { "type": "integer", "minimum": 1, "maximum": 500 },
+    "Steps": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/StepNumber" } },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": { "kind": { "enum": ["agent", "human", "system"] }, "id": { "$ref": "#/$defs/Identifier" } }
+    },
+    "Source": {
+      "description": "A source behind a finding: read, only seen as a search snippet (a lead, not evidence), or failed to load.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "ref", "inspection"],
+      "properties": {
+        "title": { "$ref": "#/$defs/Text", "maxLength": 200 },
+        "ref": { "$ref": "#/$defs/Text", "maxLength": 1024 },
+        "locator": { "$ref": "#/$defs/Text", "maxLength": 200 },
+        "inspection": { "enum": ["read", "snippet", "failed"] }
+      }
+    },
+    "Step": {
+      "description": "One step as the agent records it; the service adds its number, time, series and comparison.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": { "kind": { "enum": ["brief", "evaluator", "attempt", "result", "finding", "question", "note"] } },
+      "oneOf": [
+        { "$ref": "#/$defs/BriefFields" }, { "$ref": "#/$defs/EvaluatorFields" }, { "$ref": "#/$defs/AttemptFields" }, { "$ref": "#/$defs/ResultFields" },
+        { "$ref": "#/$defs/FindingFields" }, { "$ref": "#/$defs/QuestionFields" }, { "$ref": "#/$defs/NoteFields" }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Entry": {
+      "type": "object",
+      "required": ["step", "at", "by", "kind"],
+      "properties": { "step": { "$ref": "#/$defs/StepNumber" }, "at": { "$ref": "#/$defs/Instant" }, "by": { "$ref": "#/$defs/Actor" },
+        "kind": { "enum": ["control", "brief", "evaluator", "attempt", "result", "finding", "question", "note"] } },
+      "oneOf": [
+        { "$ref": "#/$defs/ControlEntry" }, { "$ref": "#/$defs/BriefEntry" }, { "$ref": "#/$defs/EvaluatorEntry" }, { "$ref": "#/$defs/AttemptEntry" },
+        { "$ref": "#/$defs/ResultEntry" }, { "$ref": "#/$defs/FindingFields" }, { "$ref": "#/$defs/QuestionFields" }, { "$ref": "#/$defs/NoteFields" }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ControlEntry": {
+      "type": "object",
+      "required": ["kind", "action"],
+      "properties": {
+        "kind": { "const": "control" },
+        "action": { "enum": ["started", "paused", "resumed", "finishRequested", "stopped"] },
+        "reason": { "$ref": "#/$defs/PauseReason" },
+        "maxMinutes": { "$ref": "#/$defs/Minutes" },
+        "maxAttempts": { "$ref": "#/$defs/Attempts" }
+      }
+    },
+    "BriefFields": {
+      "type": "object",
+      "required": ["kind", "question", "successCriteria"],
+      "properties": {
+        "kind": { "const": "brief" },
+        "question": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+        "successCriteria": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/Text", "maxLength": 300 } },
+        "scope": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+        "freshness": { "$ref": "#/$defs/Text", "maxLength": 200 }
+      }
+    },
+    "BriefEntry": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/BriefFields" }],
+      "required": ["version"],
+      "properties": { "version": { "type": "integer", "minimum": 1 } }
+    },
+    "EvaluatorFields": {
+      "type": "object",
+      "required": ["kind", "metric", "direction", "command", "evaluatorVersion", "attemptMinutes", "repeats", "tolerance"],
+      "properties": {
+        "kind": { "const": "evaluator" },
+        "metric": { "$ref": "#/$defs/Text", "maxLength": 80 },
+        "direction": { "$ref": "#/$defs/Direction" },
+        "units": { "$ref": "#/$defs/Text", "maxLength": 24 },
+        "command": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+        "evaluatorVersion": { "$ref": "#/$defs/Text", "maxLength": 120 },
+        "environment": { "$ref": "#/$defs/Text", "maxLength": 300 },
+        "attemptMinutes": { "type": "integer", "minimum": 1, "maximum": 240 },
+        "constraints": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/Text", "maxLength": 300 } },
+        "repeats": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "tolerance": { "type": "number", "minimum": 0 }
+      }
+    },
+    "EvaluatorEntry": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/EvaluatorFields" }],
+      "required": ["series"],
+      "properties": { "series": { "type": "integer", "minimum": 1 } }
+    },
+    "AttemptFields": {
+      "type": "object",
+      "required": ["kind", "role", "hypothesis"],
+      "properties": {
+        "kind": { "const": "attempt" },
+        "role": { "$ref": "#/$defs/Role" },
+        "hypothesis": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+        "revision": { "$ref": "#/$defs/Text", "maxLength": 120 },
+        "parent": { "$ref": "#/$defs/StepNumber" }
+      }
+    },
+    "AttemptEntry": {
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/AttemptFields" }],
+      "required": ["series"],
+      "properties": { "series": { "type": "integer", "minimum": 1 } }
+    },
+    "ResultFields": {
+      "type": "object",
+      "required": ["kind", "attempt", "outcome"],
+      "properties": {
+        "kind": { "const": "result" },
+        "attempt": { "$ref": "#/$defs/StepNumber" },
+        "outcome": { "enum": ["valid", "invalid", "crashed", "timedOut", "interrupted"] },
+        "values": { "type": "array", "maxItems": 20, "items": { "type": "number" } },
+        "artifacts": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/Text", "maxLength": 512 } },
+        "notes": { "$ref": "#/$defs/Text", "maxLength": 1000 }
+      }
+    },
+    "ResultEntry": {
+      "description": "A result with the service's comparison: a result that is not valid, short of the declared repeats, over the per-attempt time or from an earlier series is never ranked.",
+      "type": "object",
+      "allOf": [{ "$ref": "#/$defs/ResultFields" }],
+      "required": ["series", "role", "elapsedMs", "comparison"],
+      "properties": {
+        "series": { "type": "integer", "minimum": 1 },
+        "role": { "$ref": "#/$defs/Role" },
+        "elapsedMs": { "$ref": "#/$defs/Count" },
+        "value": { "type": "number" },
+        "comparison": { "enum": ["baseline", "improved", "notImproved", "ineligible"] },
+        "ineligible": { "enum": ["outcome", "repeats", "overtime", "series"] }
+      }
+    },
+    "FindingFields": {
+      "type": "object",
+      "required": ["kind", "claim", "standing", "sources"],
+      "properties": {
+        "kind": { "const": "finding" },
+        "claim": { "$ref": "#/$defs/Text", "maxLength": 2000 },
+        "standing": { "$ref": "#/$defs/Standing" },
+        "sources": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/Source" } },
+        "limitations": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+        "questions": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/QuestionId" } },
+        "basedOn": { "$ref": "#/$defs/Steps" },
+        "confidence": { "enum": ["low", "medium", "high"] }
+      }
+    },
+    "QuestionFields": {
+      "type": "object",
+      "required": ["kind", "id", "text", "status"],
+      "properties": {
+        "kind": { "const": "question" },
+        "id": { "$ref": "#/$defs/QuestionId" },
+        "text": { "$ref": "#/$defs/Text", "maxLength": 300 },
+        "status": { "$ref": "#/$defs/QuestionStatus" },
+        "findings": { "$ref": "#/$defs/Steps" }
+      }
+    },
+    "NoteFields": {
+      "type": "object",
+      "required": ["kind", "noteKind", "text"],
+      "properties": {
+        "kind": { "const": "note" },
+        "noteKind": { "enum": ["hypothesis", "rejected", "decision", "stopping"] },
+        "text": { "$ref": "#/$defs/Text", "maxLength": 2000 },
+        "basedOn": { "$ref": "#/$defs/Steps" }
+      }
+    },
+    "Measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "result", "value"],
+      "properties": {
+        "attempt": { "$ref": "#/$defs/StepNumber" },
+        "result": { "$ref": "#/$defs/StepNumber" },
+        "value": { "type": "number" },
+        "revision": { "$ref": "#/$defs/Text", "maxLength": 120 },
+        "hypothesis": { "$ref": "#/$defs/Text", "maxLength": 280 }
+      }
+    },
+    "State": {
+      "description": "The run's bounded summary: status and time, limits, the latest brief, the current evaluator series with its baseline and best, open attempts, coverage questions and the latest step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregateId", "tenantId", "projectId", "taskId", "version", "method", "objective", "maxMinutes", "maxAttempts", "status",
+        "finishRequested", "startedAt", "activeMs", "briefVersion", "series", "attempts", "open", "results", "findings", "sources", "questions"],
+      "properties": {
+        "aggregateId": { "$ref": "#/$defs/Identifier" },
+        "tenantId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "taskId": { "$ref": "#/$defs/Identifier" },
+        "version": { "$ref": "#/$defs/StepNumber" },
+        "method": { "$ref": "#/$defs/Method" },
+        "objective": { "$ref": "#/$defs/Text" },
+        "maxMinutes": { "$ref": "#/$defs/Minutes" },
+        "maxAttempts": { "$ref": "#/$defs/Attempts" },
+        "status": { "enum": ["running", "paused", "stopped"] },
+        "pauseReason": { "$ref": "#/$defs/PauseReason" },
+        "finishRequested": { "type": "boolean" },
+        "startedAt": { "$ref": "#/$defs/Instant" },
+        "activeMs": { "$ref": "#/$defs/Count" },
+        "activeSince": { "$ref": "#/$defs/Instant" },
+        "briefVersion": { "$ref": "#/$defs/Count" },
+        "brief": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["question", "successCriteria"],
+          "properties": {
+            "question": { "$ref": "#/$defs/Text", "maxLength": 1000 },
+            "successCriteria": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/Text", "maxLength": 300 } }
+          }
+        },
+        "series": { "$ref": "#/$defs/Count" },
+        "evaluator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step", "metric", "direction", "evaluatorVersion", "attemptMinutes", "repeats", "tolerance"],
+          "properties": {
+            "step": { "$ref": "#/$defs/StepNumber" },
+            "metric": { "$ref": "#/$defs/Text", "maxLength": 80 },
+            "direction": { "$ref": "#/$defs/Direction" },
+            "units": { "$ref": "#/$defs/Text", "maxLength": 24 },
+            "evaluatorVersion": { "$ref": "#/$defs/Text", "maxLength": 120 },
+            "attemptMinutes": { "type": "integer", "minimum": 1, "maximum": 240 },
+            "repeats": { "type": "integer", "minimum": 1, "maximum": 20 },
+            "tolerance": { "type": "number", "minimum": 0 }
+          }
+        },
+        "attempts": { "$ref": "#/$defs/Count" },
+        "open": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["step", "role", "series", "hypothesis", "at"],
+            "properties": {
+              "step": { "$ref": "#/$defs/StepNumber" },
+              "role": { "$ref": "#/$defs/Role" },
+              "series": { "type": "integer", "minimum": 1 },
+              "hypothesis": { "$ref": "#/$defs/Text", "maxLength": 280 },
+              "revision": { "$ref": "#/$defs/Text", "maxLength": 120 },
+              "at": { "$ref": "#/$defs/Instant" }
+            }
+          }
+        },
+        "baseline": { "$ref": "#/$defs/Measured" },
+        "best": { "$ref": "#/$defs/Measured" },
+        "results": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["valid", "ineligible", "improved"],
+          "properties": { "valid": { "$ref": "#/$defs/Count" }, "ineligible": { "$ref": "#/$defs/Count" }, "improved": { "$ref": "#/$defs/Count" } }
+        },
+        "findings": { "$ref": "#/$defs/Count" },
+        "sources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["read", "snippet", "failed"],
+          "properties": { "read": { "$ref": "#/$defs/Count" }, "snippet": { "$ref": "#/$defs/Count" }, "failed": { "$ref": "#/$defs/Count" } }
+        },
+        "questions": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "status"],
+            "properties": { "id": { "$ref": "#/$defs/QuestionId" }, "text": { "$ref": "#/$defs/Text", "maxLength": 300 }, "status": { "$ref": "#/$defs/QuestionStatus" } }
+          }
+        },
+        "latest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step", "kind", "summary", "at"],
+          "properties": {
+            "step": { "$ref": "#/$defs/StepNumber" },
+            "kind": { "enum": ["brief", "evaluator", "attempt", "result", "finding", "question", "note"] },
+            "summary": { "$ref": "#/$defs/Text", "maxLength": 280 },
+            "at": { "$ref": "#/$defs/Instant" }
+          }
+        },
+        "latestFinding": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step", "claim", "standing", "sources"],
+          "properties": {
+            "step": { "$ref": "#/$defs/StepNumber" },
+            "claim": { "$ref": "#/$defs/Text", "maxLength": 280 },
+            "standing": { "$ref": "#/$defs/Standing" },
+            "sources": { "$ref": "#/$defs/Count" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:approval-decision:v1",
+  "title": "Approval decision command v1",
+  "description": "A decision on a pending approval (baseline 5.7, FR-ORC-007 subset — quorum/escalation deferred to Phase 5). The decision binds `actionHash`: the normalized hash of the exact action being approved. If the underlying action changed materially, the hash no longer matches and the decision is rejected — you cannot approve a mutated action (baseline 1246, 14.12). A requester cannot approve its own request (server-side authz). Strict ingress; server derives the decider.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "approvalId", "expectedVersion", "decision", "actionHash"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "approvalId": { "type": "string", "minLength": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 1 },
+    "decision": { "type": "string", "enum": ["approve", "deny", "request_changes"] },
+    "actionHash": { "type": "string", "minLength": 1, "description": "Binds the exact normalized action approved; a mismatch on the server means the action changed and the decision is refused." },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef", "description": "Required in practice for deny/request_changes." },
+    "changesRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef", "description": "Requested changes payload for decision = request_changes." }
+  }
+}

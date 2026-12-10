@@ -1,0 +1,172 @@
+/** Display native requests as inert text and expose the live turn approval controls. */
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ProjectToolAutoApproval, ProjectToolPermission, ToolPermissionDecision } from "@orchestra/schemas/wire/tool-permissions";
+import { ToolPermissionsClient } from "../client/tool-permissions.js";
+import { teamAgentLabel } from "../core/subagent.js";
+import type { ConnectionBootstrap } from "../shell/ports.js";
+import { formatCommittedInstant } from "./committed-instant.js";
+import "./chat-action-flyout.css";
+import "./native-tool-permission.css";
+
+const EMPTY: readonly ProjectToolPermission[] = [];
+const NO_AUTO_APPROVALS: readonly ProjectToolAutoApproval[] = [];
+
+export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks }: {
+  readonly bootstrap: ConnectionBootstrap;
+  readonly projectId: string;
+  readonly agents: readonly { readonly id: string; readonly name: string }[];
+  readonly tasks?: readonly { readonly id: string; readonly title: string }[] | undefined;
+}) {
+  const autoScopeId = useId();
+  const client = useMemo(() => new ToolPermissionsClient(bootstrap, projectId), [bootstrap, projectId]);
+  const [requests, setRequests] = useState(EMPTY);
+  const [autoApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
+  const [selected, setSelected] = useState<string>();
+  const [sending, setSending] = useState<string>();
+  const [error, setError] = useState<string>();
+  const lifetime = useRef<AbortController | undefined>(undefined);
+  const answered = useRef(new Set<string>());
+  const reload = useRef<(() => Promise<void>) | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    let scheduled: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+    let unavailable = false;
+    const visiblePage = () => document.visibilityState !== "hidden";
+    const load = async () => {
+      if (running || unavailable || controller.signal.aborted || !visiblePage()) return;
+      running = true;
+      clearTimeout(scheduled);
+      try {
+        const next = await client.list(AbortSignal.any([controller.signal, AbortSignal.timeout(6_000)]));
+        if (controller.signal.aborted) return;
+        unavailable = next === undefined;
+        const visible = (next?.requests ?? EMPTY).filter(request => !answered.current.has(request.permissionId));
+        const approvals = next?.autoApprovals ?? NO_AUTO_APPROVALS;
+        setAutoApprovals(previous => previous.length === approvals.length &&
+          previous.every((approval, index) => approval.permissionId === approvals[index]?.permissionId) ? previous : approvals);
+        setRequests(previous => previous.length === visible.length &&
+          previous.every((request, index) => request.permissionId === visible[index]?.permissionId &&
+            request.autoApproveAt === visible[index]?.autoApproveAt) ? previous : visible);
+      } catch {
+        if (!controller.signal.aborted) setRequests(EMPTY);
+      } finally {
+        running = false;
+        if (!unavailable && !controller.signal.aborted && visiblePage()) {
+          scheduled = setTimeout(() => void load(), 2_000);
+        }
+      }
+    };
+    const visibilityChanged = () => {
+      clearTimeout(scheduled);
+      if (document.visibilityState === "visible") void load();
+    };
+    reload.current = load;
+    document.addEventListener("visibilitychange", visibilityChanged);
+    void load();
+    return () => {
+      controller.abort();
+      reload.current = undefined;
+      clearTimeout(scheduled);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+    };
+  }, [client]);
+
+  const current = requests.find(request => request.permissionId === selected) ?? requests[0];
+  const index = current === undefined ? 0 : requests.indexOf(current);
+  const change = (offset: number) => {
+    setError(undefined);
+    setSelected(requests[(index + offset + requests.length) % requests.length]?.permissionId);
+  };
+
+  async function decide(permissionId: string, decision: ToolPermissionDecision | "stopAutoApproval"): Promise<void> {
+    const controller = lifetime.current;
+    if (controller === undefined || controller.signal.aborted || sending !== undefined) return;
+    setSending(permissionId);
+    setError(undefined);
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]);
+      const result = await (decision === "stopAutoApproval" ? client.stopAutoApproval(permissionId, signal)
+        : client.decide(permissionId, decision, signal));
+      if (controller.signal.aborted) return;
+      if (result === "stale") {
+        setError("This request’s Task is no longer current.");
+        return;
+      }
+      if (decision === "stopAutoApproval") {
+        setAutoApprovals(previous => previous.filter(approval => approval.permissionId !== permissionId));
+        return;
+      }
+      answered.current.add(permissionId);
+      if (answered.current.size > 128) answered.current.delete(answered.current.values().next().value!);
+      setRequests(previous => previous.filter(item => item.permissionId !== permissionId));
+      if (result !== "recorded") setError("That request is no longer waiting for your decision.");
+    } catch {
+      if (!controller.signal.aborted) setError("Orchestra couldn’t confirm your choice. Check the current request before trying again.");
+    } finally {
+      if (!controller.signal.aborted) {
+        setSending(undefined);
+        if (decision === "allowTurn" || decision === "stopAutoApproval") void reload.current?.();
+      }
+    }
+  }
+
+  if (current === undefined && autoApprovals.length === 0 && error === undefined) return null;
+  const task = tasks?.find(item => item.id === current?.workItemId);
+  return (
+    <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
+      {autoApprovals.map(approval => {
+        const agentName = teamAgentLabel(agents, approval.agentId) ?? "Agent";
+        const taskTitle = tasks?.find(item => item.id === approval.workItemId)?.title;
+        return <div className="native-tool-permission__auto" key={approval.permissionId}>
+          <div>
+            <strong>Auto-approval on for {agentName}</strong>
+            <div className="native-tool-permission__detail">{taskTitle ?? "Current Task turn"}</div>
+          </div>
+          <button type="button" className="action-flyout__link" disabled={sending !== undefined}
+            aria-label={`Stop auto-approval for ${agentName}`}
+            onClick={() => void decide(approval.permissionId, "stopAutoApproval")}>Stop auto-approval</button>
+        </div>;
+      })}
+      {current === undefined ? error !== undefined && <div role="status">
+        <span>{error}</span>
+        <button type="button" className="action-flyout__link" onClick={() => setError(undefined)}>Dismiss</button>
+      </div> : <div role="group" aria-label="Tool permission request">
+        <div className="action-flyout__bar">
+          <strong className="action-flyout__peek">{teamAgentLabel(agents, current.agentId) ?? "Agent"} requests permission</strong>
+          {requests.length > 1 && <div className="action-flyout__pager">
+            <button type="button" aria-label="Previous permission request" onClick={() => change(-1)}>‹</button>
+            {index + 1} of {requests.length}
+            <button type="button" aria-label="Next permission request" onClick={() => change(1)}>›</button>
+          </div>}
+        </div>
+        {task !== undefined && <span className="native-tool-permission__detail">{task.title}</span>}
+        <span className="native-tool-permission__detail">{current.tool}</span>
+        {"details" in current && <pre className="native-tool-permission__command" dir="ltr" tabIndex={0}>{current.details}</pre>}
+        {"directory" in current && current.directory !== undefined &&
+          <span className="native-tool-permission__detail">Working folder <code dir="ltr">{current.directory}</code></span>}
+        {"command" in current && current.command !== undefined &&
+          <pre className="native-tool-permission__command" dir="ltr" tabIndex={0}><code>{current.command}</code></pre>}
+        {error !== undefined && <p role="status">{error}</p>}
+        <div className="action-flyout__actions">
+          <time className="native-tool-permission__detail native-tool-permission__expiry"
+            dateTime={current.autoApproveAt ?? current.expiresAt}>
+            {current.autoApproveAt === undefined ? "Expires " : "Auto-approves at "}
+            {formatCommittedInstant(current.autoApproveAt ?? current.expiresAt)}
+          </time>
+          <button type="button" disabled={sending !== undefined} onClick={() => void decide(current.permissionId, "deny")}>Deny</button>
+          <button type="button" className={current.approveForTurn === true ? undefined : "action-flyout__primary"}
+            disabled={sending !== undefined} onClick={() => void decide(current.permissionId, "allow")}>Allow once</button>
+          {current.approveForTurn === true && <button type="button" className="action-flyout__primary" disabled={sending !== undefined}
+            aria-describedby={autoScopeId}
+            onClick={() => void decide(current.permissionId, "allowTurn")}>Approve for me</button>}
+        </div>
+        {current.approveForTurn === true && <span id={autoScopeId} className="native-tool-permission__detail">
+          Approve for me allows tool requests from this agent for the rest of this Task turn.
+        </span>}
+      </div>}
+    </section>
+  );
+}

@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:project-git-upstream:v1",
+  "title": "Explicit local Git source refresh and immutable admission receipt (FR-GIT-001/004/006, PM-125)",
+  "oneOf": [{ "$ref": "#/$defs/command" }, { "$ref": "#/$defs/receipt" }, { "$ref": "#/$defs/summary" },
+    { "$ref": "#/$defs/refreshJournal" }, { "$ref": "#/$defs/connectionJournal" }],
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
+    "repositoryId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,511}$" },
+    "version": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "sourceVersion": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "commit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+    "sourceRef": {
+      "type": "string", "maxLength": 256,
+      "pattern": "^refs/(?:heads|remotes)/[A-Za-z0-9][A-Za-z0-9._/-]*$",
+      "not": { "anyOf": [
+        { "pattern": "\\.\\." }, { "pattern": "//" }, { "pattern": "/$" },
+        { "pattern": "(?:^|/)\\." }, { "pattern": "\\.(?:/|$)" }, { "pattern": "\\.lock(?:/|$)" }
+      ] }
+    },
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repositoryId", "repositoryGeneration", "sourceRef", "expectedSourceCommit", "expectedSourceVersion", "refreshKey"],
+      "properties": {
+        "repositoryId": { "$ref": "#/$defs/repositoryId" }, "repositoryGeneration": { "$ref": "#/$defs/version" },
+        "sourceRef": { "$ref": "#/$defs/sourceRef" }, "expectedSourceCommit": { "$ref": "#/$defs/commit" },
+        "expectedSourceVersion": { "$ref": "#/$defs/sourceVersion" }, "refreshKey": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["receiptId", "projectId", "repositoryId", "repositoryGeneration", "sourceRef", "commitSha", "importedAt", "sourceVersion"],
+      "properties": {
+        "receiptId": { "$ref": "#/$defs/identifier" }, "projectId": { "$ref": "#/$defs/identifier" },
+        "repositoryId": { "$ref": "#/$defs/repositoryId" }, "repositoryGeneration": { "$ref": "#/$defs/version" },
+        "sourceRef": { "$ref": "#/$defs/sourceRef" }, "commitSha": { "$ref": "#/$defs/commit" },
+        "importedAt": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$" },
+        "sourceVersion": { "$ref": "#/$defs/version" }
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false, "required": ["status", "refs", "version"],
+      "dependentSchemas": { "refsOmitted": { "properties": { "status": { "const": "connected" } } } },
+      "if": { "properties": { "status": { "not": { "const": "connected" } } }, "required": ["status"] },
+      "then": { "properties": { "refs": { "type": "array", "maxItems": 0 } } },
+      "properties": {
+        "status": { "enum": ["connected", "unavailable", "missing", "notApplicable"] },
+        "refs": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": {
+          "type": "object", "additionalProperties": false, "required": ["sourceRef", "commitSha"],
+          "properties": { "sourceRef": { "$ref": "#/$defs/sourceRef" }, "commitSha": { "$ref": "#/$defs/commit" } }
+        } },
+        "version": { "$ref": "#/$defs/sourceVersion" }, "latestReceipt": { "$ref": "#/$defs/receipt" },
+        "refsOmitted": { "$ref": "#/$defs/sourceVersion" },
+        "reasonCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" }
+      }
+    },
+    "refreshJournal": {
+      "type": "object", "additionalProperties": false, "required": ["refreshKey", "request", "receipt"],
+      "properties": { "refreshKey": { "$ref": "#/$defs/identifier" }, "request": { "$ref": "#/$defs/command" },
+        "receipt": { "$ref": "#/$defs/receipt" } }
+    },
+    "connectionJournal": {
+      "type": "object", "additionalProperties": false, "required": ["phase", "repositoryId", "repositoryGeneration"],
+      "properties": { "phase": { "enum": ["intent", "completed"] }, "repositoryId": { "$ref": "#/$defs/repositoryId" },
+        "repositoryGeneration": { "$ref": "#/$defs/version" } }
+    }
+  }
+}

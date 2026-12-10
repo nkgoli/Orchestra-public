@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:project-github:v1",
+  "title": "Explicit project GitHub binding and invocation receipt (FR-GIT-006)",
+  "oneOf": [
+    { "type": "object", "required": ["connection"], "additionalProperties": false, "properties": { "connection": { "$ref": "#/$defs/connection" } } },
+    { "$ref": "#/$defs/invocation" }
+  ],
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$" },
+    "githubOperations": { "type": "array", "maxItems": 3, "uniqueItems": true, "items": { "enum": ["issuesWrite", "pullRequestsWrite", "repositoryPublish"] } },
+    "repository": {
+      "type": "object", "additionalProperties": false, "required": ["owner", "name"],
+      "properties": {
+        "owner": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$" },
+        "name": { "type": "string", "pattern": "^[a-z0-9_.-]{1,100}$", "not": { "enum": [".", ".."] } }
+      }
+    },
+    "connection": {
+      "type": "object", "additionalProperties": false, "required": ["projectId", "version", "status"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/identifier" },
+        "version": { "type": "integer", "minimum": 0 },
+        "status": { "enum": ["connected", "disconnected"] },
+        "repository": { "$ref": "#/$defs/repository" },
+        "credentialRef": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+        "vaultVersion": { "type": "integer", "minimum": 1 },
+        "authentication": { "const": "githubCli" },
+        "accountId": { "type": "string", "pattern": "^[1-9][0-9]{0,31}$" },
+        "accountLogin": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$" },
+        "defaultBranch": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "allOf": [{
+        "if": { "properties": { "status": { "const": "connected" } } },
+        "then": {
+          "required": ["repository", "defaultBranch"], "properties": { "repository": true, "defaultBranch": true },
+          "if": { "required": ["authentication"], "properties": { "authentication": { "const": "githubCli" } } },
+          "then": { "required": ["accountId", "accountLogin"], "properties": { "accountId": true, "accountLogin": true, "credentialRef": false, "vaultVersion": false } },
+          "else": { "required": ["credentialRef", "vaultVersion"], "properties": { "credentialRef": true, "vaultVersion": true, "accountId": false, "accountLogin": false } }
+        },
+        "else": { "properties": { "repository": false, "credentialRef": false, "vaultVersion": false, "defaultBranch": false, "authentication": false, "accountId": false, "accountLogin": false } }
+      }]
+    },
+    "invocation": {
+      "type": "object", "additionalProperties": false, "required": ["phase", "fingerprint"],
+      "properties": {
+        "phase": { "enum": ["started", "completed", "failed", "outcomeUnknown", "quarantined"] },
+        "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "tool": { "enum": ["get_file_contents", "get_commit", "list_commits", "list_branches", "issue_read", "list_issues", "pull_request_read", "list_pull_requests", "issue_write", "add_issue_comment", "create_pull_request", "update_pull_request"] },
+        "connectionVersion": { "type": "integer", "minimum": 1 },
+        "workItemId": { "$ref": "#/$defs/identifier" },
+        "attemptId": { "$ref": "#/$defs/identifier" },
+        "fence": { "type": "integer", "minimum": 0 },
+        "code": { "type": "string", "pattern": "^GITHUB_[A-Z0-9_]{1,80}$" },
+        "result": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "phase": { "const": "started" } } }, "then": { "required": ["tool", "connectionVersion", "workItemId", "attemptId", "fence"], "properties": { "tool": true, "connectionVersion": true, "workItemId": true, "attemptId": true, "fence": true } } },
+        { "if": { "properties": { "phase": { "const": "completed" } } }, "then": { "required": ["result"], "properties": { "result": true } } }
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "id": "mobile-app",
+  "name": "Habit journal",
+  "summary": "A phone-first daily routine with a walking route, completed habits, a weekly activity chart and reminder preferences.",
+  "fits": ["dashboards", "learning"],
+  "device": "phone",
+  "theme": "northern-lights",
+  "screens": [
+    { "id": "today", "title": "Today" },
+    { "id": "habit", "title": "Evening walk" },
+    { "id": "stats", "title": "Your week" },
+    { "id": "profile", "title": "Profile" }
+  ]
+}

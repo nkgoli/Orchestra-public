@@ -1,0 +1,15 @@
+{{> top}}
+<main class="store-wrap order">
+  <a class="shop-link back-link" href="screen:cart"><svg data-icon="arrow-left"></svg> Back to bag</a>
+  <h1>Checkout</h1>
+  <div class="order-grid">
+    <section class="delivery"><h2>Delivery details</h2>
+      <label class="field">Email for delivery updates<input class="input" type="email" autocomplete="email"></label>
+      <label class="field">Full name<input class="input" type="text" autocomplete="name"></label>
+      <label class="field">Street address<input class="input" type="text" autocomplete="street-address"></label>
+      <div class="address-row"><label class="field">City<input class="input" type="text" autocomplete="address-level2"></label><label class="field">Postal code<input class="input" type="text" autocomplete="postal-code"></label></div>
+      <p class="delivery-note"><strong>Tracked delivery · $6</strong><br>Prints ship flat in a rigid mailer within 3 business days.</p>
+    </section>
+    <aside class="order-box"><h2>Review your order</h2><a class="shop-link" href="screen:product">Relief Studies · quantity 1</a>{{> totals}}<p class="sample-note">Sample checkout. Payment and order placement are disabled.</p></aside>
+  </div>
+</main>

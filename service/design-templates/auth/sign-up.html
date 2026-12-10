@@ -1,0 +1,13 @@
+<main class="gate">
+  <header class="mast">{{> brand}}<a class="back" href="screen:welcome"><svg data-icon="arrow-left"></svg>Welcome</a></header>
+  <div class="form-layout">
+    <section class="form-content"><p class="step">Account · Step 1 of 2</p><h1>Create an account.</h1>
+      <div class="fields"><label class="field">Email address<input class="input" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <label class="field">Password<input class="input" type="password" autocomplete="new-password" minlength="8" aria-describedby="password-help"></label><p id="password-help" class="hint">Use at least 8 characters.</p>
+        <label class="opt-in"><input type="checkbox"><span>Email me a Sunday planning reminder.</span></label></div>
+      <div class="actions"><a class="btn btn-primary" href="screen:interests">Continue <svg data-icon="arrow-right"></svg></a>
+        <p>Already have an account? <a class="quiet-link" href="screen:sign-in">Sign in</a></p></div>
+    </section>
+    <aside class="wide-sample">{{> sample}}</aside>
+  </div>
+</main>

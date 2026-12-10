@@ -1,0 +1,462 @@
+{
+  "apiVersion": "orchestration.platform/v1",
+  "kind": "Workflow",
+  "schemaVersion": "1.0.0",
+  "interpreterVersion": "orchestra-interpreter@1.0.0",
+  "expressionLanguage": {
+    "name": "cel",
+    "version": "orchestra-cel@1"
+  },
+  "metadata": {
+    "name": "bounded-delivery",
+    "version": 7,
+    "description": "A serial v1 plan, approval, tool, review loop, checkpoint, and terminal workflow."
+  },
+  "spec": {
+    "inputs": {
+      "goal": {
+        "schemaId": "urn:orchestra:value:goal:v1",
+        "required": true
+      }
+    },
+    "outputs": {
+      "result": {
+        "schemaId": "urn:orchestra:value:delivery-result:v1",
+        "required": true
+      }
+    },
+    "budgets": {
+      "maxWallTime": "PT4H",
+      "maxProviderCalls": 30,
+      "maxToolCalls": 40,
+      "maxMessages": 100,
+      "maxTokens": 250000,
+      "maxCost": {
+        "currency": "USD",
+        "amount": "50.00"
+      }
+    },
+    "concurrency": {
+      "maxActiveNodes": 2,
+      "maxPerProvider": 1
+    },
+    "graphChangePolicy": {
+      "mode": "new_version_proposal",
+      "schemaValidation": true,
+      "policyEvaluation": true,
+      "diffRequired": true,
+      "approvalWhenRiskIncreases": true,
+      "boundedTemplateSchemaIds": [
+        "urn:orchestra:workflow-template:bounded-correction:v1"
+      ]
+    },
+    "entryNode": "plan",
+    "outcomeDefaults": {
+      "success": {
+        "target": "done"
+      },
+      "failure": {
+        "target": "failed"
+      },
+      "cancelled": {
+        "target": "cancelled"
+      },
+      "timeout": {
+        "target": "failed"
+      },
+      "unknown": {
+        "target": "reconcile"
+      }
+    },
+    "nodes": {
+      "plan": {
+        "type": "agent_turn",
+        "description": "Produce a typed implementation plan.",
+        "inputMappings": [
+          {
+            "target": "goal",
+            "expression": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "inputs.goal",
+              "resultSchemaId": "urn:orchestra:value:goal:v1"
+            },
+            "schemaId": "urn:orchestra:value:goal:v1"
+          }
+        ],
+        "outputSchemaId": "urn:orchestra:value:plan:v1",
+        "outcomes": {
+          "success": {
+            "target": "approve_plan"
+          }
+        },
+        "agent": "solution-agent@3",
+        "role": "architect@2",
+        "responsibility": "FACILITATOR",
+        "requiredCapabilities": [
+          "model.structured-output@1"
+        ]
+      },
+      "approve_plan": {
+        "type": "approval",
+        "inputMappings": [
+          {
+            "target": "proposal",
+            "expression": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "nodes.plan.output",
+              "resultSchemaId": "urn:orchestra:value:plan:v1"
+            },
+            "schemaId": "urn:orchestra:value:plan:v1"
+          }
+        ],
+        "outputSchemaId": "urn:orchestra:value:approval-decision:v1",
+        "outcomes": {
+          "success": {
+            "target": "select_path"
+          }
+        },
+        "risk": "plan_change",
+        "allowedActions": [
+          "approve",
+          "approve_with_edits",
+          "deny",
+          "request_changes"
+        ],
+        "expiresAfter": "PT24H",
+        "timeoutAction": "escalate",
+        "escalationPolicy": "approval-escalation@1",
+        "quorum": 1
+      },
+      "select_path": {
+        "type": "condition",
+        "inputMappings": [
+          {
+            "target": "decision",
+            "expression": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "nodes.approve_plan.output",
+              "resultSchemaId": "urn:orchestra:value:approval-decision:v1"
+            },
+            "schemaId": "urn:orchestra:value:approval-decision:v1"
+          }
+        ],
+        "outputSchemaId": "urn:orchestra:value:branch-decision:v1",
+        "cases": [
+          {
+            "name": "approved",
+            "when": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "inputs.decision.action == 'approve'",
+              "resultType": "boolean"
+            },
+            "target": "run_tool"
+          }
+        ],
+        "default": {
+          "target": "failed"
+        }
+      },
+      "run_tool": {
+        "type": "tool",
+        "inputMappings": [
+          {
+            "target": "plan",
+            "expression": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "nodes.plan.output",
+              "resultSchemaId": "urn:orchestra:value:plan:v1"
+            },
+            "schemaId": "urn:orchestra:value:plan:v1"
+          }
+        ],
+        "outputSchemaId": "urn:orchestra:value:tool-result:v1",
+        "outcomes": {
+          "success": {
+            "target": "review_loop"
+          }
+        },
+        "tool": "project.test-suite@2",
+        "effect": {
+          "mode": "idempotent",
+          "idempotencyKey": {
+            "language": "cel",
+            "version": "orchestra-cel@1",
+            "source": "run.id + ':' + node.key + ':' + attempt.logicalOperationId",
+            "resultSchemaId": "urn:orchestra:value:idempotency-key:v1"
+          }
+        },
+        "requiredCapabilities": [
+          "tool.project-tests@1"
+        ]
+      },
+      "review_loop": {
+        "type": "loop",
+        "inputMappings": [
+          {
+            "target": "tool_result",
+            "expression": {
+              "language": "cel",
+              "version": "orchestra-cel@1",
+              "source": "nodes.run_tool.output",
+              "resultSchemaId": "urn:orchestra:value:tool-result:v1"
+            },
+            "schemaId": "urn:orchestra:value:tool-result:v1"
+          }
+        ],
+        "outputSchemaId": "urn:orchestra:value:review-result:v1",
+        "outcomes": {
+          "success": {
+            "target": "save_checkpoint"
+          }
+        },
+        "bounds": {
+          "maxIterations": 3,
+          "maxWallTime": "PT1H",
+          "maxProviderCalls": 8,
+          "maxToolCalls": 12,
+          "maxMessages": 30,
+          "maxIncrementalTokens": 60000,
+          "maxIncrementalCost": {
+            "currency": "USD",
+            "amount": "15.00"
+          },
+          "iterationTimeout": "PT20M",
+          "maxRetriesPerIteration": 1,
+          "progressMeasures": [
+            {
+              "name": "failing_tests",
+              "expression": {
+                "language": "cel",
+                "version": "orchestra-cel@1",
+                "source": "iteration.output.failingTestCount",
+                "resultSchemaId": "urn:orchestra:value:nonnegative-integer:v1"
+              }
+            }
+          ],
+          "repeatedErrorLimit": 2,
+          "noProgress": {
+            "unchangedIterationLimit": 2,
+            "action": "pause_for_human"
+          },
+          "checkpoint": {
+            "when": "on_progress",
+            "rollback": "restore_last_checkpoint"
+          },
+          "modelJudge": "advisory"
+        },
+        "successWhen": {
+          "language": "cel",
+          "version": "orchestra-cel@1",
+          "source": "iteration.output.approved == true",
+          "resultType": "boolean"
+        },
+        "failureWhen": {
+          "language": "cel",
+          "version": "orchestra-cel@1",
+          "source": "iteration.output.unrecoverable == true",
+          "resultType": "boolean"
+        },
+        "body": {
+          "entryNode": "review",
+          "outcomeDefaults": {
+            "success": {
+              "target": "body_done"
+            },
+            "failure": {
+              "target": "body_failed"
+            },
+            "cancelled": {
+              "target": "body_failed"
+            },
+            "timeout": {
+              "target": "body_failed"
+            },
+            "unknown": {
+              "target": "body_unknown"
+            }
+          },
+          "nodes": {
+            "review": {
+              "type": "agent_turn",
+              "inputMappings": [],
+              "outputSchemaId": "urn:orchestra:value:review:v1",
+              "outcomes": {
+                "success": {
+                  "target": "inner_loop"
+                }
+              },
+              "agent": "review-agent@1",
+              "role": "reviewer@1",
+              "responsibility": "REVIEWER"
+            },
+            "inner_loop": {
+              "type": "loop",
+              "inputMappings": [],
+              "outputSchemaId": "urn:orchestra:value:inner-result:v1",
+              "bounds": {
+                "maxIterations": 2,
+                "maxWallTime": "PT10M",
+                "maxProviderCalls": 0,
+                "maxToolCalls": 2,
+                "maxMessages": 2,
+                "maxIncrementalTokens": 0,
+                "maxIncrementalCost": {
+                  "currency": "USD",
+                  "amount": "0"
+                },
+                "iterationTimeout": "PT5M",
+                "maxRetriesPerIteration": 0,
+                "progressMeasures": [
+                  {
+                    "name": "remaining_checks",
+                    "expression": {
+                      "language": "cel",
+                      "version": "orchestra-cel@1",
+                      "source": "iteration.output.remainingChecks",
+                      "resultSchemaId": "urn:orchestra:value:nonnegative-integer:v1"
+                    }
+                  }
+                ],
+                "repeatedErrorLimit": 1,
+                "noProgress": {
+                  "unchangedIterationLimit": 1,
+                  "action": "fail"
+                },
+                "checkpoint": {
+                  "when": "every_iteration",
+                  "rollback": "fail"
+                },
+                "modelJudge": "not_used"
+              },
+              "successWhen": {
+                "language": "cel",
+                "version": "orchestra-cel@1",
+                "source": "iteration.output.remainingChecks == 0",
+                "resultType": "boolean"
+              },
+              "failureWhen": {
+                "language": "cel",
+                "version": "orchestra-cel@1",
+                "source": "iteration.output.checkFailed == true",
+                "resultType": "boolean"
+              },
+              "body": {
+                "entryNode": "verify",
+                "outcomeDefaults": {
+                  "success": {
+                    "target": "inner_done"
+                  },
+                  "failure": {
+                    "target": "inner_failed"
+                  },
+                  "cancelled": {
+                    "target": "inner_failed"
+                  },
+                  "timeout": {
+                    "target": "inner_failed"
+                  },
+                  "unknown": {
+                    "target": "inner_unknown"
+                  }
+                },
+                "nodes": {
+                  "verify": {
+                    "type": "tool",
+                    "inputMappings": [],
+                    "outputSchemaId": "urn:orchestra:value:verification:v1",
+                    "tool": "project.verify@1",
+                    "effect": {
+                      "mode": "read_only"
+                    }
+                  },
+                  "inner_done": {
+                    "type": "terminal",
+                    "result": {
+                      "kind": "success",
+                      "outputSchemaId": "urn:orchestra:value:verification:v1"
+                    }
+                  },
+                  "inner_failed": {
+                    "type": "terminal",
+                    "result": {
+                      "kind": "failure",
+                      "code": "INNER_CHECK_FAILED"
+                    }
+                  },
+                  "inner_unknown": {
+                    "type": "terminal",
+                    "result": {
+                      "kind": "unknown",
+                      "reconciliationSchemaId": "urn:orchestra:reconciliation:v1"
+                    }
+                  }
+                }
+              }
+            },
+            "body_done": {
+              "type": "terminal",
+              "result": {
+                "kind": "success",
+                "outputSchemaId": "urn:orchestra:value:review:v1"
+              }
+            },
+            "body_failed": {
+              "type": "terminal",
+              "result": {
+                "kind": "failure",
+                "code": "REVIEW_FAILED"
+              }
+            },
+            "body_unknown": {
+              "type": "terminal",
+              "result": {
+                "kind": "unknown",
+                "reconciliationSchemaId": "urn:orchestra:reconciliation:v1"
+              }
+            }
+          }
+        }
+      },
+      "save_checkpoint": {
+        "type": "checkpoint",
+        "inputMappings": [],
+        "outputSchemaId": "urn:orchestra:value:checkpoint:v1",
+        "stateSchemaId": "urn:orchestra:checkpoint-state:v1",
+        "sideEffectLedgerSchemaId": "urn:orchestra:side-effect-ledger:v1"
+      },
+      "done": {
+        "type": "terminal",
+        "result": {
+          "kind": "success",
+          "outputSchemaId": "urn:orchestra:value:delivery-result:v1"
+        }
+      },
+      "failed": {
+        "type": "terminal",
+        "result": {
+          "kind": "failure",
+          "code": "DELIVERY_FAILED"
+        }
+      },
+      "cancelled": {
+        "type": "terminal",
+        "result": {
+          "kind": "cancelled",
+          "reason": "Workflow cancellation was committed."
+        }
+      },
+      "reconcile": {
+        "type": "terminal",
+        "result": {
+          "kind": "unknown",
+          "reconciliationSchemaId": "urn:orchestra:reconciliation:v1"
+        }
+      }
+    }
+  }
+}

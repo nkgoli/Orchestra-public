@@ -1,0 +1,31 @@
+{
+  "id": "conference-program",
+  "name": "SHIFT conference",
+  "summary": "An event program with an orbital masthead, illustrated speakers, a two-day schedule and practical venue information.",
+  "fits": [
+    "marketing",
+    "learning"
+  ],
+  "device": "desktop",
+  "theme": "dracula",
+  "screens": [
+    {
+      "id": "program",
+      "title": "Conference program"
+    }
+  ],
+  "look": {
+    "font": "inter",
+    "headingFont": "space-grotesk"
+  },
+  "source": {
+    "key": "zumatools",
+    "name": "ZumaTools",
+    "url": "https://github.com/Novpix/free-html-templates",
+    "licence": "MIT",
+    "commit": "9765e791bf4033c41a9c9a6bff817cae7363befa",
+    "pages": [
+      "templates/event-conference/index.html"
+    ]
+  }
+}

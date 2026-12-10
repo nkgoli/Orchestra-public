@@ -1,0 +1,243 @@
+/* File: app/src/ui/project-code-workspace.css. Implements the project code workspace module for the ui area. */
+
+/* ADR-387: Code mode's source palette, GitHub's light colors in the light theme and the earlier dark source view's in the dark. */
+.project-code-workspace {
+  --code-scheme: light;
+  --code-bg: #ffffff;
+  --code-ink: #1f2328;
+  --code-muted: #59636e;
+  --code-gutter-bg: #f6f8fa;
+  --code-gutter-ink: #8c959f;
+  --code-gutter-active: #1f2328;
+  --code-gutter-line: #d0d7de;
+  --code-active-line: #eaeef280;
+  --code-selection: #b6e3ff;
+  --code-selection-blur: #d8dee4;
+  --code-cursor: #1f2328;
+  --code-match: #fae17d73;
+  --code-match-selected: #fae17d;
+  --code-selection-match: #4ac26b40;
+  --code-bracket: #4ac26b59;
+  --code-bracket-bad: #ff818266;
+  --code-panel-bg: #f6f8fa;
+  --code-fold: #59636e;
+  --code-error: #d1242f;
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-string-special: #116329;
+  --code-comment: #59636e;
+  --code-number: #0550ae;
+  --code-function: #8250df;
+  --code-type: #953800;
+  --code-property: #0550ae;
+  --code-tag: #116329;
+  --code-attribute: #0550ae;
+  --code-heading: #0550ae;
+  --code-link: #0a3069;
+  --code-inserted-ink: #116329;
+  --code-inserted-bg: #dafbe1;
+  --code-deleted-ink: #82071e;
+  --code-deleted-bg: #ffebe9;
+  --code-invalid: #82071e;
+  position: relative;
+}
+
+:root[data-theme="dark"] .project-code-workspace {
+  --code-scheme: dark;
+  --code-bg: #171719;
+  --code-ink: #e9e7e5;
+  --code-muted: #9198a1;
+  --code-gutter-bg: #111214;
+  --code-gutter-ink: #7d8590;
+  --code-gutter-active: #e6edf3;
+  --code-gutter-line: #303238;
+  --code-active-line: #6e76811a;
+  --code-selection: #264f78;
+  --code-selection-blur: #3a3f47;
+  --code-cursor: #e6edf3;
+  --code-match: #bb800966;
+  --code-match-selected: #ffd33d55;
+  --code-selection-match: #3fb95040;
+  --code-bracket: #3fb95059;
+  --code-bracket-bad: #f8514966;
+  --code-panel-bg: #111214;
+  --code-fold: #9198a1;
+  --code-error: #ff7b72;
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-string-special: #7ee787;
+  --code-comment: #8b949e;
+  --code-number: #79c0ff;
+  --code-function: #d2a8ff;
+  --code-type: #ffa657;
+  --code-property: #79c0ff;
+  --code-tag: #7ee787;
+  --code-attribute: #79c0ff;
+  --code-heading: #1f6feb;
+  --code-link: #a5d6ff;
+  --code-inserted-ink: #aff5b4;
+  --code-inserted-bg: #033a16;
+  --code-deleted-ink: #ffdcd7;
+  --code-deleted-bg: #67060c;
+  --code-invalid: #ffa198;
+}
+
+
+.project-code-workspace[hidden] { display: none; }
+
+.project-code-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--o-surface);
+  color: var(--o-ink);
+}
+
+.project-code-workspace > .workspace-tabs {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 1 1 auto;
+  border-left: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.project-code-workspace:has(> .project-commit-history) > .workspace-tabs { width: auto; }
+
+.project-commit-history {
+  display: flex;
+  flex: 0 1 430px;
+  flex-direction: column;
+  min-width: 300px;
+  max-width: 46%;
+  border-left: 1px solid var(--o-line);
+  background: var(--o-surface-soft);
+  overflow: hidden;
+}
+
+.project-commit-history > header { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; padding: 11px 12px; border-bottom: 1px solid var(--o-line); }
+.project-commit-history > header > div { display: flex; gap: 7px; align-items: center; }
+.project-commit-history h2 { margin: 0; font-size: var(--o-type-ui); }
+.project-commit-history > header > span { margin-left: auto; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+.project-commit-history > header > code { width: 100%; overflow: hidden; color: var(--o-ink-muted); font: var(--o-type-caption) var(--o-font-mono); text-overflow: ellipsis; white-space: nowrap; }
+.project-commit-history__list { flex: 1 1 auto; min-height: 0; overflow: auto; border-bottom: 1px solid var(--o-line); }
+.project-commit-history__list > p { margin: 0; padding: 14px 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+.project-commit-history__list article { display: grid; gap: 3px; padding: 8px 10px; border-bottom: 1px solid var(--o-line); }
+.project-commit-history__list button { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 5px 6px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--o-ink); font: inherit; cursor: pointer; text-align: left; }
+.project-commit-history__list button[aria-pressed="true"] { border-color: var(--o-focus); background: var(--o-accent-soft); }
+.project-commit-history__list button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+.project-commit-history__list small { padding-inline: 6px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+
+@media (max-width: 760px) {
+  .project-commit-history { position: absolute; inset: 0 0 0 auto; z-index: 2; width: min(100%, 430px); max-width: 100%; }
+}
+
+/* UI-159/160: keyed file reads retain the source canvas, never the previous file. ADR-387: in the theme's own colors. */
+.project-code-workspace > .workspace-tabs > .workspace-tabs__body:has(> .workspace-tabs__state) {
+  --factory-muted: var(--code-muted);
+  --factory-ink: var(--code-ink);
+  --factory-red: var(--code-error);
+  color-scheme: var(--code-scheme);
+  background: var(--code-bg);
+}
+
+/* ADR-387: a tab with unsaved edits, and the question asked before one closes. */
+.workspace-tabs__edited { flex: 0 0 auto; margin-left: 2px; color: var(--o-accent); font-size: 10px; line-height: 1; }
+.project-code-workspace__confirm {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: min(560px, calc(100% - 32px));
+  padding: 12px 14px;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 6px;
+  background: var(--o-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  color: var(--o-ink);
+  font-size: var(--o-type-ui);
+  transform: translateX(-50%);
+}
+.project-code-workspace__confirm > p { flex: 1 1 100%; margin: 0 0 4px; }
+.project-code-workspace__confirm > button {
+  padding: 5px 12px;
+  border: 1px solid var(--o-line);
+  border-radius: 4px;
+  background: var(--o-surface-soft);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.project-code-workspace__confirm > button:first-of-type { border-color: var(--o-accent); background: var(--o-accent); color: var(--o-bg); }
+.project-code-workspace__confirm > button:disabled { opacity: 0.55; cursor: default; }
+.project-code-workspace__confirm > button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+
+.project-code-workspace__empty {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--o-ink-muted);
+}
+
+.project-code-workspace__empty h2 { margin: 0; color: var(--o-ink); font-size: var(--o-type-body); font-weight: 550; }
+.project-code-workspace__empty p { margin: 0; font-size: var(--o-type-ui); }
+.project-code-workspace__empty span { font-size: var(--o-type-caption); }
+.project-code-workspace__mode { flex: 0 0 auto; align-self: center; padding: 0 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+
+/* UI-159/160: inert project-relative location; horizontal overflow retains every segment. */
+.project-code-workspace__breadcrumb {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 14px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--o-line);
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-caption);
+  line-height: 1.5;
+}
+
+.project-code-workspace__breadcrumb:focus-visible {
+  outline: 2px solid var(--o-focus);
+  outline-offset: -2px;
+}
+
+.project-code-workspace__breadcrumb ol {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-code-workspace__breadcrumb li {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.project-code-workspace__breadcrumb [aria-current="page"] { color: var(--o-ink); font-weight: 600; }
+.project-code-workspace__path-separator { user-select: none; }

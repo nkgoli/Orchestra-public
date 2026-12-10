@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:budget:v1",
+  "title": "Budget command v1",
+  "description": "Sets or updates a hard budget for a scope (baseline 18, FR-COST-001/002). A hard limit is a control the orchestrator enforces via reservation-before-dispatch and hard-stop propagation through child nodes — priority never bypasses it (FR-WORK-013). Missing usage data is never treated as zero cost (FR-COST-003) — server behavior. Strict ingress; server derives actor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "action", "scope", "hardLimit"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "action": { "type": "string", "enum": ["set", "update"] },
+    "scope": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef", "description": "What the budget governs: a project, run, agent, etc." },
+    "hardLimit": { "$ref": "urn:orchestra:schema:common:v1#/$defs/Money" },
+    "softLimit": { "$ref": "urn:orchestra:schema:common:v1#/$defs/Money", "description": "Optional alert threshold below the hard limit." },
+    "alertThresholds": {
+      "type": "array",
+      "items": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+      "description": "Fractions of the hard limit at which to alert (e.g. 0.5, 0.8)."
+    },
+    "expectedVersion": { "type": "integer", "minimum": 1, "description": "Required for update (optimistic concurrency)." }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "const": "update" } }, "required": ["action"] },
+      "then": { "properties": { "expectedVersion": { "type": "integer", "minimum": 1 } }, "required": ["expectedVersion"] }
+    }
+  ]
+}

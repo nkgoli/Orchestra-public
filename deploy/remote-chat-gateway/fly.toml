@@ -1,0 +1,29 @@
+# ADR-368: the remote chat gateway on one always-on Fly.io machine; Fly's edge ends TLS.
+# Steps are in docs/REMOTE_CHAT.md ("Deploy the gateway"). Deploy from the repository root:
+#   fly deploy . --config deploy/remote-chat-gateway/fly.toml --dockerfile deploy/remote-chat-gateway/Dockerfile --app <your-app> --ha=false
+# The public origin and the enrollment key are Fly secrets, never values in this file.
+# The gateway keeps its state in memory: keep exactly one machine, and never scale it out.
+
+primary_region = "iad"
+
+[env]
+  ORCHESTRA_REMOTE_CHAT_HOST = "0.0.0.0"
+  ORCHESTRA_REMOTE_CHAT_PORT = "8080"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    method = "GET"
+    path = "/"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

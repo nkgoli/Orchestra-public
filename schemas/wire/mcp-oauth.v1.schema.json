@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/mcp-oauth.v1.schema.json",
+  "title": "McpOAuthFlow",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["flowId", "account", "status"],
+  "properties": {
+    "flowId": { "type": "string", "pattern": "^[a-f0-9-]{36}$" },
+    "account": { "type": "object", "additionalProperties": false, "required": ["credentialRef", "vaultVersion"], "properties": {
+      "credentialRef": { "type": "string", "pattern": "^[a-f0-9-]{36}$" }, "vaultVersion": { "type": "integer", "minimum": 1 }
+    } },
+    "status": { "enum": ["preparing", "waiting", "connected", "cancelled", "expired", "signInRequired", "failed"] },
+    "authorizationUrl": { "type": "string", "maxLength": 8192, "pattern": "^https://" },
+    "redirectUrl": { "type": "string", "maxLength": 256, "pattern": "^http://127\\.0\\.0\\.1:[0-9]+/oauth/callback$" },
+    "code": { "type": "string", "pattern": "^MCP_OAUTH_[A-Z_]+$", "maxLength": 96 }
+  }
+}

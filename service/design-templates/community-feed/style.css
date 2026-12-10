@@ -1,0 +1,175 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  width: min(100%, 520px);
+  margin-inline: auto;
+  background: var(--design-background);
+  color: var(--design-text);
+}
+.content { display: flex; flex: 1; flex-direction: column; gap: 20px; padding: 14px clamp(16px, 5vw, 28px) 26px; }
+.mast, .section-title, .actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mast { min-height: 44px; }
+.wordmark, .back { display: inline-flex; align-items: center; gap: 8px; }
+.wordmark { font-family: var(--design-heading-font); font-size: 22px; font-weight: 700; letter-spacing: -0.04em; }
+.wordmark svg[data-icon] { width: 26px; height: 26px; color: var(--design-primary); }
+.back { min-height: 44px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.subtle, .section-title > span { color: var(--design-muted); font-size: 13px; }
+.title h1, .profile h1 { font-size: clamp(30px, 8vw, 40px); font-weight: 700; letter-spacing: -0.045em; line-height: 1.08; }
+.screen h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.icon-btn { width: 44px; height: 44px; border-radius: 50%; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.segments { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 999px; background: var(--soft); }
+.segments label { position: relative; }
+.segments input { position: absolute; inset: 0; opacity: 0; }
+.segments span { display: flex; align-items: center; justify-content: center; min-height: 42px; border-radius: 999px; font-weight: 650; }
+.segments input:checked + span { background: var(--design-surface); box-shadow: 0 1px 3px color-mix(in srgb, var(--design-text) 18%, transparent); }
+.segments input:focus-visible + span { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.post { display: flex; flex-direction: column; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.post:last-child { border-bottom: 0; }
+.byline { display: flex; align-items: center; gap: 10px; }
+.byline > span:last-child { display: flex; flex-direction: column; }
+.byline strong { font-size: 15px; }
+.byline small, .comment small { color: var(--design-muted); font-size: 13px; }
+.avatar { width: 40px; height: 40px; }
+.avatar.alt { background: color-mix(in srgb, var(--design-primary) 30%, var(--design-surface)); }
+.avatar.soft { background: var(--soft); }
+.post-text { font-size: 16px; line-height: 1.55; }
+.actions { justify-content: flex-start; gap: 18px; }
+.action { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--design-muted); font-size: 14px; font-weight: 600; }
+.action svg[data-icon] { width: 20px; height: 20px; }
+.action.on { color: var(--design-text); }
+.action.on svg[data-icon] { color: var(--design-primary); }
+.event { gap: 0; overflow: hidden; padding-bottom: 0; border: 1px solid var(--line); border-radius: calc(var(--design-radius) * 2); background: var(--design-surface); }
+.event .photo { border-radius: 0; }
+.event-copy { display: flex; flex-direction: column; gap: 8px; padding: 16px; }
+.event-copy p { color: var(--design-muted); font-size: 15px; }
+.event-copy .row { margin-top: 4px; }
+
+/* Photos drawn from the theme. Each is a picture slot a generated photo replaces. */
+.photo, .portrait {
+  --sky: color-mix(in srgb, var(--design-primary) 12%, var(--design-surface));
+  --leaf: color-mix(in srgb, var(--design-primary) 74%, var(--design-text));
+  --leaf-light: color-mix(in srgb, var(--design-primary) 52%, var(--design-surface));
+  --leaf-mid: color-mix(in srgb, var(--design-primary) 66%, color-mix(in srgb, var(--design-text) 20%, var(--design-surface)));
+  --fruit: color-mix(in srgb, var(--design-danger) 84%, var(--design-accent));
+  --shine: color-mix(in srgb, var(--design-surface) 62%, var(--design-danger));
+  --soil: color-mix(in srgb, var(--design-text) 72%, var(--design-accent));
+  --bloom: color-mix(in srgb, var(--design-accent) 84%, var(--design-surface));
+  --wood: color-mix(in srgb, var(--design-accent) 30%, color-mix(in srgb, var(--design-text) 38%, var(--design-surface)));
+  --paper: color-mix(in srgb, var(--design-surface) 92%, var(--design-accent));
+}
+.photo { display: block; width: 100%; aspect-ratio: 4 / 3; border-radius: calc(var(--design-radius) * 1.5); background-color: var(--sky); }
+.tomatoes {
+  background:
+    radial-gradient(8% 10.7% at 30% 46%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(7.5% 10% at 44% 56%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(8.5% 11.3% at 36% 70%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(7% 9.3% at 60% 40%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(8% 10.7% at 68% 60%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(6.5% 8.7% at 80% 44%, var(--shine) 0 14%, var(--fruit) 22% 92%, transparent 100%),
+    radial-gradient(22% 14% at 18% 26%, var(--leaf) 0 92%, transparent 100%),
+    radial-gradient(26% 16% at 76% 22%, var(--leaf) 0 92%, transparent 100%),
+    radial-gradient(20% 13% at 52% 84%, var(--leaf) 0 92%, transparent 100%),
+    radial-gradient(18% 12% at 90% 72%, var(--leaf) 0 92%, transparent 100%),
+    radial-gradient(16% 11% at 8% 66%, var(--leaf) 0 92%, transparent 100%),
+    linear-gradient(var(--soil), var(--soil)) 0 100% / 100% 14% no-repeat,
+    var(--leaf-light);
+}
+.seeds {
+  aspect-ratio: 16 / 9;
+  background:
+    linear-gradient(var(--paper), var(--paper)) 15% 62% / 13% 22% no-repeat,
+    linear-gradient(var(--fruit), var(--fruit)) 15% 50% / 15% 58% no-repeat,
+    linear-gradient(var(--paper), var(--paper)) 38% 66% / 13% 22% no-repeat,
+    linear-gradient(var(--leaf), var(--leaf)) 38% 52% / 15% 58% no-repeat,
+    linear-gradient(var(--paper), var(--paper)) 61% 60% / 13% 22% no-repeat,
+    linear-gradient(var(--bloom), var(--bloom)) 61% 48% / 15% 58% no-repeat,
+    linear-gradient(var(--paper), var(--paper)) 84% 64% / 13% 22% no-repeat,
+    linear-gradient(var(--soil), var(--soil)) 84% 50% / 15% 58% no-repeat,
+    repeating-linear-gradient(0deg, var(--wood) 0 22px, color-mix(in srgb, var(--wood) 82%, var(--design-text)) 22px 24px);
+}
+.flowers {
+  aspect-ratio: 1;
+  background:
+    radial-gradient(6% 6% at 50% 45%, var(--soil) 0 80%, transparent 100%),
+    radial-gradient(12% 12% at 50% 31%, var(--bloom) 0 90%, transparent 100%),
+    radial-gradient(12% 12% at 63% 41%, var(--bloom) 0 90%, transparent 100%),
+    radial-gradient(12% 12% at 58% 57%, var(--bloom) 0 90%, transparent 100%),
+    radial-gradient(12% 12% at 42% 57%, var(--bloom) 0 90%, transparent 100%),
+    radial-gradient(12% 12% at 37% 41%, var(--bloom) 0 90%, transparent 100%),
+    radial-gradient(30% 22% at 22% 82%, var(--leaf) 0 92%, transparent 100%),
+    radial-gradient(30% 22% at 80% 86%, var(--leaf-light) 0 92%, transparent 100%),
+    linear-gradient(var(--leaf), var(--leaf)) 50% 100% / 3% 48% no-repeat,
+    var(--sky);
+}
+.beans {
+  aspect-ratio: 1;
+  background:
+    radial-gradient(4% 14% at 30% 58%, var(--leaf) 0 90%, transparent 100%),
+    radial-gradient(4% 14% at 63% 46%, var(--leaf) 0 90%, transparent 100%),
+    radial-gradient(12% 8% at 24% 30%, var(--leaf-mid) 0 90%, transparent 100%),
+    radial-gradient(12% 8% at 46% 68%, var(--leaf-mid) 0 90%, transparent 100%),
+    radial-gradient(12% 8% at 72% 24%, var(--leaf-mid) 0 90%, transparent 100%),
+    radial-gradient(12% 8% at 78% 70%, var(--leaf-mid) 0 90%, transparent 100%),
+    linear-gradient(var(--wood), var(--wood)) 34% 0 / 3% 100% no-repeat,
+    linear-gradient(var(--wood), var(--wood)) 66% 0 / 3% 100% no-repeat,
+    linear-gradient(var(--soil), var(--soil)) 0 100% / 100% 12% no-repeat,
+    var(--sky);
+}
+.portrait {
+  --skin: color-mix(in srgb, var(--design-accent) 26%, color-mix(in srgb, var(--design-text) 40%, var(--design-surface)));
+  --hair: color-mix(in srgb, var(--design-text) 88%, var(--design-primary));
+  display: block;
+  flex: none;
+  width: 88px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(18% 22% at 50% 44%, var(--skin) 0 94%, transparent 100%),
+    linear-gradient(var(--skin), var(--skin)) 50% 74% / 12% 16% no-repeat,
+    radial-gradient(25% 25% at 50% 36%, var(--hair) 0 94%, transparent 100%),
+    radial-gradient(40% 30% at 50% 100%, var(--design-primary) 0 96%, transparent 100%),
+    var(--sky);
+}
+
+.comments { display: flex; flex-direction: column; gap: 14px; }
+.comment { display: flex; align-items: flex-start; gap: 10px; }
+.comment > div { flex: 1; padding: 10px 14px; border-radius: calc(var(--design-radius) * 1.5); background: var(--design-surface); border: 1px solid var(--line); }
+.comment strong { font-size: 14px; }
+.comment p { font-size: 15px; }
+.reply-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 12px clamp(16px, 5vw, 28px) 16px; border-top: 1px solid var(--line); background: var(--design-surface); }
+.reply { flex: 1; }
+.reply .input { border-radius: 999px; }
+.send { border: 0; background: var(--design-primary); color: var(--design-on-primary); }
+
+.field textarea { resize: vertical; line-height: 1.5; }
+.attached { position: relative; width: 60%; }
+.remove { position: absolute; top: 8px; right: 8px; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--design-text); color: var(--design-on-text); }
+.topics { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; }
+.topics legend { width: 100%; margin-bottom: 8px; padding: 0; font-size: 13px; font-weight: 600; }
+.topics .chip { position: relative; min-height: 40px; cursor: pointer; }
+.topics .chip input { position: absolute; inset: 0; opacity: 0; }
+.topics .chip:has(input:checked) { border-color: transparent; background: var(--design-primary); color: var(--design-on-primary); }
+.topics .chip:has(input:focus-visible) { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.profile { display: flex; align-items: center; gap: 16px; }
+.profile p { font-size: 14px; }
+.bio { font-size: 16px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; padding-block: 14px; border-block: 1px solid var(--line); }
+.stats dt { color: var(--design-muted); font-size: 13px; }
+.stats dd { margin: 2px 0 0; font-size: 22px; font-weight: 700; }
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+.gallery .photo { aspect-ratio: 1; border-radius: var(--design-radius); }
+.gallery .tomatoes { background-size: 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 133% 100%, 100% 14%; background-position: center, center, center, center, center, center, center, center, center, center, center, 0 100%; }
+
+.tabbar { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px 8px; border-top: 1px solid var(--line); background: var(--design-surface); }
+.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; color: var(--design-muted); font-size: 12px; font-weight: 600; }
+.tab svg[data-icon] { width: 21px; height: 21px; }
+.tab.on { color: var(--design-text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.screen a:focus-visible, .screen button:focus-visible, .screen input:focus-visible, .screen select:focus-visible, .screen textarea:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (min-width: 600px) {
+  .screen { border-inline: 1px solid var(--line); }
+}

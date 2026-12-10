@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-design-themes.v1",
+  "title": "ProjectDesignThemesView",
+  "description": "ADR-484/UI-175: the design theme catalog as Design mode's Themes shows it for one design: the themes the Agent suggested for it with why, the catalog themes that match the human's filters, the theme the design started from, the filters' values and where the themes came from. The service filters; the client renders.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["design", "revision", "suggestions", "themes", "total", "filters", "sources"],
+  "properties": {
+    "design": { "description": "The design's name, cited as Designs/<name>.", "$ref": "#/definitions/name" },
+    "revision": { "description": "The design's latest revision, which an applied theme follows.", "type": "integer", "minimum": 1 },
+    "theme": { "description": "The catalog theme the design's look started from; absent when it names none or the catalog no longer lists it.", "$ref": "#/definitions/ProjectDesignThemeEntry" },
+    "suggestions": {
+      "type": "array",
+      "description": "The themes the Agent suggested for the design, first choice first; a suggestion the catalog no longer lists is left out.",
+      "maxItems": 3,
+      "items": { "$ref": "#/definitions/ProjectDesignThemeSuggestionView" },
+      "tsType": "ProjectDesignThemeSuggestionView[]"
+    },
+    "themes": {
+      "type": "array",
+      "description": "The catalog themes that match the filters asked for, in catalog order: by name, light before dark.",
+      "maxItems": 256,
+      "items": { "$ref": "#/definitions/ProjectDesignThemeEntry" },
+      "tsType": "ProjectDesignThemeEntry[]"
+    },
+    "total": { "description": "How many themes the whole catalog holds.", "type": "integer", "minimum": 0, "maximum": 256 },
+    "filters": {
+      "type": "object",
+      "description": "The values each filter takes.",
+      "additionalProperties": false,
+      "required": ["moods", "fits", "colors"],
+      "properties": {
+        "moods": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/word" } },
+        "fits": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/word" } },
+        "colors": { "type": "array", "maxItems": 32, "items": { "$ref": "#/definitions/word" } }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "description": "Where the themes came from, with their licences.",
+      "maxItems": 4,
+      "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+    }
+  },
+  "definitions": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "word": { "type": "string", "pattern": "^[a-z][a-z-]{0,23}$" },
+    "ProjectDesignThemeSuggestionView": {
+      "type": "object",
+      "description": "A theme suggested for the design, with why it fits in one line.",
+      "additionalProperties": false,
+      "required": ["theme", "reason"],
+      "properties": {
+        "theme": { "$ref": "#/definitions/ProjectDesignThemeEntry" },
+        "reason": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+      }
+    },
+    "ProjectDesignThemeEntry": {
+      "type": "object",
+      "description": "One catalog theme: its look as a design's tokens and what describes it.",
+      "additionalProperties": false,
+      "required": ["id", "name", "source", "mode", "mood", "fits", "color", "corners", "tokens", "contrast"],
+      "properties": {
+        "id": { "$ref": "#/definitions/name" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "source": { "description": "The open-source theme set it came from, such as daisyui or tweakcn.", "$ref": "#/definitions/word" },
+        "mode": { "type": "string", "enum": ["light", "dark"] },
+        "pair": { "description": "The same theme in the other mode, when the catalog has it.", "$ref": "#/definitions/name" },
+        "mood": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/definitions/word" } },
+        "fits": { "description": "The kinds of project it suits.", "type": "array", "minItems": 1, "maxItems": 3, "items": { "$ref": "#/definitions/word" } },
+        "color": { "description": "The colour family of its primary; gray when it has little colour.", "$ref": "#/definitions/word" },
+        "corners": { "description": "How round its corners are: square, soft or round.", "$ref": "#/definitions/word" },
+        "tokens": { "$ref": "./project-design.v1.schema.json#/definitions/ProjectDesignTokens" },
+        "contrast": {
+          "type": "object",
+          "description": "WCAG contrast of its text and its quiet words on its background and surfaces, the lower of the two, rounded down.",
+          "additionalProperties": false,
+          "required": ["text", "muted"],
+          "properties": {
+            "text": { "type": "number", "minimum": 1, "maximum": 21 },
+            "muted": { "type": "number", "minimum": 1, "maximum": 21 }
+          }
+        }
+      }
+    }
+  }
+}

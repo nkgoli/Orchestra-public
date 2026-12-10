@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:staffing-suggestion-create:v1",
+  "title": "Staffing suggestion (agent-emittable, non-binding) v1",
+  "description": "The ONLY staffing signal an agent may emit (STAFF-102, A4.4 `staffing_suggestion.created`). It is non-binding: it names a suggested role KEY and a reason, and CANNOT name an assignee — least of all the emitting agent itself. `additionalProperties: false` is a hard boundary so no assignee/authority field can be smuggled in. Suggestions are rate-limited per agent/work-item and disabled by default at project level (STAFF-102) — enforced server-side.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "affectedWorkItemId", "suggestedRoleKey", "reasonRef"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "affectedWorkItemId": { "type": "string", "minLength": 1 },
+    "suggestedRoleKey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A role KEY (catalog reference), never a role assignment and never an assignee identity. Landing this in the attention queue offers a human one-click Assign/Dismiss (STAFF-102)."
+    },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+  }
+}

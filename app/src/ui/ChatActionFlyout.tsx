@@ -1,0 +1,407 @@
+/**
+ * Keep requests awaiting human input in a single, collapsible flyout above the composer. Show one request at
+ * a time, with paging when several are pending.
+ */
+
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { phaseName, planReviews, type ProjectPlanDecision, type WorkPlanProjection } from "../core/project-plan.js";
+import type { TaskTakeoverDecision } from "../core/task-takeover.js";
+import type { ProjectResetRequest } from "../core/project-reset.js";
+import type { AgentQuestion, AgentQuestionAnswer, AgentQuestionReply, HumanWaitDefault } from "../core/agent-question.js";
+import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
+import { findTeamAgent, teamAgentLabel } from "../core/subagent.js";
+import { FactoryIcon } from "./FactoryWorkspaceShared.js";
+import { ReviewBrowserChecks, type LoadScreenshot } from "./ReviewBrowserChecks.js";
+import { ReviewDesigns } from "./ReviewDesigns.js";
+import type { LoadDesign } from "./use-design-loader.js";
+import { ReviewSpend } from "./ReviewSpend.js";
+import "./chat-action-flyout.css";
+
+type Review = NonNullable<WorkPlanProjection["review"]>;
+type Proposal = NonNullable<WorkPlanProjection["proposal"]>;
+type YourTask = NonNullable<WorkPlanProjection["yourTasks"]>[number];
+
+/** One thing that waits on the human, in the order they are asked. */
+type FlyoutAction =
+  | { readonly key: string; readonly kind: "review"; readonly review: Review }
+  | { readonly key: string; readonly kind: "proposal"; readonly proposal: Proposal }
+  | { readonly key: string; readonly kind: "question"; readonly question: AgentQuestion }
+  | { readonly key: string; readonly kind: "takeover"; readonly item: WorkHierarchyItem }
+  | { readonly key: string; readonly kind: "recovery"; readonly item: WorkHierarchyItem }
+  | { readonly key: string; readonly kind: "task"; readonly task: YourTask };
+
+/** ADR-337: what happens when the human does not answer in time, by kind of request. ADR-374: a used-up recovery has no default. */
+const DEFAULT_LINE: Readonly<Record<FlyoutAction["kind"], string>> = {
+  review: "Approved by default at",
+  proposal: "Accepted by default at",
+  question: "The Agent goes on without an answer at",
+  takeover: "Allowed by default at",
+  recovery: "Decided by default at",
+  task: "The Agent goes on without it at",
+};
+
+/** The id a request's default names: its approval, proposal, question, Task or planned task. */
+function defaultId(action: FlyoutAction): string {
+  switch (action.kind) {
+    case "review": return action.review.approvalId;
+    case "proposal": return action.proposal.proposalId;
+    case "question": return action.question.questionId;
+    case "takeover": return action.item.id;
+    case "recovery": return action.item.id;
+    case "task": return action.task.taskId;
+  }
+}
+
+const EYEBROW: Readonly<Record<FlyoutAction["kind"] | "choice", string>> = {
+  review: "Phase review",
+  proposal: "Plan change",
+  question: "Question",
+  takeover: "Takeover",
+  recovery: "Recovery",
+  task: "Your task",
+  choice: "Your choice",
+};
+
+/**
+ * The actions waiting on the human: the phase reviews first (ADR-359: several phases may wait at once), then a plan change, the
+ * Agent's questions as it asked them, takeovers and the human's tasks in plan order.
+ */
+export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItems: readonly WorkHierarchyItem[] | undefined,
+  questions?: readonly AgentQuestion[] | undefined): readonly FlyoutAction[] {
+  return [
+    ...(plan === undefined ? [] : planReviews(plan).map((review) => ({ key: `review:${review.approvalId}`, kind: "review" as const, review }))),
+    ...(plan?.proposal === undefined ? [] : [{ key: `proposal:${plan.proposal.proposalId}`, kind: "proposal" as const, proposal: plan.proposal }]),
+    ...(questions ?? []).map((question) => ({ key: question.questionId, kind: "question" as const, question })),
+    ...(workItems ?? []).filter((item) => item.takeover !== undefined)
+      .map((item) => ({ key: `takeover:${item.id}`, kind: "takeover" as const, item })),
+    // ADR-374: a stalled Task whose every recovery step is used up waits for the human's choice.
+    ...(workItems ?? []).filter((item) => item.recovery === "needsYou" && item.takeover === undefined)
+      .map((item) => ({ key: `recovery:${item.id}`, kind: "recovery" as const, item })),
+    ...(plan?.yourTasks ?? []).map((task) => ({ key: `task:${task.taskId}`, kind: "task" as const, task })),
+  ];
+}
+
+export function ChatActionFlyout({ plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
+  onOpenPreview, onLoadScreenshot, onLoadDesign, onOpenDesign, welcome, paused = false, decisionsDisabled = false }: {
+  readonly plan?: WorkPlanProjection | undefined;
+  /** The project's Tasks; one waiting on a takeover answer is asked here. */
+  readonly workItems?: readonly WorkHierarchyItem[] | undefined;
+  /** ADR-323: the Agent's questions the human has not answered. */
+  readonly questions?: readonly AgentQuestion[] | undefined;
+  /** ADR-337: when each waiting request goes ahead by default. */
+  readonly defaults?: readonly HumanWaitDefault[] | undefined;
+  /** The team, for display names. */
+  readonly agents: readonly { readonly id: string; readonly name: string }[];
+  /** ADR-356: the Agent's own profile, which a takeover card can hand the Task to instead. */
+  readonly agentId?: string | undefined;
+  readonly onPlanDecision?: ((decision: ProjectPlanDecision) => Promise<boolean>) | undefined;
+  readonly onTakeoverDecision?: ((decision: TaskTakeoverDecision) => Promise<boolean>) | undefined;
+  /** ADR-373/374: restarts a Task as a fresh copy for a new subagent, where its recovery is used up. */
+  readonly onReset?: ((request: ProjectResetRequest) => Promise<boolean>) | undefined;
+  readonly onQuestionAnswer?: ((reply: AgentQuestionReply) => Promise<boolean>) | undefined;
+  /** Opens the planning board; absent while Plan mode already shows it. */
+  readonly onOpenPlan?: (() => void) | undefined;
+  /** Plays the project's Preview beside a phase review (ADR-311 step 4). */
+  readonly onOpenPreview?: (() => void) | undefined;
+  /** ADR-350: loads a screenshot kept from a subagent's browser test. */
+  readonly onLoadScreenshot?: LoadScreenshot | undefined;
+  /** ADR-360 step 4: reads a design at the revision a review shows, and opens one in Design mode. */
+  readonly onLoadDesign?: LoadDesign | undefined;
+  readonly onOpenDesign?: ((name: string, screenId?: string) => void) | undefined;
+  /** A new project's starters, shown when nothing waits on the human. */
+  readonly welcome?: ReactNode;
+  /** The project is paused: an answer is kept and reaches the Agent when the human resumes the project. */
+  readonly paused?: boolean;
+  /** The last validated view is stale; refresh before deciding work shown here. */
+  readonly decisionsDisabled?: boolean;
+}) {
+  const actions = chatFlyoutActions(plan, workItems, questions);
+  const [shown, setShown] = useState<{ readonly key: string; readonly position: number } | undefined>();
+  const [collapsed, setCollapsed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
+  const [feedback, setFeedback] = useState<string | undefined>();
+  const feedbackFormId = useId();
+  if (actions.length === 0) {
+    return welcome === undefined ? null : <section className="action-flyout action-flyout--welcome" aria-label="Get started">{welcome}</section>;
+  }
+  // The action shown stays put while others come and go, even one asked ahead of it; an answered
+  // one gives way to the next in its place.
+  const found = actions.findIndex(({ key }) => key === shown?.key);
+  const index = found >= 0 ? found : Math.min(shown?.position ?? 0, actions.length - 1);
+  const action = actions[index]!;
+  if (shown?.key !== action.key || shown.position !== index) setShown({ key: action.key, position: index });
+  const show = (next: number): void => {
+    const position = (next + actions.length) % actions.length;
+    setShown({ key: actions[position]!.key, position });
+    setFeedback(undefined);
+  };
+
+  /** Send one typed decision; a refused one leaves the flyout as it was. */
+  const send = async (run: () => Promise<boolean> | undefined): Promise<boolean> => {
+    if (decisionsDisabled) return false;
+    setPending(true);
+    try { return (await run()) === true; }
+    finally { setPending(false); }
+  };
+  const decidePlan = (decision: ProjectPlanDecision) => send(() => onPlanDecision?.(decision));
+  // ADR-337: a paused project decides nothing by default, so its requests show no time.
+  const decidesAt = paused ? undefined : defaults?.find(({ kind, id }) => kind === action.kind && id === defaultId(action))?.decidesAt;
+  const defaultLine = decidesAt === undefined ? null : (
+    <p className="action-flyout__caption action-flyout__default">
+      {DEFAULT_LINE[action.kind]} {new Date(decidesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
+    </p>
+  );
+  const complete = async (task: YourTask, choice?: string): Promise<void> => {
+    if (plan === undefined) return;
+    const note = notes[task.taskId]?.trim() ?? "";
+    if (await decidePlan({ kind: "edit", expectedVersion: plan.version,
+      ops: [{ op: "completeTask", taskId: task.taskId, ...(choice === undefined ? {} : { choice }), ...(note === "" ? {} : { note }) }] })) {
+      setNotes(({ [task.taskId]: _answered, ...rest }) => rest);
+    }
+  };
+  /** Answers the Agent's question; its note or written answer is kept until the answer is sent. */
+  const answerQuestion = async (question: AgentQuestion, answer: AgentQuestionAnswer): Promise<void> => {
+    if (await send(() => onQuestionAnswer?.({ questionId: question.questionId, answer }))) {
+      setNotes(({ [question.questionId]: _answered, ...rest }) => rest);
+    }
+  };
+  /** A picked choice carries the note written beside it. */
+  const pickChoice = (question: AgentQuestion, choice: string): Promise<void> => {
+    const note = notes[question.questionId]?.trim() ?? "";
+    return answerQuestion(question, { kind: "choice", choice, ...(note === "" ? {} : { note }) });
+  };
+  const eyebrow = EYEBROW[action.kind === "task" && action.task.choices !== undefined ? "choice" : action.kind];
+  const title = action.kind === "review" ? `${plan === undefined ? action.review.stageId : phaseName(plan, action.review.stageId)} is ready for your review`
+    : action.kind === "proposal" ? "The Agent proposes a change"
+      : action.kind === "question" ? action.question.question
+        // ADR-358: only the Agent's own rescue still asks; an earlier request may name a subagent profile.
+        : action.kind === "takeover" ? (action.item.takeover!.profileId === agentId ? `Let the Agent take over “${action.item.title}”?`
+          : `Let a fresh ${teamAgentLabel(agents, action.item.takeover!.profileId) ?? action.item.takeover!.profileId} take over “${action.item.title}”?`)
+          : action.kind === "recovery" ? `“${action.item.title}” keeps failing`
+            : action.task.title;
+  const openPlan = onOpenPlan === undefined ? null
+    : <button type="button" className="action-flyout__link" onClick={onOpenPlan}>Open the plan</button>;
+  /** Number keys pick a choice, and Escape minimizes the flyout, as in Codex and Claude. */
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === "Escape" && !collapsed) { event.preventDefault(); setCollapsed(true); return; }
+    const choices = action.kind === "task" ? action.task.choices : action.kind === "question" ? action.question.choices : undefined;
+    if (choices === undefined || pending || decisionsDisabled || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    const choice = /^[1-9]$/u.test(event.key) ? choices[Number(event.key) - 1] : undefined;
+    if (choice === undefined) return;
+    event.preventDefault();
+    if (action.kind === "task") void complete(action.task, choice);
+    else if (action.kind === "question") void pickChoice(action.question, choice);
+  };
+
+  return (
+    <section className="action-flyout" aria-label="Waiting on you" data-kind={action.kind} data-collapsed={collapsed ? "true" : "false"} onKeyDown={onKeyDown}>
+      <header className="action-flyout__bar">
+        <span className="action-flyout__eyebrow">{eyebrow}</span>
+        {collapsed && <span className="action-flyout__peek">{title}</span>}
+        {actions.length > 1 && (
+          <span className="action-flyout__pager">
+            <button type="button" aria-label="Previous" onClick={() => show(index - 1)}><FactoryIcon name="arrowLeft" size={13} /></button>
+            <span aria-live="polite">{index + 1} of {actions.length}</span>
+            <button type="button" aria-label="Next" onClick={() => show(index + 1)}><FactoryIcon name="arrowRight" size={13} /></button>
+          </span>
+        )}
+        <button type="button" className="action-flyout__toggle" aria-expanded={!collapsed}
+          aria-label={collapsed ? "Show what waits on you" : "Minimize"} onClick={() => setCollapsed(!collapsed)}>
+          <FactoryIcon name="chevronDown" size={14} />
+        </button>
+      </header>
+      {/* P10UXFIX-01: the text scrolls, and what decides the request stays in view under it, above the message box. */}
+      {!collapsed && (
+        <div className="action-flyout__body" aria-label={title}>
+          <h2>{title}</h2>
+          {action.kind === "review" && <>
+            <p>{action.review.summary}</p>
+            {action.review.criteria.length > 0 && (
+              <ul className="action-flyout__criteria" aria-label="The Agent's check of what finishes this phase">
+                {action.review.criteria.map((criterion) => (
+                  <li key={criterion.criterion} data-met={criterion.met ? "true" : "false"}>
+                    <span>{criterion.met ? "Met" : "Not met"}</span> {criterion.criterion}{criterion.note === "" ? "" : ` — ${criterion.note}`}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {action.review.designs !== undefined && (
+              <ReviewDesigns designs={action.review.designs} onLoadDesign={onLoadDesign} onOpenDesign={onOpenDesign} />
+            )}
+            {action.review.browserChecks !== undefined && (
+              <ReviewBrowserChecks checks={action.review.browserChecks} onLoadScreenshot={onLoadScreenshot} onLoadDesign={onLoadDesign}
+                onOpenDesign={onOpenDesign} />
+            )}
+            {action.review.artifacts.length > 0 && <p className="action-flyout__caption">Artifacts: {action.review.artifacts.join(", ")}</p>}
+            {action.review.previews !== undefined && onOpenPreview !== undefined && (
+              <p className="action-flyout__caption action-flyout__previews">To play: {action.review.previews.join(" · ")}</p>
+            )}
+            {/* ADR-352: what the phase spent, and what the phase approving starts may cost, right above the decision. */}
+            {action.review.spend !== undefined && (
+              <ReviewSpend spend={action.review.spend} phaseName={(stageId) => plan === undefined ? stageId : phaseName(plan, stageId)} />
+            )}
+            {feedback !== undefined && (
+              <form id={feedbackFormId} className="action-flyout__feedback" onSubmit={(event) => {
+                event.preventDefault();
+                if (feedback.trim() === "" || plan === undefined) return;
+                void decidePlan({ kind: "stage", expectedVersion: plan.version, stageId: action.review.stageId, approvalId: action.review.approvalId,
+                  decision: "anotherRound", feedback: feedback.trim() }).then((sent) => { if (sent) setFeedback(undefined); });
+              }}>
+                <label>What should change?
+                  <textarea value={feedback} maxLength={2000} rows={3} autoFocus onChange={(event) => setFeedback(event.target.value)} />
+                </label>
+              </form>
+            )}
+          </>}
+          {action.kind === "proposal" && <p>{action.proposal.summary}</p>}
+          {action.kind === "takeover" && <>
+            <p>{action.item.takeover!.reason}</p>
+            <p className="action-flyout__caption">
+              The new one picks up from {((name) => name === undefined ? "the" : `${name}'s`)(findTeamAgent(agents, action.item.assignedTo?.id)?.name)} work so far.
+            </p>
+          </>}
+          {/* ADR-374: every recovery step was tried, so the human chooses. */}
+          {action.kind === "recovery" && <>
+            <p>Orchestra tried every recovery step your limits allow (retries, fresh subagents, a restart) and stopped trying on its own. Choose how to go on, or tell the Agent.</p>
+            <p className="action-flyout__caption">
+              A restart keeps {((name) => name === undefined ? "the" : `${name}'s`)(findTeamAgent(agents, action.item.assignedTo?.id)?.name)} work so far.
+            </p>
+          </>}
+          {action.kind === "question" && ((question, written) => <>
+            <p className="action-flyout__caption">{paused ? "The project is paused. Your answer reaches the Agent when you resume it."
+              : "The Agent is waiting for your answer."}</p>
+            {question.choices !== undefined && onQuestionAnswer !== undefined && (
+              <ol className="action-flyout__options">
+                {question.choices.map((choice, position) => (
+                  <li key={choice}>
+                    <button type="button" disabled={pending || decisionsDisabled} onClick={() => void pickChoice(question, choice)}>
+                      <span className="action-flyout__number" aria-hidden="true">{position + 1}</span>
+                      <span className="action-flyout__option">{choice}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {onQuestionAnswer !== undefined && (question.choices === undefined
+              ? <textarea className="action-flyout__note" aria-label="Your answer" placeholder="Your answer" rows={3} maxLength={2000} value={written}
+                onChange={(event) => { const value = event.target.value; setNotes((current) => ({ ...current, [question.questionId]: value })); }} />
+              : <input type="text" className="action-flyout__note" aria-label="Note or your own answer" placeholder="Add a note, or write your own answer"
+                maxLength={2000} value={written}
+                onChange={(event) => { const value = event.target.value; setNotes((current) => ({ ...current, [question.questionId]: value })); }} />)}
+          </>)(action.question, notes[action.question.questionId] ?? "")}
+          {action.kind === "task" && <>
+            {action.task.doneWhen !== "" && <p>{action.task.doneWhen}</p>}
+            {action.task.choices !== undefined && onPlanDecision !== undefined && (
+              <ol className="action-flyout__options">
+                {action.task.choices.map((choice, position) => (
+                  <li key={choice}>
+                    <button type="button" disabled={pending || decisionsDisabled} onClick={() => void complete(action.task, choice)}>
+                      <span className="action-flyout__number" aria-hidden="true">{position + 1}</span>
+                      <span className="action-flyout__option">{choice}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {onPlanDecision !== undefined && (
+              <input type="text" className="action-flyout__note" aria-label={`Note for ${action.task.title}`} placeholder="Add a note (optional)"
+                maxLength={280} value={notes[action.task.taskId] ?? ""}
+                onChange={(event) => { const value = event.target.value; setNotes((current) => ({ ...current, [action.task.taskId]: value })); }} />
+            )}
+          </>}
+        </div>
+      )}
+      {!collapsed && (
+        <div className="action-flyout__decide">
+          {action.kind === "review" && (feedback !== undefined ? (
+            <footer className="action-flyout__actions">
+              <span className="action-flyout__spacer" />
+              <button type="button" disabled={pending} onClick={() => setFeedback(undefined)}>Cancel</button>
+              <button type="submit" form={feedbackFormId} className="action-flyout__primary" disabled={pending || decisionsDisabled || feedback.trim() === ""}>Send back for another round</button>
+            </footer>
+          ) : <>
+            {defaultLine}
+            <footer className="action-flyout__actions">
+              {action.review.previews !== undefined && onOpenPreview !== undefined && (
+                <button type="button" className="action-flyout__link" onClick={onOpenPreview}>Play the Preview</button>
+              )}
+              {openPlan}
+              <span className="action-flyout__spacer" />
+              {onPlanDecision !== undefined && plan !== undefined && <>
+                <button type="button" disabled={pending || decisionsDisabled} onClick={() => setFeedback("")}>Another round…</button>
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled}
+                  onClick={() => void decidePlan({ kind: "stage", expectedVersion: plan.version, stageId: action.review.stageId,
+                    approvalId: action.review.approvalId, decision: "approve" })}>
+                  {action.review.stageId === plan.phases[0]?.id ? "Approve and accept the plan" : "Approve and continue"}
+                </button>
+              </>}
+            </footer>
+          </>)}
+          {action.kind === "proposal" && <>
+            {defaultLine}
+            <footer className="action-flyout__actions">
+              {openPlan}
+              <span className="action-flyout__spacer" />
+              {onPlanDecision !== undefined && plan !== undefined && <>
+                <button type="button" disabled={pending || decisionsDisabled}
+                  onClick={() => void decidePlan({ kind: "proposal", expectedVersion: plan.version, proposalId: action.proposal.proposalId, decision: "decline" })}>Decline</button>
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled}
+                  onClick={() => void decidePlan({ kind: "proposal", expectedVersion: plan.version, proposalId: action.proposal.proposalId, decision: "accept" })}>Accept change</button>
+              </>}
+            </footer>
+          </>}
+          {action.kind === "takeover" && <>
+            {defaultLine}
+            <footer className="action-flyout__actions">
+              <span className="action-flyout__spacer" />
+              {onTakeoverDecision !== undefined && <>
+                <button type="button" disabled={pending || decisionsDisabled}
+                  onClick={() => void send(() => onTakeoverDecision({ taskId: action.item.id, expectedVersion: action.item.version, decision: "decline" }))}>Decline</button>
+                {action.item.agentTakeover === true && agentId !== undefined && action.item.takeover!.profileId !== agentId &&
+                  <button type="button" disabled={pending || decisionsDisabled}
+                    onClick={() => void send(() => onTakeoverDecision({ taskId: action.item.id, expectedVersion: action.item.version, decision: "agent" }))}>Let the Agent take over</button>}
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled}
+                  onClick={() => void send(() => onTakeoverDecision({ taskId: action.item.id, expectedVersion: action.item.version, decision: "allow" }))}>Allow</button>
+              </>}
+            </footer>
+          </>}
+          {action.kind === "recovery" && (
+            <footer className="action-flyout__actions">
+              <span className="action-flyout__spacer" />
+              {onTakeoverDecision !== undefined && action.item.agentTakeover === true &&
+                <button type="button" disabled={pending || decisionsDisabled}
+                  onClick={() => void send(() => onTakeoverDecision({ taskId: action.item.id, expectedVersion: action.item.version, decision: "agent" }))}>Let the Agent take over</button>}
+              {onReset !== undefined &&
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled}
+                  onClick={() => void send(() => onReset({ taskIds: [action.item.id] }))}>Restart with a new subagent</button>}
+            </footer>
+          )}
+          {action.kind === "question" && ((question, written) => <>
+            {defaultLine}
+            <footer className="action-flyout__actions">
+              {onQuestionAnswer !== undefined && (
+                <button type="button" className="action-flyout__link" disabled={pending || decisionsDisabled} onClick={() => void answerQuestion(question, { kind: "skip" })}>Skip</button>
+              )}
+              <span className="action-flyout__spacer" />
+              {onQuestionAnswer !== undefined && (
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled || written.trim() === ""}
+                  onClick={() => void answerQuestion(question, { kind: "text", text: written.trim() })}>Send</button>
+              )}
+            </footer>
+          </>)(action.question, notes[action.question.questionId] ?? "")}
+          {action.kind === "task" && <>
+            {defaultLine}
+            <footer className="action-flyout__actions">
+              {openPlan}
+              <span className="action-flyout__spacer" />
+              {action.task.choices === undefined && onPlanDecision !== undefined && (
+                <button type="button" className="action-flyout__primary" disabled={pending || decisionsDisabled} onClick={() => void complete(action.task)}>Mark done</button>
+              )}
+            </footer>
+          </>}
+        </div>
+      )}
+    </section>
+  );
+}

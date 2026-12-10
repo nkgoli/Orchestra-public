@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-checks.v1",
+  "title": "ProjectChecksView",
+  "description": "ADR-344/P10CHECKS-01: a project's checks as the human set them, with the bounds the editor shows. Only the local human reads or changes them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "settings", "limits"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 0, "description": "The record version a change must name." },
+    "settings": { "$ref": "#/definitions/ProjectCheckSettingsView" },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands", "name", "command", "timeoutMinutes"],
+      "properties": {
+        "commands": { "type": "integer", "minimum": 1, "description": "The most checks a project has." },
+        "name": { "type": "integer", "minimum": 1, "description": "The longest check name, in characters." },
+        "command": { "type": "integer", "minimum": 1, "description": "The longest command, in characters." },
+        "timeoutMinutes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["minimum", "maximum", "default"],
+          "properties": {
+            "minimum": { "type": "integer", "minimum": 1 },
+            "maximum": { "type": "integer", "minimum": 1 },
+            "default": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "presets": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/ProjectCheckPresetView" },
+      "description": "ADR-480: checks the human can add in one step, each with the name and command it adds; the editor adds none itself."
+    }
+  },
+  "definitions": {
+    "ProjectCheckSettingsView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands", "holdMerge", "timeoutMinutes"],
+      "properties": {
+        "commands": { "type": "array", "items": { "$ref": "#/definitions/ProjectCheckCommandView" }, "description": "Run in order on every submitted result with changes." },
+        "holdMerge": { "type": "boolean", "description": "A failing check keeps the result from merging." },
+        "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Each command is stopped after this many minutes." }
+      }
+    },
+    "ProjectCheckCommandView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "command"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "command": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "ProjectCheckPresetView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "command", "description"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "command": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400, "description": "What the check finds, in a sentence or two." }
+      }
+    }
+  }
+}

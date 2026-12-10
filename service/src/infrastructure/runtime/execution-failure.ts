@@ -1,0 +1,67 @@
+/** Translate observed backend outcomes once at the runtime boundary; uncertain effects require reconciliation. */
+import { parseExecutionFailure } from "@orchestra/schemas/wire";
+import { ExecutionFailureError, executionFailureOf, type ExecutionFailure, type TaskRuntimeRecoveryRecord } from "../../ports/index.js";
+
+/** A first-turn native broker refusal occurs before ACP host creation; later or ambiguous failures cannot prove no writer launched. */
+export function taskRuntimeLaunchNotStarted(record: TaskRuntimeRecoveryRecord | undefined,
+  projectId: string, workItemId: string, attemptId: string): boolean {
+  const failure = record?.failure;
+  return record?.projectId === projectId && record.workItemId === workItemId &&
+    record.assignment.attemptId === attemptId && record.phase === "failed" &&
+    record.prepared.clientTurnId === attemptId &&
+    failure?.cause === "PERSISTENT_BACKEND_NATIVE_CREDENTIAL_BROKER_UNAVAILABLE" &&
+    failure.stage === "admission" && failure.effect === "notStarted" && failure.recovery === "none" &&
+    failure.identity.taskId === workItemId && failure.identity.attemptId === attemptId &&
+    failure.identity.sessionId === undefined &&
+    record.firstActivityAt === undefined && record.lastActivityAt === undefined;
+}
+
+/** Adapt a native/protocol error once. Outer layers preserve the typed outcome. */
+export function runtimeExecutionFailure(error: unknown, observed: Omit<ExecutionFailure, "version">): ExecutionFailureError {
+  const existing = executionFailureOf(error);
+  return new ExecutionFailureError(parseExecutionFailure(existing ?? { version: 1, ...observed }), error);
+}
+
+/** Stable provider codes, not prose matching, identify failures that cannot benefit from replay. */
+export function backendExecutionFailure(input: {
+  readonly cause: string;
+  readonly category: string;
+  readonly identity: ExecutionFailure["identity"];
+  readonly accepted: boolean;
+}): ExecutionFailure {
+  const refused = new Set(["AUTHENTICATION_REQUIRED", "INVALID_REQUEST", "CAPABILITY_UNSUPPORTED", "RESUME_UNSUPPORTED",
+    "CANCEL_UNSUPPORTED", "REQUEST_FRAME_TOO_LARGE", "NATIVE_CREDENTIAL_BROKER_UNAVAILABLE"]);
+  const cancelled = input.category === "CANCELLED" || input.category === "USER_CANCELLED" || input.category === "ABORTED";
+  // ADR-260: the model or its provider answered; nothing was lost in transport
+  // and resending the same request cannot succeed.
+  if (PROVIDER_CONDITIONS.has(input.category)) {
+    return parseExecutionFailure({ version: 1, cause: input.cause, stage: "execution",
+      effect: input.accepted ? "uncertain" : "notStarted", recovery: "none", identity: input.identity });
+  }
+  if (input.category === "SHELL_TOOL_TIMEOUT") {
+    return parseExecutionFailure({ version: 1, cause: input.cause, stage: "execution",
+      effect: "uncertain", recovery: "reconcile", identity: input.identity });
+  }
+  return parseExecutionFailure({ version: 1, cause: input.cause,
+    stage: refused.has(input.category) ? "admission" : cancelled ? "execution" : "transport",
+    effect: input.accepted ? "uncertain" : refused.has(input.category) ? "notStarted" : "uncertain",
+    // A send/start without a receipt can still have committed. The transport's
+    // own reconnect policy owns its budget; an outer Task must reconcile it.
+    recovery: refused.has(input.category) || cancelled ? "none" : "reconcile",
+    identity: input.identity,
+  });
+}
+
+/** ADR-260: provider conditions reported by the model's provider, never a transport loss. */
+const PROVIDER_CONDITIONS = new Set(["CONFIGURATION_INVALID", "CONTEXT_WINDOW_EXCEEDED", "PROVIDER_RATE_LIMITED",
+  "PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "PROVIDER_HISTORY_INVALID", "MODEL_UNSUPPORTED"]);
+
+/** ADR-260: true when this failure means the retained conversation no longer fits the model's context window. */
+export function contextWindowExceeded(failure: ExecutionFailure | undefined): boolean {
+  return failure?.cause.endsWith("CONTEXT_WINDOW_EXCEEDED") === true;
+}
+
+/** ADR-444: only the exact typed history rejection invalidates retained conversation history on an explicit new attempt. */
+export function providerHistoryInvalid(failure: ExecutionFailure | undefined): boolean {
+  return failure?.cause === "PERSISTENT_BACKEND_PROVIDER_HISTORY_INVALID";
+}

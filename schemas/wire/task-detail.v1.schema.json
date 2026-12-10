@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/task-detail.v1",
+  "title": "TaskDetailView",
+  "description": "ADR-375: one Task's complete Work view item. The cockpit carries closed and cancelled Tasks, and open ones when the project view is over its size, as summaries; the app reads this when the human opens one.",
+  "type": "object",
+  "properties": {
+    "item": {
+      "$ref": "cockpit.v1.schema.json#/definitions/WorkHierarchyItem"
+    }
+  },
+  "required": ["item"],
+  "additionalProperties": false
+}

@@ -1,0 +1,57 @@
+/* ADR-387: Code mode's quick open (Ctrl+P), a dialog near the top of the Code workspace. */
+.project-code-quick-open {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 52px 16px 16px;
+  background: rgb(0 0 0 / 12%);
+}
+
+.project-code-quick-open__dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, 100%);
+  max-height: min(480px, calc(100% - 24px));
+  overflow: hidden;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 8px;
+  background: var(--o-surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 22%);
+  color: var(--o-ink);
+}
+
+.project-code-quick-open__dialog > input {
+  flex: 0 0 auto;
+  margin: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--o-focus);
+  border-radius: 5px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: var(--o-type-ui) var(--o-font-display);
+  outline: none;
+}
+
+.project-code-quick-open__list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 0 6px; overflow: auto; list-style: none; }
+
+.project-code-quick-open__list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-ui);
+  cursor: pointer;
+}
+
+.project-code-quick-open__list > li[aria-selected="true"] { background: var(--o-accent-soft); color: var(--o-ink); }
+.project-code-quick-open__title { flex: 0 0 auto; color: var(--o-ink); font-weight: 550; }
+.project-code-quick-open__detail { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--o-ink-muted); font-size: var(--o-type-caption); text-overflow: ellipsis; white-space: nowrap; }
+.project-code-quick-open__badge { flex: 0 0 auto; padding: 0 6px; border: 1px solid var(--o-line); border-radius: 999px; color: var(--o-ink-muted); font-size: var(--o-type-micro); }
+.project-code-quick-open__status { margin: 0; padding: 4px 16px 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }

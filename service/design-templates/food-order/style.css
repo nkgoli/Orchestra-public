@@ -1,0 +1,182 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  width: min(100%, 520px);
+  margin-inline: auto;
+  background: var(--design-background);
+  color: var(--design-text);
+  font-variant-numeric: tabular-nums;
+}
+.content { display: flex; flex: 1; flex-direction: column; gap: 22px; padding: 14px clamp(16px, 5vw, 28px) 26px; }
+.mast, .section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mast { min-height: 44px; }
+.wordmark, .back, .bag { display: inline-flex; align-items: center; gap: 8px; }
+.wordmark { font-family: var(--design-heading-font); font-size: 21px; font-weight: 700; letter-spacing: -0.04em; }
+.wordmark svg[data-icon] { width: 26px; height: 26px; color: var(--design-primary); }
+.back { min-height: 44px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.subtle, .section-title > span { color: var(--design-muted); font-size: 13px; }
+.bag { min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--design-primary); color: var(--design-on-primary); font-weight: 700; }
+.title { display: flex; flex-direction: column; gap: 6px; }
+.title p { display: inline-flex; align-items: center; gap: 6px; color: var(--design-muted); font-size: 14px; }
+.title h1 { font-size: clamp(32px, 8.4vw, 44px); font-weight: 700; letter-spacing: -0.05em; line-height: 1.05; }
+.title .lead { display: block; color: var(--design-text); font-size: 16px; line-height: 1.5; }
+.tags { flex-wrap: wrap; }
+.screen h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+
+/* Dishes drawn from the theme: a bowl or plate seen from above. Each is a picture slot a generated photo replaces. */
+.food, .hero {
+  --table: color-mix(in srgb, var(--design-primary) 13%, var(--design-surface));
+  --bowl: color-mix(in srgb, var(--design-text) 78%, var(--design-primary));
+  --broth: color-mix(in srgb, var(--design-primary) 66%, var(--design-surface));
+  --clear: color-mix(in srgb, var(--design-accent) 30%, var(--design-surface));
+  --noodle: color-mix(in srgb, var(--design-accent) 22%, var(--design-surface));
+  --egg: color-mix(in srgb, var(--design-surface) 94%, var(--design-accent));
+  --yolk: color-mix(in srgb, var(--design-accent) 78%, var(--design-primary));
+  --green: color-mix(in srgb, var(--design-accent) 45%, var(--design-text));
+  --plate: color-mix(in srgb, var(--design-surface) 88%, var(--design-text));
+}
+.food {
+  display: block;
+  flex: none;
+  aspect-ratio: 1;
+  border-radius: calc(var(--design-radius) * 1.5);
+  background-color: var(--table);
+  background-repeat: no-repeat;
+}
+.ramen {
+  background-image:
+    radial-gradient(11% 11% at 61% 40%, var(--yolk) 0 44%, var(--egg) 48% 94%, transparent 100%),
+    radial-gradient(10% 10% at 67% 60%, var(--yolk) 0 42%, var(--egg) 46% 94%, transparent 100%),
+    radial-gradient(4% 4% at 37% 40%, var(--green) 0 88%, transparent 100%),
+    radial-gradient(3.5% 3.5% at 44% 31%, var(--green) 0 88%, transparent 100%),
+    radial-gradient(3.5% 3.5% at 40% 64%, var(--green) 0 88%, transparent 100%),
+    radial-gradient(12% 5% at 47% 51%, var(--noodle) 0 80%, transparent 100%),
+    radial-gradient(40% 40% at 50% 50%, transparent 0 77%, var(--bowl) 79% 95%, var(--table) 97%),
+    repeating-radial-gradient(circle at 46% 54%, var(--noodle) 0 3px, var(--broth) 3px 8px);
+}
+.shoyu {
+  background-image:
+    radial-gradient(8% 15% at 67% 42%, var(--bowl) 0 90%, transparent 100%),
+    radial-gradient(12% 7% at 42% 40%, var(--egg) 0 85%, transparent 100%),
+    radial-gradient(12% 7% at 45% 58%, var(--egg) 0 85%, transparent 100%),
+    radial-gradient(5% 5% at 60% 66%, var(--green) 0 88%, transparent 100%),
+    radial-gradient(4% 4% at 33% 52%, var(--green) 0 88%, transparent 100%),
+    radial-gradient(40% 40% at 50% 50%, transparent 0 77%, var(--bowl) 79% 95%, var(--table) 97%),
+    repeating-radial-gradient(circle at 52% 48%, var(--noodle) 0 3px, var(--clear) 3px 8px);
+}
+.soba {
+  background-image:
+    radial-gradient(9% 9% at 66% 36%, var(--green) 0 50%, var(--egg) 55% 90%, transparent 100%),
+    radial-gradient(9% 9% at 72% 55%, var(--green) 0 50%, var(--egg) 55% 90%, transparent 100%),
+    radial-gradient(42% 42% at 50% 50%, transparent 0 80%, var(--plate) 82% 96%, var(--table) 98%),
+    repeating-linear-gradient(118deg, var(--bowl) 0 3px, color-mix(in srgb, var(--bowl) 70%, var(--design-surface)) 3px 6px);
+}
+.gyoza {
+  background-image:
+    radial-gradient(8% 8% at 72% 30%, var(--bowl) 0 62%, var(--plate) 66% 90%, transparent 100%),
+    radial-gradient(17% 10% at 40% 38%, var(--egg) 0 55%, var(--yolk) 60% 85%, transparent 100%),
+    radial-gradient(17% 10% at 44% 56%, var(--egg) 0 55%, var(--yolk) 60% 85%, transparent 100%),
+    radial-gradient(17% 10% at 62% 68%, var(--egg) 0 55%, var(--yolk) 60% 85%, transparent 100%),
+    radial-gradient(42% 42% at 50% 50%, var(--plate) 0 94%, var(--table) 96%);
+}
+.cucumber {
+  background-image:
+    radial-gradient(7% 7% at 40% 40%, var(--egg) 0 40%, var(--green) 46% 92%, transparent 100%),
+    radial-gradient(7% 7% at 58% 36%, var(--egg) 0 40%, var(--green) 46% 92%, transparent 100%),
+    radial-gradient(7% 7% at 64% 54%, var(--egg) 0 40%, var(--green) 46% 92%, transparent 100%),
+    radial-gradient(7% 7% at 46% 60%, var(--egg) 0 40%, var(--green) 46% 92%, transparent 100%),
+    radial-gradient(7% 7% at 34% 56%, var(--egg) 0 40%, var(--green) 46% 92%, transparent 100%),
+    radial-gradient(42% 42% at 50% 50%, var(--plate) 0 94%, var(--table) 96%);
+}
+.food--large { aspect-ratio: 4 / 3; background-size: 75% 100%; background-position: center; }
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4%;
+  aspect-ratio: 16 / 9;
+  padding: 0 6%;
+  border-radius: calc(var(--design-radius) * 2);
+  background-color: var(--table);
+  background-image: linear-gradient(104deg, transparent 0 71%, var(--bowl) 71% 71.8%, transparent 71.8% 73.4%, var(--bowl) 73.4% 74.2%, transparent 74.2%);
+}
+.hero .food { aspect-ratio: 1; background-color: transparent; }
+.hero .ramen { width: 54%; }
+.hero .gyoza { width: 34%; }
+
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.menu-list, .order-lines, .drink-list { display: flex; flex-direction: column; }
+.menu-item, .order-lines li { display: flex; align-items: center; gap: 14px; min-height: 92px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.menu-list li:last-child .menu-item, .order-lines li:last-child { border-bottom: 0; }
+.menu-item .food, .order-lines .food { width: 76px; }
+.menu-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.menu-copy strong, .drink-list strong { font-size: 16px; font-weight: 650; }
+.menu-copy small, .drink-list small { color: var(--design-muted); font-size: 13px; line-height: 1.35; }
+.menu-copy b { margin-top: 4px; font-weight: 700; }
+.add { display: inline-grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--design-primary); color: var(--design-on-primary); }
+.drink-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 60px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.drink-list li:last-child { border-bottom: 0; }
+.drink-list li > span { display: flex; flex-direction: column; }
+
+.options { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; }
+.options legend { margin-bottom: 4px; padding: 0; font-size: 17px; font-weight: 700; }
+.choice { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.choice > span { display: flex; flex: 1; flex-direction: column; }
+.choice strong { font-size: 15px; font-weight: 600; }
+.choice small { color: var(--design-muted); font-size: 13px; }
+.choice b { color: var(--design-muted); font-size: 14px; font-weight: 600; }
+.choice input { width: 22px; height: 22px; accent-color: var(--design-primary); }
+
+.action-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px clamp(16px, 5vw, 28px) 16px;
+  border-top: 1px solid var(--line);
+  background: var(--design-surface);
+}
+.action-bar .btn { flex: 1; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; }
+.step { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: var(--soft); color: var(--design-text); cursor: pointer; }
+.stepper output { min-width: 24px; font-weight: 700; text-align: center; }
+
+.segments { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 999px; background: var(--soft); }
+.segments label { position: relative; }
+.segments input { position: absolute; inset: 0; opacity: 0; }
+.segments span { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; border-radius: 999px; font-weight: 650; }
+.segments input:checked + span { background: var(--design-surface); box-shadow: 0 1px 3px color-mix(in srgb, var(--design-text) 18%, transparent); }
+.segments input:focus-visible + span { outline: 2px solid currentColor; outline-offset: 2px; }
+.qty { color: var(--design-muted); font-size: 14px; }
+.order-lines b { font-weight: 700; }
+.pickup { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: calc(var(--design-radius) * 1.5); background: var(--tint); }
+.pickup h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.pickup p { color: var(--design-muted); font-size: 14px; }
+.totals { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.totals div { display: flex; justify-content: space-between; }
+.totals dt { color: var(--design-muted); }
+.totals dd { margin: 0; font-weight: 600; }
+.totals .total { padding-top: 10px; border-top: 1px solid var(--line); font-size: 18px; }
+.totals .total dt { color: var(--design-text); font-weight: 700; }
+.sample-note { color: var(--design-muted); font-size: 13px; }
+
+.progress-steps { display: flex; flex-direction: column; }
+.progress-steps li { position: relative; display: flex; gap: 14px; padding-bottom: 22px; }
+.progress-steps li:not(:last-child)::after { content: ""; position: absolute; top: 40px; bottom: 2px; left: 19px; width: 2px; background: var(--line); }
+.progress-steps li > span:last-child { display: flex; flex-direction: column; padding-top: 8px; }
+.progress-steps small { color: var(--design-muted); font-size: 13px; }
+.dot { display: inline-grid; flex: none; place-items: center; width: 40px; height: 40px; border: 2px solid var(--line); border-radius: 50%; background: var(--design-surface); color: var(--design-muted); }
+.progress-steps .done .dot { border-color: transparent; background: var(--design-primary); color: var(--design-on-primary); }
+.progress-steps .current .dot { border-color: var(--design-primary); color: var(--design-primary); }
+.progress-steps .current strong { font-size: 17px; }
+
+.tabbar { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px 8px; border-top: 1px solid var(--line); background: var(--design-surface); }
+.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px; color: var(--design-muted); font-size: 12px; font-weight: 600; }
+.tab svg[data-icon] { width: 21px; height: 21px; }
+.tab.on { color: var(--design-text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.screen a:focus-visible, .screen button:focus-visible, .screen input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (min-width: 600px) {
+  .screen { border-inline: 1px solid var(--line); }
+}

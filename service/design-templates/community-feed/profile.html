@@ -1,0 +1,20 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><a class="back" href="screen:feed"><svg data-icon="arrow-left"></svg>Feed</a><a class="icon-btn" href="screen:compose" aria-label="New post"><svg data-icon="square-pen"></svg></a></header>
+    <div class="profile">
+      <div class="portrait" role="img" aria-label="Amara Osei smiling among her tomato plants" data-picture="portrait" data-ratio="1:1"></div>
+      <div><h1>Amara Osei</h1><p class="muted">Plot 14 · member since 2021</p></div>
+    </div>
+    <p class="bio">Tomatoes, beans and too many marigolds. Ask me about cold frames.</p>
+    <dl class="stats"><div><dt>Posts</dt><dd>48</dd></div><div><dt>Harvests</dt><dd>112</dd></div><div><dt>Swaps</dt><dd>9</dd></div></dl>
+    <section>
+      <div class="section-title"><h2>Photos</h2><span>This season</span></div>
+      <div class="gallery">
+        <a href="screen:post">{{> tomatoes}}</a>
+        <div class="photo beans" role="img" aria-label="Runner beans climbing bamboo poles" data-picture="beans" data-ratio="1:1"></div>
+        <div class="photo flowers" role="img" aria-label="Yellow courgette flowers opening at dawn" data-picture="flowers" data-ratio="1:1"></div>
+      </div>
+    </section>
+  </main>
+  {{> tabs active=profile}}
+</div>

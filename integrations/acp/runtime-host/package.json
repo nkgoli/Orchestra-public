@@ -1,0 +1,7 @@
+{
+  "name": "@orchestra/acp-runtime-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Orchestra-owned stdio host for pinned ACP coding-agent adapters."
+}

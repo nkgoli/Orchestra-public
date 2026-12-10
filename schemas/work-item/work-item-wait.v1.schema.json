@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:work-item-wait:v1",
+  "title": "Work Item Wait v1",
+  "description": "A durable, authorization-bound predicate subscription (baseline 6.7, 8.9, 14.11). Resumes exactly once when satisfied/timed-out/cancelled/invalidated; ACL loss invalidates without disclosing the new state. Additive-only after M0 freeze.",
+  "type": "object",
+  "required": ["id", "workItemId", "subscriber", "mode", "match", "predicates", "createdAt", "deadline", "onTimeout", "state"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "workItemId": { "type": "string", "minLength": 1 },
+    "subscriber": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+    "subscriberNodeRunId": { "type": "string", "minLength": 1 },
+    "subscriberAttemptId": { "type": "string", "minLength": 1 },
+    "mode": {
+      "type": "string",
+      "enum": ["hard_block", "soft_wait", "watch"],
+      "description": "hard_block derives BLOCKED attention; soft_wait lets the owner claim other work; watch only notifies (6.7)."
+    },
+    "match": { "type": "string", "enum": ["all", "any", "quorum"] },
+    "quorum": { "type": "integer", "minimum": 1, "description": "Required when match = quorum." },
+    "predicates": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["target", "field", "operator"],
+        "properties": {
+          "target": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+          "expectedVersionAtLeast": { "type": "integer", "minimum": 1 },
+          "field": { "type": "string", "enum": ["state", "resolution", "check", "artifact", "evidence", "role_assignment", "responsibility"] },
+          "operator": { "type": "string", "enum": ["eq", "in", "exists"] },
+          "value": { "description": "Operand for eq/in; omitted for exists." }
+        }
+      }
+    },
+    "createdAt": { "type": "string", "format": "date-time" },
+    "deadline": { "type": "string", "format": "date-time" },
+    "onTimeout": { "type": "string", "enum": ["resume_with_timeout", "escalate", "pause", "fail"] },
+    "state": { "type": "string", "enum": ["ACTIVE", "SATISFIED", "TIMED_OUT", "CANCELLED", "INVALIDATED"] },
+    "satisfiedBy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "version", "eventId"],
+        "properties": {
+          "target": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+          "version": { "type": "integer", "minimum": 1 },
+          "eventId": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "match": { "const": "quorum" } }, "required": ["match"] },
+      "then": { "properties": { "quorum": { "type": "integer", "minimum": 1 } }, "required": ["quorum"] }
+    }
+  ]
+}

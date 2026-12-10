@@ -1,0 +1,27 @@
+{
+  "id": "pricing-page",
+  "name": "Pricing page",
+  "summary": "Plans side by side with a monthly or yearly switch, a feature comparison and answers to common questions.",
+  "fits": [
+    "marketing",
+    "shops"
+  ],
+  "device": "desktop",
+  "theme": "violet-bloom",
+  "screens": [
+    {
+      "id": "pricing",
+      "title": "Pricing"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/pricing-page/1.html"
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{{> nav active=practice}}
+<main class="lab-wrap lab-page">
+  <header class="page-head"><p class="section-name">Worked solution <span>/</span> Reading the tide</p><h1>From rise to rate</h1></header>
+  <div class="solution">
+    <section class="reasoning" aria-label="Solution steps">
+      <ol class="steps">
+        <li><div><h2>Find the change in depth</h2><p>The last reading was 2.4 m and the first was 1.2 m. Subtracting gives a rise of <strong>1.2 m</strong>.</p></div></li>
+        <li><div><h2>Count the hours</h2><p>From 07:00 to 09:00 is two hours. From 09:00 to 11:00 is another two, giving <strong>4 hours</strong> in all.</p></div></li>
+        <li><div><h2>Divide rise by time</h2><p>1.2 m ÷ 4 h = <strong>0.30 m/h</strong>. The middle reading also fits: 0.6 m in two hours gives the same hourly rate.</p></div></li>
+      </ol>
+      <p class="key-answer"><strong>B</strong><span>Correct answer<br><b>0.30 metres per hour</b></span></p>
+      <div class="journeys"><a class="action" href="screen:results">View sample results <svg data-icon="arrow-right"></svg></a><a class="lesson-link" href="screen:question">Try the question again</a></div>
+    </section>
+    <aside class="solution-gauge" aria-label="Source chart">{{> gauge}}</aside>
+  </div>
+</main>

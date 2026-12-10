@@ -1,0 +1,118 @@
+{
+  "name": "@orchestra/schemas",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/scenarios/*.test.mjs"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "json-schema-to-typescript": "^16.0.0",
+    "protobufjs": "^8.8.0"
+  },
+  "exports": {
+    "./wire/tool-permissions": {
+      "types": "./wire/tool-permissions.d.mts",
+      "import": "./wire/tool-permissions.mjs"
+    },
+    "./wire/remote-chat": {
+      "types": "./wire/remote-chat.d.mts",
+      "import": "./wire/remote-chat.mjs"
+    },
+    "./wire": {
+      "types": "./wire/index.d.mts",
+      "import": "./wire/index.mjs"
+    },
+    "./wire/semantics": {
+      "types": "./wire/cockpit-semantics.d.mts",
+      "import": "./wire/cockpit-semantics.mjs"
+    },
+    "./wire/project": {
+      "types": "./wire/project-cockpit.d.mts",
+      "import": "./wire/project-cockpit.mjs"
+    },
+    "./wire/views": {
+      "types": "./wire/cockpit-views.d.mts",
+      "import": "./wire/cockpit-views.mjs"
+    },
+    "./wire/records": {
+      "types": "./wire/records.d.mts",
+      "import": "./wire/records.mjs"
+    },
+    "./wire/routes": {
+      "types": "./wire/routes.d.mts",
+      "import": "./wire/routes.mjs"
+    },
+    "./wire/mcp": {
+      "types": "./wire/bundled-mcp.d.mts",
+      "import": "./wire/bundled-mcp.mjs"
+    },
+    "./wire/usage": {
+      "types": "./wire/usage-dashboard.d.mts",
+      "import": "./wire/usage-dashboard.mjs"
+    },
+    "./wire/task-usage": {
+      "types": "./wire/task-usage.d.mts",
+      "import": "./wire/task-usage.mjs"
+    },
+    "./wire/diagram": {
+      "types": "./wire/project-diagram.d.mts",
+      "import": "./wire/project-diagram.mjs"
+    },
+    "./wire/design": {
+      "types": "./wire/project-design.d.mts",
+      "import": "./wire/project-design.mjs"
+    },
+    "./wire/artifacts": {
+      "types": "./wire/project-artifacts.d.mts",
+      "import": "./wire/project-artifacts.mjs"
+    },
+    "./wire/task-detail": {
+      "types": "./wire/task-detail.d.mts",
+      "import": "./wire/task-detail.mjs"
+    },
+    "./wire/status-answer": {
+      "types": "./wire/status-answer.d.mts",
+      "import": "./wire/status-answer.mjs"
+    },
+    "./wire/limits": {
+      "types": "./wire/limit-settings.d.mts",
+      "import": "./wire/limit-settings.mjs"
+    },
+    "./wire/remote-chat-access": {
+      "types": "./wire/remote-chat-access.d.mts",
+      "import": "./wire/remote-chat-access.mjs"
+    },
+    "./wire/checks": {
+      "types": "./wire/project-checks.d.mts",
+      "import": "./wire/project-checks.mjs"
+    },
+    "./wire/agent-tools": {
+      "types": "./wire/agent-tools.d.mts",
+      "import": "./wire/agent-tools.mjs"
+    },
+    "./wire/chat-images": {
+      "types": "./wire/chat-images.d.mts",
+      "import": "./wire/chat-images.mjs"
+    },
+    "./wire/project-archive": {
+      "types": "./wire/project-archive.d.mts",
+      "import": "./wire/project-archive.mjs"
+    },
+    "./wire/research-run": {
+      "types": "./wire/research-run.d.mts",
+      "import": "./wire/research-run.mjs"
+    },
+    "./wire/agent-execution-control": {
+      "types": "./wire/agent-execution-control.d.mts",
+      "import": "./wire/agent-execution-control.mjs"
+    },
+    "./wire/mcp-oauth": {
+      "types": "./wire/mcp-oauth.d.mts",
+      "import": "./wire/mcp-oauth.mjs"
+    }
+  },
+  "sideEffects": false
+}

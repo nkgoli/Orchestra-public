@@ -1,0 +1,16 @@
+<div class="app">
+  {{> sidebar active=settings}}
+  <main class="main">
+    <header class="page-head"><div><p class="context">Harbor Studio</p><h1>Workspace settings</h1></div></header>
+    <section class="preference-section"><div><h2>Invoice defaults</h2><p>Used when you create an invoice.</p></div>
+      <div class="controls"><label class="field">Payment terms<select class="input"><option>Net 30</option><option>Net 15</option><option>Due on receipt</option></select></label>
+        <label class="field">Billing currency<select class="input"><option>US dollar (USD)</option><option>Euro (EUR)</option><option>Canadian dollar (CAD)</option></select></label></div>
+    </section>
+    <section class="preference-section"><div><h2>Email notifications</h2><p>Delivered to mara@harbor.example.</p></div>
+      <div class="controls"><label class="setting"><span><strong>Weekly summary</strong><small>Collections and balances every Monday.</small></span><input type="checkbox" checked></label>
+        <label class="setting"><span><strong>Overdue invoices</strong><small>Get a reminder one day after the due date.</small></span><input type="checkbox" checked></label>
+        <label class="setting"><span><strong>Payment receipts</strong><small>A confirmation for each settled invoice.</small></span><input type="checkbox"></label></div>
+    </section>
+    <a class="text-link" href="screen:overview"><svg data-icon="arrow-left"></svg>Back to overview</a>
+  </main>
+</div>

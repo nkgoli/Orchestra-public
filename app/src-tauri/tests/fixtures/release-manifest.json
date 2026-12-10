@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 1,
+  "releaseVersion": "1.4.0",
+  "channel": "stable",
+  "releaseOrdinal": 11,
+  "sourceCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "artifacts": [
+    {
+      "role": "sidecar",
+      "platform": "windows-x64",
+      "size": 100,
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "schemaBaseline": "schemas-v1.0.0",
+  "migrationIds": [
+    "001-initial",
+    "002-project-ledger"
+  ],
+  "minUpgradeFromOrdinal": 5,
+  "rollbackEligibleOrdinals": [
+    9,
+    10
+  ],
+  "revokedOrdinals": [
+    4
+  ],
+  "issuedAt": 1800000000,
+  "expiresAt": 1802592000
+}

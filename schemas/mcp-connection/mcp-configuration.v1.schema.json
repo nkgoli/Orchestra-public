@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:mcp-configuration:v1",
+  "title": "HTTP MCP configuration",
+  "description": "ADR-239 human settings projection. Only opaque vault references; never raw credentials.",
+  "type": "object",
+  "required": [
+    "version",
+    "connections"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "connections": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "enabled",
+          "revision",
+          "discovery"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9:._-]{1,128}$"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri",
+            "pattern": "^https?://"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "credential": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "credentialRef",
+              "vaultVersion"
+            ],
+            "properties": {
+              "credentialRef": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "vaultVersion": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "discovery": {
+            "type": "object",
+            "required": [
+              "capabilities",
+              "name",
+              "version",
+              "tools",
+              "resources",
+              "resourceTemplates",
+              "prompts",
+              "observedAt"
+            ],
+            "properties": {
+              "capabilities": {
+                "type": "object",
+                "required": [
+                  "tools",
+                  "resources",
+                  "prompts"
+                ],
+                "properties": {
+                  "tools": {
+                    "type": "boolean"
+                  },
+                  "resources": {
+                    "type": "boolean"
+                  },
+                  "prompts": {
+                    "type": "boolean"
+                  },
+                  "skills": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "tools": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "resources": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "resourceTemplates": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "prompts": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "observedAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "authentication": {
+            "type": "object",
+            "required": [
+              "type",
+              "account"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "const": "oauth"
+              },
+              "account": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "credentialRef",
+                  "vaultVersion"
+                ],
+                "properties": {
+                  "credentialRef": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "vaultVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "bundledServers": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "enabled"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "enum": [
+              "bundled:windows-mcp",
+              "bundled:serena",
+              "bundled:semgrep",
+              "bundled:playwright",
+              "bundled:chrome-devtools"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "showWindow": {
+            "type": "boolean",
+            "description": "ADR-481: present only for a bundled server that opens browser windows; false keeps them hidden (the default)."
+          }
+        }
+      }
+    }
+  }
+}

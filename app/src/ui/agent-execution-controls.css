@@ -1,0 +1,12 @@
+/* ADR-383, ADR-408: Pause and Resume in the activity headers and on each Task, in the app's colors. */
+.agent-execution-controls { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font: inherit; }
+.agent-execution-controls button {
+  min-height: 28px; padding: 3px 10px; border: 1px solid var(--o-line); border-radius: 6px;
+  background: var(--o-surface); color: var(--o-ink); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4;
+}
+.agent-execution-controls button:hover:not(:disabled) { background: var(--o-hover-surface); }
+.agent-execution-controls button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.agent-execution-controls button:disabled { opacity: .6; cursor: default; }
+.agent-execution-controls [role="status"] { color: var(--o-ink-muted); font-size: 12px; }
+.agent-execution-controls [role="alert"] { color: var(--o-danger); font-size: 12px; }
+@media (pointer: coarse) { .agent-execution-controls button { min-height: 44px; } }

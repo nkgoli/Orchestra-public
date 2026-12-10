@@ -1,0 +1,641 @@
+/*
+ * Requests that need an answer share a flyout anchored to the message box. Keep its primary action on the
+ * right and use the conversation text colors.
+ */
+.action-flyout {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(656px, calc(100% - 56px));
+  margin: 8px auto -18px;
+  padding: 10px 14px 28px;
+  border: 1px solid var(--o-reading-line);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--o-surface-soft);
+  box-shadow: 0 -8px 22px rgb(0 0 0 / 6%);
+  color: var(--o-reading-ink);
+  font-size: var(--o-type-ui);
+  animation: action-flyout-in 160ms ease-out;
+}
+
+.factory-workspace .action-flyout {
+  width: calc(min(var(--factory-chat-content-max-width), calc(100% - var(--factory-chat-content-inline-gutter) - var(--factory-chat-content-inline-gutter))) - 24px);
+}
+
+/* The message box overlaps the flyout's foot. */
+.action-flyout + .factory-chat__composer,
+.factory-workspace .action-flyout + .factory-chat__composer {
+  position: relative;
+  z-index: 1;
+  margin-top: 0;
+}
+
+@keyframes action-flyout-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-flyout { animation: none; }
+}
+
+.action-flyout__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.action-flyout__eyebrow {
+  flex: none;
+  color: var(--o-reading-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.action-flyout__peek {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.action-flyout__pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.action-flyout__pager button,
+.action-flyout__toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--o-reading-muted);
+  cursor: pointer;
+}
+
+.action-flyout__toggle { margin-inline-start: auto; }
+.action-flyout__pager + .action-flyout__toggle,
+.action-flyout__peek ~ .action-flyout__toggle { margin-inline-start: 0; }
+.action-flyout__toggle svg { transition: transform 120ms ease-out; }
+.action-flyout__toggle[aria-expanded="false"] svg { transform: rotate(180deg); }
+
+.action-flyout__pager button:hover,
+.action-flyout__toggle:hover {
+  background: var(--o-reading-selected);
+  color: var(--o-reading-ink);
+}
+
+.action-flyout__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: min(44vh, 420px);
+  margin-top: 6px;
+  overflow-y: auto;
+}
+
+/*
+ * P10UXFIX-01: what decides the request (when it goes ahead by default and its buttons) stays under the
+ * scrolling text, so the message box never covers Approve or Send, even in the chat floating over a canvas or
+ * the smallest window.
+ */
+.action-flyout__decide {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.action-flyout__decide .action-flyout__caption {
+  margin: 0;
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+  line-height: 1.45;
+}
+
+.action-flyout__body h2 {
+  margin: 0;
+  color: var(--o-reading-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.action-flyout__body p {
+  margin: 0;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.action-flyout__body .action-flyout__caption {
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+}
+
+.action-flyout__criteria {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--o-type-caption);
+  list-style: none;
+}
+
+.action-flyout__criteria span { font-weight: 600; }
+.action-flyout__criteria [data-met="true"] span { color: var(--o-positive); }
+.action-flyout__criteria [data-met="false"] span { color: var(--o-warning); }
+
+.action-flyout__options {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.action-flyout__options button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+  color: var(--o-reading-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.action-flyout__options button:hover { border-color: var(--o-line-strong); }
+
+.action-flyout__number {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--o-reading-selected);
+  color: var(--o-reading-muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.action-flyout__option { min-width: 0; font-weight: 600; }
+
+.action-flyout__note,
+.action-flyout__feedback textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+  color: var(--o-reading-ink);
+  font: inherit;
+}
+
+.action-flyout__feedback { display: flex; flex-direction: column; gap: 8px; }
+.action-flyout__feedback textarea { resize: vertical; }
+
+.action-flyout__feedback label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+}
+
+.action-flyout__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.action-flyout__spacer { flex: 1; }
+
+/* P10UXFIX-01: a label that wraps in a narrow window grows its button rather than spilling under the message box. */
+.action-flyout__actions button:not(.action-flyout__link) {
+  min-height: 30px;
+  padding: 4px 14px;
+  line-height: 1.3;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 8px;
+  background: var(--o-surface);
+  color: var(--o-reading-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action-flyout__actions button:not(.action-flyout__link):hover { border-color: var(--o-line-strong); }
+
+/* Filled in the ink color, as in Codex and Claude, and above the plain rule. */
+.action-flyout__actions button.action-flyout__primary {
+  border-color: var(--o-reading-ink);
+  background: var(--o-reading-ink);
+  color: var(--o-surface);
+}
+
+.action-flyout__actions button.action-flyout__primary:hover {
+  border-color: color-mix(in srgb, var(--o-reading-ink) 82%, var(--o-surface));
+  background: color-mix(in srgb, var(--o-reading-ink) 82%, var(--o-surface));
+}
+
+.action-flyout__actions button:disabled { cursor: default; opacity: 0.55; }
+
+.action-flyout__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--o-reading-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action-flyout__link:hover { color: var(--o-reading-ink); text-decoration: underline; text-underline-offset: 3px; }
+
+.action-flyout button:focus-visible,
+.action-flyout__note:focus-visible,
+.action-flyout__feedback textarea:focus-visible {
+  outline: 2px solid var(--o-focus);
+  outline-offset: 2px;
+}
+
+/* A new project's starters sit in the same flyout, without a card of their own. */
+.action-flyout--welcome { padding-top: 12px; }
+.action-flyout--welcome .factory-chat__welcome-card {
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* ADR-360 step 4: the design screens a phase built from, read only, above what its Tasks tested. */
+.review-designs { display: grid; gap: 4px; }
+
+.action-flyout__body .review-designs h4 {
+  margin: 2px 0 0;
+  color: var(--o-reading-ink);
+  font-size: var(--o-type-caption);
+  font-weight: 600;
+}
+
+.review-designs ul {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-designs__design {
+  display: grid;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+  font-size: var(--o-type-caption);
+}
+
+.review-designs__title { margin: 0; color: var(--o-reading-ink); }
+
+.review-designs__screen { display: grid; gap: 4px; margin: 0; }
+
+.review-designs__screen figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--o-reading-muted);
+}
+
+/* The screen as Design mode draws it, a little lower, scrolling within when it is tall. */
+.review-designs .design-canvas--read {
+  max-height: 280px;
+  margin: 0;
+  padding: 8px;
+}
+
+/* ADR-350: what the phase's Tasks tried in the browser, each flow on a card with its screenshots. */
+.browser-checks { display: grid; gap: 4px; }
+
+.action-flyout__body .browser-checks h4 {
+  margin: 2px 0 0;
+  color: var(--o-reading-ink);
+  font-size: var(--o-type-caption);
+  font-weight: 600;
+}
+
+.browser-checks ul {
+  display: grid;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browser-checks li {
+  display: grid;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+  font-size: var(--o-type-caption);
+}
+
+.browser-checks summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.browser-checks summary::-webkit-details-marker { display: none; }
+
+/* A drawn chevron says the check opens to what the subagent did and saw; it turns when open. */
+.browser-checks summary::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 3px auto;
+  border-right: 1.5px solid var(--o-reading-muted);
+  border-bottom: 1.5px solid var(--o-reading-muted);
+  transform: rotate(-45deg);
+  transition: transform 120ms ease-out;
+}
+
+.browser-checks details[open] > summary::after { margin-bottom: 0; transform: rotate(45deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-checks summary::after { transition: none; }
+}
+.browser-checks__outcome { flex: none; font-weight: 600; }
+.browser-checks [data-outcome="passed"] .browser-checks__outcome { color: var(--o-positive); }
+.browser-checks [data-outcome="failed"] .browser-checks__outcome { color: var(--o-danger); }
+.browser-checks [data-outcome="inconclusive"] .browser-checks__outcome,
+.browser-checks [data-outcome="notRun"] .browser-checks__outcome { color: var(--o-warning); }
+.browser-checks__name { min-width: 0; font-weight: 600; }
+.action-flyout__body .browser-checks details p { margin-top: 4px; }
+.action-flyout__body .browser-checks .browser-checks__task { color: var(--o-reading-muted); }
+
+.browser-checks__shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.browser-checks__thumb,
+.browser-checks__missing {
+  box-sizing: border-box;
+  width: 120px;
+  height: 75px;
+  border-radius: 8px;
+}
+
+.browser-checks__thumb {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--o-reading-line);
+  background: var(--o-surface-soft);
+  cursor: zoom-in;
+}
+
+.browser-checks__thumb:hover { border-color: var(--o-line-strong); }
+.browser-checks__thumb:disabled { cursor: progress; }
+
+.browser-checks__thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.browser-checks__missing {
+  display: inline-grid;
+  place-items: center;
+  padding: 6px;
+  border: 1px dashed var(--o-reading-line);
+  color: var(--o-reading-muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* ADR-360 step 5: the design a check compared with, and a tile beside its screenshots that opens the screen larger. */
+.browser-checks__design {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 0;
+  color: var(--o-reading-muted);
+}
+
+.browser-checks__design strong { color: var(--o-reading-ink); font-weight: 600; }
+
+.browser-checks__designed-tile {
+  box-sizing: border-box;
+  display: inline-grid;
+  align-content: center;
+  justify-items: start;
+  gap: 2px;
+  width: 120px;
+  height: 75px;
+  padding: 8px 10px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 8px;
+  background: var(--o-surface-soft);
+  color: var(--o-reading-ink);
+  font: inherit;
+  text-align: start;
+  cursor: zoom-in;
+}
+
+.browser-checks__designed-tile:hover { border-color: var(--o-line-strong); }
+
+.browser-checks__designed-tile span {
+  color: var(--o-reading-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.browser-checks__designed-tile strong {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ADR-352: what the phase spent, then the labeled forecast for the phase approving starts. */
+.review-spend { display: grid; gap: 4px; font-size: var(--o-type-caption); }
+
+.action-flyout__body .review-spend h4 {
+  margin: 2px 0 0;
+  color: var(--o-reading-ink);
+  font-size: var(--o-type-caption);
+  font-weight: 600;
+}
+
+.review-spend strong { font-variant-numeric: tabular-nums; }
+
+.review-spend__forecast {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px dashed var(--o-reading-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+}
+
+.review-spend__label {
+  justify-self: start;
+  color: var(--o-reading-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The larger view sits above the whole app, so the flyout's own stacking cannot hide it. */
+.browser-checks__viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  /* Pictures stacked on a narrow window scroll from their top instead of being cut off. */
+  place-items: safe center;
+  overflow-y: auto;
+  padding: 48px 32px 32px;
+  background: rgb(0 0 0 / 64%);
+}
+
+.browser-checks__viewer figure {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  max-width: min(1200px, 100%);
+  margin: 0;
+}
+
+.browser-checks__viewer img {
+  max-width: 100%;
+  max-height: calc(100vh - 150px);
+  border-radius: 8px;
+  background: var(--o-surface);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 35%);
+}
+
+.browser-checks__viewer figcaption {
+  color: rgb(255 255 255 / 90%);
+  font-size: var(--o-type-caption);
+  text-align: center;
+}
+
+/* ADR-360 step 5: the screenshot and the design screen its check compared with, side by side. */
+.browser-checks__compare {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 16px;
+  align-items: start;
+  justify-items: center;
+  width: min(1400px, 100%);
+}
+
+.browser-checks__viewer .browser-checks__designed {
+  justify-items: stretch;
+  width: 100%;
+}
+
+.browser-checks__designed .design-canvas--read {
+  box-sizing: border-box;
+  max-height: calc(100vh - 150px);
+  margin: 0;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 35%);
+}
+
+.browser-checks__note {
+  margin: 0;
+  color: rgb(255 255 255 / 90%);
+  font-size: var(--o-type-caption);
+  text-align: center;
+}
+
+.browser-checks__open-design {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+@media (max-width: 760px) {
+  .browser-checks__compare { grid-auto-flow: row; }
+}
+
+.browser-checks__close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 14%);
+  color: rgb(255 255 255 / 92%);
+  cursor: pointer;
+}
+
+.browser-checks__close:hover { background: rgb(255 255 255 / 24%); }
+
+.browser-checks button:focus-visible,
+.browser-checks summary:focus-visible,
+.browser-checks__close:focus-visible,
+.browser-checks__open-design:focus-visible {
+  outline: 2px solid var(--o-focus);
+  outline-offset: 2px;
+}

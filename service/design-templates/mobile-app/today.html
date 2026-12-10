@@ -1,0 +1,24 @@
+<div class="screen">
+  <main class="content">
+    <header class="mast"><span class="wordmark"><svg data-icon="sunrise"></svg>Dayline</span><a class="initial" href="screen:profile" aria-label="Sam Rivera’s profile">SR</a></header>
+    <div class="title"><p>Wednesday, June 10</p><h1>Today</h1></div>
+    <section class="routine">
+      <div class="section-title"><h2>Your routine</h2><strong>2 of 3 done</strong></div>
+      <div class="meter" role="img" aria-label="Two of three habits complete"><span class="filled"></span><span class="filled"></span><span></span></div>
+    </section>
+    <a class="feature" href="screen:habit" aria-label="View Evening walk, River loop, 6:30 pm">
+      {{> route}}
+      <div class="feature-copy"><span class="schedule"><svg data-icon="clock"></svg>Up next · 6:30 pm</span>
+        <span class="feature-title">Evening walk</span>
+        <span class="feature-bottom"><span>River loop · 25 min</span><svg data-icon="arrow-right"></svg></span>
+      </div>
+    </a>
+    <section><div class="section-title"><h2>Completed today</h2></div>
+      <ul class="journal-list">
+        <li><span class="done"><svg data-icon="check"></svg></span><div><strong>Morning stretch</strong><small>10 minutes</small></div><time datetime="2026-06-10T07:10">7:10 am</time></li>
+        <li><span class="done"><svg data-icon="check"></svg></span><div><strong>Read a chapter</strong><small>12 pages</small></div><time datetime="2026-06-10T08:20">8:20 am</time></li>
+      </ul>
+    </section>
+  </main>
+  {{> tabs active=today}}
+</div>

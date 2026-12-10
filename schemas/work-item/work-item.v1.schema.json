@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:work-item:v1",
+  "title": "Work Item aggregate v1",
+  "description": "The canonical unit of work (baseline 6.7, 14.9, 14.11). Append-only, optimistic-concurrency (`version`). Completion is evidence-gated (checks/resolution), never set from an agent assertion (UI-131, Amendment A6). Additive-only after M0 freeze (NFR-COMP-001).",
+  "type": "object",
+  "required": [
+    "id",
+    "key",
+    "version",
+    "tenantId",
+    "workspaceId",
+    "projectId",
+    "origin",
+    "kind",
+    "titleRef",
+    "descriptionRef",
+    "state",
+    "waitKind",
+    "attention",
+    "resolutionGeneration",
+    "priority",
+    "ownership",
+    "scheduling",
+    "security"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "key": { "type": "string", "minLength": 1, "description": "Stable human-facing key; also the materialization key for plan tasks (14.9)." },
+    "version": { "type": "integer", "minimum": 1, "description": "Optimistic-concurrency aggregate version (14.11)." },
+    "tenantId": { "type": "string", "minLength": 1 },
+    "workspaceId": { "type": "string", "minLength": 1 },
+    "projectId": { "type": "string", "minLength": 1 },
+    "runIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "milestoneId": { "type": "string", "minLength": 1 },
+    "parentId": { "type": "string", "minLength": 1 },
+    "origin": {
+      "type": "object",
+      "required": ["kind", "ref", "actor", "createdAt"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["plan_task", "human", "agent_proposal", "work_item", "ci", "security", "tool", "incident", "external_tracker"]
+        },
+        "ref": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "actor": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "deduplicationKey": { "type": "string", "minLength": 1, "description": "Split/child/follow-up dedup window key (6.7)." }
+      }
+    },
+    "planTaskRef": {
+      "type": "object",
+      "required": ["planVersionId", "taskKey", "taskId"],
+      "properties": {
+        "planVersionId": { "type": "string", "minLength": 1 },
+        "taskKey": { "type": "string", "minLength": 1 },
+        "taskId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["epic", "feature", "story", "implementation", "bug", "investigation", "design", "review", "test", "security", "documentation", "release", "incident", "decision", "approval", "chore"]
+    },
+    "titleRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "descriptionRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "state": {
+      "type": "string",
+      "enum": ["BACKLOG", "READY", "CLAIMED", "IN_PROGRESS", "VERIFYING", "RESOLVED", "CLOSED", "CANCELLED"]
+    },
+    "waitKind": {
+      "type": "string",
+      "enum": ["NONE", "DEPENDENCY", "WORK_ITEM", "REVIEW", "APPROVAL", "USER_INPUT", "EXTERNAL_SYSTEM", "TIME", "CAPACITY", "HANDOFF", "ROLE_SWITCH", "STAFFING", "RECONCILIATION"],
+      "description": "Orthogonal overlay: a wait does not falsify the lifecycle state (6.7)."
+    },
+    "attention": {
+      "type": "string",
+      "enum": ["NORMAL", "NEEDS_INPUT", "AT_RISK", "BLOCKED", "STALE", "ESCALATED"]
+    },
+    "resolutionGeneration": { "type": "integer", "minimum": 0 },
+    "priority": { "type": "string", "enum": ["P0", "P1", "P2", "P3", "P4"] },
+    "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+    "labels": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "componentRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+    "ownership": {
+      "type": "object",
+      "required": ["assignmentGeneration"],
+      "description": "At most one accountable owner; assignment is append-only and grants no execution/repo/memory/verification authority by itself (6.7, FR-WORK-005).",
+      "properties": {
+        "assignmentGeneration": { "type": "integer", "minimum": 0 },
+        "accountableOwner": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+        "accountableResponsibilityAssignmentId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "responsibilityAssignmentIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "scheduling": {
+      "type": "object",
+      "required": ["readyPolicyVersionId", "donePolicyVersionId"],
+      "properties": {
+        "readyPolicyVersionId": { "type": "string", "minLength": 1 },
+        "donePolicyVersionId": { "type": "string", "minLength": 1 },
+        "estimate": { "$ref": "#/$defs/Effort" },
+        "remaining": { "$ref": "#/$defs/Effort" },
+        "dueAt": { "type": "string", "format": "date-time" },
+        "slaPolicyId": { "type": "string", "minLength": 1 },
+        "claimExpiresAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "security": {
+      "type": "object",
+      "required": ["classification", "aclSnapshotId", "purposeTags", "retentionPolicyId"],
+      "properties": {
+        "classification": { "$ref": "urn:orchestra:schema:common:v1#/$defs/Classification" },
+        "aclSnapshotId": { "type": "string", "minLength": 1 },
+        "purposeTags": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "retentionPolicyId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "externalSync": {
+      "type": "object",
+      "required": ["mode", "system", "externalId", "externalRevision", "mappingVersion"],
+      "description": "An external tracker is never a second silent authority (6.7).",
+      "properties": {
+        "mode": { "type": "string", "enum": ["platform_authoritative", "external_authoritative", "bidirectional_mapped", "read_only_mirror"] },
+        "system": { "type": "string", "minLength": 1 },
+        "externalId": { "type": "string", "minLength": 1 },
+        "externalRevision": { "type": "string", "minLength": 1 },
+        "mappingVersion": { "type": "string", "minLength": 1 },
+        "lastSyncedAt": { "type": "string", "format": "date-time" },
+        "conflictId": { "type": "string", "minLength": 1 }
+      }
+    }
+  },
+  "$defs": {
+    "Effort": {
+      "type": "object",
+      "required": ["unit", "value"],
+      "properties": {
+        "unit": { "type": "string", "enum": ["points", "minutes"] },
+        "value": { "type": "number", "minimum": 0 },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    }
+  }
+}

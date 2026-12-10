@@ -1,0 +1,15 @@
+{
+  "type": "urn:problem:provider-capability-mismatch",
+  "title": "Required provider capability is unavailable",
+  "status": 422,
+  "code": "PROVIDER_CAPABILITY_MISMATCH",
+  "detail": "Selected surface does not provide confirmed server-side cancellation.",
+  "recommendedAction": "Choose a provider surface that confirms server-side cancellation, or remove the cancellation requirement from the implement node.",
+  "requestId": "req_01J9ZKD0000000000000000RQ1",
+  "correlationId": "corr_01J9ZKD1111111111111111CR1",
+  "instance": "/api/v1/workflow-versions/wfv_01J9ZKD2222222222222222WF1:validate",
+  "retryable": false,
+  "errors": [
+    { "path": "/nodes/implement/cancellation", "reason": "unsupported" }
+  ]
+}

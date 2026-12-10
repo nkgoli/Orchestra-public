@@ -1,0 +1,355 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/task-usage.v1",
+  "title": "TaskUsageProjection",
+  "description": "ADR-256/P10TOKENS-01: server-authored, content-free token usage for one Task \u2014 totals, each measured turn, and the Task's position against the user's token budget. `inputTokens` is uncached input; cache reads and writes are separate; reasoning is already part of output. Weighted tokens count cache reads at `cacheReadWeight`. A Continue response also carries `resume`. `attempts` is the Task's attempt ledger: one row per assignment generation with how it began, its start admission record and the tokens spent in it; `retries` is the Project Lead's same-owner retry allowance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "projectId",
+    "taskId",
+    "generatedAt",
+    "cacheReadWeight",
+    "budget",
+    "totals",
+    "turns",
+    "turnsTruncated",
+    "attempts",
+    "retries"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "projectId": {
+      "$ref": "#/definitions/identifier"
+    },
+    "taskId": {
+      "$ref": "#/definitions/identifier"
+    },
+    "generatedAt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "cacheReadWeight": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "budget": {
+      "$ref": "#/definitions/taskTokenBudget"
+    },
+    "totals": {
+      "$ref": "#/definitions/tokenCounts"
+    },
+    "turns": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/definitions/turnUsage"
+      }
+    },
+    "turnsTruncated": {
+      "type": "boolean"
+    },
+    "attempts": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/definitions/taskAttempt"
+      }
+    },
+    "retries": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/retryAllowance"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "resume": {
+      "type": "string",
+      "enum": [
+        "resumed",
+        "running",
+        "notResumable"
+      ]
+    },
+    "workItemVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "cost": {
+      "description": "ADR-347: what the Task's measured turns cost, labeled with the same provenance as the usage dashboard; absent before the first measurement and in older service versions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["costUsd", "costProvenance"],
+      "properties": {
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "type": "string", "enum": ["providerReported", "estimated", "unknown", "localZero"] }
+      }
+    }
+  },
+  "definitions": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "taskTokenBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit",
+        "granted",
+        "spent",
+        "remaining",
+        "reached"
+      ],
+      "properties": {
+        "limit": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "granted": {
+          "$ref": "#/definitions/count"
+        },
+        "spent": {
+          "$ref": "#/definitions/count"
+        },
+        "remaining": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reached": {
+          "type": "boolean"
+        }
+      }
+    },
+    "tokenCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputTokens",
+        "outputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "reasoningTokens",
+        "weightedTokens",
+        "measurements"
+      ],
+      "properties": {
+        "inputTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "outputTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "cacheReadTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "cacheWriteTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "reasoningTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "weightedTokens": {
+          "$ref": "#/definitions/count"
+        },
+        "measurements": {
+          "$ref": "#/definitions/count"
+        }
+      }
+    },
+    "turnUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnId",
+        "attemptId",
+        "provider",
+        "model",
+        "firstMeasuredAt",
+        "lastMeasuredAt",
+        "usage"
+      ],
+      "properties": {
+        "turnId": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/identifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attemptId": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/identifier"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "firstMeasuredAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lastMeasuredAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "usage": {
+          "$ref": "#/definitions/tokenCounts"
+        }
+      }
+    },
+    "taskAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "ownerId",
+        "trigger",
+        "assignedAt",
+        "active",
+        "start",
+        "usage"
+      ],
+      "properties": {
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ownerId": {
+          "$ref": "#/definitions/identifier"
+        },
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "dispatch",
+            "retry",
+            "humanContinue",
+            "handover"
+          ]
+        },
+        "assignedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "start": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/startRecord"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "$ref": "#/definitions/tokenCounts"
+        }
+      }
+    },
+    "startRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "startAttempts",
+        "maximumStartAttempts",
+        "executionStarted"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "retry",
+            "completed",
+            "failed"
+          ]
+        },
+        "startAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maximumStartAttempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "executionStarted": {
+          "type": "boolean"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "retryAllowance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "usedWithoutSubmission",
+        "limit"
+      ],
+      "properties": {
+        "usedWithoutSubmission": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

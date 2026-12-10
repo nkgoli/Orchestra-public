@@ -1,0 +1,6 @@
+* text=auto
+*.png binary
+*.ico binary
+*.icns binary
+*.gz binary
+service/src/infrastructure/runtime/protocol-fixtures/*.jsonl text eol=lf

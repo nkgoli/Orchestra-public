@@ -1,0 +1,72 @@
+/* File: app/src/ui/settings-project-checks.css. ADR-344: the Checks panel in Settings. */
+
+/* P10SETTINGSDESIGN-01: numbered checks in run order, each a name, a command and small icon actions. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__row {
+  display: grid;
+  grid-template-columns: 22px minmax(8rem, 1fr) minmax(12rem, 2.2fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--settings-line);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__row:first-child { padding-top: 4px; border-top: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__order {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--o-reading-bg);
+  color: var(--o-reading-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__row label { display: grid; gap: 5px; min-width: 0; color: var(--o-reading-muted); font-size: 12px; font-weight: 500; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__row input { width: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__command { font-family: var(--o-font-mono); font-size: 12.5px; }
+/* Only the first row names its columns on screen; every field keeps its label for assistive technology. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__row:not(:first-child) .settings-checks__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__actions { display: flex; gap: 2px; margin-bottom: 2px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__up { display: inline-flex; transform: rotate(180deg); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__add { display: flex; padding: 4px 0 14px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__list + .settings-checks__add,
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__list + [role="alert"] { margin-top: 2px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__list ~ [role="alert"] { padding-bottom: 4px; }
+
+/* ADR-480: suggested checks, each a name, what it finds and its command on request, with one Add action. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__presets { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--settings-line);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset:first-child { padding-top: 4px; border-top: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset-text { display: grid; gap: 4px; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset-details summary { color: var(--o-reading-muted); font-size: 12px; cursor: pointer; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset-command {
+  display: block;
+  margin-top: 6px;
+  color: var(--o-reading-muted);
+  font-family: var(--o-font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row { grid-template-columns: 22px minmax(0, 1fr); align-items: start; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row > :not(.settings-checks__order) { grid-column: 2; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row:not(:first-child) .settings-checks__label { position: static; width: auto; height: auto; clip-path: none; }
+}

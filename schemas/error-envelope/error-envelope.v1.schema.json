@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:error-envelope:v1",
+  "title": "Error envelope v1 (application/problem+json)",
+  "description": "Envelope for every error response (baseline 14.5, NFR-SUP-001). Media type application/problem+json (RFC 9457). Extension members are permitted and expected — consumers MUST tolerate unknown fields. SECURITY (14.5): never carries provider credentials, raw stack traces, hidden policy source, or content another role cannot view; restricted diagnostics are reached out-of-band via correlationId.",
+  "type": "object",
+  "required": ["type", "title", "status", "code", "correlationId", "retryable"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "format": "uri",
+      "description": "Problem type URI (RFC 9457). Orchestra problem types use the `urn:problem:<slug>` scheme, e.g. `urn:problem:provider-capability-mismatch`. `about:blank` is permitted for generic status-only problems."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Short, human-readable, stable summary of the problem type. Does not vary per occurrence (RFC 9457)."
+    },
+    "status": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 599,
+      "description": "HTTP status code, duplicated in the body per RFC 9457."
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "Stable machine-readable code, SCREAMING_SNAKE_CASE (NFR-SUP-001), e.g. PROVIDER_CAPABILITY_MISMATCH, IDEMPOTENCY_KEY_REUSED, CURSOR_EXPIRED. Codes are additive-only once frozen; clients branch on this, not on `title`/`detail`."
+    },
+    "correlationId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Correlates the error to restricted diagnostics and the causal event graph (14.5). This is the ONLY link to sensitive diagnostics — the envelope itself never inlines them."
+    },
+    "retryable": {
+      "type": "boolean",
+      "description": "Whether an identical retry may succeed (NFR-SUP-001). Distinct from HTTP status; the server states it explicitly rather than making the client infer it."
+    },
+    "detail": {
+      "type": "string",
+      "description": "Safe, human-readable, occurrence-specific explanation (NFR-SUP-001 'safe detail'). MUST NOT contain secrets, stack traces, or content the caller is not authorized to see."
+    },
+    "recommendedAction": {
+      "type": "string",
+      "description": "What the caller should do next (NFR-SUP-001 'recommended action'). Required in practice for user-visible errors; optional in the schema because not every internal error surfaces to a user."
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Per-request identifier (14.1). May be absent for errors raised outside a single request context."
+    },
+    "instance": {
+      "type": "string",
+      "format": "uri-reference",
+      "description": "URI reference identifying the specific occurrence (RFC 9457 `instance`)."
+    },
+    "errors": {
+      "type": "array",
+      "description": "Optional field-level breakdown for validation-style problems.",
+      "items": {
+        "type": "object",
+        "required": ["reason"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "JSON Pointer (RFC 6901) into the offending request document, e.g. `/nodes/implement/cancellation`."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Safe, stable reason for this specific field error."
+          }
+        }
+      }
+    }
+  }
+}

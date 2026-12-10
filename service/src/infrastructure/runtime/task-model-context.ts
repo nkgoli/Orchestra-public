@@ -1,0 +1,218 @@
+/** REQ-106/111/112: model-only working view; canonical receipts and guards stay full. */
+import { createHash } from "node:crypto";
+import { MANAGER_TASK_STOP_CONDITION } from "../../application/index.js";
+import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../../ports/index.js";
+
+/** The default starting-brief size; ADR-327: the human sets it (subagentContextKib). */
+const CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT = 64 * 1_024;
+function handoffReference(handoff: NonNullable<NonNullable<ManagedWorkTaskContext["projectBaseline"]>["linkedTaskHandoff"]>) {
+  // Bind a retained retry's pointer to the exact current section, even when both briefs omit its body.
+  return { section: "handoff", tool: "get_current_task_context",
+    sectionHash: `sha256:${createHash("sha256").update(JSON.stringify(handoff)).digest("hex")}` } as const;
+}
+
+function escapedBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(JSON.stringify(value)), "utf8");
+}
+
+/** Remove only exact duplicate contract/criteria fields from model input while retaining canonical Task authority. */
+export function taskModelContext(task: ManagedWorkTaskContext, resolvedContext: CodingAgentResolvedTaskContext) {
+  const contract = task.executionContract;
+  const managerTask = task.managerTask === undefined || contract === undefined
+    ? task.managerTask
+    : Object.fromEntries(Object.entries(task.managerTask).filter(([key, value]) =>
+      !(key in contract) || !equalJson(value, contract[key as keyof typeof contract])));
+  const { acceptanceCriteria, ...resolved } = resolvedContext;
+  const criteriaAreDuplicate = contract !== undefined && equalJson(acceptanceCriteria, contract.acceptanceCriteria);
+  return {
+    ...task,
+    ...(managerTask === undefined ? {} : { managerTask }),
+    ...(task.projectBaseline === undefined ? {} : {
+      projectBaseline: consultantModelBaseline(task.projectBaseline),
+    }),
+    resolvedContext: criteriaAreDuplicate
+      ? { ...resolved, acceptanceCriteriaRef: "executionContract.acceptanceCriteria" }
+      : resolvedContext,
+  };
+}
+
+/** ADR-397: provenance and routing codes Orchestra records on every Task; the subagent's standing instructions already state their rules. */
+const BOOKKEEPING_CONSTRAINT = /^(?:authority|work-item-scope|work-item-kind|routing|completion|parent-feature):|^jira-before-chat$/u;
+
+/**
+ * ADR-397: the Task as its subagent starts it. The authored instructions travel once, as `instructions`, instead of again as
+ * the outcome reference and the requirement that copies them; provenance, routing codes and the fixed stop condition stay
+ * in the exact packet, which get_current_task_context reads in full. Every other field passes through unchanged.
+ */
+function taskBriefView(task: ManagedWorkTaskContext, resolvedContext: CodingAgentResolvedTaskContext) {
+  const { scope: _scope, outcomeRef, acceptanceCriteriaRefs: _criteriaRefs, decisionAndSourceRefs: _sourceRefs,
+    expectedArtifactKinds: _artifactKinds, requiredCheckKeys: _checkKeys, escalationRef: _escalation,
+    executionContractAuthor: _author, constraints, requirementRefs, executionContract, managerTask,
+    resolvedContext: resolved, ...rest } = taskModelContext(task, resolvedContext);
+  const instructions = outcomeRef.startsWith("description:") ? outcomeRef.slice("description:".length) : undefined;
+  const { decisionsAndSources: _decisions, requirements, ...context } = resolved;
+  // A resolved requirement reads "<requirement version>#<key>: <text>"; the one whose text is the instructions is a copy.
+  const kept = instructions === undefined ? requirements
+    : requirements.filter(requirement => requirement.slice(requirement.indexOf(": ") + 2) !== instructions);
+  const authoredConstraints = constraints.filter(constraint => !BOOKKEEPING_CONSTRAINT.test(constraint));
+  const { assignedByAgentId: _assignedBy, ...authored } = managerTask ?? {};
+  const authoredTask = Object.fromEntries(Object.entries(authored).filter(([key, value]) =>
+    !(key === "kind" && value === task.scope.workKind) && !(key === "summary" && value === resolvedContext.objective)));
+  const { stopCondition, ...contract } = executionContract ?? {};
+  return {
+    ...rest,
+    ...(instructions === undefined ? { outcomeRef } : instructions.trim() === "" ? {} : { instructions }),
+    ...(kept.length === 0 && requirements.length > 0 ? {} : { requirementRefs }),
+    ...(authoredConstraints.length === 0 ? {} : { constraints: authoredConstraints }),
+    ...(executionContract === undefined ? {}
+      : { executionContract: stopCondition === MANAGER_TASK_STOP_CONDITION ? contract : executionContract }),
+    ...(Object.keys(authoredTask).length === 0 ? {} : { managerTask: authoredTask }),
+    resolvedContext: { ...context, ...(kept.length === 0 ? {} : { requirements: kept }) },
+  };
+}
+
+/**
+ * Build the bounded initial brief. The attempt workspace and bridge retain the
+ * complete receipt-bound packet, so large project indexes and checkpoint
+ * evidence do not need to be repeated in every new provider session.
+ */
+export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedContext: CodingAgentResolvedTaskContext,
+  contextByteLimit: number = CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT,
+  warning?: (observation: { readonly code: "CONSULTANT_WORKING_CONTEXT_BUDGET_EXCEEDED";
+    readonly counters: { readonly contextBytes: number; readonly contextByteLimit: number } }) => void) {
+  const { projectBaseline: _projectBaseline, workingSet: _workingSet, ...taskWithoutDetachedEvidence } = task;
+  const taskAuthority = taskBriefView(taskWithoutDetachedEvidence, resolvedContext);
+  // ADR-397: the memory records selected for this Task travel with it; the project index, its hashes and counters stay in the
+  // exact packet (get_current_task_context section project), which also carries the repository index.
+  const memory = task.projectBaseline?.projectMemory ?? [];
+  const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff;
+  const bootstrap = {
+    schemaVersion: "orchestra.task-bootstrap.v1",
+    task: linkedTaskHandoff === undefined || task.decisionAndSourceRefs.length === 0
+      ? taskAuthority : { ...taskAuthority, decisionAndSourceRefs: task.decisionAndSourceRefs },
+    ...(linkedTaskHandoff === undefined ? {} : { linkedTaskHandoff }),
+    ...(memory.length === 0 ? {} : {
+      projectMemory: memory.map(({ recordId, title, content, trust }) => ({ recordId, title, content, trust })),
+    }),
+    ...(task.workingSet === undefined ? {} : { continuity: compactWorkingSet(task.workingSet) }),
+  };
+  // The complete Task packet is retained for exact, paged reads. Only this
+  // brief enters the provider's starting context, so admit its escaped size.
+  const contextBytes = escapedBytes(bootstrap);
+  if (contextBytes > contextByteLimit) {
+    const observation = { code: "CONSULTANT_WORKING_CONTEXT_BUDGET_EXCEEDED" as const,
+      counters: { contextBytes, contextByteLimit } };
+    try { warning?.(observation); } catch { /* A warning observer cannot block an authorized Task. */ }
+    if (linkedTaskHandoff !== undefined) {
+      const briefWithReference = { ...bootstrap, linkedTaskHandoff: handoffReference(linkedTaskHandoff) };
+      if (escapedBytes(briefWithReference) <= contextByteLimit) return briefWithReference;
+    }
+    // The exact packet is written before invocation and exposed by the existing
+    // section reader. A pointer does not reinterpret or truncate Task criteria.
+    return {
+      schemaVersion: bootstrap.schemaVersion,
+      contextForm: "packetReference",
+      ...(linkedTaskHandoff === undefined ? {} : { linkedTaskHandoff: handoffReference(linkedTaskHandoff) }),
+      task: {
+        workItemId: task.workItemId,
+        workItemKey: task.workItemKey,
+        workItemVersion: task.workItemVersion,
+        lifecycle: task.lifecycle,
+        ...(task.assignmentGeneration === undefined ? {} : { assignmentGeneration: task.assignmentGeneration }),
+        scope: task.scope,
+        ...(task.executionContractAuthor === undefined ? {} : { executionContractAuthor: task.executionContractAuthor }),
+      },
+      warning: observation,
+      retrieval: {
+        localPacket: ".orchestra/TASK.json",
+        taskContextTool: "get_current_task_context(section, part)",
+        sections: ["contract", "objective", "reviews", "checkpoint", "attachments", "handoff", "project"],
+        instructions: "The complete current Task packet is retained on disk and through the Task context reader. Before doing work, read contract and objective, including every part with the same sectionHash, for the exact objective, requirements, criteria, evidence, constraints and stop condition. Read any reviews, checkpoint, attachments, project details, diagrams and designs needed for this Task. Do not infer omitted instructions from history. The local packet binds task, resolved, agentId, attemptId and executorId; keep its exact assignment and preserve existing work and unresolved effects.",
+      },
+    };
+  }
+  return bootstrap;
+}
+
+/** Same-attempt replies replace both pieces of continuity, including explicit absence. */
+export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLimit = CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT,
+  linkedHandoffHeld = false) {
+  const workingSet = task.workingSet === undefined ? null : compactWorkingSet(task.workingSet);
+  const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff ?? null;
+  if (linkedTaskHandoff !== null && linkedHandoffHeld) return { workingSet, linkedTaskHandoff: { unchanged: true } };
+  const continuity = { workingSet, linkedTaskHandoff };
+  return linkedTaskHandoff !== null && escapedBytes(continuity) > contextByteLimit
+    ? { workingSet, linkedTaskHandoff: handoffReference(linkedTaskHandoff) } : continuity;
+}
+
+/** Retain recovery decisions and progress while leaving detailed evidence in the exact packet. */
+export function compactWorkingSet(workingSet: NonNullable<ManagedWorkTaskContext["workingSet"]>) {
+  const payload = workingSet.projection.payload;
+  return {
+    schemaVersion: workingSet.schemaVersion,
+    binding: workingSet.binding,
+    projection: {
+      ...(payload.workReport === undefined ? {} : { workReport: payload.workReport }),
+      ...(payload.inputDigest === undefined ? {} : { inputDigest: payload.inputDigest }),
+      workUnits: payload.workUnits.map(({ evidence, ...unit }) => ({ ...unit, evidenceCount: evidence.length })),
+      observations: payload.observations.map(({ subjects, evidence, ...observation }) => ({
+        ...observation,
+        subjectCount: subjects.length,
+        evidenceCount: evidence.length,
+      })),
+      verifications: payload.verifications,
+      unresolvedItems: payload.unresolvedItems,
+      changedResources: payload.changedResources,
+      nextAction: payload.nextAction,
+      stopConditionRef: payload.stopConditionRef,
+      compactionCoverage: {
+        sourceKind: payload.compactionCoverage.sourceKind,
+        fromSequence: payload.compactionCoverage.fromSequence,
+        throughSequence: payload.compactionCoverage.throughSequence,
+        coveredSourceHash: payload.compactionCoverage.coveredSourceHash,
+        sourceCount: payload.compactionCoverage.sources.length,
+      },
+      authorityDelta: workingSet.projection.authorityDelta,
+      memberDeltas: workingSet.projection.memberDeltas,
+      changedResourceWarnings: workingSet.projection.changedResourceWarnings,
+      ...(workingSet.projection.planningDelta === undefined
+        ? {} : { planningDelta: workingSet.projection.planningDelta }),
+    },
+  };
+}
+
+// Exact structural equality only: never summarize, normalize strings or choose
+// between differing sources. JSON property order is immaterial; array order is not.
+function equalJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => equalJson(value, right[index]));
+  }
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
+  return Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([key, value]) =>
+    Object.hasOwn(b, key) && equalJson(value, b[key]));
+}
+
+/** Slim Jira bodies only when retrieval remains available, retaining the source hash and hashing the projected payload. */
+function consultantModelBaseline(source: NonNullable<ManagedWorkTaskContext["projectBaseline"]>) {
+  // Legacy callers without a retrieval directory keep the complete supplied
+  // baseline. Omission must never turn previously available context inaccessible.
+  if (source.retrieval === undefined) return source;
+  const { canonicalPayloadHash, statusView: _managerStatus, ...baseline } = source;
+  const payload = {
+    ...baseline,
+    schemaVersion: "consultant-model-baseline-v1",
+    sourceCanonicalPayloadHash: canonicalPayloadHash,
+    omittedModelFields: ["statusView", "jira.items.description", "jira.items.executionContract",
+      "jira.items.correspondence", "jira.items.progress"],
+    jira: {
+      ...source.jira,
+      contextForm: "index",
+      items: source.jira.items.map(({ description: _description, executionContract: _contract,
+        correspondence: _routes, progress: _progress, ...coordinate }) => coordinate),
+    },
+  };
+  return { ...payload, canonicalPayloadHash: `sha256:${createHash("sha256").update(JSON.stringify(payload)).digest("hex")}` };
+}

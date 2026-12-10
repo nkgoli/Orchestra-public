@@ -1,0 +1,40 @@
+.action-flyout.native-tool-permission {
+  margin-bottom: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--o-reading-line);
+  border-radius: 14px;
+}
+
+.native-tool-permission__command {
+  max-block-size: min(25vh, 220px);
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 6px;
+  background: var(--o-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.native-tool-permission__detail {
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+}
+
+.native-tool-permission__auto {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.native-tool-permission__auto + * {
+  margin-top: 8px;
+}
+
+.native-tool-permission__expiry {
+  margin-inline-end: auto;
+}

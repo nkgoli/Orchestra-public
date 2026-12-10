@@ -1,0 +1,11 @@
+{
+  "name": "@orchestra/testkit",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.mjs",
+  "scripts": {
+    "test:remote-security": "node --test test/scenarios/remote-security-and-recovery.test.mjs",
+    "test": "node --test test/scenarios/*.test.mjs"
+  }
+}

@@ -1,0 +1,43 @@
+<div class="app">
+  {{> sidebar active=overview}}
+  <main class="main">
+    <header class="page-head"><div><p class="context">Harbor Studio</p><h1>Revenue overview</h1></div>{{> top}}</header>
+    <section class="balance-sheet" aria-label="June finances">
+      <div class="revenue">
+        <h2>Revenue collected</h2>
+        <p class="display-number">$33,600</p>
+        <p class="comparison"><svg data-icon="trending-up"></svg><strong>14.3% higher</strong> than May</p>
+        <figure class="history">
+          <figcaption>Monthly collections <span>USD, thousands</span></figcaption>
+          <ol class="columns">
+            <li><span class="column" style="--amount: 46%"><span>18.4</span></span><span>Jan</span></li>
+            <li><span class="column" style="--amount: 56.25%"><span>22.5</span></span><span>Feb</span></li>
+            <li><span class="column" style="--amount: 52.5%"><span>21.0</span></span><span>Mar</span></li>
+            <li><span class="column" style="--amount: 68.75%"><span>27.5</span></span><span>Apr</span></li>
+            <li><span class="column" style="--amount: 73.5%"><span>29.4</span></span><span>May</span></li>
+            <li class="current"><span class="column" style="--amount: 84%"><span>33.6</span></span><span>Jun</span></li>
+          </ol>
+        </figure>
+      </div>
+      <div class="outstanding">
+        <h2>Still to collect</h2>
+        <p class="open-total">$9,500</p>
+        <p class="muted">Across three invoices</p>
+        <dl class="tally">
+          <div><dt>Past due</dt><dd>$3,200</dd></div>
+          <div><dt>Due this week</dt><dd>$4,500</dd></div>
+          <div><dt>Due later</dt><dd>$1,800</dd></div>
+        </dl>
+        <a class="text-link" href="screen:customers">View customer balances <svg data-icon="arrow-right"></svg></a>
+      </div>
+    </section>
+    <section class="ledger-section">
+      <div class="section-head"><h2>Payment follow-up</h2><span class="muted">As of June 30</span></div>
+      <a class="follow-up" href="screen:customer">
+        <span class="large-mark">AV</span>
+        <span class="entity"><strong>Alder &amp; Vale</strong><small>Invoice 1048 · due June 23</small></span>
+        <span class="amount"><strong>$3,200</strong><small>7 days overdue</small></span><svg data-icon="arrow-up-right"></svg>
+      </a>
+    </section>
+  </main>
+</div>

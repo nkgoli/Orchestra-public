@@ -1,0 +1,18 @@
+[package]
+name = "orchestra-cli"
+version = "0.0.1"
+description = "Orchestra terminal command (ADR-376)"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "orchestra"
+path = "src/main.rs"
+
+# Only crates the desktop shell already uses: the command adds no dependency (ADR-376 §1).
+[dependencies]
+orchestra-app = { path = ".." }
+serde_json = "1.0.142"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"

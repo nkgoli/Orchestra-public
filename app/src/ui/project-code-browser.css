@@ -1,0 +1,87 @@
+/* File: app/src/ui/project-code-browser.css. Implements the project code browser module for the ui area. */
+
+/* File: app/src/ui/project-code-browser.css. Implements the project code browser module for the ui area. */
+
+/* In a short window the column scrolls as one, so storage never covers the tree or its errors. */
+.project-code-browser {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  color: var(--o-ink);
+  font-size: var(--o-type-ui);
+}
+
+/* The files' label matches the rail's. ADR-407: the artifacts moved to the menu bar's Artifacts menu. */
+.project-code-browser__header > strong { color: var(--o-ink-muted); font-size: 10px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; }
+
+.project-code-browser__header { display: flex; align-items: center; gap: 2px; padding: 0 9px 8px 14px; }
+.project-code-browser__header > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-code-browser__header > button { display: grid; place-items: center; flex: 0 0 28px; width: 28px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--o-ink-muted); cursor: pointer; }
+.project-code-browser__header > button:hover:not(:disabled) { background: var(--o-surface-soft); color: var(--o-ink); }
+.project-code-browser__header > button:disabled { opacity: 0.4; cursor: default; }
+.project-code-browser__header > button[aria-busy="true"] { opacity: 0.8; }
+.project-code-browser__refresh-icon { display: inline-grid; place-items: center; }
+.project-code-browser__refresh-icon.is-active { animation: project-code-browser-refresh 850ms linear infinite; }
+.project-code-browser__refresh-status { flex: 0 0 auto; margin: -4px 12px 8px; color: var(--o-accent); font-size: var(--o-type-micro); line-height: 1.4; }
+.project-code-browser button:focus-visible { outline: 2px solid var(--o-accent); outline-offset: -2px; }
+.project-code-browser__branches { flex: 0 0 auto; min-width: 0; padding: 0 12px 8px; }
+.project-code-browser__branches select { width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--o-border); border-radius: 4px; background: var(--o-surface); color: var(--o-ink); font: inherit; }
+.project-code-browser__branches select:focus-visible { outline: 2px solid var(--o-accent); outline-offset: 2px; }
+.project-code-browser__branches p { margin: 6px 0 0; color: var(--o-ink-muted); font-size: var(--o-type-micro); line-height: 1.45; overflow-wrap: anywhere; }
+.project-code-browser__branches p > button { padding: 0 2px; border: 0; background: transparent; color: var(--o-accent); font: inherit; cursor: pointer; }
+.project-code-browser__tree { flex: 1 1 auto; min-height: 96px; overflow: auto; padding: 0 6px 12px; scrollbar-width: thin; }
+.project-code-browser ul { list-style: none; margin: 0; }
+.project-code-browser [role="group"] { padding: 0; }
+.project-code-browser__entry { display: flex; align-items: center; gap: 6px; min-width: 100%; width: max-content; max-width: 100%; min-height: 29px; padding: 4px 8px 4px calc(5px + min(var(--tree-depth), 12) * 13px); border: 0; border-radius: 4px; background: transparent; color: var(--o-ink); font: inherit; font-size: var(--o-type-ui); text-align: left; cursor: pointer; }
+.project-code-browser__entry:hover { background: var(--o-surface-soft); }
+.project-code-browser [role="treeitem"] { outline: none; }
+.project-code-browser [role="treeitem"]:focus-visible > .project-code-browser__entry { outline: 2px solid var(--o-accent); outline-offset: -2px; }
+.project-code-browser [role="treeitem"][aria-selected="true"] > .project-code-browser__entry { background: var(--o-accent-soft); box-shadow: inset 2px 0 0 var(--o-accent); }
+.project-code-browser__entry > svg { flex: 0 0 15px; color: var(--o-ink-muted); }
+.project-code-browser [role="treeitem"][aria-expanded] > .project-code-browser__entry > svg { color: var(--o-accent); }
+.project-code-browser__chevron { display: inline-grid; place-items: center; flex: 0 0 10px; width: 10px; font-size: 18px; line-height: 1; color: var(--o-ink-muted); }
+.project-code-browser__chevron.is-expanded { transform: rotate(90deg); }
+.project-code-browser__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-code-browser__folder-state { padding: 7px 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); overflow-wrap: anywhere; }
+.project-code-browser__folder-state > p { margin: 5px 0 0; line-height: 1.45; }
+.project-code-browser__folder-state > .workspace-read-failure { margin-inline: 0 5px; vertical-align: text-bottom; }
+.project-code-browser__folder-state > button { margin: 4px 0 0 7px; padding: 3px 5px; border: 0; border-radius: 4px; color: var(--o-accent); background: transparent; font: inherit; cursor: pointer; }
+.project-code-browser__folder-state > button:disabled { color: var(--o-ink-muted); cursor: default; }
+.project-code-browser__unavailable { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px 16px; color: var(--o-ink-muted); }
+.project-code-browser__unavailable > strong { color: var(--o-ink); font-size: var(--o-type-caption); font-weight: 550; }
+.project-code-browser__unavailable > p { margin: 0; font-size: var(--o-type-caption); line-height: 1.5; }
+.project-code-browser__notice { margin: 5px 12px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+
+/* ADR-387: New file and Delete in the current files. A row's action shows on hover, focus or selection. */
+.project-code-browser__row-action { display: none; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; margin-left: auto; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--o-ink-muted); cursor: pointer; }
+.project-code-browser__entry:hover > .project-code-browser__row-action,
+.project-code-browser [role="treeitem"]:focus-within > .project-code-browser__entry > .project-code-browser__row-action,
+.project-code-browser [role="treeitem"][aria-selected="true"] > .project-code-browser__entry > .project-code-browser__row-action { display: inline-grid; }
+.project-code-browser__row-action:hover { background: var(--o-line); color: var(--o-ink); }
+.project-code-browser__new-file,
+.project-code-browser__confirm { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 12px 8px; }
+.project-code-browser__new-file > input { flex: 1 1 140px; min-width: 0; padding: 5px 7px; border: 1px solid var(--o-focus); border-radius: 4px; background: var(--o-surface); color: var(--o-ink); font: var(--o-type-caption) var(--o-font-mono); outline: none; }
+.project-code-browser__confirm { padding: 8px 10px; border: 1px solid var(--o-line-strong); border-radius: 6px; background: var(--o-surface-soft); }
+.project-code-browser__confirm > p { flex: 1 1 100%; margin: 0; color: var(--o-ink); font-size: var(--o-type-caption); line-height: 1.45; overflow-wrap: anywhere; }
+.project-code-browser__new-file > button,
+.project-code-browser__confirm > button { padding: 4px 10px; border: 1px solid var(--o-line); border-radius: 4px; background: var(--o-surface); color: var(--o-ink); font: inherit; font-size: var(--o-type-caption); cursor: pointer; }
+.project-code-browser__new-file > button[type="submit"] { border-color: var(--o-accent); background: var(--o-accent); color: var(--o-bg); }
+.project-code-browser__confirm > button:first-of-type { border-color: #cf222e; background: #cf222e; color: #ffffff; }
+.project-code-browser__new-file > button:disabled,
+.project-code-browser__confirm > button:disabled { opacity: 0.55; cursor: default; }
+
+@keyframes project-code-browser-refresh {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-code-browser__refresh-icon.is-active { animation: none; }
+}
+
+@media (pointer: coarse) {
+  .project-code-browser__entry { min-height: 40px; }
+  .project-code-browser__header > button { min-width: 40px; height: 40px; }
+}

@@ -1,0 +1,752 @@
+/* File: app/src/ui/settings-panels.css. Implements the settings panels module for the ui area. */
+
+/* UI-157 / NFR-UX-001/002, P10SETTINGSDESIGN-01: one card, row, control and button style for every Settings panel.
+   Every rule is scoped to the refined Settings workspace so the older dialog rules underneath stay inert. */
+
+/* Text: quiet paragraphs, ink headings, no stray body sizes. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel { color: var(--o-reading-ink); font-size: 13px; line-height: 1.5; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(h3, h4, h5) {
+  min-width: 0;
+  margin: 0;
+  color: var(--o-reading-ink);
+  font-family: var(--o-font-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -.01em;
+  overflow-wrap: anywhere;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(h4, h5) { font-size: 13.5px; letter-spacing: normal; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--o-reading-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(small, .settings-row__help) { color: var(--o-reading-muted); font-size: 12px; line-height: 1.5; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel strong { color: var(--o-reading-ink); font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .eyebrow {
+  margin: 0 0 5px;
+  color: var(--o-reading-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--settings-hover);
+  color: var(--o-reading-ink);
+  font-family: var(--o-font-mono);
+  font-size: .92em;
+  overflow-wrap: anywhere;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel p[role="alert"],
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel span[role="alert"] { color: var(--o-danger); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-empty { max-width: none; color: var(--o-reading-muted); font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-footnote { max-width: 70ch; font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-section-title { margin: 0 0 8px 2px; color: var(--o-reading-muted); font-size: 11px; font-weight: 650; letter-spacing: .07em; text-transform: uppercase; }
+
+/* Panels: the page owns the canvas; a panel stacks its intro, cards and notes. */
+.factory-dialog.factory-settings.factory-settings--refined :is(
+  .settings-runtime-dependencies, .factory-settings__providers, .factory-settings__remote, .settings-data
+) {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--o-reading-ink);
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__providers { container: settings-provider / inline-size; }
+
+/* Intro and section headers: words on the left, the section's action on the right. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-header > div { display: grid; gap: 5px; min-width: 0; flex: 1 1 280px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-header > div > p:not(.eyebrow) { color: color-mix(in srgb, var(--o-reading-ink) 78%, var(--o-reading-muted)); font-size: 13.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-header h3 + p { margin-top: 0; }
+
+/* Cards: one quiet surface on the warm canvas. */
+.factory-dialog.factory-settings.factory-settings--refined :is(
+  .settings-card, .factory-settings__unavailable, .factory-settings__support, .settings-data > section, .settings-limits__group
+) {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  margin: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--settings-line);
+  border-radius: 12px;
+  background: var(--settings-card);
+  box-shadow: var(--settings-shadow);
+  color: var(--o-reading-ink);
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-card__title { color: var(--o-reading-ink); font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-card__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--settings-line); }
+/* A legend reads as the card's title; floated, it joins the card's grid instead of its border. */
+.factory-dialog.factory-settings.factory-settings--refined :is(.settings-limits__group, .settings-subsection) > legend {
+  float: left;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  color: var(--o-reading-ink);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  text-transform: none;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-subsection {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 18px 0 0;
+  border: 0;
+  border-top: 1px solid var(--settings-line);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-subsection > legend { margin-bottom: 2px; font-size: 13.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-subsection > p { font-size: 12.5px; }
+
+/* Rows: the setting's words on the left, its control on the right, hairlines between. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 28px;
+  margin: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--settings-line);
+}
+/* The first row under a card's title or top edge needs no rule above it. */
+.factory-dialog.factory-settings.factory-settings--refined :is(.settings-card, .settings-limits__group) > :is(legend + .settings-row, .settings-row:first-child),
+.factory-dialog.factory-settings.factory-settings--refined :is(.settings-card, .settings-limits__group) > legend + :is(ul, ol) > .settings-row:first-child { padding-top: 4px; border-top: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-row__text { display: grid; gap: 3px; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-row__label { color: var(--o-reading-ink); font-size: 13.5px; font-weight: 550; line-height: 1.4; overflow-wrap: anywhere; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-row__help { max-width: 62ch; }
+
+/* Switches: a checkbox drawn as an on/off track, its native semantics kept. */
+.factory-dialog.factory-settings.factory-settings--refined input[type="checkbox"].settings-switch,
+.factory-dialog.factory-settings.factory-settings--refined .settings-switch-button {
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  min-width: 36px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--settings-switch-off);
+  box-shadow: none;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button)::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--settings-knob);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"]) { background: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"])::before { transform: translateX(16px); background: var(--o-reading-rail); }
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button):disabled { cursor: not-allowed; opacity: .45; }
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+
+/* Buttons: one secondary style, a filled primary, and quiet text or icon buttons. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button:not(
+  .factory-openrouter-browser__row, .factory-model-metrics-button, .factory-choice-chip, .settings-switch-button
+) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 13px;
+  border: 1px solid var(--settings-line-strong);
+  border-radius: 8px;
+  background: var(--settings-field);
+  box-shadow: var(--settings-shadow);
+  color: var(--o-reading-ink);
+  font: 500 13px/1.3 var(--o-font-text);
+  letter-spacing: normal;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button:not(
+  .factory-openrouter-browser__row, .factory-model-metrics-button, .factory-choice-chip, .settings-switch-button
+):hover:not(:disabled) { border-color: color-mix(in srgb, var(--o-reading-muted) 60%, var(--o-reading-line)); background: color-mix(in srgb, var(--settings-field) 92%, var(--o-reading-ink)); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button:not(
+  .factory-openrouter-browser__row, .factory-model-metrics-button, .factory-choice-chip, .settings-switch-button
+):disabled { box-shadow: none; cursor: not-allowed; opacity: .45; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(button, summary):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(.factory-settings__provider-primary, button[type="submit"]):not(.factory-openrouter-browser *) {
+  border-color: var(--o-reading-ink);
+  background: var(--o-reading-ink);
+  box-shadow: none;
+  color: var(--o-reading-rail);
+  font-weight: 600;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(.factory-settings__provider-primary, button[type="submit"]):not(.factory-openrouter-browser *):hover:not(:disabled) {
+  border-color: var(--o-reading-ink);
+  background: color-mix(in srgb, var(--o-reading-ink) 86%, var(--o-reading-rail));
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button.settings-icon-button:not(.settings-switch-button) {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--o-reading-muted);
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button.settings-icon-button:not(.settings-switch-button):hover:not(:disabled) { border-color: transparent; background: var(--settings-hover); color: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button.settings-icon-button:not(.settings-switch-button):disabled { opacity: .3; }
+
+/* Fields: one height, one border, a soft focus ring. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--settings-line-strong);
+  border-radius: 8px;
+  background: var(--settings-field);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 3%);
+  color: var(--o-reading-ink);
+  font: 400 13px/1.4 var(--o-font-text);
+  letter-spacing: normal;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input, textarea)::placeholder { color: color-mix(in srgb, var(--o-reading-muted) 80%, transparent); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input:not([type="checkbox"], [type="radio"]), select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--o-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--o-focus) 24%, transparent);
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input, select, textarea):disabled { cursor: not-allowed; opacity: .55; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input, textarea)[aria-invalid="true"] { border-color: var(--o-danger); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel select:not([multiple]) {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23878a80' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 11px center;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel textarea { min-height: 64px; resize: vertical; line-height: 1.5; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel input.settings-number { width: 112px; text-align: right; font-variant-numeric: tabular-nums; }
+.factory-dialog.factory-settings.factory-settings--refined :is(
+  .factory-settings__provider-form, .factory-settings__support, .factory-settings__reachable-address, .factory-settings__pairing-code, .settings-checks__row
+) label { color: var(--o-reading-ink); font-size: 12.5px; font-weight: 550; }
+
+/* Disclosures: a small turning chevron instead of the native triangle. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel summary:not(.factory-settings__provider-card-heading):not(.settings-runtime-dependencies__pack > summary) {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  width: fit-content;
+  min-height: 30px;
+  padding: 3px 4px 3px 2px;
+  border-radius: 6px;
+  color: var(--o-reading-muted);
+  font-size: 13px;
+  font-weight: 550;
+  list-style: none;
+  cursor: pointer;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel summary:not(.factory-settings__provider-card-heading):not(.settings-runtime-dependencies__pack > summary)::-webkit-details-marker { display: none; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel summary:not(.factory-settings__provider-card-heading):not(.settings-runtime-dependencies__pack > summary)::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 5px;
+  height: 5px;
+  margin-left: 3px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel details[open] > summary:not(.factory-settings__provider-card-heading):not(.settings-runtime-dependencies__pack > summary)::before { transform: rotate(45deg); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel summary:not(.factory-settings__provider-card-heading):hover { color: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel details:not(.factory-settings__provider-row, .settings-runtime-dependencies__pack) > :not(summary) { margin-top: 8px; }
+
+/* List cards: rows inside one surface (installed components, providers, servers, computers). */
+.factory-dialog.factory-settings.factory-settings--refined :is(
+  .settings-runtime-dependencies__packs, .factory-settings__provider-list, .factory-settings__provider-profiles, .factory-settings__worker-list
+) {
+  min-width: 0;
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--settings-line);
+  border-radius: 12px;
+  background: var(--settings-card);
+  box-shadow: var(--settings-shadow);
+  list-style: none;
+}
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__provider-profiles, .factory-settings__worker-list) > li {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__provider-profiles, .factory-settings__worker-list) > li + li { border-top: 1px solid var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__provider-profiles, .factory-settings__worker-list) > li > div:last-child:has(button) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+
+/* General: installed components as expandable rows. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack + .settings-runtime-dependencies__pack { border-top: 1px solid var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack > summary { min-height: 52px; padding: 10px 16px 10px 14px; border-radius: 0; gap: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack > summary:hover { background: var(--settings-hover); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--o-reading-bg);
+  color: var(--o-reading-ink);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-copy strong { color: var(--o-reading-ink); font-size: 13.5px; font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-meta { color: var(--o-reading-muted); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-detail { padding: 6px 18px 10px 58px; border-top: 1px solid var(--settings-line); background: color-mix(in srgb, var(--o-reading-bg) 45%, var(--settings-card)); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies .settings-runtime-dependencies__list > div { padding: 8px 0; border-top-color: var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__list dt { color: var(--o-reading-ink); font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__list code { padding: 0; background: transparent; color: var(--o-reading-muted); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__status { color: var(--o-reading-muted); font-size: 12.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__repair {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--o-danger) 30%, var(--settings-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--o-danger) 7%, var(--settings-card));
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__repair p { color: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__actions [role="alert"] { color: var(--o-danger); font-size: 12px; }
+
+/* Agents: providers as one list of expandable rows. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card { border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card + .factory-settings__provider-card { border-top: 1px solid var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading {
+  min-height: 48px;
+  gap: 12px;
+  padding: 12px 18px;
+  border-radius: 0;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading:hover { background: var(--settings-hover); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading :is(h3, h4) { font-size: 14px; font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading strong {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--o-reading-muted) 13%, transparent);
+  color: var(--o-reading-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading strong[data-state="ready"] { background: color-mix(in srgb, var(--o-positive) 13%, transparent); color: var(--o-positive); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading strong[data-state="actionRequired"] { background: color-mix(in srgb, var(--o-warning) 14%, transparent); color: var(--o-warning); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-chevron { grid-column: 3; color: var(--o-reading-muted); font-size: 20px; transition: transform 140ms ease; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-details {
+  gap: 12px;
+  padding: 16px 18px 18px;
+  border-top: 1px solid var(--settings-line);
+  background: color-mix(in srgb, var(--o-reading-bg) 50%, var(--settings-card));
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-facts { gap: 6px 16px; color: var(--o-reading-muted); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--settings-line);
+  border-radius: 12px;
+  background: var(--settings-card);
+  box-shadow: var(--settings-shadow);
+}
+/* A form inside a card is a tinted inset rather than a second card. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-card .factory-settings__provider-form {
+  border-color: var(--settings-line);
+  background: color-mix(in srgb, var(--o-reading-bg) 50%, var(--settings-card));
+  box-shadow: none;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form > button { grid-column: 1 / -1; justify-self: start; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form > [role="alert"] { grid-column: 1 / -1; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form label { display: grid; gap: 6px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form-intro { display: grid; gap: 8px; grid-column: 1 / -1; margin: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-models h5 { font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__providers :is(.factory-settings__provider-models button, .factory-model-metrics-button) { min-height: 44px; border-radius: 999px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__git-source code { overflow-wrap: anywhere; }
+
+/* Endpoint forms (MCP servers, local model servers): the address, its optional key, then both actions in one row. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form:has(> label > input[type="url"]) { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form:has(> label > input[type="url"]) > :is(label, div) { flex: 1 1 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form:has(> label > input[type="url"]) > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form:has(> label > input[type="url"]) > div > span { margin-right: 4px; color: var(--o-reading-ink); font-size: 12.5px; font-weight: 550; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form:has(> label > input[type="url"]) > div > small { flex: 1 1 100%; }
+
+/* The token budget form is itself a card of rows. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-token-budget .factory-settings__provider-form { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 0; padding: 18px 22px; }
+
+/* MCP: servers as rows with a switch; your own servers keep their actions. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__group { display: grid; gap: 0; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  row-gap: 3px;
+  padding: 13px 18px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > :not(button, div) { grid-column: 1; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > .settings-switch-button { grid-column: 2; grid-row: 1 / span 2; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > div:last-child { grid-column: 1 / -1; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > p { display: flex; align-items: center; gap: 7px; font-size: 12.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li > p:first-of-type::before {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--settings-switch-off);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__list > li[data-enabled="true"] > p:first-of-type::before { background: var(--o-positive); }
+/* ADR-481: a bundled browser's window switch sits under its server, ruled off from it. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 20px;
+  row-gap: 2px;
+  margin-top: 9px;
+  padding-top: 10px;
+  border-top: 1px solid var(--settings-line);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window > :not(button) { grid-column: 1; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window > span { font-size: 12.5px; font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window > small { color: var(--o-reading-muted, var(--o-ink-muted)); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__window > .settings-switch-button { grid-column: 2; grid-row: 1 / span 2; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__group > .settings-empty {
+  padding: 18px;
+  border: 1px dashed var(--settings-line-strong);
+  border-radius: 12px;
+  text-align: center;
+}
+
+/* Project GitHub: each source is a card with its status under the title. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__providers.settings-card { gap: 14px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-card > .factory-settings__provider-status[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--o-reading-bg);
+  color: var(--o-reading-ink);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-card > .factory-settings__provider-status[role="status"]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--o-reading-muted); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-card :is(.factory-settings__provider-actions, section[aria-label="GitHub permissions"]) { display: grid; gap: 8px; justify-items: start; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-card section[aria-label="GitHub permissions"] ul { margin: 0; padding-left: 18px; color: var(--o-reading-ink); }
+
+/* Remote machines: a card per job, a quiet list of connected computers. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote > div:first-child { display: grid; gap: 5px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote > div:first-child > p:not(.eyebrow) { color: color-mix(in srgb, var(--o-reading-ink) 78%, var(--o-reading-muted)); font-size: 13.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote-actions { display: grid; gap: 16px; padding: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--o-warning) 40%, var(--settings-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--o-warning) 8%, var(--settings-card));
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote-error p { flex: 1 1 280px; color: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__remote-status { color: var(--o-reading-muted); font-size: 12.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__nearby { gap: 12px; padding-bottom: 20px; }
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__nearby-heading, .factory-settings__nearby-list li, .factory-settings__worker-list li) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__nearby-heading { align-items: flex-start; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__nearby-heading > div { display: grid; gap: 4px; flex: 1 1 260px; }
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__nearby-list, .factory-settings__sharing-profiles ul) { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__nearby-list li { padding: 10px 0; border-top: 1px solid var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined :is(.factory-settings__nearby-list, .factory-settings__worker-list) li > div { display: grid; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__reachable-address,
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__pairing-code { display: grid; gap: 6px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__reachable-address label span { color: var(--o-reading-muted); font-weight: 400; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-remote__share > .factory-settings__connect-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__sharing-profiles {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--settings-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--o-reading-bg) 50%, var(--settings-card));
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__sharing-profiles > div { display: grid; gap: 3px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__sharing-profiles li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid var(--settings-line); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__sharing-profiles li > div { display: grid; gap: 2px; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__pairing-code textarea { font-family: var(--o-font-mono); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__connect-another { display: grid; justify-items: start; gap: 10px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__connect-another > label { color: var(--o-reading-ink); font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__connect-another > textarea { width: 100%; font-family: var(--o-font-mono); font-size: 12px; }
+
+/* Data & support. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support > div:first-child { display: grid; gap: 4px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support form { display: grid; justify-items: start; gap: 14px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support form > label { display: grid; gap: 6px; width: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support form > label input { width: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support form > details { width: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-bounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; margin: 10px 0 2px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-bounds label { display: grid; gap: 6px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--settings-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--o-reading-bg) 50%, var(--settings-card));
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview dl { margin: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; padding-block: 7px; border-top: 1px solid var(--settings-line); font-size: 12.5px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview dt { color: var(--o-reading-muted); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview dd { margin: 0; overflow-wrap: anywhere; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-status:empty { display: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data > section { justify-items: start; gap: 10px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__unavailable { max-width: 72ch; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__backups { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__backups:empty { display: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__backups > li { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--settings-line); border-radius: 10px; background: color-mix(in srgb, var(--o-reading-bg) 50%, var(--settings-card)); overflow-wrap: anywhere; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__confirm { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-data__confirm > p { flex-basis: 100%; line-height: 1.6; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__unavailable { gap: 6px; }
+
+@container settings-provider (max-width: 460px) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-form { grid-template-columns: minmax(0, 1fr); }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-card-heading { column-gap: 8px; }
+}
+@media (max-width: 640px) {
+  .factory-dialog.factory-settings.factory-settings--refined :is(.settings-card, .factory-settings__unavailable, .factory-settings__support, .settings-data > section, .settings-limits__group) { padding: 16px; }
+  /* A switch still fits beside its words; wider controls drop below them. */
+  .factory-dialog.factory-settings.factory-settings--refined .settings-row:not(li):not(:has(> input.settings-switch)) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-width: 520px) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-bounds { grid-template-columns: minmax(0, 1fr); }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__support-preview dl > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+@media (pointer: coarse) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(button:not(.settings-switch-button), summary:not(.factory-settings__provider-card-heading)) { min-height: 44px; }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(button, input, select, textarea, summary)::before,
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(button, input, select, textarea, .factory-settings__provider-chevron) { transition: none; }
+}
+
+.factory-settings__provider-header button[aria-busy="true"] { opacity: 1; cursor: progress; }
+.factory-settings__provider-header button[aria-busy="true"] > svg {
+  animation: provider-refresh-spin 900ms linear infinite;
+}
+@keyframes provider-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .factory-settings__provider-header button[aria-busy="true"] > svg { animation: none; }
+}
+
+/* UI-157: bounded provider catalogue with real detail buttons and comparable prices. */
+.factory-openrouter-browser { min-width: 0; container: openrouter-models / inline-size; }
+.factory-settings__provider-selection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 10px 16px; }
+.factory-settings__provider-selection-actions > span { color: var(--o-muted); margin-right: auto; }
+.factory-openrouter-browser[data-selectable="true"] .factory-openrouter-browser__columns { margin-left: 36px; }
+.factory-openrouter-browser[data-selectable="true"] .factory-openrouter-browser__models > li { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; }
+.factory-settings__provider-models .factory-openrouter-browser__models > li > input[type="checkbox"] { position: static; width: 18px; height: 18px; margin: 0; opacity: 1; clip-path: none; justify-self: center; cursor: pointer; accent-color: var(--o-accent); }
+.factory-openrouter-browser__controls { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto; gap: 12px; align-items: end; }
+.factory-openrouter-browser__controls form { display: flex; gap: 6px; align-items: end; min-width: 0; }
+.factory-openrouter-browser__controls label { display: grid; gap: 5px; min-width: 0; font-size: var(--o-type-caption); }
+.factory-openrouter-browser__controls form label { flex: 1; }
+.factory-openrouter-browser__controls :is(input, select) { min-width: 0; width: 100%; min-height: 36px; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--o-line-strong); border-radius: 7px; background: var(--o-surface); color: var(--o-ink); font: inherit; }
+.factory-openrouter-browser__status { min-height: 20px; margin-block: 14px 8px; color: var(--o-muted); font-size: var(--o-type-caption); }
+.factory-openrouter-browser__columns,
+.factory-dialog.factory-settings.factory-settings--refined .factory-openrouter-browser__row { display: grid; grid-template-columns: minmax(0, 1fr) 88px 88px 108px; gap: 10px; align-items: center; padding: 12px; text-align: right; }
+.factory-openrouter-browser__columns { padding-block: 6px; color: var(--o-muted); font-size: var(--o-type-caption); }
+.factory-openrouter-browser__columns > :first-child { text-align: left; }
+.factory-openrouter-browser__models { list-style: none; margin: 0; padding: 0; border-block: 1px solid var(--o-line); }
+.factory-openrouter-browser__models > li + li { border-top: 1px solid var(--o-line); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-openrouter-browser__row { width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--o-ink); font-variant-numeric: tabular-nums; cursor: pointer; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-openrouter-browser__row:hover { background: var(--o-surface); }
+.factory-openrouter-browser__identity { display: grid; gap: 3px; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.factory-openrouter-browser__identity strong { font-weight: 600; }
+.factory-openrouter-browser__identity small,
+.factory-openrouter-browser__note { color: var(--o-muted); font-size: var(--o-type-caption); line-height: 1.5; }
+.factory-openrouter-browser__mobile-label { display: none; }
+.factory-openrouter-browser__more { margin-top: 12px; }
+.factory-openrouter-browser__metrics > div:last-child { grid-column: 1 / -1; }
+.factory-openrouter-browser :is(form > button, .factory-openrouter-browser__more, [role="alert"] button) { border: 1px solid var(--o-line-strong); background: var(--o-surface); color: var(--o-ink); cursor: pointer; }
+@container openrouter-models (max-width: 680px) {
+  .factory-openrouter-browser__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .factory-openrouter-browser__controls form { grid-column: 1 / -1; }
+  .factory-openrouter-browser__columns { display: none; }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-openrouter-browser__row { grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: left; }
+  .factory-openrouter-browser__identity { grid-column: 1 / -1; }
+  .factory-openrouter-browser__mobile-label { display: block; color: var(--o-muted); font-size: var(--o-type-caption); margin-bottom: 3px; }
+}
+
+/*
+ * ADR-415: adding an API account shows its steps (waiting, running, done or failed) under the form, and each API account is
+ * a provider card that says where it runs.
+ */
+.factory-settings__api-steps {
+  grid-column: 1 / -1;
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--settings-line, var(--o-shell-line));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--o-reading-bg, var(--o-work-surface)) 60%, transparent);
+}
+.factory-settings__api-steps ol { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.factory-settings__api-steps li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding-bottom: 14px; }
+.factory-settings__api-steps li:last-child { padding-bottom: 0; }
+/* The line joining one step's mark to the next. */
+.factory-settings__api-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: 2px;
+  left: 11px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--settings-line, var(--o-shell-line));
+}
+.factory-settings__api-steps li[data-state="done"]:not(:last-child)::after { background: color-mix(in srgb, var(--o-positive) 55%, transparent); }
+.factory-settings__api-step-mark {
+  position: relative;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--settings-line, var(--o-shell-line));
+  border-radius: 50%;
+  background: var(--settings-card, var(--o-work-surface));
+}
+.factory-settings__api-steps li[data-state="active"] .factory-settings__api-step-mark {
+  border-color: color-mix(in srgb, var(--o-accent) 25%, transparent);
+  border-top-color: var(--o-accent);
+  animation: api-step-spin 800ms linear infinite;
+}
+.factory-settings__api-steps li[data-state="done"] .factory-settings__api-step-mark { border-color: var(--o-positive); background: var(--o-positive); }
+.factory-settings__api-steps li[data-state="done"] .factory-settings__api-step-mark::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 7px;
+  width: 5px;
+  height: 10px;
+  border: solid var(--o-bg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.factory-settings__api-steps li[data-state="failed"] .factory-settings__api-step-mark { border-color: var(--o-danger); background: var(--o-danger); }
+.factory-settings__api-steps li[data-state="failed"] .factory-settings__api-step-mark::before,
+.factory-settings__api-steps li[data-state="failed"] .factory-settings__api-step-mark::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 4px;
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--o-bg);
+  transform: rotate(45deg);
+}
+.factory-settings__api-steps li[data-state="failed"] .factory-settings__api-step-mark::after { transform: rotate(-45deg); }
+.factory-settings__api-step-text { display: grid; gap: 3px; min-width: 0; padding-top: 2px; }
+.factory-settings__api-step-text strong { color: var(--o-reading-ink, var(--o-ink)); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.factory-settings__api-steps li[data-state="waiting"] .factory-settings__api-step-text strong { color: var(--o-reading-muted, var(--o-ink-muted)); font-weight: 500; }
+.factory-settings__api-steps li[data-state="active"] .factory-settings__api-step-text strong { color: var(--o-accent); }
+.factory-settings__api-steps li[data-state="failed"] .factory-settings__api-step-text strong { color: var(--o-danger); }
+.factory-settings__api-step-text small { color: var(--o-reading-muted, var(--o-ink-muted)); font-size: 12.5px; line-height: 1.45; }
+.factory-settings__api-step-text p[role="alert"] { margin: 0; color: var(--o-danger); font-size: 12.5px; line-height: 1.45; }
+@keyframes api-step-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .factory-settings__api-steps li[data-state="active"] .factory-settings__api-step-mark { animation: none; border-color: var(--o-accent); }
+}
+
+/* An API account's card: its name, then what it is and where it runs; New marks the one just added. */
+.factory-settings__provider-title { display: grid; gap: 2px; min-width: 0; }
+.factory-settings__provider-title > small { color: var(--o-reading-muted, var(--o-ink-muted)); font-size: 12px; overflow-wrap: anywhere; }
+.factory-settings__provider-badges { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.factory-settings__provider-new {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--o-accent) 15%, transparent);
+  color: var(--o-accent);
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 650;
+}
+.factory-settings__provider-card[data-new="true"] { box-shadow: inset 3px 0 0 var(--o-accent); }
+.factory-endpoint-location {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--o-reading-muted, var(--o-ink-muted)) 14%, transparent);
+  color: var(--o-reading-ink, var(--o-ink));
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.factory-endpoint-location[data-location="remote"] { background: color-mix(in srgb, var(--o-accent) 14%, transparent); color: var(--o-accent); }
+.factory-settings__endpoint-place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.factory-settings__endpoint-place code { color: var(--o-reading-muted, var(--o-ink-muted)); font-size: 12px; overflow-wrap: anywhere; }
+.factory-settings__endpoint-place small { flex: 1 1 100%; color: var(--o-reading-muted, var(--o-ink-muted)); font-size: 12px; }
+.factory-settings__endpoint-models { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.factory-settings__endpoint-models small { color: var(--o-reading-muted, var(--o-ink-muted)); }
+.factory-settings__endpoint-actions { display: flex; flex-wrap: wrap; gap: 8px; }

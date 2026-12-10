@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:provider-account-registry:v1",
+  "title": "Provider account registry v1",
+  "description": "ADR-119 human-only, non-secret provider profile projection. Credential bytes, authorization URLs/codes, cookies, provider output, and browser state are categorically absent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "tenantId", "subjectId", "version", "profiles", "removals"],
+  "properties": {
+    "modelPreferences": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["runtimeKind", "enabledModelIds", "defaultModelId"],
+        "properties": {
+          "runtimeKind": { "enum": ["codex-cli", "claude-code-cli", "github-copilot-cli", "gemini-cli", "qwen-code-cli", "muse-code-cli", "grok-build-cli", "nvidia-kimi-api", "openrouter-api", "ollama-local"] },
+          "enabledModelIds": { "type": "array", "minItems": 0, "maxItems": 4096, "uniqueItems": true, "items": { "type": "string", "maxLength": 128 } },
+          "defaultModelId": { "type": "string", "maxLength": 128 },
+          "imageModelId": { "type": "string", "maxLength": 128 },
+          "imageProviderProfileId": { "type": "string", "maxLength": 128 }
+        }
+      }
+    },
+    "modelCatalogs": {
+      "type": "array", "maxItems": 5,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["runtimeKind", "observedAt", "models"],
+        "properties": {
+          "runtimeKind": { "enum": ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli", "openrouter-api"] },
+          "observedAt": { "$ref": "#/$defs/instant" },
+          "models": {
+            "type": "array", "minItems": 1, "maxItems": 4096,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["id", "label"],
+              "properties": {
+                "id": { "type": "string", "pattern": "^[A-Za-z0-9~][A-Za-z0-9._:/~\\[\\]-]{0,127}$" },
+                "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "description": { "type": "string", "maxLength": 1024 },
+                "controls": {"type": "object", "additionalProperties": false, "minProperties": 1, "properties": {"reasoningEfforts": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}}, "defaultReasoningEffort": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$"}, "speeds": {"type": "array", "maxItems": 2, "uniqueItems": true, "items": {"enum": ["standard", "fast"]}}}}
+              }
+            }
+          }
+        }
+      }
+    },
+    "id": { "$ref": "#/$defs/identifier" },
+    "tenantId": { "$ref": "#/$defs/identifier" },
+    "subjectId": { "$ref": "#/$defs/identifier" },
+    "version": { "type": "integer", "minimum": 1 },
+    "profiles": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/profile" }
+    },
+    "removals": {
+      "type": "array",
+      "maxItems": 1024,
+      "items": { "$ref": "#/$defs/removal" }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "instant": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 64
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "providerKind",
+        "runtimeKind",
+        "label",
+        "authenticationMethod",
+        "driverId",
+        "state",
+        "reason",
+        "credentialPosture",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "providerKind": {
+          "enum": ["openai", "anthropic", "github", "google", "qwen", "muse", "xai", "nvidia", "openrouter", "custom"]
+        },
+        "runtimeKind": {
+          "enum": [
+            "codex-cli",
+            "claude-code-cli",
+            "github-copilot-cli",
+            "gemini-cli",
+            "qwen-code-cli", "muse-code-cli",
+            "grok-build-cli",
+            "nvidia-kimi-api", "openrouter-api", "custom-api"
+          ]
+        },
+        "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountHint": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authenticationMethod": {
+          "enum": ["oauth", "deviceCode", "apiKey", "local"]
+        },
+        "driverId": { "$ref": "#/$defs/identifier" },
+        "state": {
+          "enum": [
+            "notInstalled",
+            "signedOut",
+            "starting",
+            "awaitingHuman",
+            "verifying",
+            "ready",
+            "expired",
+            "cancelled",
+            "rejected",
+            "revoked",
+            "vaultUnavailable",
+            "runtimeUnsupported",
+            "verificationFailed"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "notInstalled",
+            "loginRequired",
+            "loginStarting",
+            "awaitingHuman",
+            "verificationPending",
+            "authenticated",
+            "expired",
+            "cancelled",
+            "rejected",
+            "revoked",
+            "vaultUnavailable",
+            "runtimeUnsupported",
+            "statusUnreadable",
+            "backendUnavailable",
+            "verificationFailed"
+          ]
+        },
+        "runtimeVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "verificationCode": { "enum": ["PROVIDER_VERIFIED", "PROVIDER_API_KEY_INVALID", "PROVIDER_AUTHENTICATION_REJECTED", "PROVIDER_RATE_LIMITED", "PROVIDER_REQUEST_TIMEOUT", "PROVIDER_UNREACHABLE", "PROVIDER_REQUEST_REJECTED", "PROVIDER_RESPONSE_INVALID", "NATIVE_CREDENTIAL_BROKER_TIMEOUT", "NATIVE_CREDENTIAL_ADAPTER_TIMEOUT", "PROVIDER_VERIFICATION_UNAVAILABLE"] },
+        "credentialRef": { "$ref": "#/$defs/identifier" },
+        "vaultVersion": { "type": "integer", "minimum": 1 },
+        "credentialPosture": {
+          "enum": ["notApplicable", "current", "rotationDue", "expired", "unknown"]
+        },
+        "lastVerifiedAt": { "$ref": "#/$defs/instant" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "createdAt": { "$ref": "#/$defs/instant" },
+        "updatedAt": { "$ref": "#/$defs/instant" },
+        "activeSession": { "$ref": "#/$defs/session" },
+        "customEndpoint": {
+          "type": "object", "additionalProperties": false,
+          "required": ["baseUrl", "models", "observedAt"],
+          "properties": {
+            "baseUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+            "observedAt": { "$ref": "#/$defs/instant" },
+            "kind": { "enum": ["local", "api"] },
+            "omittedModels": { "type": "integer", "minimum": 1 },
+            "models": {
+              "type": "array", "minItems": 1, "maxItems": 256,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["id", "upstreamId", "label"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^custom-[a-f0-9]{48}$" },
+                  "upstreamId": { "type": "string", "minLength": 1, "maxLength": 2048 },
+                  "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "contextWindowTokens": { "type": "integer", "minimum": 1 },
+                  "tools": { "type": "boolean" },
+                  "vision": { "type": "boolean" },
+                  "reasoning": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "credentialRef": true },
+            "required": ["credentialRef"]
+          },
+          "then": {
+            "properties": { "vaultVersion": true },
+            "required": ["vaultVersion"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "vaultVersion": true },
+            "required": ["vaultVersion"]
+          },
+          "then": {
+            "properties": { "credentialRef": true },
+            "required": ["credentialRef"]
+          }
+        }
+      ]
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "state", "createdAt", "expiresAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "state": { "enum": ["starting", "awaitingHuman", "verifying"] },
+        "createdAt": { "$ref": "#/$defs/instant" },
+        "expiresAt": { "$ref": "#/$defs/instant" }
+      }
+    },
+    "removal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["providerProfileId", "profileRevision", "removedAt", "auditHash"],
+      "properties": {
+        "providerProfileId": { "$ref": "#/$defs/identifier" },
+        "profileRevision": { "type": "integer", "minimum": 1 },
+        "removedAt": { "$ref": "#/$defs/instant" },
+        "auditHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  }
+}

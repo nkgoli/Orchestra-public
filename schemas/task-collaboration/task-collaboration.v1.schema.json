@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:task-collaboration:v1",
+  "title": "PM-131 bounded technical exchange event payload",
+  "type": "object",
+  "required": ["question"],
+  "properties": {
+    "question": {
+      "type": "object",
+      "required": ["id", "projectId", "sessionId", "contractHash", "sequence", "from", "to", "question", "askedAt", "deadline", "status"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "projectId": {"type": "string", "minLength": 1, "maxLength": 512},
+        "sessionId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "contractHash": {"type": "string", "minLength": 1, "maxLength": 128},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 8},
+        "from": {"$ref": "#/$defs/endpoint"},
+        "to": {"$ref": "#/$defs/endpoint"},
+        "question": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "answer": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "askedAt": {"type": "string", "format": "date-time"},
+        "answeredAt": {"type": "string", "format": "date-time"},
+        "deadline": {"type": "string", "format": "date-time"},
+        "status": {"enum": ["pending", "answered", "acknowledged", "escalated"]},
+        "escalationReason": {"enum": ["requirements_changed", "ownership_changed", "disagreement", "unanswered", "recipient_unavailable"]},
+        "managerReceipt": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"enum": ["answered", "acknowledged"]}}}, "then": {"properties": {"answer": {}, "answeredAt": {}}, "required": ["answer", "answeredAt"]}},
+        {"if": {"properties": {"status": {"const": "escalated"}}}, "then": {"properties": {"escalationReason": {}, "managerReceipt": {}}, "required": ["escalationReason", "managerReceipt"]}}
+      ]
+    }
+  },
+  "$defs": {
+    "endpoint": {
+      "type": "object",
+      "required": ["agentId", "workItemId", "attemptId", "assignmentGeneration"],
+      "properties": {
+        "agentId": {"type": "string", "minLength": 1, "maxLength": 512},
+        "workItemId": {"type": "string", "minLength": 1, "maxLength": 512},
+        "attemptId": {"type": "string", "minLength": 1, "maxLength": 512},
+        "assignmentGeneration": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

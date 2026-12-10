@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-check-run.v1",
+  "title": "ProjectCheckRunView",
+  "description": "ADR-344/P10CHECKS-01: one result's latest check run with each command and the end of its output, read on request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["candidateId", "status", "checks"],
+  "properties": {
+    "candidateId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" },
+    "status": { "enum": ["none", "running", "passed", "failed"], "description": "none: no run yet." },
+    "startedAt": { "type": "string", "maxLength": 64 },
+    "completedAt": { "type": "string", "maxLength": 64 },
+    "checks": { "type": "array", "items": { "$ref": "#/definitions/ProjectCheckRunEntryView" }, "description": "One per check, in order." }
+  },
+  "definitions": {
+    "ProjectCheckRunEntryView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "status"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "command": { "type": "string", "maxLength": 2000, "description": "Absent while the run is still going." },
+        "status": { "enum": ["pending", "passed", "failed", "timedOut", "skipped", "error"] },
+        "exitCode": { "type": "integer" },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "output": { "type": "string", "maxLength": 16384, "description": "The end of the command's combined output." },
+        "outputTruncated": { "type": "boolean", "description": "Earlier output was left out." },
+        "reasonCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$", "description": "Why a command could not run." }
+      }
+    }
+  }
+}

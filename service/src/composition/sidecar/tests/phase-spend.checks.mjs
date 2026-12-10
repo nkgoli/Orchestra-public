@@ -1,0 +1,98 @@
+// ADR-352/PM-107/UI-157: measured usage reaches the Usage dashboard's phase and profile views and a phase review's spend line and forecast.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseCockpitProjection } from "@orchestra/schemas/wire";
+import { parseUsageDashboard } from "@orchestra/schemas/wire/usage";
+import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
+import { FakeOperationalDiagnostics, FakeProjectPlanFactory } from "../../../../../testkit/src/index.mjs";
+import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+
+/** Verify the composed path from the Agent's measured turns to the dashboard and the phase review. */
+export async function verifyContract() {
+  await assertContractCase("ADR-352/PM-107/UI-157: the Agent's measured turns reach the phase and profile views and the phase review's spend and forecast", { timeout: 30000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-phase-spend-"));
+    let context;
+    const runtime = await startSidecar({ dataRoot: root, diagnostics: new FakeOperationalDiagnostics(), workExecutorFactory: async input => {
+      context = input;
+      return {
+        managerTurns: { prepare: async () => {}, decide: async () => ({ kind: "conversation", reply: "Planned." }) },
+        assign: async command => ({ agentId: command.targetAgentId, lineageId: `lineage:${command.targetAgentId}`, attemptId: `attempt:${command.workItemId}`,
+          executorId: "fixture", fence: 1 }),
+        execute: async ({ assignment }) => ({ ...assignment, effectiveIsolation: "fake_by_design", artifactRefs: [], logArtifactRefs: [], summary: "Fixture." }),
+      };
+    } });
+    t.after(async () => { await runtime.close(); await rm(root, { recursive: true, force: true }); });
+    const base = `http://127.0.0.1:${runtime.port}`;
+    const headers = { "x-orchestra-session": runtime.sessionToken, "content-type": "application/json" };
+    const agent = id => ({ id, name: id === "lead" ? "Lead" : "Builder", role: "Engineer", color: "#8f82ff", runtimeKind: "codex-cli" });
+    const created = await fetch(`${base}/projects`, { method: "POST", headers, body: JSON.stringify({ expectedVersion: 1, idempotencyKey: "project-spend",
+      project: { id: "spend", name: "Spend", organization: "Local", environment: "Development", dataClassification: "local", definitionSchemaVersion: 1,
+        team: { manager: agent("lead"), consultants: [agent("builder")] } } }) });
+    assert.equal(created.status, 201, await created.clone().text());
+    assert.equal((await fetch(`${base}/projects/spend/activate`, { method: "POST", headers: { "x-orchestra-session": runtime.sessionToken } })).status, 200);
+    const project = await context.loadProject("spend");
+    const session = context.managerContextBridge.provision({ projectId: "spend", projectRevision: project.revision, agentId: "lead", workspaceRoot: root,
+      runtimeKind: "codex-cli" });
+    await context.managerContextBridge.activate(session.subjectId, { sourceMessageId: "message:plan", attemptId: "manager:plan",
+      contextReceiptId: "receipt:plan", contextReceiptHash: "a".repeat(64), inputAttachments: [] });
+    const tool = async (name, args) => {
+      const response = await fetch(new URL(`/agent/v1/manager/${name}`, context.agentBridgeEndpoint()), { method: "POST",
+        headers: { authorization: `Bearer ${session.bearerToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ requestId: `request:${name}:${JSON.stringify(args).length}`, arguments: args }) });
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json();
+    };
+    const plan = async () => {
+      const response = await fetch(`${base}/client/cockpit?projectId=spend`, { headers });
+      assert.equal(response.status, 200);
+      return parseCockpitProjection((await response.json()).projection).workHierarchy.plan;
+    };
+    let turn = 0;
+    /** One of the Agent's measured model requests, as its runtime reports it. */
+    const agentTurn = (totalTokens, costUsd) => context.captureUsage({ provider: "codex", model: "gpt-6", turnId: `turn-${++turn}`,
+      binding: { tenantId: "local", projectId: "spend", taskId: "manager:lead", attemptId: "manager:plan", workReceiptId: "receipt:plan" },
+      raw: { inputTokens: totalTokens - 100, outputTokens: 100, cacheReadTokens: 0, costUsd, costProvenance: "providerReported" } });
+
+    // Phase 0: the Agent drafts a plan whose next phases plan tasks, measures one turn and submits it; the human approves.
+    const plans = new FakeProjectPlanFactory();
+    await tool("plan_edit", { expectedVersion: 0, ops: plans.gamePlanOps([
+      { op: "addTask", stageId: "features", id: "inventory", title: "Inventory screen", owner: "team" },
+      { op: "addTask", stageId: "features", id: "saves", title: "Save slots", owner: "agent" },
+      { op: "addTask", stageId: "features", id: "playtest", title: "Play the slice", owner: "you" },
+    ]) });
+    agentTurn(500, "0.050000");
+    await tool("submit_stage", { expectedVersion: (await plan()).version, ...plans.stageSubmission() });
+    const planning = await plan();
+    assert.deepEqual(planning.review.spend.next, { stageId: "mechanics", plannedTasks: 1, status: "noHistory" },
+      "approving Phase 0 has no forecast yet: planning says little about building");
+    const approved = await fetch(`${base}/projects/spend/plan/stages/phase-0/decision`, { method: "POST", headers,
+      body: JSON.stringify({ expectedVersion: planning.version, approvalId: planning.review.approvalId, decision: "approve", idempotencyKey: "approve-0" }) });
+    assert.equal(approved.status, 202, await approved.clone().text());
+
+    // Play mechanics: two measured turns, then its review shows what it spent and forecasts App features.
+    agentTurn(1_000, "0.100000");
+    agentTurn(2_000, "0.200000");
+    await tool("submit_stage", { expectedVersion: (await plan()).version, ...plans.stageSubmission({ stageId: "mechanics",
+      summary: "The prototypes are ready to play.", criteria: [{ criterion: "You have played the prototypes and chosen one", met: true, note: "" }] }) });
+    const review = (await plan()).review;
+    assert.equal(review.stageId, "mechanics");
+    assert.deepEqual(review.spend.phase, { requestCount: 2, totalTokens: 3_000, costUsd: "0.300000", costProvenance: "providerReported", taskCount: 0 });
+    assert.deepEqual(review.spend.next, { stageId: "features", plannedTasks: 2, status: "forecast", confidence: "low",
+      tokens: { expected: 6_000 }, costUsd: { expected: "0.600000" }, perTask: { tokens: 3_000, costUsd: "0.300000" }, costProvenance: "providerReported",
+      basis: { stageIds: ["mechanics"], plannedTasks: 1, totalTokens: 3_000, costUsd: "0.300000" } },
+      "the human's own tasks are left out of both the basis and the forecast");
+
+    // The Usage dashboard splits the same spend by phase and by profile.
+    const response = await fetch(`${base}/projects/spend/usage-dashboard?range=all`, { headers });
+    assert.equal(response.status, 200);
+    const dashboard = parseUsageDashboard(await response.json());
+    assert.deepEqual(dashboard.phases.map(({ kind, stageId, number, title, status, requestCount, totalTokens, agentRequestCount }) =>
+      [kind, stageId, number, title, status, requestCount, totalTokens, agentRequestCount]),
+    [["phase", "phase-0", 0, "Planning", "done", 1, 500, 1], ["phase", "mechanics", 1, "Play mechanics", "inReview", 2, 3_000, 2]]);
+    assert.deepEqual(dashboard.profiles.map(({ kind, requestCount, totalTokens, models }) => [kind, requestCount, totalTokens, models]),
+      [["agent", 3, 3_500, ["gpt-6"]]], "a profile whose subagents spent nothing is left out");
+    assert.equal((await fetch(`${base}/projects/spend/usage-dashboard?range=all`)).status, 401);
+  });
+}

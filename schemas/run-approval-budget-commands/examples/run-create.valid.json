@@ -1,0 +1,10 @@
+{
+  "idempotencyKey": "idem_01J9ZKS000000000000000IDM4",
+  "workflowVersionId": "wfv_01J9ZKD2222222222222222WF1",
+  "goal": "Implement the approved feature and return an integration-ready PR.",
+  "inputs": { "repositoryBindingId": "repo_01J9ZKT000000000000000REP1", "baseRef": "refs/heads/main" },
+  "environmentId": "env_01J9ZKU000000000000000ENV1",
+  "budget": { "hardLimit": { "currency": "USD", "amount": "40.00" } },
+  "approvalProfileId": "ap_01J9ZKV000000000000000APR1",
+  "dryRun": false
+}

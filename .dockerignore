@@ -1,0 +1,19 @@
+# ADR-368: the remote chat gateway image (deploy/remote-chat-gateway/Dockerfile) builds from these files only.
+*
+!package.json
+!package-lock.json
+!schemas/
+!service/
+!app/
+!testkit/package.json
+!scripts/check-app-bundle-budget.mjs
+!deploy/remote-chat-gateway/
+**/node_modules
+**/dist
+**/dist-*
+**/.vite
+**/*.log
+app/src-tauri
+service/.sidecar-build
+schemas/test
+deploy/remote-chat-gateway/enrollment-key.txt

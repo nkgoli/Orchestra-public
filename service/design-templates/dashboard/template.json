@@ -1,0 +1,14 @@
+{
+  "id": "dashboard",
+  "name": "Dashboard",
+  "summary": "A studio’s revenue ledger with a six-month collections chart, customer balances, invoice history and billing preferences.",
+  "fits": ["dashboards"],
+  "device": "desktop",
+  "theme": "modern-minimal",
+  "screens": [
+    { "id": "overview", "title": "Overview" },
+    { "id": "customers", "title": "Customers" },
+    { "id": "customer", "title": "Customer" },
+    { "id": "settings", "title": "Settings" }
+  ]
+}

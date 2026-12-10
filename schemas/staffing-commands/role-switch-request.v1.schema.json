@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:role-switch-request:v1",
+  "title": "Role switch request command v1 (human-initiated)",
+  "description": "The STAFF-121 Change-role composer command that initiates a safe-point switch (STAFF-110, baseline 9.10, A4.4 `role_switch.requested` by a human). The requester is derived from the authenticated identity server-side (14.12) and is NOT carried in the body — there is deliberately no AI-origin, volunteer, or auto-switch path (Amendment A4.3/A5.3). Strict ingress validation (`additionalProperties: false`) prevents authority smuggling.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "agentInstanceId", "scope", "expectedRoleAssignmentVersions", "boundary", "failurePolicy", "reasonRef"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "agentInstanceId": { "type": "string", "minLength": 1, "description": "The logical agent whose role set changes; identity persists across the switch (6.8)." },
+    "scope": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "expectedRoleAssignmentVersions": {
+      "type": "array",
+      "description": "Optimistic concurrency: the exact assignment versions the switch was evaluated against (STAFF-114, 14.12).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "version": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "endAssignmentIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "addRoleDefinitionVersionIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "responsibilityChanges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operation", "kind"],
+        "properties": {
+          "operation": { "type": "string", "enum": ["retain", "assign", "release", "transfer"] },
+          "assignmentId": { "type": "string", "minLength": 1 },
+          "kind": { "$ref": "#/$defs/ResponsibilityKind" },
+          "target": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" }
+        }
+      }
+    },
+    "boundary": { "type": "string", "enum": ["NOW_IF_IDLE", "NEXT_TURN", "NEXT_CHECKPOINT", "WORK_ITEM_TRANSITION", "SCHEDULED_TIME"] },
+    "scheduledTime": { "type": "string", "format": "date-time", "description": "Required when boundary = SCHEDULED_TIME." },
+    "failurePolicy": { "type": "string", "enum": ["PAUSE_FOR_DECISION", "TRY_APPROVED_ALTERNATE", "ROLL_BACK_IF_SAFE"] },
+    "targetAcceptanceRequired": { "type": "boolean" },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "boundary": { "const": "SCHEDULED_TIME" } }, "required": ["boundary"] },
+      "then": { "properties": { "scheduledTime": { "type": "string", "format": "date-time" } }, "required": ["scheduledTime"] }
+    }
+  ],
+  "$defs": {
+    "ResponsibilityKind": {
+      "type": "string",
+      "enum": ["ACCOUNTABLE_OWNER", "EXECUTION_OWNER", "CONTRIBUTOR", "REVIEWER", "VERIFIER", "APPROVER", "FACILITATOR", "INCIDENT_COMMANDER", "CONSULTED", "WATCHER"]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+/* The project frame uses the same workspace grid, reading palette and composer during startup. */
+.project-opening__status {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  overflow-y: auto;
+  padding: 12px;
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-ui);
+  text-align: center;
+}
+.project-opening__status p { margin: 0; }
+.factory-chat__timeline + .project-opening__status { flex: 0 1 auto; }
+.project-opening__attachment { display: block; font-size: var(--o-type-caption); overflow-wrap: anywhere; }
+.project-opening__status .service-startup__progress { flex-wrap: wrap; justify-content: center; }
+.project-opening__status .service-startup__progress p span { display: block; font-size: var(--o-type-caption); }
+.project-opening__status h1 { font-size: var(--o-type-body); color: var(--o-reading-ink); }
+.project-opening__status .service-startup__actions { justify-content: center; margin-block: 8px; }
+.factory-workspace .project-opening__chat .factory-chat__composer textarea {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 2px 4px;
+  field-sizing: content;
+  font-family: var(--o-font-text);
+  color: var(--o-reading-ink);
+}
+@media (max-width: 700px) {
+  .project-opening > .factory-rail { width: 48px; flex-basis: 48px; }
+  .project-opening > .factory-rail :is(strong, h2, button span) { display: none; }
+  .project-opening .workspace-toolbar__breadcrumb > span:first-of-type { display: block; }
+}

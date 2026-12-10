@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/execution-failure.v1",
+  "title": "ExecutionFailure",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "stage", "cause", "effect", "recovery", "identity"],
+  "properties": {
+    "version": { "const": 1 },
+    "stage": { "enum": ["admission", "transport", "execution", "reporting", "delivery", "recovery"] },
+    "cause": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" },
+    "effect": { "enum": ["notStarted", "completed", "uncertain"] },
+    "recovery": { "enum": ["none", "retryTransport", "continueReporting", "retryTask", "reconcile"] },
+    "budget": {
+      "type": "object", "additionalProperties": false,
+      "required": ["owner", "attemptsUsed", "maximumAttempts"],
+      "properties": {
+        "owner": { "enum": ["activation", "transport", "reporting", "task"] },
+        "attemptsUsed": { "type": "integer", "minimum": 0 },
+        "maximumAttempts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "identity": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "attemptId": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    }
+  }
+}

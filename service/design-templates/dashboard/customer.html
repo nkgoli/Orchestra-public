@@ -1,0 +1,20 @@
+<div class="app">
+  {{> sidebar active=customers}}
+  <main class="main">
+    <a class="back" href="screen:customers"><svg data-icon="arrow-left"></svg>Customers</a>
+    <header class="page-head"><div><p class="context">Customer account</p><h1>Alder &amp; Vale</h1></div><span class="large-mark">AV</span></header>
+    <div class="account-detail">
+      <section class="invoice">
+        <h2>Outstanding balance</h2><p class="display-number">$3,200</p>
+        <p class="invoice-note">Invoice 1048 · Brand identity retainer</p>
+        <dl class="tally"><div><dt>Issued</dt><dd>May 24, 2026</dd></div><div><dt>Due</dt><dd>June 23, 2026</dd></div><div><dt>Status</dt><dd class="overdue">7 days overdue</dd></div></dl>
+      </section>
+      <section class="account-contact"><h2>Billing contact</h2><strong>Lina Ortiz</strong><p>Accounts payable</p><p>billing@aldervale.example</p><dl class="tally"><div><dt>Terms</dt><dd>Net 30</dd></div><div><dt>Currency</dt><dd>USD</dd></div></dl></section>
+    </div>
+    <section class="ledger-section"><h2>Account history</h2>
+      <ul class="events"><li><time datetime="2026-06-24">Jun 24</time><div><strong>Payment reminder sent</strong><small>To Lina Ortiz</small></div></li>
+        <li><time datetime="2026-05-24">May 24</time><div><strong>Invoice 1048 issued</strong><small>Brand identity retainer · $3,200</small></div></li>
+        <li><time datetime="2026-05-21">May 21</time><div><strong>Invoice 1031 paid</strong><small>April retainer · $3,200</small></div></li></ul>
+    </section>
+  </main>
+</div>

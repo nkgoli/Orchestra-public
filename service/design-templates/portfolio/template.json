@@ -1,0 +1,32 @@
+{
+  "id": "portfolio",
+  "name": "Portfolio",
+  "summary": "A product designer’s work index and an illustrated case study of an offline inspection editor, from field research through the measured result.",
+  "fits": [
+    "marketing",
+    "editorial"
+  ],
+  "device": "desktop",
+  "theme": "catppuccin",
+  "screens": [
+    {
+      "id": "home",
+      "title": "Home"
+    },
+    {
+      "id": "case-study",
+      "title": "Case study"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/portfolio/1.html",
+      "public/examples/templates/portfolio/2.html"
+    ]
+  }
+}

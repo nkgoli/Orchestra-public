@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:agent-attempt:v1",
+  "title": "Agent attempt command v1",
+  "description": "Attempt-level controls (baseline 9.3): retry a node, restart an agent from checkpoint, interrupt an in-flight turn, or steer an active attempt. `retry`/`restart` create a NEW attempt with a stable logical idempotency key; the old attempt becomes terminal. Strict ingress; server derives actor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "agentAttemptId", "expectedVersion", "action"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "agentAttemptId": { "type": "string", "minLength": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 1 },
+    "action": { "type": "string", "enum": ["retry", "restart", "interrupt", "steer"] },
+    "steerMessageRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef", "description": "Required for steer — the typed steering input." },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "const": "steer" } }, "required": ["action"] },
+      "then": { "properties": { "steerMessageRef": { "type": "object" } }, "required": ["steerMessageRef"] }
+    }
+  ]
+}

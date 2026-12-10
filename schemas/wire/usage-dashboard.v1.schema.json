@@ -1,0 +1,289 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/usage-dashboard.v1",
+  "title": "UsageDashboardProjection",
+  "description": "REQ-1/FR-COST-003: server-authored, content-free provider usage dashboard. Every cost figure carries its provenance; unknown and estimated values are labeled and never collapsed into a guessed zero. No credentials, prompts or response content appear here. ADR-347 adds, optionally: the token mix (cache reads and writes, reasoning inside output), each provider's and model's share of the range's tokens, the share of input read from cache, every interval of the range in `trends`, a comparison with the same-length period before the range, and `work` — the range's tokens by the Agent, consultations, the busiest Tasks (titled as Work shows them) and the other Tasks. ADR-352 adds, optionally, `phases` and `profiles`: the range's spend by plan phase and by subagent profile.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "range", "generatedAt", "summary", "trends", "providers", "models"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1 },
+    "range": { "type": "string", "enum": ["24h", "7d", "30d", "all"] },
+    "generatedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "summary": { "$ref": "#/definitions/usageSummary" },
+    "trends": {
+      "type": "array",
+      "maxItems": 400,
+      "items": { "$ref": "#/definitions/usageTrendBucket" }
+    },
+    "providers": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/usageProviderBreakdown" }
+    },
+    "models": {
+      "type": "array",
+      "maxItems": 512,
+      "items": { "$ref": "#/definitions/usageModelBreakdown" }
+    },
+    "providerAccounts": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/definitions/usageProviderAccount" }
+    },
+    "comparison": { "$ref": "#/definitions/usageComparison" },
+    "work": {
+      "type": "array",
+      "maxItems": 16,
+      "items": { "$ref": "#/definitions/usageWorkBreakdown" }
+    },
+    "phases": {
+      "description": "ADR-352: the range's spend by plan phase with spend in it, in plan order, then what fell outside the plan; present when the project has a plan.",
+      "type": "array",
+      "maxItems": 24,
+      "items": { "$ref": "#/definitions/usagePhaseBreakdown" }
+    },
+    "profiles": {
+      "description": "ADR-352: the range's spend by subagent profile, busiest first, with measurements without an owner last.",
+      "type": "array",
+      "maxItems": 40,
+      "items": { "$ref": "#/definitions/usageProfileBreakdown" }
+    }
+  },
+  "definitions": {
+    "costProvenance": {
+      "type": "string",
+      "enum": ["providerReported", "estimated", "unknown", "localZero"]
+    },
+    "usageSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestCount",
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "costUsd",
+        "costProvenance",
+        "unknownCostRequestCount",
+        "estimatedCostRequestCount",
+        "providerReportedCostRequestCount",
+        "localZeroCostRequestCount"
+      ],
+      "properties": {
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "unknownCostRequestCount": { "type": "integer", "minimum": 0 },
+        "estimatedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "providerReportedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "localZeroCostRequestCount": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "cacheReadShare": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+      }
+    },
+    "usageTrendBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bucketStart", "requestCount", "inputTokens", "outputTokens", "totalTokens", "costUsd"],
+      "properties": {
+        "bucketStart": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "usageProviderBreakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "requestCount", "inputTokens", "outputTokens", "totalTokens", "costUsd", "costProvenance"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["openrouter", "ollama", "custom", "nvidia", "codex", "claude", "copilot", "gemini", "qwen", "muse", "grok"] },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "unknownCostRequestCount": { "type": "integer", "minimum": 0 },
+        "estimatedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "providerReportedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "localZeroCostRequestCount": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "tokenShare": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "usageProviderAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "scope",
+        "status",
+        "usageUsd",
+        "usagePeriod",
+        "limitUsd",
+        "remainingUsd",
+        "limitReset",
+        "source",
+        "updatedAt",
+        "detail"
+      ],
+      "properties": {
+        "provider": { "type": "string", "enum": ["openrouter", "ollama", "custom", "nvidia", "codex", "claude", "copilot", "gemini", "qwen", "muse", "grok"] },
+        "scope": { "type": "string", "enum": ["apiKey", "localRuntime"] },
+        "status": { "type": "string", "enum": ["available", "notConfigured", "unavailable"] },
+        "usageUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "usagePeriod": { "type": ["string", "null"], "enum": ["daily", "weekly", "monthly", "all", "observed", null] },
+        "limitUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "remainingUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "limitReset": { "type": ["string", "null"], "enum": ["daily", "weekly", "monthly", null] },
+        "source": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": ["string", "null"], "maxLength": 64 },
+        "detail": { "type": ["string", "null"], "maxLength": 512 }
+      }
+    },
+    "usageModelBreakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model",
+        "requestCount",
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "costUsd",
+        "costProvenance",
+        "pricing",
+        "contextLength",
+        "capabilities",
+        "metadataSource",
+        "metadataUpdatedAt"
+      ],
+      "properties": {
+        "provider": { "type": "string", "enum": ["openrouter", "ollama", "custom", "nvidia", "codex", "claude", "copilot", "gemini", "qwen", "muse", "grok"] },
+        "model": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "inputTokens": { "type": "integer", "minimum": 0 },
+        "outputTokens": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "unknownCostRequestCount": { "type": "integer", "minimum": 0 },
+        "estimatedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "providerReportedCostRequestCount": { "type": "integer", "minimum": 0 },
+        "localZeroCostRequestCount": { "type": "integer", "minimum": 0 },
+        "cacheReadTokens": { "type": "integer", "minimum": 0 },
+        "cacheWriteTokens": { "type": "integer", "minimum": 0 },
+        "reasoningTokens": { "type": "integer", "minimum": 0 },
+        "tokenShare": { "type": "number", "minimum": 0, "maximum": 1 },
+        "pricing": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["inputUsdPerMillion", "outputUsdPerMillion", "source", "updatedAt"],
+          "properties": {
+            "inputUsdPerMillion": { "type": "number", "minimum": 0 },
+            "outputUsdPerMillion": { "type": "number", "minimum": 0 },
+            "source": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "updatedAt": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        },
+        "contextLength": { "type": ["integer", "null"], "minimum": 0 },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "metadataSource": { "type": ["string", "null"], "maxLength": 128 },
+        "metadataUpdatedAt": { "type": ["string", "null"], "maxLength": 64 }
+      }
+    },
+    "usageComparison": {
+      "description": "ADR-347: the same-length period ending where the range begins. A change is (range - previous) / previous and is null when the previous period has nothing to compare with; the spend change is null unless both periods have a spend figure.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "until", "requestCount", "totalTokens", "costUsd", "costProvenance", "requestCountChange", "totalTokensChange", "costChange"],
+      "properties": {
+        "since": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "until": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "requestCountChange": { "type": ["number", "null"] },
+        "totalTokensChange": { "type": ["number", "null"] },
+        "costChange": { "type": ["number", "null"] }
+      }
+    },
+    "usageWorkBreakdown": {
+      "description": "ADR-347: who spent the range's tokens. `agent` is the Agent's own turns, `consultations` the consultations, `task` one of the busiest Tasks, `otherTasks` the remaining Tasks rolled up, and `unattributed` measurements without a Task.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "requestCount", "totalTokens", "costUsd", "costProvenance", "tokenShare"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["agent", "consultations", "task", "otherTasks", "unattributed"] },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "taskCount": { "type": "integer", "minimum": 1 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "tokenShare": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "usagePhaseBreakdown": {
+      "description": "ADR-352: one plan phase's spend in the range, its Tasks and the Agent's own turns while it was the current phase, or (`outsidePlan`) the Tasks filed outside the plan, consultations, unattributed measurements and the Agent's turns before the plan or after its last phase.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "taskCount", "agentRequestCount", "requestCount", "totalTokens", "costUsd", "costProvenance", "tokenShare"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["phase", "outsidePlan"] },
+        "stageId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "number": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["done", "active", "inReview", "next", "later"] },
+        "taskCount": { "type": "integer", "minimum": 0 },
+        "agentRequestCount": { "type": "integer", "minimum": 0 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "tokenShare": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "usageProfileBreakdown": {
+      "description": "ADR-352: one subagent profile's spend in the range: each Task's tokens go to the profile whose subagent owned it when they were spent. `agent` is the Agent's own turns and the Tasks it took itself, `consultations` the consultations, `removedProfiles` profiles no longer on the team, and `unattributed` measurements without an owner.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "models", "taskCount", "requestCount", "totalTokens", "costUsd", "costProvenance", "tokenShare"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["profile", "agent", "consultations", "removedProfiles", "unattributed"] },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "profileCount": { "type": "integer", "minimum": 1 },
+        "models": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "taskCount": { "type": "integer", "minimum": 0 },
+        "requestCount": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "costUsd": { "type": ["string", "null"], "pattern": "^-?[0-9]+(\\.[0-9]+)?$" },
+        "costProvenance": { "$ref": "#/definitions/costProvenance" },
+        "tokenShare": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    }
+  }
+}

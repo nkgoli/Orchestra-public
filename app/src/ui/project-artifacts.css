@@ -1,0 +1,69 @@
+/* File: app/src/ui/project-artifacts.css. ADR-407: a catalog type's artifacts in a dialog opened from the menu bar's Artifacts menu, and an artifact's preview above it. */
+
+/* Both open above the app with styles of their own; Markdown keeps the conversation's. */
+.project-artifacts,
+.project-artifacts__preview { position: fixed; inset: 8vh 8vw; z-index: 100; box-sizing: border-box; width: auto; max-width: 1000px; max-height: 84vh; overflow: auto; padding: 18px 22px; border: 1px solid var(--o-line); border-radius: 12px; background: var(--o-surface); color: var(--o-ink); font-size: var(--o-type-ui); }
+.project-artifacts { max-width: 640px; }
+:is(.project-artifacts, .project-artifacts__preview) header { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+:is(.project-artifacts, .project-artifacts__preview) header > div { flex: 1; min-width: 0; }
+:is(.project-artifacts, .project-artifacts__preview) h2 { margin: 0; font-size: var(--o-type-body); overflow-wrap: anywhere; }
+:is(.project-artifacts, .project-artifacts__preview) header p,
+.project-artifacts__preview > p { margin: 4px 0 0; color: var(--o-ink-muted); font-size: var(--o-type-micro); overflow-wrap: anywhere; }
+:is(.project-artifacts, .project-artifacts__preview) header > button { display: grid; flex: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--o-ink); cursor: pointer; }
+
+/* The list: rows read like the file tree's, not boxes. */
+.project-artifacts__filters { display: flex; gap: 6px; margin: 0 0 8px; }
+.project-artifacts__filters input,
+.project-artifacts__filters select { box-sizing: border-box; height: 30px; padding: 0 8px; border: 1px solid var(--o-line); border-radius: 6px; background: var(--o-surface); color: var(--o-ink); font: inherit; font-size: var(--o-type-caption); }
+.project-artifacts__filters input { flex: 1; min-width: 0; }
+.project-artifacts ul { margin: 0; padding: 0; list-style: none; }
+.project-artifacts__entry,
+.project-artifacts__more,
+.project-artifacts > p > button { border: 0; border-radius: 6px; background: transparent; color: var(--o-ink); font: inherit; cursor: pointer; text-align: left; }
+.project-artifacts__entry { display: grid; gap: 2px; width: 100%; min-width: 0; padding: 7px 8px; }
+.project-artifacts__title,
+.project-artifacts__summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-artifacts__summary,
+.project-artifacts__meta,
+.project-artifacts > p { color: var(--o-ink-muted); font-size: var(--o-type-micro); overflow-wrap: anywhere; }
+.project-artifacts > p { margin: 6px 8px; }
+.project-artifacts > p > button { padding: 2px 8px; border: 1px solid var(--o-line); }
+.project-artifacts__more { margin-top: 4px; padding: 5px 8px; color: var(--o-ink-muted); font-size: var(--o-type-micro); }
+
+/* The preview: a deliverable's files, one of them in place, and a way back. */
+.project-artifacts__preview > p > button,
+.project-artifacts__back,
+.project-artifacts__files button { padding: 4px 10px; border: 1px solid var(--o-line); border-radius: 6px; background: transparent; color: var(--o-ink); font: inherit; cursor: pointer; text-align: left; }
+.project-artifacts__back { margin-bottom: 8px; padding: 4px 6px; border: 0; color: var(--o-ink-muted); font-size: var(--o-type-micro); }
+.project-artifacts__files { margin: 0; padding: 0; list-style: none; }
+.project-artifacts__files button { width: 100%; padding: 5px 6px; border: 0; overflow-wrap: anywhere; }
+.project-artifacts__preview > pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--o-type-caption); }
+.project-artifacts__preview .conversation-markdown { color: var(--o-ink); }
+
+.workspace-document {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  color: var(--o-ink);
+  overflow-wrap: anywhere;
+}
+.workspace-document h2 { margin: 0 0 12px; font-size: var(--o-type-body); }
+.workspace-document > pre { white-space: pre-wrap; font-size: var(--o-type-caption); }
+.workspace-document > p > button { font: inherit; }
+
+:is(.project-artifacts, .project-artifacts__preview) header > button:hover,
+.project-artifacts__entry:hover,
+.project-artifacts__more:hover,
+.project-artifacts > p > button:hover,
+.project-artifacts__preview > p > button:hover,
+.project-artifacts__back:hover,
+.project-artifacts__files button:hover { background: var(--o-surface-soft); }
+:is(.project-artifacts, .project-artifacts__preview) button:focus-visible,
+.project-artifacts input:focus-visible,
+.project-artifacts select:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+
+@media (pointer: coarse) {
+  .project-artifacts__entry { min-height: 44px; }
+  :is(.project-artifacts, .project-artifacts__preview) header > button { width: 40px; height: 40px; }
+}

@@ -1,0 +1,216 @@
+/**
+ * ADR-276: at most six subagent Task turns run at once in a project. A turn waits for a
+ * slot before any durable execution checkpoint, so a queued Task keeps its not-started
+ * state and a restart finds it again. Resumed work (recovery, Agent replies) goes ahead
+ * of new starts; human-directed turns never wait but still count. Waiting changes no
+ * owner, scope or order the Agent chose.
+ *
+ * ADR-293: a turn may name exclusive keys. A model server on this machine or the local
+ * network is one, so its profiles run one turn at a time; a waiting turn blocked only by
+ * its key does not hold up other queued turns. (ADR-356 retired the Conserve tokens
+ * writer key: writers of one shared checkout run in parallel.)
+ */
+import { MAX_PARALLEL_SUBAGENTS } from "../domain/index.js";
+
+// ADR-327: the human sets the per-project limit in Settings; a change admits or holds back queued turns from the next release or start.
+
+/** `resume` and `start` wait for a slot, resumed work first; `immediate` never waits. */
+export type SubagentTurnLane = "resume" | "start" | "immediate";
+
+/** A turn either ran, or was still queued when the service began shutting down. */
+export type SubagentTurnOutcome<T> =
+  | { readonly status: "ran"; readonly value: T }
+  | { readonly status: "closed" };
+
+/** One project's slot use; `queued` lists Task IDs in admission order. */
+export interface SubagentTurnObservation {
+  readonly limit: number;
+  readonly running: number;
+  readonly queued: readonly string[];
+}
+
+interface Waiter {
+  readonly workItemId: string;
+  readonly lane: "resume" | "start";
+  readonly exclusiveKeys: readonly string[];
+  readonly admit: (slot: symbol | undefined) => void;
+}
+
+interface RunningTurn {
+  readonly workItemId: string;
+  readonly exclusiveKeys: readonly string[];
+}
+
+interface ProjectSlots {
+  readonly running: Map<symbol, RunningTurn>;
+  readonly waiting: Waiter[];
+}
+
+/** Per-project admission for subagent Task turns; one instance per sidecar. */
+export class SubagentTurnSlots {
+  readonly #projects = new Map<string, ProjectSlots>();
+  #closed = false;
+
+  /** `changed` is told whenever a project's running or queued turns change; `limit` is read live, so a lowered limit lets running turns finish. */
+  constructor(private readonly options: {
+    readonly limit?: number | (() => number);
+    /** ADR-327: how many turns may hold one exclusive key at once (one by default), such as a local model server's. */
+    readonly keyCapacity?: (key: string) => number;
+    readonly changed?: (projectId: string) => void;
+  } = {}) {}
+
+  /** The limit in force now. */
+  get #limit(): number {
+    const limit = typeof this.options.limit === "function" ? this.options.limit() : this.options.limit;
+    return limit !== undefined && Number.isSafeInteger(limit) && limit >= 1 ? limit : MAX_PARALLEL_SUBAGENTS;
+  }
+
+  /** Run one Task turn under the project's limit and release its slot however the turn ends. */
+  async run<T>(projectId: string, workItemId: string, lane: SubagentTurnLane,
+    turn: () => Promise<T>, exclusiveKey?: string | readonly (string | undefined)[]): Promise<SubagentTurnOutcome<T>> {
+    const keys = [...new Set((Array.isArray(exclusiveKey) ? exclusiveKey : [exclusiveKey])
+      .filter((key): key is string => typeof key === "string"))];
+    const slot = await this.#acquire(projectId, workItemId, lane, keys);
+    if (slot === undefined) return { status: "closed" };
+    try {
+      return { status: "ran", value: await turn() };
+    } finally {
+      this.#release(projectId, slot);
+    }
+  }
+
+  /** Report the project's running count and queued Tasks without changing them. */
+  observe(projectId: string): SubagentTurnObservation {
+    const slots = this.#projects.get(projectId);
+    return {
+      limit: this.#limit,
+      running: slots?.running.size ?? 0,
+      queued: slots?.waiting.map(({ workItemId }) => workItemId) ?? [],
+    };
+  }
+
+  /**
+   * ADR-398: whether every slot stays taken once the named Tasks' turns end, counting the queued turns that would take the
+   * freed slots. A queued turn held back only by another turn's exclusive key takes none, so its slot stays free.
+   */
+  fullWithout(projectId: string, endedWorkItemIds: ReadonlySet<string>): boolean {
+    const slots = this.#projects.get(projectId);
+    if (slots === undefined) return false;
+    const taken: { readonly exclusiveKeys: readonly string[] }[] = [...slots.running.values()]
+      .filter(({ workItemId }) => !endedWorkItemIds.has(workItemId));
+    for (const waiter of slots.waiting) {
+      if (this.#closed || taken.length >= this.#limit) break;
+      if (!endedWorkItemIds.has(waiter.workItemId) && !this.#heldBy(taken, waiter.exclusiveKeys)) taken.push(waiter);
+    }
+    return taken.length >= this.#limit;
+  }
+
+  /** Admit queued turns a raised limit now has room for; the service calls it after the human changes the limit. */
+  admitQueued(): void {
+    for (const [projectId, slots] of [...this.#projects]) {
+      const before = slots.waiting.length;
+      this.#admitWaiting(slots);
+      if (slots.waiting.length !== before) this.options.changed?.(projectId);
+    }
+  }
+
+  /** Remove named waiting turns; their durable activations remain not-started for Resume. */
+  pause(projectId: string, workItemIds: ReadonlySet<string>): void {
+    const slots = this.#projects.get(projectId);
+    if (slots === undefined) return;
+    for (let index = slots.waiting.length - 1; index >= 0; index--) {
+      const waiter = slots.waiting[index]!;
+      if (!workItemIds.has(waiter.workItemId)) continue;
+      slots.waiting.splice(index, 1); waiter.admit(undefined);
+    }
+    this.#forgetIdle(projectId, slots);
+    this.options.changed?.(projectId);
+  }
+
+  /** Stop admitting waiting lanes. Queued turns resolve `closed` without running; running and human-directed turns proceed. */
+  close(): void {
+    this.#closed = true;
+    for (const [projectId, slots] of [...this.#projects]) {
+      const waiting = slots.waiting.splice(0);
+      for (const waiter of waiting) waiter.admit(undefined);
+      this.#forgetIdle(projectId, slots);
+      if (waiting.length > 0) this.options.changed?.(projectId);
+    }
+  }
+
+  /** Occupy a free slot now, or queue behind earlier turns (resumed work ahead of starts). */
+  #acquire(projectId: string, workItemId: string, lane: SubagentTurnLane, exclusiveKeys: readonly string[]): Promise<symbol | undefined> {
+    // A human-directed turn keeps its pre-limit behavior, including during shutdown.
+    if (this.#closed && lane !== "immediate") return Promise.resolve(undefined);
+    const slots = this.#slots(projectId);
+    if (lane === "immediate" || (slots.waiting.length === 0 && slots.running.size < this.#limit && !this.#held(slots, exclusiveKeys))) {
+      const slot = this.#occupy(slots, workItemId, exclusiveKeys);
+      this.options.changed?.(projectId);
+      return Promise.resolve(slot);
+    }
+    return new Promise((admit) => {
+      const waiter: Waiter = { workItemId, lane, exclusiveKeys, admit };
+      const firstStart = lane === "resume" ? slots.waiting.findIndex((entry) => entry.lane === "start") : -1;
+      if (firstStart === -1) slots.waiting.push(waiter);
+      else slots.waiting.splice(firstStart, 0, waiter);
+      this.#admitWaiting(slots);
+      this.options.changed?.(projectId);
+    });
+  }
+
+  /** Free a slot and hand free capacity to queued turns in order. */
+  #release(projectId: string, slot: symbol): void {
+    const slots = this.#projects.get(projectId);
+    if (slots === undefined || !slots.running.delete(slot)) return;
+    this.#admitWaiting(slots);
+    this.#forgetIdle(projectId, slots);
+    this.options.changed?.(projectId);
+  }
+
+  /** Admit queued turns in order while capacity remains, skipping any whose exclusive key is in use. */
+  #admitWaiting(slots: ProjectSlots): void {
+    // Occupy before resolving so a turn arriving meanwhile cannot take the freed slot.
+    for (let index = 0; !this.#closed && index < slots.waiting.length && slots.running.size < this.#limit;) {
+      const next = slots.waiting[index]!;
+      if (this.#held(slots, next.exclusiveKeys)) { index += 1; continue; }
+      slots.waiting.splice(index, 1);
+      next.admit(this.#occupy(slots, next.workItemId, next.exclusiveKeys));
+    }
+  }
+
+  /** Whether any of these exclusive keys is already held by as many running turns as it admits. */
+  #held(slots: ProjectSlots, exclusiveKeys: readonly string[]): boolean {
+    return this.#heldBy([...slots.running.values()], exclusiveKeys);
+  }
+
+  /** Whether any of these exclusive keys is held by as many of these turns as it admits. */
+  #heldBy(turns: readonly { readonly exclusiveKeys: readonly string[] }[], exclusiveKeys: readonly string[]): boolean {
+    return exclusiveKeys.some((key) => {
+      const holders = turns.filter((turn) => turn.exclusiveKeys.includes(key)).length;
+      const capacity = this.options.keyCapacity?.(key) ?? 1;
+      return holders >= (Number.isSafeInteger(capacity) && capacity >= 1 ? capacity : 1);
+    });
+  }
+
+  /** Record one running turn for the Task. */
+  #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = []): symbol {
+    const slot = Symbol(workItemId);
+    slots.running.set(slot, { workItemId, exclusiveKeys });
+    return slot;
+  }
+
+  /** Return the project's slot state, creating it on first use. */
+  #slots(projectId: string): ProjectSlots {
+    let slots = this.#projects.get(projectId);
+    if (slots === undefined) {
+      slots = { running: new Map(), waiting: [] };
+      this.#projects.set(projectId, slots);
+    }
+    return slots;
+  }
+
+  /** Drop an idle project's entry so the map tracks only projects with turns. */
+  #forgetIdle(projectId: string, slots: ProjectSlots): void {
+    if (slots.running.size === 0 && slots.waiting.length === 0) this.#projects.delete(projectId);
+  }
+}

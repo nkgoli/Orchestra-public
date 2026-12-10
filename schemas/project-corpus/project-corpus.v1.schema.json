@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:project-corpus:v1",
+  "title": "Project Corpus durable metadata v1",
+  "oneOf": [
+    { "$ref": "#/$defs/search" },
+    { "$ref": "#/$defs/receipt" }
+  ],
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "locator": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "aggregateType", "aggregateId", "aggregateVersion", "eventPosition"],
+          "properties": {
+            "kind": { "const": "aggregate" },
+            "aggregateType": { "$ref": "#/$defs/identifier" },
+            "aggregateId": { "$ref": "#/$defs/identifier" },
+            "aggregateVersion": { "type": "integer", "minimum": 1 },
+            "eventPosition": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "revision", "blobHash", "relativePath", "startLine", "endLine"],
+          "properties": {
+            "kind": { "const": "repository" },
+            "revision": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "blobHash": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "relativePath": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "startLine": { "type": "integer", "minimum": 1 },
+            "endLine": { "type": "integer", "minimum": 1 },
+            "symbol": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "artifactGeneration", "page"],
+          "properties": {
+            "kind": { "const": "page" },
+            "artifactGeneration": { "$ref": "#/$defs/identifier" },
+            "page": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+            "region": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "documentId", "versionId"],
+          "properties": {
+            "kind": { "const": "document" },
+            "documentId": { "$ref": "#/$defs/identifier" },
+            "versionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "part": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "section": { "type": "string", "minLength": 1, "maxLength": 512 },
+            "anchor": { "type": "string", "minLength": 1, "maxLength": 512 }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceId", "sourceKind", "canonicalObjectId", "sourceVersion", "contentHash", "artifactRef", "provenanceRef", "classification", "locality", "locator", "sourceCreatedAt", "observedAt", "adapterVersion", "parserVersion", "standing"],
+      "properties": {
+        "sourceId": { "$ref": "#/$defs/identifier" },
+        "sourceKind": { "enum": ["projectMemory", "requirementSet", "plan", "jira", "evidence", "artifact", "attachment", "repository", "browserCapture", "pdf", "serenaReference", "projectContext"] },
+        "memoryKey": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" },
+        "canonicalObjectId": { "$ref": "#/$defs/identifier" },
+        "sourceVersion": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "contentHash": { "$ref": "#/$defs/digest" },
+        "artifactRef": { "$ref": "#/$defs/identifier" },
+        "provenanceRef": { "$ref": "#/$defs/identifier" },
+        "classification": { "$ref": "#/$defs/identifier" },
+        "locality": { "$ref": "#/$defs/identifier" },
+        "locator": { "$ref": "#/$defs/locator" },
+        "sourceCreatedAt": { "type": "string", "format": "date-time" },
+        "observedAt": { "type": "string", "format": "date-time" },
+        "adapterVersion": { "$ref": "#/$defs/identifier" },
+        "parserVersion": { "$ref": "#/$defs/identifier" },
+        "standing": { "enum": ["current", "superseded", "disputed"] }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resultId", "order", "source", "bodyHash", "tokenCount", "matchedTerms", "exactPhrase", "inclusionReason"],
+      "properties": {
+        "resultId": { "$ref": "#/$defs/identifier" },
+        "order": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "source": { "$ref": "#/$defs/source" },
+        "bodyHash": { "$ref": "#/$defs/digest" },
+        "tokenCount": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "matchedTerms": { "type": "integer", "minimum": 0 },
+        "exactPhrase": { "type": "boolean" },
+        "embeddingSimilarity": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+        "symbolMatched": { "type": "boolean" },
+        "inclusionReason": { "enum": ["exactPhrase", "symbol", "lexicalTerms", "embedding", "metadata"] }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "operationId", "projectId", "workItemId", "logicalAgentId", "attemptId", "queryHash", "results", "availableLanes", "unavailableLanes"],
+      "properties": {
+        "kind": { "const": "projectCorpusSearch" },
+        "operationId": { "$ref": "#/$defs/identifier" },
+        "projectId": { "$ref": "#/$defs/identifier" },
+        "workItemId": { "$ref": "#/$defs/identifier" },
+        "logicalAgentId": { "$ref": "#/$defs/identifier" },
+        "attemptId": { "$ref": "#/$defs/identifier" },
+        "queryHash": { "$ref": "#/$defs/digest" },
+        "results": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/result" } },
+        "unavailableSources": {
+          "type": "array", "maxItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["sourceKind", "reasonCode"],
+            "properties": {
+              "sourceKind": { "const": "repository" },
+              "reasonCode": { "enum": ["PROJECT_CORPUS_REPOSITORY_UNAVAILABLE", "PROJECT_CORPUS_REPOSITORY_LIMIT_EXCEEDED"] }
+            }
+          }
+        },
+        "availableLanes": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 4,
+          "items": { "enum": ["lexical", "metadata", "embedding", "symbol"] }
+        },
+        "unavailableLanes": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 4,
+          "items": { "enum": ["lexical", "metadata", "embedding", "symbol"] }
+        },
+        "laneVersions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/identifier" }
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "receiptId", "sequence", "rootContextReceiptId", "rootContextReceiptHash", "tenantId", "projectId", "workItemId", "logicalAgentId", "attemptId", "destination", "queryHash", "searchOperationId", "resultId", "source", "bodyHash", "tokenCount", "authorizationVersion", "laneVersions", "deliveredAt", "expiresAt", "manifestHash", "issuer", "keyId", "algorithm", "signature"],
+      "properties": {
+        "kind": { "const": "projectCorpusSupplementalReceipt" },
+        "receiptId": { "$ref": "#/$defs/identifier" },
+        "sequence": { "type": "integer", "minimum": 1 },
+        "rootContextReceiptId": { "$ref": "#/$defs/identifier" },
+        "rootContextReceiptHash": { "$ref": "#/$defs/digest" },
+        "priorSupplementalReceiptHash": { "$ref": "#/$defs/digest" },
+        "tenantId": { "$ref": "#/$defs/identifier" },
+        "projectId": { "$ref": "#/$defs/identifier" },
+        "workItemId": { "$ref": "#/$defs/identifier" },
+        "logicalAgentId": { "$ref": "#/$defs/identifier" },
+        "attemptId": { "$ref": "#/$defs/identifier" },
+        "destination": { "$ref": "#/$defs/identifier" },
+        "queryHash": { "$ref": "#/$defs/digest" },
+        "searchOperationId": { "$ref": "#/$defs/identifier" },
+        "resultId": { "$ref": "#/$defs/identifier" },
+        "source": { "$ref": "#/$defs/source" },
+        "bodyHash": { "$ref": "#/$defs/digest" },
+        "tokenCount": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "authorizationVersion": { "$ref": "#/$defs/identifier" },
+        "laneVersions": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/identifier" } },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "manifestHash": { "$ref": "#/$defs/digest" },
+        "issuer": { "$ref": "#/$defs/identifier" },
+        "keyId": { "$ref": "#/$defs/identifier" },
+        "algorithm": { "const": "Ed25519" },
+        "signature": { "type": "string", "minLength": 32, "maxLength": 256 }
+      }
+    }
+  }
+}

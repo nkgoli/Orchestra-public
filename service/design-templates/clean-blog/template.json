@@ -1,0 +1,30 @@
+{
+  "id": "clean-blog",
+  "name": "Clean blog",
+  "summary": "A quiet serif blog: a photo masthead over a list of posts with their dates and authors, and a link to older posts.",
+  "fits": [
+    "editorial"
+  ],
+  "device": "desktop",
+  "theme": "corporate",
+  "screens": [
+    {
+      "id": "home",
+      "title": "Home"
+    }
+  ],
+  "look": {
+    "font": "newsreader",
+    "headingFont": "ibm-plex-sans"
+  },
+  "source": {
+    "key": "startbootstrap-clean-blog",
+    "name": "Start Bootstrap Clean Blog",
+    "url": "https://github.com/StartBootstrap/startbootstrap-clean-blog",
+    "licence": "MIT",
+    "commit": "1ebc4f8f3b6194335df237a2a7837955a5a4a9aa",
+    "pages": [
+      "dist/index.html"
+    ]
+  }
+}

@@ -1,0 +1,137 @@
+/*
+ * P10COMPOSER-01: who is working is the top line of the message box: each subagent's face with a dot per Task
+ * in the tone of its state, and one Task in words. The whole list opens above the box.
+ */
+.chat-agent-work { min-width: 0; color: var(--o-ink); font: var(--o-type-ui) / 1.4 var(--o-font-ui); }
+.factory-workspace .factory-chat__composer > .chat-agent-work {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin: -2px -4px 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--o-reading-line);
+}
+.factory-chat__composer .chat-agent-work button {
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--o-ink-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+}
+.factory-chat__composer .chat-agent-work button:hover:not(:disabled) { background: var(--o-hover-surface); color: var(--o-ink); }
+.factory-chat__composer .chat-agent-work button:disabled { background: transparent; opacity: .55; }
+.chat-agent-work button:focus-visible, .chat-agent-work summary:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.chat-agent-work summary { color: var(--o-ink-muted); cursor: pointer; font-size: 12px; }
+.chat-agent-work summary:hover { color: var(--o-ink); }
+
+/* The strip: each Task owner's face, one Task in words, then the way into the list. */
+.factory-chat__composer .chat-agent-work .chat-agent-work__strip {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 4px;
+  text-align: left;
+}
+.chat-agent-work__owners { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.chat-agent-work__owner { display: inline-flex; align-items: center; gap: 3px; }
+.chat-agent-work__owner .factory-agent-face { width: 20px; height: 20px; }
+.chat-agent-work__dots { display: inline-flex; align-items: center; gap: 2px; }
+.chat-agent-work__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--o-line-strong); }
+.chat-agent-work__dot[data-tone="working"] { background: var(--o-accent); }
+.chat-agent-work__dot[data-tone="blocked"] { background: var(--o-danger); }
+.chat-agent-work__dot[data-tone="asked"] { background: var(--o-warning); }
+.chat-agent-work__more { margin-left: 2px; color: var(--o-ink-muted); font-size: 11px; }
+.chat-agent-work__spotlight { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.chat-agent-work__spotlight > strong { flex: none; color: var(--o-ink); font-weight: 600; }
+.chat-agent-work__spotlight-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-agent-work__open { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.chat-agent-work__open::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(2px) rotate(-135deg);
+}
+.chat-agent-work[data-open="true"] .chat-agent-work__open::after { transform: translateY(-2px) rotate(45deg); }
+
+/* A status reads as words with a dot for its tone; a running Task spins instead. */
+.chat-agent-work__status { display: inline-flex; flex: none; align-items: center; gap: 5px; color: var(--o-ink-muted); font-size: 11px; }
+.chat-agent-work__status[data-attention="BLOCKED"], .chat-agent-work__status[data-attention="NEEDS_INPUT"], .chat-agent-work__status[data-attention="ESCALATED"],
+.chat-agent-work__status[data-tone="blocked"] { color: var(--o-danger); }
+.chat-agent-work__status[data-tone="blocked"], .chat-agent-work__status[data-tone="asked"] { font-weight: 600; }
+.chat-agent-work__status:not([data-tone="working"])::before { content: ""; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--o-line-strong); }
+.chat-agent-work__status[data-tone="blocked"]::before { background: var(--o-danger); }
+.chat-agent-work__status[data-tone="asked"]::before { background: var(--o-warning); }
+
+/* The list opens above the box, over the conversation, and closes on Escape, its close button or a press outside. */
+.chat-agent-work__panel {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-height: min(55vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 6px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: 14px;
+  background: var(--o-surface);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 14%);
+  text-align: left;
+}
+.chat-agent-work__panel > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0 4px;
+  background: var(--o-surface);
+}
+.chat-agent-work__panel > header > strong { color: var(--o-ink-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.factory-chat__composer .chat-agent-work .chat-agent-work__close { width: 28px; padding: 0; font-size: 18px; line-height: 1; }
+.chat-agent-work__list { margin: 0; padding: 0; list-style: none; }
+/* P10AGENTWORK-01: two lines per Task: who, its state and the Task, then the step or why it is stopped. */
+.chat-agent-work__row { display: flex; align-items: flex-start; gap: 9px; padding: 7px 0; border-top: 1px solid var(--o-line); }
+.chat-agent-work__row > .factory-agent-face { flex: 0 0 22px; width: 22px; height: 22px; margin-top: 1px; }
+.chat-agent-work__copy { flex: 1; min-width: 0; position: relative; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 1px; padding-right: 60px; }
+.chat-agent-work__identity { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.chat-agent-work__identity > strong { font-size: 12px; overflow-wrap: anywhere; }
+.chat-agent-work__task, .chat-agent-work__step { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-agent-work__task { flex: 1 1 160px; min-width: 0; font-size: 13px; }
+.chat-agent-work__step { flex: 1 0 100%; color: var(--o-ink-muted); font-size: 12px; }
+.chat-agent-work__row[data-tone="blocked"] .chat-agent-work__step { color: var(--o-ink); }
+.chat-agent-work__details { flex: 1 0 100%; font-size: 12px; color: var(--o-ink-muted); }
+.chat-agent-work__details summary { position: absolute; top: -4px; right: 0; width: fit-content; padding: 2px 0; }
+.chat-agent-work__details p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-agent-work__details small { display: block; }
+.factory-chat__composer .chat-agent-work .chat-agent-work__details button { display: block; margin: 4px 0 0 -6px; }
+.chat-agent-work__prerequisites { margin: 0 0 6px; padding-left: 18px; }
+@media (max-width: 600px) {
+  .chat-agent-work__task { flex-basis: 100%; }
+  .chat-agent-work__open { font-size: 0; }
+  .factory-chat__composer .chat-agent-work button, .chat-agent-work summary { min-height: 36px; display: flex; align-items: center; }
+}
+
+/* ADR-373: Reset and retry, confirmed once in place. */
+.chat-agent-work__panel header .chat-agent-work__reset-button,
+.chat-agent-work__reset button {
+  font-size: var(--o-type-micro);
+}
+
+.chat-agent-work__reset {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--o-type-micro);
+}

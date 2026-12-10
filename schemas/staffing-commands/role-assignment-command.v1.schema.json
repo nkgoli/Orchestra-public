@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:role-assignment:v1",
+  "title": "Role assignment command v1 (create / suspend / end)",
+  "description": "Human create/suspend/end of a role assignment (STAFF-101). The requester is server-derived (14.12); agents have no staffing authority (STAFF-102). Fresh least-privilege grants are issued on activation and superseded grants revoked (STAFF-112) — that is server behavior, not a field here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "action", "agentInstanceId", "scope", "reasonRef"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "action": { "type": "string", "enum": ["create", "suspend", "end"] },
+    "agentInstanceId": { "type": "string", "minLength": 1 },
+    "scope": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "roleDefinitionVersionId": { "type": "string", "minLength": 1, "description": "Required for create." },
+    "mode": { "type": "string", "enum": ["PRIMARY", "ADDITIONAL", "BACKUP", "ON_CALL"], "description": "Required for create." },
+    "expectedAssignmentVersion": { "type": "integer", "minimum": 1, "description": "Required for suspend/end (optimistic concurrency)." },
+    "effectiveFrom": { "type": "string", "format": "date-time" },
+    "effectiveUntil": { "type": "string", "format": "date-time" },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "const": "create" } }, "required": ["action"] },
+      "then": { "properties": { "roleDefinitionVersionId": { "type": "string", "minLength": 1 }, "mode": { "type": "string" } }, "required": ["roleDefinitionVersionId", "mode"] }
+    },
+    {
+      "if": { "properties": { "action": { "enum": ["suspend", "end"] } }, "required": ["action"] },
+      "then": { "properties": { "expectedAssignmentVersion": { "type": "integer", "minimum": 1 } }, "required": ["expectedAssignmentVersion"] }
+    }
+  ]
+}

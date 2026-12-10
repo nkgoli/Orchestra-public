@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:memory-record:v1",
+  "title": "Memory record v1 (project-scoped)",
+  "description": "A Unified Memory Fabric record (baseline 10.8) narrowed to project scope by Amendment A3. `scope.projectId` is REQUIRED — there is no workspace/org-tier memory plane and no cross-project retrieval path (MEM-101/102). All baseline integrity rules (epistemic states, supersession, tombstoning, expected-version) are retained within the project scope (MEM-103). Additive-only after M0 freeze.",
+  "type": "object",
+  "required": ["id", "version", "scope", "kind", "sourceRef", "content", "provenance", "security", "governance", "semantics", "contentHash"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "agentKey": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$", "description": "Optional stable project-local agent-selected key for discovery and version-safe replacement." },
+    "report": {
+      "type": "object",
+      "description": "Optional service-created Markdown reference (ADR-206). Public memory writes cannot set this field; content holds compact metadata rather than the body.",
+      "required": ["kind", "path", "title", "sha256", "byteLength"],
+      "properties": {
+        "kind": { "const": "projectReport" },
+        "path": { "type": "string", "pattern": "^Reports/[a-f0-9]{64}\\.md$" },
+        "title": { "type": "string", "maxLength": 160 },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "byteLength": { "type": "integer", "minimum": 1, "maximum": 262144 }
+      }
+    },
+    "version": { "type": "integer", "minimum": 1 },
+    "scope": {
+      "type": "object",
+      "required": ["tenantId", "projectId"],
+      "description": "A3: memory binds to exactly one project. `projectId` is required (baseline made it optional); no cross-project scope exists (MEM-101).",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1, "description": "Informational only — memory never spans workspaces (A3)." },
+        "projectId": { "type": "string", "minLength": 1 },
+        "runId": { "type": "string", "minLength": 1 },
+        "taskId": { "type": "string", "minLength": 1 },
+        "channelId": { "type": "string", "minLength": 1 },
+        "agentInstanceId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["goal", "constraint", "assumption", "plan", "task_contract", "work_item_ref", "acceptance_criterion", "claim", "decision", "question", "dissent", "message", "summary", "artifact_ref", "repository_ref", "tool_result", "side_effect", "test_result", "lesson", "procedure", "provider_session_ref"],
+      "description": "`lesson` is a project-scoped lesson only; cross-project/global lesson promotion is removed (MEM-102). `provider_session_ref` is a nonportable opaque continuation capsule, never semantic memory (10.7 layer 6)."
+    },
+    "sourceRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "content": {
+      "type": "object",
+      "required": ["ref", "hash", "mediaType", "bytes"],
+      "description": "Reference into the encrypted content plane; memory references rather than duplicates bytes (10.7).",
+      "properties": {
+        "ref": { "type": "string", "minLength": 1 },
+        "hash": { "type": "string", "minLength": 1 },
+        "mediaType": { "type": "string", "minLength": 1 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["origin", "actor", "createdAt", "derivedFrom"],
+      "properties": {
+        "origin": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "actor": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "modelSnapshotId": { "type": "string", "minLength": 1 },
+        "executorSnapshotId": { "type": "string", "minLength": 1 },
+        "activeRoleAssignmentRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+        "responsibilityAssignmentRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+        "contextManifestId": { "type": "string", "minLength": 1 },
+        "derivedFrom": { "type": "array", "items": { "$ref": "#/$defs/MemoryVersionRef" } }
+      }
+    },
+    "security": {
+      "type": "object",
+      "required": ["classification", "aclSnapshotId", "allowedDestinations", "processingLocations", "retentionPolicyId", "purposeTags"],
+      "description": "Purpose/destination checks are enforced on retrieval (10.10, MEM-103); these fields are the substrate.",
+      "properties": {
+        "classification": { "$ref": "urn:orchestra:schema:common:v1#/$defs/Classification" },
+        "aclSnapshotId": { "type": "string", "minLength": 1 },
+        "allowedDestinations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "processingLocations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "retentionPolicyId": { "type": "string", "minLength": 1 },
+        "purposeTags": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "governance": {
+      "type": "object",
+      "required": ["state"],
+      "description": "Governance acceptance is orthogonal to epistemic confidence (10.8). `committed` is never a synonym for accepted or true.",
+      "properties": {
+        "state": { "type": "string", "enum": ["proposed", "validating", "accepted", "rejected", "tombstoned"] },
+        "decidedBy": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+        "decisionRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "decidedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "semantics": {
+      "type": "object",
+      "required": ["trust", "epistemicStatus"],
+      "properties": {
+        "trust": { "type": "string", "enum": ["trusted_instruction", "authorized_data", "untrusted_data", "quarantined"] },
+        "epistemicStatus": { "type": "string", "enum": ["unverified", "verified", "disputed", "superseded"] },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "validFrom": { "type": "string", "format": "date-time" },
+        "validUntil": { "type": "string", "format": "date-time" },
+        "sourceRevision": { "type": "string", "minLength": 1 },
+        "verificationMethod": { "type": "string", "minLength": 1 }
+      }
+    },
+    "contentHash": { "type": "string", "minLength": 1 }
+  },
+  "$defs": {
+    "MemoryVersionRef": {
+      "type": "object",
+      "required": ["memoryId", "version"],
+      "properties": {
+        "memoryId": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

@@ -1,0 +1,466 @@
+// File: schemas/remote/v1/orchestra_remote.proto. Implements the orchestra remote module for the v1 area.
+
+// File: schemas/remote/v1/orchestra_remote.proto. Implements the orchestra remote module for the v1 area.
+
+syntax = "proto3";
+
+package orchestra.remote.v1;
+
+// FR-REMOTE-003/009 — origin-to-worker protocol contract. The package is the
+// compatibility boundary; unknown fields and unknown enum numbers must be retained or
+// ignored safely. No message in this package authorizes worker-to-worker communication.
+
+message ProtocolVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+enum MessageKind {
+  MESSAGE_KIND_UNKNOWN = 0;
+  MESSAGE_KIND_ACKNOWLEDGEMENT = 1;
+  MESSAGE_KIND_ERROR_RECEIPT = 2;
+  MESSAGE_KIND_NODE_HELLO = 3;
+  MESSAGE_KIND_CAPABILITY_ADVERTISEMENT = 4;
+  MESSAGE_KIND_TASK_OFFER = 5;
+  MESSAGE_KIND_TASK_ACCEPTED = 6;
+  MESSAGE_KIND_TASK_DECLINED = 7;
+  MESSAGE_KIND_LEASE_GRANTED = 8;
+  MESSAGE_KIND_LEASE_RENEWED = 9;
+  MESSAGE_KIND_LEASE_REVOKED = 10;
+  MESSAGE_KIND_PROJECT_CONTEXT_GRANTED = 11;
+  MESSAGE_KIND_CONTEXT_EXPANSION_REQUESTED = 12;
+  MESSAGE_KIND_CONTEXT_EXPANSION_GRANTED = 13;
+  MESSAGE_KIND_CONTEXT_EXPANSION_DENIED = 14;
+  MESSAGE_KIND_WORK_STARTED = 15;
+  MESSAGE_KIND_AGENT_OUTPUT_EVENT = 16;
+  MESSAGE_KIND_TASK_NOTIFICATION = 17;
+  MESSAGE_KIND_MANAGER_ANSWER = 18;
+  MESSAGE_KIND_DISCUSSION_TURN_OFFER = 19;
+  MESSAGE_KIND_DISCUSSION_TURN_SUBMITTED = 20;
+  MESSAGE_KIND_CHECKPOINT_CREATED = 21;
+  MESSAGE_KIND_HEARTBEAT = 22;
+  MESSAGE_KIND_ATTEMPT_CANCELLED = 23;
+  MESSAGE_KIND_CONTENT_MANIFEST_OFFERED = 24;
+  MESSAGE_KIND_CONTENT_CHUNK_REQUESTED = 25;
+  MESSAGE_KIND_CONTENT_CHUNK_COMMITTED = 26;
+  MESSAGE_KIND_RESULT_PACKAGE_SUBMITTED = 27;
+}
+
+message Envelope {
+  string message_id = 1;
+  string idempotency_key = 2;
+  string organization_id = 3;
+  string project_id = 4;
+  string sender_peer_id = 5;
+  string recipient_peer_id = 6;
+  string correlation_id = 7;
+  string causation_id = 8;
+  uint64 sender_sequence = 9;
+  int64 issued_at_unix_ms = 10;
+  int64 expires_at_unix_ms = 11;
+  ProtocolVersion protocol_version = 12;
+  bytes authorization_token = 13;
+  MessageKind message_kind = 14;
+  bytes payload = 15;
+  bytes payload_sha256 = 16;
+  string signing_key_id = 17;
+  bytes signature = 18;
+}
+
+enum ReceiptDisposition {
+  RECEIPT_DISPOSITION_UNKNOWN = 0;
+  RECEIPT_DISPOSITION_COMMITTED = 1;
+  RECEIPT_DISPOSITION_DUPLICATE = 2;
+  RECEIPT_DISPOSITION_REJECTED = 3;
+}
+
+message Acknowledgement {
+  string message_id = 1;
+  string idempotency_key = 2;
+  uint64 committed_sender_sequence = 3;
+  ReceiptDisposition disposition = 4;
+  string receipt_code = 5;
+}
+
+message ErrorReceipt {
+  string message_id = 1;
+  string error_code = 2;
+  bool retryable_same_authority = 3;
+  ProtocolVersion supported_minimum = 4;
+  ProtocolVersion supported_maximum = 5;
+}
+
+enum OperatingSystem {
+  OPERATING_SYSTEM_UNKNOWN = 0;
+  OPERATING_SYSTEM_WINDOWS = 1;
+  OPERATING_SYSTEM_LINUX = 2;
+  OPERATING_SYSTEM_MACOS = 3;
+}
+
+enum RuntimeReadiness {
+  RUNTIME_READINESS_UNKNOWN = 0;
+  RUNTIME_READINESS_ENROLLED = 1;
+  RUNTIME_READINESS_PROVISIONING = 2;
+  RUNTIME_READINESS_AVAILABLE = 3;
+  RUNTIME_READINESS_STARTING_MODEL = 4;
+  RUNTIME_READINESS_WORKING = 5;
+  RUNTIME_READINESS_NEEDS_ATTENTION = 6;
+  RUNTIME_READINESS_OFFLINE = 7;
+  RUNTIME_READINESS_REVOKED = 8;
+}
+
+message ResourceCapacity {
+  uint32 logical_cpu_count = 1;
+  uint64 memory_bytes = 2;
+  uint64 disk_available_bytes = 3;
+  uint64 accelerator_memory_bytes = 4;
+}
+
+message AgentRuntimeCapability {
+  string runtime_id = 1;
+  string agent_backend_contract_version = 2;
+  string runtime_kind = 3;
+  string executable_identity_sha256 = 4;
+  string runtime_version = 5;
+  string adapter_version = 6;
+  repeated string model_ids = 7;
+  repeated string reasoning_profiles = 8;
+  repeated string skill_ids = 9;
+  repeated string tool_capabilities = 10;
+  string sandbox_profile = 11;
+  RuntimeReadiness readiness = 12;
+  string capability_digest_sha256 = 13;
+}
+
+message NodeHello {
+  string worker_node_id = 1;
+  string peer_id = 2;
+  string enrollment_id = 3;
+  uint64 enrollment_generation = 4;
+  OperatingSystem operating_system = 5;
+  string worker_host_version = 6;
+  ProtocolVersion minimum_protocol = 7;
+  ProtocolVersion maximum_protocol = 8;
+  int64 observed_at_unix_ms = 9;
+}
+
+message CapabilityAdvertisement {
+  string worker_node_id = 1;
+  string capability_snapshot_id = 2;
+  uint64 capability_generation = 3;
+  ResourceCapacity resources = 4;
+  repeated AgentRuntimeCapability runtimes = 5;
+  repeated string security_labels = 6;
+  repeated string data_residency_labels = 7;
+  string snapshot_sha256 = 8;
+  int64 observed_at_unix_ms = 9;
+}
+
+message AttemptCoordinates {
+  string task_id = 1;
+  string work_item_id = 2;
+  string attempt_id = 3;
+  string worker_node_id = 4;
+  string runtime_id = 5;
+  uint64 assignment_generation = 6;
+}
+
+message LeaseCoordinates {
+  string lease_id = 1;
+  uint64 lease_generation = 2;
+  int64 issued_at_unix_ms = 3;
+  int64 expires_at_unix_ms = 4;
+  int64 renew_after_unix_ms = 5;
+}
+
+message TaskOffer {
+  AttemptCoordinates attempt = 1;
+  string task_packet_id = 2;
+  string task_packet_sha256 = 3;
+  string selected_runtime_capability_sha256 = 4;
+  string dispatch_explanation_ref = 5;
+  string project_context_grant_id = 6;
+  uint64 project_context_grant_version = 7;
+  int64 offer_expires_at_unix_ms = 8;
+}
+
+message TaskAccepted {
+  AttemptCoordinates attempt = 1;
+  string task_offer_message_id = 2;
+  string accepted_capability_sha256 = 3;
+}
+
+message TaskDeclined {
+  AttemptCoordinates attempt = 1;
+  string task_offer_message_id = 2;
+  string reason_code = 3;
+}
+
+message LeaseGranted {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string project_context_grant_sha256 = 3;
+  repeated string allowed_actions = 4;
+  bytes lease_capability_token = 5;
+}
+
+message LeaseRenewed {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+}
+
+message LeaseRevoked {
+  AttemptCoordinates attempt = 1;
+  string lease_id = 2;
+  uint64 lease_generation = 3;
+  string reason_code = 4;
+}
+
+enum ProjectContextMode {
+  PROJECT_CONTEXT_MODE_UNKNOWN = 0;
+  PROJECT_CONTEXT_MODE_PARTIAL = 1;
+  PROJECT_CONTEXT_MODE_FULL_PROJECT = 2;
+  PROJECT_CONTEXT_MODE_GIT_NATIVE = 3;
+  PROJECT_CONTEXT_MODE_INCREMENTAL = 4;
+}
+
+message ResourceBudgets {
+  uint64 input_token_limit = 1;
+  uint64 output_token_limit = 2;
+  uint64 duration_limit_ms = 3;
+  uint64 cpu_time_limit_ms = 4;
+  uint64 memory_limit_bytes = 5;
+  uint64 disk_limit_bytes = 6;
+  uint64 transfer_limit_bytes = 7;
+  uint64 result_limit_bytes = 8;
+  string monetary_currency = 9;
+  string monetary_decimal_limit = 10;
+}
+
+message ProjectContextGranted {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string grant_id = 3;
+  uint64 grant_version = 4;
+  ProjectContextMode mode = 5;
+  string base_repository_id = 6;
+  string base_revision = 7;
+  repeated string read_paths = 8;
+  repeated string write_paths = 9;
+  repeated string allowed_tools = 10;
+  repeated string allowed_network_targets = 11;
+  repeated string secret_reference_ids = 12;
+  repeated string required_check_ids = 13;
+  string task_packet_sha256 = 14;
+  string project_package_manifest_id = 15;
+  string project_package_manifest_sha256 = 16;
+  ResourceBudgets budgets = 17;
+  string policy_version = 18;
+  string grant_sha256 = 19;
+  bytes issuer_signature = 20;
+}
+
+message ContextExpansionRequested {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string current_grant_id = 3;
+  uint64 current_grant_version = 4;
+  string question_message_id = 5;
+  repeated string requested_resource_refs = 6;
+  string bounded_reason_code = 7;
+}
+
+message ContextExpansionGranted {
+  AttemptCoordinates attempt = 1;
+  string request_message_id = 2;
+  ProjectContextGranted replacement_grant = 3;
+}
+
+message ContextExpansionDenied {
+  AttemptCoordinates attempt = 1;
+  string request_message_id = 2;
+  string decision_message_id = 3;
+  string reason_code = 4;
+}
+
+message WorkStarted {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string project_package_manifest_sha256 = 3;
+  string runtime_capability_sha256 = 4;
+  int64 started_at_unix_ms = 5;
+}
+
+enum AgentOutputKind {
+  AGENT_OUTPUT_KIND_UNKNOWN = 0;
+  AGENT_OUTPUT_KIND_PUBLIC_COMMENTARY = 1;
+  AGENT_OUTPUT_KIND_ASSISTANT_VISIBLE = 2;
+  AGENT_OUTPUT_KIND_SAFE_TOOL_ACTIVITY = 3;
+  AGENT_OUTPUT_KIND_WORKING_FILE = 4;
+  AGENT_OUTPUT_KIND_FINAL_RESPONSE = 5;
+}
+
+message AgentOutputEvent {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string turn_id = 3;
+  uint64 output_sequence = 4;
+  AgentOutputKind output_kind = 5;
+  bytes content_utf8 = 6;
+  string content_sha256 = 7;
+  bool committed = 8;
+  int64 occurred_at_unix_ms = 9;
+}
+
+enum TaskNotificationKind {
+  TASK_NOTIFICATION_KIND_UNKNOWN = 0;
+  TASK_NOTIFICATION_KIND_QUESTION = 1;
+  TASK_NOTIFICATION_KIND_BLOCKED = 2;
+  TASK_NOTIFICATION_KIND_COMPLETION = 3;
+}
+
+message TaskNotification {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  TaskNotificationKind notification_kind = 3;
+  string source_message_id = 4;
+  bytes summary_utf8 = 5;
+  repeated string artifact_refs = 6;
+  repeated string check_refs = 7;
+  repeated string evidence_refs = 8;
+  repeated string risk_refs = 9;
+  string result_package_manifest_id = 10;
+  string result_package_manifest_sha256 = 11;
+}
+
+message ManagerAnswer {
+  AttemptCoordinates attempt = 1;
+  string source_notification_message_id = 2;
+  string manager_message_id = 3;
+  bytes answer_utf8 = 4;
+  uint64 inspected_task_version = 5;
+}
+
+message DiscussionTurnOffer {
+  string discussion_id = 1;
+  string participant_agent_id = 2;
+  string runtime_id = 3;
+  uint32 round = 4;
+  uint32 maximum_rounds = 5;
+  string terms_sha256 = 6;
+  string prior_public_transcript_sha256 = 7;
+  bytes bounded_prompt_utf8 = 8;
+}
+
+message DiscussionTurnSubmitted {
+  string discussion_id = 1;
+  string participant_agent_id = 2;
+  uint32 round = 3;
+  string response_id = 4;
+  bytes public_position_utf8 = 5;
+  string public_position_sha256 = 6;
+}
+
+message CheckpointCreated {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string checkpoint_id = 3;
+  string parent_checkpoint_id = 4;
+  string context_grant_sha256 = 5;
+  string workspace_manifest_sha256 = 6;
+  string continuation_compatibility_sha256 = 7;
+  uint64 last_received_origin_sequence = 8;
+  uint64 last_committed_worker_sequence = 9;
+  int64 created_at_unix_ms = 10;
+}
+
+message Heartbeat {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  RuntimeReadiness runtime_readiness = 3;
+  string current_checkpoint_id = 4;
+  uint64 last_received_origin_sequence = 5;
+  uint64 last_committed_worker_sequence = 6;
+  int64 observed_at_unix_ms = 7;
+}
+
+message AttemptCancelled {
+  AttemptCoordinates attempt = 1;
+  string lease_id = 2;
+  uint64 lease_generation = 3;
+  string reason_code = 4;
+}
+
+enum ContentPackageKind {
+  CONTENT_PACKAGE_KIND_UNKNOWN = 0;
+  CONTENT_PACKAGE_KIND_PROJECT = 1;
+  CONTENT_PACKAGE_KIND_RESULT = 2;
+  CONTENT_PACKAGE_KIND_CHECKPOINT = 3;
+  CONTENT_PACKAGE_KIND_EVIDENCE = 4;
+}
+
+enum ContentEntryKind {
+  CONTENT_ENTRY_KIND_UNKNOWN = 0;
+  CONTENT_ENTRY_KIND_REGULAR_FILE = 1;
+  CONTENT_ENTRY_KIND_DIRECTORY = 2;
+  CONTENT_ENTRY_KIND_SYMBOLIC_LINK = 3;
+}
+
+message ContentEntry {
+  string normalized_relative_path = 1;
+  ContentEntryKind entry_kind = 2;
+  uint64 byte_length = 3;
+  string content_sha256 = 4;
+  repeated string chunk_sha256 = 5;
+  bool executable = 6;
+}
+
+message ContentManifest {
+  string manifest_id = 1;
+  ContentPackageKind package_kind = 2;
+  AttemptCoordinates attempt = 3;
+  LeaseCoordinates lease = 4;
+  string context_grant_id = 5;
+  uint64 context_grant_version = 6;
+  string base_repository_id = 7;
+  string base_revision = 8;
+  repeated ContentEntry entries = 9;
+  uint64 total_file_count = 10;
+  uint64 total_byte_length = 11;
+  uint64 chunk_byte_limit = 12;
+  string policy_version = 13;
+  string manifest_sha256 = 14;
+  string signing_key_id = 15;
+  bytes issuer_signature = 16;
+}
+
+message ContentManifestOffered {
+  ContentManifest manifest = 1;
+}
+
+message ContentChunkRequested {
+  string manifest_id = 1;
+  string content_sha256 = 2;
+  string chunk_sha256 = 3;
+  uint32 chunk_index = 4;
+}
+
+message ContentChunkCommitted {
+  string manifest_id = 1;
+  string content_sha256 = 2;
+  string chunk_sha256 = 3;
+  uint32 chunk_index = 4;
+  bytes chunk_bytes = 5;
+}
+
+message ResultPackageSubmitted {
+  AttemptCoordinates attempt = 1;
+  LeaseCoordinates lease = 2;
+  string result_manifest_id = 3;
+  string result_manifest_sha256 = 4;
+  string task_notification_message_id = 5;
+  string base_revision = 6;
+  string resulting_tree_sha256 = 7;
+  repeated string evidence_manifest_ids = 8;
+  int64 submitted_at_unix_ms = 9;
+}

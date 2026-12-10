@@ -1,0 +1,24 @@
+<main class="stage">
+  <div class="stars"></div>
+  <header class="panel-top">
+    <a class="btn" href="screen:title"><svg data-icon="arrow-left"></svg>Back</a>
+    <h1>Choose a level</h1>
+    <span class="badge badge-accent"><svg data-icon="star"></svg>27 of 54 stars</span>
+  </header>
+  <nav class="worlds"><span class="chip">I. The Meadow</span><span class="chip">II. The Mines</span><span class="chip chip-on">III. The Ember Peaks</span><span class="chip">IV. The Hollow</span></nav>
+  <section class="level-grid">
+    <a class="level" href="screen:hud"><span class="num">1</span><span class="stars-row">{{> star}}{{> star}}{{> star}}</span></a>
+    <a class="level" href="screen:hud"><span class="num">2</span><span class="stars-row">{{> star}}{{> star}}{{> star}}</span></a>
+    <a class="level" href="screen:hud"><span class="num">3</span><span class="stars-row">{{> star}}{{> star}}<svg class="off" data-icon="star"></svg></span></a>
+    <a class="level" href="screen:hud"><span class="num">4</span><span class="stars-row">{{> star}}{{> star}}{{> star}}</span></a>
+    <a class="level" href="screen:hud"><span class="num">5</span><span class="stars-row">{{> star}}<svg class="off" data-icon="star"></svg><svg class="off" data-icon="star"></svg></span></a>
+    <a class="level current" href="screen:hud"><span class="num">6</span><span class="small strong">Next up</span></a>
+    <span class="level locked"><span class="num">7</span><svg data-icon="lock"></svg></span>
+    <span class="level locked"><span class="num">8</span><svg data-icon="lock"></svg></span>
+    <span class="level locked"><span class="num">9</span><svg data-icon="lock"></svg></span>
+    <span class="level locked"><span class="num">10</span><svg data-icon="lock"></svg></span>
+    <span class="level locked"><span class="num">11</span><svg data-icon="lock"></svg></span>
+    <span class="level locked"><span class="num">12</span><svg data-icon="crown"></svg></span>
+  </section>
+  <footer class="foot-bar"><a class="btn btn-lg" href="screen:settings"><svg data-icon="settings"></svg>Settings</a><a class="btn btn-primary btn-lg" href="screen:hud"><svg data-icon="play"></svg>Play level 6</a></footer>
+</main>

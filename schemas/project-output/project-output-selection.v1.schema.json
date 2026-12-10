@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:project-output-selection:v1",
+  "title": "Explicit accepted Task output selection (PM-134/UI-169/NFR-COMP-001)",
+  "oneOf": [{ "$ref": "#/$defs/command" }, { "$ref": "#/$defs/selection" }],
+  "$defs": {
+    "coordinate": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,511}$" },
+    "revision": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "reference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["workItemId", "submissionId", "outputRevision"],
+      "properties": { "workItemId": { "$ref": "#/$defs/coordinate" }, "submissionId": { "$ref": "#/$defs/coordinate" }, "outputRevision": { "$ref": "#/$defs/revision" } }
+    },
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["action", "clientRef", "workItemId", "submissionId", "outputRevision", "expectedTaskVersion", "expectedOutputVersion", "expectedOutputRevision", "reason"],
+      "properties": {
+        "action": { "const": "promoteOutput" }, "clientRef": { "$ref": "#/$defs/coordinate" },
+        "workItemId": { "$ref": "#/$defs/coordinate" }, "submissionId": { "$ref": "#/$defs/coordinate" }, "outputRevision": { "$ref": "#/$defs/revision" },
+        "expectedTaskVersion": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "expectedOutputVersion": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "expectedOutputRevision": { "anyOf": [{ "$ref": "#/$defs/revision" }, { "type": "null" }] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "\\S", "not": { "pattern": "\\u0000" } }
+      }
+    },
+    "selection": {
+      "type": "object", "additionalProperties": false, "required": ["result", "command"],
+      "properties": { "result": { "$ref": "#/$defs/reference" }, "command": { "$ref": "#/$defs/command" } }
+    }
+  }
+}

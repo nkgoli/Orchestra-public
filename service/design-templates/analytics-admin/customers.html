@@ -1,0 +1,268 @@
+<div class="font-sans antialiased group flex h-screen overflow-hidden bg-gray-50">
+    <div aria-hidden="true" class="fixed inset-0 z-30 hidden bg-gray-900-50 max-lg_group-data-_sidebareqopen_block"></div>
+    <div id="app-sidebar" class="fixed inset-y-0 start-0 z-40 flex w-64 -translate-x-full flex-col justify-between overflow-y-auto border-e border-gray-200 bg-white transition-_transform_visibility duration-300 group-data-_sidebareqopen_translate-x-0 max-lg_invisible max-lg_group-data-_sidebareqopen_visible lg_static lg_shrink-0 lg_translate-x-0 max-lg_rtl_translate-x-full max-lg_rtl_group-data-_sidebareqopen_translate-x-0">
+      <div class="p-4">
+        <span class="grid h-12 w-32 place-content-center rounded-lg bg-gray-100 text-sm text-gray-600">
+          Logo
+        </span>
+        <nav aria-label="Dashboard" class="mt-4">
+          <ul class="space-y-1">
+            <li>
+              <a href="screen:overview" class="block rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+                Overview
+              </a>
+            </li>
+            <li>
+              <a href="screen:customers" aria-current="page" class="block rounded-lg bg-gray-100 px-4 py-2 text-sm font-medium text-gray-900 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+                Customers
+              </a>
+            </li>
+            <li>
+              <a href="screen:orders" class="block rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+                Orders
+              </a>
+            </li>
+            <li>
+              <a href="screen:billing" class="block rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+                Billing
+              </a>
+            </li>
+            <li>
+              <a href="screen:settings" class="block rounded-lg px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover_bg-gray-100 hover_text-gray-900 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+                Settings
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <div class="sticky inset-x-0 bottom-0 border-t border-gray-200">
+        <a class="flex items-center gap-2 bg-white p-4 transition-colors hover_bg-gray-50 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-inset">
+          <span class="tpl-art tpl-round size-10 rounded-full object-cover" role="img" aria-label="Priya Natarajan" data-picture="picture-1" data-ratio="1:1"></span>
+          <p class="text-xs text-gray-900">
+            <strong class="block font-medium">Priya Natarajan</strong>
+            <span class="text-gray-600">priya@orbitly.com</span>
+          </p>
+        </a>
+      </div>
+    </div>
+    <div class="flex flex-1 flex-col overflow-y-auto">
+      <header class="flex items-center justify-between gap-4 border-b border-gray-200 bg-white px-6 py-4">
+        <div class="flex items-center gap-4">
+          <button type="button" id="sidebar-toggle" aria-expanded="false" aria-controls="app-sidebar" class="rounded-md p-2 text-gray-600 transition-colors hover_bg-gray-100 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-offset-2 lg_hidden">
+            <span class="sr-only">Toggle menu</span>
+            <svg aria-hidden="true" class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"></path>
+            </svg>
+          </button>
+          <h1 class="text-lg font-semibold text-gray-900">Customers</h1>
+        </div>
+        <a class="rounded-md bg-gray-900 px-4 py-2 text-sm font-medium text-white transition-colors hover_bg-gray-800 focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-offset-2">
+          Add customer
+        </a>
+      </header>
+      <main class="flex-1 space-y-6 p-6">
+        <div class="grid grid-cols-1 gap-4 lg_grid-cols-3">
+          <div class="rounded-lg border border-gray-200 bg-white p-6 lg_col-span-2">
+            <h2 class="text-sm font-medium text-gray-900">New customers</h2>
+            <div class="mt-4 h-64">
+              <div class="tpl-chart" role="img" aria-label="Bar chart showing new customers per month rising from 82 in January to 128 in June"><span style="height: 38%"></span><span style="height: 52%"></span><span style="height: 45%"></span><span style="height: 61%"></span><span style="height: 55%"></span><span style="height: 68%"></span><span style="height: 63%"></span><span style="height: 74%"></span><span style="height: 70%"></span><span style="height: 83%"></span><span style="height: 77%"></span><span style="height: 91%"></span></div>
+            </div>
+            <table id="new-customers-table" class="sr-only">
+              <caption>
+                New customers by month
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col">New customers</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">January</th>
+                  <td>82</td>
+                </tr>
+                <tr>
+                  <th scope="row">February</th>
+                  <td>95</td>
+                </tr>
+                <tr>
+                  <th scope="row">March</th>
+                  <td>88</td>
+                </tr>
+                <tr>
+                  <th scope="row">April</th>
+                  <td>110</td>
+                </tr>
+                <tr>
+                  <th scope="row">May</th>
+                  <td>104</td>
+                </tr>
+                <tr>
+                  <th scope="row">June</th>
+                  <td>128</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="rounded-lg border border-gray-200 bg-white p-6">
+            <h2 class="text-sm font-medium text-gray-900">Customers by plan</h2>
+            <ul class="mt-4 space-y-4">
+              <li>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="font-medium text-gray-900">Team</span>
+                  <span class="text-gray-600">1,406</span>
+                </div>
+                <div class="mt-1_5 h-1_5 rounded-full bg-gray-100">
+                  <div class="h-1_5 rounded-full bg-indigo-600" style="width: 61%"></div>
+                </div>
+              </li>
+              <li>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="font-medium text-gray-900">Starter</span>
+                  <span class="text-gray-600">742</span>
+                </div>
+                <div class="mt-1_5 h-1_5 rounded-full bg-gray-100">
+                  <div class="h-1_5 rounded-full bg-indigo-600" style="width: 32%"></div>
+                </div>
+              </li>
+              <li>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="font-medium text-gray-900">Enterprise</span>
+                  <span class="text-gray-600">170</span>
+                </div>
+                <div class="mt-1_5 h-1_5 rounded-full bg-gray-100">
+                  <div class="h-1_5 rounded-full bg-indigo-600" style="width: 7%"></div>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </div>
+        <div class="rounded-lg border border-gray-200 bg-white p-6">
+          <div class="flex flex-col gap-4 sm_flex-row sm_items-center sm_justify-between">
+            <h2 id="all-customers-title" class="text-sm font-medium text-gray-900">
+              All customers
+            </h2>
+            <div class="flex flex-col gap-2 sm_flex-row sm_items-center">
+              <label for="customer-search-input" class="sr-only">Search customers</label>
+              <div class="relative">
+                <input type="text" id="customer-search-input" placeholder="Search customers" class="w-full rounded-md border-gray-200 py-1_5 text-sm text-gray-900 shadow-xs sm_w-56 ltr_pr-9 rtl_pl-9">
+                <span class="pointer-events-none absolute inset-y-0 grid w-8 place-content-center text-gray-400 ltr_right-0 rtl_left-0">
+                  <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"></path>
+                  </svg>
+                </span>
+              </div>
+              <label for="customer-status-filter" class="sr-only">Filter by status</label>
+              <select id="customer-status-filter" class="rounded-md border-gray-200 py-1_5 text-sm text-gray-900 shadow-xs">
+                <option value="all">All statuses</option>
+                <option value="active">Active</option>
+                <option value="trial">Trial</option>
+                <option value="past-due">Past due</option>
+              </select>
+            </div>
+          </div>
+          <div role="region" aria-labelledby="all-customers-title" tabindex="0" class="mt-4 overflow-x-auto rounded-lg focus_outline-none focus-visible_ring-2 focus-visible_ring-gray-900 focus-visible_ring-offset-2">
+            <table class="min-w-full divide-y-2 divide-gray-200">
+              <thead class="ltr_text-left rtl_text-right">
+                <tr class="x_font-medium x_text-gray-900">
+                  <th class="px-3 py-2 whitespace-nowrap">Customer</th>
+                  <th class="px-3 py-2 whitespace-nowrap">Email</th>
+                  <th class="px-3 py-2 whitespace-nowrap">Plan</th>
+                  <th class="px-3 py-2 whitespace-nowrap">Status</th>
+                  <th class="px-3 py-2 whitespace-nowrap">Joined</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <tr class="x_text-gray-900 x_first_font-medium">
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <div class="flex items-center gap-3">
+                      <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-xs font-medium text-indigo-700">NR</span>
+                      Nandor the Relentless
+                    </div>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">nandor@orbitly.com</td>
+                  <td class="px-3 py-2 whitespace-nowrap">Team</td>
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="rounded-full bg-green-100 px-2_5 py-0_5 text-xs text-green-700">
+                      Active
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">Feb 3, 2025</td>
+                </tr>
+                <tr class="x_text-gray-900 x_first_font-medium">
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <div class="flex items-center gap-3">
+                      <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-xs font-medium text-emerald-700">LC</span>
+                      Laszlo Cravensworth
+                    </div>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">laszlo@orbitly.com</td>
+                  <td class="px-3 py-2 whitespace-nowrap">Enterprise</td>
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="rounded-full bg-green-100 px-2_5 py-0_5 text-xs text-green-700">
+                      Active
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">Nov 18, 2024</td>
+                </tr>
+                <tr class="x_text-gray-900 x_first_font-medium">
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <div class="flex items-center gap-3">
+                      <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-xs font-medium text-amber-700">N</span>
+                      Nadja
+                    </div>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">nadja@orbitly.com</td>
+                  <td class="px-3 py-2 whitespace-nowrap">Team</td>
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="rounded-full bg-yellow-100 px-2_5 py-0_5 text-xs text-yellow-700">
+                      Trial
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">Jun 9, 2025</td>
+                </tr>
+                <tr class="x_text-gray-900 x_first_font-medium">
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <div class="flex items-center gap-3">
+                      <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-medium text-rose-700">GC</span>
+                      Guillermo de la Cruz
+                    </div>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">guillermo@orbitly.com</td>
+                  <td class="px-3 py-2 whitespace-nowrap">Starter</td>
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="rounded-full bg-red-100 px-2_5 py-0_5 text-xs text-red-700">
+                      Past due
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">Aug 22, 2024</td>
+                </tr>
+                <tr class="x_text-gray-900 x_first_font-medium">
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <div class="flex items-center gap-3">
+                      <span aria-hidden="true" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-sky-100 text-xs font-medium text-sky-700">CR</span>
+                      Colin Robinson
+                    </div>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">colin@orbitly.com</td>
+                  <td class="px-3 py-2 whitespace-nowrap">Starter</td>
+                  <td class="px-3 py-2 whitespace-nowrap">
+                    <span class="rounded-full bg-green-100 px-2_5 py-0_5 text-xs text-green-700">
+                      Active
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 whitespace-nowrap">Jan 30, 2025</td>
+                </tr>
+                <tr id="customers-empty-row" class="hidden">
+                  <td class="px-3 py-6 text-center text-gray-600" colspan="5">
+                    No customers match your search.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+    </div>
+</div>

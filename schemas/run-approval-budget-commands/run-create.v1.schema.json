@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:run-create:v1",
+  "title": "Run creation command v1",
+  "description": "Creates a run from a pinned workflow version (baseline 14.4). A run MUST carry a hard budget bound — admission fails a run with a missing hard bound (8.3, FR-COST). `dryRun` returns the resolved manifest preview without starting work. Strict ingress (`additionalProperties: false`); server derives actor/tenant/authorization.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "workflowVersionId", "goal", "budget"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "workflowVersionId": { "type": "string", "minLength": 1 },
+    "goal": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Baseline 8.1 bounds workflow goal input at 20000 chars." },
+    "inputs": {
+      "type": "object",
+      "properties": {
+        "repositoryBindingId": { "type": "string", "minLength": 1 },
+        "baseRef": { "type": "string", "minLength": 1, "description": "e.g. refs/heads/main" }
+      }
+    },
+    "environmentId": { "type": "string", "minLength": 1 },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hardLimit"],
+      "description": "A hard limit is mandatory (FR-COST, 8.3). Reservation-before-dispatch and settlement are server behavior.",
+      "properties": {
+        "hardLimit": { "$ref": "urn:orchestra:schema:common:v1#/$defs/Money" }
+      }
+    },
+    "approvalProfileId": { "type": "string", "minLength": 1 },
+    "dryRun": { "type": "boolean", "default": false }
+  }
+}

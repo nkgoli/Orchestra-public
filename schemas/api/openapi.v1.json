@@ -1,0 +1,1073 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orchestra control API v1",
+    "version": "1.0.0",
+    "description": "Phase 0 REST + SSE contract sketch (P0-14, baseline 14.2-14.7). The desktop client uses this loopback HTTP/SSE contract; it has no in-process service shortcut."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "localSession": []
+    }
+  ],
+  "paths": {
+    "/projects/{projectId}/creation-progress/{idempotencyKey}": {
+      "get": {
+        "operationId": "readProjectCreationProgress",
+        "summary": "Read the current caller's provisional creation step",
+        "description": "Authenticated latest observation for this exact create request, including before registry append. Never starts or retries creation. Poll no faster than every 750 ms, with one read outstanding. Cache-Control: no-store. Null means unavailable; only POST /projects acknowledges creation.",
+        "parameters": [
+          { "$ref": "#/components/parameters/ProjectId" },
+          { "name": "idempotencyKey", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" } }
+        ],
+        "responses": {
+          "200": { "description": "Latest bounded observation, or null", "content": { "application/json": { "schema": { "$ref": "../project-registry/project-creation-progress.v1.schema.json" } } } },
+          "400": { "$ref": "#/components/responses/Problem" },
+          "401": { "$ref": "#/components/responses/Problem" },
+          "404": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/projects/{projectId}/runs": {
+      "post": {
+        "operationId": "createRun",
+        "summary": "Create and admit a run",
+        "x-creates-resource": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted for admission/convergence; not proof that the run completed.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "X-Correlation-Id": {
+                "$ref": "#/components/headers/CorrelationId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunCreateAccepted"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/runs/{runId}": {
+      "get": {
+        "operationId": "getRun",
+        "summary": "Read the authorized run projection",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authorized run projection.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/AggregateVersion"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "X-Correlation-Id": {
+                "$ref": "#/components/headers/CorrelationId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunProjection"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/runs/{runId}/commands:pause": {
+      "post": {
+        "operationId": "pauseRun",
+        "summary": "Request convergence to PAUSED",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseRunPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/OperationAccepted"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "412": {
+            "$ref": "#/components/responses/VersionMismatch"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/operations/{operationId}": {
+      "get": {
+        "operationId": "getOperation",
+        "summary": "Observe asynchronous command convergence",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current operation projection.",
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/AggregateVersion"
+              },
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "X-Correlation-Id": {
+                "$ref": "#/components/headers/CorrelationId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationProjection"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/events": {
+      "get": {
+        "operationId": "streamProjectEvents",
+        "summary": "Replay and follow committed project-feed events",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/AfterCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventStream"
+          },
+          "410": {
+            "$ref": "#/components/responses/CursorExpired"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/events:ack": {
+      "post": {
+        "operationId": "acknowledgeProjectEvents",
+        "summary": "Record the last project-feed cursor applied by this subject",
+        "x-commutative": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CursorAcknowledgement"
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/CursorAcknowledged"
+          },
+          "410": {
+            "$ref": "#/components/responses/CursorExpired"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/projects/{projectId}/snapshot": {
+      "get": {
+        "operationId": "getProjectSnapshot",
+        "summary": "Fetch an authorized project projection and fresh cursor",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ProjectionSnapshot"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/runs/{runId}/events": {
+      "get": {
+        "operationId": "streamRunEvents",
+        "summary": "Replay and follow committed run-feed events",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/AfterCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/EventStream"
+          },
+          "410": {
+            "$ref": "#/components/responses/CursorExpired"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/runs/{runId}/events:ack": {
+      "post": {
+        "operationId": "acknowledgeRunEvents",
+        "summary": "Record the last run-feed cursor applied by this subject",
+        "x-commutative": true,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/CursorAcknowledgement"
+        },
+        "responses": {
+          "204": {
+            "$ref": "#/components/responses/CursorAcknowledged"
+          },
+          "410": {
+            "$ref": "#/components/responses/CursorExpired"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    },
+    "/runs/{runId}/snapshot": {
+      "get": {
+        "operationId": "getRunSnapshot",
+        "summary": "Fetch an authorized run projection and fresh cursor",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ProjectionSnapshot"
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "OIDC access token"
+      },
+      "localSession": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Orchestra-Session",
+        "description": "Loopback-scoped session token issued by the app/service handshake."
+      }
+    },
+    "parameters": {
+      "ProjectId": {
+        "name": "projectId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
+      },
+      "RunId": {
+        "name": "runId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
+      },
+      "OperationId": {
+        "name": "operationId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Client key scoped with tenant and normalized payload hash. Reuse with a different payload returns 409 IDEMPOTENCY_KEY_REUSED.",
+        "schema": {
+          "$ref": "../common/common.v1.schema.json#/$defs/IdempotencyKey"
+        }
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "description": "Strong ETag containing the expected positive aggregate version.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\\\"[1-9][0-9]*\\\"$",
+          "examples": [
+            "\"42\""
+          ]
+        }
+      },
+      "AfterCursor": {
+        "name": "after",
+        "in": "query",
+        "required": false,
+        "description": "Opaque, integrity-protected cursor bound to tenant, subject/authorization scope, exact feed, filters, position, and projection snapshot. It is not an event ID.",
+        "schema": {
+          "$ref": "#/components/schemas/FeedCursor"
+        }
+      }
+    },
+    "headers": {
+      "RequestId": {
+        "description": "Opaque request identifier.",
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
+      },
+      "CorrelationId": {
+        "description": "Causal correlation identifier.",
+        "schema": {
+          "$ref": "#/components/schemas/OpaqueId"
+        }
+      },
+      "AggregateVersion": {
+        "description": "Strong ETag containing the positive aggregate/projection version.",
+        "schema": {
+          "type": "string",
+          "pattern": "^\\\"[1-9][0-9]*\\\"$"
+        }
+      }
+    },
+    "requestBodies": {
+      "CursorAcknowledgement": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CursorAcknowledgement"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Problem": {
+        "description": "Error response using the frozen problem envelope.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiProblem"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Idempotency reuse, transition conflict, or other authorized conflict.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiProblem"
+            },
+            "examples": {
+              "idempotencyKeyReused": {
+                "value": {
+                  "type": "urn:problem:idempotency-key-reused",
+                  "title": "Idempotency key was reused with another payload",
+                  "status": 409,
+                  "code": "IDEMPOTENCY_KEY_REUSED",
+                  "correlationId": "corr_01JEXAMPLE",
+                  "retryable": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "VersionMismatch": {
+        "description": "If-Match did not equal the authorized current aggregate version.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiProblem"
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "Schema, policy, capability, or admission validation failed.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiProblem"
+            }
+          }
+        }
+      },
+      "OperationAccepted": {
+        "description": "Accepted for convergence; completion is observed through the operation or event stream.",
+        "headers": {
+          "Location": {
+            "schema": {
+              "type": "string",
+              "format": "uri-reference"
+            }
+          },
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AsyncOperationAccepted"
+            }
+          }
+        }
+      },
+      "EventStream": {
+        "description": "At-least-once authorized SSE replay followed by live committed events. Correctness does not depend on keeping the socket open.",
+        "headers": {
+          "Cache-Control": {
+            "schema": {
+              "const": "no-store"
+            }
+          },
+          "X-Accel-Buffering": {
+            "schema": {
+              "const": "no"
+            }
+          }
+        },
+        "content": {
+          "text/event-stream": {
+            "schema": {
+              "type": "string",
+              "description": "SSE frames. committed.data validates as PlatformEvent; id is the opaque feed cursor. heartbeat carries no data. resync_required supplies only an authorized snapshot URL and fresh cursor. stream_closed reveals only an authorized stable reason."
+            }
+          }
+        },
+        "x-sse-events": {
+          "committed": {
+            "id": "FeedCursor",
+            "data": {
+              "$ref": "../event-envelope/event-envelope.v1.schema.json"
+            },
+            "delivery": "at-least-once in feed position order"
+          },
+          "heartbeat": {
+            "data": null,
+            "sensitiveDataAllowed": false
+          },
+          "resync_required": {
+            "data": {
+              "$ref": "#/components/schemas/ResyncRequired"
+            }
+          },
+          "stream_closed": {
+            "data": {
+              "$ref": "#/components/schemas/StreamClosed"
+            }
+          }
+        }
+      },
+      "CursorExpired": {
+        "description": "Cursor fell outside retention. The response contains only an authorized projection snapshot and a new scope-bound cursor.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/CursorExpiredProblem"
+            }
+          }
+        }
+      },
+      "CursorAcknowledged": {
+        "description": "Acknowledgement recorded idempotently.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        }
+      },
+      "ProjectionSnapshot": {
+        "description": "Authorized projection snapshot with a fresh cursor for subsequent replay.",
+        "headers": {
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          },
+          "X-Correlation-Id": {
+            "$ref": "#/components/headers/CorrelationId"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectionSnapshot"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "OpaqueId": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Opaque UUIDv7/ULID-style identifier; prefixes are presentation only."
+      },
+      "ApiProblem": {
+        "allOf": [
+          {
+            "$ref": "../error-envelope/error-envelope.v1.schema.json"
+          },
+          {
+            "type": "object",
+            "required": [
+              "requestId"
+            ]
+          }
+        ],
+        "description": "HTTP request error: the reusable error envelope plus mandatory requestId. correlationId is already required by the envelope."
+      },
+      "FeedCursor": {
+        "type": "string",
+        "minLength": 20,
+        "maxLength": 4096,
+        "description": "Opaque integrity-protected authorization- and feed-bound cursor. Clients must not parse or compare it."
+      },
+      "ResponseMeta": {
+        "type": "object",
+        "required": [
+          "requestId",
+          "correlationId"
+        ],
+        "properties": {
+          "requestId": {
+            "$ref": "#/components/schemas/OpaqueId"
+          },
+          "correlationId": {
+            "$ref": "#/components/schemas/OpaqueId"
+          }
+        }
+      },
+      "RunCreatePayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workflowVersionId",
+          "goal",
+          "budget"
+        ],
+        "description": "Public wire payload. Idempotency-Key is carried only in the HTTP header and normalized into the durable run-create command.",
+        "properties": {
+          "workflowVersionId": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/workflowVersionId"
+          },
+          "goal": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/goal"
+          },
+          "inputs": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/inputs"
+          },
+          "environmentId": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/environmentId"
+          },
+          "budget": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/budget"
+          },
+          "approvalProfileId": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/approvalProfileId"
+          },
+          "dryRun": {
+            "$ref": "../run-approval-budget-commands/run-create.v1.schema.json#/properties/dryRun"
+          }
+        }
+      },
+      "PauseRunPayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reasonRef"
+        ],
+        "description": "Public pause payload. runId is in the path, expectedVersion is If-Match, action is fixed by the operation, and idempotencyKey is in the header before normalization into the durable command.",
+        "properties": {
+          "reasonRef": {
+            "$ref": "../run-approval-budget-commands/run-control-command.v1.schema.json#/properties/reasonRef"
+          },
+          "deadline": {
+            "$ref": "../run-approval-budget-commands/run-control-command.v1.schema.json#/properties/deadline"
+          }
+        }
+      },
+      "AsyncOperationAccepted": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResponseMeta"
+          },
+          {
+            "type": "object",
+            "required": [
+              "operationId",
+              "commandId",
+              "resource",
+              "requestedState",
+              "observedPhase",
+              "acceptedAt",
+              "links"
+            ],
+            "properties": {
+              "operationId": {
+                "$ref": "#/components/schemas/OpaqueId"
+              },
+              "commandId": {
+                "$ref": "#/components/schemas/OpaqueId"
+              },
+              "resource": {
+                "$ref": "../common/common.v1.schema.json#/$defs/ResourceRef"
+              },
+              "requestedState": {
+                "type": "string",
+                "minLength": 1
+              },
+              "observedPhase": {
+                "type": "string",
+                "minLength": 1
+              },
+              "acceptedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "links": {
+                "$ref": "#/components/schemas/OperationLinks"
+              }
+            }
+          }
+        ]
+      },
+      "RunCreateAccepted": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AsyncOperationAccepted"
+          },
+          {
+            "type": "object",
+            "required": [
+              "runId",
+              "version",
+              "manifestHash",
+              "admissionWarnings"
+            ],
+            "properties": {
+              "runId": {
+                "$ref": "#/components/schemas/OpaqueId"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "manifestHash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "admissionWarnings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "detail"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9_]*$"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "acknowledgementRequired": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "OperationLinks": {
+        "type": "object",
+        "required": [
+          "operation",
+          "events"
+        ],
+        "properties": {
+          "operation": {
+            "type": "string",
+            "format": "uri-reference"
+          },
+          "events": {
+            "type": "string",
+            "format": "uri-reference"
+          }
+        }
+      },
+      "OperationProjection": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AsyncOperationAccepted"
+          },
+          {
+            "type": "object",
+            "required": [
+              "version",
+              "status"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "status": {
+                "enum": [
+                  "accepted",
+                  "converging",
+                  "succeeded",
+                  "failed",
+                  "cancelled",
+                  "outcome_unknown"
+                ]
+              },
+              "completedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "resultRef": {
+                "$ref": "../common/common.v1.schema.json#/$defs/ResourceRef"
+              }
+            }
+          }
+        ]
+      },
+      "RunProjection": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResponseMeta"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "version",
+              "desiredState",
+              "observedPhase",
+              "manifestHash",
+              "links"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/OpaqueId"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "desiredState": {
+                "enum": [
+                  "ACTIVE",
+                  "PAUSED",
+                  "STOPPED"
+                ]
+              },
+              "observedPhase": {
+                "type": "string",
+                "minLength": 1
+              },
+              "manifestHash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "links": {
+                "type": "object",
+                "required": [
+                  "events",
+                  "snapshot"
+                ],
+                "properties": {
+                  "events": {
+                    "type": "string",
+                    "format": "uri-reference"
+                  },
+                  "snapshot": {
+                    "type": "string",
+                    "format": "uri-reference"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "CursorAcknowledgement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "cursor"
+        ],
+        "properties": {
+          "cursor": {
+            "$ref": "#/components/schemas/FeedCursor"
+          }
+        }
+      },
+      "ProjectionSnapshot": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResponseMeta"
+          },
+          {
+            "type": "object",
+            "required": [
+              "resource",
+              "version",
+              "cursor",
+              "projection"
+            ],
+            "properties": {
+              "resource": {
+                "$ref": "../common/common.v1.schema.json#/$defs/ResourceRef"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cursor": {
+                "$ref": "#/components/schemas/FeedCursor"
+              },
+              "projection": {
+                "type": "object",
+                "description": "Authorized projection only; forbidden fields and hidden cardinalities are absent."
+              }
+            }
+          }
+        ]
+      },
+      "ResyncRequired": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "snapshotUrl",
+          "cursor"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "slow_client",
+              "feed_compacted",
+              "authorization_scope_changed",
+              "filter_changed"
+            ]
+          },
+          "snapshotUrl": {
+            "type": "string",
+            "format": "uri-reference"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/FeedCursor"
+          }
+        }
+      },
+      "StreamClosed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "enum": [
+              "authorization_revoked",
+              "server_shutdown",
+              "resync_required"
+            ]
+          }
+        }
+      },
+      "CursorExpiredProblem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiProblem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "snapshot"
+            ],
+            "properties": {
+              "snapshot": {
+                "$ref": "#/components/schemas/ProjectionSnapshot"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

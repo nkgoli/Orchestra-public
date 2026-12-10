@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:candidate-merge:v1",
+  "title": "Human candidate merge command and observed status (PM-134, UI-159)",
+  "oneOf": [{ "$ref": "#/$defs/command" }, { "$ref": "#/$defs/status" }],
+  "$defs": {
+    "command": { "type": "object", "additionalProperties": false },
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$" },
+    "mergeConflict": {
+      "type": "object", "additionalProperties": false,
+      "required": ["targetRef", "targetCommit", "candidateCommit", "conflictingPaths"],
+      "properties": {
+        "targetRef": { "type": "string", "pattern": "^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,500}$", "not": { "pattern": "\\.\\." } },
+        "targetCommit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+        "candidateCommit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+        "conflictingPaths": { "type": "array", "uniqueItems": true, "items": {
+          "type": "string", "minLength": 1, "maxLength": 1024,
+          "pattern": "^(?!/)(?!.*[\\u0000-\\u001f\\u007f\\\\:<>\"|?*])(?!.*(?:^|/)(?:\\.\\.?)(?:/|$))(?!.*//)(?!.*(?:^|/)(?:[^/]*[. ])(?:/|$))[^/]+(?:/[^/]+)*$"
+        } },
+        "pathsTruncated": { "type": "boolean" }
+      },
+      "oneOf": [
+        { "properties": { "targetCommit": { "type": "string", "minLength": 40, "maxLength": 40 }, "candidateCommit": { "type": "string", "minLength": 40, "maxLength": 40 } } },
+        { "properties": { "targetCommit": { "type": "string", "minLength": 64, "maxLength": 64 }, "candidateCommit": { "type": "string", "minLength": 64, "maxLength": 64 } } }
+      ]
+    },
+    "status": {
+      "type": "object", "additionalProperties": false,
+      "required": ["candidateId", "targetRef", "targetCommit", "status"],
+      "properties": {
+        "candidateId": { "$ref": "#/$defs/identifier" },
+        "targetRef": { "type": "string", "pattern": "^refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,500}$", "not": { "pattern": "\\.\\." } },
+        "targetCommit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+        "status": { "enum": ["ready", "queued", "merging", "merged", "blocked"] },
+        "taskId": { "$ref": "#/$defs/identifier" },
+        "reasonCode": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" },
+        "mergeConflict": { "$ref": "#/$defs/mergeConflict" }
+      },
+      "allOf": [{ "if": { "properties": { "status": { "const": "blocked" } } }, "then": { "properties": { "reasonCode": {} }, "required": ["reasonCode"] } }]
+    }
+  }
+}

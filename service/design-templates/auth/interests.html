@@ -1,0 +1,17 @@
+<main class="gate">
+  <header class="mast">{{> brand}}<a class="back" href="screen:sign-up"><svg data-icon="arrow-left"></svg>Account</a></header>
+  <div class="form-layout">
+    <section class="form-content"><p class="step">Focus areas · Step 2 of 2</p><h1>What needs time?</h1>
+      <p class="lead">Choose the parts of your week you want to plan.</p>
+      <fieldset class="picks" aria-label="Focus areas">
+        <label><svg data-icon="briefcase-business"></svg><span>Work</span><input type="checkbox" name="work"></label>
+        <label><svg data-icon="book-open"></svg><span>Learning</span><input type="checkbox" name="learning"></label>
+        <label><svg data-icon="footprints"></svg><span>Movement</span><input type="checkbox" name="movement"></label>
+        <label><svg data-icon="users-round"></svg><span>Family</span><input type="checkbox" name="family"></label>
+      </fieldset>
+      <div class="actions"><a class="btn btn-primary" href="screen:ready">Open my planner <svg data-icon="arrow-right"></svg></a>
+        <a class="quiet-link" href="screen:ready">Skip for now</a></div>
+    </section>
+    <aside class="wide-sample">{{> sample}}</aside>
+  </div>
+</main>

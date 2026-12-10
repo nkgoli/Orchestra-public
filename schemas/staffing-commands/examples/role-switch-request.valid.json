@@ -1,0 +1,15 @@
+{
+  "idempotencyKey": "idem_01J9ZKJ000000000000000IDM1",
+  "agentInstanceId": "agi_01J9ZKK000000000000000AGI1",
+  "scope": { "type": "work_item", "id": "wi_01J9ZK1111111111111111WIT1" },
+  "expectedRoleAssignmentVersions": [{ "id": "ara_01J9ZKL000000000000000ARA1", "version": 3 }],
+  "endAssignmentIds": ["ara_01J9ZKL000000000000000ARA1"],
+  "addRoleDefinitionVersionIds": ["rdv_reviewer_v4"],
+  "responsibilityChanges": [
+    { "operation": "assign", "kind": "REVIEWER", "target": { "kind": "agent", "id": "agi_01J9ZKK000000000000000AGI1" } }
+  ],
+  "boundary": "NEXT_CHECKPOINT",
+  "failurePolicy": "PAUSE_FOR_DECISION",
+  "targetAcceptanceRequired": true,
+  "reasonRef": { "type": "text_blob", "id": "txt_switch_reason_1" }
+}

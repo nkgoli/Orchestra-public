@@ -1,0 +1,489 @@
+/** Workspace-pool integration checks with real temporary Git repositories and a fake agent backend. */
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, isAbsolute, delimiter } from "node:path";
+import { LocalProjectGitWorkspace, LocalCodingAgentWorkspacePool, LocalCodingAgentWorkExecutor,
+  AgentBackendPersistentSessionFactory, captureTaskGitEvidence } from "../../../../dist/infrastructure/runtime/index.js";
+import { hardenedGitArguments, hardenedGitEnvironment } from "../../../../dist/infrastructure/runtime/hardened-git.js";
+import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
+
+// FR-GIT-001–004/FR-RUNTIME-004: deterministic commit and recovery timestamps.
+const NOW = "2026-09-08T12:00:00.000Z";
+
+/** Exercise assignment, output sealing, retained-checkout handoff and native Git delivery through the production pool. */
+export async function verifyProjectGitPoolContract() {
+const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-git-pool-smoke-")));
+const outcomes = [];
+let ordinal = 0;
+try {
+  // P10GITPATH-01: reproduce installed path depth to exercise the Windows launcher limit.
+  assert.ok(root.length < 104);
+  const data = join(root, "d".repeat(105 - root.length - 1));
+  assert.equal(data.length, 105);
+  const custody = new LocalProjectGitWorkspace({ stateRoot: join(data, "project-git"), workspaceRoot: join(data, "project-workspaces"),
+    now: () => NOW, createId: () => "fixture-" + ++ordinal });
+  const binding = await custody.prepareProject({ projectId: "project", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+  const recoveryRecords = new Map();
+  const recoveryStore = { /** Return a detached recovery record from the in-memory store. */
+  async read(id) { return structuredClone(recoveryRecords.get(id)); },
+    /** Persist a cloned recovery record under its Task ID. */
+    async write(record) { recoveryRecords.set(record.workItemId, structuredClone(record)); } };
+  const pool = new LocalCodingAgentWorkspacePool({ recoveryStore, projectGit: custody, executionRoot: join(root, "runtime"), now: () => NOW,
+
+    /** Require allocations to use the repository prepared for this project. */
+    async validateGitContract(projectId, contract) {
+      assert.equal(projectId, binding.projectId);
+      assert.equal(contract.repositoryId, binding.repositoryId);
+    } });
+  const first = await exercise("work", "workspaceChanges");
+  const output = await exercise("output", "projectOutput");
+  await exercise("evidence", "evidenceOnly");
+  const rewritten = await exercise("rewrite", "workspaceChanges");
+  assert.equal(rewritten.candidate.git.historyPolicy, "rewrite");
+  const integration = await exercise("integration", "workspaceChanges", first.candidate);
+  assert.equal(git(integration.lease.path, ["show", first.candidate.commitSha + ":work.txt"]), "work committed");
+  assert.equal((await custody.readProject("project")).currentCommit, binding.initialCommit, "smoke does not publish or accept work");
+  outcomes.push({ check: "selected source-candidate objects visible in integration attempt", passed: true });
+  // ADR-287: a chain step continues in its dependency's retained checkout, on its own branch.
+  await writeFile(join(first.lease.path, "build-cache.txt"), "warm build output\n");
+  const donorBranch = git(first.lease.path, ["branch", "--show-current"]);
+  const chainGit = { repositoryId: binding.repositoryId, repositoryGeneration: 1, operation: "work",
+    baseCommit: first.candidate.commitSha, baseCandidate: { candidateId: first.candidate.candidateId, workItemVersion: 4 } };
+  const chainAttempt = await custody.allocate({ projectId: "project", workItemId: "task:chain-next", agentId: "chain-owner",
+    attemptId: "chain-attempt-1", fence: 1, git: chainGit });
+  assert.notEqual(chainAttempt.workspace, first.lease.path, "the checkout moves to the dependent Task's own location");
+  await assert.rejects(lstat(first.lease.path), { code: "ENOENT" }, "the dependency no longer owns that checkout");
+  assert.equal(await readFile(join(chainAttempt.workspace, "build-cache.txt"), "utf8"), "warm build output\n", "build outputs carry over");
+  assert.equal(git(chainAttempt.workspace, ["rev-parse", "HEAD"]), first.candidate.commitSha);
+  assert.notEqual(git(chainAttempt.workspace, ["branch", "--show-current"]), donorBranch, "the dependent Task works on its own branch");
+  assert.equal(git(chainAttempt.workspace, ["show", "HEAD:work.txt"]), "work committed");
+  const reopened = await custody.allocate({ projectId: "project", workItemId: "task:work", agentId: "reopen-owner",
+    attemptId: "reopen-attempt-1", fence: 99, git: chainGit, retainedWorkspace: first.lease.gitAttempt });
+  assert.equal(reopened.workspace, first.lease.path, "a reopened dependency gets a fresh checkout at its own location");
+  assert.equal(git(reopened.workspace, ["rev-parse", "HEAD"]), first.candidate.commitSha);
+  await assert.rejects(lstat(join(reopened.workspace, "build-cache.txt")), { code: "ENOENT" }, "it does not see the dependent Task's files");
+  outcomes.push({ check: "chain step continues in its dependency's checkout", passed: true });
+  // ADR-290: a request's writing Tasks share one checkout and branch.
+  const sharedGit = (extra = {}) => ({ repositoryId: binding.repositoryId, repositoryGeneration: 1, operation: "work",
+    baseCommit: binding.initialCommit, sharedCheckout: "request-shared-1", ...extra });
+  const member = async (workItemId, git) => {
+    const input = { projectId: "project", workItemId, agentId: `${workItemId}-owner`, attemptId: `${workItemId}-attempt`, fence: 1, git };
+    const attempt = await custody.allocate(input);
+    await custody.activateAttempt(attempt, async () => {});
+    return { input, attempt, seal: () => custody.seal({ ...input, workspace: attempt.workspace }) };
+  };
+  const sharedA = await member("task:shared-a", sharedGit({ ownedPaths: ["a/"] }));
+  const sharedB = await member("task:shared-b", sharedGit({ ownedPaths: ["b/"] }));
+  assert.equal(sharedB.attempt.workspace, sharedA.attempt.workspace, "parallel writers share one checkout");
+  assert.equal(sharedB.attempt.branch, sharedA.attempt.branch, "and one branch");
+  for (const [task, folder] of [[sharedA, "a"], [sharedB, "b"]]) {
+    await mkdir(join(task.attempt.workspace, folder), { recursive: true });
+    await writeFile(join(task.attempt.workspace, folder, "part.txt"), `${folder} part\n`);
+  }
+  git(sharedA.attempt.workspace, ["add", "--", "a/part.txt"]);
+  git(sharedA.attempt.workspace, ["commit", "-q", "-m", "a part", "--", "a/part.txt"]);
+  const sealedA = await sharedA.seal();
+  assert.deepEqual(sealedA.changedPaths, ["a/part.txt"], "the uncommitted sibling file is not part of this result");
+  git(sharedB.attempt.workspace, ["add", "--", "b/part.txt"]);
+  git(sharedB.attempt.workspace, ["commit", "-q", "-m", "b part", "--", "b/part.txt"]);
+  const sealedB = await sharedB.seal();
+  assert.equal(git(sharedB.attempt.workspace, ["rev-parse", `${sealedB.commitSha}~1`]), sealedA.commitSha, "one linear branch, no merge");
+  // A Task depending on both joins the same checkout with both results already present; nothing needs merging.
+  const combined = await member("task:shared-combined", sharedGit({ sourceCandidates: [
+    { candidateId: sealedA.candidateId, commitSha: sealedA.commitSha }, { candidateId: sealedB.candidateId, commitSha: sealedB.commitSha }] }));
+  assert.equal(combined.attempt.workspace, sharedA.attempt.workspace);
+  assert.equal(combined.attempt.baseCommit, sealedB.commitSha, "work is measured from the head the Task joined");
+  const sealedCombined = await combined.seal();
+  assert.equal(sealedCombined.commitSha, sealedB.commitSha);
+  // P10TASKRECOVERYCUSTODY-01: an explicitly retried, never-launched member has
+  // no Task writer, but joins the request's retained checkout without resetting work.
+  const lateTask = { projectId: "project", workItemId: "task:shared-never-launched", workKind: "implementation", agentId: "late-owner",
+    displayName: "Builder", assignedRole: "Builder", responsibility: "consultant", lineageId: "late", executorId: "late",
+    action: "work", artifactPolicy: "workspaceChanges", git: sharedGit({ ownedPaths: ["late/"] }) };
+  assert.equal(await custody.readRetainedAttempt({ projectId: lateTask.projectId, workItemId: lateTask.workItemId,
+    agentId: lateTask.agentId, git: lateTask.git }), undefined, "a sibling's writer is not this Task's predecessor");
+  await writeFile(join(sharedA.attempt.workspace, "pending-index.txt"), "preserve staged work\n");
+  await writeFile(join(sharedA.attempt.workspace, "pending-untracked.txt"), "preserve untracked work\n");
+  git(sharedA.attempt.workspace, ["add", "--", "pending-index.txt"]);
+  const indexBeforeJoin = git(sharedA.attempt.workspace, ["diff", "--cached", "--name-only"]);
+  const lateLease = await pool.allocate(lateTask);
+  await pool.prepareExecution(lateLease, async () => {});
+  assert.equal(lateLease.path, sharedA.attempt.workspace);
+  assert.equal(git(lateLease.path, ["branch", "--show-current"]), sharedA.attempt.branch);
+  assert.equal(git(lateLease.path, ["rev-parse", "HEAD"]), sealedB.commitSha);
+  assert.equal(git(lateLease.path, ["diff", "--cached", "--name-only"]), indexBeforeJoin);
+  assert.equal(await readFile(join(lateLease.path, "pending-index.txt"), "utf8"), "preserve staged work\n");
+  assert.equal(await readFile(join(lateLease.path, "pending-untracked.txt"), "utf8"), "preserve untracked work\n");
+  // A Task whose base is not in the shared history keeps its own checkout.
+  const outside = await member("task:shared-outside", sharedGit({ baseCommit: rewritten.candidate.commitSha }));
+  assert.notEqual(outside.attempt.workspace, sharedA.attempt.workspace);
+  // A later ordinary chain step never takes the shared checkout away from the request.
+  const afterShared = await custody.allocate({ projectId: "project", workItemId: "task:after-shared", agentId: "after-owner",
+    attemptId: "after-shared-1", fence: 1, git: { repositoryId: binding.repositoryId, repositoryGeneration: 1, operation: "work",
+      baseCommit: sealedB.commitSha, baseCandidate: { candidateId: sealedB.candidateId, workItemVersion: 3 } } });
+  assert.notEqual(afterShared.workspace, sharedA.attempt.workspace);
+  assert.equal(git(sharedA.attempt.workspace, ["rev-parse", "HEAD"]), sealedB.commitSha, "the shared checkout stays in place");
+  outcomes.push({ check: "a request's Tasks share one checkout", passed: true });
+  outcomes.push({ check: "ordinary checkout output and exact target seal accepted", passed: output.outputRoot !== undefined });
+  assert.equal(outcomes.length, 9);
+  assert.ok(outcomes.every((outcome) => outcome.passed));
+  const unchanged = await exercise("unchanged", "workspaceChanges");
+  assert.deepEqual(unchanged.candidate.changedPaths, [], "native Git verification completes without a fabricated diff");
+  assert.equal(unchanged.candidate.commitSha, binding.initialCommit);
+  // P10LOCALGITSIZE-01: neither committed binaries nor local screenshots are
+  // source-export payloads when the production Task finishes.
+  const localEvidence = await exercise("local-evidence", "workspaceChanges");
+  assert.ok(localEvidence.candidate.changedPaths.includes("docs/analysis/older-capture-2.bin"));
+  assert.equal(localEvidence.candidate.commitSha, git(localEvidence.lease.path, ["rev-parse", "HEAD"]));
+  assert.equal(git(localEvidence.lease.path, ["ls-files", "--", "docs/analysis/review/*.png"]), "", "review screenshots stay out of Git");
+  assert.match(await readFile(join(localEvidence.lease.path, "local-evidence.txt"), "utf8"), /docs\/analysis\/review\/capture-145[.]png/u);
+  assert.equal((await lstat(join(localEvidence.lease.path, "docs", "analysis", "review", "capture-145.png"))).size, 1024,
+    "completion preserves local screenshot files");
+
+  // Reported root files must survive sealing and a publication follow-up after restart.
+  const deliveryBinding = await custody.prepareProject({ projectId: "delivery-project", repositoryId: "delivery-repo", repositoryGeneration: 1, sourceKind: "empty" });
+  const deliveryRoot = join(root, "delivery-runtime");
+  const deliveryPool = new LocalCodingAgentWorkspacePool({ projectGit: custody, executionRoot: deliveryRoot, now: () => NOW });
+  const deliveryInput = { projectId: "delivery-project", workItemId: "deliver-game", workKind: "implementation", agentId: "delivery-owner",
+    displayName: "Builder", assignedRole: "Builder", responsibility: "consultant", lineageId: "delivery", executorId: "delivery",
+    action: "work", artifactPolicy: "projectOutput", git: { repositoryId: deliveryBinding.repositoryId, repositoryGeneration: 1,
+      operation: "work", baseCommit: deliveryBinding.initialCommit } };
+  const delivery = await deliveryPool.allocate(deliveryInput);
+  await deliveryPool.prepareExecution(delivery, async () => {});
+  const gameFiles = [{ path: "index.html", bytes: "<script src='game.js'></script>" },
+    { path: "game.js", bytes: "document.title = 'Eight Queens';" }, { path: "styles.css", bytes: "body { color: navy; }" }];
+  const reportedFiles = gameFiles.map(file => ({ path: file.path, digest: "sha256:" + createHash("sha256").update(file.bytes).digest("hex") }));
+  for (const file of gameFiles) await writeFile(join(delivery.path, file.path), file.bytes);
+  await writeFile(join(delivery.path, "game.test.js"), "test-only source");
+  await writeFile(join(delivery.path, "output", "static-server.js"), "test helper");
+  await assert.rejects(deliveryPool.sealOutput(delivery.assignment.attemptId, { reportedFiles: [{ ...reportedFiles[0], digest: "sha256:" + "0".repeat(64) }] }), /REPORTED_FILE_CHANGED/);
+  await assert.rejects(deliveryPool.sealOutput(delivery.assignment.attemptId, { reportedFiles: [{ ...reportedFiles[0], path: "../index.html" }] }), /PATH_OUTSIDE_WORKSPACE/);
+  const deliveredOutput = await deliveryPool.sealOutput(delivery.assignment.attemptId, { reportedFiles });
+  for (const file of gameFiles) assert.equal(await readFile(join(deliveredOutput.path, file.path), "utf8"), file.bytes);
+  await assert.rejects(lstat(join(deliveredOutput.path, "game.test.js")), { code: "ENOENT" }, "only explicitly named results are copied");
+  assert.match(git(delivery.path, ["status", "--short"]), /\?\? index.html/, "delivery does not invent a commit");
+  assert.equal(git(delivery.path, ["rev-parse", "HEAD"]), deliveryBinding.initialCommit);
+  const restarted = new LocalCodingAgentWorkspacePool({ projectGit: custody, executionRoot: deliveryRoot, now: () => NOW });
+  const publication = await restarted.allocate({ ...deliveryInput, action: "publishPreview" });
+  assert.equal(publication.path, delivery.path, "publication follow-up reuses the Task checkout even without a provider recovery packet");
+  await restarted.prepareExecution(publication, async previous => assert.equal(previous, delivery.assignment.attemptId));
+  for (const file of gameFiles) assert.equal(await readFile(join(publication.path, "output", file.path), "utf8"), file.bytes);
+  const previewInput = await restarted.sealOutput(publication.assignment.attemptId, { forPreview: true });
+  assert.equal(previewInput.revision, deliveredOutput.revision);
+  await writeFile(join(publication.path, "output", "index.html"), "built entry point");
+  const finalOutput = await restarted.sealOutput(publication.assignment.attemptId, { reportedFiles });
+  assert.equal(await readFile(join(finalOutput.path, "index.html"), "utf8"), "built entry point", "authored Output takes precedence over source");
+
+  // Reassign the retained Task checkout only after the previous writer is confirmed stopped.
+  const handoff = { projectId: "project", workItemId: "handoff-first", workKind: "implementation", agentId: "handoff-agent",
+    displayName: "Owner", assignedRole: "Builder", responsibility: "consultant", lineageId: "handoff", executorId: "handoff",
+    action: "work", artifactPolicy: "projectOutput", git: { repositoryId: binding.repositoryId, repositoryGeneration: 1,
+      operation: "work", baseCommit: binding.initialCommit } };
+  const originalLease = await pool.allocate(handoff);
+  await assert.rejects(lstat(join(originalLease.path, "output")), { code: "ENOENT" }, "assignment reserves output without mounting it in the workspace");
+  await pool.prepareExecution(originalLease, async () => { assert.fail("first writer"); });
+  const originalOutput = await realpath(join(originalLease.path, "output"));
+  await writeFile(join(originalOutput, "unfinished.txt"), "original unfinished output\n");
+  git(originalLease.path, ["switch", "-c", "feature/retained-output"]);
+  await writeFile(join(originalLease.path, "unfinished-source.txt"), "retained source\n");
+  await pool.saveRecovery({ schemaVersion: "orchestra.task-runtime-recovery.v1", projectId: handoff.projectId,
+    workItemId: handoff.workItemId, assignment: originalLease.assignment, workspace: originalLease,
+    phase: "failed", updatedAt: NOW, input: handoff,
+    prepared: { task: { workItemId: handoff.workItemId }, resolved: {}, prompt: "fixture", clientTurnId: originalLease.assignment.attemptId, wallClockMs: 1000 } });
+  const unrelated = await pool.allocate({ ...handoff, workItemId: "independent-work" });
+  assert.notEqual(unrelated.path, originalLease.path, "same agent cannot inherit unrelated dirty work");
+  await assert.rejects(lstat(join(unrelated.path, "unfinished-source.txt")), { code: "ENOENT" });
+  const queued = await pool.allocate({ ...handoff, agentId: "replacement-owner", lineageId: "replacement", executorId: "replacement" });
+  assert.equal(queued.assignment.agentId, "replacement-owner");
+  assert.ok(queued.assignment.fence > originalLease.assignment.fence);
+  assert.equal(queued.path, originalLease.path);
+  assert.equal(await realpath(join(queued.path, "output")), originalOutput);
+  await assert.rejects(pool.prepareExecution(queued, async () => { throw new Error("ACP_PROCESS_STOP_UNCONFIRMED"); }), /STOP_UNCONFIRMED/u);
+  assert.equal(await realpath(join(queued.path, "output")), originalOutput);
+  await pool.prepareExecution(queued, async previous => { assert.equal(previous, originalLease.assignment.attemptId); });
+  assert.equal(await realpath(join(queued.path, "output")), originalOutput, "handoff preserves the ordinary checkout directory");
+  assert.equal(await readFile(join(queued.path, "output", "unfinished.txt"), "utf8"), "original unfinished output\n", "handoff carries unfinished Output to the new writer");
+  assert.equal(await readFile(join(queued.path, "unfinished-source.txt"), "utf8"), "retained source\n");
+  assert.equal(git(queued.path, ["branch", "--show-current"]), "feature/retained-output");
+  for (const directory of [".agents", ".claude", ".codex"]) {
+    const guide = await readFile(join(queued.path, directory, "skills", "orchestra-git-workflow", "SKILL.md"), "utf8");
+    assert.match(guide, /For recovery, redo or a reply continuing existing work/u);
+    assert.match(guide, /Routine technical repair needs no repeated human approval/u);
+    assert.match(guide, /same Task and subagent in its retained checkout/u);
+    assert.match(guide, /Target containment is checked when Orchestra integrates the submitted source before closure, not as a prerequisite to admission/u);
+  }
+  // Deliver to a local bare remote while preserving distinct staged and working-copy human edits.
+  const remote = join(root, "existing-origin.git");
+  git(root, ["init", "--bare", remote]);
+  git(binding.workspaceRoot, ["remote", "add", "origin", remote]);
+  await writeFile(join(binding.workspaceRoot, "human.txt"), "staged human work\n");
+  git(binding.workspaceRoot, ["add", "human.txt"]);
+  await writeFile(join(binding.workspaceRoot, "human.txt"), "unstaged human work\n");
+  const delivered = await exercise("native", "workspaceChanges");
+  assert.equal(git(binding.workspaceRoot, ["rev-parse", "HEAD"]), delivered.candidate.commitSha);
+  assert.equal(git(remote, ["rev-parse", binding.integrationRef]), delivered.candidate.commitSha);
+  assert.equal(git(binding.workspaceRoot, ["show", ":human.txt"]), "staged human work");
+  assert.equal(await readFile(join(binding.workspaceRoot, "human.txt"), "utf8"), "unstaged human work\n");
+  const noChangeInput = { ...handoff, workItemId: "already-applied", agentId: "no-change",
+    artifactPolicy: "workspaceChanges", git: { ...handoff.git, baseCommit: delivered.candidate.commitSha } };
+  const noChangeLease = await pool.allocate(noChangeInput);
+  await pool.prepareExecution(noChangeLease, async () => {});
+  const noChange = await custody.seal({ projectId: "project", workItemId: noChangeInput.workItemId,
+    agentId: noChangeLease.assignment.agentId, attemptId: noChangeLease.assignment.attemptId,
+    fence: noChangeLease.assignment.fence, git: noChangeInput.git, workspace: noChangeLease.path });
+  assert.equal(noChange.commitSha, delivered.candidate.commitSha);
+  assert.deepEqual(noChange.changedPaths, []);
+  // ADR-208: publication is independent of source-change result policy.
+  await writeFile(join(noChangeLease.path, "index.html"), "<h1>Git Task preview</h1>");
+  const firstPreview = await pool.sealOutput(noChangeLease.assignment.attemptId, { forPreview: true });
+  assert.equal(await readFile(join(firstPreview.path, "index.html"), "utf8"), "<h1>Git Task preview</h1>");
+  await writeFile(join(noChangeLease.path, "index.html"), "<h1>Git Task repaired</h1>");
+  const repairedPreview = await pool.sealOutput(noChangeLease.assignment.attemptId, { forPreview: true });
+  assert.notEqual(repairedPreview.revision, firstPreview.revision);
+  assert.equal(await readFile(join(firstPreview.path, "index.html"), "utf8"), "<h1>Git Task preview</h1>");
+  assert.equal(await pool.sealOutputIfPresent(noChangeLease.assignment.attemptId), null, "Preview does not change source-only completion policy");
+  await mkdir(join(noChangeLease.path, "output"));
+  await writeFile(join(noChangeLease.path, "output", "index.html"), "<h1>Existing Output directory</h1>");
+  const existingOutput = await pool.sealOutput(noChangeLease.assignment.attemptId, { forPreview: true });
+  assert.equal(await readFile(join(existingOutput.path, "index.html"), "utf8"), "<h1>Existing Output directory</h1>");
+
+  /** Run one artifact-policy or Git-history case through assignment, fake execution, evidence capture and sealing. */
+  async function exercise(name, artifactPolicy, source) {
+    let openConfig, manifest, initialConfig, captured, evidence, executionResult;
+    const attachmentBytes = Buffer.from("user brief must stay outside submitted changes");
+    const attachmentId = "attachment:" + "a".repeat(64);
+    const attachment = { attachmentId, versionId: attachmentId + ":v1", safeName: "brief.txt",
+      detectedMediaType: "text/plain", byteLength: attachmentBytes.length,
+      contentDigest: "sha256:" + createHash("sha256").update(attachmentBytes).digest("hex") };
+    const workItemId = "task:" + name;
+    const managerTask = { assignedByAgentId: "manager", kind: "implementation", action: "work", artifactPolicy,
+      summary: "Perform the exact provider-free smoke fixture", acceptanceCriteria: ["Fixture commit is captured"],
+      evidenceRequirements: ["Real Git commit and exact workspace"], stopCondition: "Return after fixture capture",
+      ...(name === "work" ? { inputAttachments: [attachment] } : {}),
+      git: { repositoryId: binding.repositoryId, repositoryGeneration: 1, baseCommit: binding.initialCommit,
+        ...(name === "rewrite" ? { historyPolicy: "rewrite" } : {}),
+        operation: source ? "integration" : "work",
+        ...(source ? { targetRef: binding.integrationRef, expectedTargetCommit: binding.initialCommit,
+          sourceCandidates: [{ candidateId: source.candidateId, commitSha: source.commitSha }] } : {}) } };
+    const input = { tenantId: "local", projectId: "project", journeyId: "journey", workKind: "implementation", workItemId,
+      managerTask, planVersion: { id: "plan", ordinal: 1, contentHash: "sha256:plan",
+        requirementSetBinding: { tenantId: "local", projectId: "project", requirementSetId: "requirements",
+          requirementSetVersionId: "requirements-v1", requirementSetOrdinal: 1, requirementSetContentHash: "sha256:requirements" },
+        content: { objectiveRef: "message:objective", templateKind: "softwareDelivery", templateVersion: "software-delivery-v1",
+          milestones: [], features: [], tasks: [{ taskId: workItemId, taskKey: "TASK-1", taskHash: "sha256:task",
+            milestoneId: "milestone", featureId: "feature", kind: "implementation", titleRef: "title:Fixture",
+            descriptionRef: "description:Fixture", requirementKeys: [], acceptanceCriterionKeys: [] }],
+          assumptions: [], openQuestions: [] } } };
+    const taskContext = { workItemId, workItemKey: "TASK-1", lifecycle: "IN_PROGRESS", workItemVersion: 4,
+      outcomeRef: "description:Fixture", scope: { tenantId: "local", projectId: "project", journeyId: "journey",
+        planVersionId: "plan", taskId: workItemId, workKind: "implementation" }, requirementRefs: [], acceptanceCriteriaRefs: [],
+      dependencyWorkItemIds: [], decisionAndSourceRefs: ["FR-GIT-001"], expectedArtifactKinds: ["result"], requiredCheckKeys: [],
+      constraints: ["authority:work-item-ledger"], escalationRef: "manager", managerTask };
+    const capabilities = await new FakeAgentBackend().capabilities();
+    capabilities[0].runtime.runtimeId = "codex";
+    const backend = new FakeAgentBackend({ backendId: "fixture", capabilities: capabilities.map((capability) => ({ ...capability, backendId: "fixture" })) });
+    const start = backend.start.bind(backend);
+    backend.start = async (request) => {
+      manifest = request.manifest;
+      assert.equal(manifest.workspace.branch, lease.gitAttempt.branch);
+      assert.equal(manifest.workspace.baseSha, binding.initialCommit);
+      assert.equal(manifest.workspace.historyPolicy, name === "rewrite" ? "rewrite" : undefined);
+      assert.equal(manifest.workspace.initialHead, binding.initialCommit);
+      assert.equal(manifest.workspace.repository, binding.repositoryId);
+      assert.equal(manifest.workspace.fence, lease.assignment.fence);
+      assert.equal(manifest.workspace.worktreePath, lease.path);
+      const repositoryLine = request.instruction.split("\n").find(line => line.startsWith("PROJECT_REPOSITORY_JSON="));
+      assert.ok(repositoryLine, "every artifact policy receives the authoritative selected repository");
+      assert.match(request.instruction, /For current work Tasks, submit source first; settlement or acceptance integrates it into root's target before closure/u,
+        "the provisioned repository rules admit source before settlement integrates it");
+      assert.match(request.instruction, /targetRef alone does not require an independent root merge/u);
+      assert.match(request.instruction, /For an explicitly assigned native merge/u);
+      assert.doesNotMatch(request.instruction, /Completion validates the taskWorkspace candidate first, then separately verifies that exact candidate is contained in root's target ref/u);
+      assert.deepEqual(JSON.parse(repositoryLine.slice("PROJECT_REPOSITORY_JSON=".length)), {
+        root: (await custody.nativeRepository("project")).root, targetRef: binding.integrationRef,
+        taskWorkspace: lease.path, access: "readWrite",
+      });
+      assert.ok(manifest.workspace.writePaths.includes(binding.workspaceRoot),
+        "the local writable owner can deliver directly to the existing project repository");
+      assert.equal(git(lease.path, ["symbolic-ref", "--short", "HEAD"]), lease.gitAttempt.branch);
+      assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig, "bridge must not alter fenced Git config");
+      assert.equal(git(lease.path, ["status", "--porcelain=v2", "--untracked-files=all"]), "", "bridge/output files stay excluded");
+      if (name === "work") {
+        // ADR-076: each input copy has an ID-derived name that keeps its extension.
+        assert.deepEqual(await readFile(join(lease.path, "inputs", encodeURIComponent(attachmentId), `brief-${"a".repeat(64)}.txt`)), attachmentBytes);
+        assert.match(await readFile(join(lease.gitAttempt.gitCommonDirectory, "info", "exclude"), "utf8"), /^\/inputs\/$/mu);
+      }
+      const packet = JSON.parse(await readFile(join(lease.path, ".orchestra", "TASK.json"), "utf8"));
+      assert.deepEqual(packet.task.managerTask.git, managerTask.git);
+      if (name === "work" && process.platform === "win32") {
+        // Run the provisioned launcher's offline help path at the installed directory depth.
+        const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+          !["path", "orchestra_agent_bridge_url", "orchestra_agent_bridge_token"].includes(key.toLowerCase())));
+        environment.PATH = [join(lease.path, ".orchestra"), dirname(process.execPath), process.env.PATH ?? process.env.Path ?? ""].join(delimiter);
+        const help = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command",
+          '$ErrorActionPreference = "Stop"; orchestra-agent --help; exit $LASTEXITCODE'],
+        { cwd: lease.path, env: environment, windowsHide: true, shell: false, encoding: "utf8", timeout: 15_000 });
+        assert.equal(help.status, 0, "production-depth bare launcher help failed: " + (help.error?.code ?? help.stderr));
+        assert.match(help.stdout, /orchestra-agent/u);
+
+        const metrics = (await readFile(join(lease.path, ".orchestra", "COMMAND_METRICS.jsonl"), "utf8")).trim().split("\n").map(JSON.parse);
+        assert.deepEqual(metrics.map(({ category, exitCode }) => ({ category, exitCode })), [{ category: "HELP", exitCode: 0 }]);
+      }
+      assert.equal(lease.path.length, 198);
+      assert.equal(join(lease.path, ".orchestra", "orchestra-agent.cmd").length, 229);
+      if (source) git(lease.path, ["merge", "--ff-only", source.commitSha]);
+      if (name !== "unchanged") {
+        await writeFile(join(lease.path, name + ".txt"), name + " committed\n");
+        git(lease.path, ["add", "--", name + ".txt"]);
+      }
+      if (name === "local-evidence") {
+        await mkdir(join(lease.path, "docs", "analysis", "review"), { recursive: true });
+        // Incompressible data makes the former full binary diff exceed both
+        // the 64 MiB snapshot allowance and the process-output buffer.
+        const pattern = Buffer.alloc(1024 * 1024);
+        let seed = 0x12345678;
+        for (let index = 0; index < pattern.length; index += 1) {
+          seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5;
+          pattern[index] = seed & 255;
+        }
+        const binaries = Array.from({ length: 3 }, (_, index) => `docs/analysis/older-capture-${index}.bin`);
+        for (const path of binaries) {
+          const binary = await open(join(lease.path, ...path.split("/")), "wx");
+          try {
+            for (let index = 0; index < 24; index += 1) await binary.write(pattern);
+          } finally { await binary.close(); }
+        }
+        const paths = Array.from({ length: 146 }, (_, index) => `docs/analysis/review/capture-${index}.png`);
+        await writeFile(join(lease.path, name + ".txt"), `Retained checkout: ${lease.path}\nP0: ${paths[0]}\nP1: ${paths[1]}\n${paths.join("\n")}\n`);
+        git(lease.path, ["add", "--", name + ".txt", ...binaries]);
+        await Promise.all(paths.map(path => writeFile(join(lease.path, ...path.split("/")), Buffer.alloc(1024, 7))));
+      }
+      if (name === "work") {
+        await copyFile(process.platform === "win32" ? join(process.env.SYSTEMROOT, "System32", "where.exe") : "/usr/bin/false", join(lease.path, "git.exe"));
+        git(lease.path, ["add", "--", "git.exe"]);
+      }
+      if (name !== "unchanged") git(lease.path, ["commit", "--quiet", "-m", "bounded pool smoke"]);
+      if (name === "native") {
+        const target = await custody.nativeRepository("project");
+        assert.equal(target.root, binding.workspaceRoot);
+        git(target.root, ["merge", "--ff-only", "--no-overwrite-ignore", lease.gitAttempt.branch]);
+        git(target.root, ["push", "origin", target.targetRef], "local");
+      }
+      if (name === "rewrite") {
+        const alternate = git(lease.path, ["commit-tree", `${binding.initialCommit}^{tree}`, "-m", "separate upstream"]);
+        git(lease.path, ["rebase", "--onto", alternate, binding.initialCommit, lease.gitAttempt.branch]);
+        await assert.rejects(captureTaskGitEvidence({ ...manifest, workspace: { ...manifest.workspace, historyPolicy: "preserve" } }), /TASK_GIT_EVIDENCE_CAPTURE_FAILED/u);
+      }
+      if (artifactPolicy === "projectOutput") await writeFile(join(lease.path, "output", "artifact.txt"), "fixture artifact\n");
+      evidence = await captureTaskGitEvidence(manifest);
+      assert.equal(evidence.commitSha, git(lease.path, ["rev-parse", "HEAD"]));
+      assert.equal(manifest.expectedEvidence.gitScope, "committedHead");
+      assert.equal(evidence.workspace.observation, "committedHead");
+      assert.equal(evidence.patch, null, "a conversational turn does not export local files or Output");
+      return start(request);
+    };
+    backend.enqueueStartEvents([{ type: "MessageDelta", text: "Fixture completed", provisional: true },
+      { type: "TaskCompleted", summaryCode: "completed", result: {} }]);
+    const factory = new AgentBackendPersistentSessionFactory({ backendId: "fixture", backend });
+    let authorityCurrent = name !== "work";
+    const executor = new LocalCodingAgentWorkExecutor({ agentId: "agent:" + name, lineageId: "lineage:" + name,
+      executorId: "executor:" + name, workspace: pool, now: () => NOW, parentEnvironment: {}, executionBackendId: "fixture",
+      projectInputAttachments: { /** Return only the fixture attachment requested by its admitted ID. */
+      async readBytes(request) { assert.equal(request.attachmentId, attachmentId); return attachmentBytes; } },
+      profile: { runtimeKind: "codex-cli", program: "unused-no-provider",
+        target: { runtimeKind: "codex-cli", packageOrBinaryVersion: "fixture", configurationDigest: "fixture", configuredModel: "fake-model" },
+
+        /** Provide a fixed prompt for the fake persistent backend; no provider executable runs. */
+        buildTaskPrompt() { return "provider-free fixture"; }, },
+      agentBridgeEndpoint: () => "http://127.0.0.1:1",
+      agentBridge: { /** Issue fixture bridge credentials without opening an HTTP listener. */
+      async provision() { return { subjectId: "fixture", bearerToken: "fixture-only" }; },
+        /** Simulate a revoked queued assignment until the case restores its current authority. */
+        async validateTaskAuthority(packet) {
+          assert.equal(packet.task.workItemId, workItemId);
+          if (!authorityCurrent) throw new Error("CONSULTANT_TASK_BINDING_STALE");
+        },
+
+        /** Supply the typed completion that settles the fake backend turn. */
+        latestUpdate() { return { kind: "submission", summary: "Fixture completed", artifactRefs: [], checkRefs: [], evidenceRefs: [], risks: [] }; },
+
+        /** Accept fixture credential revocation; no external credential was issued. */
+        async revoke() {} },
+      persistentSessionFactory: { /** Capture session options and omit the checkpoint fetch because this fixture has no bridge HTTP server. */
+      open(config) {
+        openConfig = config;
+
+        const { workingSetCheckpointStatus: _, ...withoutStatusFetch } = config;
+        return factory.open(withoutStatusFetch);
+      } },
+    });
+    let lease;
+    try {
+      const assignment = await executor.assign(input);
+      lease = pool.load(workItemId, assignment);
+      initialConfig = await readFile(join(lease.gitAttempt.gitCommonDirectory, "config"));
+      assert.equal((await lstat(join(lease.path, ".git"))).isFile(), true);
+      if (!authorityCurrent) {
+        await assert.rejects(executor.execute({ ...input, assignment, taskContext }), /CONSULTANT_TASK_BINDING_STALE/u);
+        await assert.rejects(lstat(join(lease.path, ".orchestra", "TASK.json")), { code: "ENOENT" });
+        await assert.rejects(lstat(join(lease.path, "output")), { code: "ENOENT" });
+        assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig);
+        assert.equal(manifest, undefined, "revoked queued Task cannot launch a provider");
+        authorityCurrent = true;
+      }
+      try {
+        executionResult = await executor.execute({ ...input, assignment, taskContext });
+      } catch (error) {
+        // Preserve fixture assertion details through the session's sanitized error wrapper.
+        throw new Error(`Git pool ${name}: ${(error.cause ?? error).stack}`, { cause: error });
+      }
+      assert.deepEqual(openConfig.gitWorkspace, { repositoryId: binding.repositoryId, branch: lease.gitAttempt.branch,
+        gitDirectory: lease.gitAttempt.gitDirectory, gitCommonDirectory: lease.gitAttempt.gitCommonDirectory,
+        baseCommit: binding.initialCommit, fence: assignment.fence,
+        ...(name === "rewrite" ? { historyPolicy: "rewrite" } : {}) });
+      assert.ok(openConfig.additionalWritableDirectories.includes(binding.workspaceRoot));
+      assert.ok(openConfig.additionalWritableDirectories.includes(lease.gitAttempt.gitCommonDirectory));
+      assert.equal(manifest.workspace.gitCommonDirectory, lease.gitAttempt.gitCommonDirectory);
+      assert.equal(manifest.workspace.gitDirectory, lease.gitAttempt.gitDirectory);
+      captured = await pool.capture(lease);
+      assert.equal(captured.head, evidence.commitSha);
+      assert.equal(captured.observation, "committedHead");
+      assert.equal(captured.patch.length, 0, "native Git source is not exported as a binary patch");
+      assert.equal(executionResult.artifactRefs.some(ref => ref.startsWith("artifact:workspace-diff:")), false,
+        "completion does not claim that a source patch was stored");
+      assert.match(executionResult.contentHash, /^sha256:[a-f0-9]{64}$/u);
+      await assert.rejects(pool.capture({ ...lease, gitAttempt: { ...lease.gitAttempt, gitCommonDirectory: root } }),
+        /PROJECT_GIT_WORKTREE_BINDING_CHANGED/u, "metadata-only completion still validates its exact source binding");
+      const outputRoot = await pool.workingOutputRoot(assignment.attemptId);
+      const candidate = await custody.seal({ projectId: "project", workItemId, agentId: assignment.agentId,
+        attemptId: assignment.attemptId, fence: assignment.fence, git: managerTask.git, workspace: lease.path,
+        ...(outputRoot === undefined ? {} : { allowedOutputRoot: outputRoot }) });
+      assert.equal(candidate.commitSha, evidence.commitSha);
+      if (outputRoot !== undefined) assert.equal(await realpath(join(lease.path, "output")), await realpath(outputRoot));
+      outcomes.push({ check: name + ": production assign/provision/manifest/commit/evidence/capture/seal", passed: true,
+        repositoryId: manifest.workspace.repository, branch: manifest.workspace.branch,
+        base: manifest.workspace.baseSha, head: captured.head, artifactPolicy });
+      return { lease, candidate, outputRoot };
+    } finally { await executor.dispose(); }
+  }
+} finally {
+  const actual = await realpath(root);
+  const suffix = relative(await realpath(tmpdir()), actual);
+  assert.ok(!isAbsolute(suffix) && /^orchestra-git-pool-smoke-[^\\/]+$/u.test(suffix));
+  await rm(actual, { recursive: true, force: true });
+}
+
+}
+
+/** Run hardened Git in a temporary repository with fixed author metadata and explicit transport allowance. */
+function git(workspace, args, transport = "none") {
+  const result = spawnSync("git", hardenedGitArguments(["-C", workspace, ...args], transport), { cwd: dirname(process.execPath), windowsHide: true, shell: false, encoding: "utf8",
+    env: { ...hardenedGitEnvironment(process.env), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@orchestra.invalid",
+      GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@orchestra.invalid", GIT_AUTHOR_DATE: NOW, GIT_COMMITTER_DATE: NOW } });
+  assert.equal(result.status, 0, "fixture Git " + args[0] + " failed: " + result.stderr);
+  return result.stdout.trim();
+}

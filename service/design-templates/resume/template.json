@@ -1,0 +1,30 @@
+{
+  "id": "resume",
+  "name": "Resume",
+  "summary": "A one-page CV beside a fixed sidebar: about, experience, education, skills, interests and awards, in a condensed display face.",
+  "fits": [
+    "editorial",
+    "marketing"
+  ],
+  "device": "desktop",
+  "theme": "solar-dusk",
+  "screens": [
+    {
+      "id": "cv",
+      "title": "CV"
+    }
+  ],
+  "look": {
+    "headingFont": "bebas-neue"
+  },
+  "source": {
+    "key": "startbootstrap-resume",
+    "name": "Start Bootstrap Resume",
+    "url": "https://github.com/StartBootstrap/startbootstrap-resume",
+    "licence": "MIT",
+    "commit": "c6fbe5ef431642984d0f17960194632f20cf67bc",
+    "pages": [
+      "dist/index.html"
+    ]
+  }
+}

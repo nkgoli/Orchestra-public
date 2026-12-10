@@ -1,0 +1,26 @@
+{
+  "id": "ule_01JA000000000000000000UL1",
+  "operationId": "op_01JA000000000000000000OP1",
+  "channel": "operation",
+  "attribution": {
+    "tenantId": "ten_01J9ZK0000000000000000TEN1",
+    "projectId": "prj_01J9ZK2222222222222222PRJ1",
+    "runId": "run_01J9ZK3333333333333333RUN1",
+    "nodeRunId": "ndr_01J9ZKI000000000000000NDR1",
+    "agentAttemptId": "att_01J9ZK5555555555555555ATT1"
+  },
+  "provider": {
+    "connectionId": "pcn_01JA000000000000000000PC1",
+    "surface": "anthropic-messages",
+    "model": "claude-opus-4-8"
+  },
+  "unit": "output_token",
+  "quantity": "512",
+  "source": "provider_final",
+  "confidence": "reported",
+  "priceVersionId": "price_2026_07_v1",
+  "amount": { "currency": "USD", "value": "0.0128" },
+  "reservationRef": "rsv_01JA000000000000000000RS1",
+  "measuredAt": "2026-07-23T18:00:02Z",
+  "recordedAt": "2026-07-23T18:00:03Z"
+}

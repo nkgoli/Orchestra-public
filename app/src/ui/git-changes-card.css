@@ -1,0 +1,62 @@
+/* File: app/src/ui/git-changes-card.css. Implements the git changes card module for the ui area. */
+
+/* File: app/src/ui/git-changes-card.css. Implements the git changes card module for the ui area. */
+
+.git-changes-card { border: 1px solid var(--o-line); border-radius: 10px; background: var(--o-surface); color: var(--o-ink); overflow: hidden; font-size: 13px; }
+.git-changes-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 11px 14px 7px; }
+.git-changes-card > header > strong { font-size: 14px; }
+.git-changes-card__attribution { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; margin: 0; padding: 0 14px 9px; }
+.git-changes-card__attribution dt { color: var(--o-ink-muted); }
+.git-changes-card__attribution dd { margin: 0; overflow-wrap: anywhere; }
+.git-changes-card__status { margin-inline-start: auto; border: 1px solid var(--o-line); border-radius: 999px; padding: 2px 7px; font-size: 11px; color: var(--o-ink-muted); white-space: nowrap; }
+.git-changes-card__status[data-status="integrated"] { color: var(--o-positive); }
+.git-changes-card__status[data-status="blocked"], .git-changes-card__blocked, .git-changes-card__error { color: var(--o-danger); }
+.git-changes-card__status[data-status="undone"], .git-changes-card__status[data-status="undoing"] { color: var(--o-ink); }
+.git-changes-card__summary { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 14px 9px; color: inherit; background: transparent; border: 0; text-align: start; font: inherit; cursor: pointer; }
+.git-changes-card__summary > svg { margin-inline-start: auto; }
+.git-changes-card__added { color: var(--o-positive); font-variant-numeric: tabular-nums; }
+.git-changes-card__removed { color: var(--o-danger); font-variant-numeric: tabular-nums; }
+.git-changes-card__files { border-top: 1px solid var(--o-line); }
+.git-changes-card__files[hidden] { display: none; }
+.git-changes-card__files ul { list-style: none; margin: 0; padding: 4px 7px; max-height: 340px; overflow: auto; }
+.git-changes-card__files li > button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; color: inherit; padding: 7px; text-align: start; cursor: pointer; font: inherit; border-radius: 4px; }
+.git-changes-card__files code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; font-size: 12px; }
+.git-changes-card__files li > small { display: block; color: var(--o-ink-muted); padding: 0 7px 5px 30px; overflow-wrap: anywhere; }
+.git-changes-card__file-status { color: var(--o-ink-muted); font-size: 11px; }
+.git-changes-card__file-counts { white-space: nowrap; }
+.git-changes-card__more { border: 0; background: transparent; color: var(--o-accent); margin: 0 7px 5px; padding: 5px 7px; cursor: pointer; font: inherit; }
+.git-changes-card > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--o-line); padding: 10px 14px 4px; }
+.git-changes-card__review { display: inline-flex; align-items: center; gap: 6px; background: var(--o-surface-soft); color: var(--o-ink); border: 1px solid var(--o-line); border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; }
+.git-changes-card__destination { display: grid; gap: 5px; padding: 10px 14px; border-top: 1px solid var(--o-line); color: var(--o-ink-muted); overflow-wrap: anywhere; }
+.git-changes-card__copy { color: var(--o-ink-muted); background: transparent; border: 0; font: inherit; font-size: 11px; padding: 5px 0; cursor: pointer; }
+.git-changes-card button:disabled { opacity: .55; cursor: default; }
+.git-changes-card button:hover:not(:disabled) { background: var(--o-surface-soft); }
+.git-changes-card button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
+.git-changes-card__asof { display: block; color: var(--o-ink-muted); font-size: 10px; padding: 4px 14px 9px; }
+.git-changes-card__blocked, .git-changes-card__binary, .git-changes-card > p, .git-changes-card__error { margin: 0; padding: 5px 14px 10px; }
+.git-changes-card__error > p, .git-changes-card__blocked > p { margin: 0 0 6px; }
+.git-changes-card__blocked details { color: var(--o-ink-muted); overflow-wrap: anywhere; }
+.git-changes-card__binary { color: var(--o-ink-muted); font-size: 11px; }
+.git-changes-card__checks { padding: 5px 14px 10px; border-top: 1px solid var(--o-line); overflow-wrap: anywhere; }
+.git-changes-card__checks > p { margin: 0 0 6px; }
+.git-changes-card__checks[data-status="failed"] > p strong { color: var(--o-danger); }
+.git-changes-card__checks[data-status="passed"] > p strong { color: var(--o-positive); }
+.git-changes-card__checks > ul { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 2px; }
+.git-changes-card__checks li { display: flex; justify-content: space-between; gap: 12px; }
+.git-changes-card__check-status { color: var(--o-ink-muted); font-size: 12px; white-space: nowrap; }
+.git-changes-card__checks li[data-status="failed"] .git-changes-card__check-status,
+.git-changes-card__checks li[data-status="timedOut"] .git-changes-card__check-status,
+.git-changes-card__checks li[data-status="error"] .git-changes-card__check-status { color: var(--o-danger); }
+.git-changes-card__check-output details { margin-top: 6px; }
+.git-changes-card__check-output summary { cursor: pointer; }
+.git-changes-card__check-command { display: block; margin: 6px 0; font-family: var(--o-font-mono); font-size: 12px; color: var(--o-ink-muted); }
+.git-changes-card__check-output pre { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px; border: 1px solid var(--o-line); border-radius: 6px;
+  background: var(--o-surface-soft); font-family: var(--o-font-mono); font-size: 12px; white-space: pre-wrap; }
+.git-changes-card__undo { margin: 0; padding: 5px 14px 10px; overflow-wrap: anywhere; }
+.git-changes-card__undo > p { margin: 0 0 6px; }
+.git-changes-card__undo--blocked { color: var(--o-danger); }
+.git-changes-card__undo--blocked details { color: var(--o-ink-muted); }
+.git-changes-card__undo-button, .git-changes-card__undo-confirm, .git-changes-card__undo-cancel { background: var(--o-surface-soft); color: var(--o-ink); border: 1px solid var(--o-line); border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; }
+.git-changes-card__undo-confirm { margin-inline-end: 8px; border-color: var(--o-danger); color: var(--o-danger); }
+@media (max-width: 560px) { .git-changes-card__file-status { display: none; } }
+@media (pointer: coarse) { .git-changes-card button { min-height: 44px; } }

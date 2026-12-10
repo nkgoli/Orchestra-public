@@ -1,0 +1,132 @@
+/** FR-RUNTIME-008/009: pure, provider-free checks for bridge completion and repeated tool safety fences. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { acceptedTerminalReceipt, terminalRequestIdentity } from "../../integrations/acp/runtime-host/terminal-receipt.js";
+import { RepeatedToolGuard, MAX_REPEATED_READS } from "../../integrations/acp/runtime-host/repeated-tool-guard.js";
+import { ProviderConsumptionGuard, MAX_EXECUTION_PROVIDER_REQUESTS } from "../../integrations/acp/runtime-host/provider-consumption-guard.js";
+
+const request = kind => Buffer.from(JSON.stringify({ kind, summary: "private report" }));
+const receipt = (kind, outcome) => Buffer.from(JSON.stringify({ kind, eventRef: "event-1",
+  attemptId: "attempt-1", ...(outcome === undefined ? {} : { outcome }) }));
+
+test("accepted terminal bridge receipt stops a turn without an ACP tool event", () => {
+  assert.deepEqual(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("submission"), 202,
+    receipt("submission")), { kind: "submission", attemptId: "attempt-1" });
+  assert.deepEqual(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("blocked"), 202,
+    receipt("blocked")), { kind: "blocked", attemptId: "attempt-1" });
+  assert.equal(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("submission"), 202,
+    receipt("submission", "needsWork")), undefined);
+  assert.equal(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("question"), 202,
+    receipt("question")), undefined);
+  assert.equal(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("submission"), 409,
+    receipt("submission")), undefined);
+  assert.equal(acceptedTerminalReceipt("/agent/v1/updates", "POST", request("submission"), 202,
+    receipt("blocked")), undefined);
+  const binding = { tenantId: "tenant", projectId: "project", taskId: "task", attemptId: "attempt-1" };
+  const body = Buffer.from(JSON.stringify({ kind: "submission", summary: "private report", idempotencyKey: "terminal-key" }));
+  const identity = terminalRequestIdentity("/agent/v1/updates", "POST", body, binding);
+  assert.deepEqual(terminalRequestIdentity("/agent/v1/updates", "POST", body, binding), identity);
+  assert.match(identity.requestIdentityHash, /^[a-f0-9]{64}$/u); assert.match(identity.requestDigest, /^[a-f0-9]{64}$/u);
+  for (const field of ["tenantId", "projectId", "taskId", "attemptId"]) {
+    assert.notEqual(terminalRequestIdentity("/agent/v1/updates", "POST", body, { ...binding, [field]: "other" }).requestIdentityHash,
+      identity.requestIdentityHash, `${field} binds the keyed operation`);
+  }
+  const changedBody = Buffer.from(JSON.stringify({ kind: "submission", summary: "different report", idempotencyKey: "terminal-key" }));
+  assert.equal(terminalRequestIdentity("/agent/v1/updates", "POST", changedBody, binding).requestIdentityHash, identity.requestIdentityHash);
+  assert.notEqual(terminalRequestIdentity("/agent/v1/updates", "POST", changedBody, binding).requestDigest, identity.requestDigest);
+  for (const [path, method, body] of [["/agent/v1/other", "POST", request("submission")], ["/agent/v1/updates", "GET", request("submission")],
+    ["/agent/v1/updates", "POST", request("submission")], ["/agent/v1/updates", "POST", Buffer.from("invalid")],
+    ["/agent/v1/updates", "POST", Buffer.from(JSON.stringify({ kind: "question", idempotencyKey: "question" }))]]) {
+    assert.equal(terminalRequestIdentity(path, method, body, binding), undefined, "unclassified/unkeyed requests cannot create replay proof");
+  }
+});
+
+test("six identical completed reads across model messages stop the loop once", () => {
+  const guard = new RepeatedToolGuard();
+  for (let index = 0; index < MAX_REPEATED_READS; index += 1) {
+    const call = { type: "tool_call", toolCallId: `call-${index}`, kind: "read",
+      title: "read", rawInput: { file: "private-path" } };
+    assert.equal(guard.observe({ ...call, status: "in_progress" }), false);
+    assert.equal(guard.observe({ ...call, status: "completed" }), index === MAX_REPEATED_READS - 1);
+    assert.equal(guard.observe({ ...call, status: "completed" }), false, "duplicate lifecycle status is ignored");
+  }
+});
+
+test("different inputs and writes reset the repeated-read streak", () => {
+  const guard = new RepeatedToolGuard();
+  for (let index = 0; index < 12; index += 1) {
+    assert.equal(guard.observe({ type: "tool_call", toolCallId: `read-${index}`, kind: "read",
+      title: "read", rawInput: { file: `file-${index % 2}` }, status: "completed" }), false);
+  }
+  for (let index = 0; index < 5; index += 1) {
+    guard.observe({ type: "tool_call", toolCallId: `same-${index}`, kind: "search",
+      title: "search", rawInput: { query: "same" }, status: "completed" });
+  }
+  guard.observe({ type: "tool_call", toolCallId: "edit", kind: "edit", status: "completed" });
+  assert.equal(guard.observe({ type: "tool_call", toolCallId: "after-edit", kind: "search",
+    title: "search", rawInput: { query: "same" }, status: "completed" }), false);
+});
+
+test("an adapter's other-kind built-in read is still a repeated read", () => {
+  const guard = new RepeatedToolGuard();
+  for (let index = 0; index < MAX_REPEATED_READS; index += 1) {
+    const call = { type: "tool_call", toolCallId: `other-${index}`, kind: "other",
+      toolName: "read", rawInput: { file: "same" }, status: "completed" };
+    assert.equal(guard.observe(call), index === MAX_REPEATED_READS - 1);
+  }
+});
+
+test("late tool arguments replace an empty pending event before repetition is counted", () => {
+  const guard = new RepeatedToolGuard();
+  for (let index = 0; index < 12; index += 1) {
+    const base = { type: "tool_call", toolCallId: `late-${index}`, kind: "read", title: "read" };
+    guard.observe({ ...base, status: "pending" });
+    guard.observe({ ...base, status: "in_progress", rawInput: { file: `file-${index % 2}` } });
+    assert.equal(guard.observe({ ...base, status: "completed" }), false);
+  }
+});
+
+test("empty ACP argument placeholders do not falsely identify repeated reads", () => {
+  const guard = new RepeatedToolGuard();
+  for (let index = 0; index < 12; index += 1) {
+    assert.equal(guard.observe({ type: "tool_call", toolCallId: `unknown-${index}`,
+      kind: "read", title: "read", rawInput: {}, status: "completed" }), false);
+  }
+});
+
+test("a no-tool model loop is capped before an extra provider request", () => {
+  let monotonicTime = 0;
+  const guard = new ProviderConsumptionGuard({ now: () => { const current = monotonicTime; monotonicTime += 1_001; return current; } });
+  for (let index = 0; index < MAX_EXECUTION_PROVIDER_REQUESTS; index += 1) {
+    assert.equal(guard.admit("execution-1").admitted, true);
+  }
+  assert.deepEqual(guard.admit("execution-1"), { admitted: false, newlyExhausted: true,
+    reason: "budgetExceeded", requests: MAX_EXECUTION_PROVIDER_REQUESTS, inputTokens: 0 });
+  assert.equal(guard.admit("execution-1").newlyExhausted, false);
+  assert.equal(guard.admit("execution-2").admitted, true);
+});
+
+test("ADR-262: identical repeated Orchestra MCP reads stop like built-in reads; MCP writes do not count", () => {
+  for (const toolName of ["mcp__orchestra__get_work", "orchestra_get_current_task_context", "collaboration_inbox", "orchestra.corpus_search", "mcp__orchestra__design_guide"]) {
+    const guard = new RepeatedToolGuard();
+    let tripped = false;
+    for (let index = 0; index < MAX_REPEATED_READS; index += 1) {
+      const call = { type: "tool_call", toolCallId: `${toolName}-${index}`, kind: "other", toolName, rawInput: { workItemId: "t1" } };
+      guard.observe({ ...call, status: "in_progress" });
+      tripped = guard.observe({ ...call, status: "completed" });
+    }
+    assert.equal(tripped, true, toolName);
+  }
+  const writes = new RepeatedToolGuard();
+  for (let index = 0; index < MAX_REPEATED_READS + 2; index += 1) {
+    const call = { type: "tool_call", toolCallId: `w-${index}`, kind: "other", toolName: "mcp__orchestra__publish_progress", rawInput: { text: "same" } };
+    writes.observe({ ...call, status: "in_progress" });
+    assert.equal(writes.observe({ ...call, status: "completed" }), false);
+  }
+  const lookalike = new RepeatedToolGuard();
+  for (let index = 0; index < MAX_REPEATED_READS; index += 1) {
+    const call = { type: "tool_call", toolCallId: `l-${index}`, kind: "other", toolName: "forget_work", rawInput: { id: 1 } };
+    lookalike.observe({ ...call, status: "in_progress" });
+    assert.equal(lookalike.observe({ ...call, status: "completed" }), false, "a name that merely ends in a read tool's letters does not count");
+  }
+});

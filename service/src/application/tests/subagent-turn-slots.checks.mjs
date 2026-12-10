@@ -1,0 +1,268 @@
+/** ADR-276: at most six subagent Task turns run at once per project; queued turns keep their durable not-started state. */
+import assert from "node:assert/strict";
+import { ConsultantResponseOwner, SubagentTurnSlots, TaskActivationOwner } from "../../../dist/application/index.js";
+import { MAX_PARALLEL_SUBAGENTS } from "../../../dist/domain/index.js";
+import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
+
+/** Let queued promise continuations run. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Run every subagent slot contract. */
+export async function verifyContract() {
+  await assertContractCase("ADR-276: six turns run per project; later starts wait in order and resumed work goes first", async () => {
+    assert.equal(MAX_PARALLEL_SUBAGENTS, 6);
+    const changes = [];
+    const slots = new SubagentTurnSlots({ changed: (projectId) => changes.push(projectId) });
+    const started = [];
+    const gates = Array.from({ length: 6 }, () => Promise.withResolvers());
+    const running = gates.map((gate, index) => slots.run("p", `t${index}`, "start", async () => {
+      started.push(`t${index}`);
+      await gate.promise;
+    }));
+    const later = ["t6", "t7"].map((id) => slots.run("p", id, "start", async () => { started.push(id); }));
+    const resumed = slots.run("p", "r1", "resume", async () => { started.push("r1"); });
+    await settle();
+    assert.deepEqual(started, ["t0", "t1", "t2", "t3", "t4", "t5"]);
+    assert.deepEqual(slots.observe("p"), { limit: 6, running: 6, queued: ["r1", "t6", "t7"] });
+    assert.deepEqual(slots.observe("other"), { limit: 6, running: 0, queued: [] }, "projects are independent");
+    assert.ok(changes.length >= 9 && changes.every((projectId) => projectId === "p"));
+    gates[0].resolve();
+    await Promise.all([running[0], resumed, ...later]);
+    assert.deepEqual(started.slice(6), ["r1", "t6", "t7"], "one freed slot serves the resume first, then starts in order");
+    for (const gate of gates) gate.resolve();
+    await Promise.all(running);
+    assert.deepEqual(slots.observe("p"), { limit: 6, running: 0, queued: [] });
+  });
+
+  // ADR-356 retired the Conserve tokens writer key; the exclusive key itself remains for local model servers (ADR-293).
+  await assertContractCase("ADR-293: turns that share an exclusive key run one at a time without holding up other turns", async () => {
+    const slots = new SubagentTurnSlots();
+    const started = [];
+    const gate = Promise.withResolvers();
+    const first = slots.run("p", "writer-a", "start", async () => { started.push("writer-a"); await gate.promise; }, "local-model:loopback:11434");
+    const second = slots.run("p", "writer-b", "start", async () => { started.push("writer-b"); }, "local-model:loopback:11434");
+    const reader = slots.run("p", "reader", "start", async () => { started.push("reader"); });
+    const otherRequest = slots.run("p", "writer-c", "start", async () => { started.push("writer-c"); }, "local-model:192.168.1.5:11434");
+    await Promise.all([reader, otherRequest]);
+    assert.deepEqual(started, ["writer-a", "reader", "writer-c"], "the second turn on the same server waits; unrelated turns pass it");
+    assert.deepEqual(slots.observe("p"), { limit: 6, running: 1, queued: ["writer-b"] });
+    gate.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(started, ["writer-a", "reader", "writer-c", "writer-b"]);
+    assert.deepEqual(slots.observe("p"), { limit: 6, running: 0, queued: [] });
+  });
+
+  await assertContractCase("ADR-293: turns on one local model server run one at a time, whichever profile or request they come from", async () => {
+    const slots = new SubagentTurnSlots();
+    const started = [];
+    const gate = Promise.withResolvers();
+    const first = slots.run("p", "local-a", "start", async () => { started.push("local-a"); await gate.promise; }, [undefined, "local-model:loopback:11434"]);
+    const second = slots.run("p", "local-b", "start", async () => { started.push("local-b"); }, ["request-9", "local-model:loopback:11434"]);
+    const cloud = slots.run("p", "cloud", "start", async () => { started.push("cloud"); }, [undefined, undefined]);
+    await cloud;
+    assert.deepEqual(started, ["local-a", "cloud"], "the second local turn waits; a cloud turn does not");
+    gate.resolve();
+    await Promise.all([first, second]);
+    assert.deepEqual(started, ["local-a", "cloud", "local-b"]);
+    // A human-directed turn on the server runs at once and still holds it.
+    const humanGate = Promise.withResolvers();
+    const human = slots.run("p", "human", "immediate", () => humanGate.promise, "local-model:loopback:11434");
+    const agentTurn = slots.run("p", "after-human", "resume", async () => "ran", "local-model:loopback:11434");
+    await settle();
+    assert.deepEqual(slots.observe("p").queued, ["after-human"]);
+    humanGate.resolve();
+    await human;
+    assert.deepEqual(await agentTurn, { status: "ran", value: "ran" });
+  });
+
+  await assertContractCase("ADR-327: the human's limit is read live; a raise admits queued turns and a lowered one lets running turns finish", async () => {
+    let limit = 2;
+    const changes = [];
+    const slots = new SubagentTurnSlots({ limit: () => limit, changed: (projectId) => changes.push(projectId) });
+    const started = [];
+    const gates = Array.from({ length: 4 }, () => Promise.withResolvers());
+    const runs = gates.map((gate, index) => slots.run("p", `t${index}`, "start", async () => { started.push(`t${index}`); await gate.promise; }));
+    await settle();
+    assert.deepEqual(slots.observe("p"), { limit: 2, running: 2, queued: ["t2", "t3"] });
+    limit = 3;
+    changes.length = 0;
+    slots.admitQueued();
+    await settle();
+    assert.deepEqual(started, ["t0", "t1", "t2"], "a raised limit admits a queued turn without waiting for a release");
+    assert.deepEqual(changes, ["p"]);
+    limit = 1;
+    gates[0].resolve();
+    gates[1].resolve();
+    await Promise.all(runs.slice(0, 2));
+    await settle();
+    assert.deepEqual(slots.observe("p"), { limit: 1, running: 1, queued: ["t3"] }, "running turns finish; none starts above the lowered limit");
+    gates[2].resolve();
+    gates[3].resolve();
+    await Promise.all(runs);
+    assert.deepEqual(started, ["t0", "t1", "t2", "t3"]);
+    limit = 0;
+    assert.equal(slots.observe("p").limit, 6, "an invalid limit reads as the default");
+  });
+
+  await assertContractCase("ADR-327/ADR-293: a local model server admits as many turns at once as the human allows", async () => {
+    let capacity = 2;
+    const slots = new SubagentTurnSlots({ keyCapacity: (key) => key.startsWith("local-model:") ? capacity : 1 });
+    const started = [];
+    const gate = Promise.withResolvers();
+    const key = "local-model:loopback:11434";
+    const turns = ["a", "b", "c"].map((id) => slots.run("p", id, "start", async () => { started.push(id); await gate.promise; }, [undefined, key]));
+    await settle();
+    assert.deepEqual(started, ["a", "b"], "two share the server; the third waits");
+    assert.deepEqual(slots.observe("p").queued, ["c"]);
+    capacity = 0;
+    const writerGate = Promise.withResolvers();
+    const writers = ["w1", "w2"].map((id) => slots.run("p", id, "start", async () => { started.push(id); await writerGate.promise; }, "request-1"));
+    await settle();
+    assert.deepEqual(started, ["a", "b", "w1"], "other exclusive keys still hold one turn");
+    gate.resolve();
+    await Promise.all(turns);
+    assert.deepEqual(started, ["a", "b", "w1", "c"]);
+    writerGate.resolve();
+    await Promise.all(writers);
+    assert.deepEqual(started, ["a", "b", "w1", "c", "w2"]);
+  });
+
+  await assertContractCase("ADR-398: every slot stays taken when queued turns take the slots finished Tasks free", async () => {
+    const slots = new SubagentTurnSlots({ limit: 2 });
+    const gates = new Map();
+    const run = (id, key) => slots.run("p", id, "start", () => {
+      const gate = Promise.withResolvers();
+      gates.set(id, gate);
+      return gate.promise;
+    }, key);
+    assert.equal(slots.fullWithout("p", new Set(["a"])), false, "an idle project has free slots");
+    const a = run("a"), b = run("b");
+    await settle();
+    assert.equal(slots.fullWithout("p", new Set()), true);
+    assert.equal(slots.fullWithout("p", new Set(["a"])), false, "a's slot frees and no turn waits for it");
+    const c = run("c");
+    await settle();
+    assert.equal(slots.fullWithout("p", new Set(["a"])), true, "c waits for a's slot");
+    assert.equal(slots.fullWithout("p", new Set(["a", "b"])), false, "c takes one of the two freed slots");
+    assert.equal(slots.fullWithout("p", new Set(["a", "c"])), false, "a finished Task's own queued turn takes no slot");
+    gates.get("a").resolve();
+    await a;
+    assert.deepEqual(slots.observe("p"), { limit: 2, running: 2, queued: [] });
+    assert.equal(slots.fullWithout("p", new Set(["a"])), true, "a's turn ended first and c already took its slot");
+    gates.get("b").resolve();
+    await b;
+    // A queued turn held back by another running turn's exclusive key takes no slot.
+    const key = "local-model:loopback:11434";
+    const first = run("local-1", key), second = run("local-2", key);
+    await settle();
+    assert.deepEqual(slots.observe("p"), { limit: 2, running: 2, queued: ["local-2"] });
+    assert.equal(slots.fullWithout("p", new Set(["c"])), false, "local-2 cannot use c's slot while local-1 holds the server");
+    assert.equal(slots.fullWithout("p", new Set(["local-1"])), true, "local-2 takes the slot and the server local-1 frees");
+    for (const id of ["c", "local-1"]) gates.get(id).resolve();
+    await Promise.all([c, first]);
+    await settle();
+    gates.get("local-2").resolve();
+    await second;
+    assert.deepEqual(slots.observe("p"), { limit: 2, running: 0, queued: [] });
+  });
+
+  await assertContractCase("ADR-276: a human-directed turn never waits but counts; a failed turn frees its slot", async () => {
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const gate = Promise.withResolvers();
+    const first = slots.run("p", "agent-task", "start", () => gate.promise);
+    const human = await slots.run("p", "human-task", "immediate", async () => slots.observe("p").running);
+    assert.deepEqual(human, { status: "ran", value: 2 }, "admitted over the limit and counted while it ran");
+    const queued = slots.run("p", "next", "start", async () => "ran");
+    await settle();
+    assert.deepEqual(slots.observe("p").queued, ["next"]);
+    gate.reject(new Error("TURN_FAILED"));
+    await assert.rejects(first, /TURN_FAILED/u);
+    assert.deepEqual(await queued, { status: "ran", value: "ran" });
+  });
+
+  await assertContractCase("ADR-276: shutdown ends queued turns without running them; running and human-directed turns proceed", async () => {
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const gate = Promise.withResolvers();
+    const running = slots.run("p", "a", "start", () => gate.promise.then(() => "done"));
+    let ran = false;
+    const queued = slots.run("p", "b", "resume", async () => { ran = true; });
+    slots.close();
+    assert.deepEqual(await queued, { status: "closed" });
+    gate.resolve();
+    assert.deepEqual(await running, { status: "ran", value: "done" });
+    assert.equal(ran, false);
+    assert.deepEqual(await slots.run("p", "c", "start", async () => "late"), { status: "closed" }, "no new Agent-delegated start");
+    assert.deepEqual(await slots.run("p", "d", "immediate", async () => "human"), { status: "ran", value: "human" },
+      "a human-directed turn keeps its pre-limit shutdown behavior");
+  });
+
+  await assertContractCase("ADR-276: an Agent-delegated start waits for a slot before its activation journal entry", async () => {
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const project = { id: "p", revision: 1, team: { manager: { id: "m" }, consultants: [{ id: "a" }] } };
+    const journaled = [], gates = new Map();
+    const owner = new TaskActivationOwner({ tenantId: "t", now: () => "2026-09-24T12:00:00Z", digest: (value) => value,
+      commands: { automatedWorkGroups: async () => [{ managerId: "m", sourceMessageId: "request", workItemIds: ["one", "two"] }],
+        activate: async () => assert.fail("the fake activation journal owns execution") },
+      managedTaskActivations: { run: async (input) => {
+        journaled.push(input.workItemId);
+        const gate = Promise.withResolvers();
+        gates.set(input.workItemId, gate);
+        await gate.promise;
+        return { status: "completed" };
+      } },
+      slots, interruptedWorkItems: { read: async () => undefined },
+      managerAttention: { recordPending: async () => assert.fail("no activation failure") },
+      managerJiraAuthority: () => ({}), managerAttentionAuthority: () => ({}), refreshTaskContext: async (value) => value,
+      project: async () => project, active: () => true, recordHumanCommandReceipt: async () => assert.fail("not a human command"),
+      queueManagerTurn: () => {}, safeReasonCode: (error) => error.message, diagnostic: async () => {},
+    });
+    const activation = (id) => ({ dispatch: { targetAgentId: "a.sub-000000000001", workItemId: id }, authority: {},
+      taskContext: { workItemVersion: 1, workItemId: id, assignmentGeneration: 1, scope: { planVersionId: "plan", taskId: id },
+        requirementRefs: [], acceptanceCriteriaRefs: [], executionContract: { action: "work" } } });
+    owner.queue({ project, sourceMessageId: "request", activation: activation("one") });
+    owner.queue({ project, sourceMessageId: "request", activation: activation("two") });
+    await settle();
+    assert.deepEqual(journaled, ["one"], "the queued start has no activation journal entry");
+    assert.equal(owner.active("p", "two", 1), true, "recovery still sees the queued start as this process's activation");
+    assert.deepEqual(slots.observe("p"), { limit: 1, running: 1, queued: ["two"] });
+    gates.get("one").resolve();
+    await settle();
+    assert.deepEqual(journaled, ["one", "two"]);
+    gates.get("two").resolve();
+    await Promise.all(owner.pending());
+    assert.equal(owner.busy("p"), false);
+    assert.deepEqual(slots.observe("p"), { limit: 1, running: 0, queued: [] });
+  });
+
+  await assertContractCase("ADR-276: an Agent reply waits for a slot before validation; a human reply never waits", async () => {
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const gate = Promise.withResolvers();
+    const holding = slots.run("p", "other", "start", () => gate.promise);
+    const order = [], receipts = new Map();
+    const owner = new ConsultantResponseOwner({ tenantId: "t", subjectId: "u", slots,
+      workExecutor: { continue: async (input) => { order.push(`continue:${input.workItemId}`); } },
+      consultantResponseDeliveries: { read: async (id) => receipts.get(id), settle: async (receipt) => { receipts.set(receipt.sourceMessageId, receipt); } },
+      interruptedWorkItems: { read: async () => undefined }, managerAttention: { recordPending: async () => assert.fail("no delivery failure") },
+      managerJiraAuthority: () => ({}), consultantResponseDeliveryAuthority: () => ({}), managerAttentionAuthority: () => ({}),
+      validateManagerConsultantResponse: async (input) => {
+        order.push(`validate:${input.response.workItemId}`);
+        return { id: input.response.workItemId, assignments: [] };
+      },
+      recordHumanCommandReceipt: async () => assert.fail("no human rejection"), queueManagerTurn: () => {},
+      safeReasonCode: () => "FAILED", diagnostic: async () => {},
+    });
+    const reply = (id, human = false) => ({ project: { id: "p" }, sourceMessageId: `source-${id}`, responseMessageId: `reply-${id}`,
+      content: "continue", ...(human ? { decisionAuthority: "human" } : {}),
+      response: { agentId: `a.sub-${id}`, workItemId: id, clientRef: "ref", expectedVersion: 1 } });
+    owner.queue(reply("agent-task"));
+    owner.queue(reply("human-task", true));
+    await settle();
+    assert.deepEqual(order, ["validate:human-task", "continue:human-task"], "the Agent reply waits before validation");
+    assert.deepEqual(slots.observe("p").queued, ["agent-task"]);
+    gate.resolve();
+    await holding;
+    await Promise.all(owner.pending());
+    assert.deepEqual(order.slice(2), ["validate:agent-task", "continue:agent-task"]);
+    assert.equal(receipts.get("reply-agent-task").status, "delivered");
+  });
+}

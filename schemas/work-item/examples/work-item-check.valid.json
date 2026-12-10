@@ -1,0 +1,13 @@
+{
+  "id": "chk_01J9ZKE000000000000000CHK1",
+  "workItemId": "wi_01J9ZK1111111111111111WIT1",
+  "version": 3,
+  "key": "unit-tests-green",
+  "phase": "done",
+  "descriptionRef": { "type": "text_blob", "id": "txt_check_1" },
+  "required": true,
+  "state": "PASSED",
+  "verifier": { "kind": "deterministic", "ref": { "type": "check_runner", "id": "ci_test_suite" } },
+  "evidenceSchemaRef": { "type": "schema", "id": "evidence.test_result.v1" },
+  "evidenceRefs": [{ "type": "evidence", "id": "evd_01J9ZKF000000000000000EVD1" }]
+}

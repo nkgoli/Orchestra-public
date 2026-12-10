@@ -1,0 +1,21 @@
+{
+  "id": "wit_01J9ZKH000000000000000WIT2",
+  "workItemId": "wi_01J9ZK1111111111111111WIT1",
+  "subscriber": { "kind": "agent", "id": "agt_01J9ZK8888888888888888AGT1", "agentAttemptId": "att_01J9ZK9999999999999999ATT1" },
+  "subscriberNodeRunId": "ndr_01J9ZKI000000000000000NDR1",
+  "mode": "hard_block",
+  "match": "all",
+  "predicates": [
+    {
+      "target": { "type": "work_item", "id": "wi_dependency_1" },
+      "expectedVersionAtLeast": 4,
+      "field": "state",
+      "operator": "eq",
+      "value": "RESOLVED"
+    }
+  ],
+  "createdAt": "2026-07-24T09:00:00Z",
+  "deadline": "2026-07-25T09:00:00Z",
+  "onTimeout": "escalate",
+  "state": "ACTIVE"
+}

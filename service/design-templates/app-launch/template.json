@@ -1,0 +1,29 @@
+{
+  "id": "app-launch",
+  "name": "App launch page",
+  "summary": "A mobile app's launch page: a hero beside a phone, a quote band, features around a device, a call to action and store badges.",
+  "fits": [
+    "marketing"
+  ],
+  "device": "desktop",
+  "theme": "winter",
+  "screens": [
+    {
+      "id": "home",
+      "title": "Home"
+    }
+  ],
+  "look": {
+    "headingFont": "newsreader"
+  },
+  "source": {
+    "key": "startbootstrap-new-age",
+    "name": "Start Bootstrap New Age",
+    "url": "https://github.com/StartBootstrap/startbootstrap-new-age",
+    "licence": "MIT",
+    "commit": "5f619773a873e44545b9e1e049d6565d3a9e81d7",
+    "pages": [
+      "dist/index.html"
+    ]
+  }
+}

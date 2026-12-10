@@ -1,0 +1,81 @@
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  width: min(100%, 520px);
+  margin-inline: auto;
+  background: var(--design-background);
+  color: var(--design-text);
+  font-variant-numeric: tabular-nums;
+}
+.content { display: flex; flex: 1; flex-direction: column; gap: clamp(18px, 3.4vh, 28px); padding: 16px clamp(16px, 5vw, 32px) 26px; }
+.mast, .section-title, .feature-bottom, .choice { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mast { min-height: 44px; }
+.wordmark, .schedule, .back { display: inline-flex; align-items: center; gap: 8px; }
+.wordmark { font-family: var(--design-heading-font); font-size: 20px; font-weight: 700; letter-spacing: -0.045em; }
+.wordmark svg[data-icon] { width: 26px; height: 26px; }
+.initial, .done, .symbol { display: inline-grid; flex: none; place-items: center; border-radius: 50%; }
+.initial { min-width: 44px; height: 44px; background: var(--design-text); color: var(--design-on-text); font-size: 13px; font-weight: 700; }
+.title p, .subtle { color: var(--design-muted); font-size: 14px; }
+.title h1 { margin-top: 4px; font-size: clamp(37px, 8vw, 55px); font-weight: 600; letter-spacing: -0.065em; line-height: 1.04; }
+.screen h2 { font-size: 19px; font-weight: 650; letter-spacing: -0.03em; }
+.section-title > span, .section-title > strong { font-size: 13px; }
+.section-title > span { color: var(--design-muted); }
+.meter { display: flex; gap: 4px; margin-top: 9px; }
+.meter span { flex: 1; height: 6px; border-radius: 5px; background: var(--line); }
+.meter .filled { background: var(--design-primary); }
+.feature { display: block; margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: calc(var(--design-radius) * 2); background: var(--design-surface); }
+.route-map { display: block; width: 100%; height: clamp(88px, 15vh, 132px); }
+.route-map .park { fill: color-mix(in srgb, var(--design-primary) 13%, var(--design-surface)); }
+.route-map .contours { stroke: color-mix(in srgb, var(--design-text) 22%, transparent); }
+.route-map .river { stroke: color-mix(in srgb, var(--design-accent) 47%, var(--design-surface)); }
+.route-map .bridge { stroke: var(--design-muted); }
+.route-map .map-label { fill: var(--design-text); font-size: 11px; font-weight: 650; }
+.route-map .trail { stroke: var(--design-text); }
+.route-map .trailhead { fill: var(--design-surface); stroke: var(--design-text); stroke-width: 3px; }
+.feature-copy { display: block; padding: 14px 18px; }
+.schedule { color: var(--design-muted); font-size: 13px; font-weight: 600; }
+.feature-title { display: block; margin: 3px 0; font-family: var(--design-heading-font); font-size: clamp(25px, 6vw, 36px); font-weight: 650; letter-spacing: -0.05em; line-height: 1.15; }
+.feature-bottom { font-size: 14px; }
+.feature-bottom svg[data-icon] { width: 22px; height: 22px; }
+.journal-list { margin: 8px 0 0; }
+.journal-list li { display: flex; align-items: center; gap: 11px; min-height: 58px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.journal-list li:last-child { border-bottom: 0; }
+.journal-list li > div { flex: 1; min-width: 0; }
+.journal-list strong, .inline-link { font-size: 15px; font-weight: 650; }
+.journal-list small, .choice small { display: block; color: var(--design-muted); font-size: 13px; }
+.journal-list time, .journal-list b { color: var(--design-muted); font-size: 13px; }
+.done, .symbol { width: 32px; height: 32px; background: var(--tint); color: var(--design-text); }
+.done svg[data-icon] { width: 16px; height: 16px; }
+.tabbar { position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px 8px; border-top: 1px solid var(--line); background: var(--design-surface); }
+.tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 50px; color: var(--design-muted); font-size: 12px; font-weight: 600; }
+.tab svg[data-icon] { width: 20px; height: 20px; }
+.tab.on { color: var(--design-text); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.back, .inline-link { text-decoration: underline; text-underline-offset: 3px; }
+.back { min-height: 44px; }
+.route-detail .route-map { height: clamp(118px, 20vh, 182px); }
+.route-detail p, .prose { margin-top: 5px; font-size: 15px; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0; padding-block: 14px; border-block: 1px solid var(--line); }
+.facts dt { color: var(--design-muted); font-size: 13px; }
+.facts dd { margin: 2px 0 0; font-size: 19px; font-weight: 650; }
+.weekly { margin: 0; padding: 18px; border: 1px solid var(--line); border-radius: calc(var(--design-radius) * 2); background: var(--design-surface); }
+.weekly figcaption { font-size: 15px; font-weight: 600; }
+.metric { font-family: var(--design-heading-font); font-size: 54px; font-weight: 650; letter-spacing: -0.065em; line-height: 1.1; }
+.metric span { color: var(--design-muted); font-size: 20px; font-weight: 500; letter-spacing: -0.025em; }
+.week-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 7px; margin-top: 18px; }
+.week-bars li { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; }
+.week-bars i { width: 75%; height: calc(var(--count) * 23px); border-radius: 3px 3px 0 0; background: var(--design-primary); }
+.week-bars span { color: var(--design-muted); }
+.profile-title { display: flex; align-items: center; gap: 14px; }
+.profile-title .initial { min-width: 56px; height: 56px; font-size: 16px; }
+.profile-title h1 { font-size: clamp(30px, 7vw, 42px); }
+.preferences h2 { margin-bottom: 6px; }
+.choice { min-height: 58px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.choice strong { font-size: 15px; }
+.choice input { width: 22px; height: 22px; accent-color: var(--design-primary); }
+.choice select { max-width: 48%; min-height: 44px; padding-inline: 8px; border: 1px solid var(--line); border-radius: var(--design-radius); color: var(--design-text); background: var(--design-surface); }
+.screen a:focus-visible, .screen input:focus-visible, .screen select:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (min-width: 600px) {
+  .screen { border-inline: 1px solid var(--line); }
+  .content { padding-inline: 32px; }
+}

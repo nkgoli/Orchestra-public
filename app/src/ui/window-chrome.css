@@ -1,0 +1,31 @@
+/* File: app/src/ui/window-chrome.css. Implements the window chrome module for the ui area. */
+
+/* One menu/title row. Native edge resizing remains owned by the desktop host. */
+.application-menu-bar:has(> .window-chrome) { z-index: 100; padding-block: 0; padding-right: 0; min-height: 36px; }
+.application-shell:has(> .application-menu-bar > .window-chrome) { --o-window-bar-height: 36px; }
+.application-shell:has(> .application-menu-bar > .window-chrome) .factory-dialog-backdrop { top: var(--o-window-bar-height); }
+.application-shell:has(> .application-menu-bar > .window-chrome) .factory-dialog { max-height: calc(100dvh - 48px - var(--o-window-bar-height)); }
+.window-chrome { display: flex; align-self: stretch; align-items: stretch; flex: 1; min-width: 36px; min-height: 36px; user-select: none; }
+.window-chrome__drag { display: flex; align-items: center; justify-content: center; flex: 1; min-width: 24px; touch-action: none; }
+.window-chrome__development { color: var(--o-ink-muted); font-size: 11px; pointer-events: none; }
+.window-chrome__controls { display: flex; flex-shrink: 0; align-self: stretch; background: var(--o-nav); }
+.window-chrome--modal .window-chrome__controls { background: transparent; }
+.window-chrome__controls > button {
+  display: grid; place-items: center; flex: 0 0 46px; width: 46px; min-width: 46px; min-height: 36px;
+  margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--o-ink);
+  box-shadow: none; cursor: default;
+}
+.window-chrome__controls > button:hover { background: var(--o-hover-surface); }
+.window-chrome__controls > button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -3px; }
+.window-chrome__controls > button.window-chrome__close:hover { background: #c42b1c; color: #fff; }
+.window-chrome__controls svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1; }
+.window-chrome__error { align-self: center; max-width: 190px; padding-inline: 8px; font-size: 11px; color: var(--o-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window-chrome__error > button { display: block; padding: 0; border: 0; background: transparent; color: var(--o-accent); font-size: inherit; text-decoration: underline; }
+/* showModal makes the rest of the DOM inert. These controls belong to that modal's
+   top layer, retaining native-window actions without escaping its focus boundary. */
+.window-chrome--modal { position: fixed; top: 0; right: 0; left: 240px; height: 36px; z-index: 100; }
+@media (pointer: coarse) {
+  .application-shell:has(> .application-menu-bar > .window-chrome) { --o-window-bar-height: 44px; }
+  .window-chrome, .window-chrome__controls > button { min-height: 44px; }
+  .window-chrome--modal { height: 44px; }
+}

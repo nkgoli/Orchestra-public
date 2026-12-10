@@ -1,0 +1,266 @@
+/** UI-159/160, UI-131, FR-GIT-001: metadata-only, exact committed Git/message joins. */
+import { taskGitHasTarget, type ChannelMessage, type CommittedDomainEvent, type JsonObject } from "../../domain/index.js";
+import {
+  CANDIDATE_MERGE_AGGREGATE_TYPE, CANDIDATE_MERGE_EVENT_SCHEMA, PROJECT_CHECK_RUN_AGGREGATE_TYPE, PROJECT_CHECK_RUN_EVENT_SCHEMA,
+  PROJECT_CHECK_SETTINGS_AGGREGATE_TYPE, PROJECT_CHECK_SETTINGS_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE, REQUEST_UNDO_EVENT_SCHEMA,
+  type ProjectWorkspaceSummary,
+} from "../../application/index.js";
+import type { ProjectGitCommitCandidate, ProjectGitPublishReceipt } from "../../ports/index.js";
+
+export interface ProjectGitChangeSummary {
+  readonly sourceMessageId: string;
+  readonly candidateId: string;
+  readonly workItemId: string;
+  readonly agentId: string;
+  readonly attemptId: string;
+  readonly baseCommit: string;
+  readonly commitSha: string;
+  readonly branch: string;
+  readonly sealedAt: string;
+  readonly status: "candidateSubmitted" | "integrated" | "blocked";
+  readonly statusRecordedAt: string;
+  readonly blockedReason?: "targetConflict";
+  /** ADR-300: why the automatic merge of this result did not complete. */
+  readonly mergeReasonCode?: string;
+  readonly publicationCandidateId?: string;
+  readonly integrationRef?: string;
+  /** ADR-343: the request whose Task produced this result. */
+  readonly requestId?: string;
+  /** ADR-343: the human's undo of that request. */
+  readonly undo?: ProjectGitChangeUndo;
+  /** ADR-344: the project's checks on this result. */
+  readonly checks?: ProjectGitChangeChecks;
+}
+
+/** ADR-344: a result's checks as its card shows them: no command text or output. */
+export interface ProjectGitChangeChecks {
+  /** waiting: an earlier run was interrupted and runs again when the result settles. */
+  readonly status: "running" | "waiting" | "passed" | "failed";
+  readonly recordedAt: string;
+  /** The checks failed and the project holds the merge on failure, so the result has not merged. */
+  readonly held?: true;
+  readonly results: readonly {
+    readonly name: string;
+    readonly status: "pending" | "passed" | "failed" | "timedOut" | "skipped" | "error";
+    readonly exitCode?: number;
+  }[];
+}
+
+/** ADR-343: where the human's undo of a result's request stands. */
+export interface ProjectGitChangeUndo {
+  readonly status: "undoing" | "undone" | "blocked";
+  readonly recordedAt: string;
+  /** The commit that reversed the request's merges. */
+  readonly commitSha?: string;
+  readonly reasonCode?: string;
+}
+
+/** Bounded additive transport metadata; file content is still read only on demand. */
+export function projectGitChangeProjection(events: readonly CommittedDomainEvent[],
+  options: Parameters<typeof projectGitChanges>[1]) {
+  const changes = [...projectGitChanges(events, options)].sort((left, right) => left.sealedAt.localeCompare(right.sealedAt));
+  return { gitChanges: changes.slice(-512), gitChangesTruncated: changes.length > 512 };
+}
+
+type PublicationStatus = Pick<ProjectGitChangeSummary,
+  "status" | "statusRecordedAt" | "blockedReason" | "mergeReasonCode" | "publicationCandidateId" | "integrationRef">;
+
+/**
+ * Callers supply only messages already authorized for the current response.
+ * No Git process, live HEAD, Task closure, prose, or latest-submission guess is
+ * consulted. Missing custody affects an on-demand read, never chat projection.
+ */
+export function projectGitChanges(events: readonly CommittedDomainEvent[], options: {
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly messages: readonly ChannelMessage[];
+  /** ADR-343: each Task's request, by Task id. */
+  readonly requests?: ReadonlyMap<string, string>;
+  /** ADR-343: requests whose undo is running in this process. */
+  readonly undoing?: ReadonlySet<string>;
+  /** ADR-344: results whose checks run in this process. */
+  readonly checking?: ReadonlySet<string>;
+}): readonly ProjectGitChangeSummary[] {
+  const scoped = events.filter((event) => event.tenantId === options.tenantId && event.projectFeed?.projectId === options.projectId);
+  const sealed = sealedCandidates(scoped, options.projectId);
+  if (sealed === undefined) return [];
+  const { binding, candidates } = sealed;
+  const intents = new Map(scoped.filter((event) => event.schema === "orchestra.projectGit.publication.v1" &&
+    event.aggregate.type === "project_git_publication" && event.aggregate.sequence === 1 && event.payload["phase"] === "intent")
+    .map((event) => [event.aggregate.id, event]));
+  const statuses = new Map<string, PublicationStatus>();
+  for (const event of scoped) {
+    if (event.schema !== "orchestra.projectGit.publication.v1" || event.aggregate.type !== "project_git_publication" ||
+        event.aggregate.sequence !== 2 || event.payload["phase"] !== "completed") continue;
+    const candidate = candidates.get(event.aggregate.id);
+    const intent = intents.get(event.aggregate.id);
+    const request = intent?.payload["request"] as JsonObject | undefined;
+    const receipt = event.payload["receipt"] as unknown as ProjectGitPublishReceipt | undefined;
+    if (candidate === undefined || !taskGitHasTarget(candidate.git) || intent === undefined || receipt === undefined ||
+        JSON.stringify(intent.payload["candidate"]) !== JSON.stringify(candidate) ||
+        request?.["projectId"] !== options.projectId || request["candidateId"] !== candidate.candidateId ||
+        request["targetRef"] !== candidate.git.targetRef || request["expectedTargetCommit"] !== candidate.git.expectedTargetCommit ||
+        event.actor.id !== candidate.agentId || event.actor.agentAttemptId !== candidate.attemptId ||
+        intent.actor.id !== candidate.agentId || intent.actor.agentAttemptId !== candidate.attemptId ||
+        receipt.projectId !== options.projectId || receipt.candidateId !== candidate.candidateId ||
+        receipt.targetRef !== candidate.git.targetRef || receipt.targetRef !== binding.integrationRef ||
+        (receipt.status !== "applied" && receipt.status !== "alreadyApplied" && receipt.status !== "conflict")) continue;
+    if (receipt.status === "conflict"
+      ? receipt.expectedTargetCommit !== candidate.git.expectedTargetCommit
+      : receipt.commitSha !== candidate.commitSha || receipt.previousCommit !== candidate.git.expectedTargetCommit) continue;
+    const selected = [{ candidateId: candidate.candidateId, commitSha: candidate.commitSha }, ...(candidate.git.sourceCandidates ?? [])];
+    for (const source of selected) {
+      if (candidates.get(source.candidateId)?.commitSha !== source.commitSha) continue;
+      // Once a candidate is factually integrated a later failed integration
+      // cannot undo that fact. Only the Manager can choose a new operation.
+      if (receipt.status === "conflict" && statuses.get(source.candidateId)?.status === "integrated") continue;
+      statuses.set(source.candidateId, {
+        status: receipt.status === "conflict" ? "blocked" : "integrated",
+        statusRecordedAt: event.recordedAt, publicationCandidateId: candidate.candidateId,
+        integrationRef: receipt.targetRef,
+        ...(receipt.status === "conflict" ? { blockedReason: "targetConflict" as const } : {}),
+      });
+    }
+  }
+  // ADR-298/300: a merge is integrated once its ledger records completion, which happens only
+  // after Git confirmed the candidate in the project branch, so the card keeps its merged state
+  // without a live repository read. A blocked merge shows its reason until a retry starts.
+  for (const event of scoped) {
+    if (event.schema !== CANDIDATE_MERGE_EVENT_SCHEMA || event.aggregate.type !== CANDIDATE_MERGE_AGGREGATE_TYPE) continue;
+    const snapshot = event.payload["snapshot"] as { readonly phase?: unknown; readonly reasonCode?: unknown; readonly operation?: {
+      readonly projectId?: unknown; readonly candidateId?: unknown; readonly commitSha?: unknown; readonly targetRef?: unknown } } | undefined;
+    const operation = snapshot?.operation;
+    const candidate = typeof operation?.candidateId === "string" ? candidates.get(operation.candidateId) : undefined;
+    if (operation?.projectId !== options.projectId || candidate === undefined || operation.commitSha !== candidate.commitSha ||
+        statuses.get(candidate.candidateId)?.status === "integrated") continue;
+    const target = typeof operation.targetRef === "string" ? { integrationRef: operation.targetRef } : {};
+    if (snapshot?.phase === "completed") {
+      statuses.set(candidate.candidateId, { status: "integrated", statusRecordedAt: event.recordedAt, ...target });
+    } else if (snapshot?.phase === "blocked") {
+      statuses.set(candidate.candidateId, { status: "blocked", statusRecordedAt: event.recordedAt, ...target,
+        mergeReasonCode: typeof snapshot.reasonCode === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(snapshot.reasonCode)
+          ? snapshot.reasonCode : "PROJECT_GIT_MERGE_INCOMPLETE" });
+    } else if (statuses.get(candidate.candidateId)?.mergeReasonCode !== undefined) statuses.delete(candidate.candidateId);
+  }
+  const undos = requestUndos(scoped, options.projectId, options.undoing ?? new Set());
+  const checks = resultChecks(scoped, options.projectId, options.checking ?? new Set());
+  const holdMerge = checksHoldMerge(scoped);
+  return options.messages.flatMap((message) => {
+    const update = message.consultantUpdate;
+    if (message.authorKind !== "agent" || message.tombstone !== undefined || update?.kind !== "submission") return [];
+    return [...new Set(update.artifactRefs ?? [])].flatMap((reference) => {
+      if (!reference.startsWith("artifact:git-candidate:")) return [];
+      const candidate = candidates.get(reference.slice("artifact:git-candidate:".length));
+      if (candidate === undefined || candidate.agentId !== message.authorId || candidate.workItemId !== update.workItemId ||
+          message.committedAt < candidate.sealedAt) return [];
+      // Output delivery is independent of committed Git changes. An unchanged
+      // ordinary-work snapshot is not a mergeable change, including old reports.
+      if (candidate.changedPaths?.length === 0 && candidate.git.operation === "work" &&
+          !taskGitHasTarget(candidate.git) && !statuses.has(candidate.candidateId)) return [];
+      const requestId = options.requests?.get(candidate.workItemId);
+      const undo = requestId === undefined ? undefined : undos.get(requestId);
+      const status = statuses.get(candidate.candidateId) ?? { status: "candidateSubmitted" as const, statusRecordedAt: candidate.sealedAt };
+      const check = checks.get(candidate.candidateId);
+      return [{ sourceMessageId: message.messageId, candidateId: candidate.candidateId, workItemId: candidate.workItemId,
+        agentId: candidate.agentId, attemptId: candidate.attemptId, baseCommit: candidate.baseCommit,
+        commitSha: candidate.commitSha, branch: candidate.branch, sealedAt: candidate.sealedAt,
+        ...status,
+        ...(requestId === undefined ? {} : { requestId }), ...(undo === undefined ? {} : { undo }),
+        ...(check === undefined ? {} : { checks: check.status === "failed" && holdMerge && status.status !== "integrated" ? { ...check, held: true as const } : check }),
+      }];
+    });
+  });
+}
+
+/** The project's bound repository and the results its Tasks sealed in it, from committed events only. */
+function sealedCandidates(scoped: readonly CommittedDomainEvent[], projectId: string):
+  { readonly binding: ProjectWorkspaceSummary; readonly candidates: ReadonlyMap<string, ProjectGitCommitCandidate> } | undefined {
+  const bindingEvent = scoped.find((event) => event.schema === "orchestra.projectWorkspace.bound.v1" &&
+    event.aggregate.type === "project_workspace" && event.aggregate.id === projectId && event.aggregate.sequence === 1);
+  const binding = bindingEvent?.payload["summary"] as unknown as ProjectWorkspaceSummary | undefined;
+  if (binding?.projectId !== projectId) return undefined;
+  const candidates = new Map<string, ProjectGitCommitCandidate>();
+  for (const event of scoped) {
+    if (event.schema !== "orchestra.projectGit.candidateSealed.v1" || event.aggregate.type !== "project_git_candidate" || event.aggregate.sequence !== 1) continue;
+    const candidate = event.payload["candidate"] as unknown as ProjectGitCommitCandidate | undefined;
+    if (candidate?.candidateId !== event.aggregate.id || candidate.projectId !== projectId ||
+        candidate.repositoryId !== binding.repositoryId || candidate.repositoryGeneration !== binding.repositoryGeneration ||
+        candidate.agentId !== event.actor.id || candidate.attemptId !== event.actor.agentAttemptId) continue;
+    candidates.set(candidate.candidateId, candidate);
+  }
+  return { binding, candidates };
+}
+
+/** ADR-343: the results the Tasks of one request sealed in the bound repository, oldest first. */
+export function requestGitCandidates(events: readonly CommittedDomainEvent[], options: {
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly workItemIds: ReadonlySet<string>;
+}): readonly { readonly candidateId: string; readonly commitSha: string }[] {
+  const scoped = events.filter((event) => event.tenantId === options.tenantId && event.projectFeed?.projectId === options.projectId);
+  return [...sealedCandidates(scoped, options.projectId)?.candidates.values() ?? []]
+    .filter((candidate) => options.workItemIds.has(candidate.workItemId))
+    .sort((left, right) => left.sealedAt.localeCompare(right.sealedAt))
+    .map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
+}
+
+/** ADR-343: each request's latest recorded undo; a recorded intent that is not running here was interrupted. */
+function requestUndos(scoped: readonly CommittedDomainEvent[], projectId: string, undoing: ReadonlySet<string>):
+  ReadonlyMap<string, ProjectGitChangeUndo> {
+  const undos = new Map<string, ProjectGitChangeUndo>();
+  for (const event of scoped) {
+    if (event.schema !== REQUEST_UNDO_EVENT_SCHEMA || event.aggregate.type !== REQUEST_UNDO_AGGREGATE_TYPE) continue;
+    const snapshot = event.payload["snapshot"] as { readonly requestId?: unknown; readonly phase?: unknown; readonly reasonCode?: unknown;
+      readonly commitSha?: unknown; readonly operation?: { readonly projectId?: unknown } } | undefined;
+    const requestId = snapshot?.requestId;
+    if (snapshot?.operation?.projectId !== projectId || typeof requestId !== "string" || !REQUEST_ID.test(requestId)) continue;
+    const reasonCode = typeof snapshot.reasonCode === "string" && REASON.test(snapshot.reasonCode) ? snapshot.reasonCode : undefined;
+    if (snapshot.phase === "completed" && typeof snapshot.commitSha === "string" && COMMIT.test(snapshot.commitSha)) {
+      undos.set(requestId, { status: "undone", recordedAt: event.recordedAt, commitSha: snapshot.commitSha });
+    } else if (snapshot.phase === "pending" && reasonCode === undefined && undoing.has(requestId)) {
+      undos.set(requestId, { status: "undoing", recordedAt: event.recordedAt });
+    } else if (snapshot.phase === "pending" || snapshot.phase === "blocked") {
+      undos.set(requestId, { status: "blocked", recordedAt: event.recordedAt,
+        reasonCode: reasonCode ?? (snapshot.phase === "pending" ? "PROJECT_GIT_UNDO_INTERRUPTED" : "PROJECT_GIT_UNDO_FAILED") });
+    }
+  }
+  return undos;
+}
+
+/** ADR-344: whether the project's current checks hold the merge of a result whose checks failed. */
+function checksHoldMerge(scoped: readonly CommittedDomainEvent[]): boolean {
+  const latest = scoped.findLast((event) => event.schema === PROJECT_CHECK_SETTINGS_EVENT_SCHEMA &&
+    event.aggregate.type === PROJECT_CHECK_SETTINGS_AGGREGATE_TYPE);
+  const settings = latest?.payload["settings"] as { readonly holdMerge?: unknown; readonly commands?: unknown } | undefined;
+  return settings?.holdMerge === true && Array.isArray(settings.commands) && settings.commands.length > 0;
+}
+
+/** ADR-344: each result's latest check run; a recorded run no process is running was interrupted. */
+function resultChecks(scoped: readonly CommittedDomainEvent[], projectId: string, checking: ReadonlySet<string>):
+  ReadonlyMap<string, ProjectGitChangeChecks> {
+  const runs = new Map<string, ProjectGitChangeChecks>();
+  for (const event of scoped) {
+    if (event.schema !== PROJECT_CHECK_RUN_EVENT_SCHEMA || event.aggregate.type !== PROJECT_CHECK_RUN_AGGREGATE_TYPE) continue;
+    const snapshot = event.payload["snapshot"] as { readonly projectId?: unknown; readonly candidateId?: unknown; readonly phase?: unknown;
+      readonly passed?: unknown; readonly checks?: unknown } | undefined;
+    const candidateId = snapshot?.candidateId;
+    if (snapshot?.projectId !== projectId || typeof candidateId !== "string" || !Array.isArray(snapshot.checks)) continue;
+    const results = snapshot.checks.slice(0, 8).flatMap((entry: unknown) => {
+      const check = entry as { readonly name?: unknown; readonly status?: unknown; readonly exitCode?: unknown } | null;
+      if (typeof check?.name !== "string" || !CHECK_NAME.test(check.name) || typeof check.status !== "string" ||
+        !CHECK_STATUSES.has(check.status)) return [];
+      return [{ name: check.name, status: check.status as ProjectGitChangeChecks["results"][number]["status"],
+        ...(Number.isSafeInteger(check.exitCode) ? { exitCode: Number(check.exitCode) } : {}) }];
+    });
+    const status = snapshot.phase === "completed" ? snapshot.passed === true ? "passed" as const : "failed" as const
+      : checking.has(candidateId) ? "running" as const : "waiting" as const;
+    if (snapshot.phase === "completed" || snapshot.phase === "running") runs.set(candidateId, { status, recordedAt: event.recordedAt, results });
+  }
+  return runs;
+}
+
+const CHECK_NAME = /^[^\u0000-\u001f\u007f]{1,60}$/u;
+const CHECK_STATUSES = new Set(["pending", "passed", "failed", "timedOut", "skipped", "error"]);
+const REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u;
+const REASON = /^[A-Z][A-Z0-9_]{0,127}$/u;
+const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u;

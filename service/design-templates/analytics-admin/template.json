@@ -1,0 +1,46 @@
+{
+  "id": "analytics-admin",
+  "name": "Analytics admin",
+  "summary": "A business admin behind a sidebar: an overview with figures and charts, customers, orders, billing and settings.",
+  "fits": [
+    "dashboards"
+  ],
+  "device": "desktop",
+  "theme": "clean-slate",
+  "screens": [
+    {
+      "id": "overview",
+      "title": "Overview"
+    },
+    {
+      "id": "customers",
+      "title": "Customers"
+    },
+    {
+      "id": "orders",
+      "title": "Orders"
+    },
+    {
+      "id": "billing",
+      "title": "Billing"
+    },
+    {
+      "id": "settings",
+      "title": "Settings"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/analytics-dashboard/1.html",
+      "public/examples/templates/analytics-dashboard/2.html",
+      "public/examples/templates/analytics-dashboard/3.html",
+      "public/examples/templates/analytics-dashboard/4.html",
+      "public/examples/templates/analytics-dashboard/5.html"
+    ]
+  }
+}

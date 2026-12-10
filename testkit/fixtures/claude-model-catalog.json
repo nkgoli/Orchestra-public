@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "version": 404,
+  "expires_at": "2026-09-21T00:00:00Z",
+  "surfaces": { "cc": { "model_selector_config": [{ "id": "cc", "models": [
+    { "id": "claude-opus-5", "name": "Opus 5", "section": "main", "offered_on": ["first_party"] },
+    { "id": "claude-fable-5", "name": "Fable 5", "section": "overflow", "offered_on": ["first_party"] },
+    { "id": "claude-opus-4-8", "name": "Opus 4.8", "section": "overflow", "offered_on": ["first_party"] },
+    { "id": "claude-opus-4-7", "name": "Opus 4.7", "section": "overflow", "offered_on": ["first_party"] },
+    { "id": "claude-opus-4-6", "name": "Opus 4.6", "section": "overflow", "offered_on": ["first_party"] },
+    { "id": "claude-sonnet-4-6", "name": "Sonnet 4.6", "section": "overflow", "offered_on": ["first_party"] },
+    { "id": "claude-opus-4-1-20250805", "name": "Opus 4.1", "section": "overflow", "offered_on": ["bedrock", "vertex"] }
+  ] }] } }
+}

@@ -1,0 +1,8 @@
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "code": "WORK_ITEM_SYNC_CONFLICT",
+  "correlationId": "corr_01J9ZKD3333333333333333CR2",
+  "retryable": false
+}

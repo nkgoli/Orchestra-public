@@ -1,0 +1,141 @@
+/*
+ * ADR-387: Code mode's editor. Colors follow the app theme: GitHub's light palette in the light theme, and the earlier
+ * dark source view's colors in the dark theme; the palette is in project-code-workspace.css, so loading states match.
+ * CodeMirror's own base rules come from code-editor-base.css, which loads first, so these rules win at equal specificity.
+ */
+.project-code-file { flex: 1 1 auto; min-height: 0; min-width: 0; }
+
+.project-code-editor {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color-scheme: var(--code-scheme);
+  background: var(--code-bg);
+  color: var(--code-ink);
+}
+
+.project-code-editor__host { position: relative; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
+.project-code-editor__host > .cm-editor { height: 100%; }
+
+.project-code-editor .cm-editor { background: var(--code-bg); color: var(--code-ink); font-size: 13px; }
+.project-code-editor .cm-editor.cm-focused { outline: none; }
+.project-code-editor .cm-scroller { font-family: var(--o-font-mono); line-height: 1.6; }
+.project-code-editor .cm-content { padding: 10px 0 40vh; }
+.project-code-editor .cm-line { padding: 0 16px 0 10px; }
+.project-code-editor .cm-cursor, .project-code-editor .cm-dropCursor { margin-left: -1px; border-left: 2px solid var(--code-cursor); }
+.project-code-editor .cm-gutters { border-right: 1px solid var(--code-gutter-line); background: var(--code-gutter-bg); color: var(--code-gutter-ink); }
+.project-code-editor .cm-lineNumbers .cm-gutterElement { min-width: 3.2em; padding: 0 10px 0 14px; }
+.project-code-editor .cm-activeLineGutter { background: var(--code-active-line); color: var(--code-gutter-active); }
+.project-code-editor .cm-activeLine { background: var(--code-active-line); }
+.project-code-editor .cm-selectionBackground { background: var(--code-selection-blur); }
+.project-code-editor .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--code-selection); }
+.project-code-editor .cm-selectionMatch { background: var(--code-selection-match); }
+.project-code-editor .cm-searchMatch { background: var(--code-match); outline: 1px solid transparent; }
+.project-code-editor .cm-searchMatch.cm-searchMatch-selected { background: var(--code-match-selected); }
+.project-code-editor .cm-editor.cm-focused .cm-matchingBracket { background: var(--code-bracket); }
+.project-code-editor .cm-editor.cm-focused .cm-nonmatchingBracket { background: var(--code-bracket-bad); }
+.project-code-editor .cm-foldGutter .cm-gutterElement { padding: 0 4px; color: var(--code-fold); cursor: pointer; }
+.project-code-editor .cm-foldPlaceholder { margin: 0 2px; padding: 0 5px; border: 1px solid var(--code-gutter-line); border-radius: 3px; background: var(--code-gutter-bg); color: var(--code-muted); }
+.project-code-editor .cm-specialChar { color: var(--code-error); }
+.project-code-editor .cm-tooltip { border: 1px solid var(--code-gutter-line); border-radius: 6px; background: var(--code-panel-bg); color: var(--code-ink); }
+
+/* Find and replace, and go to line, as a strip above the text. */
+.project-code-editor .cm-panels { border-color: var(--code-gutter-line); background: var(--code-panel-bg); color: var(--code-ink); font-family: var(--o-font-display); font-size: var(--o-type-caption); }
+.project-code-editor .cm-panels.cm-panels-top { border-bottom: 1px solid var(--code-gutter-line); }
+.project-code-editor .cm-panel.cm-search, .project-code-editor .cm-panel.cm-dialog { padding: 6px 28px 6px 10px; }
+.project-code-editor .cm-panel input[type="text"], .project-code-editor .cm-panel .cm-textfield, .project-code-editor .cm-panel input[name] {
+  min-width: 0;
+  padding: 3px 7px;
+  border: 1px solid var(--code-gutter-line);
+  border-radius: 4px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: var(--o-type-caption) var(--o-font-mono);
+}
+.project-code-editor .cm-panel input:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 0; }
+.project-code-editor .cm-panel .cm-button, .project-code-editor .cm-panel button {
+  padding: 3px 9px;
+  border: 1px solid var(--code-gutter-line);
+  border-radius: 4px;
+  background: var(--code-bg);
+  background-image: none;
+  color: var(--code-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.project-code-editor .cm-panel .cm-button:focus-visible, .project-code-editor .cm-panel button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+.project-code-editor .cm-panel label { display: inline-flex; align-items: center; gap: 4px; color: var(--code-muted); }
+.project-code-editor .cm-panel.cm-search [name="close"], .project-code-editor .cm-dialog-close { top: 4px; right: 6px; padding: 0 6px; border: 0; background: transparent; font-size: 16px; }
+
+/* Token colors from the release-owned highlighter in code-editor-setup.ts. */
+.project-code-editor .tok-keyword, .project-code-editor .tok-operator { color: var(--code-keyword); }
+.project-code-editor .tok-string { color: var(--code-string); }
+.project-code-editor .tok-string2, .project-code-editor .tok-url { color: var(--code-string-special); }
+.project-code-editor .tok-comment { color: var(--code-comment); font-style: italic; }
+.project-code-editor .tok-number, .project-code-editor .tok-bool, .project-code-editor .tok-atom, .project-code-editor .tok-literal,
+.project-code-editor .tok-variableName2 { color: var(--code-number); }
+.project-code-editor .tok-function, .project-code-editor .tok-macroName { color: var(--code-function); }
+.project-code-editor .tok-typeName, .project-code-editor .tok-className, .project-code-editor .tok-namespace { color: var(--code-type); }
+.project-code-editor .tok-propertyName { color: var(--code-property); }
+.project-code-editor .tok-tagName { color: var(--code-tag); }
+.project-code-editor .tok-attributeName { color: var(--code-attribute); }
+.project-code-editor .tok-meta, .project-code-editor .tok-punctuation, .project-code-editor .tok-labelName { color: var(--code-ink); }
+.project-code-editor .tok-heading { color: var(--code-heading); font-weight: 600; }
+.project-code-editor .tok-link { color: var(--code-link); text-decoration: underline; }
+.project-code-editor .tok-emphasis { font-style: italic; }
+.project-code-editor .tok-strong { font-weight: 600; }
+.project-code-editor .tok-inserted { background: var(--code-inserted-bg); color: var(--code-inserted-ink); }
+.project-code-editor .tok-deleted { background: var(--code-deleted-bg); color: var(--code-deleted-ink); }
+.project-code-editor .tok-invalid { color: var(--code-invalid); }
+
+/* Notices above the text: a save refused, the file changed on disk, or nothing found. */
+.project-code-editor__notice {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--o-line);
+  background: var(--o-surface-soft);
+  color: var(--o-ink);
+  font-size: var(--o-type-caption);
+}
+.project-code-editor__notice > span { flex: 1 1 260px; min-width: 0; }
+.project-code-editor__notice code { font-family: var(--o-font-mono); }
+.project-code-editor__notice.is-warning { border-left: 3px solid #bf8700; }
+.project-code-editor__notice.is-error { border-left: 3px solid var(--code-error); }
+.project-code-editor__notice button,
+.project-code-editor__status button {
+  padding: 3px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 4px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.project-code-editor__notice button:focus-visible,
+.project-code-editor__status button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 1px; }
+
+/* The status bar: state, position, indentation, encoding, line endings, language and wrapping. */
+.project-code-editor__status {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 26px;
+  padding: 2px 12px;
+  border-top: 1px solid var(--o-line);
+  background: var(--o-nav);
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-caption);
+  font-variant-numeric: tabular-nums;
+}
+.project-code-editor__state { margin-right: auto; color: var(--o-ink); }
+.project-code-editor[data-read-only] .project-code-editor__state { color: var(--o-ink-muted); }
+.project-code-editor__status button { padding: 1px 7px; }
+.project-code-editor__status button[aria-pressed="true"] { border-color: var(--o-focus); background: var(--o-accent-soft); }

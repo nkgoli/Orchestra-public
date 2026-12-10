@@ -1,0 +1,26 @@
+{
+  "id": "saas-landing",
+  "name": "SaaS landing page",
+  "summary": "A product's landing page: a hero with a call to action, customer logos, figures, features, testimonials and sign-up.",
+  "fits": [
+    "marketing"
+  ],
+  "device": "desktop",
+  "theme": "soft-pop",
+  "screens": [
+    {
+      "id": "home",
+      "title": "Home"
+    }
+  ],
+  "source": {
+    "key": "hyperui",
+    "name": "HyperUI",
+    "url": "https://github.com/markmead/hyperui",
+    "licence": "MIT",
+    "commit": "01d8d6d95a86c2a854d1cec2818bdfd5890b2380",
+    "pages": [
+      "public/examples/templates/saas-landing-page/1.html"
+    ]
+  }
+}

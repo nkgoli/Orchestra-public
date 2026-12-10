@@ -1,0 +1,26 @@
+/*
+ * ADR-403: the fonts a design names beyond the system faces, bundled with the app so a design draws the same in Design mode, on reviews
+ * and in the Agent's screenshots, on any machine and offline. Each is an exact-pinned OFL-1.1 package of CSS and WOFF2 files: its
+ * variable weights, each script in a file the browser fetches only when a screen uses it, all served by the app under font-src 'self'.
+ * design-canvas.css names them: Nunito draws the rounded font.
+ */
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/outfit/index.css";
+@import "@fontsource-variable/space-grotesk/index.css";
+@import "@fontsource-variable/playfair-display/index.css";
+@import "@fontsource/bebas-neue/index.css";
+@import "@fontsource-variable/caveat/index.css";
+@import "@fontsource-variable/nunito/index.css";
+/* ADR-479: ten more families, with the italics of the two editorial serifs. */
+@import "@fontsource/instrument-serif/index.css";
+@import "@fontsource/instrument-serif/400-italic.css";
+@import "@fontsource-variable/instrument-sans/index.css";
+@import "@fontsource-variable/newsreader/index.css";
+@import "@fontsource-variable/newsreader/wght-italic.css";
+@import "@fontsource-variable/bitter/index.css";
+@import "@fontsource-variable/bricolage-grotesque/index.css";
+@import "@fontsource-variable/manrope/index.css";
+@import "@fontsource-variable/dm-sans/index.css";
+@import "@fontsource-variable/sora/index.css";
+@import "@fontsource-variable/ibm-plex-sans/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";

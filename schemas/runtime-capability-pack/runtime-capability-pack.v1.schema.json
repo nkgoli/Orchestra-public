@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:runtime-capability-pack:v1",
+  "title": "Runtime capability pack Settings projection v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "tenantId", "version", "runtimeCapabilitySetGeneration", "runtimeProjectionStatus", "sources", "packs"],
+  "properties": {
+    "id": { "$ref": "#/$defs/identifier" },
+    "tenantId": { "$ref": "#/$defs/identifier" },
+    "version": { "type": "integer", "minimum": 0 },
+    "runtimeCapabilitySetGeneration": { "type": "integer", "minimum": 0 },
+    "runtimeProjectionStatus": { "enum": ["ready", "blocked"] },
+    "sources": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/source" } },
+    "secretProfiles": { "type": "array", "maxItems": 128, "items": { "$ref": "#/$defs/secretProfile" } },
+    "packs": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/pack" } }
+  },
+  "$defs": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceRef", "packId", "name", "publisherId", "version", "state", "reason"],
+      "properties": {
+        "sourceRef": { "$ref": "#/$defs/identifier" },
+        "packId": { "$ref": "#/$defs/identifier" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publisherId": { "$ref": "#/$defs/identifier" },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "enum": ["available", "unavailable", "drifted"] },
+        "reason": { "enum": ["exactSourceAvailable", "sourceUnavailable", "sourceDrifted"] }
+        ,"manifest": { "$ref": "#/$defs/manifest" }
+        ,"licenseText": { "type": "string", "minLength": 1, "maxLength": 262144 }
+        ,"sbomDigest": { "$ref": "#/$defs/digest" }
+        ,"signatureStatus": { "enum": ["verified", "notProvided"] }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["packId", "generationId", "publisherId", "serverId", "name", "description", "category", "purpose", "packageVersion", "serverVersion", "sourceKind", "provenance", "aggregateDigest", "filesDigest", "licenseId", "licenseTextHash", "sbomRef", "transport", "protocolVersion", "compatibleAgents", "networkPosture", "filesystemPosture", "credentialMethod", "installationRef", "manifestVersion"],
+      "properties": {
+        "packId": { "$ref": "#/$defs/identifier" },
+        "generationId": { "$ref": "#/$defs/identifier" },
+        "publisherId": { "$ref": "#/$defs/identifier" },
+        "serverId": { "$ref": "#/$defs/identifier" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "category": { "enum": ["research", "data", "externalSystem", "developerTool"] },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "packageVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serverVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceKind": { "enum": ["releaseCurated", "localArchive"] },
+        "provenance": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "aggregateDigest": { "$ref": "#/$defs/digest" },
+        "filesDigest": { "$ref": "#/$defs/digest" },
+        "licenseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "licenseTextHash": { "$ref": "#/$defs/digest" },
+        "sbomRef": { "$ref": "#/$defs/identifier" },
+        "transport": { "const": "stdio" },
+        "protocolVersion": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "compatibleAgents": { "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true, "items": { "enum": ["codex", "claude", "copilot", "gemini", "qwen", "muse", "grok", "ollama"] } },
+        "networkPosture": { "enum": ["none", "declared"] },
+        "filesystemPosture": { "enum": ["none", "workspaceRead", "workspaceReadWrite"] },
+        "credentialMethod": { "enum": ["none", "apiKey", "oauth", "deviceCode"] },
+        "installationRef": { "$ref": "#/$defs/identifier" },
+        "manifestVersion": { "const": "runtime-capability-pack.v1" }
+      }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manifest", "state", "revision", "installedAt", "updatedAt", "availableActions"],
+      "properties": {
+        "manifest": { "$ref": "#/$defs/manifest" },
+        "state": { "enum": ["installed", "enabled", "disabled"] },
+        "revision": { "type": "integer", "minimum": 1 },
+        "installedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "retainedGenerations": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/manifest" } },
+        "capabilitySecretProfileId": { "$ref": "#/$defs/identifier" },
+        "availableActions": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "enum": ["enable", "disable", "upgrade", "rollback", "remove"] } }
+      }
+    },
+    "secretProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "packId", "label", "method", "scopeSummary", "state", "revision", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "packId": { "$ref": "#/$defs/identifier" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "method": { "enum": ["apiKey", "oauth", "deviceCode"] },
+        "accountHint": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scopeSummary": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "credentialRef": { "$ref": "#/$defs/identifier" },
+        "vaultVersion": { "type": "integer", "minimum": 1 },
+        "state": { "enum": ["ready", "revoked"] },
+        "revision": { "type": "integer", "minimum": 1 },
+        "lastVerifiedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:work-item-check:v1",
+  "title": "Work Item Check v1",
+  "description": "A Definition-of-Ready/Done/review/acceptance check (baseline 6.7). Evidence-gated completion depends on these: an item may show done only when required checks pass or hold valid waivers (UI-131, 31.3.9). Additive-only after M0 freeze.",
+  "type": "object",
+  "required": ["id", "workItemId", "version", "key", "phase", "descriptionRef", "required", "state", "verifier", "evidenceSchemaRef"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "workItemId": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "key": { "type": "string", "minLength": 1 },
+    "phase": { "type": "string", "enum": ["ready", "done", "review", "acceptance"] },
+    "descriptionRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "required": { "type": "boolean" },
+    "state": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "PASSED", "FAILED", "WAIVED"] },
+    "verifier": {
+      "type": "object",
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["deterministic", "human", "independent_agent"] },
+        "ref": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" }
+      }
+    },
+    "evidenceSchemaRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "evidenceRefs": { "type": "array", "items": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" } },
+    "assignee": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+    "dueAt": { "type": "string", "format": "date-time" },
+    "waiver": {
+      "type": "object",
+      "required": ["actor", "reasonRef", "approvalRef"],
+      "description": "A waiver is an explicit, approved, audited override — never a silent skip (6.7).",
+      "properties": {
+        "actor": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ActorRef" },
+        "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "approvalRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

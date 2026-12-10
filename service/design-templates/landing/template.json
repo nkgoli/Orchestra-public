@@ -1,0 +1,14 @@
+{
+  "id": "landing",
+  "name": "Landing page",
+  "summary": "A release-publishing product with a live example of its output, monthly plans, workspace setup and a sample changelog.",
+  "fits": ["marketing"],
+  "device": "desktop",
+  "theme": "violet-bloom",
+  "screens": [
+    { "id": "home", "title": "Home" },
+    { "id": "pricing", "title": "Pricing" },
+    { "id": "signup", "title": "Workspace setup" },
+    { "id": "release", "title": "Sample changelog" }
+  ]
+}

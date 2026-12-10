@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:staffing-suggestion-resolve:v1",
+  "title": "Staffing suggestion resolve command v1 (assign / dismiss)",
+  "description": "A human resolves a staffing suggestion from the attention queue (A4.4 `staffing_suggestion.assigned|dismissed`). `assign` opens the Change-role composer (role-switch-request) — it does NOT itself perform any staffing change; `dismiss` closes the suggestion. Human-only (server-derived actor, 14.12).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "suggestionId", "action"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "suggestionId": { "type": "string", "minLength": 1 },
+    "action": { "type": "string", "enum": ["assign", "dismiss"] },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef", "description": "Recommended for dismiss." }
+  }
+}

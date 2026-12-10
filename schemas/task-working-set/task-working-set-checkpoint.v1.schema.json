@@ -1,0 +1,430 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:task-working-set-checkpoint:v1",
+  "title": "TaskWorkingSetCheckpoint v1",
+  "description": "ADR-115 immutable, append-only, non-authoritative continuity state for one exact Project Lead-authored Task. The schema intentionally has no Task notification, Jira transition, recovery selection, acceptance, integration, or lifecycle fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "checkpointId",
+    "tenantId",
+    "workspaceId",
+    "projectId",
+    "iterationId",
+    "iterationVersion",
+    "featureId",
+    "featureVersion",
+    "taskId",
+    "taskVersion",
+    "attemptId",
+    "attemptVersion",
+    "assignmentGeneration",
+    "leaseId",
+    "leaseGeneration",
+    "fence",
+    "logicalAgentId",
+    "runtimeProfileId",
+    "runtimeProfileVersion",
+    "modelProfileId",
+    "modelProfileVersion",
+    "contextReceiptId",
+    "contextReceiptHash",
+    "sequence",
+    "predecessorCheckpointId",
+    "createdAtUnixMs",
+    "retentionExpiresAtUnixMs",
+    "classification",
+    "subjectRevisions",
+    "payload",
+    "checkpointManifestSha256",
+    "integrity"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "orchestra.task-working-set-checkpoint.v1" },
+    "checkpointId": { "$ref": "#/$defs/Identifier" },
+    "tenantId": { "$ref": "#/$defs/Identifier" },
+    "workspaceId": { "$ref": "#/$defs/Identifier" },
+    "projectId": { "$ref": "#/$defs/Identifier" },
+    "iterationId": { "$ref": "#/$defs/Identifier" },
+    "iterationVersion": { "$ref": "#/$defs/PositiveInteger" },
+    "featureId": { "$ref": "#/$defs/Identifier" },
+    "featureVersion": { "$ref": "#/$defs/PositiveInteger" },
+    "taskId": { "$ref": "#/$defs/Identifier" },
+    "taskVersion": { "$ref": "#/$defs/PositiveInteger" },
+    "attemptId": { "$ref": "#/$defs/Identifier" },
+    "attemptVersion": { "$ref": "#/$defs/PositiveInteger" },
+    "assignmentGeneration": { "$ref": "#/$defs/PositiveInteger" },
+    "leaseId": { "$ref": "#/$defs/Identifier" },
+    "leaseGeneration": { "$ref": "#/$defs/PositiveInteger" },
+    "fence": { "$ref": "#/$defs/PositiveInteger" },
+    "logicalAgentId": { "$ref": "#/$defs/Identifier" },
+    "runtimeProfileId": { "$ref": "#/$defs/Identifier" },
+    "runtimeProfileVersion": { "$ref": "#/$defs/Identifier" },
+    "modelProfileId": { "$ref": "#/$defs/Identifier" },
+    "modelProfileVersion": { "$ref": "#/$defs/Identifier" },
+    "contextReceiptId": { "$ref": "#/$defs/Identifier" },
+    "contextReceiptHash": { "$ref": "#/$defs/ExistingSha256" },
+    "sequence": { "$ref": "#/$defs/PositiveInteger" },
+    "predecessorCheckpointId": {
+      "oneOf": [
+        { "$ref": "#/$defs/Identifier" },
+        { "type": "null" }
+      ]
+    },
+    "createdAtUnixMs": { "$ref": "#/$defs/PositiveInteger" },
+    "retentionExpiresAtUnixMs": { "$ref": "#/$defs/PositiveInteger" },
+    "classification": { "$ref": "#/$defs/Identifier" },
+    "subjectRevisions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/Reference" }
+    },
+    "payload": { "$ref": "#/$defs/Payload" },
+    "checkpointManifestSha256": { "$ref": "#/$defs/CanonicalSha256" },
+    "integrity": { "$ref": "#/$defs/Integrity" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "sequence": { "const": 1 } }, "required": ["sequence"] },
+      "then": { "properties": { "predecessorCheckpointId": { "type": "null" } } },
+      "else": { "properties": { "predecessorCheckpointId": { "$ref": "#/$defs/Identifier" } } }
+    }
+  ],
+  "$defs": {
+    "Identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^[^\\u0000\\r\\n]+$"
+    },
+    "BoundedText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\u0000]+$"
+    },
+    "PositiveInteger": { "type": "integer", "minimum": 1 },
+    "NonNegativeInteger": { "type": "integer", "minimum": 0 },
+    "CanonicalSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "ExistingSha256": {
+      "type": "string",
+      "pattern": "^(?:sha256:)?[a-f0-9]{64}$"
+    },
+    "Reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["referenceKind", "referenceId", "revision", "projectId", "taskId"],
+      "properties": {
+        "referenceKind": { "$ref": "#/$defs/Identifier" },
+        "referenceId": { "$ref": "#/$defs/Identifier" },
+        "revision": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "taskId": { "$ref": "#/$defs/Identifier" }
+      }
+    },
+    "ReferenceArray": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/Reference" }
+    },
+    "WorkUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workUnitId", "workKind", "label", "status", "subject", "evidence"],
+      "properties": {
+        "workUnitId": { "$ref": "#/$defs/Identifier" },
+        "workKind": { "$ref": "#/$defs/Identifier" },
+        "label": { "$ref": "#/$defs/BoundedText" },
+        "status": { "type": "string", "enum": ["completed", "active", "pending", "skipped"] },
+        "subject": { "$ref": "#/$defs/Reference" },
+        "evidence": { "$ref": "#/$defs/ReferenceArray" }
+      }
+    },
+    "Observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["observationId", "standing", "summary", "subjects", "evidence"],
+      "properties": {
+        "observationId": { "$ref": "#/$defs/Identifier" },
+        "standing": { "type": "string", "enum": ["observation", "provisionalConclusion"] },
+        "summary": { "$ref": "#/$defs/BoundedText" },
+        "subjects": {
+          "allOf": [
+            { "$ref": "#/$defs/ReferenceArray" },
+            { "type": "array", "minItems": 1 }
+          ]
+        },
+        "evidence": { "$ref": "#/$defs/ReferenceArray" }
+      }
+    },
+    "Verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verificationId", "checkKind", "outcome", "receipt", "limitations"],
+      "properties": {
+        "verificationId": { "$ref": "#/$defs/Identifier" },
+        "checkKind": { "$ref": "#/$defs/Identifier" },
+        "outcome": { "type": "string", "enum": ["passed", "failed", "inconclusive", "notRun"] },
+        "receipt": {
+          "oneOf": [
+            { "$ref": "#/$defs/Reference" },
+            { "type": "null" }
+          ]
+        },
+        "limitations": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/BoundedText" }
+        }
+      }
+    },
+    "UnresolvedItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unresolvedItemId", "kind", "summary", "subjects", "evidence"],
+      "properties": {
+        "unresolvedItemId": { "$ref": "#/$defs/Identifier" },
+        "kind": { "type": "string", "enum": ["question", "blocker", "uncertainty", "unknownSideEffect"] },
+        "summary": { "$ref": "#/$defs/BoundedText" },
+        "subjects": { "$ref": "#/$defs/ReferenceArray" },
+        "evidence": { "$ref": "#/$defs/ReferenceArray" }
+      }
+    },
+    "ChangedResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["disposition", "resource"],
+      "properties": {
+        "disposition": { "type": "string", "enum": ["produced", "changed"] },
+        "resource": { "$ref": "#/$defs/Reference" }
+      }
+    },
+    "CompactionCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceKind", "fromSequence", "throughSequence", "coveredSourceHash", "sources"],
+      "properties": {
+        "sourceKind": { "$ref": "#/$defs/Identifier" },
+        "fromSequence": { "$ref": "#/$defs/NonNegativeInteger" },
+        "throughSequence": { "$ref": "#/$defs/NonNegativeInteger" },
+        "coveredSourceHash": { "$ref": "#/$defs/CanonicalSha256" },
+        "sources": {
+          "allOf": [
+            { "$ref": "#/$defs/ReferenceArray" },
+            { "type": "array", "minItems": 1 }
+          ]
+        }
+      }
+    },
+    "TaskWorkReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "taskId",
+        "attemptId",
+        "inputDigest",
+        "workspaceDigest",
+        "files",
+        "checks"
+      ],
+      "properties": {
+        "source": {
+          "const": "taskOwner"
+        },
+        "reportOnly": {
+          "type": "boolean",
+          "description": "Owner-selected findings-only delivery; does not waive explicit checks or hide actual repository changes."
+        },
+        "repositoryChanges": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "anyOf": [
+            { "properties": { "paths": {} }, "required": ["paths"] },
+            { "properties": { "commitSha": {} }, "required": ["commitSha"] }
+          ],
+          "properties": {
+            "mode": { "enum": ["commit", "keepUncommitted"] },
+            "commitSha": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
+            "paths": {
+              "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+            }
+          },
+          "if": { "properties": { "commitSha": {} }, "required": ["commitSha"] },
+          "then": { "properties": { "mode": { "const": "commit" } } }
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$"
+        },
+        "attemptId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$"
+        },
+        "inputDigest": {
+          "$ref": "#/$defs/CanonicalSha256"
+        },
+        "workspaceDigest": {
+          "$ref": "#/$defs/CanonicalSha256"
+        },
+        "files": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "digest",
+              "referenceId"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "digest": {
+                "$ref": "#/$defs/CanonicalSha256"
+              },
+              "referenceId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$"
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "outcome",
+              "details",
+              "files",
+              "required",
+              "referenceId"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "outcome": {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "inconclusive",
+                  "notRun"
+                ]
+              },
+              "details": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "files": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                }
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": ["browser"],
+                "description": "ADR-350: a flow the owner tried in the browser; its files are the screenshots it saved."
+              },
+              "referenceId": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,511}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "Payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workUnits", "observations", "verifications", "unresolvedItems", "changedResources", "nextAction", "stopConditionRef", "compactionCoverage"],
+      "properties": {
+        "workUnits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/WorkUnit" }
+        },
+        "observations": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/Observation" }
+        },
+        "verifications": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/Verification" }
+        },
+        "unresolvedItems": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/UnresolvedItem" }
+        },
+        "changedResources": {
+          "type": "array",
+          "maxItems": 256,
+          "items": { "$ref": "#/$defs/ChangedResource" }
+        },
+        "nextAction": { "$ref": "#/$defs/BoundedText" },
+        "stopConditionRef": { "$ref": "#/$defs/Identifier" },
+        "compactionCoverage": { "$ref": "#/$defs/CompactionCoverage" },
+        "workReport": { "$ref": "#/$defs/TaskWorkReport" },
+        "inputDigest": { "$ref": "#/$defs/CanonicalSha256" }
+      }
+    },
+    "SignatureIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "algorithm", "issuer", "keyId", "signature"],
+      "properties": {
+        "method": { "const": "signature" },
+        "algorithm": { "const": "Ed25519" },
+        "issuer": { "$ref": "#/$defs/Identifier" },
+        "keyId": { "$ref": "#/$defs/Identifier" },
+        "signature": { "$ref": "#/$defs/Identifier" }
+      }
+    },
+    "InstallationIntegrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "installationId", "authenticatorRef", "proof"],
+      "properties": {
+        "method": { "const": "installationAuthenticated" },
+        "installationId": { "$ref": "#/$defs/Identifier" },
+        "authenticatorRef": { "$ref": "#/$defs/Identifier" },
+        "proof": { "$ref": "#/$defs/Identifier" }
+      }
+    },
+    "Integrity": {
+      "oneOf": [
+        { "$ref": "#/$defs/SignatureIntegrity" },
+        { "$ref": "#/$defs/InstallationIntegrity" }
+      ]
+    }
+  }
+}

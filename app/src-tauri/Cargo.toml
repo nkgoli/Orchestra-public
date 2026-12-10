@@ -1,0 +1,73 @@
+[package]
+name = "orchestra-app"
+version = "0.0.1"
+description = "Orchestra desktop shell"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+name = "orchestra_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = []
+# Enables only the distinct unsigned Development install path (ADR-025 §8/ADR-030).
+# Production/release builds omit this feature and remain fail-closed.
+development-bundle = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+hmac = "0.12"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.142"
+sha2 = "0.10"
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
+tauri-plugin-notification = "2.3.3"
+tauri-plugin-dialog = "=2.7.2"
+tauri-plugin-single-instance = "2"
+# Keep the workspace's declared Rust 1.88 MSRV. The notification plugin accepts this
+# compatible release; notify-rust 4.18 raised its MSRV to 1.89.
+notify-rust = "=4.11.7"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+
+# `windows` serves the credential vault (P2-10); `windows-sys` serves the rendezvous
+# owner check (P2-05) and matches the bindings runner/ already uses.
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "=0.7.3"
+webview2-com = "0.38.2"
+windows = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security_Credentials",
+  "Win32_Security_Cryptography",
+  "Win32_Security_WinTrust",
+  "Win32_System_Com",
+] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_Networking_WinHttp",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_JobObjects",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+  "Win32_System_LibraryLoader",
+  "Win32_System_RemoteDesktop",
+  "Win32_UI_Controls",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }

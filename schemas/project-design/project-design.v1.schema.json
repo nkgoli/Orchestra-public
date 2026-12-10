@@ -1,0 +1,1064 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:project-design:v1",
+  "title": "ProjectDesign v1",
+  "description": "ADR-360 project design: a named set of screens, built from a fixed catalog of blocks on the design's tokens, that the Agent and subagents design with design_write and design_screen_write (ADR-389) and the human edits in Design mode. Orchestra keeps every revision outside the repository. The payload of each orchestra.project-design.transitioned.v1 event: the action and the design's full next state, so a revision is the aggregate version. Document is the canonical form the service stores.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "state"],
+  "properties": { "action": { "enum": ["saved", "removed"] }, "state": { "$ref": "#/$defs/ProjectDesignState" } },
+  "$defs": {
+    "Identifier": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "Instant": { "type": "string", "minLength": 20, "maxLength": 40 },
+    "Name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+    "Title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "Summary": { "type": "string", "maxLength": 280, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+    "BlockId": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,79}$" },
+    "Color": { "description": "A token color.", "enum": ["primary", "background", "surface", "text", "muted", "accent", "danger"] },
+    "ColorOrNone": {
+      "description": "A token color, or none for no background.",
+      "enum": ["none", "primary", "background", "surface", "text", "muted", "accent", "danger"]
+    },
+    "Hex": { "type": "string", "pattern": "^#[0-9a-f]{6}$" },
+    "Font": { "description": "ADR-403: a font the app draws; the six after rounded are bundled, and bebas-neue and caveat are for headings. ADR-479: the ten after caveat are bundled too, and instrument-serif is for headings.", "enum": ["sans", "serif", "mono", "rounded", "inter", "outfit", "space-grotesk", "playfair-display", "bebas-neue", "caveat", "instrument-serif", "instrument-sans", "newsreader", "bitter", "bricolage-grotesque", "manrope", "dm-sans", "sora", "ibm-plex-sans", "jetbrains-mono"] },
+    "Picture": { "description": "ADR-403: an image the project holds, as an Image names it, drawn behind a Stack's or Card's blocks.", "type": "string", "maxLength": 400, "pattern": "^(?:input:[a-f0-9]{64}|deliverable:[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}/(?:(?!\\.\\.?/)[^\\s\\u0000-\\u001f\\u007f\\\\/](?:[^\\u0000-\\u001f\\u007f\\\\/]*[^\\s\\u0000-\\u001f\\u007f\\\\/])?/)*[^\\s\\u0000-\\u001f\\u007f\\\\/][^\\u0000-\\u001f\\u007f\\\\/]*\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Gg][Ii][Ff]))$" },
+    "Shadow": { "description": "ADR-403: how far a block lifts off the screen; absent for none.", "enum": ["none", "soft", "lifted", "dramatic"] },
+    "Tint": { "description": "ADR-403: a veil over the picture behind a block's blocks; absent for dark.", "enum": ["dark", "none", "light", "primary"] },
+    "BoxCorners": { "description": "ADR-403: absent for the block's own corners.", "enum": ["default", "square", "large", "pill"] },
+    "Actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": { "kind": { "description": "ADR-389: a subagent saves designs too.", "enum": ["human", "agent", "subagent"] }, "id": { "$ref": "#/$defs/Identifier" } }
+    },
+    "Tokens": {
+      "description": "The design's look in full: seven colors, a font, a corner radius and a spacing unit, in pixels. Block properties that size space count the spacing unit; block colors name these tokens. ADR-403: a heading font and a type scale, absent when headings use the font and the scale is regular.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["colors", "font", "radius", "spacing"],
+      "properties": {
+        "colors": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["primary", "background", "surface", "text", "muted", "accent", "danger"],
+          "properties": {
+            "primary": { "$ref": "#/$defs/Hex" },
+            "background": { "$ref": "#/$defs/Hex" },
+            "surface": { "$ref": "#/$defs/Hex" },
+            "text": { "$ref": "#/$defs/Hex" },
+            "muted": { "$ref": "#/$defs/Hex" },
+            "accent": { "$ref": "#/$defs/Hex" },
+            "danger": { "$ref": "#/$defs/Hex" }
+          }
+        },
+        "font": { "enum": ["sans", "serif", "mono", "rounded", "inter", "outfit", "space-grotesk", "playfair-display", "bebas-neue", "caveat", "instrument-serif", "instrument-sans", "newsreader", "bitter", "bricolage-grotesque", "manrope", "dm-sans", "sora", "ibm-plex-sans", "jetbrains-mono"] },
+        "headingFont": { "description": "ADR-403: the font headings, quotes, stat values and nav bar titles draw in.", "$ref": "#/$defs/Font" },
+        "scale": { "description": "ADR-403: how large the type runs; absent for regular.", "enum": ["compact", "regular", "expressive"] },
+        "radius": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "spacing": { "type": "integer", "minimum": 2, "maximum": 16 }
+      }
+    },
+    "ListItem": {
+      "description": "A List's row.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "detail": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "goesTo": { "$ref": "#/$defs/Name" }
+      }
+    },
+    "AccordionItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "detail": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+      }
+    },
+    "ItemLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "goesTo"],
+      "properties": {
+        "item": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+        "goesTo": { "$ref": "#/$defs/Name" }
+      }
+    },
+    "Blocks": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/Block" } },
+    "Block": {
+      "description": "One block of the catalog: its type and properties. Stack, Grid, Card, Sidebar, Modal and Form hold blocks in props.content; the rest are leaves. Defaults are omitted. An Image is a labeled placeholder: a design carries no URLs, scripts, HTML or CSS. ADR-389: goesTo and links name screens of the same design; stage B: an Image may name an image the project holds, and a Component block places one of the design's components. ADR-390: a Component block's set changes blocks of its component where it is placed; Map and Rating join, a row may scroll sideways, an Input may show what was typed, and a Modal may be drawn over the screen.",
+      "oneOf": [
+        { "$ref": "#/$defs/StackBlock" },
+        { "$ref": "#/$defs/GridBlock" },
+        { "$ref": "#/$defs/CardBlock" },
+        { "$ref": "#/$defs/HeadingBlock" },
+        { "$ref": "#/$defs/TextBlock" },
+        { "$ref": "#/$defs/ImageBlock" },
+        { "$ref": "#/$defs/BadgeBlock" },
+        { "$ref": "#/$defs/StatBlock" },
+        { "$ref": "#/$defs/ProgressBlock" },
+        { "$ref": "#/$defs/DividerBlock" },
+        { "$ref": "#/$defs/SpacerBlock" },
+        { "$ref": "#/$defs/ButtonBlock" },
+        { "$ref": "#/$defs/InputBlock" },
+        { "$ref": "#/$defs/SelectBlock" },
+        { "$ref": "#/$defs/ToggleBlock" },
+        { "$ref": "#/$defs/NavBarBlock" },
+        { "$ref": "#/$defs/TabsBlock" },
+        { "$ref": "#/$defs/ListBlock" },
+        { "$ref": "#/$defs/SidebarBlock" },
+        { "$ref": "#/$defs/ModalBlock" },
+        { "$ref": "#/$defs/TableBlock" },
+        { "$ref": "#/$defs/ChartBlock" },
+        { "$ref": "#/$defs/AvatarBlock" },
+        { "$ref": "#/$defs/IconBlock" },
+        { "$ref": "#/$defs/AlertBlock" },
+        { "$ref": "#/$defs/FormBlock" },
+        { "$ref": "#/$defs/RadioBlock" },
+        { "$ref": "#/$defs/SliderBlock" },
+        { "$ref": "#/$defs/LinkBlock" },
+        { "$ref": "#/$defs/BreadcrumbsBlock" },
+        { "$ref": "#/$defs/PaginationBlock" },
+        { "$ref": "#/$defs/StepsBlock" },
+        { "$ref": "#/$defs/AccordionBlock" },
+        { "$ref": "#/$defs/ComponentBlock" },
+        { "$ref": "#/$defs/MapBlock" },
+        { "$ref": "#/$defs/RatingBlock" }
+      ]
+    },
+    "StackBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Stack" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "direction": { "enum": ["column", "row"] },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "align": { "enum": ["stretch", "start", "center", "end"] },
+            "justify": { "enum": ["start", "center", "end", "between"] },
+            "background": { "$ref": "#/$defs/ColorOrNone" },
+            "rounded": { "type": "boolean" },
+            "border": { "type": "boolean" },
+            "wrap": { "type": "boolean" },
+            "scroll": { "type": "boolean" },
+            "gradient": { "description": "ADR-403: the token color the background blends into.", "$ref": "#/$defs/ColorOrNone" },
+            "image": { "$ref": "#/$defs/Picture" },
+            "tint": { "$ref": "#/$defs/Tint" },
+            "shadow": { "$ref": "#/$defs/Shadow" },
+            "corners": { "$ref": "#/$defs/BoxCorners" },
+            "minHeight": { "enum": ["none", "short", "medium", "tall", "screen"] },
+            "maxWidth": { "enum": ["none", "narrow", "medium", "wide"] },
+            "pattern": { "enum": ["none", "dots", "grid", "lines"] },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "GridBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Grid" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "columns": { "type": "integer", "minimum": 1, "maximum": 6 },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "template": { "description": "ADR-403: uneven columns in place of columns.", "enum": ["equal", "1:2", "2:1", "1:3", "3:1", "1:1:2", "1:2:1", "2:1:1"] },
+            "align": { "enum": ["stretch", "start", "center", "end"] },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "CardBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Card" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "background": { "$ref": "#/$defs/Color" },
+            "elevated": { "type": "boolean" },
+            "goesTo": { "$ref": "#/$defs/Name" },
+            "gradient": { "description": "ADR-403: the token color the background blends into.", "$ref": "#/$defs/ColorOrNone" },
+            "image": { "$ref": "#/$defs/Picture" },
+            "tint": { "$ref": "#/$defs/Tint" },
+            "shadow": { "$ref": "#/$defs/Shadow" },
+            "corners": { "$ref": "#/$defs/BoxCorners" },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "HeadingBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Heading" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 160,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "level": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "align": { "enum": ["start", "center", "end"] },
+            "color": { "$ref": "#/$defs/Color" },
+            "size": { "description": "ADR-403: absent for the level's own size.", "enum": ["default", "large", "display", "hero"] },
+            "weight": { "enum": ["bold", "regular", "medium", "black"] },
+            "uppercase": { "type": "boolean" },
+            "tracking": { "enum": ["normal", "tight", "wide"] }
+          }
+        }
+      }
+    },
+    "TextBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Text" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 2000,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "size": { "enum": ["small", "body", "large"] },
+            "weight": { "enum": ["regular", "medium", "bold"] },
+            "color": { "$ref": "#/$defs/Color" },
+            "align": { "enum": ["start", "center", "end"] },
+            "variant": { "description": "ADR-403.", "enum": ["plain", "eyebrow", "lead", "quote", "caption"] }
+          }
+        }
+      }
+    },
+    "ImageBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Image" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "alt"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "alt": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "ratio": { "enum": ["16:9", "4:3", "1:1", "3:4", "9:16"] },
+            "image": { "type": "string", "maxLength": 400, "pattern": "^(?:input:[a-f0-9]{64}|deliverable:[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}/(?:(?!\\.\\.?/)[^\\s\\u0000-\\u001f\\u007f\\\\/](?:[^\\u0000-\\u001f\\u007f\\\\/]*[^\\s\\u0000-\\u001f\\u007f\\\\/])?/)*[^\\s\\u0000-\\u001f\\u007f\\\\/][^\\u0000-\\u001f\\u007f\\\\/]*\\.(?:[Pp][Nn][Gg]|[Jj][Pp][Ee]?[Gg]|[Gg][Ii][Ff]))$" },
+            "corners": { "description": "ADR-403: circle and arch crop the picture.", "enum": ["default", "square", "large", "circle", "arch"] },
+            "shadow": { "$ref": "#/$defs/Shadow" }
+          }
+        }
+      }
+    },
+    "BadgeBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Badge" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "text": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "tone": { "enum": ["neutral", "info", "positive", "warning", "danger"] }
+          }
+        }
+      }
+    },
+    "StatBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Stat" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label", "value"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 20,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "detail": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            }
+          }
+        }
+      }
+    },
+    "ProgressBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Progress" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "value"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "color": { "$ref": "#/$defs/Color" }
+          }
+        }
+      }
+    },
+    "DividerBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Divider" },
+        "props": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "$ref": "#/$defs/BlockId" } } }
+      }
+    },
+    "SpacerBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Spacer" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/$defs/BlockId" }, "size": { "type": "integer", "minimum": 1, "maximum": 16 } }
+        }
+      }
+    },
+    "ButtonBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Button" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "variant": { "enum": ["primary", "secondary", "quiet", "danger"] },
+            "size": { "enum": ["small", "medium", "large"] },
+            "fullWidth": { "type": "boolean" },
+            "icon": { "enum": ["none", "home", "search", "settings", "user", "users", "bell", "mail", "chat", "phone", "heart", "star", "cart", "plus", "minus", "close", "check", "menu", "more", "arrow-left", "arrow-right", "chevron-left", "chevron-right", "chevron-down", "calendar", "clock", "trash", "edit", "share", "download", "upload", "lock", "eye", "filter", "play", "pause", "image", "file", "folder", "map-pin", "info", "warning", "help", "logout", "refresh", "camera", "mic", "video", "send", "bookmark", "flag", "gift", "tag", "truck", "credit-card", "wallet", "bag", "globe", "sun", "moon", "wifi", "zap", "grid", "list", "sliders", "navigation", "thumbs-up", "smile", "award"] },
+            "goesTo": { "$ref": "#/$defs/Name" },
+            "corners": { "description": "ADR-403.", "enum": ["default", "square", "pill"] }
+          }
+        }
+      }
+    },
+    "InputBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Input" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "placeholder": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "kind": { "enum": ["text", "email", "password", "number", "search", "multiline"] }
+          }
+        }
+      }
+    },
+    "SelectBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Select" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "options"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 60,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              }
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            }
+          }
+        }
+      }
+    },
+    "ToggleBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Toggle" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "label"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": {
+              "type": "string",
+              "maxLength": 80,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "on": { "type": "boolean" },
+            "kind": { "enum": ["switch", "checkbox"] }
+          }
+        }
+      }
+    },
+    "NavBarBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "NavBar" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "title"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "title": {
+              "type": "string",
+              "maxLength": 60,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "items": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 30,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              }
+            },
+            "active": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "links": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/ItemLink" } }
+          }
+        }
+      }
+    },
+    "TabsBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Tabs" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 30,
+                "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+              }
+            },
+            "active": {
+              "type": "string",
+              "maxLength": 30,
+              "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$"
+            },
+            "links": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/ItemLink" } }
+          }
+        }
+      }
+    },
+    "ListBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "List" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "items": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/ListItem" } },
+            "dividers": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "SidebarBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Sidebar" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "width": { "enum": ["narrow", "medium", "wide"] },
+            "background": { "$ref": "#/$defs/Color" },
+            "padding": { "type": "integer", "minimum": 0, "maximum": 16 },
+            "gap": { "type": "integer", "minimum": 0, "maximum": 12 },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "ModalBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Modal" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "title", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "enum": ["small", "medium", "large"] },
+            "overlay": { "type": "boolean" },
+            "placement": { "enum": ["center", "bottom"] },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "TableBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Table" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "columns"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "columns": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "rows": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": { "type": "string", "maxLength": 60, "pattern": "^(?:[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?)?$" }
+              }
+            },
+            "striped": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "ChartBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Chart" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "values"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "kind": { "enum": ["bar", "line", "area", "pie"] },
+            "title": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "values": { "type": "array", "minItems": 2, "maxItems": 12, "items": { "type": "integer", "minimum": 0, "maximum": 100 } },
+            "labels": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 12,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 16, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "color": { "$ref": "#/$defs/Color" }
+          }
+        }
+      }
+    },
+    "AvatarBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Avatar" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "name": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "enum": ["small", "medium", "large"] },
+            "shape": { "enum": ["circle", "square"] }
+          }
+        }
+      }
+    },
+    "IconBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Icon" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "name": {
+              "enum": ["home", "search", "settings", "user", "users", "bell", "mail", "chat", "phone", "heart", "star", "cart", "plus", "minus", "close", "check", "menu", "more", "arrow-left", "arrow-right", "chevron-left", "chevron-right", "chevron-down", "calendar", "clock", "trash", "edit", "share", "download", "upload", "lock", "eye", "filter", "play", "pause", "image", "file", "folder", "map-pin", "info", "warning", "help", "logout", "refresh", "camera", "mic", "video", "send", "bookmark", "flag", "gift", "tag", "truck", "credit-card", "wallet", "bag", "globe", "sun", "moon", "wifi", "zap", "grid", "list", "sliders", "navigation", "thumbs-up", "smile", "award"]
+            },
+            "size": { "enum": ["small", "medium", "large"] },
+            "color": { "$ref": "#/$defs/Color" }
+          }
+        }
+      }
+    },
+    "AlertBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Alert" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "tone": { "enum": ["info", "positive", "warning", "danger"] },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "text": { "type": "string", "maxLength": 300, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+          }
+        }
+      }
+    },
+    "FormBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Form" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "content"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "title": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "submit": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "cancel": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "goesTo": { "$ref": "#/$defs/Name" },
+            "content": { "$ref": "#/$defs/Blocks" }
+          }
+        }
+      }
+    },
+    "RadioBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Radio" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "options"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "options": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "value": { "type": "string", "maxLength": 60, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "direction": { "enum": ["column", "row"] }
+          }
+        }
+      }
+    },
+    "SliderBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Slider" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "value": { "type": "integer", "minimum": 0, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "LinkBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Link" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "text"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "text": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "goesTo": { "$ref": "#/$defs/Name" }
+          }
+        }
+      }
+    },
+    "BreadcrumbsBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Breadcrumbs" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "links": { "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/ItemLink" } }
+          }
+        }
+      }
+    },
+    "PaginationBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Pagination" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": { "id": { "$ref": "#/$defs/BlockId" }, "pages": { "type": "integer", "minimum": 1, "maximum": 99 }, "current": { "type": "integer", "minimum": 1, "maximum": 99 } }
+        }
+      }
+    },
+    "StepsBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Steps" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            },
+            "current": { "type": "string", "maxLength": 30, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+          }
+        }
+      }
+    },
+    "AccordionBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Accordion" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "items"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "items": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/AccordionItem" } },
+            "open": { "type": "integer", "minimum": 0, "maximum": 12 }
+          }
+        }
+      }
+    },
+    "ComponentBlock": {
+      "description": "ADR-389 stage B: places one of the design's components by its id. ADR-390: set gives, for blocks of the component by id, the properties that differ where it is placed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Component" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "use"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "use": { "$ref": "#/$defs/Name" },
+            "set": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 40,
+              "propertyNames": { "$ref": "#/$defs/BlockId" },
+              "additionalProperties": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": { "type": ["string", "integer", "boolean", "array"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "MapBlock": {
+      "description": "ADR-390: a drawn map, never a real one: an optional place label, a shape and a route from a start point to the pin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Map" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "label": { "type": "string", "maxLength": 80, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "ratio": { "enum": ["16:9", "4:3", "1:1", "3:4", "9:16"] },
+            "route": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "RatingBlock": {
+      "description": "ADR-390: stars from 0 to 5 in halves, written as text such as 4.5, with an optional count.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "props"],
+      "properties": {
+        "type": { "const": "Rating" },
+        "props": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "value"],
+          "properties": {
+            "id": { "$ref": "#/$defs/BlockId" },
+            "value": { "type": "string", "maxLength": 3, "pattern": "^(?:[0-4](?:\\.5)?|5)$" },
+            "count": { "type": "string", "maxLength": 40, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" },
+            "size": { "enum": ["small", "medium", "large"] }
+          }
+        }
+      }
+    },
+    "Component": {
+      "description": "ADR-389 stage B: a reusable part of the design, which Component blocks place; it holds no Component blocks, and changing it changes every place it is used.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "content"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Name" },
+        "title": { "$ref": "#/$defs/Title" },
+        "content": { "$ref": "#/$defs/Blocks" }
+      }
+    },
+    "Screen": {
+      "description": "One screen: its id, title, device (desktop unless named) and blocks from the top. ADR-390: top and bottom hold blocks pinned to the screen's edges, such as an app bar or a tab bar; an empty bar is left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "content"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Name" },
+        "title": { "$ref": "#/$defs/Title" },
+        "device": { "enum": ["tablet", "phone"] },
+        "html": { "description": "ADR-404: an HTML design's screen markup (its body), in the scanner's canonical form; its content is then empty.", "type": "string", "maxLength": 98304 },
+        "top": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/Block" } },
+        "content": { "$ref": "#/$defs/Blocks" },
+        "bottom": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/Block" } }
+      }
+    },
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "tokens", "screens"],
+      "properties": {
+        "title": { "$ref": "#/$defs/Title" },
+        "summary": { "$ref": "#/$defs/Summary" },
+        "format": { "description": "ADR-404: html for a design written in HTML and CSS; absent for blocks.", "enum": ["html"] },
+        "wireframe": { "description": "ADR-389: drawn as a wireframe; absent when false.", "type": "boolean" },
+        "tokens": { "$ref": "#/$defs/Tokens" },
+        "theme": { "description": "ADR-484: the catalog theme the design's look started from; absent when none.", "$ref": "#/$defs/Name" },
+        "themeSuggestions": {
+          "description": "ADR-484: the catalog themes the Agent suggested for the design, first choice first, each with why in one line; absent when none.",
+          "type": "array", "minItems": 1, "maxItems": 3,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["theme", "reason"],
+            "properties": {
+              "theme": { "$ref": "#/$defs/Name" },
+              "reason": { "type": "string", "maxLength": 120, "pattern": "^[^\\s\\u0000-\\u001f\\u007f](?:[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f])?$" }
+            }
+          }
+        },
+        "css": { "description": "ADR-404: an HTML design's shared stylesheet, in the scanner's canonical form; absent when empty.", "type": "string", "minLength": 1, "maxLength": 131072 },
+        "screens": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "$ref": "#/$defs/Screen" } },
+        "components": { "description": "ADR-389 stage B: the design's components; absent when it has none.", "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/Component" } }
+      }
+    },
+    "ProjectDesignState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregateId", "tenantId", "projectId", "name", "version", "savedAt", "savedBy", "createdAt"],
+      "properties": {
+        "aggregateId": { "$ref": "#/$defs/Identifier" },
+        "tenantId": { "$ref": "#/$defs/Identifier" },
+        "projectId": { "$ref": "#/$defs/Identifier" },
+        "name": { "$ref": "#/$defs/Name" },
+        "version": { "type": "integer", "minimum": 1 },
+        "document": { "$ref": "#/$defs/Document" },
+        "savedAt": { "$ref": "#/$defs/Instant" },
+        "savedBy": { "$ref": "#/$defs/Actor" },
+        "createdAt": { "$ref": "#/$defs/Instant" }
+      }
+    }
+  }
+}

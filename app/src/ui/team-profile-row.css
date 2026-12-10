@@ -1,0 +1,123 @@
+/* The roster supplies the section surface. A profile is one row on it. */
+.team-profile-row {
+  --team-action-size: 34px;
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.team-profile-row__layout {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) minmax(105px, 150px) auto var(--team-action-size);
+  grid-template-areas: "avatar identity status runtime more";
+  align-items: center;
+  gap: 7px 14px;
+  padding: 12px 0;
+}
+
+.team-profile-row .factory-agent-face {
+  grid-area: avatar;
+  width: 38px;
+  height: 38px;
+  box-shadow: none;
+}
+
+.team-profile-row__identity { grid-area: identity; min-width: 0; overflow-wrap: anywhere; }
+.team-profile-row__identity h3 {
+  margin: 0;
+  color: var(--o-ink);
+  font: inherit;
+  font-size: var(--o-type-body);
+  line-height: 1.3;
+}
+.team-profile-row__identity strong { font-weight: 650; }
+.team-profile-row__model {
+  display: block;
+  margin-top: 3px;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-ui);
+  line-height: 1.4;
+}
+
+.team-profile-row__status {
+  grid-area: status;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-ui);
+  line-height: 1.4;
+}
+.team-profile-row__status::before {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--team-status-dot, var(--o-ink-muted));
+}
+.team-profile-row__status[data-status="ready"] { --team-status-dot: var(--o-positive); }
+.team-profile-row__status:is([data-status="starting"], [data-status="recovering"], [data-status="assigned"], [data-status="working"], [data-status="responding"], [data-status="checking"]) {
+  --team-status-dot: var(--o-accent);
+}
+.team-profile-row__status:is([data-status="unconfigured"], [data-status="attention"], [data-status="awaitingReview"], [data-status="runtimeSignIn"]) {
+  --team-status-dot: var(--o-warning);
+}
+.team-profile-row__status:is([data-status="failed"], [data-status="runtimeUnavailable"], [data-status="runtimeNotInstalled"]) {
+  --team-status-dot: var(--o-danger);
+}
+
+.team-profile-row__actions { display: contents; }
+.team-profile-row button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--o-ink);
+  font: inherit;
+  font-size: var(--o-type-caption);
+  font-weight: 550;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.team-profile-row .team-profile-row__connect { grid-area: runtime; justify-self: end; border-color: var(--o-line); white-space: nowrap; }
+.team-profile-row .team-profile-row__more { grid-area: more; width: var(--team-action-size); padding: 0; color: var(--o-ink-muted); font-size: 20px; }
+.team-profile-row button:is(:hover, [aria-expanded="true"]):enabled { background: var(--o-surface-soft); }
+.team-profile-row button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.team-profile-row button:disabled { color: var(--o-ink-muted); cursor: default; }
+
+.team-profile-row__commands {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.team-profile-row__commands button[data-danger] { color: var(--o-danger); }
+
+@container (max-width: 600px) {
+  .team-profile-row__layout {
+    grid-template-columns: 36px minmax(0, 1fr) auto var(--team-action-size);
+    grid-template-areas: "avatar identity identity more" ". status runtime runtime";
+    gap: 4px 10px;
+  }
+  .team-profile-row .factory-agent-face { width: 34px; height: 34px; }
+  .team-profile-row__commands { justify-content: flex-start; }
+}
+
+@container (max-width: 350px) {
+  .team-profile-row__layout { column-gap: 6px; }
+  .team-profile-row__commands { grid-column: 1 / -1; }
+}
+
+@media (pointer: coarse) {
+  .team-profile-row { --team-action-size: 44px; }
+  .team-profile-row button { min-height: 44px; }
+}

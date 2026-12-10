@@ -1,0 +1,27 @@
+{{> nav active=practice}}
+<main class="lab-wrap lab-page">
+  <header class="page-head"><p class="section-name">Quantitative reasoning <span>/</span> Rates of change</p><h1>Reading the tide</h1></header>
+  <div class="exercise">
+    <section class="stimulus" aria-label="Question evidence">
+      {{> gauge}}
+      <p class="record-note">A survey team recorded the depth at North Pier every two hours using the same fixed gauge.</p>
+    </section>
+    <div class="response">
+      <fieldset class="choices">
+        <legend>What was the average rise in water depth per hour from 07:00 to 11:00?</legend>
+        <label><input type="radio" name="depth-rate" value="a" id="rate-a"><span class="letter">A</span><span>0.15 metres per hour</span></label>
+        <label><input type="radio" name="depth-rate" value="b" id="rate-b"><span class="letter">B</span><span>0.30 metres per hour</span></label>
+        <label><input type="radio" name="depth-rate" value="c" id="rate-c"><span class="letter">C</span><span>0.60 metres per hour</span></label>
+        <label><input type="radio" name="depth-rate" value="d" id="rate-d"><span class="letter">D</span><span>1.20 metres per hour</span></label>
+      </fieldset>
+      <p class="select-note">Choose an answer to check it.</p>
+      <details class="check-answer"><summary>Check selected answer</summary>
+        <p class="feedback feedback-a"><strong>Try again.</strong> Four hours passed. Subtract the first reading from the last before dividing by four.</p>
+        <p class="feedback feedback-b"><strong>Correct.</strong> A rise of 1.2 metres in four hours is 0.30 metres each hour on average.</p>
+        <p class="feedback feedback-c"><strong>Look at the interval.</strong> The water rose 0.60 metres between readings taken two hours apart. The question asks for one hour.</p>
+        <p class="feedback feedback-d"><strong>That is the total rise.</strong> Divide those 1.20 metres by the four hours that passed.</p>
+      </details>
+      <a class="lesson-link" href="screen:explanation">See the worked solution <svg data-icon="arrow-right"></svg></a>
+    </div>
+  </div>
+</main>

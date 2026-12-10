@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "orchestra.browser-runtime-lock.v1",
+  "target": "win32-x64",
+  "playwrightMcp": {
+    "version": "0.0.86",
+    "npmIntegrity": "sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA=="
+  },
+  "playwright": {
+    "version": "1.66.0-alpha-2026-11-18",
+    "npmIntegrity": "sha512-otQ+PFujQwUSpcLjoZ1zocwpEEF/5WhsBKaOuZeRhJ3ifjyRJJskKeosaw55WYdJzwlmfugK7OMX/tey1ExhWQ=="
+  },
+  "playwrightCore": {
+    "version": "1.66.0-alpha-2026-11-18",
+    "npmIntegrity": "sha512-VQ60tKPjqhf/3tHJGKuQ8Qn6e28Ziorhpmh4DGBZThgQp5geZeyKmuoJF2o/OwQBs5K7LNkhxNbOclBoAicqPg=="
+  },
+  "browser": {
+    "family": "chromium",
+    "revision": "1255",
+    "version": "159.0.8154.6",
+    "executable": "browsers/chromium-1255/chrome-win64/chrome.exe"
+  },
+  "artifacts": [
+    {
+      "name": "chromium",
+      "filename": "chrome-win64.zip",
+      "installDirectory": "chromium-1255",
+      "url": "https://cdn.playwright.dev/builds/cft/159.0.8154.6/win64/chrome-win64.zip",
+      "sizeBytes": 217364368,
+      "sha256": "3e2514fddb71f6727e2079369e03a6a4e105adcb28f05a6bfd875b782bddc431"
+    },
+    {
+      "name": "ffmpeg",
+      "filename": "ffmpeg-win64.zip",
+      "installDirectory": "ffmpeg-1013",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-win64.zip",
+      "sizeBytes": 1663577,
+      "sha256": "0c4ee6c694e9bffea27128ab543ae573466c5245d7d16c054e40115d7d743874"
+    },
+    {
+      "name": "winldd",
+      "filename": "winldd-win64.zip",
+      "installDirectory": "winldd-1007",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/winldd/1007/winldd-win64.zip",
+      "sizeBytes": 128684,
+      "sha256": "0069f0d11d4ad6df068a068c003d22fe7dbec192a47bba64b2e115e9c8ce41d8"
+    }
+  ]
+}

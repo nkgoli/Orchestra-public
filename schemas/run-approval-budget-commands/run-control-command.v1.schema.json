@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:run-control:v1",
+  "title": "Run control command v1",
+  "description": "Run lifecycle control (baseline 9.3). Commands express a DESIRED state; observed convergence is reported separately (HTTP 202 = accepted for convergence, not completed, 14.3). Conflicting desired-state commands use monotonic precedence — an authorized STOP overrides PAUSE/ACTIVE and a later resume cannot revive a stopped attempt (9.3) — enforced server-side. Strict ingress; server derives actor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idempotencyKey", "runId", "expectedVersion", "action", "reasonRef"],
+  "properties": {
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" },
+    "runId": { "type": "string", "minLength": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 1 },
+    "action": {
+      "type": "string",
+      "enum": ["pause", "interrupt_pause", "resume", "stop", "force_stop", "branch"],
+      "description": "pause=after current op; interrupt_pause=abort in-flight (adapter-gated); force_stop=fence/kill after grace (privileged); branch=new run from a committed checkpoint."
+    },
+    "reasonRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "deadline": { "type": "string", "format": "date-time", "description": "Grace deadline for quiescing commands (stop/force_stop)." },
+    "checkpointId": { "type": "string", "minLength": 1, "description": "Required for branch — the committed checkpoint to branch from." }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "action": { "const": "branch" } }, "required": ["action"] },
+      "then": { "properties": { "checkpointId": { "type": "string", "minLength": 1 } }, "required": ["checkpointId"] }
+    }
+  ]
+}

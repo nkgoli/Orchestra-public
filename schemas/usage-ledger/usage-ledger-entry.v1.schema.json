@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:usage-ledger-entry:v1",
+  "title": "Usage ledger entry v1",
+  "description": "One usage/cost measurement (baseline 18.2 UsageLedgerEntry), labeled with its accounting channel, source, and confidence so the three channels are never collapsed (18.1, ADR-012). ADDITIVE post-freeze schema (NFR-COMP-001): new file, no frozen schema changed. Quantities and money are decimal strings (14.1). Unknown usage is expressed by the ABSENCE of an entry plus an unreconciled liability (ADR-012 #4) — a ledger entry never records a guessed zero (FR-COST-003).",
+  "type": "object",
+  "required": ["id", "operationId", "channel", "attribution", "provider", "unit", "quantity", "source", "confidence", "measuredAt", "recordedAt"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "operationId": { "type": "string", "minLength": 1, "description": "Stable logical operation this measurement belongs to (8.7); settlement idempotency keys off this." },
+    "channel": {
+      "type": "string",
+      "enum": ["admission", "operation", "billing"],
+      "description": "Accounting channel (18.1): admission/quota estimates & reservations; operation usage reported by adapter/runner; billing reconciliation from admin APIs/invoices. Never collapsed."
+    },
+    "attribution": {
+      "type": "object",
+      "required": ["tenantId"],
+      "description": "Who/what this spend attributes to (18.2). Tenancy present from day one even while constant.",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "runId": { "type": "string", "minLength": 1 },
+        "nodeRunId": { "type": "string", "minLength": 1 },
+        "agentAttemptId": { "type": "string", "minLength": 1 },
+        "roleAssignmentIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "responsibilityAssignmentIds": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "userId": { "type": "string", "minLength": 1 },
+        "costCenter": { "type": "string", "minLength": 1 }
+      }
+    },
+    "provider": {
+      "type": "object",
+      "required": ["connectionId", "surface", "model"],
+      "description": "Exact provider identity keys (18.2/11.2) — capability and price vary by all of them.",
+      "properties": {
+        "connectionId": { "type": "string", "minLength": 1 },
+        "surface": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "processingHost": { "type": "string", "minLength": 1 },
+        "modelPublisher": { "type": "string", "minLength": 1 },
+        "modelFamily": { "type": "string", "minLength": 1 },
+        "realm": { "type": "string", "minLength": 1 },
+        "credentialOwnerId": { "type": "string", "minLength": 1 },
+        "workspaceId": { "type": "string", "minLength": 1 },
+        "storageRegion": { "type": "string", "minLength": 1 },
+        "deploymentScope": { "type": "string", "minLength": 1 },
+        "commercialPlan": { "type": "string", "minLength": 1 },
+        "endpointGeneration": { "type": "string", "minLength": 1 }
+      }
+    },
+    "unit": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Open set: input_token, output_token, cache_read, cache_creation, ai_credit, tool_call, gpu_second, … (18.2). Consumers tolerate unknown units; an unknown unit with no price is an unreconciled condition (ADR-012 #7), never silently free."
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+      "description": "Decimal string (14.1) — never a float. Negative only for `adjustment` corrections."
+    },
+    "source": {
+      "type": "string",
+      "enum": ["estimated", "provider_stream", "provider_final", "admin_api", "invoice", "adjustment"],
+      "description": "Where the number came from (18.2)."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["estimated", "reported", "reconciled", "invoiced"],
+      "description": "How much to trust it (18.2). Displayed figures keep this label (18.1)."
+    },
+    "providerRecordId": { "type": "string", "minLength": 1, "description": "Provider-side record for reconciliation joins." },
+    "priceVersionId": { "type": "string", "minLength": 1, "description": "Versioned price reference used to compute amount (ADR-012 #3/#7)." },
+    "amount": {
+      "type": "object",
+      "required": ["currency", "value"],
+      "description": "Priced cost, when priceable (18.2 shape: currency + decimal-string value).",
+      "properties": {
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "value": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$" }
+      }
+    },
+    "reservationRef": { "type": "string", "minLength": 1, "description": "The reservation this entry settles or adjusts (ADR-012 #2/#3), when applicable." },
+    "measuredAt": { "type": "string", "format": "date-time" },
+    "recordedAt": { "type": "string", "format": "date-time" }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/token-budget-settings.v1",
+  "title": "TaskTokenBudgetSettingsView",
+  "description": "ADR-256/P10TOKENS-01: the user's per-Task token limit in budget-weighted tokens, with its version and the bounds the client offers. `taskTokenLimit: null` means the budget is off.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "taskTokenLimit", "defaultTaskTokenLimit", "minimumTaskTokenLimit", "maximumTaskTokenLimit", "cacheReadWeight"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 0 },
+    "taskTokenLimit": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+    "defaultTaskTokenLimit": { "type": "integer", "minimum": 1 },
+    "minimumTaskTokenLimit": { "type": "integer", "minimum": 1 },
+    "maximumTaskTokenLimit": { "type": "integer", "minimum": 1 },
+    "cacheReadWeight": { "type": "number", "minimum": 0, "maximum": 1 },
+    "executionRequestLimit": { "description": "ADR-303: model requests per OpenCode execution; null disables this ceiling. Applies to new executions, including Agent turns.", "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+    "useDefaultExecutionRequestLimit": { "description": "ADR-334: the request ceiling follows limits.json or the standard default; false means an explicit saved Settings value or off.", "type": "boolean" },
+    "defaultExecutionRequestLimit": { "type": "integer", "minimum": 1 },
+    "minimumExecutionRequestLimit": { "type": "integer", "minimum": 1 },
+    "maximumExecutionRequestLimit": { "type": "integer", "minimum": 1 }
+  }
+}

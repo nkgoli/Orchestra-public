@@ -1,0 +1,21 @@
+/* File: app/src/ui/workspace-read-failure.css. Implements the workspace read failure module for the ui area. */
+
+/* File: app/src/ui/workspace-read-failure.css. Implements the workspace read failure module for the ui area. */
+
+.workspace-read-failure {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  margin-inline-start: 3px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  color: var(--o-danger);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+}
+
+.workspace-tabs__state--failed .workspace-read-failure { margin: 0 auto 8px; color: inherit; }

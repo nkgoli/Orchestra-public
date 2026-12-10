@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-agent-tools.v1",
+  "title": "ProjectAgentToolsView",
+  "description": "ADR-346/P10TOOLCALLS-01: the agents' own MCP servers a project's Tasks have used and the ones the project blocks, with the bounds the editor shows. Only the local human reads or changes them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "blocked", "servers", "limits"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 0, "description": "The record version a change must name." },
+    "blocked": { "type": "array", "items": { "$ref": "#/definitions/McpServerName" }, "description": "Servers Codex and Claude start without in this project's Tasks." },
+    "servers": { "type": "array", "items": { "$ref": "#/definitions/ProjectAgentToolServerView" }, "description": "Every server seen, in the order first used, then blocked names not seen yet." },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocked", "name"],
+      "properties": {
+        "blocked": { "type": "integer", "minimum": 1, "description": "The most servers a project blocks." },
+        "name": { "type": "integer", "minimum": 1, "description": "The longest server name, in characters." }
+      }
+    }
+  },
+  "definitions": {
+    "McpServerName": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "ProjectAgentToolServerView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "blocked"],
+      "properties": {
+        "name": { "$ref": "#/definitions/McpServerName" },
+        "firstSeenAt": { "type": "string", "maxLength": 64, "description": "When a Task's agent first used it; absent for a blocked name not seen yet." },
+        "blocked": { "type": "boolean" }
+      }
+    }
+  }
+}

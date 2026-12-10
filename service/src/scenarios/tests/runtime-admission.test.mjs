@@ -1,0 +1,51 @@
+// Runs ACP and MCP runtime discovery, admission, transport, and lifecycle contracts.
+import test from "node:test";
+import { runContractModule } from "../../../../testkit/scenarios/contract-case.mjs";
+import { verifyContract as verifyManagedMcp } from "../../infrastructure/runtime/tests/managed-mcp.checks.mjs";
+import { verifyContract as verifyCodexMcpExposure } from "../../infrastructure/runtime/tests/codex-mcp-tool-exposure.checks.mjs";
+import { verifyContract as verifyHttpMcp } from "../../infrastructure/runtime/tests/http-mcp.checks.mjs";
+import { verifyContract as verifyHttpMcpGateway } from "../../infrastructure/runtime/tests/http-mcp-gateway.checks.mjs";
+import { verifyContract as verifyMcpOAuth } from "../../infrastructure/runtime/tests/mcp-oauth.checks.mjs";
+import { verifyContract as verifyMcpOAuthAdapter } from "../../infrastructure/runtime/tests/mcp-oauth-adapter.checks.mjs";
+import { verifyContract as verifyLiveMcp } from "../../infrastructure/runtime/tests/live-mcp.checks.mjs";
+import { verifyContract as verifyNativeMcp } from "../../infrastructure/runtime/tests/manager-mcp-runtime.checks.mjs";
+import { verifyContract as verify0 } from "../../composition/sidecar/tests/installed-acp-agent-runtime.checks.mjs";
+import { verifyContract as verifyOllamaStartupWait } from "../../composition/sidecar/tests/ollama-startup-wait.checks.mjs";
+import { verifyContract as verify1 } from "../../infrastructure/runtime/tests/acp-runtime-host-discovery.checks.mjs";
+import { verifyContract as verify2 } from "../../infrastructure/runtime/tests/acp-runtime-host-mcp-environment.checks.mjs";
+import { verifyContract as verify3 } from "../../infrastructure/runtime/tests/coding-agent-discovery.checks.mjs";
+import { verifyContract as verify4 } from "../../infrastructure/runtime/tests/coding-agent-runtime-catalog.checks.mjs";
+import { verifyContract as verify5 } from "../../infrastructure/runtime/tests/coding-agent-runtime-registry.checks.mjs";
+import { verifyContract as verify6 } from "../../infrastructure/runtime/tests/managed-acp-runtime-host.checks.mjs";
+import { verifyContract as verify7 } from "../../infrastructure/runtime/tests/managed-runtime-pack-entries.checks.mjs";
+import { verifyContract as verify8 } from "../../transport/tests/coding-agent-readiness-routes.checks.mjs";
+import { verifyContract as verify9 } from "../../infrastructure/runtime/tests/desktop-control-supervisor.checks.mjs";
+import { verifyContract as verify10 } from "../../transport/tests/desktop-control-routes.checks.mjs";
+import { verifyContract as verifyTaskTokenBudget } from "../../application/tests/task-token-budget.checks.mjs";
+import { verifyContract as verifyToolPermissions } from "../../transport/tests/tool-permission-routes.checks.mjs";
+
+test("FR-RUNTIME-002/005/008: exact runtime admission and supervised host", async (t) => {
+  // Each checks module is its own subtest so one failure never hides the rest.
+  await t.test("manager-mcp-runtime", () => runContractModule(() => verifyNativeMcp()));
+  await t.test("http-mcp", () => runContractModule(() => verifyHttpMcp()));
+  await t.test("live-mcp", () => runContractModule(() => verifyLiveMcp()));
+  await t.test("mcp-oauth-skills", () => runContractModule(() => verifyMcpOAuth()));
+  await t.test("mcp-oauth-native-interop", () => runContractModule(() => verifyMcpOAuthAdapter()));
+  await t.test("http-mcp-gateway", () => runContractModule(() => verifyHttpMcpGateway()));
+  await t.test("managed-mcp", () => runContractModule(() => verifyManagedMcp()));
+  await t.test("codex-mcp-tool-exposure", () => runContractModule(() => verifyCodexMcpExposure()));
+  await t.test("installed-acp-agent-runtime", () => runContractModule(() => verify0()));
+  await t.test("ollama-startup-wait", () => runContractModule(() => verifyOllamaStartupWait()));
+  await t.test("acp-runtime-host-discovery", () => runContractModule(() => verify1()));
+  await t.test("acp-runtime-host-mcp-environment", () => runContractModule(() => verify2()));
+  await t.test("coding-agent-discovery", () => runContractModule(() => verify3()));
+  await t.test("coding-agent-runtime-catalog", () => runContractModule(() => verify4()));
+  await t.test("coding-agent-runtime-registry", () => runContractModule(() => verify5()));
+  await t.test("managed-acp-runtime-host", () => runContractModule(() => verify6()));
+  await t.test("managed-runtime-pack-entries", () => runContractModule(() => verify7()));
+  await t.test("coding-agent-readiness-routes", () => runContractModule(() => verify8()));
+  await t.test("desktop-control-supervisor", () => runContractModule(() => verify9()));
+  await t.test("desktop-control-routes", () => runContractModule(() => verify10()));
+  await t.test("task-token-budget", () => runContractModule(() => verifyTaskTokenBudget()));
+  await t.test("native-tool-permission-routes", () => runContractModule(() => verifyToolPermissions()));
+});

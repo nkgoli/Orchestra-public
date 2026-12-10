@@ -1,0 +1,8 @@
+{
+  "idempotencyKey": "idem_01J9ZKW000000000000000IDM5",
+  "approvalId": "apv_01J9ZKX000000000000000APV1",
+  "expectedVersion": 1,
+  "decision": "approve",
+  "actionHash": "sha256:1f2e3d4c5b6a7988",
+  "reasonRef": { "type": "text_blob", "id": "txt_approval_reason_1" }
+}

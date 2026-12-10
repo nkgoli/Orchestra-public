@@ -1,0 +1,14 @@
+{
+  "id": "workout-tracker",
+  "name": "Workout tracker",
+  "summary": "A phone training app: today's plan with a week streak, a workout's exercises, an active set with its rest timer, and monthly progress with personal records.",
+  "fits": ["dashboards", "learning"],
+  "device": "phone",
+  "theme": "tangerine",
+  "screens": [
+    { "id": "today", "title": "Today" },
+    { "id": "workout", "title": "Lower body strength" },
+    { "id": "session", "title": "Set 2 of 3" },
+    { "id": "progress", "title": "Progress" }
+  ]
+}

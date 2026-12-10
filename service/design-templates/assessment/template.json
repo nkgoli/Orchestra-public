@@ -1,0 +1,13 @@
+{
+  "id": "assessment",
+  "name": "Soundings practice lab",
+  "summary": "An illustrated data-reading exercise with selectable answers, a worked solution and a sample practice record that reopens a missed question.",
+  "fits": ["learning"],
+  "device": "desktop",
+  "theme": "ocean-breeze",
+  "screens": [
+    { "id": "question", "title": "Practice question" },
+    { "id": "explanation", "title": "Worked solution" },
+    { "id": "results", "title": "Sample results" }
+  ]
+}

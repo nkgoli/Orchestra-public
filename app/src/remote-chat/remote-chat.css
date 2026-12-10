@@ -1,0 +1,187 @@
+/* UI-174: the remote web chat reads like Project Chat — the same tokens and pieces, one column at phone and desktop widths. */
+html.remote-chat-host { height: auto; min-height: 100%; overflow-y: auto; }
+/* The window scrolls the page, so the header and the message box can stay in view (sticky needs no inner scroller). */
+body.remote-chat-host { margin: 0; display: block; overflow: visible; min-width: 0; height: auto; background: var(--o-reading-bg); }
+body.remote-chat-host #root { height: auto; min-height: 100dvh; overflow: visible; }
+.remote-chat {
+  --remote-chat-column: 720px;
+  --remote-chat-gutter: 24px;
+  --remote-chat-inline: max(var(--remote-chat-gutter), calc((100% - var(--remote-chat-column)) / 2));
+  min-height: 100dvh; display: flex; flex-direction: column;
+  color: var(--o-reading-ink); font-family: var(--o-font-text); background: var(--o-reading-bg); overflow-wrap: anywhere;
+}
+.remote-chat button, .remote-chat input, .remote-chat textarea, .remote-chat select { font: inherit; }
+/* Ordinary actions (banners, decisions, history, pairing); the chat's own controls style themselves below. */
+.remote-chat button:where(:not(.message-copy__button, .chat-progress__toggle, .chat-progress__link, .remote-chat__send, .remote-chat__stop, .remote-chat__disconnect, .chat-image-gallery__button)) {
+  min-height: 44px; padding: 10px 16px; border: 1px solid var(--o-reading-line); border-radius: 10px;
+  background: var(--o-surface); color: var(--o-reading-ink); cursor: pointer;
+}
+.remote-chat button:where(:not(.message-copy__button, .chat-progress__toggle, .chat-progress__link, .remote-chat__send, .remote-chat__stop, .remote-chat__disconnect, .chat-image-gallery__button)):hover:not(:disabled) {
+  background: var(--o-reading-selected); border-color: var(--o-line-strong);
+}
+.remote-chat button:disabled { opacity: .55; cursor: default; }
+.remote-chat :is(button, input, select):focus-visible, .remote-chat textarea:not(#remote-message):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.remote-chat input, .remote-chat textarea, .remote-chat select {
+  width: 100%; min-width: 0; box-sizing: border-box; color: var(--o-reading-ink); background: var(--o-surface);
+  border: 1px solid var(--o-line-strong); border-radius: 10px; padding: 12px; font-size: 16px; font-weight: 400;
+}
+.remote-chat textarea { resize: vertical; max-height: 240px; }
+.remote-chat label { display: grid; gap: 7px; font-size: 14px; font-weight: 600; }
+.remote-chat small { display: block; font-size: 12px; line-height: 1.5; color: var(--o-reading-muted); }
+.remote-chat p { line-height: 1.6; }
+.remote-chat .remote-chat__primary { color: var(--o-reading-bg); border-color: var(--o-reading-ink); background: var(--o-reading-ink); }
+.remote-chat .remote-chat__primary:hover:not(:disabled) { color: var(--o-reading-bg); border-color: var(--o-reading-muted); background: var(--o-reading-muted); }
+
+/* One header, like Project Chat's: the project, its computer and the connection. */
+.remote-chat__header {
+  position: sticky; top: 0; z-index: 2; box-sizing: border-box; min-height: 56px;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: max(8px, env(safe-area-inset-top)) var(--remote-chat-inline) 8px;
+  border-bottom: 1px solid var(--o-reading-line); background: var(--o-surface); box-shadow: 0 1px 3px rgb(0 0 0 / 4%);
+}
+.remote-chat__header > .factory-icon { flex: 0 0 auto; color: var(--o-reading-muted); }
+.remote-chat__brand { display: grid; gap: 2px; font-weight: 700; font-size: 17px; letter-spacing: -.3px; color: var(--o-reading-ink); }
+.remote-chat__brand span { font-size: 12px; font-weight: 400; color: var(--o-reading-muted); letter-spacing: 0; }
+.remote-chat__identity { min-width: 0; flex: 1 1 auto; }
+.remote-chat__identity h1 { margin: 0; overflow: hidden; color: var(--o-reading-ink); font-size: 15px; font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.remote-chat__identity p { margin: 1px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: var(--o-reading-muted); font-size: 12px; line-height: 1.4; }
+.remote-chat__computer { font-family: var(--o-font-mono); }
+.remote-chat__connection { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--o-reading-muted); }
+.remote-chat__connection i { width: 7px; height: 7px; border-radius: 50%; background: var(--o-reading-muted); }
+.remote-chat__connection[data-state="online"] i { background: var(--o-positive); }
+.remote-chat__connection[data-state="expired"] i, .remote-chat__connection[data-state="revoked"] i { background: var(--o-danger); }
+.remote-chat__disconnect {
+  flex: 0 0 auto; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--o-reading-muted); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.remote-chat__disconnect:hover:not(:disabled) { background: var(--o-reading-selected); color: var(--o-reading-ink); }
+
+/* Pairing */
+.remote-chat__pair { max-width: 410px; margin: 0 auto; padding: 72px 24px 40px; }
+.remote-chat__pair-mark { width: 46px; height: 46px; display: grid; place-items: center; margin-bottom: 28px; font-size: 24px; font-weight: 600; border: 1px solid var(--o-line-strong); border-radius: 12px; background: var(--o-surface); }
+.remote-chat__pair h1 { font-weight: 600; font-size: 28px; line-height: 1.25; letter-spacing: -.7px; }
+.remote-chat__pair p { color: var(--o-reading-muted); }
+.remote-chat__pair form { display: grid; gap: 12px; margin: 30px 0 24px; }
+.remote-chat__pair [role="alert"] { color: var(--o-danger); }
+
+/* The conversation column, as wide as Project Chat's. */
+.remote-chat__column { width: min(var(--remote-chat-column), calc(100% - 2 * var(--remote-chat-gutter))); flex: 1 0 auto; margin: 0 auto; padding-top: 16px; }
+.remote-chat__banner {
+  margin: 0 0 12px; padding: 10px 12px 10px 14px; border: 1px solid color-mix(in srgb, var(--o-accent) 30%, var(--o-line));
+  border-radius: 10px; background: color-mix(in srgb, var(--o-accent) 7%, var(--o-control-surface)); color: var(--o-ink); font-size: 14px;
+}
+.remote-chat__banner p { margin: 0 0 8px; }
+.remote-chat__banner[data-uncertain="true"] { border-color: var(--o-warning); }
+.remote-chat__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.remote-chat__history { display: block; margin: 0 auto 12px; }
+.remote-chat__transcript { list-style: none; margin: 0; padding: 8px 0 24px; }
+.remote-chat__message { display: flex; gap: 10px; margin-top: 20px; }
+.remote-chat__message:first-child { margin-top: 4px; }
+.remote-chat__message-body { min-width: 0; flex: 1 1 auto; }
+.remote-chat__message[data-human="true"] { justify-content: flex-end; }
+.remote-chat__message[data-human="true"] .remote-chat__message-body {
+  flex: 0 1 auto; max-width: min(85%, 560px); padding: 10px 14px;
+  border: 1px solid var(--o-reading-line); border-radius: 14px; background: var(--o-reading-selected);
+}
+.remote-chat__message:not([data-kind="message"]) .remote-chat__message-body { padding-left: 40px; color: var(--o-reading-muted); font-size: 13px; }
+.remote-chat__message:not([data-kind="message"]) p { margin: 0; }
+/* No portrait images on the remote page: an initial in the agent's own colour stands in for its face. */
+.remote-chat__avatar {
+  width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 50%;
+  background: color-mix(in srgb, var(--agent-color, var(--o-accent)) 20%, var(--o-surface));
+  box-shadow: inset 0 0 0 1.5px var(--agent-color, var(--o-accent)); color: var(--o-reading-ink); font-size: 13px; font-weight: 700;
+}
+.remote-chat__message header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-bottom: 4px; }
+.remote-chat__message header strong { color: var(--o-reading-muted); font-size: 12px; font-weight: 500; }
+.remote-chat__message time { color: var(--o-reading-muted); font-size: 11px; }
+.remote-chat .conversation-markdown { min-width: 0; color: var(--o-reading-ink); font-family: var(--o-font-reading); font-size: 16px; line-height: 1.55; }
+.remote-chat .conversation-markdown p { margin: 6px 0; }
+.remote-chat .conversation-markdown p:first-child { margin-top: 0; }
+.remote-chat .conversation-markdown pre { overflow-x: auto; max-width: 100%; }
+.remote-chat .conversation-markdown table { display: block; max-width: 100%; overflow-x: auto; }
+.remote-chat__empty { padding: 40px 0; color: var(--o-reading-muted); text-align: center; font-size: 15px; }
+.remote-chat__provisional { margin: 8px 0 0 40px; color: var(--o-reading-muted); font-size: 13px; }
+
+/* The message box, Project Chat's rounded card, with the progress line and pending decisions above it. */
+.remote-chat__composer {
+  position: sticky; bottom: 0; z-index: 1; padding: 10px var(--remote-chat-inline) max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, transparent, var(--o-reading-bg) 14px);
+}
+.remote-chat .chat-progress { width: 100%; margin: 0 0 6px; color: var(--o-reading-muted); }
+.remote-chat .chat-progress .conversation-markdown { font-family: var(--o-font-text); font-size: inherit; line-height: inherit; }
+.remote-chat__composer-box {
+  display: grid; gap: 4px; padding: 10px 12px 8px; border: 1px solid var(--o-reading-line); border-radius: 18px;
+  background: var(--o-surface); box-shadow: 0 2px 5px rgb(0 0 0 / 4%);
+}
+.remote-chat__composer-box:focus-within { border-color: var(--o-line-strong); box-shadow: 0 0 0 2px color-mix(in srgb, var(--o-focus) 12%, transparent); }
+.remote-chat__composer-box textarea {
+  min-height: 44px; max-height: 200px; padding: 4px 2px; border: 0; border-radius: 0;
+  background: transparent; color: var(--o-reading-ink); font-size: 16px; line-height: 1.45; resize: none; outline: none;
+}
+.remote-chat__composer-actions { display: flex; align-items: center; gap: 8px; }
+.remote-chat__composer-actions > small { min-width: 0; flex: 1 1 auto; }
+.remote-chat__stop {
+  min-height: 36px; padding: 4px 14px; border: 1px solid var(--o-reading-line); border-radius: 999px;
+  background: transparent; color: var(--o-reading-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.remote-chat__stop:hover:not(:disabled) { background: var(--o-reading-selected); }
+.remote-chat__send {
+  width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%;
+  background: var(--o-reading-ink); color: var(--o-reading-bg); cursor: pointer;
+}
+.remote-chat__send > svg { transform: rotate(-90deg); }
+.remote-chat__send:disabled { background: var(--o-surface-soft); color: var(--o-ink-muted); opacity: 1; }
+.remote-chat__decisions {
+  max-height: min(42dvh, 340px); overflow-y: auto; margin-bottom: 8px; padding: 12px 14px; border: 1px solid var(--o-reading-line);
+  border-radius: 14px; background: var(--o-surface); box-shadow: 0 4px 14px rgb(0 0 0 / 6%);
+}
+.remote-chat__decisions > header { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; color: var(--o-reading-muted); font-size: 12px; }
+.remote-chat__decisions > header strong { font-weight: 600; }
+.remote-chat__decisions > header button { margin-left: auto; }
+.remote-chat__decisions > label { margin-bottom: 12px; }
+.remote-chat__decisions > div[hidden] { display: none; }
+.remote-chat__decision-card label { margin-top: 12px; }
+.remote-chat__decision-card details { margin: 10px 0; font-size: 14px; line-height: 1.55; }
+.remote-chat__decision-card summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+
+/* The paired project's agents, read-only, in the same quiet card style. */
+.remote-chat__progress { margin: 0 0 8px; border: 1px solid var(--o-reading-line); border-radius: 14px; background: var(--o-surface); }
+.remote-chat__progress summary { min-height: 44px; cursor: pointer; padding: 10px 16px; list-style: none; }
+.remote-chat__progress summary::-webkit-details-marker { display: none; }
+.remote-chat__progress summary:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.remote-chat__progress summary::after { content: ""; width: 6px; height: 6px; margin-left: auto; border-right: 2px solid var(--o-reading-muted); border-bottom: 2px solid var(--o-reading-muted); transform: rotate(-45deg); flex-shrink: 0; }
+.remote-chat__progress details[open] > summary::after { transform: rotate(45deg); }
+.remote-chat__progress > details > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.remote-chat__progress > details > summary strong { font-size: 13px; }
+.remote-chat__progress > details > summary span { font-size: 12px; color: var(--o-reading-muted); }
+.remote-chat__agent-list, .remote-chat__agent-tasks, .remote-chat__agent-notes { list-style: none; padding: 0; margin: 0; }
+.remote-chat__agent-list { padding-bottom: 6px; }
+.remote-chat__agent > summary { display: flex; align-items: center; gap: 12px; padding-block: 10px; }
+.remote-chat__agent-dot { width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; background-color: var(--agent-color, var(--o-accent)); }
+.remote-chat__agent-identity { min-width: 0; flex: 1; }
+.remote-chat__agent-identity strong { display: block; font-size: 14px; font-weight: 500; line-height: 1.4; }
+.remote-chat__agent-state { display: block; margin-top: 1px; color: var(--o-reading-muted); font-size: 12px; line-height: 1.4; }
+.remote-chat__agent-state[data-status="attention"], .remote-chat__agent-state[data-status="failed"] { color: var(--o-danger); }
+.remote-chat__agent-detail { padding: 0 16px 14px 38px; }
+.remote-chat__agent-metadata { padding-block: 2px 4px; }
+.remote-chat__agent-detail h2 { margin: 12px 0 8px; color: var(--o-reading-muted); font-size: 12px; font-weight: 600; }
+.remote-chat__agent-detail p { font-size: 13px; margin: 8px 0; }
+.remote-chat__agent-tasks { display: grid; gap: 10px; }
+.remote-chat__agent-tasks strong { font-size: 13px; font-weight: 500; }
+.remote-chat__agent-notes > li { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--o-reading-line); }
+.remote-chat__agent-notes .conversation-markdown { font-size: 14px; }
+.remote-chat__progress-stale, .remote-chat__progress-empty { margin: 0; padding: 0 16px 12px; font-size: 13px; color: var(--o-reading-muted); }
+
+@media (pointer: coarse) {
+  .remote-chat .message-copy__button, .remote-chat .chat-progress__toggle { min-width: 44px; min-height: 44px; }
+  .remote-chat__send { width: 44px; height: 44px; flex-basis: 44px; }
+  .remote-chat__stop { min-height: 44px; }
+}
+@media (max-width: 540px) {
+  .remote-chat { --remote-chat-gutter: 14px; }
+  .remote-chat__header { min-height: 52px; }
+  .remote-chat__message[data-human="true"] .remote-chat__message-body { max-width: 88%; padding: 9px 12px; }
+  .remote-chat__composer-actions > small { max-width: 120px; }
+  .remote-chat__pair { padding-top: 48px; }
+}
+@media (prefers-reduced-motion: reduce) { .remote-chat *, .remote-chat *::before, .remote-chat *::after { animation: none !important; transition: none !important; } }

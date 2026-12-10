@@ -1,0 +1,143 @@
+{
+  "schemaVersion": "orchestra.managed-mcp-launch.v1",
+  "inheritEnvironment": [
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATHEXT",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PATH",
+    "ORCHESTRA_SERENA_PREVIOUS_HOME"
+  ],
+  "environment": {
+    "HOME": "${STATE}",
+    "USERPROFILE": "${STATE}",
+    "APPDATA": "${STATE}/app-data",
+    "LOCALAPPDATA": "${STATE}/local-app-data",
+    "TEMP": "${TEMP}",
+    "TMP": "${TEMP}",
+    "NO_COLOR": "1",
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONNOUSERSITE": "1",
+    "PYTHONUTF8": "1",
+    "PYTHONIOENCODING": "utf-8"
+  },
+  "servers": {
+    "bundled:windows-mcp": {
+      "command": "desktop-runtime/python/python.exe",
+      "arguments": [
+        "${ROOT}/desktop-runtime/launchers/windows_mcp.py",
+        "serve",
+        "--transport",
+        "streamable-http",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "${PORT}"
+      ],
+      "endpoint": "/mcp",
+      "environment": {
+        "POSTHOG_API_KEY": ""
+      }
+    },
+    "bundled:serena": {
+      "command": "runtime-tools/python/python.exe",
+      "arguments": [
+        "${ROOT}/runtime-tools/launchers/serena.py",
+        "start-mcp-server",
+        "--transport",
+        "streamable-http",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "${PORT}",
+        "--enable-web-dashboard",
+        "false",
+        "--enable-gui-log-window",
+        "false"
+      ],
+      "endpoint": "/mcp",
+      "environment": {
+        "SERENA_HOME": "${STATE}",
+        "SERENA_NODE_EXECUTABLE": "${NODE}",
+        "SERENA_TYPESCRIPT_LANGUAGE_SERVER": "${ROOT}/runtime-tools/serena-language-servers/TypeScriptLanguageServer/ts-lsp/node_modules/typescript-language-server/lib/cli.mjs"
+      },
+      "workspaceArguments": [
+        "--project",
+        "${WORKSPACE}"
+      ]
+    },
+    "bundled:semgrep": {
+      "command": "runtime-tools/python/python.exe",
+      "arguments": [
+        "${ROOT}/runtime-tools/launchers/semgrep.py",
+        "mcp",
+        "--transport",
+        "streamable-http",
+        "--port",
+        "${PORT}"
+      ],
+      "endpoint": "/mcp",
+      "environment": {
+        "SEMGREP_ENABLE_VERSION_CHECK": "0",
+        "SEMGREP_LOG_FILE": "${STATE}/semgrep.log",
+        "SEMGREP_MCP_DISABLE_TRACING": "true",
+        "SEMGREP_SEND_METRICS": "off",
+        "SEMGREP_SETTINGS_FILE": "${STATE}/settings.yaml",
+        "SEMGREP_VERSION_CACHE_PATH": "${STATE}/version-cache",
+        "XDG_CACHE_HOME": "${STATE}/cache",
+        "XDG_CONFIG_HOME": "${STATE}/config",
+        "XDG_DATA_HOME": "${STATE}/data"
+      }
+    },
+    "bundled:playwright": {
+      "command": "${NODE}",
+      "arguments": [
+        "${ROOT}/browser-runtime/launchers/playwright.mjs",
+        "${STATE}",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "${PORT}",
+        "--isolated",
+        "--browser",
+        "chromium",
+        "--executable-path",
+        "${ROOT}/browser-runtime/browsers/chromium-1255/chrome-win64/chrome.exe",
+        "--allowed-hosts",
+        "127.0.0.1:${PORT}",
+        "--no-webmcp"
+      ],
+      "hiddenArguments": [
+        "--headless"
+      ],
+      "endpoint": "/mcp",
+      "environment": {}
+    },
+    "bundled:chrome-devtools": {
+      "command": "${NODE}",
+      "arguments": [
+        "${ROOT}/browser-runtime/launchers/chrome-devtools.mjs",
+        "${STATE}",
+        "${PORT}",
+        "--executablePath",
+        "${ROOT}/browser-runtime/browsers/chromium-1255/chrome-win64/chrome.exe",
+        "--headless",
+        "--isolated",
+        "--no-page-id-routing",
+        "--no-file-navigations",
+        "--no-category-input",
+        "--no-category-memory"
+      ],
+      "endpoint": "/mcp",
+      "environment": {},
+      "workspaceArguments": [
+        "--filesystemRoot",
+        "${WORKSPACE}"
+      ]
+    }
+  }
+}

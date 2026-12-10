@@ -1,0 +1,1221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:workflow:v1",
+  "title": "Orchestra Workflow DSL v1",
+  "description": "Normative syntax for immutable canonical Workflow JSON (FR-ORC-001, FR-ORC-003, FR-ORC-008; baseline 8.1-8.8; ADR-005). YAML is authoring input only. Unknown fields and node kinds fail closed.",
+  "type": "object",
+  "required": [
+    "apiVersion",
+    "kind",
+    "schemaVersion",
+    "interpreterVersion",
+    "expressionLanguage",
+    "metadata",
+    "spec"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": "orchestration.platform/v1"
+    },
+    "kind": {
+      "const": "Workflow"
+    },
+    "schemaVersion": {
+      "const": "1.0.0",
+      "description": "Version of this normative JSON syntax."
+    },
+    "interpreterVersion": {
+      "$ref": "#/$defs/VersionPin"
+    },
+    "expressionLanguage": {
+      "$ref": "#/$defs/ExpressionLanguage"
+    },
+    "metadata": {
+      "$ref": "#/$defs/WorkflowMetadata"
+    },
+    "spec": {
+      "$ref": "#/$defs/WorkflowSpec"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "NodeKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "SchemaId": {
+      "type": "string",
+      "minLength": 1,
+      "format": "uri-reference"
+    },
+    "VersionPin": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*@[1-9][0-9]*(?:\\.[0-9]+){0,2}$",
+      "description": "Immutable component/version pin; aliases and version ranges are not admitted."
+    },
+    "Duration": {
+      "type": "string",
+      "format": "duration"
+    },
+    "Money": {
+      "type": "object",
+      "required": [
+        "currency",
+        "amount"
+      ],
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "amount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,9})?$",
+          "description": "Non-negative canonical decimal string; binary floating point is not permitted."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExpressionLanguage": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "const": "cel"
+        },
+        "version": {
+          "$ref": "#/$defs/VersionPin"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CelExpression": {
+      "type": "object",
+      "required": [
+        "language",
+        "version",
+        "source",
+        "resultSchemaId"
+      ],
+      "properties": {
+        "language": {
+          "const": "cel"
+        },
+        "version": {
+          "$ref": "#/$defs/VersionPin"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000,
+          "description": "Evaluated only by the pinned deterministic CEL subset over committed NodeValue data."
+        },
+        "resultSchemaId": {
+          "$ref": "#/$defs/SchemaId"
+        }
+      },
+      "additionalProperties": false
+    },
+    "BooleanExpression": {
+      "type": "object",
+      "required": [
+        "language",
+        "version",
+        "source",
+        "resultType"
+      ],
+      "properties": {
+        "language": {
+          "const": "cel"
+        },
+        "version": {
+          "$ref": "#/$defs/VersionPin"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "resultType": {
+          "const": "boolean",
+          "description": "Predicates are boolean; truthy/falsy coercion is forbidden."
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaSlot": {
+      "type": "object",
+      "required": [
+        "schemaId"
+      ],
+      "properties": {
+        "schemaId": {
+          "$ref": "#/$defs/SchemaId"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SchemaSlots": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/NodeKey"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/SchemaSlot"
+      }
+    },
+    "WorkflowMetadata": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,127}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Immutable monotonically increasing workflow definition version."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkflowBudgets": {
+      "type": "object",
+      "required": [
+        "maxWallTime",
+        "maxProviderCalls",
+        "maxToolCalls",
+        "maxMessages",
+        "maxTokens",
+        "maxCost"
+      ],
+      "properties": {
+        "maxWallTime": {
+          "$ref": "#/$defs/Duration"
+        },
+        "maxProviderCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxToolCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxMessages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxCost": {
+          "$ref": "#/$defs/Money"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Concurrency": {
+      "type": "object",
+      "required": [
+        "maxActiveNodes"
+      ],
+      "properties": {
+        "maxActiveNodes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxPerProvider": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mapping": {
+      "type": "object",
+      "required": [
+        "target",
+        "expression",
+        "schemaId"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "expression": {
+          "$ref": "#/$defs/CelExpression"
+        },
+        "schemaId": {
+          "$ref": "#/$defs/SchemaId"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mappings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Mapping"
+      }
+    },
+    "OutcomeRoute": {
+      "type": "object",
+      "required": [
+        "target"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "mappings": {
+          "$ref": "#/$defs/Mappings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "OutcomeDefaults": {
+      "type": "object",
+      "required": [
+        "success",
+        "failure",
+        "cancelled",
+        "timeout",
+        "unknown"
+      ],
+      "properties": {
+        "success": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "failure": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "cancelled": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "timeout": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "unknown": {
+          "$ref": "#/$defs/OutcomeRoute"
+        }
+      },
+      "additionalProperties": false
+    },
+    "OutcomeOverrides": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "success": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "failure": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "cancelled": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "timeout": {
+          "$ref": "#/$defs/OutcomeRoute"
+        },
+        "unknown": {
+          "$ref": "#/$defs/OutcomeRoute"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExecutableNode": {
+      "type": "object",
+      "required": [
+        "type",
+        "inputMappings",
+        "outputSchemaId"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "inputMappings": {
+          "$ref": "#/$defs/Mappings"
+        },
+        "outputSchemaId": {
+          "$ref": "#/$defs/SchemaId"
+        },
+        "outcomes": {
+          "$ref": "#/$defs/OutcomeOverrides"
+        }
+      }
+    },
+    "AgentTurnNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "agent"
+          ],
+          "properties": {
+            "type": {
+              "const": "agent_turn"
+            },
+            "agent": {
+              "$ref": "#/$defs/VersionPin"
+            },
+            "role": {
+              "$ref": "#/$defs/VersionPin"
+            },
+            "responsibility": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            },
+            "requiredCapabilities": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/VersionPin"
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ToolEffect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "const": "read_only"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "mode",
+            "idempotencyKey"
+          ],
+          "properties": {
+            "mode": {
+              "const": "idempotent"
+            },
+            "idempotencyKey": {
+              "$ref": "#/$defs/CelExpression"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "mode",
+            "reconciliation"
+          ],
+          "properties": {
+            "mode": {
+              "const": "outcome_unknown"
+            },
+            "reconciliation": {
+              "type": "object",
+              "required": [
+                "strategy",
+                "referenceSchemaId"
+              ],
+              "properties": {
+                "strategy": {
+                  "$ref": "#/$defs/VersionPin"
+                },
+                "referenceSchemaId": {
+                  "$ref": "#/$defs/SchemaId"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ToolNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "tool",
+            "effect"
+          ],
+          "properties": {
+            "type": {
+              "const": "tool"
+            },
+            "tool": {
+              "$ref": "#/$defs/VersionPin"
+            },
+            "effect": {
+              "$ref": "#/$defs/ToolEffect"
+            },
+            "requiredCapabilities": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/VersionPin"
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ApprovalNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "risk",
+            "allowedActions",
+            "expiresAfter",
+            "timeoutAction"
+          ],
+          "properties": {
+            "type": {
+              "const": "approval"
+            },
+            "risk": {
+              "$ref": "#/$defs/NonEmptyString"
+            },
+            "allowedActions": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "approve",
+                  "approve_with_edits",
+                  "deny",
+                  "request_changes",
+                  "grant_session"
+                ]
+              }
+            },
+            "expiresAfter": {
+              "$ref": "#/$defs/Duration"
+            },
+            "timeoutAction": {
+              "enum": [
+                "deny",
+                "request_changes",
+                "escalate",
+                "fail"
+              ]
+            },
+            "escalationPolicy": {
+              "$ref": "#/$defs/VersionPin"
+            },
+            "quorum": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ],
+      "if": {
+        "type": "object",
+        "properties": {
+          "timeoutAction": {
+            "const": "escalate"
+          }
+        },
+        "required": [
+          "timeoutAction"
+        ]
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "escalationPolicy"
+        ]
+      },
+      "unevaluatedProperties": false
+    },
+    "ConditionCase": {
+      "type": "object",
+      "required": [
+        "name",
+        "when",
+        "target"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "when": {
+          "$ref": "#/$defs/BooleanExpression"
+        },
+        "target": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "mappings": {
+          "$ref": "#/$defs/Mappings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConditionNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "cases",
+            "default"
+          ],
+          "properties": {
+            "type": {
+              "const": "condition"
+            },
+            "cases": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/ConditionCase"
+              }
+            },
+            "default": {
+              "$ref": "#/$defs/OutcomeRoute"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "ProgressMeasure": {
+      "type": "object",
+      "required": [
+        "name",
+        "expression"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "expression": {
+          "$ref": "#/$defs/CelExpression"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NoProgressPolicy": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "unchangedIterationLimit",
+            "action"
+          ],
+          "properties": {
+            "unchangedIterationLimit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "action": {
+              "enum": [
+                "pause_for_human",
+                "fail"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "unchangedIterationLimit",
+            "action",
+            "fallbackTarget"
+          ],
+          "properties": {
+            "unchangedIterationLimit": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "action": {
+              "const": "named_fallback"
+            },
+            "fallbackTarget": {
+              "$ref": "#/$defs/NodeKey"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "LoopCheckpointPolicy": {
+      "type": "object",
+      "required": [
+        "when",
+        "rollback"
+      ],
+      "properties": {
+        "when": {
+          "enum": [
+            "every_iteration",
+            "on_progress",
+            "after_success"
+          ]
+        },
+        "rollback": {
+          "enum": [
+            "restore_last_checkpoint",
+            "pause_for_human",
+            "fail"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoopBounds": {
+      "type": "object",
+      "required": [
+        "maxIterations",
+        "maxWallTime",
+        "maxProviderCalls",
+        "maxToolCalls",
+        "maxMessages",
+        "maxIncrementalTokens",
+        "maxIncrementalCost",
+        "iterationTimeout",
+        "maxRetriesPerIteration",
+        "progressMeasures",
+        "repeatedErrorLimit",
+        "noProgress",
+        "checkpoint",
+        "modelJudge"
+      ],
+      "properties": {
+        "maxIterations": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "maxWallTime": {
+          "$ref": "#/$defs/Duration"
+        },
+        "maxProviderCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxToolCalls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxMessages": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxIncrementalTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxIncrementalCost": {
+          "$ref": "#/$defs/Money"
+        },
+        "iterationTimeout": {
+          "$ref": "#/$defs/Duration"
+        },
+        "maxRetriesPerIteration": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "progressMeasures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ProgressMeasure"
+          }
+        },
+        "repeatedErrorLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "noProgress": {
+          "$ref": "#/$defs/NoProgressPolicy"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/LoopCheckpointPolicy"
+        },
+        "modelJudge": {
+          "enum": [
+            "not_used",
+            "advisory",
+            "dispositive"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "LoopNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "bounds",
+            "successWhen",
+            "failureWhen",
+            "body"
+          ],
+          "properties": {
+            "type": {
+              "const": "loop"
+            },
+            "bounds": {
+              "$ref": "#/$defs/LoopBounds"
+            },
+            "successWhen": {
+              "$ref": "#/$defs/BooleanExpression"
+            },
+            "failureWhen": {
+              "$ref": "#/$defs/BooleanExpression"
+            },
+            "body": {
+              "$ref": "#/$defs/Graph"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "CheckpointNode": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "#/$defs/ExecutableNode"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "stateSchemaId",
+            "sideEffectLedgerSchemaId"
+          ],
+          "properties": {
+            "type": {
+              "const": "checkpoint"
+            },
+            "stateSchemaId": {
+              "$ref": "#/$defs/SchemaId"
+            },
+            "sideEffectLedgerSchemaId": {
+              "$ref": "#/$defs/SchemaId"
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "TerminalResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "outputSchemaId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "success"
+            },
+            "outputSchemaId": {
+              "$ref": "#/$defs/SchemaId"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "code"
+          ],
+          "properties": {
+            "kind": {
+              "const": "failure"
+            },
+            "code": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancelled"
+            },
+            "reason": {
+              "$ref": "#/$defs/NonEmptyString"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "reconciliationSchemaId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "unknown"
+            },
+            "reconciliationSchemaId": {
+              "$ref": "#/$defs/SchemaId"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "TerminalNode": {
+      "type": "object",
+      "required": [
+        "type",
+        "result"
+      ],
+      "properties": {
+        "type": {
+          "const": "terminal"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "result": {
+          "$ref": "#/$defs/TerminalResult"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Node": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AgentTurnNode"
+        },
+        {
+          "$ref": "#/$defs/ToolNode"
+        },
+        {
+          "$ref": "#/$defs/ApprovalNode"
+        },
+        {
+          "$ref": "#/$defs/ConditionNode"
+        },
+        {
+          "$ref": "#/$defs/LoopNode"
+        },
+        {
+          "$ref": "#/$defs/CheckpointNode"
+        },
+        {
+          "$ref": "#/$defs/TerminalNode"
+        }
+      ]
+    },
+    "Nodes": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/NodeKey"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/Node"
+      }
+    },
+    "Graph": {
+      "type": "object",
+      "required": [
+        "entryNode",
+        "outcomeDefaults",
+        "nodes"
+      ],
+      "properties": {
+        "entryNode": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "outcomeDefaults": {
+          "$ref": "#/$defs/OutcomeDefaults"
+        },
+        "nodes": {
+          "$ref": "#/$defs/Nodes"
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphChangePolicy": {
+      "type": "object",
+      "required": [
+        "mode",
+        "schemaValidation",
+        "policyEvaluation",
+        "diffRequired",
+        "approvalWhenRiskIncreases",
+        "boundedTemplateSchemaIds"
+      ],
+      "properties": {
+        "mode": {
+          "const": "new_version_proposal"
+        },
+        "schemaValidation": {
+          "const": true
+        },
+        "policyEvaluation": {
+          "const": true
+        },
+        "diffRequired": {
+          "const": true
+        },
+        "approvalWhenRiskIncreases": {
+          "const": true
+        },
+        "boundedTemplateSchemaIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SchemaId"
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "WorkflowSpec": {
+      "type": "object",
+      "required": [
+        "inputs",
+        "outputs",
+        "budgets",
+        "concurrency",
+        "graphChangePolicy",
+        "entryNode",
+        "outcomeDefaults",
+        "nodes"
+      ],
+      "properties": {
+        "inputs": {
+          "$ref": "#/$defs/SchemaSlots"
+        },
+        "outputs": {
+          "$ref": "#/$defs/SchemaSlots"
+        },
+        "budgets": {
+          "$ref": "#/$defs/WorkflowBudgets"
+        },
+        "concurrency": {
+          "$ref": "#/$defs/Concurrency"
+        },
+        "graphChangePolicy": {
+          "$ref": "#/$defs/GraphChangePolicy"
+        },
+        "entryNode": {
+          "$ref": "#/$defs/NodeKey"
+        },
+        "outcomeDefaults": {
+          "$ref": "#/$defs/OutcomeDefaults"
+        },
+        "nodes": {
+          "$ref": "#/$defs/Nodes"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Provenance": {
+      "type": "object",
+      "required": [
+        "nodeRunId",
+        "attemptId",
+        "eventId"
+      ],
+      "properties": {
+        "nodeRunId": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "eventId": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeValue": {
+      "type": "object",
+      "required": [
+        "schemaId",
+        "artifactRefs",
+        "evidenceRefs",
+        "classification",
+        "provenance"
+      ],
+      "properties": {
+        "schemaId": {
+          "$ref": "#/$defs/SchemaId"
+        },
+        "value": true,
+        "artifactRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyString"
+          }
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyString"
+          }
+        },
+        "classification": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyString"
+          }
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    },
+    "NodeResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "output"
+          ],
+          "properties": {
+            "kind": {
+              "const": "success"
+            },
+            "output": {
+              "$ref": "#/$defs/NodeValue"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "code",
+            "retryable"
+          ],
+          "properties": {
+            "kind": {
+              "const": "failure"
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "detailRef": {
+              "$ref": "#/$defs/NonEmptyString"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "reason"
+          ],
+          "properties": {
+            "kind": {
+              "const": "cancelled"
+            },
+            "reason": {
+              "$ref": "#/$defs/NonEmptyString"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "kind",
+            "reconciliationRef"
+          ],
+          "properties": {
+            "kind": {
+              "const": "unknown"
+            },
+            "reconciliationRef": {
+              "$ref": "#/$defs/NonEmptyString"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

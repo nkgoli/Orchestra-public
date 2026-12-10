@@ -1,0 +1,32 @@
+.project-code-search { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; flex-direction: column; }
+.project-code-search__bar { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--o-line); background: var(--o-surface); color: var(--o-ink-muted); }
+.project-code-search__bar > svg { flex: 0 0 auto; }
+.project-code-search__bar input { flex: 1 1 auto; min-width: 80px; border: 1px solid var(--o-border); border-radius: 5px; padding: 7px 9px; background: var(--o-surface-soft); color: var(--o-ink); font: inherit; }
+.project-code-search__bar select { flex: 0 0 auto; max-width: 150px; border: 1px solid var(--o-border); border-radius: 5px; padding: 7px 24px 7px 8px; background: var(--o-surface); color: var(--o-ink); font: inherit; }
+.project-code-search__bar input:focus-visible, .project-code-search__bar select:focus-visible { outline: 2px solid var(--o-accent); outline-offset: 1px; }
+.project-code-search__bar input:disabled, .project-code-search__bar select:disabled { opacity: 0.55; }
+.project-code-search__bar kbd { flex: 0 0 auto; border: 1px solid var(--o-border); border-bottom-width: 2px; border-radius: 4px; padding: 2px 5px; color: var(--o-ink-muted); font: var(--o-type-micro)/1.4 "Cascadia Code", Consolas, monospace; }
+.project-code-search__content { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; overflow: hidden; }
+.project-code-search__results { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; overflow: hidden; }
+.project-code-search__results > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px 6px; }
+.project-code-search__results > header strong { font-size: var(--o-type-ui); }
+.project-code-search__results > header span { color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+.project-code-search__status { min-height: 30px; padding: 4px 16px 8px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+.project-code-search__list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 8px 10px; overflow: auto; list-style: none; }
+.project-code-search__list button { display: flex; width: 100%; gap: 10px; border: 0; border-radius: 6px; padding: 9px 10px; background: transparent; color: var(--o-ink); text-align: left; cursor: pointer; }
+.project-code-search__list button:hover { background: var(--o-surface-soft); }
+.project-code-search__list button:focus-visible { outline: 2px solid var(--o-accent); outline-offset: -2px; background: var(--o-surface-soft); }
+.project-code-search__list button > svg { flex: 0 0 auto; margin-top: 2px; color: var(--o-ink-muted); }
+.project-code-search__result { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.project-code-search__title { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.project-code-search__title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--o-type-ui); }
+.project-code-search__resolution { flex: 0 0 auto; border-radius: 999px; padding: 2px 6px; background: var(--o-surface-soft); color: var(--o-ink-muted); font-size: var(--o-type-micro); }
+.project-code-search__resolution.is-semantic { background: var(--o-accent-soft); color: var(--o-accent); }
+.project-code-search__path { overflow: hidden; color: var(--o-ink-muted); font-size: var(--o-type-caption); text-overflow: ellipsis; white-space: nowrap; }
+.project-code-search__result code { overflow: hidden; color: var(--o-ink-muted); font: var(--o-type-caption)/1.5 "Cascadia Code", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.project-code-search__limit, .project-code-search__coverage { flex: 0 0 auto; margin: 0; padding: 7px 16px; border-top: 1px solid var(--o-line); color: var(--o-ink-muted); font-size: var(--o-type-caption); line-height: 1.45; }
+
+@media (max-width: 780px) {
+  .project-code-search__bar kbd { display: none; }
+  .project-code-search__bar select { max-width: 120px; }
+}

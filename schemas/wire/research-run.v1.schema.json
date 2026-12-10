@@ -1,0 +1,164 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/research-run.v1",
+  "title": "ResearchRunWireValue",
+  "description": "ADR-354/P10RESEARCH-01: a research run's card, a page of its journal and the receipt of the human's Pause, Resume, Finish or Stop. Text from the run is agent-written project data, rendered as plain text and never followed.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ResearchRunCard" }, "value": { "$ref": "./cockpit.v1.schema.json#/definitions/ResearchRunCardView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ResearchJournalPage" }, "value": { "$ref": "#/definitions/ResearchJournalPageView" } }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": { "kind": { "type": "string", "const": "ResearchRunControlReceipt" }, "value": { "$ref": "#/definitions/ResearchRunControlReceiptView" } }
+    }
+  ],
+  "definitions": {
+    "ResearchJournalPageView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workItemId", "runVersion", "total", "questions", "entries"],
+      "description": "The run's latest brief, current evaluator and coverage questions, and one page of journal entries, oldest first.",
+      "properties": {
+        "workItemId": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "runVersion": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "brief": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["version", "question", "successCriteria"],
+          "properties": {
+            "version": { "type": "integer", "minimum": 1 },
+            "question": { "$ref": "#/definitions/ResearchText" },
+            "successCriteria": { "type": "array", "items": { "$ref": "#/definitions/ResearchText" } }
+          }
+        },
+        "evaluator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["series", "metric", "direction", "evaluatorVersion", "attemptMinutes", "repeats", "tolerance"],
+          "properties": {
+            "series": { "type": "integer", "minimum": 1 },
+            "metric": { "$ref": "#/definitions/ResearchText" },
+            "direction": { "type": "string", "enum": ["higher", "lower"] },
+            "units": { "$ref": "#/definitions/ResearchText" },
+            "evaluatorVersion": { "$ref": "#/definitions/ResearchText" },
+            "attemptMinutes": { "type": "integer", "minimum": 1 },
+            "repeats": { "type": "integer", "minimum": 1 },
+            "tolerance": { "type": "number", "minimum": 0 }
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "status"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+              "text": { "$ref": "#/definitions/ResearchText" },
+              "status": { "type": "string", "enum": ["open", "supported", "contradicted", "unresolved"] }
+            }
+          }
+        },
+        "entries": { "type": "array", "items": { "$ref": "#/definitions/ResearchJournalEntryView" } },
+        "nextAfter": { "type": "integer", "minimum": 1, "description": "Pass as after to read the next page; absent on the last page." }
+      }
+    },
+    "ResearchJournalEntryView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "at", "by", "kind"],
+      "description": "One journal entry. Fields beyond step, at, by and kind belong to its kind: control (action, reason, maxMinutes, maxAttempts); brief (version, question, successCriteria, scope, freshness); evaluator (series, metric, direction, units, command, evaluatorVersion, environment, attemptMinutes, constraints, repeats, tolerance); attempt (series, role, hypothesis, revision, parent); result (attempt, series, role, outcome, values, value, comparison, ineligible, elapsedMs, artifacts, notes); finding (claim, standing, sources, limitations, questions, basedOn, confidence); question (id, text, status, findings); note (noteKind, text, basedOn).",
+      "properties": {
+        "step": { "type": "integer", "minimum": 1 },
+        "at": { "type": "string", "minLength": 20, "maxLength": 40 },
+        "by": { "type": "string", "enum": ["agent", "human", "system"] },
+        "kind": { "type": "string", "enum": ["control", "brief", "evaluator", "attempt", "result", "finding", "question", "note"] },
+        "action": { "type": "string", "enum": ["started", "paused", "resumed", "finishRequested", "stopped"] },
+        "reason": { "type": "string", "enum": ["human", "timeLimit", "attemptLimit"] },
+        "maxMinutes": { "type": "integer", "minimum": 1 },
+        "maxAttempts": { "type": "integer", "minimum": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "question": { "$ref": "#/definitions/ResearchText" },
+        "successCriteria": { "type": "array", "items": { "$ref": "#/definitions/ResearchText" } },
+        "scope": { "$ref": "#/definitions/ResearchText" },
+        "freshness": { "$ref": "#/definitions/ResearchText" },
+        "series": { "type": "integer", "minimum": 1 },
+        "metric": { "$ref": "#/definitions/ResearchText" },
+        "direction": { "type": "string", "enum": ["higher", "lower"] },
+        "units": { "$ref": "#/definitions/ResearchText" },
+        "command": { "$ref": "#/definitions/ResearchText" },
+        "evaluatorVersion": { "$ref": "#/definitions/ResearchText" },
+        "environment": { "$ref": "#/definitions/ResearchText" },
+        "attemptMinutes": { "type": "integer", "minimum": 1 },
+        "constraints": { "type": "array", "items": { "$ref": "#/definitions/ResearchText" } },
+        "repeats": { "type": "integer", "minimum": 1 },
+        "tolerance": { "type": "number", "minimum": 0 },
+        "role": { "type": "string", "enum": ["baseline", "candidate"] },
+        "hypothesis": { "$ref": "#/definitions/ResearchText" },
+        "revision": { "$ref": "#/definitions/ResearchText" },
+        "parent": { "type": "integer", "minimum": 1 },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "outcome": { "type": "string", "enum": ["valid", "invalid", "crashed", "timedOut", "interrupted"] },
+        "values": { "type": "array", "items": { "type": "number" } },
+        "value": { "type": "number" },
+        "comparison": { "type": "string", "enum": ["baseline", "improved", "notImproved", "ineligible"] },
+        "ineligible": { "type": "string", "enum": ["outcome", "repeats", "overtime", "series"] },
+        "elapsedMs": { "type": "integer", "minimum": 0 },
+        "artifacts": { "type": "array", "items": { "$ref": "#/definitions/ResearchText" } },
+        "notes": { "$ref": "#/definitions/ResearchText" },
+        "claim": { "$ref": "#/definitions/ResearchText" },
+        "standing": { "type": "string", "enum": ["source", "inference", "contradiction", "unresolved"] },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "ref", "inspection"],
+            "properties": {
+              "title": { "$ref": "#/definitions/ResearchText" },
+              "ref": { "$ref": "#/definitions/ResearchText" },
+              "locator": { "$ref": "#/definitions/ResearchText" },
+              "inspection": { "type": "string", "enum": ["read", "snippet", "failed"] }
+            }
+          }
+        },
+        "limitations": { "$ref": "#/definitions/ResearchText" },
+        "questions": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" } },
+        "basedOn": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "confidence": { "type": "string", "enum": ["low", "medium", "high"] },
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" },
+        "text": { "$ref": "#/definitions/ResearchText" },
+        "status": { "type": "string", "enum": ["open", "supported", "contradicted", "unresolved"] },
+        "findings": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "noteKind": { "type": "string", "enum": ["hypothesis", "rejected", "decision", "stopping"] }
+      }
+    },
+    "ResearchRunControlReceiptView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workItemId", "action", "runVersion", "status", "finishRequested"],
+      "description": "What the human's control recorded, and whether the owner runs again (resume and finish).",
+      "properties": {
+        "workItemId": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "action": { "type": "string", "enum": ["pause", "resume", "finish", "stop"] },
+        "runVersion": { "type": "integer", "minimum": 0, "description": "0 when Stop ended a run that never started." },
+        "status": { "type": "string", "enum": ["running", "paused", "stopped"] },
+        "finishRequested": { "type": "boolean" },
+        "resume": { "type": "string", "enum": ["resumed", "running", "notResumable"] }
+      }
+    },
+    "ResearchText": { "type": "string", "minLength": 1, "maxLength": 4000 }
+  }
+}

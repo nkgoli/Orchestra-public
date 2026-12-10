@@ -1,0 +1,756 @@
+/** Manager and consultant continuity contracts over retained requirements, plans, Git facts and work history. */
+
+import assert from "node:assert/strict";
+import {
+  compileConsultantProjectBaseline,
+  compileManagerProjectContinuity,
+} from "../../../../dist/infrastructure/runtime/manager-continuity-context.js";
+import { projectContextFragments } from "../../../../dist/infrastructure/runtime/project-context-retrieval.js";
+import { managerFailureSection } from "../../../../dist/application/manager-context-view.js";
+import { adjustableLimits } from "../../../../dist/domain/adjustable-limits.js";
+import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+
+/** Verify deterministic source binding, bounded history, material dissent and task-relevant memory selection. */
+export async function verifyContract() {
+  await assertContractCase("ADR-447/PM-124/FR-RUNTIME-008: exact review delivery proof stays stored but never enters model continuity or failure-tool output", () => {
+    const source = fixture();
+    const failure = { attentionSourceId: "failure:1", sourceMessageId: "review:1", reasonCode: "PROVIDER_RATE_LIMITED",
+      sessionKind: "project", continuationAttemptsUsed: 1, failedAt: "2026-10-27T12:00:00.000Z", reviewCoverage: {
+        contextReceiptId: "private-review-receipt", contextReceiptHash: "a".repeat(64), sources: [
+          { sourceId: "private-review-notice", workItemId: "task:1", workItemVersion: 7, submissionId: "private-submission-id" },
+        ],
+      } };
+    source.managerTurnFailures = [failure];
+    const expected = { attentionSourceId: failure.attentionSourceId, sourceMessageId: failure.sourceMessageId,
+      reasonCode: failure.reasonCode, sessionKind: failure.sessionKind, continuationAttemptsUsed: 1, failedAt: failure.failedAt };
+    const continuity = compileManagerProjectContinuity(source);
+    assert.deepEqual(continuity.managerTurnFailures, [expected]);
+    assert.deepEqual(managerFailureSection(source).turns, [expected]);
+    assert.equal(JSON.stringify(continuity).includes("private-review"), false);
+    assert.equal(JSON.stringify(managerFailureSection(source)).includes("private-submission-id"), false);
+    assert.equal(JSON.stringify(projectContextFragments(source)).includes("private-review"), false, "retrieval fragments retain only model-facing failure facts too");
+    assert.deepEqual(source.managerTurnFailures[0].reviewCoverage, failure.reviewCoverage, "model projection does not discard the durable recovery proof");
+  });
+
+  await assertContractCase("FR-GIT-001/004: continuity preserves canonical Git facts and binds their source hash", () => {
+    const source = fixture();
+    const git = { repositoryId: "repository:1", repositoryGeneration: 3,
+      integrationRef: "refs/heads/main", headCommit: "a".repeat(40), candidates: [] };
+    source.projectRepository = git;
+    const result = compileManagerProjectContinuity(source);
+    assert.deepEqual(result.projectRepository, git);
+    assert.deepEqual(compileManagerProjectContinuity(structuredClone(source)), result);
+    const changed = structuredClone(source);
+    changed.projectRepository.repositoryGeneration += 1;
+    const refreshed = compileManagerProjectContinuity(changed);
+    assert.notEqual(refreshed.coveredSourceHash, result.coveredSourceHash);
+    assert.notEqual(refreshed.canonicalPayloadHash, result.canonicalPayloadHash);
+    assert.equal(compileManagerProjectContinuity(fixture()).projectRepository, undefined);
+  });
+
+  /** Build long requirement and plan histories alongside active work, dissent and delivery evidence. */
+  function fixture() {
+    const requirementVersions = Array.from({ length: 40 }, (_, index) => {
+      const ordinal = index + 1;
+      return requirementVersion(
+        ordinal,
+        ordinal === 40
+          ? "Current proposed requirement body"
+          : `superseded requirement body ${ordinal}`,
+      );
+    });
+    const planVersions = Array.from({ length: 30 }, (_, index) =>
+      planVersion(index + 1)
+    );
+    return {
+      truncated: false,
+      jira: {
+        asOfPosition: "event-900",
+        truncated: false,
+        items: [
+          jiraItem("iteration-1", "iteration", null, null),
+          jiraItem("feature-1", "feature", null, "iteration-1", "C1"),
+          jiraItem("task-1", "task", "feature-1", "iteration-1", "C1", true),
+          jiraItem("feature-2", "feature", null, "iteration-1", "C2"),
+          jiraItem("task-2", "task", "feature-2", "iteration-1", "C2"),
+        ],
+      },
+      projectPlans: Array.from({ length: 6 }, (_, index) => ({
+        sourceMessageId: `legacy-plan-${index}`,
+        requirements: {
+          desiredOutcome: `Legacy ${index}`,
+          requirements: [],
+          assumptions: [],
+          openQuestions: [],
+        },
+        iteration: { title: "Legacy", description: "Legacy" },
+        features: [],
+      })),
+      requirementSets: [{
+        id: "requirements-1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        version: 44,
+        headGeneration: 3,
+        versions: requirementVersions,
+        standings: requirementVersions.map(({ id }, index) => ({
+          versionId: id,
+          lifecycle: index === 37
+            ? "accepted"
+            : index === 39
+              ? "proposed"
+              : "superseded",
+          changedAt: `2026-08-13T00:${String(index).padStart(2, "0")}:00.000Z`,
+          changedBy: { kind: "agent", id: "M1" },
+        })),
+        acceptedHead: {
+          requirementSetId: "requirements-1",
+          versionId: "requirement-version-38",
+          ordinal: 38,
+          contentHash: "sha256:requirement-38",
+        },
+        acceptances: [{
+          version: {
+            requirementSetId: "requirements-1",
+            versionId: "requirement-version-38",
+            ordinal: 38,
+            contentHash: "sha256:requirement-38",
+          },
+          semanticDiffHash: "sha256:diff",
+          impact: { id: "impact-1" },
+          actionHash: "sha256:action",
+          policyVersion: "policy-1",
+          approvalVersion: "approval-1",
+          acceptedBy: { kind: "human", id: "user-1" },
+          acceptedAt: "2026-08-13T01:00:00.000Z",
+          reasonRef: "message:accept",
+        }],
+        requirementsOutdatedPlanVersionIds: [],
+        dispatchHolds: [],
+      }],
+      planVersions: [{
+        id: "plan-1",
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        version: 31,
+        versions: planVersions,
+        acceptedHead: {
+          versionId: "plan-version-29",
+          ordinal: 29,
+          contentHash: "sha256:plan-29",
+          requirementSetBinding: planVersions[28].requirementSetBinding,
+          actionHash: "sha256:accept-plan",
+          approvalVersion: "approval-1",
+          acceptedBy: { kind: "human", id: "user-1" },
+          acceptedAt: "2026-08-13T02:00:00.000Z",
+        },
+      }],
+      consultations: [
+        consultation("consultation-dissent", "completed", true),
+        ...Array.from({ length: 8 }, (_, index) =>
+          consultation(`consultation-routine-${index}`, "completed", false)
+        ),
+        consultation("consultation-active", "active", false),
+      ],
+      materialUpdates: [{
+        authorId: "C1",
+        workItemId: "task-1",
+        kind: "submission",
+        summary: "Candidate is ready",
+        evidenceRefs: ["evidence:task"],
+        committedAt: "2026-08-13T03:00:00.000Z",
+      }],
+      commandReceipts: [{
+        receiptId: "receipt-1",
+        sourceId: "message-1",
+        clientRef: "close-task",
+        action: "close",
+        workItemId: "task-1",
+        status: "committed",
+        expectedVersion: 4,
+        reason: "Accepted",
+        committedAt: "2026-08-13T03:01:00.000Z",
+      }],
+      consultantResponseFailures: [],
+      managerTurnFailures: [],
+      outputFiles: ["index.html"],
+      deliveryPreview: {
+        state: "READY",
+        sessionGeneration: 2,
+        descriptorKind: "staticWeb",
+        outputRevision: "sha256:output",
+      },
+    };
+  }
+
+  /** Create one linked requirement revision with matching acceptance and source references. */
+  function requirementVersion(ordinal, desiredOutcome) {
+    return {
+      id: `requirement-version-${ordinal}`,
+      ordinal,
+      ...(ordinal === 1 ? {} : { parentVersionId: `requirement-version-${ordinal - 1}` }),
+      contentHash: `sha256:requirement-${ordinal}`,
+      content: {
+        desiredOutcome,
+        functionalRequirements: [{
+          key: "REQ-CURRENT",
+          text: desiredOutcome,
+          sourceKeys: ["source-user"],
+          priority: "P1",
+          priorityRationale: "Current outcome",
+        }],
+        nonfunctionalRequirements: [],
+        constraints: [],
+        exclusions: [],
+        priorities: [],
+        assumptions: [],
+        openQuestions: [],
+        acceptanceCriteria: [{
+          key: "AC-CURRENT",
+          text: "Observable result",
+          sourceKeys: ["source-user"],
+          requirementKeys: ["REQ-CURRENT"],
+          verifierKind: "human",
+          evidenceSchemaId: "evidence-v1",
+        }],
+        risks: [],
+        dependencies: [],
+        sources: [{
+          key: "source-user",
+          kind: "chatMessage",
+          ref: "message-user",
+          required: true,
+        }],
+        extension: {
+          kind: "managerAuthored",
+          version: "managerAuthored-v1",
+          categories: [],
+        },
+      },
+      authoredBy: { kind: "agent", id: "M1" },
+      contextReceiptId: `receipt-${ordinal}`,
+      classification: ["internal"],
+      retentionPolicyId: "retention-1",
+      policyVersion: "policy-1",
+      schemaVersion: "requirement-set-v1",
+      createdAt: `2026-08-13T00:${String(ordinal).padStart(2, "0")}:00.000Z`,
+    };
+  }
+
+  /** Create one plan revision bound to the accepted requirement head and assigned task. */
+  function planVersion(ordinal) {
+    return {
+      id: `plan-version-${ordinal}`,
+      ordinal,
+      ...(ordinal === 1 ? {} : { parentVersionId: `plan-version-${ordinal - 1}` }),
+      contentHash: `sha256:plan-${ordinal}`,
+      requirementSetBinding: {
+        requirementSetId: "requirements-1",
+        requirementSetVersionId: "requirement-version-38",
+        requirementSetOrdinal: 38,
+        requirementSetContentHash: "sha256:requirement-38",
+        acceptanceActionHash: "sha256:accept-requirements",
+        acceptancePolicyVersion: "policy-1",
+        acceptanceApprovalVersion: "approval-1",
+      },
+      content: {
+        objectiveRef: "REQ-CURRENT",
+        templateKind: "managerAuthored",
+        templateVersion: "managerAuthored-v1",
+        milestones: [{
+          milestoneId: "iteration-1",
+          titleRef: "Iteration one",
+          featureIds: ["feature-1", "feature-2"],
+        }],
+        features: [
+          { featureId: "feature-1", milestoneId: "iteration-1", titleRef: "Feature one", taskIds: ["task-plan-1"] },
+          { featureId: "feature-2", milestoneId: "iteration-1", titleRef: "Feature two", taskIds: ["task-plan-2"] },
+        ],
+        tasks: [{
+          taskId: "task-plan-1",
+          taskKey: "TASK-PLAN-1",
+          taskHash: "sha256:task-plan-1",
+          milestoneId: "iteration-1",
+          featureId: "feature-1",
+          titleRef: "Task one",
+          descriptionRef: "Feature one",
+          requirementKeys: ["REQ-CURRENT"],
+          acceptanceCriterionKeys: ["AC-CURRENT"],
+          assignedAgentId: "C1",
+          dependsOnTaskIds: [],
+        }],
+        assumptions: [],
+        openQuestions: [],
+        risks: [],
+      },
+      authoredBy: { kind: "agent", id: "M1" },
+      contextReceiptId: `plan-receipt-${ordinal}`,
+      policyVersion: "policy-1",
+      proposedAt: `2026-08-13T01:${String(ordinal).padStart(2, "0")}:00.000Z`,
+    };
+  }
+
+  /** Build an active or completed consultation with optional evidence-backed dissent. */
+  function consultation(id, status, dissent) {
+    return {
+      id,
+      tenantId: "tenant-1",
+      projectId: "project-1",
+      sourceMessageId: `message-${id}`,
+      contextReceiptId: `receipt-${id}`,
+      version: 2,
+      status,
+      specification: {
+        consultationId: id,
+        projectId: "project-1",
+        purpose: "Challenge the current decision",
+        requirementSetVersionId: "requirement-version-38",
+        planVersionId: "plan-version-29",
+        templateKind: "managerAuthored",
+        question: "What should change?",
+        requiredPerspectives: ["architecture"],
+        participants: [{ logicalAgentId: "C2", perspectives: ["architecture"] }],
+        evidenceRequirements: ["evidence"],
+        outputSchemaId: "consultation-output-v1",
+        evidenceSchemaId: "evidence-v1",
+        bounds: { maxParticipants: 1, maxRounds: 1, maxTokens: 1000, maxCostMinor: 100, maxWallTimeMs: 1000 },
+        stopCondition: "One response",
+        independentCommitRequired: true,
+        createdAt: "2026-08-13T02:00:00.000Z",
+      },
+      responses: status === "active" ? [] : [{
+        responseId: `response-${id}`,
+        participantId: "C2",
+        round: 1,
+        recommendation: "Keep the decision",
+        findings: [],
+        risks: [],
+        openQuestions: [],
+        ...(dissent
+          ? {
+              dissent: {
+                position: "Use a safer alternative",
+                rationale: "Material risk remains",
+                evidenceRefs: ["evidence:dissent"],
+              },
+            }
+          : {}),
+        inputTokens: 900,
+        outputTokens: 100,
+        costMinor: 2,
+        completedAt: "2026-08-13T02:01:00.000Z",
+      }],
+      failures: [],
+      createdAt: `2026-08-13T02:0${id.includes("routine") ? id.at(-1) : "0"}:00.000Z`,
+      updatedAt: "2026-08-13T02:01:00.000Z",
+      ...(status === "active" ? {} : { completedAt: "2026-08-13T02:01:00.000Z" }),
+    };
+  }
+
+  /** Build a hierarchy item with optional owner and completion submission. */
+  function jiraItem(id, level, parentId, iterationId, agentId, submission = false) {
+    return {
+      id,
+      version: 3,
+      key: id.toUpperCase(),
+      level,
+      title: id,
+      description: id,
+      kind: level === "iteration" ? "epic" : level === "feature" ? "feature" : "implementation",
+      workKind: level === "iteration" ? null : "implementation",
+      priority: "P1",
+      state: level === "task" ? "VERIFYING" : "IN_PROGRESS",
+      waitKind: "NONE",
+      attention: "NORMAL",
+      waitReason: null,
+      reconciliationRequired: false,
+      assignedTo: agentId === undefined ? null : { kind: "agent", id: agentId },
+      assignedBy: { kind: "agent", id: "M1" },
+      parentId,
+      iterationId,
+      dependencyWorkItemIds: [],
+      hierarchyStatus: "linked",
+      progress: { completed: 0, total: 1, percent: 0 },
+      executionContract: level === "iteration" ? null : {
+        action: "work",
+        acceptanceCriteria: ["Observable result"],
+        evidenceRequirements: ["Evidence"],
+        stopCondition: "Submit",
+      },
+      checks: [],
+      evidence: [],
+      submissions: submission ? [{
+        id: "submission-task",
+        summary: "Ready",
+        artifactRefs: ["artifact:task"],
+        checkRefs: ["check:task"],
+        evidenceRefs: ["evidence:task"],
+        risks: [],
+        submittedAt: "2026-08-13T03:00:00.000Z",
+      }] : [],
+      resolutionProposal: null,
+      latestResolution: null,
+    };
+  }
+  await assertContractCase("PM-132: public room evidence survives manager replacement and changes context receipts", () => {
+    const source = fixture();
+    source.chatrooms = [{ roomId: "room", rounds: [{ round: 1, statusLabel: "awaiting acceptance" }] }];
+    source.chatroomObservedAt = "2026-09-06T12:00:00.000Z";
+    const first = compileManagerProjectContinuity(source);
+    assert.deepEqual(first.chatrooms, source.chatrooms);
+    assert.deepEqual(compileManagerProjectContinuity(structuredClone(source)), first);
+    source.chatrooms[0].rounds[0].statusLabel = "time bound reached";
+    assert.notEqual(compileManagerProjectContinuity(source).canonicalPayloadHash, first.canonicalPayloadHash);
+  });
+
+  await assertContractCase("PM-108/PM-121/REQ-112: continuity keeps current heads, history coordinates, dissent, Jira and evidence without old bodies", () => {
+    const source = fixture();
+    const first = compileManagerProjectContinuity(source);
+    const replacementRuntime = compileManagerProjectContinuity(
+      structuredClone(source),
+    );
+
+    assert.deepEqual(replacementRuntime, first);
+    assert.equal(first.schemaVersion, "project-continuity-v1");
+    assert.equal(first.requirementSets[0].historyTotal, 40);
+    assert.equal(first.requirementSets[0].history.length, 24);
+    assert.equal(first.requirementSets[0].historyOmitted, 16);
+    assert.deepEqual(
+      first.requirementSets[0].heads.map(({ id }) => id),
+      ["requirement-version-38", "requirement-version-40"],
+    );
+    assert.equal(first.omitted.requirementVersionBodies, 38);
+    assert.equal(first.omitted.requirementHistoryCoordinates, 16);
+    assert.equal(first.planVersions[0].historyTotal, 30);
+    assert.equal(first.planVersions[0].history.length, 24);
+    assert.equal(first.planVersions[0].historyOmitted, 6);
+    assert.deepEqual(
+      first.planVersions[0].heads.map(({ id }) => id),
+      ["plan-version-29", "plan-version-30"],
+    );
+    assert.equal(first.omitted.planVersionBodies, 28);
+    assert.equal(first.omitted.planHistoryCoordinates, 6);
+    assert.ok(
+      first.consultations.some(({ id }) => id === "consultation-dissent"),
+      "material dissent survives even when it is older than routine completions",
+    );
+    assert.deepEqual(
+      first.consultations
+        .flatMap(({ responses }) => responses)
+        .flatMap(({ dissent }) => dissent?.evidenceRefs ?? []),
+      ["evidence:dissent"],
+    );
+    assert.equal(
+      first.consultations.filter(({ id }) => id.startsWith("consultation-routine"))
+        .length,
+      4,
+    );
+    assert.equal(first.omitted.completedConsultations, 4);
+    assert.equal(first.jira.items[2].submissions[0].evidenceRefs[0], "evidence:task");
+    assert.deepEqual(first.outputFiles, ["index.html"]);
+    assert.ok(first.fullArtifactRoutes.includes("requirement-set:requirements-1"));
+
+    const rendered = JSON.stringify(first);
+    assert.ok(
+      rendered.length < JSON.stringify(source).length * 0.4,
+      "the provider payload remains substantially smaller than canonical history",
+    );
+    assert.doesNotMatch(rendered, /superseded requirement body 1/);
+    assert.doesNotMatch(rendered, /Thanks, acknowledged|raw tool chatter/);
+    assert.doesNotMatch(rendered, /inputTokens|outputTokens|costMinor/);
+    assert.match(rendered, /Current proposed requirement body/);
+  });
+
+  await assertContractCase("REQ-112/ADR-270: consultant baseline is scoped to the assigned Task and accepted binding", () => {
+    const source = fixture();
+    source.projectMemory = Array.from({ length: 20 }, (_, index) => ({
+      recordId: `memory-release-${String(index).padStart(2, "0")}`,
+      version: 2,
+      origin: index % 2 === 0 ? "agentRecorded" : "humanRecorded",
+      factKind: "memoryRecord",
+      title: `Release fact ${index}`,
+      contentHash: `hash-memory-release-${index}`,
+      content: `Release fact ${index}.`,
+      provenance: {
+        sourceKind: "humanEntry",
+        sourceRef: `message-release-${index}`,
+        derivedFrom: [],
+      },
+      governance: "accepted",
+      epistemic: "verified",
+      trust: index % 2 === 0 ? "untrusted_data" : "authorized_data",
+      classification: "internal",
+      freshness: `2026-08-30T11:${String(index).padStart(2, "0")}:00.000Z`,
+    }));
+    source.statusView = {
+      projectId: "project-1",
+      asOf: "project-feed:event-900",
+      claims: [{
+        key: "project:budget",
+        kind: "budget",
+        valueRef: "budget:unavailable:project-status-v1",
+        evidenceRef: "project-jira:project-1:event-900",
+        asOf: "project-feed:event-900",
+      }, {
+        key: "work:task-1:active",
+        kind: "activeWork",
+        valueRef: "work-item:task-1:state:IN_PROGRESS",
+        evidenceRef: "work-item:task-1:version:1",
+        asOf: "project-feed:event-900",
+      }, {
+        key: "work:feature-2:risk",
+        kind: "risk",
+        valueRef: "work-item:feature-2:attention:AT_RISK",
+        evidenceRef: "work-item:feature-2:version:1",
+        asOf: "project-feed:event-900",
+      }],
+    };
+    source.statusAnswers = [{
+      messageId: "manager-status-1",
+      committedAt: "2026-08-30T12:00:00.000Z",
+      contextReceiptId: "context-status-1",
+      contextReceiptHash: "sha256:context-status-1",
+      statusView: structuredClone(source.statusView),
+      observedClaims: [structuredClone(source.statusView.claims[0])],
+    }];
+    const project = compileManagerProjectContinuity(source);
+    const task = {
+      workItemId: "task-1",
+      workItemKey: "TASK-1",
+      lifecycle: "IN_PROGRESS",
+      workItemVersion: 3,
+      outcomeRef: "description:Feature one",
+      scope: {
+        tenantId: "tenant-1",
+        projectId: "project-1",
+        journeyId: "journey-1",
+        planVersionId: "plan-version-29",
+        taskId: "task-plan-1",
+        workKind: "implementation",
+      },
+      requirementRefs: ["REQ-CURRENT"],
+      acceptanceCriteriaRefs: ["AC-CURRENT"],
+      dependencyWorkItemIds: [],
+      decisionAndSourceRefs: ["decision-1"],
+      expectedArtifactKinds: ["result"],
+      requiredCheckKeys: ["acceptance"],
+      constraints: ["work-item-scope:task"],
+      escalationRef: "projectLead:journey-1",
+    };
+    const baseline = compileConsultantProjectBaseline(project, task, "C1");
+
+    assert.deepEqual(
+      baseline.jira.items.map(({ id }) => id),
+      ["task-1"],
+    );
+    assert.equal(baseline.requirementSets.length, 1);
+    assert.equal(baseline.planVersions.length, 1);
+    assert.equal(baseline.planVersions[0].acceptedHead.versionId, "plan-version-29");
+    assert.deepEqual(baseline.planVersions[0].heads, []);
+    assert.equal(baseline.contextForm, "workingSet");
+    assert.equal(baseline.retrieval.sourceKind, "projectContext");
+    assert.equal(baseline.commandReceipts.length, 0);
+    assert.equal(baseline.managerTurnFailures.length, 0);
+    assert.deepEqual(baseline.projectMemory, []);
+    assert.deepEqual(baseline.projectMemorySelection, {
+      policyVersion: "project-memory-relevant-v1",
+      recordLimit: 4,
+      byteLimit: 4096,
+      availableRecords: 20,
+      deliveredRecords: 0,
+      omittedRecords: 20,
+      deliveredBytes: Buffer.byteLength(JSON.stringify(baseline.projectMemory), "utf8"),
+    });
+    assert.equal(baseline.omitted.projectMemoryRecords, 20);
+    const relevant = compileConsultantProjectBaseline(project, { ...task, outcomeRef: "Release fact" }, "C1");
+    assert.deepEqual(relevant.projectMemory.map(item => item.recordId),
+      ["memory-release-19", "memory-release-18", "memory-release-17", "memory-release-16"]);
+    assert.equal(relevant.projectMemorySelection.deliveredRecords, 4);
+    for (const followedUp of [
+      compileConsultantProjectBaseline(project, { ...task,
+        executionContract: { humanDirection: { followup: { instructions: "Release fact" } } } }, "C1"),
+      compileConsultantProjectBaseline(project, { ...task,
+        managerTask: { humanDirection: { followup: { instructions: "Release fact" } } } }, "C1"),
+      compileConsultantProjectBaseline(project, task, "C1", "Release fact"),
+    ]) {
+      assert.deepEqual(followedUp.projectMemory, relevant.projectMemory,
+        "current follow-up selects knowledge even when the original Task does not match");
+    }
+    assert.ok(relevant.projectMemorySelection.deliveredBytes <= 4096);
+    assert.equal(relevant.projectMemory[1].trust, "untrusted_data");
+    // ADR-397: the Task's own observed record only restates the Task, so it never takes a memory slot.
+    const own = { ...structuredClone(project.projectMemory[0]), recordId: "observed:jira:task-1", origin: "orchestraObserved",
+      factKind: "jira", title: "TASK-1 Release fact Feature one", content: "Release fact: TASK-1 is in progress." };
+    const withOwn = compileConsultantProjectBaseline({ ...project, projectMemory: [...project.projectMemory, own] },
+      { ...task, outcomeRef: "Release fact" }, "C1");
+    assert.deepEqual(withOwn.projectMemory.map(item => item.recordId), relevant.projectMemory.map(item => item.recordId));
+    assert.equal(baseline.truncated, false);
+    assert.equal(project.projectMemory.find(({ origin }) => origin === "agentRecorded").trust, "untrusted_data");
+    assert.deepEqual(
+      compileConsultantProjectBaseline(project, task, "C1"),
+      baseline,
+      "the recorded selection is deterministic",
+    );
+    assert.deepEqual(
+      baseline.statusView.claims.map(({ key }) => key),
+      ["project:budget", "work:task-1:active"],
+    );
+    assert.deepEqual(project.statusAnswers, source.statusAnswers);
+    assert.deepEqual(baseline.statusAnswers, []);
+    assert.ok(!baseline.fullArtifactRoutes.includes("work-item:feature-2"));
+
+    const retainedGit = structuredClone(project);
+    retainedGit.projectRepository = { repositoryId: "repository:1", repositoryGeneration: 1,
+      integrationRef: "refs/heads/main", headCommit: "a".repeat(40),
+      candidates: Array.from({ length: 1_000 }, (_, index) => ({ candidateId: `candidate:${String(index).padStart(4, "0")}`,
+        workItemId: `task:${index}`, agentId: "agent:1", attemptId: `attempt:${index}`,
+        baseCommit: "a".repeat(40), commitSha: "b".repeat(40), treeSha: "c".repeat(40),
+        sealedAt: new Date(Date.parse("2026-09-08T00:00:00.000Z") + index * 1_000).toISOString() })) };
+    const before = JSON.stringify(retainedGit);
+    const gitBaseline = compileConsultantProjectBaseline(retainedGit, task, "C1");
+    assert.equal(gitBaseline.projectRepository.candidates.length, 32);
+    assert.equal(gitBaseline.projectRepository.candidates[0].candidateId, "candidate:0999");
+    assert.equal(gitBaseline.projectRepository.candidateIndex.totalCandidates, 1_000);
+    assert.equal(gitBaseline.projectRepository.candidateIndex.omittedCandidates, 968);
+    assert.match(gitBaseline.retrieval.instructions, /projectRepository/u);
+    assert.ok(Buffer.byteLength(JSON.stringify(JSON.stringify(gitBaseline))) < 64 * 1_024);
+    assert.equal(JSON.stringify(retainedGit), before, "the full canonical repository remains available to on-demand retrieval");
+    retainedGit.projectRepository.candidates[0].commitSha = "d".repeat(40);
+    const changedGit = compileConsultantProjectBaseline(retainedGit, task, "C1");
+    assert.notEqual(changedGit.coveredSourceHash, gitBaseline.coveredSourceHash);
+    assert.notEqual(changedGit.canonicalPayloadHash, gitBaseline.canonicalPayloadHash);
+
+    const dependencySource = fixture();
+    dependencySource.jira.items.find(({ id }) => id === "task-1").dependencyWorkItemIds = ["task-2"];
+    dependencySource.jira.items.find(({ id }) => id === "task-1").submissions = [{
+      id: "submission:current", summary: "current-result-".repeat(6_000),
+      artifactRefs: ["artifact:current"], checkRefs: [], evidenceRefs: [], risks: [],
+      submittedAt: "2026-08-13T03:00:00.000Z",
+    }];
+    dependencySource.jira.items.find(({ id }) => id === "task-2").submissions = [{
+      id: "submission:large", summary: "retained-result-".repeat(6_000),
+      artifactRefs: [], checkRefs: [], evidenceRefs: [], risks: [], submittedAt: "2026-08-13T03:00:00.000Z",
+    }];
+    dependencySource.jira.items.find(({ id }) => id === "task-2").executionContract.git = {
+      repositoryId: "repository:1", repositoryGeneration: 1, baseCommit: "a".repeat(40),
+      operation: "work", ownedPaths: ["src/integration/"],
+    };
+    const dependencyBaseline = compileConsultantProjectBaseline(
+      compileManagerProjectContinuity(dependencySource), task, "C1");
+    assert.deepEqual(dependencyBaseline.jira.items.map(({ id }) => id), ["task-1", "task-2"]);
+    assert.equal(dependencyBaseline.jira.contextForm, "index");
+    assert.deepEqual(dependencyBaseline.jira.items[1].submissions, [],
+      "dependency submissions remain in the canonical source, not the startup baseline");
+    assert.deepEqual(dependencyBaseline.jira.items[1].gitOwnedPaths, ["src/integration/"],
+      "the baseline gives exact source paths without copying file contents");
+    assert.deepEqual(dependencyBaseline.jira.items[0].submissions[0].artifactRefs, ["artifact:current"],
+      "the current Task keeps its latest artifact coordinates for checkpoint fallback");
+    assert.equal(dependencyBaseline.jira.items[0].submissions[0].summary.length, 240);
+    assert.equal(dependencyBaseline.omitted.jiraItemBodies, 2);
+    assert.equal(dependencyBaseline.omitted.jiraSubmissionBodies, 2);
+    assert.match(dependencyBaseline.retrieval.instructions, /get_related_work/u);
+    assert.ok(Buffer.byteLength(JSON.stringify(JSON.stringify(dependencyBaseline)), "utf8") < 64 * 1_024);
+    assert.ok(dependencySource.jira.items.find(({ id }) => id === "task-2").submissions[0].summary.length > 64 * 1_024,
+      "compaction never changes the saved source");
+  });
+
+  await assertContractCase("PM-125/REQ-112: a fresh Task starts with attributable results from only its exact predecessors", () => {
+    const source = fixture();
+    const previous = source.jira.items.find(item => item.id === "task-2");
+    const current = source.jira.items.find(item => item.id === "task-1");
+    const workItemId = previous.id;
+    const commitSha = "a".repeat(40);
+    const file = { path: "output/report.md", digest: "sha256:report", referenceId: "file:report" };
+    const check = { name: "Build", required: true, outcome: "passed", details: "12 checks passed.",
+      files: [file.path], referenceId: "observation:build" };
+    previous.dependencyWorkItemIds = ["feature-2"];
+    previous.submissions = [{ id: "superseded", summary: "OBSOLETE_REPORT" }, { id: "submission:2",
+      submittedAt: "2026-11-28T00:00:00Z", summary: "Built the importer.", risks: ["Hosted smoke pending."],
+      artifactRefs: ["deliverable:task-2/output/report.md"], evidenceRefs: [], checkRefs: ["check:build"],
+      workReport: { source: "taskOwner", attemptId: "attempt:2", inputDigest: "sha256:input", workspaceDigest: "sha256:old", repositoryChanges: { commitSha },
+        files: [file], checks: [check, { ...check, name: "Hosted smoke", outcome: "notRun", details: "No hosted account." }] } }];
+    previous.checks = [{ key: "accept", version: 4, required: true, state: "PENDING", verifierKind: "human" }];
+    previous.executionContract.humanDirection = { authorization: "OBSOLETE_PERMISSION" };
+    previous.state = "VERIFYING";
+    const task = { workItemId: "task-1", scope: { planVersionId: "plan-version-29" }, decisionAndSourceRefs: [],
+      dependencyWorkItemIds: ["superseded-link"], executionContract: { git: { baseCommit: commitSha } } };
+    current.dependencyWorkItemIds = [workItemId, "missing"];
+    const baseline = (limits) => compileConsultantProjectBaseline(compileManagerProjectContinuity(source), task, "C1", undefined, limits);
+    const first = baseline().linkedTaskHandoff;
+    assert.deepEqual(first.items.map(item => [item.workItemId, item.relation]), [[workItemId, "dependency"], ["missing", "dependency"]]);
+    const item = first.items[0];
+    assert.equal(item.version, previous.version);
+    assert.equal(item.state, "VERIFYING");
+    assert.equal(item.resolution, null, "a submitted candidate has no inferred acceptance");
+    assert.equal(item.latestSubmission.id, "submission:2");
+    assert.equal(item.latestSubmission.attemptId, "attempt:2");
+    assert.equal(item.latestSubmission.commitSha, commitSha);
+    assert.equal(item.latestSubmission.currentTaskBase, "sameCommit");
+    assert.deepEqual(item.reportedChecks.map(c => [c.name, c.outcome]), [["Build", "passed"], ["Hosted smoke", "notRun"]]);
+    assert.equal(item.recordedChecks[0].state, "PENDING");
+    assert.deepEqual(item.reportedRisks, ["Hosted smoke pending."]);
+    assert.deepEqual(item.reportedFiles, [file]);
+    assert.deepEqual(item.artifactRefs, ["deliverable:task-2/output/report.md"]);
+    assert.equal(first.items[1].detailAvailability, "unavailable");
+    assert.doesNotMatch(JSON.stringify(first), /OBSOLETE_|feature-2/);
+    assert.deepEqual(baseline().linkedTaskHandoff, first);
+    task.executionContract.git.baseCommit = "b".repeat(40);
+    assert.equal(baseline().linkedTaskHandoff.items[0].latestSubmission.currentTaskBase, "differentCommit");
+    delete task.executionContract.git;
+    assert.equal(baseline().linkedTaskHandoff.items[0].latestSubmission.currentTaskBase, "unconfirmed");
+    previous.state = "CLOSED";
+    previous.latestResolution = { code: "COMPLETED", summary: "Delivered.", checkVersions: {}, evidenceIds: [] };
+    current.dependencyWorkItemIds = [];
+    current.executionContract.reviewTask = { kind: "consolidatedReview", subjectWorkItemId: workItemId, subjectVersion: 2 };
+    const reviewed = baseline().linkedTaskHandoff.items[0];
+    assert.equal(reviewed.relation, "reviewSubject");
+    assert.equal(reviewed.requestedVersion, 2);
+    assert.equal(reviewed.resolution.code, "COMPLETED");
+    assert.equal(reviewed.state, "CLOSED");
+    const finding = { findingId: "finding:1", generation: 2, lifecycle: "stillOpen", severity: "high",
+      subjectVersion: "source:v2", sourceReviewWorkItemId: workItemId, subjectWorkItemId: "feature-2",
+      requestedDisposition: "Handle blank input", fullArtifactRoute: "review-finding:1" };
+    source.jira.reviewFindings = [finding, { ...finding, findingId: "not-assigned" }];
+    current.executionContract.reviewTask = { kind: "focusedRecheck", reviewWorkItemId: workItemId, fixWorkItemId: "missing",
+      findings: [{ findingId: "finding:1", expectedGeneration: 1 }] };
+    const recheck = baseline().linkedTaskHandoff;
+    assert.deepEqual(recheck.items.map(i => i.relation), ["sourceReview", "fixToRecheck"]);
+    assert.deepEqual(recheck.items[0].reviewFindings.map(f => [f.findingId, f.generation, f.requestedGeneration, f.lifecycle]),
+      [["finding:1", 2, 1, "stillOpen"]]);
+    previous.submissions.at(-1).risks = Array(50).fill("界".repeat(300));
+    const small = baseline(adjustableLimits(() => ({ memoryBriefKib: 1 }))).linkedTaskHandoff;
+    assert.ok(Buffer.byteLength(JSON.stringify(small)) <= 1024);
+    assert.equal(small.items[0].detailsOmitted, true);
+    assert.equal(small.detailsTool, "get_related_work");
+    task.executionContract.reviewTask = current.executionContract.reviewTask;
+    delete current.executionContract.reviewTask;
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+  });
+
+  await assertContractCase("PM-121/REQ-112: a large material consultation inventory warns and retains exact retrieval", () => {
+    const source = fixture();
+    source.consultations = Array.from({ length: 33 }, (_, index) =>
+      consultation(`material-${index}`, "needsDecision", true)
+    );
+    const before = structuredClone(source);
+    const warnings = [];
+    const result = compileManagerProjectContinuity(source, undefined, warning => warnings.push(warning));
+    assert.equal(result.consultations.length, 32);
+    assert.equal(result.omitted.materialConsultations, 1);
+    assert.equal(result.omitted.completedConsultations, 0, "unfinished or dissenting positions are not presented as completed history");
+    assert.deepEqual(warnings, [{ code: "MANAGER_CONTINUITY_MATERIAL_CONSULTATION_OVERFLOW",
+      counters: { consultations: 33, deliveredConsultations: 32, consultationLimit: 32 } }]);
+    assert.equal(result.retrieval.sourceKind, "projectContext");
+    assert.match(result.retrieval.instructions, /not absent or settled/u);
+    for (const { id } of source.consultations) assert.ok(result.fullArtifactRoutes.includes(`consultation:${id}`));
+    const fragments = projectContextFragments(source).filter(({ section }) => section === "consultations");
+    assert.deepEqual(JSON.parse(fragments.map(({ fragment }) => fragment).join("")), source.consultations,
+      "the exact corpus still returns every consultation, including omitted dissent");
+    assert.deepEqual(source, before, "compiling the bounded view does not change canonical records");
+    assert.deepEqual(compileManagerProjectContinuity(source, undefined, () => { throw new Error("observer unavailable"); }), result);
+    const omitted = source.consultations.find(({ id }) => !result.consultations.some(delivered => delivered.id === id));
+    omitted.version += 1;
+    assert.notEqual(compileManagerProjectContinuity(source).coveredSourceHash, result.coveredSourceHash,
+      "the covered source hash still binds omitted records");
+  });
+}

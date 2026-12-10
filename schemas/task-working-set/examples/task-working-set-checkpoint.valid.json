@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "orchestra.task-working-set-checkpoint.v1",
+  "checkpointId": "checkpoint-1",
+  "tenantId": "tenant-1",
+  "workspaceId": "workspace-1",
+  "projectId": "project-1",
+  "iterationId": "ITERATION-1",
+  "iterationVersion": 2,
+  "featureId": "FEATURE-1",
+  "featureVersion": 3,
+  "taskId": "TASK-1",
+  "taskVersion": 4,
+  "attemptId": "attempt-1",
+  "attemptVersion": 1,
+  "assignmentGeneration": 2,
+  "leaseId": "lease-1",
+  "leaseGeneration": 3,
+  "fence": 5,
+  "logicalAgentId": "agent-1",
+  "runtimeProfileId": "runtime-1",
+  "runtimeProfileVersion": "runtime-v1",
+  "modelProfileId": "model-1",
+  "modelProfileVersion": "model-v1",
+  "contextReceiptId": "receipt-1",
+  "contextReceiptHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sequence": 1,
+  "predecessorCheckpointId": null,
+  "createdAtUnixMs": 1788300000000,
+  "retentionExpiresAtUnixMs": 1788386400000,
+  "classification": "project",
+  "subjectRevisions": [
+    {
+      "referenceKind": "researchSource",
+      "referenceId": "source-1",
+      "revision": "revision-1",
+      "projectId": "project-1",
+      "taskId": "TASK-1"
+    }
+  ],
+  "payload": {
+    "workUnits": [
+      {
+        "workUnitId": "unit-1",
+        "workKind": "research",
+        "label": "Assess the current source",
+        "status": "active",
+        "subject": {
+          "referenceKind": "researchSource",
+          "referenceId": "source-1",
+          "revision": "revision-1",
+          "projectId": "project-1",
+          "taskId": "TASK-1"
+        },
+        "evidence": []
+      }
+    ],
+    "observations": [],
+    "verifications": [
+      {
+        "verificationId": "verification-1",
+        "checkKind": "sourceCoverage",
+        "outcome": "inconclusive",
+        "receipt": null,
+        "limitations": ["One contradictory source remains unresolved."]
+      }
+    ],
+    "unresolvedItems": [
+      {
+        "unresolvedItemId": "unresolved-1",
+        "kind": "uncertainty",
+        "summary": "The contradictory source still requires reconciliation.",
+        "subjects": [],
+        "evidence": []
+      }
+    ],
+    "changedResources": [],
+    "nextAction": "Inspect the contradictory source.",
+    "stopConditionRef": "task-packet-1#stop-condition",
+    "compactionCoverage": {
+      "sourceKind": "agentEventRange",
+      "fromSequence": 1,
+      "throughSequence": 12,
+      "coveredSourceHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "sources": [
+        {
+          "referenceKind": "agentEventStream",
+          "referenceId": "attempt-1-events",
+          "revision": "event-revision-12",
+          "projectId": "project-1",
+          "taskId": "TASK-1"
+        }
+      ]
+    }
+  },
+  "checkpointManifestSha256": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "integrity": {
+    "method": "signature",
+    "algorithm": "Ed25519",
+    "issuer": "orchestra-mode-a",
+    "keyId": "working-set-key-1",
+    "signature": "signature-1"
+  }
+}

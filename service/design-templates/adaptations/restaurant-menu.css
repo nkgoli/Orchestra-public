@@ -1,0 +1,16 @@
+/* The hosted template uses scripts to reveal sections and expand its mobile navigation. */
+.reveal { opacity: 1; transform: none; }
+.hero-art .tpl-illustration { width: 100%; height: auto; }
+.dish .tpl-illustration, .story-art .tpl-illustration { display: block; width: 100%; height: auto; }
+.hero { background: var(--design-text); color: var(--design-on-text); }
+.hero h1, .hero p.lead { color: inherit; }
+.hero .eyebrow, .hero h1 em { color: color-mix(in srgb, var(--design-on-text) 82%, var(--design-accent)); }
+.hero .btn-ghost { background: var(--design-background); color: var(--design-text); border-color: transparent; }
+.hero-actions { margin-bottom: 0; }
+@media (max-width: 900px) {
+  .site-header .nav { flex-wrap: wrap; padding-block: 12px; gap: 8px 20px; }
+  .site-header .nav-links { position: static; display: flex; flex-direction: row; flex-wrap: wrap; gap: 16px; padding: 0; border: 0; box-shadow: none; }
+  .site-header .nav-links a:not(.btn) { display: block; padding: 8px 0; border: 0; }
+  .hero .wrap { gap: 1.5rem; }
+  .hero-art { width: min(72%, 22rem); }
+}

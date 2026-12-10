@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orchestra:schema:command:memory-governance:v1",
+  "title": "Memory governance command v1",
+  "description": "Advances a memory record's governance state (baseline 10.8 MemoryGovernanceCommand). Governance is orthogonal to epistemic status — accepting does not make a claim true, and disputing does not un-accept it (10.8). The actor/authorization is server-derived (14.10); the body carries only the decision reference. `supersede` is expressed as a new version + supersession edge via the write command, not here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["memoryId", "expectedVersion", "action", "decisionRef", "idempotencyKey"],
+  "properties": {
+    "memoryId": { "type": "string", "minLength": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 1 },
+    "action": { "type": "string", "enum": ["start_validation", "accept", "reject", "tombstone"] },
+    "decisionRef": { "$ref": "urn:orchestra:schema:common:v1#/$defs/ResourceRef" },
+    "idempotencyKey": { "$ref": "urn:orchestra:schema:common:v1#/$defs/IdempotencyKey" }
+  }
+}
