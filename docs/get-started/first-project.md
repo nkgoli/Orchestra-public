@@ -8,14 +8,15 @@ In about ten minutes, you'll ask Orchestra for one small change and check the re
 
 Choose **File → Open folder…** and select the root folder of your app. To start without an app, choose **File → New project** to create an empty workspace.
 
-If you reopen a project and see **Project paused**, select **Resume** beside the project name. A project always opens paused, so nothing runs until you say so.
+Either way, the new project opens on its **guided start**, which takes a product from an idea to a plan ([From idea to plan](idea-to-plan.md)). This walkthrough makes one small change, so you won't need it: once the Agent is connected in step 2, select **Leave the guide**.
+
+A project you reopen opens paused, so nothing runs until you say so. If you see **Project paused**, select **Resume** beside the project name.
 
 ## 2. Connect the Agent
 
-1. Open **Edit → Team setup**. Under **Project lead**, select **Connect**. If it says **No Agent yet**, select **Add Agent**, enter or keep a name, select **Assign Agent**, then select **Connect** on the new row. If a model is already listed, keep it or select **Change runtime**.
+1. If the Agent has no model yet, the guided start's first screen shows a **Connect** button that bears the Agent's name, such as **Connect Agent**. Project Chat shows the same button on a **Connect your Agent** card. Select it. If the Agent already has a model, skip to step 3. You can also connect from **Edit → Team setup**: under **Project lead**, select **Connect**. If it says **No Agent yet**, select **Add Agent**, enter or keep a name, select **Assign Agent**, then select **Connect** on the new row.
 2. Under **Provider and model**, choose an available model. Select a provider account if asked, then select the **Connect** button that bears the agent's name. If no model is available, select **Manage models in Settings**, expand your provider and follow its connection instructions. Select **Save models** if you change its model list, then return to the Agent's **Connect** dialog.
-3. *Optional.* The Agent can do this Task with its own profile. To have a subagent implement it instead, select **Add profile** under **Subagent profiles**, give it a name, select **Add subagent profile**, then select **Connect** on the new row and choose its model.
-4. Select **Launch workspace** or **Return to workspace**, whichever appears.
+3. *Optional.* The Agent can do this Task with its own profile. To have a subagent implement it instead, open **Edit → Team setup** and select **Add profile** under **Subagent profiles**. Give it a name, select **Add subagent profile**, then select **Connect** on the new row and choose its model. Select **Return to workspace** or **Launch workspace**, whichever appears.
 
 ![Team setup. Under Project lead, the Agent Maya runs on Claude Code. Under Subagent profiles, Builder runs on Codex, Tester on GitHub Copilot and Local on an Ollama model. Each row shows its status and a Change runtime button.](../images/team-setup.png)
 
@@ -23,7 +24,7 @@ If you reopen a project and see **Project paused**, select **Resume** beside the
 
 ## 3. Ask for the change
 
-Open **View → Project Chat**. Paste this request and select **Send**:
+Select **Leave the guide**, or open **View → Project Chat**. Paste this request and select **Send**:
 
 > Track this change as one Task. On the new-task form, show "Enter a title" if I submit an empty or spaces-only title. Keep the task list unchanged. Add a regression test for blank titles and run it. In your reply, name the files you changed and give me the test command and its result.
 

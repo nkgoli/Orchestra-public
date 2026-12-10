@@ -40,7 +40,7 @@ The **⋯** menu on a row has **Change runtime**, **Edit**, **Make Agent** and *
 When the team is ready, select **Launch workspace**, or **Return to workspace** if the workspace is already open.
 
 > [!NOTE]
-> A project opens paused. Resume it to use agent runtimes: select **Resume** beside the project name.
+> A project you reopen opens paused. Resume it to use agent runtimes: select **Resume** beside the project name. A new project opens ready, and while its Agent has no model, its guided start and Project Chat show a **Connect** button for it.
 
 ### Connect an agent
 

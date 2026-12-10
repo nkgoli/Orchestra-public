@@ -48,7 +48,7 @@ Only the limits and a failing agent backend stop a Task. Orchestra never blocks 
 | Control | Where | What it does |
 | --- | --- | --- |
 | **Pause** and **Resume** | **Pause** is at the end of the Agent's progress line. **Resume** is above the message box. | Pause the Agent while you reconsider a request, then let it continue. |
-| **Resume** beside the project name | Shown when the project is paused | Projects open paused. Nothing runs until you resume. |
+| **Resume** beside the project name | Shown when the project is paused | A project you reopen, or import from a project file, opens paused. Nothing runs until you resume. |
 | **Stop** | The running turn's controls in the app; `orchestra stop` in a terminal | Stops a running turn of a Task or of the Agent. |
 | **Retry Agent** | The Agent's entry in the agent activity list, after its turn stopped | Runs the Agent's stopped turn again. |
 | **Reset and retry** | The Agent's work list in chat; `orchestra reset` in a terminal | Restarts stuck work with fresh subagents: one Task, several Tasks (up to 32) or the whole project. |

@@ -13,14 +13,14 @@ Key facts:
 
 - [Install](docs/get-started/install.md): requirements, signed release or source build, and the agents you need
 - [Your first project](docs/get-started/first-project.md): connect the Agent, ask for one change and check the result
-- [From idea to plan](docs/get-started/idea-to-plan.md): Mind map, Design, Plan and Code, step by step
+- [From idea to plan](docs/get-started/idea-to-plan.md): the guided start, from mind map to design, plan and build, step by step
 
 ## Concepts
 
 - [How Orchestra works](docs/concepts/how-orchestra-works.md): the mental model, who decides what, and the life of a request
 - [Agents and Tasks](docs/concepts/agents-and-tasks.md): the Agent, subagent profiles, the Task lifecycle and how results settle
-- [Project flow](docs/concepts/project-flow.md): Mind map › Design › Plan › Code
-- [Workspaces and Git](docs/concepts/workspaces-and-git.md): checkouts, merges and project output
+- [Project flow](docs/concepts/project-flow.md): Mind map › Design › Plan › Code, and the guided start a new project opens on
+- [Workspaces and Git](docs/concepts/workspaces-and-git.md): checkouts, merges, project output and moving a project to another computer
 - [Recovery](docs/concepts/recovery.md): automatic retries, the recovery ladder and human defaults
 
 ## Guides

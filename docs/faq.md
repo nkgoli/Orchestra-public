@@ -54,7 +54,7 @@ In Windows Credential Manager. You type them into a native Windows prompt, and t
 ## Using it
 
 **Do I have to use Mind map, Design and Plan?**
-No. They help with a new product or a large goal. For a fix or a small feature, just ask in chat. See [Project flow](concepts/project-flow.md).
+No. They help with a new product or a large goal, and the guided start a new project opens on lets you skip any step. For a fix or a small feature, select **Leave the guide** and ask in chat. See [Project flow](concepts/project-flow.md#the-guided-start).
 
 **What happens if I don't answer the Agent?**
 After your wait time, 10 minutes by default, things go ahead under your standing default: a phase review is approved, a plan change accepted, a takeover allowed, and a question goes back to the Agent to decide. See [Recovery](concepts/recovery.md#when-you-dont-answer).
