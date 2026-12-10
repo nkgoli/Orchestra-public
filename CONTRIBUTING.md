@@ -66,6 +66,7 @@ Docs live in [`docs/`](docs/README.md) and follow these conventions:
 
 - Write for the person using the app: plain words, short sentences, the app's exact labels in **bold**.
 - Diagrams are Mermaid in the page itself. Use `flowchart`, `sequenceDiagram` or `stateDiagram-v2`, which GitHub renders.
+- Screenshots live in [`docs/images`](docs/images). Take them at twice the screen's pixel density from a sample project with no personal data, give each one alt text that says what it shows, and keep each file small (a 256-colour PNG is usually enough).
 - Link related pages, and add new pages to [`docs/README.md`](docs/README.md) and [`llms.txt`](llms.txt).
 
 ## Security

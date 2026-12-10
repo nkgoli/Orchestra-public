@@ -33,9 +33,13 @@ flowchart TD
 
 1. **Retry the same subagent.** The subagent keeps its conversation and its checkout, so it continues with everything it learned.
 2. **Hand it to a fresh subagent of another model.** The Task and its saved work go to a new subagent from a different profile. Models that haven't failed this Task are chosen first. A model that already failed it can still take it over, with a warning.
-3. **Let the Agent take over.** The Agent can do the Task with its own profile, but only after you allow it. Its request appears as a card in **Project Chat**.
+3. **Let the Agent take over.** The Agent can do the Task with its own profile, but only after you allow it. Its request appears as a **Takeover** card in **Project Chat**: select **Allow** or **Decline**. If you don't answer within your wait time, the takeover is allowed by default.
 4. **Restart.** The Agent can replace the Task with a fresh copy. Tasks that waited on the original now wait on the copy, and the original is kept in the record as replaced. The copy starts the ladder from step 1.
-5. **You decide.** When the limits are used up, the choice is yours. The card in **Project Chat** offers options such as **Let the Agent take over** and **Restart with a new subagent**.
+5. **You decide.** When the limits are used up, the choice is yours. A **Recovery** card in **Project Chat** offers **Restart with a new subagent** and, when it's possible, **Let the Agent take over**. This card has no default; it waits for you.
+
+![A Takeover card in Project Chat asks: Let the Agent take over "Check the catalog with a screen reader"? It explains that two subagents stopped at the same step, says the takeover is allowed by default at 3:26 PM, and offers Decline and Allow.](../images/takeover-card.png)
+
+*Step 3 as you see it: the Agent asks to take over, with its reason and the time its default applies.*
 
 Only the limits and a failing agent backend stop a Task. Orchestra never blocks work because of its own internal state; it records a warning instead.
 

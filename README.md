@@ -6,6 +6,10 @@ Orchestra is a Windows desktop app. Describe what you want in chat. The **Agent*
 
 [Install](docs/get-started/install.md) · [First project](docs/get-started/first-project.md) · [Documentation](docs/README.md) · [How it works](docs/concepts/how-orchestra-works.md) · [Architecture](docs/architecture/overview.md)
 
+![Orchestra's Project Chat. The Agent, Maya, reports a finished change with the files it touched and the test result. Below it, the Changes card shows two passed checks and the merge into main, and a line above the message box shows a subagent at work.](docs/images/project-chat.png)
+
+*Project Chat in a sample project. The Agent reports the outcome, the Changes card shows the checks and the merge, and the line above the message box shows what the subagents are doing.*
+
 ## Why Orchestra
 
 - **One lead, many hands.** You talk to one Agent. It splits big requests into independent Tasks and spreads them across your subagent profiles, up to six at once.

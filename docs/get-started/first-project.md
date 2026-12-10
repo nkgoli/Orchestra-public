@@ -17,6 +17,10 @@ If you reopen a project and see **Project paused**, select **Resume** beside the
 3. *Optional.* The Agent can do this Task with its own profile. To have a subagent implement it instead, select **Add profile** under **Subagent profiles**, give it a name, select **Add subagent profile**, then select **Connect** on the new row and choose its model.
 4. Select **Launch workspace** or **Return to workspace**, whichever appears.
 
+![Team setup. Under Project lead, the Agent Maya runs on Claude Code. Under Subagent profiles, Builder runs on Codex, Tester on GitHub Copilot and Local on an Ollama model. Each row shows its status and a Change runtime button.](../images/team-setup.png)
+
+*Team setup in a sample project: the Agent under **Project lead**, and three subagent profiles on different runtimes.*
+
 ## 3. Ask for the change
 
 Open **View → Project Chat**. Paste this request and select **Send**:
@@ -53,6 +57,10 @@ Read the Agent's reply in **Project Chat**. Then:
 
 - Under **View → Work**, select the Task by its title. Look for **Result**, or **Latest report** while it's still running. If the agent supplied **Check references**, they appear below the report.
 - In **Code**, use **Files** to open the form and the test named in the reply.
+
+![The Work panel open beside Project Chat. One request, Open the library to members, holds five Tasks with their owners and states: Closed, In progress, Verifying, Ready and Backlog.](../images/work-view.png)
+
+*The Work panel in a sample project: a request's Tasks, who owns each one, and where each one stands.*
 
 Run the reported test command from the project folder. Then start the app as you normally would and submit a title made of spaces. You should see "Enter a title" and the same number of tasks. Submit a real title such as "Buy milk" and check that it appears once.
 

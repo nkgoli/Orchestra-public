@@ -36,6 +36,10 @@ The Agent maps the people who use the product, what each of them decides, the in
 - "Add a branch for the volunteers who run the library."
 - "Move reminders to a later version."
 
+![The Mind map step. A mind map titled Tool Library branches into Members, Catalog, Loans, Volunteers and Later, each with its own ideas, such as Search tools and Due-date reminders. The chat is minimized to a bubble in the corner.](../images/mind-map.png)
+
+*A mind map for a tool-lending app, with a branch for ideas that can wait.*
+
 You can also select the **Mind map** pill at any time: with no mind map yet, the message box holds "Mind map this project: its people, its features and its constraints."
 
 > [!TIP]
@@ -52,6 +56,10 @@ The Agent chooses a visual direction, or starts from one of 25 templates with a 
 - **Ask about what you see.** A message you send from Design includes the screen in view: "Make the due date stand out on this screen."
 - **Try other sizes.** **Device** previews the screens at desktop, tablet or phone width without changing the design.
 - **Try another look.** **Themes** lists ready-made themes, starting with any the Agent marked **Suggested for this design**. Applying one saves a new revision.
+
+![Design mode showing an HTML design called Folio Ledger: a revenue dashboard with a sidebar, a blue revenue card with a bar chart and a card of amounts still to collect. The bar above shows the revision, History, Themes and the Device choice.](../images/design-mode.png)
+
+*Design mode with a design started from the Dashboard template. The bar shows its revision and who saved it.*
 
 After the designs, the Agent asks you again how to go on. See [Design mode](../guides/design-mode.md) for everything Design can do.
 
@@ -76,6 +84,10 @@ When a phase's work is done, it waits for your review: **Phase 1 of 3 waits for 
 
 - **Approve and continue** to start the phases that waited for this one.
 - **Another round…** and **Send back for another round** to ask for fixes.
+
+![Plan mode in the Flow layout, with Accounts waiting for review and Catalog still active. The chat window shows the Accounts phase review with Another round and Approve and continue.](../images/plan-phase-review.png)
+
+*A phase waiting for your review while the next phase keeps working.*
 
 ## When you're away
 

@@ -37,7 +37,13 @@ The Agent writes each Task as a one-sentence goal and short bullet points. A Tas
 
 ## Task statuses
 
-**View → Work** shows each Task's status. The Task moves through these states:
+**View → Work** shows each Task's status:
+
+![The Work panel beside Project Chat. One request holds five Tasks, each with its key, its owner, such as Builder · sub-7c1e, and its state: Closed, In progress, Verifying, Ready and Backlog.](../images/work-view.png)
+
+*A request's Tasks in the Work panel. A subagent shows as its profile's name and a short ID.*
+
+A Task moves through these states:
 
 ```mermaid
 stateDiagram-v2

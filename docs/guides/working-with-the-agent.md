@@ -49,10 +49,15 @@ Anything that needs you appears in **Waiting on you**, above the message box:
 | A question from the Agent | Pick one of its choices or write an answer and select **Send**, or **Skip**. |
 | A plan, or a phase review | **Approve and accept the plan** or **Approve and continue**, or **Another round…** with a note. |
 | A change to the plan | **Accept change** or **Decline**. |
-| A stalled Task | **Allow** a takeover, **Let the Agent take over**, or **Restart with a new subagent**. |
+| A takeover of a stalled Task | **Allow** or **Decline**. When it's offered, **Let the Agent take over** gives the Task to the Agent instead. |
+| A Task whose recovery steps are used up | **Restart with a new subagent**, or, when it's offered, **Let the Agent take over**. |
 | A task for you | Do it, then select **Mark done**. |
 
 Questions pause only the work that depends on them. Each card says what happens by default if you don't answer within your wait time, 10 minutes unless you change it. See [Recovery](../concepts/recovery.md#when-you-dont-answer).
+
+![A Takeover card above the message box asks: Let the Agent take over "Check the catalog with a screen reader"? It gives the reason two subagents stopped, says the takeover is allowed by default at 3:26 PM, and offers Decline and Allow.](../images/takeover-card.png)
+
+*A card waiting on you. This one asks to let the Agent take over a stalled Task, and shows when it's allowed by default.*
 
 ### Tool permissions
 

@@ -23,6 +23,10 @@ Beside **Phases**, optional **Architecture**, **Flowchart** and **Sequence** tab
 
 Each phase shows its status: **Active**, **Next**, **Later**, **Waiting on you** or **Done**. Under a phase, **After Phase 1** or **After Phases 1 and 2** says what it waits for.
 
+![Plan mode in the Flow layout. Planning is done, Accounts waits for review, Catalog is active, and Loans and reminders comes after both. In the chat window, a Phase review card for Accounts lists its criteria as met, says it's approved by default at 3:28 PM, and offers Another round and Approve and continue.](../images/plan-phase-review.png)
+
+*A plan in the **Flow** layout. Accounts and Catalog run side by side, and Accounts waits for your review in the chat window.*
+
 ## Phases run side by side
 
 A phase waits only for the phases it names. Every phase whose prerequisites are done is active: it takes work, counts its own rounds and gets its own review.

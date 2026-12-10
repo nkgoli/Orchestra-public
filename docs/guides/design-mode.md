@@ -38,6 +38,10 @@ A design you start from a template is the project's own copy. Ask the Agent to m
 
 ## Look at a design
 
+![Design mode showing the Overview screen of an HTML design called Folio Ledger, a revenue dashboard. Above it are the design picker, "Revision 3, saved by the Agent", New design, History, Themes, Remove, the screen tabs, the HTML badge and Device set to Desktop. The chat is minimized to a bubble.](../images/design-mode.png)
+
+*An HTML design in Click through. The tabs under the bar are its screens.*
+
 | Control | What it does |
 | --- | --- |
 | **Designs** | Choose which design to open. |

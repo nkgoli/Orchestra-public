@@ -17,6 +17,10 @@ flowchart LR
 
 Open **Edit → Team setup**. **Project team** has two parts: **Project lead** and **Subagent profiles**.
 
+![Team setup. Under Project lead, the Agent Maya runs on Claude Code and is idle. Under Subagent profiles, Builder on Codex is working, Tester on GitHub Copilot is checking, and Local on an Ollama model is idle.](../images/team-setup.png)
+
+*A team with four runtimes: the Agent on Claude Code, and subagent profiles on Codex, GitHub Copilot and a local Ollama model.*
+
 ### Add the Agent
 
 1. Under **Project lead**, if it says **No Agent yet**, select **Add Agent**.

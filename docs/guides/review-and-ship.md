@@ -28,6 +28,10 @@ Checks run in their own checkout, `<project>\.orchestra\checks\repository`, so t
 
 Each request that changes files posts a **Changes** card in Project Chat. Its status reads **Merged into** *branch*, **Not merged yet** or **Not merged**.
 
+![A Changes card under the Agent's reply. It reads Merged into main, names the Task, lists two passed checks, Tests and Lint, and offers Show check output, Show changed files, Review changes, Undo request and Copy identifiers.](../images/project-chat.png)
+
+*A Changes card after a merge: the checks that ran, and the actions you can take.*
+
 | Action | What it does |
 | --- | --- |
 | **Show changed files** | Lists the files the request changed, with line counts. |
