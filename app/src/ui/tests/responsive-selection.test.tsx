@@ -162,7 +162,7 @@ it("UI-157/NFR-MNT-001: responsive-selection scenario", async () => {
     key("ArrowRight"); expect(document.activeElement).toBe(named("Edit"));
     key("Home"); key("ArrowDown");
     expect(document.activeElement).toBe(named("New project"));
-    expect(named("Import definition…").disabled).toBe(true);
+    expect(named("Import…").disabled).toBe(true);
     key("ArrowDown"); expect(document.activeElement).toBe(named("Recent projects"));
     key("ArrowDown"); expect(document.activeElement).toBe(named("New project"));
     key("End"); expect(document.activeElement).toBe(named("Recent projects"));

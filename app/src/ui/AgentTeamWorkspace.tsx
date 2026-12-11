@@ -22,6 +22,8 @@ import { useProviderAccountState } from "./use-provider-account-state.js";
 import { usePhoneAccessSheet } from "./use-phone-access-sheet.js";
 import type { DeliveryPreviewClientPort } from "../core/delivery-preview.js";
 import { useProjectEntry } from "./project-creation.js";
+import { useWorkspaceImport } from "./ProjectImportChooser.js";
+import { useWorkspaceJourney } from "./use-project-journey.js";
 import type {
   BrowserTabWebviewPort,
   DeliveryPreviewWebviewPort,
@@ -174,6 +176,7 @@ export function AgentTeamWorkspace({
     initialPresentation?.activeChannel ?? { kind: "command" },
   );
   const { editor: projectEditor, setEditor: setProjectEditor, ...projectEntry } = useProjectEntry(projection.projects.map(({ name }) => name), commands);
+  const projectImport = useWorkspaceImport(commands, projectEntry.openImport, projection.projects); // ADR-491
   const [connectingAgentId, setConnectingAgentId] = useState<string>();
   const [connectionStatus, setConnectionStatus] = useState("");
   // ADR-415: also read while an agent runs on a user-added endpoint, so its card names the model.
@@ -210,7 +213,8 @@ export function AgentTeamWorkspace({
     setLocalRecentsOpen(open);
     onRecentsOpenChange?.(open);
   }, [onRecentsOpenChange]);
-  const otherDialogOpen = recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined;
+  const otherDialogOpen = recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined ||
+    projectImport.opened;
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const dialogOpen = menuOpen || viewMenuOpen || otherDialogOpen;
   const sidebar = useWorkspaceSidebar(project, initialPresentation, workspaceFiles);
@@ -363,6 +367,8 @@ export function AgentTeamWorkspace({
       projection.managerCommunication.state === "responding");
 
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
+  const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
+    paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
   const artifacts = useArtifactsMenu(project, projection.workHierarchy, workspaceFiles,
     manager && { startPlan, openDesign: designTalk.open, phases: sidebar.phasesLayout }, openBrowserLink,
     (target) => openDetailTab(linkedDocumentTab(target)));
@@ -415,7 +421,7 @@ export function AgentTeamWorkspace({
   const menuActions: ApplicationMenuActions = {
     ...(commands.createProject === undefined ? {} : { newProject: projectEntry.create }),
     ...(commands.openProjectFolder === undefined ? {} : { openFolder: projectEntry.openFolder }),
-    ...(commands.importProjectDefinition === undefined ? {} : { importProject: projectEntry.openImport }),
+    ...(commands.importProjectDefinition === undefined ? {} : { importProject: projectImport.open }),
     recentProjects: () => setRecentsOpen(true),
     teamSetup: showTeamSetup,
     settings: () => openAppSettings(),
@@ -500,7 +506,7 @@ export function AgentTeamWorkspace({
       recentsOpen={recentsOpen}
       onCreateProject={projectEntry.create}
       {...(commands.renameProject === undefined ? {} : { onRenameProject: commands.renameProject })}
-      onImportProject={projectEntry.openImport}
+      onImportProject={projectImport.open}
       onShowSetup={showTeamSetup}
       onShowSettings={() => openAppSettings()}
       onOpenWork={openWork}
@@ -567,6 +573,7 @@ export function AgentTeamWorkspace({
           </div>
         </main>
         {workspaceDialogs}
+        {projectImport.chooser}
         {settingsDialog}
         {phone.dialog}
       </div>
@@ -588,13 +595,16 @@ export function AgentTeamWorkspace({
         <ProjectRecoveryNotice recovery={projection.startupRecovery} />
         {!sidebar.chatHidden && <DesktopControlNotice control={projection.desktopControl} team={projection.workspaceTeam}
           activity={projection.agentActivity} onStop={commands.stopDesktopControl} />}
-        {/* ADR-405: the Mind map step and Plan mode share a pane; an empty step leaves its request in the message box. */}
-        {(sidebar.mapActive || sidebar.planActive) && <PlanModePane step={sidebar.mapActive ? "map" : "plan"} cockpit={projection} agents={agents}
-          loadingClosedTasks={loadingClosedTasks}
-          commands={commands} workspaceFiles={workspaceFiles} onOpenTab={openDetailTab} onClose={sidebar.mapActive ? openMap : openPlan}
-          {...sidebar.plan} onOpenCode={sidebar.openCode} onAskAgent={setDraft} />}
-        {sidebar.designActive && <DesignModePane talk={designTalk} cockpit={projection} commands={commands} onClose={openDesign} dock={sidebar.plan.dock}
-          onAskAgent={setDraft} {...(designView === undefined ? {} : { designView })} obscured={dialogOpen} />}
+        {journey.bar}
+        {/* ADR-405: the Mind map step and Plan mode share a pane; an empty step leaves its request in the message box (ADR-492: or a step screen). */}
+        {journey.screen ?? <>
+          {(sidebar.mapActive || sidebar.planActive) && <PlanModePane step={sidebar.mapActive ? "map" : "plan"} cockpit={projection} agents={agents}
+            loadingClosedTasks={loadingClosedTasks}
+            commands={commands} workspaceFiles={workspaceFiles} onOpenTab={openDetailTab} onClose={sidebar.mapActive ? openMap : openPlan}
+            {...sidebar.plan} onOpenCode={sidebar.openCode} onAskAgent={setDraft} />}
+          {sidebar.designActive && <DesignModePane talk={designTalk} cockpit={projection} commands={commands} onClose={openDesign} dock={sidebar.plan.dock}
+            onAskAgent={setDraft} {...(designView === undefined ? {} : { designView })} obscured={dialogOpen} />}
+        </>}
         <CanvasChat floating={sidebar.canvasMode} hidden={sidebar.chatHidden} dock={sidebar.plan.dock} cockpit={projection}
           views={manager && { channel: activeChannel, lead: manager.id, onSelect: selectWorkspaceChannel, options: viewOptions }}>
           {activeChannel.kind === "chatroom" ? <Suspense fallback={<div role="status">Opening team room…</div>}>
@@ -649,6 +659,8 @@ export function AgentTeamWorkspace({
         researchRuns={projection.researchRuns} codeOrigin={projection.codeOrigin}
         designs={projection.workHierarchy?.designs} onOpenDesign={designTalk.open}
         {...(sidebar.planActive || sidebar.mapActive ? {} : { onOpenPlan: openPlan })} onStartPlan={startPlan}
+        onConnectAgent={manager === undefined ? undefined : () => setConnectingAgentId(manager.id)}
+        onGuidedStart={journey.start} journeyActive={journey.active}
         canvases={contextual.projections}
         showProvisional={showProvisional}
         {...composerProps}
@@ -746,6 +758,8 @@ export function AgentTeamWorkspace({
       </main>
 
       {workspaceDialogs}
+      {projectImport.chooser}
+      {journey.launch}
       {settingsDialog}
       {phone.dialog}
     </div>

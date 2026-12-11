@@ -2436,6 +2436,47 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     expect(container.querySelector('input[role="menuitemcheckbox"]')).toBeNull();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+  await assertUICase("ADR-491/STAFF-130/UI-157: while the Agent has no model, its welcome asks for one first and the runtime line yields to it", async () => {
+    await import("../ChatActionFlyout.js");
+    await import("../PlanWelcome.js");
+    const connect = vi.fn();
+    const failed = { state: "failed" as const, observedAt: "2026-12-10T10:00:00.000Z", reasonCode: "PROJECT_RUNTIME_BINDING_MISSING",
+      retryAt: "2026-12-10T10:05:00.000Z" };
+    /** Project Chat with the supplied Agent, as the service reports a project start that needs its model. */
+    const render = (agent: WorkspaceAgent, extra: Partial<import("react").ComponentProps<typeof FactoryWorkspaceChat>> = {}) => act(async () => {
+      root.render(<FactoryWorkspaceChat channelTitle="Project Chat" selectedAgent={agent} manager={agent} consultants={[]} canSend
+        visibleEntries={[]} teamConversations={[]} visibleProvisional={[]} showProvisional={false} draft="" sending={false}
+        managerCommunication={failed} onConnectAgent={connect} commands={{ promote: vi.fn() }}
+        onShowProvisional={vi.fn()} onDraftChange={vi.fn()} onSubmit={vi.fn()} onSelectManager={vi.fn()} onOpenOutput={vi.fn()} {...extra} />);
+      await vi.dynamicImportSettled();
+    });
+    const card = () => container.querySelector<HTMLElement>(".action-flyout--welcome .factory-chat__welcome-card");
+    await render(manager);
+    expect(card()?.querySelector("h2")?.textContent).toBe("Connect your Agent");
+    expect(card()?.querySelector("p")?.textContent).toBe("It needs a model before it can work. Choose one, then tell it what to build.");
+    expect(container.textContent).not.toContain("Start with a mind map");
+    // The card says what to do, so the retrying start's line and code stay out of the way.
+    expect(container.querySelector("#manager-communication-status")).toBeNull();
+    expect(container.textContent).not.toContain("PROJECT_RUNTIME_BINDING_MISSING");
+    expect(container.textContent).not.toContain("Trying again at");
+    act(() => [...card()!.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent === "Connect Maya")!.click());
+    expect(connect).toHaveBeenCalledOnce();
+    // A paused project offers Resume first; its team can't change until it runs (ADR-139).
+    await render(manager, { projectSuspended: true, onResumeProject: vi.fn() });
+    expect(container.textContent).not.toContain("Connect your Agent");
+    expect(container.textContent).toContain("Project paused");
+    // Another agent's conversation and a surface without the Connect dialog show no card.
+    await render(manager, { selectedAgent: eng1 });
+    expect(container.textContent).not.toContain("Connect your Agent");
+    await render(manager, { onConnectAgent: undefined });
+    expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
+    // With a model chosen, the starters come back and the runtime line speaks for itself.
+    await render({ ...manager, runtimeKind: "codex-cli" });
+    expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
+    expect(container.querySelector("#manager-communication-status")?.textContent).toContain("Maya's runtime is not ready");
+    expect(connect).toHaveBeenCalledOnce();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("PM-104/UI-170: what waits on the human is one flyout on the message box: a submitted phase, then their tasks and choices, one at a time", async () => {
     await import("../ChatActionFlyout.js");
     const decide = vi.fn().mockResolvedValue(true);

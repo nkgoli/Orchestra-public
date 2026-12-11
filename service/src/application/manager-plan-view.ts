@@ -26,6 +26,8 @@ export const MANAGER_FLOW_GUIDANCE = "For a new product or a large goal, go one 
   + "after only the phases it needs, so unrelated phases run side by side; draw architecture, flowchart or sequence diagrams only when the build "
   + "needs them; then submit_stage(phase-0) with the mind map and designs as artifacts. Code, once approved: work every active phase with "
   + "delegate_work(stageId), then submit_stage (unanswered, it is approved by default). Cite approved phases' artifacts in Tasks. "
+  // ADR-492: the guided journey asks for one step at a time, and the human picks the next in it.
+  + "When the human asks for one step and says they will choose the next, do only that step and end your turn without ask_human. "
   + "The human may start at any step, skip one or reorder: follow them.";
 
 /** ADR-393: what plan_read and get_playbook tell the human session, which reads the plan while project coordination changes it. */

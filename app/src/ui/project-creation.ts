@@ -61,10 +61,11 @@ export async function submitProjectEditor(
   if (editor.mode === "import" && commands.importProjectDefinition !== undefined) {
     if (editor.definition.trim().length === 0) return;
     if (editor.review === undefined) { await reviewProjectDefinition(editor, update); return; }
-    update({ ...editor, status: "Importing definition…" });
-    const imported = await commands.importProjectDefinition(editor.definition);
+    // ADR-491: the import opens the project too, so the dialog takes no second click meanwhile.
+    update({ ...editor, pending: true, status: "Importing definition…" });
+    const imported = await commands.importProjectDefinition(editor.definition).catch(() => undefined);
     if (imported === undefined) {
-      update({ ...editor, status: "The definition could not be imported." });
+      update({ ...editor, pending: false, status: "The definition could not be imported." });
       return;
     }
     update(undefined);

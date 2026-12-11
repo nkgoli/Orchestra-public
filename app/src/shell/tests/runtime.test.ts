@@ -178,7 +178,8 @@ it("UI-157/NFR-MNT-001: runtime scenario", async () => {
       expect(container.querySelector("h2")?.textContent).toBe("New project 2");
       expect(container.querySelector("input, textarea, fieldset")).toBeNull();
       expect(container.querySelector('[aria-label="Project creation progress"]')).not.toBeNull();
-      expect(retry().disabled).toBe(true);
+      // ADR-328 §1/ADR-491: while it is prepared the card shows only its stages; Try again follows a failure.
+      expect(container.querySelector("footer")).toBeNull();
       editor = { ...editor, pending: false, status: "The project could not be created." };
       act(renderDialog);
       expect(container.querySelector('[role="status"]')?.textContent).toBe("The project could not be created.");

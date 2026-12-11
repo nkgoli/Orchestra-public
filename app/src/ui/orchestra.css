@@ -10174,12 +10174,31 @@ samp {
 .factory-recents__archive-code p:first-child { margin-top: 0; }
 .factory-recents__archive code { font-family: var(--o-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); font-size: 0.92em; color: var(--o-ink); }
 .factory-recents__archive footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.factory-recents__popover .factory-recents__archive button {
+.factory-recents__popover .factory-recents__archive button,
+.factory-import-chooser .factory-recents__archive button {
   width: auto; min-height: 32px; padding: 6px 12px; border: 1px solid var(--o-line-strong);
   border-radius: 999px; background: var(--o-surface); color: var(--o-ink); font-size: 12px;
 }
-.factory-recents__popover .factory-recents__archive button.is-primary { border-color: var(--o-ink); background: var(--o-ink); color: var(--o-bg); font-weight: 600; }
-.factory-recents__popover .factory-recents__archive button.is-primary:hover:not(:disabled) { border-color: var(--o-ink); background: color-mix(in srgb, var(--o-ink) 86%, var(--o-bg)); color: var(--o-bg); }
+.factory-recents__popover .factory-recents__archive button.is-primary,
+.factory-import-chooser .factory-recents__archive button.is-primary { border-color: var(--o-ink); background: var(--o-ink); color: var(--o-bg); font-weight: 600; }
+.factory-recents__popover .factory-recents__archive button.is-primary:hover:not(:disabled),
+.factory-import-chooser .factory-recents__archive button.is-primary:hover:not(:disabled) { border-color: var(--o-ink); background: color-mix(in srgb, var(--o-ink) 86%, var(--o-bg)); color: var(--o-bg); }
+/* ADR-491: one Import… asks which kind of import; a project file's checked preview then shows in the same sheet. */
+.factory-selection-sheet.factory-import-chooser { width: min(560px, calc(100vw - 32px)); }
+.factory-import-chooser .factory-recents__archive { padding: 0; border-top: 0; }
+.factory-import-chooser .factory-recents__archive button:hover:not(:disabled) { background: var(--o-hover-surface); color: var(--o-ink); }
+.factory-import-chooser .factory-recents__archive button:disabled { opacity: 0.6; cursor: not-allowed; }
+.factory-import-chooser__choices { display: grid; gap: 10px; }
+.factory-selection-sheet .factory-import-chooser__choice {
+  display: flex; align-items: flex-start; gap: 14px; width: 100%; min-width: 0; min-height: 76px; padding: 16px;
+  border: 1px solid var(--o-line); border-radius: 16px; background: var(--o-surface-soft); color: var(--o-ink);
+  text-align: left; font: inherit; cursor: pointer;
+}
+.factory-selection-sheet .factory-import-chooser__choice > svg { flex-shrink: 0; margin-top: 2px; color: var(--o-ink-muted); }
+.factory-import-chooser__choice > span { display: grid; gap: 4px; min-width: 0; }
+.factory-import-chooser__choice strong { color: var(--o-ink); font-size: 14px; font-weight: 600; line-height: 1.4; }
+.factory-import-chooser__choice small { color: var(--o-ink-muted); font-size: 12px; line-height: 1.5; }
+.factory-selection-sheet .factory-import-chooser__choice:hover:not(:disabled) { border-color: var(--o-accent); }
 .factory-recents__empty { color: var(--o-ink-muted); line-height: 1.6; }
 .factory-recents__hint { display: flex; align-items: center; gap: 8px; margin: 12px 8px 0; font-size: var(--o-type-caption); line-height: 1.5; color: var(--o-ink-muted); }
 .factory-recents__hint svg { flex-shrink: 0; }
@@ -10212,7 +10231,8 @@ samp {
 @media (pointer: coarse) {
   .factory-recents__popover .factory-recents__card-actions button { min-width: 44px; min-height: 44px; }
   .factory-recents__popover .factory-recents__delete-confirmation button { min-width: 44px; min-height: 44px; }
-  .factory-recents__popover .factory-recents__archive button, .factory-recents__popover button.factory-recents__import { min-width: 44px; min-height: 44px; }
+  .factory-recents__popover .factory-recents__archive button, .factory-recents__popover button.factory-recents__import,
+  .factory-import-chooser .factory-recents__archive button { min-width: 44px; min-height: 44px; }
   .factory-recents__popover button.factory-recents__select { min-height: 44px; }
 }
 .factory-selection-sheet {
@@ -11141,24 +11161,26 @@ samp {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
 }
 
 .factory-workspace--plan .factory-workspace__stage > * { grid-column: 1 / -1; }
-.factory-workspace--plan .factory-workspace__stage > .plan-workspace { grid-row: 4; }
+.factory-workspace--plan .factory-workspace__stage > .plan-workspace { grid-row: 5; }
+/* ADR-492: a guided journey step screen takes the canvas row, and its bar the row above it. */
+.factory-workspace--plan .factory-workspace__stage > .journey-screen { grid-row: 5; }
 
 /* The canvas's box, measured to turn a drag into a place. */
 .factory-workspace--plan .factory-workspace__stage > .canvas-chat__canvas {
   position: absolute;
   inset: 0;
-  grid-row: 4;
+  grid-row: 5;
   visibility: hidden;
   pointer-events: none;
 }
 
 .factory-workspace--plan .factory-workspace__stage > .factory-workspace__content {
   position: absolute;
-  grid-row: 4;
+  grid-row: 5;
   z-index: 6;
   left: calc(var(--chat-gap) + (100% - var(--chat-width) - 2 * var(--chat-gap)) * var(--chat-x, 1));
   top: calc(var(--chat-gap) + (100% - var(--chat-height) - 2 * var(--chat-gap)) * var(--chat-y, 1));
@@ -11222,7 +11244,7 @@ samp {
 /* Minimized, the chat is a round bubble at the same place; a dot says something waits on the human. */
 .factory-workspace--plan .factory-workspace__stage > .canvas-chat__bubble {
   position: absolute;
-  grid-row: 4;
+  grid-row: 5;
   z-index: 7;
   left: calc(var(--chat-gap) + (100% - var(--chat-bubble) - 2 * var(--chat-gap)) * var(--chat-x, 1));
   top: calc(var(--chat-gap) + (100% - var(--chat-bubble) - 2 * var(--chat-gap)) * var(--chat-y, 1));

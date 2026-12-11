@@ -59,6 +59,7 @@ import { EmptyProjectWorkspace } from "./EmptyProjectWorkspace.js";
 import type { ProjectSummary } from "../core/project-summary.js";
 import type { RequirementReviewProjection } from "../core/requirement-review.js";
 import type { PlanReviewProjection } from "../core/plan-review.js";
+import { beginJourney } from "./project-journey.js";
 import type {
   ChatHistoryPage,
   CommittedChatEntry,
@@ -1278,6 +1279,8 @@ export function LiveProjectCockpit({
       if (!progressAbort.signal.aborted) onProgress?.({ stage: "opening" });
       // Activation failure leaves a committed project selected and paused, not uncreated.
       if (projectNavigation.current === navigation && activeInstanceId.current === instanceId) {
+        // ADR-492: a new project opens on the guided journey's first step.
+        if (isNew) beginJourney(created.id, { land: true });
         if (isNew) await activateProjectForIntent(created.id, instanceId, created.name);
         else if (loadedProjectId.current !== created.id) selectProjectForInspection(created.id, created.name);
       }
@@ -1340,6 +1343,8 @@ export function LiveProjectCockpit({
     async commitImport(preview, folder) {
       try {
         const { project } = await projectArchiveClient.commitImport(preview, folder.selectionId);
+        // ADR-492: an imported project file opens paused on its first step without work.
+        beginJourney(project.id, { land: true });
         selectProjectForInspection(project.id, project.name);
         setReload((value) => value + 1);
       } catch (error: unknown) {
@@ -1350,10 +1355,12 @@ export function LiveProjectCockpit({
     discardImport: (importId) => projectArchiveClient.discardImport(importId),
   };
 
-  /** Import configuration with the same default manager as a newly created project. */
+  /** ADR-491: a reviewed definition opens like a new project: it copies the current team, then activates exactly the import while navigation is unchanged. */
   const importProject = async (definition: string): Promise<RegisteredProject | undefined> => {
     setRecoverableCommand(undefined);
     const id = crypto.randomUUID();
+    const instanceId = bootstrap.instanceId;
+    const navigation = projectNavigation.current;
     try {
       const registry = await projectRegistryClient.importDefinition(
         id,
@@ -1361,14 +1368,19 @@ export function LiveProjectCockpit({
         state.status === "ready" ? state.projection.registryVersion : state.registry.version,
         crypto.randomUUID(),
         undefined,
-
-        createDefaultTeam(() => crypto.randomUUID()),
+        newProjectTeam(),
       );
       const imported = registry.projects.find((candidate) => candidate.id === id);
       if (imported === undefined) throw new Error("PROJECT_IMPORT_MISSING");
-      selectProjectForInspection(imported.id, imported.name);
+      // ADR-161 §2/§4: a newer navigation keeps the import unopened; a failed activation leaves it selected and paused.
+      if (projectNavigation.current === navigation && activeInstanceId.current === instanceId) {
+        // ADR-492: an imported definition takes the guided journey's steps like a new project.
+        beginJourney(imported.id, { land: true });
+        await activateProjectForIntent(imported.id, instanceId, imported.name);
+      }
       return imported;
     } catch (error: unknown) {
+      if (activeInstanceId.current !== instanceId) return undefined;
       const diagnosticId = await recordFailure(diagnostics, "APP_PROJECT_IMPORT_FAILED", error);
       if (state.status === "ready") {
         setCommandDiagnosticId(diagnosticId);

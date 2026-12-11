@@ -1,6 +1,8 @@
 /**
  * Show the project starters until the first message to the Agent. A starter opens the mind map and leaves its
  * request in the composer for the user to edit and send.
+ *
+ * ADR-491: while the Agent has no model, the welcome asks for one first (ConnectAgentWelcome).
  */
 import { useState } from "react";
 import type { ProjectPlanEditOp } from "../core/project-plan.js";
@@ -23,7 +25,25 @@ const STARTERS: readonly PlanStarter[] = [
   { id: "research", label: "Plan and execute research", prompt: "Mind map a research question about " },
 ];
 
-export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, onMapCode }: {
+/** ADR-491: the welcome's first step while the Agent has no model; Connect opens the same dialog as Team setup. */
+export function ConnectAgentWelcome({ agentName, onConnect }: {
+  readonly agentName: string;
+  readonly onConnect: () => void;
+}) {
+  return (
+    <section className="factory-chat__welcome-card" aria-labelledby="factory-chat-connect-title">
+      <header>
+        <h2 id="factory-chat-connect-title">Connect your Agent</h2>
+      </header>
+      <p>It needs a model before it can work. Choose one, then tell it what to build.</p>
+      <div className="factory-chat__welcome-starters">
+        <button type="button" className="factory-chat__welcome-starter" onClick={onConnect}>Connect {agentName}</button>
+      </div>
+    </section>
+  );
+}
+
+export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, onMapCode, onGuidedStart }: {
   /** The message box's draft: a starter left as it was gives way to another, and the human's own words stay. */
   readonly draft: string;
   readonly draftSource?: HumanChatDraftSource;
@@ -34,6 +54,8 @@ export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, 
   readonly onOpenPlan?: (() => void) | undefined;
   /** ADR-355: offered for a folder opened with code in it and a blank plan; resolves whether the edit was recorded. */
   readonly onMapCode?: ((edit: readonly ProjectPlanEditOp[]) => Promise<boolean>) | undefined;
+  /** ADR-492: starts the guided journey, step by step. */
+  readonly onGuidedStart?: (() => void) | undefined;
 }) {
   const docked = onOpenPlan === undefined;
   const [mapping, setMapping] = useState<"idle" | "sending" | "started" | "failed">("idle");
@@ -69,6 +91,7 @@ export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, 
     <section className="factory-chat__welcome-card" aria-labelledby="factory-chat-welcome-title">
       <header>
         <h2 id="factory-chat-welcome-title">Start with a mind map</h2>
+        {!docked && onGuidedStart !== undefined && <button type="button" className="factory-chat__welcome-open" onClick={onGuidedStart}>Step by step</button>}
         {!docked && <button type="button" className="factory-chat__welcome-open" onClick={onStart}>Open the mind map</button>}
       </header>
       <p>{docked ? "Pick one, then finish the sentence in the message box and send it."

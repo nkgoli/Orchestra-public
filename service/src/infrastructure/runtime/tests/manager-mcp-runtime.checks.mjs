@@ -540,7 +540,7 @@ export async function verifyContract() {
     assert.doesNotMatch(observed.prompt, /Return.*JSON|projectWork.*kind/);
     // P10AGENTFLOW-01: keep routine continuations within the prompt budget as the Agent’s instructions
     // evolve. The full startup packet is measured separately.
-    assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 5800);
+    assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 5950);
     // ADR-410: the Agent uses its own web, desktop and Windows tools first and takes turns at the desktop.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Own tools first for web and desktop\. For MCP use the selected component in mcp_connections\. take_desktop before driving the desktop yourself, release_desktop after\./u);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Default to one Task per outcome\. One subagent implements, verifies and submits it\. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task\./u);
@@ -566,6 +566,8 @@ export async function verifyContract() {
     assert.match(MANAGER_FLOW_GUIDANCE, /planned tasks cite the Designs\/<name> screens and Diagrams\/<name> branches they build, and each phase comes after only the phases it needs, so unrelated phases run side by side/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /draw architecture, flowchart or sequence diagrams only when the build needs them; then submit_stage\(phase-0\) with the mind map and designs as artifacts\./u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Code, once approved: work every active phase with delegate_work\(stageId\), then submit_stage \(unanswered, it is approved by default\)\./u);
+    // ADR-492: the guided journey asks for one step at a time; the Agent does that step and leaves the next to the human.
+    assert.match(MANAGER_FLOW_GUIDANCE, /When the human asks for one step and says they will choose the next, do only that step and end your turn without ask_human\. /u);
     assert.match(MANAGER_FLOW_GUIDANCE, /The human may start at any step, skip one or reorder: follow them\.$/u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /draft a plan \(get_playbook|one phase at a time/u);
     // PM-124/125: ready work can be delegated directly using the overview, and the subagent does source investigation.
