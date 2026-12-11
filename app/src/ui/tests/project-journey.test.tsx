@@ -1,11 +1,12 @@
-// Verifies ADR-492's guided journey: where it stands on the flow, the words each step sends, its record, and its screens.
+// Verifies ADR-492's guided journey: where it stands on the flow, the words each step sends, its record, and its screens. ADR-494: the
+// look's feel, screens designed side by side, a step that settles once every agent is done, and pictures in a step of their own.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import type { WorkFlow } from "../flow-steps.js";
 import {
   beginJourney, featureTreeWords, homeScreenWords, journeyPath, journeyRequestMade, journeyScreen, journeyStage, journeyView, mindMapWords,
-  ONE_STEP, otherScreensWords, readJourney, writeJourney,
+  ONE_STEP, otherScreensWords, picturesWords, readJourney, writeJourney,
 } from "../project-journey.js";
 import { useProjectJourney, type ProjectJourneyInput } from "../use-project-journey.js";
 import { MAP_CODE_EDIT } from "../PlanWelcome.js";
@@ -49,19 +50,24 @@ function Harness(input: ProjectJourneyInput) {
 }
 
 function setup(flow: WorkFlow, change: Partial<ProjectJourneyInput> & { readonly designs?: ProjectJourneyInput["designs"];
-  readonly plan?: unknown; readonly codeOrigin?: "existingFolder"; readonly communication?: unknown } = {}) {
+  readonly plan?: unknown; readonly codeOrigin?: "existingFolder"; readonly communication?: unknown; readonly revision?: number;
+  readonly subagent?: string } = {}) {
+  const { revision = 2, subagent, ...rest } = change;
   const input: ProjectJourneyInput = {
     projectId: "p1",
     projection: { workHierarchy: { asOfPosition: "1", truncated: false, items: [], flow,
-      designs: flow.design.latest === undefined ? [] : [{ name: flow.design.latest.name, title: flow.design.latest.title, revision: 2 }],
+      designs: flow.design.latest === undefined ? [] : [{ name: flow.design.latest.name, title: flow.design.latest.title, revision }],
       ...(change.plan === undefined ? {} : { plan: change.plan }) },
       ...(change.codeOrigin === undefined ? {} : { codeOrigin: change.codeOrigin }),
+      // A subagent in the given status, as the projection lists the team's activity.
+      ...(subagent === undefined ? {} : { agentActivity: { asOfPosition: "1", rosterCount: 2, activeAgentCount: 1, agents: [
+        { agent: { id: "plot-twist" }, responsibility: "consultant", status: subagent, activeTaskCount: 1, tasks: [] }] } }),
       ...(change.communication === undefined ? {} : { managerCommunication: change.communication }) } as never,
     manager, view: "map", go: vi.fn(), openDesign: vi.fn(), openChat: vi.fn(),
     commands: { sendMessage: vi.fn().mockResolvedValue(true), decideProjectPlan: vi.fn().mockResolvedValue(true) },
     designs: { templates: vi.fn().mockResolvedValue({ templates: [template] }), templateImage: vi.fn().mockResolvedValue(new Blob()) },
     communicable: true, paused: false, resuming: false, unavailable: false, onResume: vi.fn(), onConnect: vi.fn(),
-    ...change,
+    ...rest,
   };
   return input;
 }
@@ -99,6 +105,14 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 4 }), { skipped: [], requested: { step: "home", before: 0, settled: true } })).toBe("home");
     expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 4 }), { skipped: [], requested: { step: "screens", before: 3 } })).toBe("designingScreens");
     expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 4 }), { skipped: [], screensDone: true })).toBe("tree");
+    // ADR-494: pictures asked for once the screens are ready are in the making until their request settles.
+    expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 4 }), { skipped: [], screensDone: true, requested: { step: "pictures", before: 6 } }))
+      .toBe("addingPictures");
+    expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 1 }), { skipped: ["design"], requested: { step: "pictures", before: 2 } }))
+      .toBe("addingPictures");
+    expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 1 }), { skipped: ["screens"], requested: { step: "pictures", before: 2 } }))
+      .toBe("addingPictures");
+    expect(journeyView("addingPictures")).toBe("design");
     // A design made without the guide: one screen asks about the rest, more go on.
     expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 1 }), none)).toBe("home");
     expect(journeyStage(flowOf({ mindMaps: 1, designs: 1, screens: 5 }), none)).toBe("tree");
@@ -128,12 +142,20 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
 
   await assertUICase("ADR-492: each step's words ask for that step alone and name what the earlier steps made", () => {
     expect(mindMapWords("  A cozy farming game.  ")).toBe(`A cozy farming game.\n\nMind map this project: its people, its features and its constraints. ${ONE_STEP}`);
+    // ADR-494: the theme is the Agent's to pick, to the feel the human gave, so the step never stops to ask.
     expect(homeScreenWords({ kind: "template", id: "shop", name: "Shop" }, flowOf({ mindMaps: 1 })))
-      .toBe(`Design the Home screen first, starting from the Shop template (shop) for the features in Diagrams/cozy-farm. ${ONE_STEP}`);
+      .toBe(`Design the Home screen first, starting from the Shop template (shop) for the features in Diagrams/cozy-farm. Pick its theme yourself. ${ONE_STEP}`);
     expect(homeScreenWords({ kind: "fresh" }, flowOf(), "A bakery site."))
-      .toBe(`A bakery site.\n\nDesign the Home screen first, as a new design with a look of its own. ${ONE_STEP}`);
+      .toBe(`A bakery site.\n\nDesign the Home screen first, as a new design with a look of its own. Pick its theme yourself. ${ONE_STEP}`);
+    expect(homeScreenWords({ kind: "fresh" }, flowOf(), undefined, { mood: "calm", mode: "dark" }))
+      .toBe(`Design the Home screen first, as a new design with a look of its own. Pick its theme yourself: a calm, dark one. ${ONE_STEP}`);
+    expect(homeScreenWords({ kind: "fresh" }, flowOf(), undefined, { mode: "light" })).toContain("Pick its theme yourself: a light one.");
+    // ADR-494: the other screens side by side, one design Task each, and their pictures in a step of their own.
     expect(otherScreensWords(flowOf({ mindMaps: 1, designs: 1, screens: 1 })))
-      .toBe(`Design the other screens of Designs/cozy-farm-ui in the Home screen's look for the features in Diagrams/cozy-farm. ${ONE_STEP}`);
+      .toBe("Design the other screens of Designs/cozy-farm-ui in the Home screen's look for the features in Diagrams/cozy-farm, side by side: "
+        + `one design Task per screen. Leave pictures as slots for later. ${ONE_STEP}`);
+    expect(picturesWords(flowOf({ mindMaps: 1, designs: 1, screens: 4 })))
+      .toBe(`Fill the picture slots in Designs/cozy-farm-ui with pictures made for this project: one design Task per screen that has them. ${ONE_STEP}`);
     expect(featureTreeWords(flowOf({ mindMaps: 1, designs: 1, screens: 3 }))).toBe("Plan the build as a feature tree: phases for its features, each "
       + "with the tasks that build it from Diagrams/cozy-farm and the screens in Designs/cozy-farm-ui. Submit Phase 0 for my approval, then stop: I'll start the build.");
     expect(featureTreeWords(flowOf(), "A todo app.")).toMatch(/^A todo app\.\n\nPlan the build as a feature tree: phases for its features, each with the tasks that build it\. /u);
@@ -144,6 +166,8 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(readJourney("p1")).toEqual({ status: "active", skipped: [], land: true });
     writeJourney("p1", { status: "active", skipped: ["design"], requested: { step: "home", before: 2, settled: true }, screensDone: true });
     expect(readJourney("p1")).toEqual({ status: "active", skipped: ["design"], requested: { step: "home", before: 2, settled: true }, screensDone: true });
+    writeJourney("p1", { status: "active", skipped: [], requested: { step: "pictures", before: 7 }, screensDone: true, picturesDone: true });
+    expect(readJourney("p1")).toEqual({ status: "active", skipped: [], requested: { step: "pictures", before: 7 }, screensDone: true, picturesDone: true });
     window.localStorage.setItem("orchestra.projectJourney.v1", JSON.stringify({ p1: { status: "odd" }, p2: { status: "left", skipped: ["x", "tree"],
       requested: { step: "home", before: -1 } } }));
     expect(readJourney("p1")).toBeUndefined();
@@ -232,8 +256,19 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(container.textContent).toContain("Brand new");
     expect(container.textContent).toContain("Maya creates a look of its own for your idea.");
     act(() => container.querySelector<HTMLInputElement>('input[value="shop"]')!.click());
+    // ADR-494: the feel is asked here, the Agent's own pick first; each row is one radio group.
+    const feel = container.querySelector(".journey-screen__feel")!;
+    expect([...feel.querySelectorAll("legend")].map((legend) => legend.textContent)).toEqual(["Feel", "Light or dark"]);
+    const chip = (label: string) => [...feel.querySelectorAll<HTMLLabelElement>("label")].find((entry) => entry.textContent === label)!.querySelector("input")!;
+    expect(chip("Maya’s pick").checked).toBe(true);
+    expect(chip("Either").checked).toBe(true);
+    expect(new Set([...feel.querySelectorAll<HTMLInputElement>("input")].map((entry) => entry.name)).size).toBe(2);
+    act(() => chip("Calm").click());
+    act(() => chip("Dark").click());
+    expect([chip("Calm").checked, chip("Maya’s pick").checked, chip("Dark").checked]).toEqual([true, false, true]);
     await act(async () => { button("Design the Home screen from Shop").click(); await Promise.resolve(); });
-    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(homeScreenWords({ kind: "template", id: "shop", name: "Shop" }, flowOf({ mindMaps: 1 })));
+    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(homeScreenWords({ kind: "template", id: "shop", name: "Shop" }, flowOf({ mindMaps: 1 }),
+      undefined, { mood: "calm", mode: "dark" }));
     expect(readJourney("p1")?.requested).toEqual({ step: "home", before: 0 });
     // The design arrives: Design mode opens it; once the Agent's turn ends the bar asks about the other screens.
     const arrived = { ...setup(flowOf({ mindMaps: 1, designs: 1, screens: 4 }), { view: "design" }), openDesign: input.openDesign, go: input.go };
@@ -245,7 +280,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(arrived.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(otherScreensWords(flowOf({ mindMaps: 1, designs: 1, screens: 4 })));
     expect(readJourney("p1")?.requested).toEqual({ step: "screens", before: 2 });
     await render(arrived);
-    expect(container.querySelector(".journey-bar")?.textContent).toContain("Maya is designing the other screens.");
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Maya is designing the other screens side by side.");
     act(() => button("Go on to the feature tree").click());
     expect(input.go).toHaveBeenLastCalledWith("plan");
     // Skip design from the look moves straight to the feature tree.
@@ -255,6 +290,41 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     act(() => button("Skip design").click());
     expect(fresh.go).toHaveBeenLastCalledWith("plan");
     expect(readJourney("p1")?.skipped).toEqual(["design"]);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("ADR-494: a step settles once every agent is done, and the pictures come in a step of their own", async () => {
+    beginJourney("p1");
+    writeJourney("p1", { status: "active", skipped: [], requested: { step: "screens", before: 2 } });
+    const flow = flowOf({ mindMaps: 1, designs: 1, screens: 4 });
+    // The Agent's turn has ended and the design has new revisions, but a subagent still designs a screen: the step is still in the making.
+    const working = setup(flow, { view: "design", revision: 5, subagent: "working" });
+    await render(working);
+    expect(readJourney("p1")?.requested).toEqual({ step: "screens", before: 2 });
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Maya is designing the other screens side by side. · Subagents are on it");
+    // One waiting for its turn is still at work; one that needs attention is not working on the step.
+    await render(setup(flow, { view: "design", revision: 5, subagent: "assigned" }));
+    expect(readJourney("p1")?.requested).toEqual({ step: "screens", before: 2 });
+    const done = { ...setup(flow, { view: "design", revision: 5, subagent: "attention" }), go: working.go };
+    await render(done);
+    expect(readJourney("p1")).toEqual({ status: "active", skipped: [], screensDone: true });
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Your screens are ready.");
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Add their pictures, or grow the feature tree");
+    await act(async () => { button("Add the pictures").click(); await Promise.resolve(); });
+    expect(done.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(picturesWords(flow));
+    expect(readJourney("p1")?.requested).toEqual({ step: "pictures", before: 5 });
+    await render(done);
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Maya is adding the pictures.");
+    act(() => button("Go on to the feature tree").click());
+    expect(done.go).toHaveBeenLastCalledWith("plan");
+    expect(readJourney("p1")).toEqual({ status: "active", skipped: [], screensDone: true, picturesDone: true });
+    // Once asked for, the pictures are not offered again; the feature tree is next.
+    await render(done);
+    expect(container.querySelector(".journey-bar")?.textContent).toContain("Grow the feature tree: phases, each with the tasks that build it.");
+    expect(() => button("Add the pictures")).toThrow("Missing button: Add the pictures");
+    // A pictures request settles like the screens: its revisions changed and nobody works on it.
+    writeJourney("p1", { status: "active", skipped: [], screensDone: true, requested: { step: "pictures", before: 5 } });
+    await render(setup(flow, { view: "design", revision: 9 }));
+    expect(readJourney("p1")).toEqual({ status: "active", skipped: [], screensDone: true, picturesDone: true });
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("ADR-492/ADR-311: the feature tree is asked for, then Start building is the human's own approval and the build begins", async () => {

@@ -255,7 +255,8 @@ subagent's typed question, blocked report or completion submission to @agent.
 
 // ADR-389: subagents design screens too, a screen at a time, from the block catalog their tools describe. ADR-390: bars, settings and overlays.
 // ADR-403: screens in the design's full look, with character and generated pictures. ADR-404: new designs are HTML and CSS.
-// ADR-487: small changes are exact edits; ADR-488: picture slots take generated pictures.
+// ADR-487: small changes are exact edits; ADR-488: picture slots take generated pictures. ADR-494: pictures wait for a Task that asks
+// for them, and a screenshot is for a new look's first screen, a Task that asks or a layout in doubt.
 const ORCHESTRA_DESIGN_SKILL = `---
 name: orchestra-design
 description: Design screens in an Orchestra design when your Task asks for it: finished UI in the design's look, written one screen at a time with design_screen_write or changed in place with design_screen_edit, in HTML and CSS or, for a design written in blocks, from the block catalog; fill picture slots with generated pictures. Also build code from a design your Task cites, with the design's token file.
@@ -290,15 +291,17 @@ Your Task may ask you to design screens of a design it cites as \`Designs/<name>
 5. Follow the project's saved direction, type, spacing and components. Put the information and action the person
    needs first. Choose the layout, density and imagery for the content on this particular screen.
 6. Pictures are the project's own, an Input or a delivered file as \`artifact_list\` lists them: an HTML design names
-   them in \`img src\` or the stylesheet's \`url()\`, a block design in an Image or behind a Stack or Card. When your
-   screen needs a new picture and the Task may deliver files, use \`generate_image\`, name each file in \`notify_completion.files\`
-   and in the design as \`deliverable:<your Task's id>/<its path>\`. A placeholder or drawing marked \`data-picture="<id>"\` is a picture
-   slot: the design's outline lists what each shows and its ratio. Make its picture with \`generate_image\` at that ratio and
-   fill the slot with \`design_screen_edit\` \`pictures\`; it covers the slot's box, and a drawing gives way to it. Mark a picture you leave for later the
-   same way, with \`aria-label\` saying what it shows and \`data-ratio\`.
+   them in \`img src\` or the stylesheet's \`url()\`, a block design in an Image or behind a Stack or Card. A placeholder
+   or drawing marked \`data-picture="<id>"\` is a picture slot: the design's outline lists what each shows and its ratio.
+   Unless your Task asks for pictures, leave slots as they are and mark each new picture your screen needs the same way,
+   with \`aria-label\` saying what it shows and \`data-ratio\`. When it asks and may deliver files, make each picture with
+   \`generate_image\` at the slot's ratio, name each file in \`notify_completion.files\` and in the design as
+   \`deliverable:<your Task's id>/<its path>\`, and fill the slot with \`design_screen_edit\` \`pictures\`; it covers the
+   slot's box, and a drawing gives way to it.
 7. Link screens by id: \`href="screen:<id>"\` in markup; \`goesTo\` and \`links\` in blocks. A link to a screen
    another Task designs is fine; the save warns about it.
-8. Look at each screen with \`design_screenshot\`, fix issues with hierarchy, legibility or layout and inspect the revised screen.
+8. Fix the words a save's warnings say will not read on their fill. Look at a screen with \`design_screenshot\` when it is
+   the first of a new look, your Task asks or its layout is in doubt, and fix issues with hierarchy, legibility or layout.
 9. In your report, name the design, the revision you saved and the screens you wrote.
 
 ## Build from a design

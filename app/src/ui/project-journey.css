@@ -74,6 +74,20 @@
 .journey-screen__templates { max-height: min(52vh, 520px); overflow-y: auto; padding: 4px; border: 1px solid var(--o-line); border-radius: 18px;
   background: var(--o-surface); }
 
+/* ADR-494: the look's feel, as rows of chips; each chip is a radio button, so arrow keys move within its row. */
+.journey-screen__feel { display: flex; flex-wrap: wrap; gap: 14px 28px; }
+.journey-screen__feel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.journey-screen__feel legend { margin-bottom: 8px; padding: 0; color: var(--o-ink); font-size: 13px; font-weight: 600; }
+.journey-screen__chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.journey-screen__chip { position: relative; display: inline-flex; }
+.journey-screen__chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.journey-screen__chip span { display: inline-flex; align-items: center; min-height: 30px; padding: 4px 12px; box-sizing: border-box;
+  border: 1px solid var(--o-line-strong); border-radius: 999px; background: var(--o-surface); color: var(--o-ink);
+  font: 600 12.5px/1.2 var(--o-font-text); transition: border-color .16s, background .16s, color .16s; }
+.journey-screen__chip:hover input:not(:checked) + span { border-color: var(--o-ink-muted); background: var(--o-hover-surface, var(--o-surface-soft)); }
+.journey-screen__chip input:checked + span { border-color: var(--o-ink); background: var(--o-ink); color: var(--o-bg); }
+.journey-screen__chip input:focus-visible + span { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+
 /* While the Agent works: the human's words, a drawing taking shape, and the Agent's own progress line. */
 .journey-screen__quote { margin: 0; padding: 10px 14px; border-left: 3px solid var(--o-line-strong); color: var(--o-ink); font-size: 14px;
   line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }

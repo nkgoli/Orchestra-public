@@ -342,6 +342,9 @@ export async function verifyContract() {
       ["recorded", 4, 2, "screens[2].html: a link to screen:story, which this design does not have yet"]);
     assert.match(pale.warnings[1], /^css: p: color #b0b0b0 #b0b0b0 is \d+(?:\.\d)?:1 on the background and \d+(?:\.\d)?:1 on a surface; words need 4\.5:1\.$/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /A save's warnings name links to screens not designed yet and words that will not read on their fill/u);
+    // ADR-494: design_read carries the same warnings, so a review at the join reads them without a screenshot of every screen.
+    assert.deepEqual((await f.call("design_read", { name: "bakery" })).warnings, pale.warnings);
+    assert.equal((await f.call("design_read", { name: "bakery", revision: 1 })).warnings, undefined);
   });
 
   await assertContractCase("UI-175/PM-125: the Agent's overview names each design, who saved it last and how to build from it", async () => {
@@ -357,7 +360,8 @@ export async function verifyContract() {
     assert.equal(overview.designGuidance, MANAGER_DESIGN_GUIDANCE);
     assert.match(MANAGER_DESIGN_GUIDANCE, /read a design again before you change it, and keep their changes/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /In build Tasks, cite Designs\/<name> and the screens each outcome needs/u);
-    assert.match(MANAGER_DESIGN_GUIDANCE, /file one Task per design outcome, citing Designs\/<name> and the screens each writes with design_screen_write/u);
+    // ADR-494: one design Task per screen, filed together so they run side by side, and one review at the join.
+    assert.match(MANAGER_DESIGN_GUIDANCE, /file one Task per screen in one delegate_work so they run side by side, citing Designs\/<name> and the screen each writes with design_screen_write; review them at the request's join from design_read and the saves' warnings\./u);
     // ADR-404: new designs are HTML and CSS whose screens link by screen:<id>; a block design keeps goesTo and links.
     assert.match(MANAGER_DESIGN_GUIDANCE, /Write new designs in HTML and CSS \(format html\): each screen's markup on one stylesheet/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /Link screens with href="screen:<id>" so the human can click through them/u);
@@ -370,8 +374,10 @@ export async function verifyContract() {
     assert.match(MANAGER_DESIGN_GUIDANCE, /Reuse the project's saved design direction, tokens, components and the human's edits/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /any Task, design_guide\(\) lists guides and design_guide\(\{skill\}\) reads one on demand/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /Preview and use the available Chrome DevTools audits for accessibility and performance/u);
-    assert.match(MANAGER_DESIGN_GUIDANCE, /file the design Task with artifactPolicy projectOutput: its subagent makes them with generate_image, delivers them and names each as deliverable:<its Task id>\/<path>/u);
-    assert.match(MANAGER_DESIGN_GUIDANCE, /check the screen and its primary action against the saved direction, fix material issues, then inspect it again before reporting/u);
+    // ADR-494: pictures wait as slots for a round of their own, and a screenshot is for the first screen of a new look.
+    assert.match(MANAGER_DESIGN_GUIDANCE, /Leave pictures as slots while screens are designed and fill them in a round of their own when the human asks: file those design Tasks with artifactPolicy projectOutput, and each subagent makes the pictures with generate_image, delivers them and names each as deliverable:<its Task id>\/<path>\./u);
+    assert.match(MANAGER_DESIGN_GUIDANCE, /look at the first screen of a new look, such as the Home screen, check it and its primary action against the saved direction and fix material issues; for other screens rely on the saves' warnings and look only when one or a doubt calls for it\./u);
+    assert.doesNotMatch(MANAGER_DESIGN_GUIDANCE, /inspect it again before reporting/u);
     // ADR-390: phone screens pin their bars, a placed component sets what differs there, and dialogs draw over the screen.
     assert.match(MANAGER_DESIGN_GUIDANCE, /pin an app bar in a screen's top and a tab bar in its bottom, and draw dialogs and sheets over a screen with a Modal's overlay/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /a Component block's set changes its component's blocks where it is placed, such as the active tab on each screen/u);
@@ -649,7 +655,8 @@ export async function verifyContract() {
       edits: [{ old_str: "One block, two impressions.", new_str: "One block, three impressions." }],
       cssEdits: [{ old_str: ".plate-label { color: var(--design-muted); }", new_str: ".plate-label { color: var(--design-primary); }" }] }, "request-edit");
     assert.deepEqual([edited.status, edited.edited, edited.design.revision, edited.design.savedBy], ["recorded", { screen: "catalog", edits: 1, cssEdits: 1, pictures: 0 }, 3, "agent"]);
-    assert.match(edited.next, /^Check it with design_screenshot\. To change it again, edit the text as it now stands with design_screen_edit\.$/u);
+    // ADR-494: a screenshot only when the edit moved the layout.
+    assert.match(edited.next, /^If its layout changed, check it with design_screenshot\. To change it again, edit the text as it now stands with design_screen_edit\.$/u);
     const saved = (await f.designs.read("tenant-1", "project-1", "store")).document;
     assert.ok(saved.screens[0].html.includes("One block, three impressions.") && saved.screens[0].html.includes("Relief Studies, second state."), "both changes stay");
     assert.ok(saved.css.includes(".plate-label { color: var(--design-primary); }"));

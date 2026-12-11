@@ -10,24 +10,30 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 export const MANAGER_TASK_OUTCOME_GUIDANCE = "Default to one Task per outcome. One subagent implements, verifies and submits it. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task.";
 
 /** The fixed guidance that turns the plan into rounds of work. */
-export const MANAGER_PLAN_GUIDANCE = `Work every active phase: phases run side by side unless one comes after another, so give each phase in after only the phases it needs (after [] starts it right after Phase 0). ${MANAGER_TASK_OUTCOME_GUIDANCE} File an active phase's work with delegate_work(stageId, and planTaskId for a planned task); work you file while its Tasks still run joins the current round. Ask the builder of anything people see or play to test it in its own Task: open the Preview in the browser, try the flows its done-when names and report each as a browser check with screenshots, which the phase review shows the human; file a separate test Task only when the human or the plan asks for one. When a round's request ends, review it once against the phase's done-when and put every change it needs in one fix Task (delegate_work with fixes); a fix continues its round and is not reviewed again. Then file the next round, or submit_stage when the done-when is met or the rounds are used up. Never file work for a phase that has not started. When you need the human's input or pick, add a You task (owner you, with choices for options); the human is asked once the tasks it comes after are done, and their answer wakes you. Only the human approves a phase.`;
+export const MANAGER_PLAN_GUIDANCE = `Work every active phase: phases run side by side unless one comes after another, so give each phase in after only the phases it needs (after [] starts it right after Phase 0) and keep the critical path short. ${MANAGER_TASK_OUTCOME_GUIDANCE} File an active phase's work with delegate_work(stageId, and planTaskId for a planned task); work you file while its Tasks still run joins the current round. Ask the builder of anything people see or play to test it in its own Task: open the Preview in the browser, try the flows its done-when names and report each as a browser check with screenshots, which the phase review shows the human; file a separate test Task only when the human or the plan asks for one. When a round's request ends, review it once against the phase's done-when and put every change it needs in one fix Task (delegate_work with fixes); a fix continues its round and is not reviewed again. Then file the next round, or submit_stage when the done-when is met or the rounds are used up. Never file work for a phase that has not started. When you need the human's input or pick, add a You task (owner you, with choices for options); the human is asked once the tasks it comes after are done, and their answer wakes you. Only the human approves a phase.`;
 
 /**
  * ADR-405: a new product moves through one flow, and after each step the Agent asks the human and goes on
- * without an answer.
+ * without an answer. ADR-494: the screens after the Home screen are designed side by side, a guided step never
+ * stops to ask, and a plan keeps its critical path short so subagents work side by side.
  */
 export const MANAGER_FLOW_GUIDANCE = "For a new product or a large goal, go one step at a time: Mind map, Design, Plan, Code. "
   + "Mind map: the product, its people, features and constraints as branches (diagram_write). "
   + "Design: screens for its features, a screen or a few linked ones per main flow, from a template when one fits (design_from_template), "
-  + "on a look the human picks from three suggested themes (design_theme_write); work without screens, such as a report, skips it. "
+  // ADR-494: the Home screen sets the look, then the other screens are designed side by side.
+  + "on a look the human picks from three suggested themes (design_theme_write): the Home screen first, then the others side by side, one "
+  + "design Task each; work without screens, such as a report, skips it. "
   + "After the mind map and after the designs, ask_human whether to go on, with choices, and end your turn; "
   + "on \"No answer in … Continue on your own judgement.\" go on. "
-  + "Plan (get_playbook, plan_edit): planned tasks cite the Designs/<name> screens and Diagrams/<name> branches they build, and each phase comes "
-  + "after only the phases it needs, so unrelated phases run side by side; draw architecture, flowchart or sequence diagrams only when the build "
+  // ADR-494: a short critical path keeps the subagents busy.
+  + "Plan (get_playbook, plan_edit): planned tasks cite the Designs/<name> screens and Diagrams/<name> branches they build. Keep the critical "
+  + "path short: a small foundation, then each phase after only the phases it needs, so unrelated phases run side by side, and in each phase "
+  + "tasks on separate paths, each after another only when it needs that result; draw architecture, flowchart or sequence diagrams only when the build "
   + "needs them; then submit_stage(phase-0) with the mind map and designs as artifacts. Code, once approved: work every active phase with "
   + "delegate_work(stageId), then submit_stage (unanswered, it is approved by default). Cite approved phases' artifacts in Tasks. "
-  // ADR-492: the guided journey asks for one step at a time, and the human picks the next in it.
-  + "When the human asks for one step and says they will choose the next, do only that step and end your turn without ask_human. "
+  // ADR-492: the guided journey asks for one step at a time, and the human picks the next in it. ADR-494: nothing in it stops to ask.
+  + "When the human asks for one step and says they will choose the next, do only that step, never ask_human: use the template, theme or feel "
+  + "they named and choose the rest yourself, then end your turn. "
   + "The human may start at any step, skip one or reorder: follow them.";
 
 /** ADR-393: what plan_read and get_playbook tell the human session, which reads the plan while project coordination changes it. */

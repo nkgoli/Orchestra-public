@@ -2,7 +2,8 @@
  * ADR-492: the guided journey from idea to build. Where each step stands comes from the service's flow projection (ADR-405); this
  * file only places the guide on it and words the human's requests. The journey's own place (on or off, the steps skipped, the step
  * last asked for) is a per-project presentation cache in local storage (UI-106): losing it only hides the guide. Nothing here
- * sends a word or decides for the human.
+ * sends a word or decides for the human. ADR-494: the Look step asks for the look's feel, the other screens are designed side by
+ * side, and pictures come in a step of their own.
  */
 import { useSyncExternalStore } from "react";
 import type { WorkFlow } from "./flow-steps.js";
@@ -15,7 +16,7 @@ export type JourneySkip = "mindmap" | "design" | "screens" | "tree";
  * changed and the Agent's turn has ended.
  */
 export interface JourneyRequest {
-  readonly step: "mindmap" | "home" | "screens" | "tree";
+  readonly step: "mindmap" | "home" | "screens" | "pictures" | "tree";
   readonly before: number;
   readonly settled?: true;
 }
@@ -27,6 +28,8 @@ export interface JourneyRecord {
   readonly requested?: JourneyRequest;
   /** The other screens were designed after the Home screen. */
   readonly screensDone?: true;
+  /** The pictures were asked for once the screens were ready. */
+  readonly picturesDone?: true;
   /** Open the journey's step the next time the project opens, once. */
   readonly land?: true;
 }
@@ -34,14 +37,14 @@ export interface JourneyRecord {
 /** Where the journey stands: a step screen, the Agent making a step's work, or a step's work ready. */
 export type JourneyStage =
   | "idea" | "mapping"
-  | "look" | "designingHome" | "home" | "designingScreens"
+  | "look" | "designingHome" | "home" | "designingScreens" | "addingPictures"
   | "tree" | "growing" | "review"
   | "running";
 
 /** The view each stage belongs to. */
 export function journeyView(stage: JourneyStage): "map" | "design" | "plan" | "chat" {
   return stage === "idea" || stage === "mapping" ? "map"
-    : stage === "look" || stage === "designingHome" || stage === "home" || stage === "designingScreens" ? "design"
+    : stage === "look" || stage === "designingHome" || stage === "home" || stage === "designingScreens" || stage === "addingPictures" ? "design"
       : stage === "running" ? "chat" : "plan";
 }
 
@@ -56,6 +59,8 @@ export function journeyStage(flow: WorkFlow, record: Pick<JourneyRecord, "skippe
     if (flow.mindmap.mindMaps === 0) return asked?.step === "mindmap" ? "mapping" : "idea";
     if (asked?.step === "mindmap" && asked.settled !== true) return "mapping";
   }
+  // ADR-494: pictures asked for once there are screens are in the making until their request settles, even for a design made by hand.
+  if (asked?.step === "pictures" && asked.settled !== true && flow.design.designs > 0) return "addingPictures";
   if (!skipped.has("design")) {
     if (flow.design.designs === 0) return asked?.step === "home" ? "designingHome" : "look";
     if (asked?.step === "home") return asked.settled === true ? "home" : "designingHome";
@@ -71,7 +76,7 @@ export function journeyMark(step: JourneyRequest["step"], flow: WorkFlow, design
   return step === "mindmap" ? flow.mindmap.mindMaps : step === "tree" ? 0 : designs.reduce((total, { revision }) => total + revision, 0);
 }
 
-/** Whether the step the human asked for is made: its work changed (the tree: a plan exists) and the Agent is not working. */
+/** Whether the step the human asked for is made: its work changed (the tree: a plan exists) and no agent is working on it. */
 export function journeyRequestMade(request: JourneyRequest, flow: WorkFlow, mark: number, busy: boolean): boolean {
   if (request.step === "tree") return flow.plan.state !== "notStarted";
   return !busy && mark > request.before;
@@ -115,21 +120,43 @@ export type JourneyLook =
   | { readonly kind: "template"; readonly id: string; readonly name: string }
   | { readonly kind: "fresh" };
 
+/** Feels the Look step offers: moods of the theme catalog (ADR-484), whose themes the Agent browses by mood. */
+export const JOURNEY_MOODS = ["minimal", "calm", "bold", "playful", "elegant", "cozy", "techy", "professional"] as const;
+export type JourneyMood = typeof JOURNEY_MOODS[number];
+/** The feel the human gave the look; neither part leaves it to the Agent. */
+export interface JourneyFeel {
+  readonly mood?: JourneyMood | undefined;
+  readonly mode?: "light" | "dark" | undefined;
+}
+
+/** The theme in words: the Agent picks it, to the feel the human gave, so the step never stops to ask (ADR-494). */
+function themeWords(feel: JourneyFeel | undefined): string {
+  const kind = [feel?.mood, feel?.mode].filter((word) => word !== undefined).join(", ");
+  return kind === "" ? "Pick its theme yourself." : `Pick its theme yourself: a ${kind} one.`;
+}
+
 const featuresOf = (flow: WorkFlow): string => flow.mindmap.latest === undefined ? "" : ` for the features in Diagrams/${flow.mindmap.latest.name}`;
 const about = (text: string | undefined): string => text === undefined || text.trim() === "" ? "" : `${text.trim()}\n\n`;
 
-/** The words that ask for the Home screen alone, from the starting point the human chose. */
-export function homeScreenWords(look: JourneyLook, flow: WorkFlow, description?: string): string {
+/** The words that ask for the Home screen alone, from the starting point and the feel the human chose. */
+export function homeScreenWords(look: JourneyLook, flow: WorkFlow, description?: string, feel?: JourneyFeel): string {
   const features = featuresOf(flow);
   const ask = look.kind === "template" ? `Design the Home screen first, starting from the ${look.name} template (${look.id})${features}.`
     : `Design the Home screen first, as a new design with a look of its own${features}.`;
-  return `${about(description)}${ask} ${ONE_STEP}`;
+  return `${about(description)}${ask} ${themeWords(feel)} ${ONE_STEP}`;
 }
 
-/** The words that ask for the rest of the screens, in the Home screen's look. */
+const designOf = (flow: WorkFlow): string => flow.design.latest === undefined ? "the design" : `Designs/${flow.design.latest.name}`;
+
+/** The words that ask for the rest of the screens, in the Home screen's look, side by side; pictures wait for their own step. */
 export function otherScreensWords(flow: WorkFlow): string {
-  const design = flow.design.latest === undefined ? "the design" : `Designs/${flow.design.latest.name}`;
-  return `Design the other screens of ${design} in the Home screen's look${featuresOf(flow)}. ${ONE_STEP}`;
+  return `Design the other screens of ${designOf(flow)} in the Home screen's look${featuresOf(flow)}, side by side: one design Task per screen. `
+    + `Leave pictures as slots for later. ${ONE_STEP}`;
+}
+
+/** The words that ask for the pictures the screens left as slots. */
+export function picturesWords(flow: WorkFlow): string {
+  return `Fill the picture slots in ${designOf(flow)} with pictures made for this project: one design Task per screen that has them. ${ONE_STEP}`;
 }
 
 /** The words that ask for the plan as a feature tree, from whatever the earlier steps made. */
@@ -154,7 +181,7 @@ function storage(): Storage | undefined {
 }
 
 const SKIPS: readonly JourneySkip[] = ["mindmap", "design", "screens", "tree"];
-const ASKED: readonly JourneyRequest["step"][] = ["mindmap", "home", "screens", "tree"];
+const ASKED: readonly JourneyRequest["step"][] = ["mindmap", "home", "screens", "pictures", "tree"];
 
 /** A stored record, or nothing when it does not read as one. */
 function parseRecord(value: unknown): JourneyRecord | undefined {
@@ -169,7 +196,8 @@ function parseRecord(value: unknown): JourneyRecord | undefined {
     ? { step: asked["step"] as JourneyRequest["step"], before: asked["before"], ...(asked["settled"] === true ? { settled: true as const } : {}) }
     : undefined;
   return { status, skipped, ...(requested === undefined ? {} : { requested }),
-    ...(entry["screensDone"] === true ? { screensDone: true as const } : {}), ...(entry["land"] === true ? { land: true as const } : {}) };
+    ...(entry["screensDone"] === true ? { screensDone: true as const } : {}), ...(entry["picturesDone"] === true ? { picturesDone: true as const } : {}),
+    ...(entry["land"] === true ? { land: true as const } : {}) };
 }
 
 function readAll(): Readonly<Record<string, JourneyRecord>> {

@@ -6,7 +6,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import type { ProjectDesignTemplateEntry, ProjectDesignTemplatesView } from "../core/project-designs.js";
 import type { WorkFlow } from "./flow-steps.js";
-import type { JourneyLook, JourneyMark } from "./project-journey.js";
+import { JOURNEY_MOODS, type JourneyFeel, type JourneyLook, type JourneyMark, type JourneyMood } from "./project-journey.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import "./project-journey.css";
 
@@ -75,7 +75,7 @@ export interface JourneyScreenProps {
     readonly picture?: (template: string, signal: AbortSignal, screen?: string) => Promise<Blob> } | undefined;
   readonly onConnect?: (() => void) | undefined;
   /** Sends this step's request; resolves whether it was sent. */
-  readonly onAct: (input: { readonly description?: string; readonly look?: JourneyLook }) => Promise<boolean>;
+  readonly onAct: (input: { readonly description?: string; readonly look?: JourneyLook; readonly feel?: JourneyFeel }) => Promise<boolean>;
   readonly onSkip: () => void;
   readonly onOpenChat: () => void;
   readonly onLeave: () => void;
@@ -186,9 +186,44 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
   </>;
 }
 
-/** Step 2: a ready-made design or a brand-new look, then the Home screen first. */
+const MOOD_WORDS: Readonly<Record<JourneyMood, string>> = {
+  minimal: "Minimal", calm: "Calm", bold: "Bold", playful: "Playful", elegant: "Elegant", cozy: "Cozy", techy: "Techy", professional: "Professional",
+};
+
+/**
+ * ADR-494: the look's feel, asked here so the Agent picks the theme without stopping to ask. Leaving both at their first choice leaves
+ * the theme to the Agent; the human can switch it later in Design mode's Themes.
+ */
+function FeelChooser({ agentName, feel, onChange }: { readonly agentName: string; readonly feel: JourneyFeel; readonly onChange: (feel: JourneyFeel) => void }) {
+  const name = useId();
+  const own = `${agentName}’s pick`;
+  const modes = [[undefined, "Either"], ["light", "Light"], ["dark", "Dark"]] as const;
+  return <div className="journey-screen__feel">
+    <fieldset>
+      <legend>Feel</legend>
+      <div className="journey-screen__chips">
+        {[undefined, ...JOURNEY_MOODS].map((mood) => <label key={mood ?? "own"} className="journey-screen__chip">
+          <input type="radio" name={`${name}-mood`} checked={feel.mood === mood} onChange={() => onChange({ ...feel, mood })} />
+          <span>{mood === undefined ? own : MOOD_WORDS[mood]}</span>
+        </label>)}
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Light or dark</legend>
+      <div className="journey-screen__chips">
+        {modes.map(([mode, label]) => <label key={label} className="journey-screen__chip">
+          <input type="radio" name={`${name}-mode`} checked={feel.mode === mode} onChange={() => onChange({ ...feel, mode })} />
+          <span>{label}</span>
+        </label>)}
+      </div>
+    </fieldset>
+  </div>;
+}
+
+/** Step 2: a ready-made design or a brand-new look and its feel, then the Home screen first. */
 function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSkip, onLeave, onSelf }: JourneyScreenProps) {
   const [template, setTemplate] = useState<ProjectDesignTemplateEntry>();
+  const [feel, setFeel] = useState<JourneyFeel>({});
   const [about, setAbout] = useState("");
   const { sending, failed, send } = useSend(onAct);
   const blocked = waiting !== undefined || !connected;
@@ -197,8 +232,8 @@ function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSki
   return <>
     <p className="journey-screen__eyebrow">{STEP_NUMBERS.look}</p>
     <h1 id="journey-title">Give it a look</h1>
-    <p className="journey-screen__lead">Start from a ready-made design or a brand-new look. {subject(agentName)} designs the Home screen first,
-      so you see the look before the rest.</p>
+    <p className="journey-screen__lead">Start from a ready-made design or a brand-new look, and give it a feel. {subject(agentName)} designs the
+      Home screen first, so you see the look before the rest.</p>
     {noMap && <label className="journey-screen__field">What is it? <span>(optional)</span>
       <textarea rows={2} value={about} onChange={(event) => setAbout(event.target.value)} />
     </label>}
@@ -209,9 +244,10 @@ function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSki
           blank={{ title: "Brand new", summary: `${subject(agentName)} creates a look of its own for your idea.` }} />
       </Suspense>
     </div>}
+    <FeelChooser agentName={agentName} feel={feel} onChange={setFeel} />
     <div className="journey-screen__actions">
       <button type="button" className="journey-screen__primary" disabled={sending || blocked}
-        onClick={() => void send({ look, ...(noMap && about.trim() !== "" ? { description: about } : {}) })}>
+        onClick={() => void send({ look, feel, ...(noMap && about.trim() !== "" ? { description: about } : {}) })}>
         {sending ? "Sending…" : template === undefined ? "Design the Home screen" : `Design the Home screen from ${template.name}`}
       </button>
       <button type="button" className="journey-screen__secondary" onClick={onSkip}>Skip design</button>

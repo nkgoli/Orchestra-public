@@ -89,7 +89,8 @@ export async function verifyContract() {
           assert.deepEqual(image.inputSchema.required.sort(), ["prompt", "requestKey"]);
           // ADR-403: a generated picture reaches a design once the Task delivers it, named by the Task and its path.
           assert.match(image.description, /name the file in notify_completion\.files\) and name it in the design as deliverable:<this Task's id>\/<that path>, in an Image or behind a Stack or Card/u);
-          assert.match(tools.find(tool => tool.name === "design_screen_write").description, /Check your screen with design_screenshot and fix what looks plain or is hard to read before you finish/u);
+          // ADR-494: the save's warnings catch words that will not read; a screenshot is for a new look's first screen or a layout in doubt.
+          assert.match(tools.find(tool => tool.name === "design_screen_write").description, /Fix the words the save's warnings say will not read; look at the screen with design_screenshot when it is the first of a new look, your Task asks or its layout is in doubt\./u);
         }
         const trace = tools.find(tool => tool.name === "read_trace");
         assert.equal(trace.annotations.readOnlyHint, true);
