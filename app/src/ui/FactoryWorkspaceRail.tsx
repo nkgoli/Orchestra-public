@@ -423,8 +423,8 @@ export function FactoryWorkspaceRail({
         )}
       </div>
       <div className="factory-rail__utility">
-        <button type="button" onClick={onImportProject} aria-label="Import project definition" data-tip="Import a project definition">
-          <FactoryIcon name="file" />
+        <button type="button" onClick={onImportProject} aria-label="Import a project" data-tip="Import a project file or definition">
+          <FactoryIcon name="import" />
           <span className="factory-rail__label">Import</span>
         </button>
         <Suspense fallback={<button type="button" disabled><FactoryIcon name="clock" /><span className="factory-rail__label">Recents</span></button>}><RecentProjects

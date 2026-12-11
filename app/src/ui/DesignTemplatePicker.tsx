@@ -13,12 +13,15 @@ export interface DesignTemplatePickerProps {
   readonly picture?: (template: string, signal: AbortSignal, screen?: string) => Promise<Blob>;
   readonly value: string | undefined;
   readonly onChange: (template: ProjectDesignTemplateEntry | undefined) => void;
+  /** What the first card, the choice without a template, is called; ADR-492's guide calls it a brand-new look. */
+  readonly blank?: { readonly title: string; readonly summary: string };
 }
 
 const DEVICES = { desktop: "Desktop", tablet: "Tablet", phone: "Phone" } as const;
 
 /** Blank and the templates, as one choice. */
-export default function DesignTemplatePicker({ load, picture, value, onChange }: DesignTemplatePickerProps) {
+export default function DesignTemplatePicker({ load, picture, value, onChange,
+  blank = { title: "Blank", summary: "Start with an empty screen." } }: DesignTemplatePickerProps) {
   const [view, setView] = useState<ProjectDesignTemplatesView | "loading" | "failed">("loading");
   const [attempt, setAttempt] = useState(0);
   const [purpose, setPurpose] = useState("");
@@ -55,8 +58,8 @@ export default function DesignTemplatePicker({ load, picture, value, onChange }:
           <label className="design-template-card__blank">
             <span className="design-template-card__picture design-template-card__picture--blank" aria-hidden="true"><span>Aa</span></span>
             <span className="design-template-card__body">
-              <span className="design-template-card__choice"><input type="radio" name="design-template" value="" checked={value === undefined} onChange={() => onChange(undefined)} /><strong>Blank</strong></span>
-              <span className="design-template-card__summary">Start with an empty screen.</span>
+              <span className="design-template-card__choice"><input type="radio" name="design-template" value="" checked={value === undefined} onChange={() => onChange(undefined)} /><strong>{blank.title}</strong></span>
+              <span className="design-template-card__summary">{blank.summary}</span>
             </span>
           </label>
         </li>

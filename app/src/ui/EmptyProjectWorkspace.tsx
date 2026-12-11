@@ -1,4 +1,4 @@
-/** Provide project creation, definition import, recents and settings before a project is selected; all durable operations use the supplied registry callbacks. */
+/** Provide project creation, import (ADR-491), recents and settings before a project is selected; all durable operations use the supplied registry callbacks. */
 import { lazy, Suspense, useCallback, useState } from "react";
 import {
   projectFolderFailureReason,
@@ -6,6 +6,7 @@ import {
   type RegisteredProject,
 } from "../core/project-registry.js";
 import { useProjectEntry } from "./project-creation.js";
+import { useProjectImport } from "./ProjectImportChooser.js";
 import { FactoryWorkspaceDialogs } from "./FactoryWorkspaceDialogs.js";
 import { FactoryWorkspaceRail } from "./FactoryWorkspaceRail.js";
 import { ApplicationMenuBar } from "./ApplicationMenuBar.js";
@@ -77,6 +78,9 @@ export function EmptyProjectWorkspace({
 }: EmptyProjectWorkspaceProps) {
   const { editor, setEditor, ...entry } = useProjectEntry(registry.projects.map(({ name }) => name),
     { createProject: onCreateProject, importProjectDefinition: onImportProject });
+  // ADR-491: one Import… for a project file or a definition.
+  const projectImport = useProjectImport({ projectArchive, openDefinition: entry.openImport, onOpenProject: onSelectProject,
+    knownProject: (projectId) => registry.projects.some(({ id }) => id === projectId) });
   const [folder, setFolder] = useState<{ readonly progress?: ProjectCreationProgressValue | null; readonly failure?: string }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support">("personalization");
@@ -115,8 +119,8 @@ export function EmptyProjectWorkspace({
   };
 
   return (
-    <ApplicationMenuBar disabled={recentsOpen || settingsOpen || editor !== undefined}
-      actions={{ newProject: entry.create, importProject: entry.openImport, recentProjects: () => setRecentsOpen(true),
+    <ApplicationMenuBar disabled={recentsOpen || settingsOpen || editor !== undefined || projectImport.opened}
+      actions={{ newProject: entry.create, importProject: projectImport.open, recentProjects: () => setRecentsOpen(true),
         ...(onOpenProjectFolder === undefined ? {} : { openFolder: () => void openFolder() }),
         settings: () => openSettings(), appearance: () => openSettings(), support: () => openSettings("data-support"), applicationInfo: () => openSettings("general") }}>
     <div className="factory-workspace factory-workspace--setup factory-workspace--empty">
@@ -133,7 +137,7 @@ export function EmptyProjectWorkspace({
         onDeleteProject={onDeleteProject}
         {...(projectArchive === undefined ? {} : { projectArchive })}
         onCreateProject={entry.create}
-        onImportProject={entry.openImport}
+        onImportProject={projectImport.open}
         onShowSetup={() => undefined}
         onShowSettings={() => openSettings()}
         onSelectChannel={() => undefined}
@@ -152,11 +156,11 @@ export function EmptyProjectWorkspace({
           {firstProject ? (
             <p>{onOpenProjectFolder
               ? "Create a new workspace or open a folder you already use."
-              : "Create a new workspace or import an Orchestra project definition."}</p>
+              : "Create a new workspace or import a project."}</p>
           ) : (
             <p>{projects.length > 0
               ? "Open a project to look around, or resume it to let its agents work."
-              : "Create a project or import an Orchestra project definition."}</p>
+              : "Create a project or import one."}</p>
           )}
           {!firstProject && projects.length > 0 && (
             <section className="factory-empty-project__recents" aria-labelledby="empty-project-recents">
@@ -192,9 +196,9 @@ export function EmptyProjectWorkspace({
               <FactoryIcon name="folder" size={16} />
               Open folder…
             </button>}
-            <button type="button" onClick={entry.openImport}>
-              <FactoryIcon name="file" size={16} />
-              Import definition
+            <button type="button" onClick={projectImport.open}>
+              <FactoryIcon name="import" size={16} />
+              Import…
             </button>
           </div>
           {folder?.progress !== undefined && <ProjectCreationProgress progress={folder.progress} />}
@@ -205,8 +209,8 @@ export function EmptyProjectWorkspace({
             </span>
             {firstProject ? (
               <p>
-                <strong>Connect your first agent</strong>
-                Once your project opens, choose Edit → Team setup, then Connect next to the project lead.
+                <strong>Connect your Agent</strong>
+                Your project opens in Project Chat, where you choose the model your Agent runs on.
               </p>
             ) : (
               <p>
@@ -232,6 +236,7 @@ export function EmptyProjectWorkspace({
         onCloseConnection={() => undefined}
         onConnectManaged={() => undefined}
       />
+      {projectImport.chooser}
       {settingsOpen && (
         <Suspense fallback={<div role="status">Opening Settings…</div>}>
           <FactoryWorkspaceSettings

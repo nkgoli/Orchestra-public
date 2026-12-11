@@ -114,6 +114,7 @@ export function FactoryWorkspaceDialogs({
                   <textarea
                     autoFocus
                     rows={10}
+                    disabled={projectPending}
                     value={projectEditor.definition}
                     placeholder='{"schemaVersion":1,"projectName":"Imported project",...}'
                     onChange={(event) =>
@@ -131,6 +132,7 @@ export function FactoryWorkspaceDialogs({
                   <input
                     type="file"
                     accept=".json,application/json"
+                    disabled={projectPending}
                     onChange={(event) => {
                       const file = event.target.files?.[0];
                       if (file === undefined) return;
@@ -179,7 +181,8 @@ export function FactoryWorkspaceDialogs({
             ) : projectEditor.status.length > 0 && (
               <p role="status">{projectEditor.status}</p>
             )}
-            <footer>
+            {/* ADR-328 §1/ADR-491: while a project is prepared its card shows only the stages; Try again follows a failure. */}
+            {!(projectFormless && projectPending) && <footer>
               <button type="button" onClick={onCloseProject} disabled={projectPending}>
                 Cancel
               </button>
@@ -197,7 +200,7 @@ export function FactoryWorkspaceDialogs({
                     ? "Review definition"
                     : "Confirm import"}
               </button>
-            </footer>
+            </footer>}
           </section>
         </div>
       )}

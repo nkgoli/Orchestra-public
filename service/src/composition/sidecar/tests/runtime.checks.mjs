@@ -2740,10 +2740,19 @@ export async function verifyContract() {
       runtime = await startSidecar({ dataRoot: root });
       base = `http://127.0.0.1:${runtime.port}`;
       headers = { "x-orchestra-session": runtime.sessionToken, "content-type": "application/json" };
-      const current = await load();
+      // After a restart the service may commit on its own (the earlier message raises the Agent's attention again), and the
+      // cursor's boundary is read inside the snapshot. Keep a snapshot only when nothing was committed while it was taken: its
+      // boundary is then exactly the feed position read around it.
+      let current, before;
+      for (let attempt = 1; ; attempt += 1) {
+        const start = projectFeedNextPosition(root, "welcome");
+        current = await load();
+        before = projectFeedNextPosition(root, "welcome");
+        if (before === start) break;
+        assert.ok(attempt < 20, "a snapshot with no concurrent commit within 20 loads");
+      }
       assert.ok(current.projection.committed.some(entry => entry.body === "history-before-restart"));
       assert.equal(typeof current.feedCursor, "string");
-      const before = projectFeedNextPosition(root, "welcome");
       await post(current, "message-between-snapshot-and-subscription");
       const through = projectFeedNextPosition(root, "welcome");
       const expectedCount = through - before;

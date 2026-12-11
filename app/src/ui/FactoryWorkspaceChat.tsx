@@ -72,6 +72,10 @@ const PlanWelcome = lazy(async () => {
   const module = await import("./PlanWelcome.js");
   return { default: module.PlanWelcome };
 });
+const ConnectAgentWelcome = lazy(async () => {
+  const module = await import("./PlanWelcome.js");
+  return { default: module.ConnectAgentWelcome };
+});
 const DeliveredFilesCard = lazy(async () => {
   const module = await import("./DeliveredFilesCard.js");
   return { default: module.DeliveredFilesCard };
@@ -153,6 +157,12 @@ export interface FactoryWorkspaceChatProps {
   readonly onOpenPlan?: () => void;
   /** A new project's starter: shows the mind map in Plan mode, entering it when needed. */
   readonly onStartPlan?: (view?: import("./plan-tabs.js").PlanView) => void;
+  /** ADR-491: opens the Connect dialog for the Agent, which the welcome offers while the Agent has no model. */
+  readonly onConnectAgent?: (() => void) | undefined;
+  /** ADR-492: starts the guided journey again, which the welcome offers while the project has no work. */
+  readonly onGuidedStart?: (() => void) | undefined;
+  /** ADR-492: the guided journey is on, so the welcome's starters stay away; the Connect card still shows. */
+  readonly journeyActive?: boolean | undefined;
   /** ADR-355: the project's folder already held code when it was opened; its welcome offers Map this code. */
   readonly codeOrigin?: "existingFolder" | undefined;
   readonly canvases?: readonly CanvasProjection[];
@@ -245,6 +255,9 @@ export function FactoryWorkspaceChat({
   humanWaitDefaults,
   onOpenPlan,
   onStartPlan,
+  onConnectAgent,
+  onGuidedStart,
+  journeyActive = false,
   codeOrigin,
   canvases = [],
   showProvisional,
@@ -370,8 +383,11 @@ export function FactoryWorkspaceChat({
   );
   // Until you first write to the Agent, the conversation invites you to design the project with it in Plan
   // mode before building it. It shows only when the whole conversation is loaded.
-  const welcome = canSend && !directRecipient && visibleOutgoing.length === 0 && onLoadEarlier === undefined &&
+  const welcome = !journeyActive && canSend && !directRecipient && visibleOutgoing.length === 0 && onLoadEarlier === undefined &&
     !conversationEntries.some((entry) => entry.kind === "message" && entry.author.kind === "human");
+  // ADR-491: while the resumed project's Agent has no model, the welcome asks for one first, and its runtime line yields to it.
+  const connectAgent = onConnectAgent !== undefined && manager !== undefined && manager.runtimeKind === undefined &&
+    canSend && !directRecipient && !projectSuspended && !projectControlsUnavailable;
   const managerActivity = agentActivity?.agents.find((entry) =>
     entry.responsibility === "manager" && (manager === undefined || entry.agent.id === manager.id),
   );
@@ -651,7 +667,7 @@ export function FactoryWorkspaceChat({
                 : { onOpenActivity: () => onSelectAgent(managerActivity.agent.id) })}
               {...(lineHold === undefined ? {} : { hold: lineHold })}
             />
-          ) : (
+          ) : connectAgent && !sending ? null : (
             <Suspense fallback={null}>
               <ManagerCommunicationStatus
                 actorName={manager?.name ?? "Agent"}
@@ -665,7 +681,7 @@ export function FactoryWorkspaceChat({
             </Suspense>
           )}
           {/* What waits on the human is a flyout on the message box, like Codex and Claude. */}
-          {(welcome || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
+          {(welcome || connectAgent || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
             workItems?.some((item) => item.takeover !== undefined || item.recovery === "needsYou") === true || (agentQuestions?.length ?? 0) > 0) && (
             <Suspense fallback={null}>
               <ChatActionFlyout plan={projectPlan} workItems={workItems} questions={agentQuestions} defaults={humanWaitDefaults} paused={projectSuspended}
@@ -674,8 +690,11 @@ export function FactoryWorkspaceChat({
                 onPlanDecision={commands.decideProjectPlan} onTakeoverDecision={commands.decideTaskTakeover} onReset={commands.resetProject}
                 onQuestionAnswer={commands.answerAgentQuestion} onOpenPlan={onOpenPlan}
                 onOpenPreview={previewLaunch?.onOpen} onLoadScreenshot={commands.loadEvidenceImage} onLoadDesign={loadDesign} onOpenDesign={onOpenDesign}
-                welcome={welcome ? <Suspense fallback={null}>
+                welcome={connectAgent ? <Suspense fallback={null}>
+                  <ConnectAgentWelcome agentName={manager.name} onConnect={onConnectAgent} />
+                </Suspense> : welcome ? <Suspense fallback={null}>
                   <PlanWelcome draft={draft} draftSource={draftSource} onDraft={(prompt) => onDraftChange(prompt)} onOpenPlan={onOpenPlan}
+                    onGuidedStart={onGuidedStart}
                     onStart={() => { onStartPlan?.(); composerInput.current?.focus(); }}
                     onMapCode={codeOrigin === "existingFolder" && commands.decideProjectPlan !== undefined && !projectSuspended && !projectControlsUnavailable &&
                       (projectPlan === undefined || isEmptyPlan(projectPlan)) ? async (ops) => {

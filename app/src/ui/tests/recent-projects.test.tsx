@@ -132,7 +132,7 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         const dialog = container.querySelector("dialog")!;
         expect(dialog.open).toBe(true);
         expect(dialog.querySelector('[aria-label="New project"]')).toBeNull();
-        expect(dialog.querySelector('[aria-label="Import project definition"]')).toBeNull();
+        expect(dialog.querySelector('[aria-label="Import a project"]')).toBeNull();
         expect(trigger.getAttribute("aria-controls")).toBe(dialog.id);
         expect(document.activeElement).toBe(button("Alpha — 2 need attention"));
         expect(container.querySelectorAll(".factory-recents__card")).toHaveLength(2);
@@ -202,7 +202,7 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         expect(onSelectChannel).toHaveBeenLastCalledWith({ kind: "agent", agentId: "agent-1" });
         // Each conversation and utility keeps its name for assistive technology and a description beside the strip.
         for (const [name, tip] of [["Project Chat", "Project Chat"], ["Work", "Work: the Tasks and how they stand"],
-          ["Team setup", "Team setup: the agents and their models"], ["Import project definition", "Import a project definition"],
+          ["Team setup", "Team setup: the agents and their models"], ["Import a project", "Import a project file or definition"],
           ["Recents", "Recent projects"], ["Settings", "Settings"]]) {
           expect(button(name!).getAttribute("data-tip")).toBe(tip);
         }
@@ -270,7 +270,7 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         expect(props.onCreateProject).toHaveBeenCalledOnce();
         expect(container.querySelector("dialog")).toBeNull();
 
-        act(() => button("Import project definition").click());
+        act(() => button("Import a project").click());
         expect(props.onImportProject).toHaveBeenCalledOnce();
         expect(container.querySelector("dialog")).toBeNull();
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
@@ -335,7 +335,7 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         }
         // P10UX-42 moved these actions outside the native modal's interactive subtree.
         expect(dialog.open).toBe(true);
-        for (const name of ["New project", "Import project definition"]) {
+        for (const name of ["New project", "Import a project"]) {
           expect(dialog.contains(button(name)), name).toBe(false);
         }
         expect(dialog.querySelector('[role="status"]')?.textContent).toBe("Deleting project…");

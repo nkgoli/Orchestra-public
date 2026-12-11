@@ -48,6 +48,7 @@ import { projectWorkspaceBranchKey, type ProjectWorkspaceDirectory, type Project
 import ProjectCodeBrowser from "../ProjectCodeBrowser.js";
 import ProjectFolderSelector from "../ProjectFolderSelector.js";
 import { reviewProjectDefinition } from "../project-creation.js";
+import { readJourney } from "../project-journey.js";
 import { FakeProjectGitChanges, gitChangeFixture, gitChangesSummaryFixture } from "../../../../testkit/ui/fake-project-git-changes.js";
 import { GitChangesCard } from "../GitChangesCard.js";
 import { CommitDiff, ProjectCommitHistory } from "../ProjectCommitHistory.js";
@@ -303,6 +304,10 @@ const workspaceManager = {
   role: "Project Manager",
   color: "#6656d9",
 };
+
+/** ADR-491: an Agent with a model; one without is asked to connect before the welcome's starters. */
+const connectedWorkspaceManager = { ...workspaceManager, runtimeKind: "codex-cli" as const, configuredModel: "test-model",
+  executionBackendId: "acp-runtime" };
 
 const workspaceConsultant = {
   id: "agent-eli",
@@ -2196,7 +2201,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         act(() => button("File").click());
         expect(container.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe("File");
         expect([...container.querySelectorAll('[role="menu"] [role="menuitem"]')].map((entry) => entry.textContent))
-          .toEqual(expect.arrayContaining(["New project", "Import definition…", "Recent projects"]));
+          .toEqual(expect.arrayContaining(["New project", "Import…", "Recent projects"]));
 
         await act(async () => [...container.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find((item) => item.textContent === "New project")!.click());
         expect(container.querySelector('[role="menu"]')).toBeNull();
@@ -2208,7 +2213,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
 
         act(() => button("File").click());
 
-        act(() => button("Import definition…").click());
+        // ADR-491: without native project-file dialogs, Import… opens the definition review itself.
+        act(() => button("Import…").click());
         expect(container.textContent).toContain("Review definition");
         expect(api.importProjectDefinition).not.toHaveBeenCalled();
 
@@ -2585,7 +2591,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
 
         act(() => button("Close project editor").click());
 
-        act(() => button("Import project definition").click());
+        act(() => button("Import a project").click());
         expect(container.querySelector('[role="dialog"]')?.textContent).toContain("Import project definition");
 
         act(() => button("Close project editor").click());
@@ -2593,7 +2599,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         act(() => button("Recents").click());
         const picker = container.querySelector(".factory-recents__popover")!;
         expect(picker.querySelector('[aria-label="New project"]')).toBeNull();
-        expect(picker.querySelector('[aria-label="Import project definition"]')).toBeNull();
+        expect(picker.querySelector('[aria-label="Import a project"]')).toBeNull();
         expect(picker.querySelector('[aria-label="Recent projects"]')).not.toBeNull();
 
         act(() => button("Close recent projects").click());
@@ -2619,7 +2625,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(dialog.querySelector<HTMLProgressElement>('progress[aria-label="Files copied"]')?.value).toBe(1);
         expect(dialog.textContent).toContain("1 of 4 files copied");
         expect(button("Close project editor").disabled).toBe(true);
-        expect(dialog.querySelector<HTMLButtonElement>("footer .is-primary")!.disabled).toBe(true);
+        // ADR-328 §1/ADR-491: only the stages show while it is prepared; Try again follows a failure.
+        expect(dialog.querySelector("footer")).toBeNull();
 
         await act(async () => newProjectButton().click());
         expect(createProject).toHaveBeenCalledOnce();
@@ -2818,7 +2825,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(dialog()?.querySelector<HTMLProgressElement>('progress[aria-label="Files checked"]')?.value).toBe(2);
         expect(dialog()?.textContent).toContain("2 of 5 files checked");
         expect(button("Close project editor").disabled).toBe(true);
-        expect(dialog()!.querySelector<HTMLButtonElement>("footer .is-primary")!.disabled).toBe(true);
+        expect(dialog()!.querySelector("footer")).toBeNull();
         expect(button("File").disabled).toBe(true);
         await act(async () => finishOpen());
         expect(dialog()).toBeNull();
@@ -3700,7 +3707,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           commands: commands({ importProjectDefinition }),
         });
 
-        act(() => button("Import project definition").click());
+        act(() => button("Import a project").click());
         const definition = JSON.stringify({
           schemaVersion: 1,
           projectName: "Imported Project",
@@ -4052,8 +4059,9 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         await import("../ProjectDiagrams.js");
         await import("../WorkHierarchyView.js");
         const sendMessage = vi.fn();
+        const connected = connectedWorkspaceManager;
         renderCockpit({
-          projection: { ...projection([]), workspaceTeam: { manager: workspaceManager, consultants: [] },
+          projection: { ...projection([]), workspaceTeam: { manager: connected, consultants: [] },
             workHierarchy: { asOfPosition: "jira:42", truncated: false, items: [], blankPlan: blankWorkPlan() } },
           commands: commands({ sendMessage }),
           initialWorkspacePresentation: { ...workspacePresentation, canvasCollapsed: true },
@@ -4131,10 +4139,26 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         // Once the human has written to the Agent, the project is under way and the welcome is gone.
         const said: MessageEntry = { ...managerMessage, messageId: "human-first", eventId: "human-first-event", author: { kind: "human", displayName: "You" },
           body: "Mind map a game idea with a pirate crew." };
-        await act(async () => { renderCockpit({ projection: { ...projection([said]), workspaceTeam: { manager: workspaceManager, consultants: [] } },
+        await act(async () => { renderCockpit({ projection: { ...projection([said]), workspaceTeam: { manager: connected, consultants: [] } },
           commands: commands({ sendMessage }) }); await vi.dynamicImportSettled(); });
         expect(container.textContent).toContain("Mind map a game idea with a pirate crew.");
         expect(card()).toBeNull();
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("ADR-491/STAFF-130/UI-157: Project Chat asks for the Agent's model first and opens Team setup's Connect dialog", async () => {
+        await import("../PlanWelcome.js");
+        renderCockpit({
+          projection: { ...projection([]), workspaceTeam: { manager: workspaceManager, consultants: [] },
+            managerCommunication: { state: "failed", observedAt: NOW, reasonCode: "PROJECT_RUNTIME_BINDING_MISSING" },
+            workHierarchy: { asOfPosition: "jira:42", truncated: false, items: [], blankPlan: blankWorkPlan() } },
+          initialWorkspacePresentation: { ...workspacePresentation, canvasCollapsed: true },
+        });
+        await act(async () => { await vi.dynamicImportSettled(); });
+        expect(container.querySelector(".factory-chat__welcome-card h2")?.textContent).toBe("Connect your Agent");
+        expect(container.textContent).not.toContain("Maya's runtime is not ready");
+        expect(container.querySelector(".factory-connect-dialog")).toBeNull();
+        await act(async () => { button("Connect Maya").click(); await vi.dynamicImportSettled(); });
+        expect(container.querySelector(".factory-connect-dialog h2")?.textContent).toBe("Connect Maya");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("UI-171/ADR-355: a folder opened with code offers Map this code; one click is the human's Existing code plan, and Plan mode opens on its phases", async () => {
@@ -4145,7 +4169,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const sendMessage = vi.fn();
         const decideProjectPlan = vi.fn(async (_decision: import("../../core/project-plan.js").ProjectPlanDecision) => false);
         const opened = (plan: import("../../core/project-plan.js").WorkPlanProjection, codeOrigin?: "existingFolder") => ({ ...projection([]),
-          ...(codeOrigin === undefined ? {} : { codeOrigin }), workspaceTeam: { manager: workspaceManager, consultants: [] },
+          ...(codeOrigin === undefined ? {} : { codeOrigin }), workspaceTeam: { manager: connectedWorkspaceManager, consultants: [] },
           workHierarchy: { asOfPosition: "jira:42", truncated: false, items: [], ...(plan.version === 0 ? { blankPlan: plan } : { plan }) } });
         renderCockpit({ projection: opened(blankWorkPlan(), "existingFolder"), commands: commands({ sendMessage, decideProjectPlan }),
           initialWorkspacePresentation: { ...workspacePresentation, canvasCollapsed: true } });
@@ -4601,7 +4625,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const commandSet = commands();
         const startingProjection: ProjectCockpitProjection = {
           ...projection([]),
-          workspaceTeam: { manager: workspaceManager, consultants: [] },
+          workspaceTeam: { manager: connectedWorkspaceManager, consultants: [] },
           managerCommunication: {
             state: "starting",
             observedAt: "2026-08-20T17:00:00.000Z",
@@ -6622,11 +6646,13 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           replaceTeam: vi.fn(), openFolder: vi.fn() })} />));
       const landing = container.querySelector<HTMLElement>('main[aria-labelledby="empty-project-title"]')!;
       expect(landing.querySelector("h1")?.textContent).toBe("Start your first project");
-      expect(landing.textContent).toContain("Edit → Team setup, then Connect next to the project lead");
+      // ADR-491: the project opens in Project Chat, where its Connect card asks for the Agent's model.
+      expect(landing.textContent).toContain("Your project opens in Project Chat, where you choose the model your Agent runs on.");
+      expect(landing.textContent).not.toContain("Team setup");
       expect(landing.textContent).not.toContain("Nothing runs until you resume");
       expect(landing.querySelector(".is-primary")?.textContent?.trim()).toBe("New project");
       const actions = [...landing.querySelectorAll("button")].map(action => action.textContent?.trim());
-      expect(actions).toEqual(seed === "welcome" ? ["New project", "Open folder…", "Import definition"] : ["New project", "Import definition"]);
+      expect(actions).toEqual(seed === "welcome" ? ["New project", "Open folder…", "Import…"] : ["New project", "Import…"]);
       if (seed === "welcome") {
         expect(landing.textContent).toContain("open a folder you already use");
         await act(async () => button("Open folder…").click());
@@ -6634,7 +6660,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         act(() => button("Recents").click());
         expect(recentProject("Welcome")).toBeDefined();
       } else {
-        expect(landing.textContent).toContain("import an Orchestra project definition");
+        expect(landing.textContent).toContain("Create a new workspace or import a project.");
       }
       expect(load).not.toHaveBeenCalled();
       expect(create).not.toHaveBeenCalled();
@@ -6714,7 +6740,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(container.querySelector(".factory-empty-project__actions")?.textContent)
           .toContain("New project");
         expect(container.querySelector(".factory-empty-project__actions")?.textContent)
-          .toContain("Import definition");
+          .toContain("Import…");
         expect(loadProject).not.toHaveBeenCalled();
 
         // ADR-328: New project creates at once; this registry refuses it, so the card reports why and nothing runs.
@@ -6798,7 +6824,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           projectResumeStorage={window.localStorage} projectWorkspaceSelection={{ select }} projectRegistryClientFactory={() => registry} clientFactory={() => client} />));
         const actions = () => container.querySelector(".factory-empty-project__actions")!;
         const openButton = () => [...actions().querySelectorAll("button")].find((entry) => entry.textContent?.trim() === "Open folder…")!;
-        expect([...actions().querySelectorAll("button")].map((entry) => entry.textContent?.trim())).toEqual(["New project", "Open folder…", "Import definition"]);
+        expect([...actions().querySelectorAll("button")].map((entry) => entry.textContent?.trim())).toEqual(["New project", "Open folder…", "Import…"]);
 
         await act(async () => openButton().click());
         expect(select).toHaveBeenCalledExactlyOnceWith("useFolder");
@@ -6886,7 +6912,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       (["empty", "loaded"] as const).flatMap((entry) =>
         (["success", "create-failure", "secret-lookalike", "missing-receipt", "activation-failure",
           "restart-before-create", "restart-after-activate", "recovering", "recovering-after-activate", "navigation", "navigation-failure",
-          "parallel-create", "definition-import", "navigation-before-create", "navigation-round-trip-before-create"] as const)
+          "parallel-create", "definition-import", "definition-import-activation-failure", "navigation-before-create",
+          "navigation-round-trip-before-create"] as const)
           .map((outcome) => [entry, outcome] as const)),
       "P10CREATE-04/UI-105/106/ADR-161: fresh creation activates only its acknowledged exact project and instance",
 
@@ -6956,9 +6983,9 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           diagnostics={diagnostics} serviceRecovering={serviceRecovering} projectWorkspaceSelection={{ select }}
           projectRegistryClientFactory={registryFactory} clientFactory={clientFactory} />;
         await act(async () => { root.render(cockpit()); });
-        if (outcome === "definition-import") {
-
-          act(() => button(entry === "empty" ? "Import definition" : "Import project definition").click());
+        if (outcome === "definition-import" || outcome === "definition-import-activation-failure") {
+          // ADR-491: without native project-file dialogs, Import… opens the definition review itself.
+          act(() => button(entry === "empty" ? "Import…" : "Import a project").click());
           const definition = JSON.stringify({ schemaVersion: 1, projectName: "Imported project", agents: [], workflows: [],
             policyRefs: [], providerRefs: [], channels: [{ id: "project-room", name: "Project Chat" }] });
 
@@ -6970,10 +6997,25 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           expect(importDefinition).toHaveBeenCalledOnce();
           const importedId = importDefinition.mock.calls[0]![0];
           expect(importDefinition.mock.calls[0]![1]).toBe(definition);
+          // ADR-491: the import copies the current team as New project does, then activates exactly the imported project.
+          const importedTeam = importDefinition.mock.calls[0]![5]!;
+          expect(importedTeam).toEqual({ manager: { ...workspaceManager, role: "Manager", id: expect.any(String) }, consultants: [] });
+          expect(importedTeam.manager?.id).not.toBe(workspaceManager.id);
+          expect(activate).toHaveBeenCalledExactlyOnceWith(importedId);
+          // ADR-492: an imported definition takes the guided journey's steps like a new project.
+          expect(readJourney(importedId)).toEqual({ status: "active", skipped: [], land: true });
           expect(resume.selectedProjectId()).toBe(importedId);
           expect(resume.requiresExplicitResume(importedId, "instance-1")).toBe(true);
-          expect(container.textContent).toContain("Project paused");
-          expect(activate).not.toHaveBeenCalled();
+          const fails = outcome === "definition-import-activation-failure";
+          await act(async () => { if (fails) rejectActivation(new Error("PROJECT_ACTIVATION_REJECTED")); else finishActivation(); });
+          // ADR-161 §4: a failed activation leaves the import selected and paused, with its Resume failure.
+          expect(resume.selectedProjectId()).toBe(importedId);
+          expect(resume.requiresExplicitResume(importedId, "instance-1")).toBe(fails);
+          expect(container.textContent?.includes("The project could not be resumed")).toBe(fails);
+          expect(container.textContent?.includes("Project paused")).toBe(fails);
+          expect(container.textContent).not.toContain("could not be imported");
+          expect(catalog.projects.filter(({ id }) => id === importedId)).toHaveLength(1);
+          expect(activate).toHaveBeenCalledOnce();
           expect(create).not.toHaveBeenCalled();
           expect(client.postMessage).not.toHaveBeenCalled();
           expect(client.dispatch).not.toHaveBeenCalled();
@@ -7006,8 +7048,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(dialog().querySelector("progress")?.hasAttribute("value")).toBe(false);
         act(() => report({ stage: "saving" }));
         expect(dialog().textContent).toContain("Saving the project");
-        expect(dialog().querySelector<HTMLButtonElement>("footer .is-primary")!.disabled).toBe(true);
-        await act(async () => dialog().querySelector<HTMLButtonElement>("footer .is-primary")!.click());
+        // ADR-328 §1/ADR-491: the card has no buttons while the project is prepared, so nothing can create it twice.
+        expect(dialog().querySelector("footer")).toBeNull();
         expect(create).toHaveBeenCalledOnce();
         expect(activate).not.toHaveBeenCalled();
         expect(resume.requiresExplicitResume(newId, "instance-1")).toBe(true);
@@ -7122,6 +7164,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           expect(create).toHaveBeenCalledOnce();
           expect(catalog.projects.filter(({ id }) => id === newId)).toHaveLength(1);
           expect(activate).toHaveBeenCalledOnce();
+          // ADR-492: the new project begins its guided journey, opening on its first step once its flow is read.
+          expect(readJourney(newId)?.status).toBe("active");
           expect(resume.requiresExplicitResume("project-1", "instance-1")).toBe(true);
           expect(resume.requiresExplicitResume(newId, "instance-1")).toBe(fails || invalidated);
           expect(resume.requiresExplicitResume(newId, "instance-2")).toBe(true);

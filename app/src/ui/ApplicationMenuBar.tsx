@@ -9,6 +9,7 @@ export interface ApplicationMenuActions {
   readonly newProject?: () => void;
   /** ADR-328: open a chosen folder as its project. */
   readonly openFolder?: () => void;
+  /** ADR-491: one Import… asks whether a project file or a definition is imported. */
   readonly importProject?: () => void;
   readonly recentProjects?: () => void;
   readonly teamSetup?: () => void;
@@ -35,7 +36,7 @@ export interface ApplicationMenuExtra {
 }
 
 const MENUS = [
-  { label: "File", items: [["newProject", "New project"], ["openFolder", "Open folder…"], ["importProject", "Import definition…"], ["recentProjects", "Recent projects"]] },
+  { label: "File", items: [["newProject", "New project"], ["openFolder", "Open folder…"], ["importProject", "Import…"], ["recentProjects", "Recent projects"]] },
   { label: "Edit", items: [["teamSetup", "Team setup"], ["settings", "Settings…"]] },
   { label: "View", items: [["projectChat", "Project Chat"], ["work", "Work"], ["memory", "Memory"], ["appearance", "Appearance…"]] },
   { label: "Help", items: [["support", "Data & support…"], ["applicationInfo", "Application information"], ["shortcuts", "Menu keyboard shortcuts"]] },
