@@ -1,6 +1,6 @@
 /** Checks shared agent-status labels and refuses to reuse readiness after a runtime binding changes. */
 
-import { it, expect } from "vitest";
+import { expect } from "vitest";
 import { AGENT_ACTIVITY_STATUSES, type AgentActivityEntry } from "@orchestra/schemas/wire";
 import type { WorkspaceAgentBinding } from "../../core/project-registry.js";
 import type { AutonomousCodingAgentReadiness } from "../../core/coding-agent-readiness.js";
@@ -18,7 +18,7 @@ const activity: AgentActivityEntry = {
   tasks: [], narrative: [], narrativeTruncated: false,
 };
 
-it("UI-157/NFR-MNT-001: agent-status-presentation scenario", async () => {
+export async function verifyAgentStatusPresentationContract(): Promise<void> {
   await assertUICases(AGENT_ACTIVITY_STATUSES, "UI-152/162: Team setup renders the same projected %s status as Live Agents", (status) => {
     const entry = { ...activity, status };
     expect(teamAgentStatus(agent, entry, false)).toEqual({ status, label: activityStatusLabel(entry) });
@@ -92,4 +92,4 @@ it("UI-157/NFR-MNT-001: agent-status-presentation scenario", async () => {
     const local = { ...agent, runtimeKind: "ollama-local" as const };
     expect(teamAgentStatus(local, { ...activity, agent: local, status: "starting", control: { agentAttemptId: "attempt-1", version: 1 } }, false).label).toBe("Starting local model");
   }, { before: [], after: [] });
-}, 120_000);
+}

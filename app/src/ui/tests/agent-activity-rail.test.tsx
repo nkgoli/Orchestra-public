@@ -17,6 +17,8 @@ import { HumanProjectCommandsClient } from "../../client/human-project-commands.
 import type { HumanProjectCommandResult } from "../../core/human-project-commands.js";
 import { AgentExecutionControlClient } from "../../client/agent-execution-control.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import { verifyAgentStatusAvatarContract } from "./agent-status-avatar.cases.js";
+import { verifyAgentStatusPresentationContract } from "./agent-status-presentation.cases.js";
 import orchestraStyles from "../orchestra.css?inline";
 
 /** One authored rule body, and the media query it sits in, so header layout regressions fail on the shared stylesheet. */
@@ -90,6 +92,8 @@ const scenarioFixture1 = () => {
 }
 
 it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
+  await verifyAgentStatusPresentationContract();
+  await verifyAgentStatusAvatarContract();
   await assertUICase("P10FAILEDRETRY-01/UI-159: failed Task retry preserves exact custody and uncertain command identity", async () => {
     const bootstrap = { serviceBaseUrl: "http://127.0.0.1:43123", sessionAuthorization: "test-task-retry-session",
       contractVersion: "1", serviceVersion: "test", instanceId: "retry-instance" };
