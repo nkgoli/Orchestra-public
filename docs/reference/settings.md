@@ -111,4 +111,4 @@ If the agent tools aren't installed, select **Install agent tools**, or **Use do
   Prompts, chat, credentials, paths, provider content and project data are always left out. The bundle is saved on your computer and never uploaded. Share it only if you choose to.
 - **Project data**
   - **Backups.** Orchestra saves a copy of its database before an update changes it, and puts the copy back if the update fails. You can't make or restore your own backups here yet; see [Data and storage](data-and-storage.md#backups).
-  - **Project definition.** A definition holds configuration only: no runs, messages, Tasks or credentials. **Import definition…** creates a project from one, and so does **File → Import definition…**.
+  - **Project definition.** A definition holds configuration only: no runs, messages, Tasks or credentials. **Import definition…** creates a project from one, and so does **File → Import… → Definition…**. The new project gets a copy of your current team and opens ready on its guided start, like a new project.

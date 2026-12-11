@@ -47,9 +47,9 @@ npm.cmd run dev:refresh
 
 The first build downloads dependencies, builds the app and its local service, and opens **Orchestra Development**. Then:
 
-1. Choose **File → Open folder…** for an existing project, or **File → New project**.
-2. In **Edit → Team setup**, add the Agent and **Connect** it to a model.
-3. Open **View → Project Chat** and describe what you want.
+1. Choose **File → New project**, or **File → Open folder…** for an existing app. The project opens on its guided start.
+2. If the Agent has no model yet, select **Connect** on the first screen and choose one.
+3. Describe what you're building and follow the steps, skipping any you don't need. For a quick change, select **Leave the guide** and ask in **Project Chat**.
 
 [Your first project](docs/get-started/first-project.md) walks through it. If you have a signed release, see [Install a signed release](docs/get-started/install.md#install-a-signed-release).
 

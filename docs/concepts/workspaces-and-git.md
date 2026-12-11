@@ -47,6 +47,19 @@ Pushing to a remote is a separate step that happens only when you ask for it. **
 
 Some work isn't source code: a report, an image or an exported file. A Task with **Project output** delivers those files as a revision of the project's **Output**, kept in the Orchestra data folder. Choosing which revision is the project's current Output is a separate decision. Find deliverables under **Artifacts → Deliverables**.
 
+## Move a project to another computer
+
+A **project file** (`.orchestra-project`) carries a whole project: its conversation, Tasks, plan, designs and history. It doesn't carry the code, which moves through Git.
+
+1. **Export.** In **Recents**, select **Export** on the project's card. A project leaves only when nothing in it is running or open and its folder has no uncommitted changes; the panel says what to finish first. The receipt names the branch and commit to push to your Git remote.
+2. **Import.** On the other computer, clone or pull the repository. Choose **File → Import… → Project file…**, or **Import a project file** in **Recents**, and pick the file. Read what changes when it arrives, select **Choose the code folder**, then **Import**. The project arrives paused, on its guided start's first step without work; resume it when you're ready.
+
+A **definition** is different: it holds a project's name and settings, without history. **File → Import… → Definition…** creates a new project from one, with a copy of your current team, and opens it ready.
+
+![The Import a project dialog. Project file… imports a whole project exported from Orchestra, with its chat, Tasks and plan; its code comes from your Git clone, and it opens paused. Definition… imports a project's name and settings, without history; it opens ready, like a new project.](../images/import-chooser.png)
+
+*File → Import… asks which kind of file you have.*
+
 ## What Orchestra does and doesn't touch
 
 | Orchestra does | Orchestra doesn't |

@@ -19,8 +19,10 @@ Terms used in the app and these docs, in alphabetical order.
 | **Effect certainty** | Whether Orchestra knows an action took effect, didn't, or might have. After a crash, uncertain effects are never repeated blindly. See [Events and state](../architecture/events-and-state.md). |
 | **Event store** | The SQLite database, `orchestra.db`, that records every change as an event. Everything you see is computed from it. |
 | **Evidence** | Check results and other proof of what a Task did. Open it from **Artifacts → Evidence**. |
+| **Feature tree** | The plan as the guided start shows it: phases, each holding the Tasks that build it. See [Project flow](../concepts/project-flow.md#the-guided-start). |
 | **Fence** | A check that refuses an out-of-date command, such as an update from a subagent whose Task was handed to someone else. |
 | **Flag** | A marker on a Task beside its state: **Waiting**, **Blocked**, **At risk** or **Stale**. See [Agents and Tasks](../concepts/agents-and-tasks.md). |
+| **Guided start** | The screens a new or imported project starts on: describe it for a mind map, give it a look, design the Home screen and then the rest, grow the feature tree and start the build. Every step can be skipped. See [Project flow](../concepts/project-flow.md#the-guided-start). |
 | **Input** | A file you attached to a message. Open it from **Artifacts → Inputs**. A Task that cites an input gets a copy when it starts. |
 | **Limit** | An adjustable number such as a retry count, timeout or size. 28 are in **Settings → Limits** and 99 in `limits.json`. See [Limits](limits.md). |
 | **MCP** | [Model Context Protocol](https://modelcontextprotocol.io), the protocol for servers that give agents tools. See [Tools and MCP](../guides/tools-and-mcp.md). |

@@ -2,7 +2,7 @@
 
 This walkthrough builds something new the long way: map the idea, design the screens, agree on a plan, then build it phase by phase. It takes longer than a single request, but you see and shape the product before any code is written. [Project flow](../concepts/project-flow.md) explains why the steps exist.
 
-**Before you start:** open a project with a connected Agent, as in steps 1 and 2 of [Your first project](first-project.md). An empty project works well: **File → New project**.
+**Before you start:** choose **File → New project**. A new project opens on the **guided start**, a screen for each step, each with **Skip**, and this page follows it. If the Agent has no model yet, connect it first, as in step 2 of [Your first project](first-project.md#2-connect-the-agent).
 
 ## The four steps
 
@@ -15,23 +15,27 @@ The top bar shows the project's views as pills: **Chat**, then the numbered step
 | 3 · Plan | Not started → Draft · 3 phases → Waiting for your approval → Approved · 3 phases |
 | 4 · Code | After the plan → Building phase 1 of 3 → Phase 1 of 3 waits for you → Done |
 
-When a step is empty, opening it puts a starting request in the message box, citing the step before it. Edit it or send it as it is. Nothing gates the steps: you can skip one, go back, or start anywhere.
+While the guided start is on, a step with no work yet shows its own screen, with an action and **Skip**. A step's button sends your words to the Agent as your message, asking for that step alone, so you see each result before the next one. Nothing gates the steps: you can skip one, go back, or start anywhere with the pills. Without the guide, opening an empty step puts a starting request in the message box instead.
 
 ```mermaid
 flowchart LR
-    m["1 · Mind map"] -- "you pick an option" --> d["2 · Design"]
-    d -- "you pick an option" --> p["3 · Plan"]
-    p -- "you approve" --> c["4 · Code"]
+    m["1 · Mind map"] -- "next, or skip" --> d["2 · Design"]
+    d -- "next, or skip" --> p["3 · Plan"]
+    p -- "Start building" --> c["4 · Code"]
     c -- "each phase:<br/>you review" --> c
 ```
 
 ## 1. Map the idea
 
-Until you send the Agent its first message, Project Chat shows **Start with a mind map** with three starters: **Plan and execute an app**, **Plan and execute a game** and **Plan and execute research**. Choose one. The Mind map step opens, and the message box holds the start of a sentence, such as "Mind map an app idea for". Finish the sentence and send it. For example:
+The guided start opens on **What are we building?** Describe the product in a sentence or two, or start from **A game**, **An app**, **A website**, **A tool** or **Research**. Then select **Create the mind map**. For example:
 
-> Mind map an app idea for a neighborhood tool library: members borrow drills and ladders, see what's available, and get a reminder when a loan is due.
+> A neighborhood tool library: members borrow drills and ladders, see what's available, and get a reminder when a loan is due.
 
-The Agent maps the people who use the product, what each of them decides, the information they need and what can wait for a later version. Shape it in chat:
+![The guided start's first screen, What are we building?, in a project called Tool Library. A path across the top shows Mind map, Look, Screens, Feature tree and Build. Below the heading are buttons for kinds of project, the description of a neighborhood tool library, and the buttons Create the mind map and Skip the mind map.](../images/guided-start.png)
+
+*The guided start's first screen, with the project described.*
+
+While the Agent works, the screen draws a map taking shape beside the Agent's progress. The Agent maps the people who use the product, what each of them decides, the information they need and what can wait for a later version. Open the chat from its bubble and shape the map:
 
 - "Add a branch for the volunteers who run the library."
 - "Move reminders to a later version."
@@ -40,18 +44,23 @@ The Agent maps the people who use the product, what each of them decides, the in
 
 *A mind map for a tool-lending app, with a branch for ideas that can wait.*
 
-You can also select the **Mind map** pill at any time: with no mind map yet, the message box holds "Mind map this project: its people, its features and its constraints."
+When the map is ready, a bar above it offers **Design the screens** or **Skip design**.
 
 > [!TIP]
-> Opened a folder that already has code? The chat says **This folder already has code** and offers **Map this code** instead. The Agent maps the code as it is into architecture and flow diagrams, then plans its first change for you to review.
+> Opened a folder that already has code? The first screen also offers **Map this code**. The Agent maps the code as it is into architecture and flow diagrams, then plans its first change, and the guide moves on to the feature tree.
 
-When the map is ready, the Agent asks you to choose how to go on, with options in **Waiting on you**. If you don't answer within your wait time, 10 minutes by default, it goes on with the option it proposed.
+> [!NOTE]
+> Left the guide? While the project has nothing made yet, Project Chat's **Start with a mind map** card offers starters that leave the start of a sentence in the message box, and **Step by step** turns the guide back on. Without the guide, the Agent asks you how to go on after the mind map and after the designs, with options in **Waiting on you**. If you don't answer within your wait time, 10 minutes by default, it goes on with the option it proposed.
 
 ## 2. Design the screens
 
-Select **Design**. With no design yet, the message box holds a request such as "Design the screens for the features in Diagrams/tool-library." Send it.
+Select **Design the screens**. **Give it a look** offers two starting points: a ready-made design from the templates, shown with their pictures (**Preview** shows a template's screens), or **Brand new**, a look the Agent creates for your idea. Pick one and select **Design the Home screen**; with a template picked, the button names it. The Agent designs that one screen first, so you see the look before the rest.
 
-The Agent chooses a visual direction, or starts from one of 25 templates with a theme, and writes the screens in HTML and CSS. Each design opens in **Click through**: select links and buttons to move between screens as a person would.
+![The guided start's Give it a look screen. The path shows Mind map done and Look in hand. Under Start from, a Brand new card is selected beside template cards with pictures: SaaS landing, Phone app, a dashboard and a support inbox. Below are Design the Home screen and Skip design.](../images/guided-look.png)
+
+*Give it a look: a template or a brand-new look, with the Home screen first.*
+
+When the Home screen is ready, Design mode opens it, and the bar offers **Design the other screens** or **Skip for now**. The Agent writes the screens in HTML and CSS, in the Home screen's look. Each design opens in **Click through**: select links and buttons to move between screens as a person would.
 
 - **Ask about what you see.** A message you send from Design includes the screen in view: "Make the due date stand out on this screen."
 - **Try other sizes.** **Device** previews the screens at desktop, tablet or phone width without changing the design.
@@ -61,18 +70,22 @@ The Agent chooses a visual direction, or starts from one of 25 templates with a 
 
 *Design mode with a design started from the Dashboard template. The bar shows its revision and who saved it.*
 
-After the designs, the Agent asks you again how to go on. See [Design mode](../guides/design-mode.md) for everything Design can do.
+When the screens are ready, the bar offers **Grow the feature tree**. See [Design mode](../guides/design-mode.md) for everything Design can do.
 
-## 3. Agree on the plan
+## 3. Grow the feature tree
 
-Select **Plan**. With no plan yet, the message box holds a request such as "Plan how to build the screens in Designs/tool-library, in phases." Send it.
+The feature tree is the plan: phases, each with the Tasks that build it. **Grow the feature tree** turns your mind map and screens into one. Select **Create the feature tree**.
 
 The Agent proposes phases of Tasks. Each Task cites the screens and branches it builds. Read the plan in **Phases** as a **Flow**, **List**, **Board** or **Outline**. Phases that don't depend on each other run side by side; a phase waits only for the phases it names.
 
-When the plan is ready, the Plan step says **Waiting for your approval**, and the Plan pill marks what waits on you. Decide in **Waiting on you**:
+When the tree is ready, the Plan step says **Waiting for your approval**, and the bar says **Your feature tree is ready**. Look it over, then:
 
-- **Approve and accept the plan** to start building.
-- **Another round…**, then write a note and select **Send back for another round**, to have the Agent revise it.
+- **Start building** in the bar, or **Approve and accept the plan** in **Waiting on you**, approves it and starts the build. A short card, **Your project is running**, sums up what you made. Select **Watch it build**.
+- **Ask for changes** opens the chat. **Another round…** in **Waiting on you**, then a note and **Send back for another round**, has the Agent revise the tree.
+
+![Plan mode in the Flow layout for Tool Library. Planning waits for review, and three phases follow: Members and catalog, Loans and reminders, and Volunteers and release, each with its tasks. The bar above says Your feature tree is ready, 3 phases, with Start building and Ask for changes.](../images/guided-feature-tree.png)
+
+*The feature tree, ready for your approval.*
 
 You can also edit the plan yourself: the Plan menus add, rename and delete phases and tasks. See [Plans and review](../guides/plans-and-review.md).
 
