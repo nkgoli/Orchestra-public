@@ -2,7 +2,8 @@
  * ADR-492: the guided journey in the workspace. It places the guide on the service's flow projection, opens a new project on its
  * step, sends a step's words only on the human's click, records skips and the step asked for in the journey's presentation cache,
  * and approves Phase 0 only when the human chooses Start building. Its screens load on demand; the workspace renders what this
- * returns.
+ * returns. ADR-494: a step settles only once no agent works on it, since the Agent hands the screens and their pictures to
+ * subagents side by side.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
@@ -14,7 +15,7 @@ import type { useWorkspaceSidebar } from "./use-workspace-sidebar.js";
 import type { JourneyBarProps, JourneyScreenProps } from "./ProjectJourneyViews.js";
 import {
   featureTreeWords, homeScreenWords, journeyMark, journeyPath, journeyRequestMade, journeyScreen, journeyStage, journeyView, mindMapWords,
-  otherScreensWords, readJourney, useJourneyRecord, writeJourney,
+  otherScreensWords, picturesWords, readJourney, useJourneyRecord, writeJourney,
   type JourneyRecord, type JourneyRequest, type JourneySkip, type JourneyStage,
 } from "./project-journey.js";
 
@@ -84,10 +85,13 @@ export function useWorkspaceJourney({ sidebar, designTalk, onResumeProject, conn
 const NEXT_WORDS: Readonly<Record<JourneyStage, string>> = {
   idea: "describe your project", mapping: "your mind map is in the making", look: "give it a look",
   designingHome: "your Home screen is in the making", home: "your Home screen is ready", designingScreens: "the other screens are in the making",
+  addingPictures: "the pictures are in the making",
   tree: "grow the feature tree", growing: "your feature tree is growing", review: "start the build", running: "the build",
 };
 
 const ACTIVE = new Set(["responding", "working", "checking", "recovering"]);
+/** A subagent with work in hand, waiting for its turn included; one that needs attention is not working on the step. */
+const SUBAGENT_ACTIVE = new Set(["starting", "assigned", "responding", "working", "checking", "recovering"]);
 
 /** The project's journey, with its step screen, bar and launch card. */
 export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
@@ -107,7 +111,10 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   const execution = currentManagerExecution(managerEntry, communication);
   // The Agent's turn or Task is under way; a step it was asked for settles only once it ends.
   const busy = communication?.state === "responding" || (managerEntry !== undefined && ACTIVE.has(managerEntry.status));
-  const progress = busy ? agentProgressStep(execution, "Working on it") : undefined;
+  // ADR-494: the Agent hands screens and pictures to subagents, so a step it asked for settles once they are done too.
+  const subagentsBusy = projection.agentActivity?.agents.some((entry) => entry.responsibility === "consultant" && SUBAGENT_ACTIVE.has(entry.status)) === true;
+  const teamBusy = busy || subagentsBusy;
+  const progress = busy ? agentProgressStep(execution, "Working on it") : subagentsBusy ? "Subagents are on it" : undefined;
   const [sent, setSent] = useState<{ readonly projectId: string; readonly step: JourneyRequest["step"]; readonly words: string }>();
   // A view where the human chose to work by hand on this visit; the step screen stays away until they leave it.
   const [byHand, setByHand] = useState<string>();
@@ -126,15 +133,15 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   const mark = flow === undefined || asked === undefined ? 0 : journeyMark(asked.step, flow, summaries);
   useEffect(() => {
     if (record?.status !== "active" || flow === undefined || asked === undefined || asked.settled === true) return;
-    if (!journeyRequestMade(asked, flow, mark, busy)) return;
+    if (!journeyRequestMade(asked, flow, mark, teamBusy)) return;
     update((current) => {
       if (current.requested?.step !== asked.step) return current;
       const { requested: _made, ...rest } = current;
       return asked.step === "home" ? { ...current, requested: { ...asked, settled: true } }
-        : asked.step === "screens" ? { ...rest, screensDone: true } : rest;
+        : asked.step === "screens" ? { ...rest, screensDone: true } : asked.step === "pictures" ? { ...rest, picturesDone: true } : rest;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [record, flow, mark, busy, projectId]);
+  }, [record, flow, mark, teamBusy, projectId]);
 
   // The Home screen opens in Design mode when its design arrives.
   const designCount = flow?.design.designs ?? 0;
@@ -238,8 +245,8 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     const props: JourneyScreenProps = {
       kind: screenKind, working, steps, agentName, progress, flow, connected: manager?.runtimeKind !== undefined, waiting,
       sent: words, onOpenChat: input.openChat, onLeave: leave, onConnect: input.onConnect, templates,
-      onAct: async ({ description, look }) => screenKind === "idea" ? ask("mindmap", mindMapWords(description ?? ""))
-        : screenKind === "look" ? ask("home", homeScreenWords(look ?? { kind: "fresh" }, flow, description))
+      onAct: async ({ description, look, feel }) => screenKind === "idea" ? ask("mindmap", mindMapWords(description ?? ""))
+        : screenKind === "look" ? ask("home", homeScreenWords(look ?? { kind: "fresh" }, flow, description, feel))
           : ask("tree", featureTreeWords(flow, description)),
       onSkip: screenKind === "idea" ? () => skip("mindmap", "design") : screenKind === "look" ? () => skip("design", "plan")
         : () => { skip("tree", "chat"); update((current) => ({ ...current, status: "left" })); },
@@ -279,11 +286,22 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
       case "home": return view === "design" ? { tone: "ready", title: "Your Home screen is ready.", detail: "Design the rest in its look, or move on.",
         actions: [{ label: "Design the other screens", primary: true, onClick: () => void ask("screens", otherScreensWords(flow!)) },
           { label: "Skip for now", onClick: () => skip("screens", "plan") }] } : elsewhere;
-      case "designingScreens": return view === "design" ? { ...working(`${agentSubject} is designing the other screens.`),
+      case "designingScreens": return view === "design" ? { ...working(`${agentSubject} is designing the other screens side by side.`),
         actions: [openChat, { label: "Go on to the feature tree", onClick: () => skip("screens", "plan") }] } : elsewhere;
+      case "addingPictures": return view === "design" ? { ...working(`${agentSubject} is adding the pictures.`),
+        actions: [openChat, { label: "Go on to the feature tree", onClick: () => {
+          update((current) => {
+            const { requested, ...rest } = current;
+            return requested?.step === "pictures" ? { ...rest, picturesDone: true } : current;
+          });
+          go("plan");
+        } }] } : elsewhere;
       case "tree": return view === "design" || view === "map" ? { tone: "ready", title: view === "design" ? "Your screens are ready." : "Next, the feature tree.",
-        detail: "Grow the feature tree: phases, each with the tasks that build it.",
-        actions: [{ label: "Grow the feature tree", primary: true, onClick: () => go("plan") }] } : view === "plan" ? undefined : elsewhere;
+        detail: view === "design" && record?.picturesDone !== true ? "Add their pictures, or grow the feature tree: phases, each with the tasks that build it."
+          : "Grow the feature tree: phases, each with the tasks that build it.",
+        actions: [{ label: "Grow the feature tree", primary: true, onClick: () => go("plan") },
+          ...(view === "design" && record?.picturesDone !== true ? [{ label: "Add the pictures", onClick: () => void ask("pictures", picturesWords(flow!)) }] : [])] }
+        : view === "plan" ? undefined : elsewhere;
       case "growing": return view === "plan" ? working(`${agentSubject} is growing your feature tree.`) : elsewhere;
       case "review": return view === "plan" ? { tone: "ready", title: "Your feature tree is ready.",
         detail: building === "failed" ? "The approval wasn’t recorded. Try again."

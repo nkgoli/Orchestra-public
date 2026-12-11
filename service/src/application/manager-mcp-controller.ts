@@ -605,7 +605,11 @@ export class ManagerMcpController {
         if (args.tokens === true) return projectDesignTokensRead(view);
         // ADR-404: an HTML design reads one screen's markup with the stylesheet when a screen is named.
         const read = projectDesignReadView(view, typeof args.screen === "string" ? args.screen : undefined);
-        return { design: read.design, outline: projectDesignOutline(view), cite: `Designs/${name}`, ...(read.note === undefined ? {} : { note: read.note }) };
+        // ADR-494: the design's current warnings, so a review at a request's join reads words that will not read and links to screens
+        // not designed yet without a screenshot of every screen.
+        const warnings = projectDesignWarnings(state.document);
+        return { design: read.design, outline: projectDesignOutline(view), cite: `Designs/${name}`, ...(warnings.length === 0 ? {} : { warnings }),
+          ...(read.note === undefined ? {} : { note: read.note }) };
       }
       // ADR-485: a design started from a template is a new one. ADR-487: an edit's exact text is its fence, so it names no revision.
       const revisionArgument = command === "design_screen_write" ? args.baseRevision

@@ -375,7 +375,8 @@ export function projectDesignEditReply(name: string, state: DesignWithDocument, 
     : projectDesignPictureSlots(screen.html ?? "").filter(({ picture }) => picture === undefined).map(({ slot }) => slot);
   return { status: "recorded", design: projectDesignSummary(state), cite: `Designs/${name}`, edited: projectDesignEditCount(edit),
     ...(warnings.length === 0 ? {} : { warnings }), ...(open === undefined ? {} : { openSlots: open }),
-    next: `Check it with design_screenshot. To change it again, edit the text as it now stands with design_screen_edit${edit.pictures === undefined ? ""
+    // ADR-494: a screenshot only when the edit moved the layout; the save's warnings cover words that will not read.
+    next: `If its layout changed, check it with design_screenshot. To change it again, edit the text as it now stands with design_screen_edit${edit.pictures === undefined ? ""
       : "; a picture named deliverable:<task>/<path> shows once that Task delivers it"}.` };
 }
 
