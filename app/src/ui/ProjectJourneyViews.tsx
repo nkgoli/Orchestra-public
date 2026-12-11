@@ -282,43 +282,89 @@ function JourneyWorking({ kind, agentName, progress, sent, onOpenChat, onSkip }:
   </>;
 }
 
-/** A mind map drawing itself: a centre and its branches. Decorative. */
+/**
+ * A travelling dot for the waiting pictures: it rides one branch from its start to its end and fades at both ends, again and again.
+ * SVG animation keeps it inside the drawing; the stylesheet hides it under reduced motion.
+ */
+function Spark({ path, begin, dur = 2.6 }: { readonly path: string; readonly begin: number; readonly dur?: number }) {
+  const timing = { dur: `${dur}s`, begin: `${begin}s`, repeatCount: "indefinite" } as const;
+  return <circle className="journey-picture__spark" r={2.6} opacity={0}>
+    <animateMotion {...timing} path={path} calcMode="spline" keyTimes="0;1" keyPoints="0;1" keySplines="0.45 0 0.25 1" />
+    <animate {...timing} attributeName="opacity" values="0;1;1;0" keyTimes="0;0.12;0.82;1" />
+  </circle>;
+}
+
+/**
+ * A mind map taking shape while the Agent works: a pulse leaves the centre, ideas travel out along the branches, each branch
+ * writes its note and sprouts a twig, again and again. Decorative; still under reduced motion.
+ */
 function MapPicture() {
   const branches = [[-120, -54], [-136, 22], [-82, 76], [96, -66], [134, 6], [92, 72]] as const;
-  return <svg className="journey-picture journey-picture--map" viewBox="-180 -110 360 220" aria-hidden="true" focusable="false">
-    {branches.map(([x, y], index) => <g key={index} style={{ ["--i" as string]: index }}>
-      <path className="journey-picture__line" pathLength={100} d={`M0 0 C ${x * 0.5} 0, ${x * 0.5} ${y}, ${x} ${y}`} />
-      <rect className="journey-picture__node" x={x - (x < 0 ? 46 : 0)} y={y - 11} width={46} height={22} rx={11} />
-    </g>)}
+  return <svg className="journey-picture journey-picture--map" viewBox="-196 -112 392 224" aria-hidden="true" focusable="false">
+    <rect className="journey-picture__halo" x={-44} y={-16} width={88} height={32} rx={16} />
+    <rect className="journey-picture__halo journey-picture__halo--late" x={-44} y={-16} width={88} height={32} rx={16} />
+    {branches.map(([x, y], index) => {
+      const path = `M0 0 C ${x * 0.5} 0, ${x * 0.5} ${y}, ${x} ${y}`;
+      const left = x < 0, nodeX = left ? x - 46 : x, middle = nodeX + 23, up = y < 0 || (y < 10 && index % 2 === 0);
+      const twigStart = up ? y - 11 : y + 11, twigEnd = [middle + (left ? -16 : 16), twigStart + (up ? -14 : 14)] as const;
+      return <g key={index} style={{ ["--i" as string]: index }}>
+        <path className="journey-picture__line" pathLength={100} d={path} />
+        <path className="journey-picture__twig" pathLength={100}
+          d={`M${middle} ${twigStart} Q ${middle + (left ? -6 : 6)} ${twigStart + (up ? -10 : 10)} ${twigEnd[0]} ${twigEnd[1]}`} />
+        <circle className="journey-picture__bud" cx={twigEnd[0]} cy={twigEnd[1]} r={3} />
+        <rect className="journey-picture__node" x={nodeX} y={y - 11} width={46} height={22} rx={11} />
+        <rect className="journey-picture__ink" x={nodeX + 9} y={y - 2} width={28} height={4} rx={2} />
+        <Spark path={path} begin={1.4 + index * 0.43} />
+      </g>;
+    })}
     <rect className="journey-picture__centre" x={-44} y={-16} width={88} height={32} rx={16} />
+    <rect className="journey-picture__glint" x={-26} y={-2} width={52} height={4} rx={2} />
   </svg>;
 }
 
-/** A screen being laid out. Decorative. */
+/**
+ * A Home screen assembling itself while the Agent designs: the bar, the hero, the cards and the words arrive in turn, a cursor
+ * places them, the hero tries each swatch's look, then the screen rebuilds. Decorative; still under reduced motion.
+ */
 function ScreenPicture() {
+  const block = (index: number, kind: string) =>
+    <span className={`journey-picture__block journey-picture__${kind}`} style={{ ["--i" as string]: index }} />;
   return <div className="journey-picture journey-picture--screen" aria-hidden="true">
-    <span className="journey-picture__bar" />
-    <span className="journey-picture__hero" />
-    <span className="journey-picture__row"><span /><span /><span /></span>
-    <span className="journey-picture__line-block" />
-    <span className="journey-picture__line-block journey-picture__line-block--short" />
+    <span className="journey-picture__chrome">
+      <span className="journey-picture__dots"><i /><i /><i /></span>
+      <span className="journey-picture__swatches"><i /><i /><i /><i /></span>
+    </span>
+    {block(0, "bar")}
+    <span className="journey-picture__block journey-picture__hero" style={{ ["--i" as string]: 1 }}><i /></span>
+    <span className="journey-picture__row">{block(2, "card")}{block(3, "card")}{block(4, "card")}</span>
+    {block(5, "text")}
+    {block(6, "text journey-picture__text--short")}
+    <span className="journey-picture__cursor" />
   </div>;
 }
 
-/** A tree of phases and their tasks; while growing, it draws itself. Decorative. */
+/**
+ * A tree of phases and their tasks. While it grows, work flows down each branch, each phase lights in turn and each task fills as
+ * it is planned, again and again. Decorative; still under reduced motion.
+ */
 function TreePicture({ growing = false }: { readonly growing?: boolean }) {
   const phases = [-110, 0, 110];
   return <svg className={`journey-picture journey-picture--tree${growing ? " journey-picture--growing" : ""}`} viewBox="-170 -20 340 150"
     aria-hidden="true" focusable="false">
     <rect className="journey-picture__centre" x={-40} y={-12} width={80} height={26} rx={13} />
-    {phases.map((x, index) => <g key={x} style={{ ["--i" as string]: index }}>
-      <path className="journey-picture__line" pathLength={100} d={`M0 14 C 0 34, ${x} 30, ${x} 52`} />
-      <rect className="journey-picture__node" x={x - 34} y={52} width={68} height={22} rx={11} />
-      {[0, 1].map((task) => <g key={task} style={{ ["--i" as string]: index + task + 1 }}>
-        <path className="journey-picture__line" pathLength={100} d={`M${x} 74 L ${x} ${94 + task * 22}`} />
-        <rect className="journey-picture__leaf" x={x - 24} y={88 + task * 22} width={48} height={12} rx={6} />
-      </g>)}
-    </g>)}
+    {phases.map((x, index) => {
+      const branch = `M0 14 C 0 34, ${x} 30, ${x} 52`;
+      return <g key={x} style={{ ["--i" as string]: index }}>
+        <path className="journey-picture__line" pathLength={100} d={branch} />
+        <rect className="journey-picture__node" x={x - 34} y={52} width={68} height={22} rx={11} />
+        {[0, 1].map((task) => <g key={task} style={{ ["--i" as string]: index + task + 1, ["--t" as string]: index * 2 + task }}>
+          <path className="journey-picture__line" pathLength={100} d={`M${x} 74 L ${x} ${94 + task * 22}`} />
+          <rect className="journey-picture__leaf" x={x - 24} y={88 + task * 22} width={48} height={12} rx={6} />
+          {growing && <rect className="journey-picture__plan" x={x - 24} y={88 + task * 22} width={48} height={12} rx={6} />}
+        </g>)}
+        {growing && <Spark path={`${branch} L ${x} 116`} begin={1.6 + index * 0.55} dur={2.4} />}
+      </g>;
+    })}
   </svg>;
 }
 
