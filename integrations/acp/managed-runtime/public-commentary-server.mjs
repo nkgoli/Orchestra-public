@@ -556,7 +556,7 @@ function taskReportFields(completion = false) {
       details: z.string().min(1).max(2_048),
       files: files.optional(),
       required: z.boolean().optional().describe("True only for a required Task check; required checks must pass before completion."),
-      kind: z.enum(["browser"]).optional().describe("browser for a flow you tried in the browser on the Preview: name the flow, say what you did and saw, and cite its screenshots in files. browser_take_screenshot saves under .playwright-mcp/ in your workspace; cite that path, such as .playwright-mcp/checkout-done.png. The phase review shows these checks and screenshots to the human."),
+      kind: z.enum(["browser", "fileInputs"]).optional().describe("browser for a flow you tried in the browser on the Preview: name the flow, say what you did and saw, and cite its screenshots in files. browser_take_screenshot saves under .playwright-mcp/ in your workspace; cite that path, such as .playwright-mcp/checkout-done.png. The phase review shows these checks and screenshots to the human. Use fileInputs only when the check depends solely on the bytes of every file listed in files, including rules, fixtures and scripts. Omit kind for environment-dependent checks."),
     })).max(32).optional().describe("Report checks you performed or could not run. These remain attributed owner observations, not independent verification. Orchestra persists them and generates IDs; no separate checkpoint is needed at completion. Existing explicit selfCheckReport/reviewReport obligations still apply."),
   };
 }

@@ -1,8 +1,8 @@
 /** ADR-300: a finished Task's submitted changes merge into the project branch before the Task closes, through the direct merge (ADR-241). No model, Task or push is involved. ADR-344: the human's checks run first and may hold the merge. */
 import { taskGitHasTarget, type ProjectCheckResult, type WorkItemState } from "../domain/index.js";
 import type { CandidateMergeService, CandidateMergeStatus } from "./candidate-merge.js";
-import type { ProjectCheckService } from "./project-checks.js";
-import type { ProjectGitMergeConflict } from "../ports/index.js";
+import type { ProjectCheckGate, ProjectCheckService } from "./project-checks.js";
+import { parseProjectGitMergeConflict, type ProjectGitMergeConflict, type ProjectGitWorkspacePort } from "../ports/index.js";
 
 /** What happened to a finished Task's submitted changes. */
 export type TaskResultMergeOutcome =
@@ -26,12 +26,23 @@ export interface TaskResultMergeDependencies {
   readonly candidate: (projectId: string, candidateId: string) => Promise<{
     readonly baseCommit: string;
     readonly commitSha: string;
+    readonly treeSha?: string;
     readonly changedPaths?: readonly string[];
   } | undefined>;
   readonly merges: Pick<CandidateMergeService, "read" | "submit">;
   /** ADR-344: the human's checks; absent where a runtime has none. */
   readonly checks?: Pick<ProjectCheckService, "gate">;
+  readonly preview?: NonNullable<ProjectGitWorkspacePort["previewCandidateMerge"]>;
 }
+
+type Candidate = NonNullable<Awaited<ReturnType<TaskResultMergeDependencies["candidate"]>>>;
+type CheckDecision = ProjectCheckGate & { readonly expectedTreeSha?: string }
+  | { readonly status: "conflict"; readonly mergeConflict?: ProjectGitMergeConflict };
+type MergeOptions = {
+  readonly retryBlocked: boolean;
+  /** An explicit acceptance waiting for checks may resume a blocked merge but must not rerun failed checks. */
+  readonly afterChecks?: boolean;
+};
 
 const CANDIDATE_REFERENCE = "artifact:git-candidate:";
 
@@ -46,13 +57,13 @@ export class TaskResultMergeService {
    * `retryBlocked: false`, so a merge that was blocked is reported again instead of rerun on
    * every pass; the Agent's accept_work passes true to try again.
    */
-  merge(state: WorkItemState, options: { readonly retryBlocked: boolean }): Promise<TaskResultMergeOutcome> {
+  merge(state: WorkItemState, options: MergeOptions): Promise<TaskResultMergeOutcome> {
     const candidateId = submittedCandidate(state);
     if (candidateId === undefined) return Promise.resolve({ status: "none" });
     const git = state.executionContract?.git;
     const targetRef = git !== undefined && taskGitHasTarget(git) ? git.targetRef : undefined;
     const run = (this.#queues.get(state.projectId) ?? Promise.resolve()).catch(() => undefined)
-      .then(() => this.#merge(state.projectId, candidateId, options.retryBlocked, targetRef));
+      .then(() => this.#merge(state.projectId, candidateId, options, targetRef));
     this.#queues.set(state.projectId, run);
     void run.finally(() => { if (this.#queues.get(state.projectId) === run) this.#queues.delete(state.projectId); }).catch(() => undefined);
     return run;
@@ -67,39 +78,82 @@ export class TaskResultMergeService {
     if (candidateId === undefined || this.dependencies.checks === undefined) return;
     const candidate = await this.dependencies.candidate(state.projectId, candidateId);
     if (candidate === undefined || candidate.commitSha === candidate.baseCommit || candidate.changedPaths?.length === 0) return;
-    await this.dependencies.checks.gate(state.projectId, candidateId, { rerun: false });
+    await this.#check(state.projectId, candidateId, candidate, false);
+  }
+
+  /** Resolve the prospective tree only for configured checks. A candidate-equivalent tree needs no second run. */
+  async #check(projectId: string, candidateId: string, candidate: Candidate, rerun: boolean,
+    observed?: CandidateMergeStatus): Promise<CheckDecision> {
+    if (this.dependencies.checks === undefined || observed?.status === "merged" || observed?.status === "unchanged") return { status: "pass" };
+    let expectedTreeSha: string | undefined;
+    try {
+      const gate = await this.dependencies.checks.gate(projectId, candidateId, { rerun, preview: async () => {
+        const current = observed ?? await this.dependencies.merges.read(projectId, candidateId);
+        if (current.status === "merged" || current.status === "unchanged") return "skip";
+        const { targetRef, targetCommit } = current;
+        if (targetCommit === candidate.baseCommit) {
+          expectedTreeSha = candidate.treeSha;
+          return "candidate";
+        }
+        if (this.dependencies.preview === undefined) throw new Error("PROJECT_GIT_MERGE_PREVIEW_UNAVAILABLE");
+        const treeSha = await this.dependencies.preview(projectId, candidateId, targetRef, targetCommit);
+        expectedTreeSha = treeSha;
+        return treeSha === candidate.treeSha ? "candidate" : { targetRef, targetCommit, treeSha };
+      } });
+      return expectedTreeSha === undefined ? gate : { ...gate, expectedTreeSha };
+    } catch (error) {
+      if (reasonCode(error) !== "PROJECT_GIT_MERGE_CONFLICT") throw error;
+      const mergeConflict = parseProjectGitMergeConflict(error && typeof error === "object" && "mergeConflict" in error
+        ? error.mergeConflict : undefined);
+      return mergeConflict === undefined ? { status: "conflict" } : { status: "conflict", mergeConflict };
+    }
   }
 
   /** Target-bound results require observed integration even when their commits change only history; checks still follow tree changes. */
-  async #merge(projectId: string, candidateId: string, retryBlocked: boolean, targetRef?: string): Promise<TaskResultMergeOutcome> {
+  async #merge(projectId: string, candidateId: string, options: MergeOptions, targetRef?: string): Promise<TaskResultMergeOutcome> {
     try {
       const candidate = await this.dependencies.candidate(projectId, candidateId);
       if (candidate === undefined) return targetRef === undefined ? { status: "unavailable" }
         : { status: "blocked", candidateId, targetRef, reasonCode: "PROJECT_GIT_MERGE_UNAVAILABLE" };
       const noTreeChanges = candidate.commitSha === candidate.baseCommit || candidate.changedPaths?.length === 0;
       if (noTreeChanges && targetRef === undefined) return { status: "none" };
-      const current = await this.dependencies.merges.read(projectId, candidateId);
-      if (targetRef !== undefined && current.targetRef !== targetRef) {
-        return { status: "blocked", candidateId, targetRef, reasonCode: "PROJECT_GIT_MERGE_CONTRACT_CHANGED" };
+      // A pre-effect race gets one fresh observation and check decision, never a blind submission on the new head.
+      for (let attempt = 0; ; attempt++) {
+        const current = await this.dependencies.merges.read(projectId, candidateId);
+        if (targetRef !== undefined && current.targetRef !== targetRef) {
+          return { status: "blocked", candidateId, targetRef, reasonCode: "PROJECT_GIT_MERGE_CONTRACT_CHANGED" };
+        }
+        if (current.status === "blocked") {
+          const retryMove = current.beforeApply === "targetMoved" || (attempt === 1 && current.beforeApply === "blocked" &&
+            current.reasonCode === "PROJECT_GIT_MERGE_TARGET_CHANGED");
+          if (!retryMove && (!options.retryBlocked || options.afterChecks && !current.beforeApply)) return outcome(current);
+        }
+        let status: CandidateMergeStatus;
+        try {
+          const gate: CheckDecision = noTreeChanges ? { status: "pass" }
+            : await this.#check(projectId, candidateId, candidate, options.retryBlocked && !options.afterChecks && attempt === 0, current);
+          if (gate.status === "waiting") return { status: "waiting", candidateId };
+          if (gate.status === "failed") {
+            const combined = gate.expectedTreeSha !== undefined && gate.expectedTreeSha !== candidate.treeSha;
+            const source = combined ? `Combined tree ${gate.expectedTreeSha} checked against ${JSON.stringify(current.targetRef)} at ${current.targetCommit}.\n` : "";
+            return { status: "blocked", candidateId, reasonCode: "PROJECT_CHECKS_FAILED",
+              targetRef: current.targetRef, targetCommit: current.targetCommit, detail: source + checkFailures(gate.results) };
+          }
+          status = await this.dependencies.merges.submit(projectId, candidateId, {
+            commitSha: candidate.commitSha, targetRef: current.targetRef, targetCommit: current.targetCommit,
+            ...(gate.status === "conflict" ? { conflict: gate }
+              : gate.expectedTreeSha === undefined ? {} : { expectedTreeSha: gate.expectedTreeSha }),
+          });
+        } catch (error) {
+          if (attempt === 0 && reasonCode(error) === "PROJECT_GIT_MERGE_TARGET_CHANGED") continue;
+          throw error;
+        }
+        if (targetRef !== undefined && status.targetRef !== targetRef) {
+          return { status: "blocked", candidateId, targetRef, reasonCode: "PROJECT_GIT_MERGE_CONTRACT_CHANGED" };
+        }
+        if (attempt === 0 && status.status === "blocked" && status.reasonCode === "PROJECT_GIT_MERGE_TARGET_CHANGED") continue;
+        return outcome(status);
       }
-      if (current.status === "blocked" && !retryBlocked) return outcome(current);
-      // ADR-344: changes already in the branch need no checks; the Agent accepting again runs failed checks once more.
-      if (!noTreeChanges && current.status !== "merged" && current.status !== "unchanged") {
-        const gate = await this.dependencies.checks?.gate(projectId, candidateId, { rerun: retryBlocked });
-        if (gate?.status === "waiting") return { status: "waiting", candidateId };
-        if (gate?.status === "failed") return { status: "blocked", candidateId, reasonCode: "PROJECT_CHECKS_FAILED", detail: checkFailures(gate.results) };
-      }
-      let status = await this.dependencies.merges.submit(projectId, candidateId);
-      // The project branch moved between observation and merge, and the merge stopped before
-      // touching anything (ADR-241). Merge once more against the new head.
-      if (status.status === "blocked" && status.reasonCode === "PROJECT_GIT_MERGE_TARGET_CHANGED" &&
-          (targetRef === undefined || status.targetRef === targetRef)) {
-        status = await this.dependencies.merges.submit(projectId, candidateId);
-      }
-      if (targetRef !== undefined && status.targetRef !== targetRef) {
-        return { status: "blocked", candidateId, targetRef, reasonCode: "PROJECT_GIT_MERGE_CONTRACT_CHANGED" };
-      }
-      return outcome(status);
     } catch (error) {
       return { status: "blocked", candidateId, reasonCode: reasonCode(error) };
     }

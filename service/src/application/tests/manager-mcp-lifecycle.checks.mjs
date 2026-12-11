@@ -1444,7 +1444,18 @@ export async function verifyContract() {
     assert.equal((await f.workItems.read(api, workAuthority)).lifecycle, "VERIFYING", "nothing closes while the checks run");
     assert.equal(f.actionCalls.filter(action => action.action === "close").length, 0);
     // ADR-373: the durable command journal gives the kept acceptance back after a restart, exactly as it was kept.
-    assert.deepEqual(keptCheckAcceptances(await f.journal.completed({ tenantId: authority.tenantId, projectId: authority.projectId })), f.keptAcceptances);
+    const history = await f.journal.completed({ tenantId: authority.tenantId, projectId: authority.projectId });
+    assert.deepEqual(keptCheckAcceptances(history), f.keptAcceptances);
+    const [pending] = f.keptAcceptances;
+    const answered = new Set([`project-checks:${pending.sourceId}:${api}`]);
+    assert.deepEqual(keptCheckAcceptances(history, answered), [], "restart cannot retry a post-check refusal on the same Task version");
+    assert.deepEqual(keptCheckAcceptances(history, new Set([pending.sourceId])), [], "a close receipt also settles the pending command");
+    const retry = { ...history.find(record => record.commandId === pending.sourceId),
+      commandId: "manager-mcp:explicit-retry", completedAt: "2099-01-01T00:00:00.000Z" };
+    assert.deepEqual(keptCheckAcceptances([...history, retry], answered), [{ ...pending, sourceId: retry.commandId }],
+      "an earlier refusal leaves a fresh explicit retry pending");
+    assert.deepEqual(keptCheckAcceptances([...history, retry], new Set([`project-checks:${retry.commandId}:${api}`])), [],
+      "a settled retry cannot resurrect a previous waiting acceptance");
     outcome = { status: "blocked", candidateId: "candidate-1", reasonCode: "PROJECT_CHECKS_FAILED", detail: 'Check "Tests" (npm test) failed with exit code 1.' };
     const failed = await f.service().command(authority, turn, "accept_work", { requestId: "accept-after-failure",
       arguments: { workItemId: api, expectedVersion: version, reason: "Reviewed" } });
@@ -1452,6 +1463,8 @@ export async function verifyContract() {
     assert.match(failed.attention, /checks failed/u);
     assert.match(failed.attention, /request_changes/u);
     assert.equal(failed.merge.detail, outcome.detail, "the Agent sees which check failed");
+    assert.deepEqual(keptCheckAcceptances(await f.journal.completed({ tenantId: authority.tenantId, projectId: authority.projectId })), [],
+      "a subsequent explicit refusal also supersedes the original waiting command");
 
     // A team with only the Agent: settlement leaves a result whose checks still run, then settles it once they pass (ADR-356).
     const open = fixture({ projectRepository: repository }, undefined, undefined, true);

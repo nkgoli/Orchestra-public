@@ -1,7 +1,9 @@
 /** Render committed work with local status filtering, tree expansion and on-demand Task detail. */
 
 import { teamAgentLabel } from "../core/subagent.js";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-activity.js";
+import { TaskAge, taskLine, taskStatus, taskTone } from "./task-execution.js";
 import type {
   WorkHierarchyItem,
   WorkHierarchyLifecycle,
@@ -18,6 +20,7 @@ import type { PlanLayout, PlanView } from "./plan-tabs.js";
 
 export interface WorkHierarchyViewProps {
   readonly projection: WorkHierarchyProjection;
+  readonly agentActivity?: AgentActivityProjection | undefined;
   readonly agents: readonly WorkspaceAgent[];
   readonly activeWorkItemRoute?: string;
   /** UI-133: open this item's detail in its own workspace tab. */
@@ -49,6 +52,40 @@ const LIFECYCLE_LABELS: Record<WorkHierarchyLifecycle, string> = {
 };
 
 const LIFECYCLES = Object.keys(LIFECYCLE_LABELS) as WorkHierarchyLifecycle[];
+
+/** Activity is bounded. Never carry a former owner's turn or another snapshot into a Task's status. */
+function useTaskActivity(position: string, activity: AgentActivityProjection | undefined) {
+  return useMemo(() => {
+    const active = new Map<string, { owner: string; task: AgentActivityTask }>();
+    if (activity?.asOfPosition === position) {
+      for (const { agent, tasks } of activity.agents) {
+        for (const task of tasks) active.set(task.id, { owner: task.executionAgentId ?? agent.id, task });
+      }
+    }
+    return (item: WorkHierarchyItem): AgentActivityTask | undefined => {
+      if (item.assignedTo?.kind !== "agent" || item.state === "CLOSED" || item.state === "CANCELLED") return undefined;
+      const match = active.get(item.id);
+      return match?.owner === item.assignedTo.id && match.task.state === item.state ? match.task : undefined;
+    };
+  }, [position, activity]);
+}
+
+function WorkStatus({ item, activity }: { readonly item: WorkHierarchyItem; readonly activity: AgentActivityTask | undefined }) {
+  const stage = LIFECYCLE_LABELS[item.state];
+  return <span className="work-tree__state" data-state={item.state}
+    data-tone={activity && taskTone(activity)} title={`Task stage · ${stage}`}>
+    {activity === undefined ? stage : taskStatus(activity)}
+  </span>;
+}
+
+function WorkExecution({ activity }: { readonly activity: AgentActivityTask }) {
+  const line = taskLine(activity);
+  if (line === undefined && activity.timing === undefined) return null;
+  return <span className="work-execution">
+    {activity.timing !== undefined && <TaskAge className="work-execution__age" timing={activity.timing} />}
+    {line !== undefined && <span className="work-execution__step" title={line}>{line}</span>}
+  </span>;
+}
 
 /**
  * The Work tab's status filter is kept per project, so it survives switching tabs and restarting. It is a
@@ -112,9 +149,9 @@ function WorkStatusFilter({ selected, onChange }: {
     ? LIFECYCLES.filter((state) => selected.includes(state)).map((state) => LIFECYCLE_LABELS[state]).join(", ")
     : `${selected.length} of ${LIFECYCLES.length}`;
   return <details ref={disclosure} className="work-status-filter">
-    <summary>Status: {summary}</summary>
+    <summary title="Filter by saved Task stage">Status: {summary}</summary>
     <fieldset>
-      <legend>Task status</legend>
+      <legend>Task stage</legend>
       <div className="work-status-filter__actions">
         <button type="button" disabled={all} onClick={() => onChange(LIFECYCLES)}>Show all statuses</button>
         <button type="button" disabled={selected.length === 0} onClick={() => onChange([])}>Clear selection</button>
@@ -127,6 +164,7 @@ function WorkStatusFilter({ selected, onChange }: {
           {LIFECYCLE_LABELS[state]}
         </label>)}
       </div>
+      <small>In progress includes queued and paused Tasks.</small>
     </fieldset>
   </details>;
 }
@@ -153,6 +191,7 @@ const OVERLAY_LABELS = {
 /** Display projected Tasks grouped by request (ADR-268/270), or in Plan mode the planning board (ADR-312), opening detail tabs through the supplied callback. */
 export function WorkHierarchyView({
   projection,
+  agentActivity,
   agents,
   activeWorkItemRoute,
   onOpenWorkItem,
@@ -164,6 +203,8 @@ export function WorkHierarchyView({
   onPlanView,
   projectId,
 }: WorkHierarchyViewProps) {
+  const activityFor = useTaskActivity(projection.asOfPosition, agentActivity);
+  const statusPrefix = useId();
   const plan = projection.plan;
   const byPhase = mode === "plan" && plan !== undefined;
   // ADR-268/270: Tasks from one request share one request row, placed where its
@@ -206,6 +247,9 @@ export function WorkHierarchyView({
   /** Render one Task row with server-projected state, ownership and correspondence. */
   const renderNode = (item: WorkHierarchyItem, depth: number): ReactElement => {
     const opened = openIds.has(item.id);
+    const owner = ownerLabel(item);
+    const activity = activityFor(item);
+    const statusId = statusPrefix + item.id;
     return (
       <div
         key={item.id}
@@ -223,6 +267,7 @@ export function WorkHierarchyView({
           className="work-tree__row"
           data-level="task"
           data-opened={opened ? "true" : undefined}
+          data-has-activity={activity === undefined ? undefined : "true"}
           data-attention={item.overlay !== undefined ? "true" : undefined}
         >
           {/* The row itself opens the Task; an opened row is marked, so no second Open button. */}
@@ -230,6 +275,7 @@ export function WorkHierarchyView({
             type="button"
             className="work-tree__disclosure"
             aria-label={`${item.title}, Task ${item.key}${opened ? ", open in a tab" : ""}`}
+            aria-describedby={statusId}
             title={item.title}
             onClick={() => onOpenWorkItem?.(item)}
           >
@@ -238,13 +284,12 @@ export function WorkHierarchyView({
               <span className="work-tree__title">{item.title}</span>
               <span className="work-tree__meta">
                 <span className="work-tree__kind">Task · {item.key}</span>
-                <span className="work-tree__owner">{ownerLabel(item)}</span>
+                <span className="work-tree__owner" title={owner}>{owner}</span>
               </span>
             </span>
-            <span className="work-tree__trail">
-              <span className="work-tree__state" data-state={item.state}>
-                {LIFECYCLE_LABELS[item.state]}
-              </span>
+            <span className="work-tree__trail" id={statusId}>
+              <WorkStatus item={item} activity={activity} />
+              {activity !== undefined && <WorkExecution activity={activity} />}
             </span>
           </button>
         </div>
@@ -348,6 +393,7 @@ export function WorkHierarchyView({
  */
 export function WorkItemDetailView({
   projection,
+  agentActivity,
   workItemId,
   agents,
   loadTaskWorkingSetAudit,
@@ -355,6 +401,7 @@ export function WorkItemDetailView({
   taskUsage,
 }: {
   readonly projection: WorkHierarchyProjection;
+  readonly agentActivity?: AgentActivityProjection | undefined;
   readonly workItemId: string;
   readonly agents: readonly WorkspaceAgent[];
   /** ADR-256: the project-bound usage client for this Task's token view. */
@@ -366,6 +413,8 @@ export function WorkItemDetailView({
   readonly onOpenWorkItem?: (item: WorkHierarchyItem) => void;
 }) {
   const listed = projection.items.find(({ id }) => id === workItemId);
+  const activityFor = useTaskActivity(projection.asOfPosition, agentActivity);
+  const activity = listed === undefined ? undefined : activityFor(listed);
   // ADR-375: a closed Task comes as a summary, and an old one may be left out of the list; its details load when its tab opens.
   const detail = useTaskDetail(taskUsage, workItemId, listed?.version, listed === undefined || listed.detail === "summary");
   const item = listed === undefined ? detail.item : listed.detail === "summary" && detail.item !== undefined ? withTaskDetail(listed, detail.item) : listed;
@@ -397,11 +446,10 @@ export function WorkItemDetailView({
         <span className="work-hierarchy__item-kind">Task · {item.key}</span>
         <h1>{item.title}</h1>
         <p className="work-detail__facts">
-          <span className="work-tree__state" data-state={item.state}>
-            {LIFECYCLE_LABELS[item.state]}
-          </span>
+          <WorkStatus item={item} activity={activity} />
           <span>{ownerLabel(item)}</span>
         </p>
+        {activity !== undefined && <WorkExecution activity={activity} />}
       </header>
 
       {item.detail === "summary" && detail.status === "loading" && (
@@ -476,7 +524,7 @@ function WorkItemMetadata({
         {item.workKind !== null && <span>{item.workKind}</span>}
         <span>{owner}</span>
         <span className={`work-hierarchy__state work-hierarchy__state--${item.state.toLowerCase()}`}>
-          {LIFECYCLE_LABELS[item.state]}
+          Task stage · {LIFECYCLE_LABELS[item.state]}
         </span>
       </div>
       <span className="work-hierarchy__progress">

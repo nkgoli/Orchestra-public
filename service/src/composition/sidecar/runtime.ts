@@ -5034,6 +5034,8 @@ export async function startSidecar(
       options.projectGit.mergeCandidate === undefined ? undefined : projectWorkspaces.readableCandidate(projectId, candidateId, TENANT_ID),
     merges: candidateMerges,
     checks: projectChecks,
+    ...(options.projectGit?.previewCandidateMerge === undefined ? {}
+      : { preview: options.projectGit.previewCandidateMerge.bind(options.projectGit) }),
   });
 
   /** A successful close is bookkeeping, including an older pending notice restored at startup. */
@@ -5520,7 +5522,7 @@ export async function startSidecar(
       let merge = await taskResultMerges.merge(state, { retryBlocked: true });
       // ADR-344: checks already running get a short wait, within the Agent's tool call.
       if (merge.status === "waiting" && await projectChecks.wait(project.id, merge.candidateId, ACCEPT_CHECK_WAIT_MS)) {
-        merge = await taskResultMerges.merge(state, { retryBlocked: false });
+        merge = await taskResultMerges.merge(state, { retryBlocked: true, afterChecks: true });
       }
       if (merge.status === "blocked" && merge.reasonCode === "PROJECT_GIT_MERGE_CONFLICT") {
         const conflict = merge;
@@ -8531,8 +8533,11 @@ export async function startSidecar(
         if (["VERIFYING", "CLOSED"].includes(state.lifecycle) && state.executionContract?.humanDirection !== undefined) await settleHumanTask(project, state.id);
       }
       await settleManagedTasks(project);
+      // Read receipts after the journal so an already answered acceptance cannot restart a refused merge.
+      const completedCommands = await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId });
+      const decisionReceipts = new Set((await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId })).map(({ sourceId }) => sourceId));
       // ADR-373: an acceptance the Agent made while checks ran survives a restart; its result settles when the checks end.
-      for (const kept of keptCheckAcceptances(await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId }))) {
+      for (const kept of keptCheckAcceptances(completedCommands, decisionReceipts)) {
         const key = `${projectId}\0${kept.workItemId}`;
         if (pendingCheckAccepts.has(key)) continue;
         const state = await interruptedWorkItems.read(kept.workItemId, humanJiraAuthority(project, `project-checks:${kept.workItemId}`));
@@ -8543,8 +8548,7 @@ export async function startSidecar(
       // ADR-382: a decision waiting in a subagent's inbox outlives a restart or a new project revision. Every project start queues
       // those whose Task is still at the generation and submission they were made for and that have no receipt yet (one still in the
       // inbox is kept once); each applies once that subagent has no turn. The others were applied or moved on.
-      const decisionReceipts = new Set((await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId })).map(({ sourceId }) => sourceId));
-      for (const decision of queuedAgentDecisions(projectId, await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId }))) {
+      for (const decision of queuedAgentDecisions(projectId, completedCommands)) {
         if (decisionReceipts.has(decision.sourceId)) continue;
         const state = await interruptedWorkItems.read(decision.workItemId, managerJiraAuthority(project, decision.sourceId)).catch(() => undefined);
         if (state?.assignmentGeneration !== decision.generation || state.submissions.at(-1)?.id !== decision.submissionId) continue;
@@ -9528,7 +9532,7 @@ export async function startSidecar(
       const state = await interruptedWorkItems.read(workItemId, humanJiraAuthority(project, `project-checks:${workItemId}`));
       if (state?.lifecycle !== "VERIFYING") return;
       if (pending !== undefined && pending.expectedVersion === state.version) {
-        const merge = await taskResultMerges.merge(state, { retryBlocked: false });
+        const merge = await taskResultMerges.merge(state, { retryBlocked: true, afterChecks: true });
         if (merge.status === "waiting") { pendingCheckAccepts.set(`${projectId}\0${workItemId}`, pending); return; }
         if (merge.status !== "blocked") {
           const receipts = await applyManagerJiraActions(project, pending.sourceId, [{ clientRef: "accept", action: "close", workItemId,

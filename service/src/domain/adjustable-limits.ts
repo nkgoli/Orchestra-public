@@ -126,7 +126,7 @@ export const ADJUSTABLE_LIMITS = {
 
   // ---- limits.json: recovery
   reportRepairAttempts: file("recovery", "Final report repairs", "Times a subagent is asked to repair a missing or malformed final report.", "count", "repairs", 2, 0, 6),
-  repeatedReadsBeforeWarning: file("recovery", "Repeated reads before a stop", "Identical reads in a row that stop a subagent's turn as a loop.", "count", "reads", 6, 2, 50),
+  repeatedReadsBeforeWarning: file("recovery", "Repeated reads before a stop", "Consecutive identical reads that stop a turn. A change in the reported result restarts the count.", "count", "reads", 6, 2, 50),
   overflowCompactionAttempts: file("recovery", "Context overflow compactions", "Compaction and continuation attempts within one OpenCode turn after its context overflows; zero disables recovery.", "count", "attempts", 1, 0, 3),
   customRequestRetries: file("recovery", "Unidentified custom API request retries", "Extra tries of a custom API model request rejected with an unidentified HTTP 400 before any response is delivered. Uses the same model and conversation; zero disables recovery.", "count", "retries", 2, 0, 6),
   // ---- limits.json: time

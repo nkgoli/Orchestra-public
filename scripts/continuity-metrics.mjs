@@ -40,6 +40,7 @@ export async function* projectRecords(directory, projectId, since) {
 export async function runtimeMetrics(records) {
   const reads = [], assignments = [], firstActivity = [], promptBytes = [], tokens = [];
   const delivery = new Map(), activity = new Map(), stages = new Map(), turns = new Map(), seen = new Set();
+  const checkout = new Map();
   let failedCalls = 0, failedStages = 0, completedTurns = 0, failedTurns = 0;
   for await (const record of records) {
     const { diagnosticId, code, stage, durationMs, counters, attemptId, workItemId, correlationId } = record;
@@ -59,6 +60,13 @@ export async function runtimeMetrics(records) {
         stagesAllowed.has(stage)) {
       if (!stages.has(stage)) stages.set(stage, []);
       stages.get(stage).push(durationMs);
+      const fields = stage === "workspacePreparation:gitPrepareDirectories" ? ["directories", "levels", "directoriesCreated"]
+        : stage === "workspacePreparation:gitMaterializeFiles" ? ["files", "batches", "checkoutIndexMs", "copyFilesMs"] : [];
+      for (const field of fields) {
+        if (!validDuration(counters?.[field])) continue;
+        if (!checkout.has(field)) checkout.set(field, []);
+        checkout.get(field).push(counters[field]);
+      }
     }
     if (code === "MANAGER_TURN_COMPLETED") {
       completedTurns++;
@@ -81,5 +89,6 @@ export async function runtimeMetrics(records) {
     assignmentThroughFirstActivityMs: distribution(paired),
     assignmentsWithoutPair: assignments.length - paired.length, activitiesWithoutPair: firstActivity.length - paired.length,
     workspaceStageMs: Object.fromEntries([...stages].map(([name, values]) => [name, distribution(values)])),
+    checkoutCounters: Object.fromEntries([...checkout].map(([name, values]) => [name, distribution(values)])),
   };
 }

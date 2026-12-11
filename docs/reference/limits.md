@@ -98,7 +98,7 @@ Set these in `limits.json`, using the key in the first column.
 | Key | Default | Range | What it controls |
 | --- | --- | --- | --- |
 | `reportRepairAttempts` | 2 repairs | 0–6 | **Final report repairs.** Times a subagent is asked to repair a missing or malformed final report. |
-| `repeatedReadsBeforeWarning` | 6 reads | 2–50 | **Repeated reads before a stop.** Identical reads in a row that stop a subagent's turn as a loop. |
+| `repeatedReadsBeforeWarning` | 6 reads | 2–50 | **Repeated reads before a stop.** A change in the reported result restarts the count. When the provider omits results, Orchestra compares only the tool and arguments. |
 | `overflowCompactionAttempts` | 1 attempts | 0–3 | **Context overflow compactions.** Compaction and continuation attempts within one OpenCode turn after its context overflows; zero disables recovery. |
 | `customRequestRetries` | 2 retries | 0–6 | **Unidentified custom API request retries.** Extra tries of a custom API model request rejected with an unidentified HTTP 400 before any response is delivered. Uses the same model and conversation; zero disables recovery. |
 

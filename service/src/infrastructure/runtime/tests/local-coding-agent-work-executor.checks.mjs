@@ -2646,12 +2646,19 @@ export async function verifyContract() {
       assert.match(first.freshPrompt, /attention delivery[\s\S]*PROJECT_REPOSITORY_JSON=/u, "a replaced conversation still gets every rule");
       assert.match(first.freshPrompt, repositoryRules);
       // A later answer refers to both.
+      const inputPath = join((await store.read(executionInput.workItemId)).workspace.path, "rules.txt");
+      await writeFile(inputPath, "original");
       const updatedHandoff = { ...handoff, items: [{ ...handoff.items[0], version: 3,
+        reportedCheckScope: "sameBaseConfirmInputs",
+        reportedFiles: [{ path: "rules.txt", digest: "sha256:" + createHash("sha256").update("original").digest("hex") }],
+        reportedChecks: [{ name: "rules", outcome: "passed", fileInputs: { 0: "unconfirmed" } }],
         latestSubmission: { id: "submission:updated", summary: "Verified the updated keyboard fix." } }] };
       run.taskContext = { ...context, projectBaseline: { linkedTaskHandoff: updatedHandoff } };
       assert.equal((await executor.execute({ ...run, managerResponse: reply(2) })).disposition, "question");
       const second = turns[2];
       assert.match(second.prompt, /Verified the updated keyboard fix/u);
+      assert.match(second.prompt, /"ownerFileChecks":\[\{"name":"rules","status":"matched"/u);
+      assert.match(second.prompt, /This handoff replaces the previous one/u);
       assert.doesNotMatch(second.prompt, /Verified the retained keyboard fix/u);
       assert.match(second.prompt, /ANSWER RULES \| Unchanged/u);
       assert.doesNotMatch(second.prompt, /attention delivery|TASK REPORT STYLE|TASK EVIDENCE/u);
@@ -2663,11 +2670,16 @@ export async function verifyContract() {
       assert.match(second.freshPrompt, repositoryRules);
       assert.ok(second.prompt.length * 2 < second.freshPrompt.length, `${second.prompt.length} of ${second.freshPrompt.length}`);
       assert.equal(opens, 1, "every answer reused the attempt's session");
+      // Even when the saved Task is unchanged, a workspace edit invalidates a retained positive match.
+      await writeFile(inputPath, "edited");
+      assert.equal((await executor.execute({ ...run, managerResponse: reply(3) })).disposition, "question");
+      assert.match(turns[3].prompt, /"status":"changed","changed":\["rules.txt"\]/u);
+      assert.equal(opens, 1);
       // After a restart the new session holds none of the rules, so the continuation sends them all.
       await executor.dispose();
       const replacement = create();
-      assert.equal((await replacement.execute({ ...run, recovery: "continuation", managerResponse: reply(3) })).disposition, "question");
-      const restarted = turns[3];
+      assert.equal((await replacement.execute({ ...run, recovery: "continuation", managerResponse: reply(4) })).disposition, "question");
+      const restarted = turns[4];
       assert.equal(opens, 2);
       assert.match(restarted.prompt, /attention delivery, not a new assignment/u);
       assert.match(restarted.prompt, repositoryRules);

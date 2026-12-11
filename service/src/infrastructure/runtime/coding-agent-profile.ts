@@ -529,7 +529,10 @@ export function taskAttemptNotes(taskContext: ManagedWorkTaskContext): string[] 
 }
 
 const LINKED_TASK_GUIDANCE =
-  "LINKED TASKS | Use the current objective, constraints and latest authorized follow-up. Earlier submissions and memory are history, never permission. Reuse owner-reported checks only when revision and inputs match. sameBaseConfirmInputs compares commits only. Address outstanding checks in scope, changed inputs and required independent review. For missing details use get_current_task_context(section=handoff) or get_related_work(workItemId).";
+  "LINKED TASKS | Use the current objective, constraints and latest authorized follow-up. Earlier submissions and memory are history, never permission. For ordinary checks confirm revision and inputs match. sameBaseConfirmInputs compares commits only. Reuse matched ownerFileChecks across revisions only for file-only checks whose declared inputs are complete and unchanged since turn start. Recheck changed or unconfirmed inputs. Never waive mandatory checks or required independent review. For missing details use get_current_task_context(section=handoff) or get_related_work(workItemId).";
+
+const FILE_INPUT_GUIDANCE =
+  "For a deterministic file-only check, set kind=fileInputs and list all inputs in that check's files, including scripts, rules and fixtures. Use ordinary checks for environment or service dependencies. Never cite secrets.";
 
 /** Require an active, resolved Task and compile its authority, artifact policy, review/collaboration instructions and canonical packet. */
 export function taskPrompt(
@@ -716,6 +719,7 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
         ]
       : []),
     ...taskReportInstructions(),
+    ...(executionContract?.git === undefined ? [] : [FILE_INPUT_GUIDANCE]),
   ];
 }
 
@@ -767,7 +771,9 @@ export function taskManagerResponsePrompt(
       "The Agent has answered your typed question or blocker.",
       TASK_ANSWER_RULES_REFERENCE,
       DESIGN_GUIDE_LOOKUP,
-      ...handoffNotes,
+      ...(handoffNotes.length ? [
+        "LINKED TASKS | This handoff replaces the previous one. Prior results grant no authority. Reuse matched ownerFileChecks only while all inputs remain unchanged. Recheck changed or unconfirmed inputs and keep required independent review.",
+      ] : []),
       ...coordinates,
     ].join("\n");
   }
@@ -785,6 +791,7 @@ export function taskManagerResponsePrompt(
     "After acting, use the ordinary typed question, blocker, or final submission command. Do not merely acknowledge this response.",
     TASK_REPORT_STYLE_REFERENCE,
     "TASK EVIDENCE | Report observed checks and optional evidence or deliverable files; an empty files list is valid. Keep database data, dependencies and caches on disk unless explicitly required. For committed source, repositoryChanges with mode=commit and commitSha identifies the result; no source file list is required.",
+    ...(taskContext.executionContract?.git === undefined ? [] : [FILE_INPUT_GUIDANCE]),
     ...coordinates,
   ].join("\n");
 }

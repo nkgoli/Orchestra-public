@@ -1,0 +1,133 @@
+/** Chat and Work describe one projected Task. Only the elapsed labels subscribe to the shared display clock. */
+import { useMemo, useSyncExternalStore } from "react";
+import type { AgentActivityTask } from "../core/agent-activity.js";
+import { formatCommittedInstant } from "./committed-instant.js";
+
+const ATTENTION: Record<AgentActivityTask["attention"], string> = {
+  NORMAL: "", NEEDS_INPUT: "Needs input", AT_RISK: "At risk", BLOCKED: "Blocked",
+  STALE: "Needs an update", ESCALATED: "Needs attention",
+};
+
+type Prerequisite = NonNullable<AgentActivityTask["waitingFor"]>[number];
+
+/** P10AGENTWORK-01: what a wait recorded on the Task is for, before its recorded reason. */
+export const WAIT_FOR: Record<NonNullable<AgentActivityTask["wait"]>["kind"], string> = {
+  DEPENDENCY: "Waiting for another Task", WORK_ITEM: "Waiting for another Task", REVIEW: "Waiting for a review",
+  APPROVAL: "Waiting for your approval", USER_INPUT: "Waiting for you", EXTERNAL_SYSTEM: "Waiting for an outside service",
+  TIME: "Waiting for a set time", CAPACITY: "Waiting for capacity", HANDOFF: "Waiting for a handover",
+  RECONCILIATION: "Waiting for the plan to be updated",
+};
+
+/** P10AGENTWORK-01: a prerequisite's lifecycle in words, as the waiting Task's row names it. */
+const PREREQUISITE_STATE: Record<Prerequisite["state"], string> = {
+  BACKLOG: "not started", READY: "not started", CLAIMED: "about to start", IN_PROGRESS: "in progress",
+  VERIFYING: "being checked", RESOLVED: "waiting for the Agent's review",
+};
+
+
+type TaskTiming = NonNullable<AgentActivityTask["timing"]>;
+const tickMs = 5_000;
+const clockListeners = new Set<() => void>();
+let clockInterval: number | undefined;
+const readClock = () => Math.floor(Date.now() / tickMs) * tickMs;
+
+function refreshClock() {
+  if (document.visibilityState !== "hidden") clockListeners.forEach(update => update());
+}
+
+function watchClock(update: () => void) {
+  clockListeners.add(update);
+  if (clockListeners.size === 1) {
+    clockInterval = window.setInterval(refreshClock, tickMs);
+    document.addEventListener("visibilitychange", refreshClock);
+  }
+  return () => {
+    clockListeners.delete(update);
+    if (clockListeners.size === 0) {
+      window.clearInterval(clockInterval);
+      document.removeEventListener("visibilitychange", refreshClock);
+    }
+  };
+}
+
+export function TaskAge({ timing, className }: { readonly timing: TaskTiming; readonly className: string }) {
+  const now = useSyncExternalStore(watchClock, readClock);
+  const title = useMemo(() => formatCommittedInstant(timing.since), [timing.since]);
+  const seconds = Math.floor((now - Date.parse(timing.since)) / 1_000);
+  if (!Number.isFinite(seconds) || seconds < -tickMs / 1_000) return null;
+  const elapsed = seconds < 5 ? "<5s" : seconds < 60 ? `${seconds}s`
+    : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+    : seconds < 86400 ? `${Math.floor(seconds / 3600)}h ${Math.floor(seconds / 60) % 60}m`
+    : `${Math.floor(seconds / 86400)}d ${Math.floor(seconds / 3600) % 24}h`;
+  const labels: Record<TaskTiming["basis"], string> = {
+    queue: `${elapsed} in queue`, admission: `Slot held ${elapsed}`, activity: `Last activity ${elapsed} ago`,
+    state: `State changed ${elapsed} ago`, wait: `Waiting ${elapsed}`, report: `Reported ${elapsed} ago`,
+  };
+  return <time dateTime={timing.since} title={title} className={className}>
+    {labels[timing.basis]}
+  </time>;
+}
+
+const PHASES: Record<NonNullable<AgentActivityTask["executionPhase"]>, readonly [string, string]> = {
+  localModel: ["Queued", "Local model busy. The turn starts when it’s free."],
+  resource: ["Queued", "Waiting for another turn to release a shared resource."],
+  preparing: ["Preparing", "Orchestra is preparing the Task for the subagent."],
+  starting: ["Starting", "Waiting for the subagent’s runtime to start."],
+  recovering: ["Recovering", "Orchestra is recovering this turn automatically."],
+  stopping: ["Stopping", "Waiting for the current turn to stop."],
+  paused: ["Paused", "In chat, open All agents and resume this subagent in Details."],
+  profilePaused: ["Paused", "Resume the profile from the agent’s activity to continue."],
+  managerReview: ["Awaiting review", "The Agent needs to accept the result or request changes."],
+  needsYou: ["Needs input", "Automatic recovery is exhausted. Choose how to continue in chat."],
+};
+
+/**
+ * Labels describe projected execution, a recorded wait, an open report or prerequisites, and lifecycle separately: an assigned
+ * Task need not be running, and a stopped one says why (P10AGENTWORK-01).
+ */
+export function taskStatus(task: AgentActivityTask): string {
+  if (task.executionPhase !== undefined) return PHASES[task.executionPhase][0];
+  // A recorded blocker can outlive the turn that reported it. Current execution takes precedence.
+  if (task.execution === "running") return "Working";
+  if (task.execution === "queued") return "Queued";
+  const execution = task.wait !== undefined ? task.attention === "NORMAL" ? "Waiting" : ATTENTION[task.attention]
+    : task.report?.kind === "blocked" ? "Blocked"
+    : task.report?.kind === "question" ? "Asked the Agent"
+    : task.state === "VERIFYING" ? "Verifying" : task.state === "RESOLVED" ? "Awaiting review"
+    : task.waitingFor !== undefined ? "Waiting"
+    : task.retry !== undefined ? "Retry available"
+    : "Assigned";
+  return task.attention === "NORMAL" || ATTENTION[task.attention] === execution ? execution : `${execution} · ${ATTENTION[task.attention]}`;
+}
+
+/** The status's tone: a running Task spins; a blocker is urgent, a question asks, everything else waits. */
+export function taskTone(task: AgentActivityTask): "working" | "blocked" | "asked" | "waiting" {
+  if (task.executionPhase === "needsYou") return "blocked";
+  if (task.executionPhase !== undefined) return "waiting";
+  if (task.execution === "running") return "working";
+  if (task.execution === "queued") return "waiting";
+  if (task.report?.kind === "blocked" || ["BLOCKED", "NEEDS_INPUT", "ESCALATED"].includes(task.attention)) return "blocked";
+  return task.report?.kind === "question" ? "asked" : "waiting";
+}
+
+/** One prerequisite in words: its title, then who has it and how far it is. */
+export function prerequisiteText(prerequisite: Prerequisite): string {
+  return `“${prerequisite.title}” · ${prerequisite.ownerName === undefined ? "" : `${prerequisite.ownerName}, `}${PREREQUISITE_STATE[prerequisite.state]}`;
+}
+
+/** The Task's second line: the running step, or why a stopped Task is not running. */
+export function taskLine(task: AgentActivityTask): string | undefined {
+  if (task.executionPhase !== undefined) return PHASES[task.executionPhase][1];
+  if (task.execution === "running") return task.currentActivity?.label;
+  if (task.execution === "queued") return "Waiting for a free subagent slot";
+  if (task.wait !== undefined) return `${WAIT_FOR[task.wait.kind]} · ${task.wait.reason}`;
+  if (task.report !== undefined) {
+    return `${task.report.kind === "blocked" ? "Waiting for the Agent" : "Waiting for the Agent's answer"} · ${task.report.summary}`;
+  }
+  if (task.state === "VERIFYING") return "Waiting for the submission checks to finish.";
+  if (task.state === "RESOLVED") return "The result is ready for review.";
+  const [first, ...rest] = task.waitingFor ?? [];
+  if (first !== undefined) return `Starts after ${prerequisiteText(first)}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
+  if (task.retry !== undefined) return "Open this agent’s activity to retry with the saved work.";
+  return undefined;
+}

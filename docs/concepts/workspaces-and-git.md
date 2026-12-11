@@ -1,6 +1,6 @@
 # Workspaces and Git
 
-Orchestra works on your project folder without getting in the way of your own work in it. Git holds the committed source. Orchestra never discards uncommitted or untracked files. Each subagent works in a checkout of its own, and finished work comes back to your branch as a merge.
+Git holds the committed source. Subagents writing for one request normally share a checkout and a branch. Independent requests work in separate checkouts so unfinished edits stay isolated. Finished changes return to your project branch through a merge.
 
 ```mermaid
 flowchart TB
@@ -25,7 +25,7 @@ flowchart TB
 | Kind of Task | Where it works |
 | --- | --- |
 | **Evidence only** (findings, reviews, research) | Reads the project folder in place. No checkout. |
-| **Workspace changes** | A checkout under `<project>/.orchestra/workspaces`. The writing Tasks of one request share one checkout and one branch. Each Task commits only the paths it was given, so parallel Tasks never collide. |
+| **Workspace changes** | A checkout under `<project>/.orchestra/workspaces`. Parallel writers in one request own separate paths and can see each other's edits. Each Task commits only the paths it was given. |
 | **Project output** | Delivers files, such as a report or an image, as a new **Output** revision. See [Output](#output). |
 
 A Task that depends on another Task starts from that Task's committed result, so the next step sees the previous step's work.

@@ -150,9 +150,11 @@ export interface KeptCheckAcceptance {
 
 /**
  * ADR-373: the acceptances the Agent made while checks ran, read back from the durable command journal so a restart keeps
- * them. The latest per Task wins; the caller keeps only those whose Task still waits in review at the accepted version.
+ * them. The latest per Task wins. A final close or post-check rejection consumes that acceptance even when
+ * the Task stays at the same version. The caller still verifies the current Task version and lifecycle.
  */
-export function keptCheckAcceptances(records: readonly ManagerHierarchyCommandState[]): readonly KeptCheckAcceptance[] {
+export function keptCheckAcceptances(records: readonly ManagerHierarchyCommandState[],
+  settledSources: ReadonlySet<string> = new Set()): readonly KeptCheckAcceptance[] {
   const kept = new Map<string, KeptCheckAcceptance>();
   const object = (value: unknown): Record<string, unknown> | undefined =>
     value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -160,14 +162,22 @@ export function keptCheckAcceptances(records: readonly ManagerHierarchyCommandSt
     const args = object(record.command["arguments"]);
     const result = object(record.result);
     if (record.status !== "completed" || record.command["commandKind"] !== "managerMcp" || record.command["command"] !== "accept_work" ||
-      args === undefined || result?.["status"] !== "waiting") continue;
-    const candidateId = object(result["merge"])?.["candidateId"];
+      args === undefined || result === undefined) continue;
     const { workItemId, expectedVersion, reason } = args;
+    if (result["status"] !== "waiting") {
+      // A later explicit acceptance can itself finish before the earlier check callback runs.
+      if (typeof workItemId === "string" && kept.get(workItemId)?.expectedVersion === expectedVersion &&
+          (result["status"] === "recorded" || result["reasonCode"] === "MANAGER_TOOL_MERGE_BLOCKED")) kept.delete(workItemId);
+      continue;
+    }
+    const candidateId = object(result["merge"])?.["candidateId"];
     if (typeof workItemId !== "string" || !Number.isSafeInteger(expectedVersion) || typeof reason !== "string" ||
       reason.trim() === "" || typeof candidateId !== "string") continue;
     kept.set(workItemId, { sourceId: record.commandId, workItemId, expectedVersion: expectedVersion as number, candidateId, reason: reason.trim() });
   }
-  return [...kept.values()];
+  // Filter after selecting the latest so a consumed retry never revives an older waiting command.
+  return [...kept.values()].filter(({ sourceId, workItemId }) =>
+    !settledSources.has(sourceId) && !settledSources.has(`project-checks:${sourceId}:${workItemId}`));
 }
 
 /** ADR-382: an Agent decision waiting in its subagent's inbox for the subagent's turn to end. */

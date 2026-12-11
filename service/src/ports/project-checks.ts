@@ -1,5 +1,6 @@
 /** ADR-344/P10CHECKS-01: runs the human's check commands on one submitted result. */
 import type { ProjectCheckCommand, ProjectCheckResult } from "../domain/index.js";
+import type { ProjectGitCheckTree } from "./project-git-workspace.js";
 
 /** One run: the result's commit and the checks saved when the run started. */
 export interface ProjectCheckRunRequest {
@@ -9,6 +10,7 @@ export interface ProjectCheckRunRequest {
   readonly repositoryGeneration: number;
   readonly candidateId: string;
   readonly commitSha: string;
+  readonly merge?: ProjectGitCheckTree;
   readonly commands: readonly ProjectCheckCommand[];
   /** Each command is stopped, with its whole process tree, after this long. */
   readonly timeoutMs: number;

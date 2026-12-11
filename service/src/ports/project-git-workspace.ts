@@ -305,10 +305,18 @@ export interface ProjectGitMergeOperation {
   readonly commitSha: string;
   readonly targetRef: string;
   readonly expectedTargetCommit: string;
+  /** When project checks are configured, only this exact checked tree may reach the workspace. */
+  readonly expectedTreeSha?: string;
   readonly requestedAt: string;
 }
 
-/** ADR-343: the human's undo of one request, frozen before custody touches the project branch. */
+/** The prospective tree of the submitted commit and one observed project head. */
+export interface ProjectGitCheckTree {
+  readonly targetRef: string;
+  readonly targetCommit: string;
+  readonly treeSha: string;
+}
+
 /** ADR-344: the result whose commit the project's check folder is set to. */
 export interface ProjectGitCheckFolderRequest {
   readonly projectId: string;
@@ -316,8 +324,10 @@ export interface ProjectGitCheckFolderRequest {
   readonly repositoryGeneration: number;
   readonly candidateId: string;
   readonly commitSha: string;
+  readonly merge?: ProjectGitCheckTree;
 }
 
+/** ADR-343: the human's undo of one request, frozen before custody touches the project branch. */
 export interface ProjectGitRevertOperation {
   readonly operationId: string;
   readonly projectId: string;
@@ -525,6 +535,8 @@ export interface ProjectGitWorkspacePort {
   discardRestoredProject?(projectId: string, restoreDigest: string): Promise<void>;
   /** Merge the exact candidate locally; no Task, agent, network or push. */
   mergeCandidate?(input: ProjectGitMergeOperation, validate: () => Promise<void>): Promise<ProjectGitPublishReceipt>;
+  /** Compute the same merge as mergeCandidate, without moving a ref or touching a working tree. */
+  previewCandidateMerge?(projectId: string, candidateId: string, targetRef: string, targetCommit: string): Promise<string>;
   /** ADR-343: reverse a request's merged results with one commit on the project branch; no Task, agent, network or push. */
   revertMerges?(input: ProjectGitRevertOperation, validate: () => Promise<void>): Promise<ProjectGitRevertReceipt>;
   /**

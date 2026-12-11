@@ -71,6 +71,8 @@ export async function verifyContract() {
     const prompt = taskPrompt("Codex", linked, resolved);
     assert.equal(prompt.split(handoff.items[0].latestSubmission.summary).length, 2, "one copy of the prior result");
     assert.match(prompt, /revision and inputs match/u);
+    assert.match(prompt, /matched ownerFileChecks across revisions/u);
+    assert.match(prompt, /Recheck changed or unconfirmed inputs/u);
     assert.match(prompt, /required independent review/u);
     const legacyPrompt = taskPrompt("Codex", task, resolved);
     const removed = retainedConversationTaskPrompt(legacyPrompt, prompt, task, linked);

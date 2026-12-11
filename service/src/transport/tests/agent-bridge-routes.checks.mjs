@@ -816,13 +816,14 @@ export async function verifyContract() {
           files: [".playwright-mcp/start.png", ".playwright-mcp/trace.zip"], kind: "browser" },
         { name: "Pause menu", outcome: "passed", details: "Escape opened it.", files: [".playwright-mcp/menu.png", ".playwright-mcp/start.png"], kind: "browser" },
         { name: "unit tests", outcome: "passed", details: "All pass.", files: ["src/game.ts"] },
+        { name: "header", outcome: "passed", details: "Header matches.", files: ["src/game.ts"], kind: "fileInputs" },
       ] };
     const send = body => server.inject({ method: "POST", url: "/agent/v1/updates", payload: body });
     const screenshotRecords = () => records.filter(({ code }) => code.startsWith("TASK_BROWSER_SCREENSHOTS_"));
     try {
       const accepted = await send(input);
       assert.equal(accepted.statusCode, 202, accepted.body);
-      assert.deepEqual(submissions[0].workReport.checks.map(({ kind }) => kind), ["browser", "browser", undefined]);
+      assert.deepEqual(submissions[0].workReport.checks.map(({ kind }) => kind), ["browser", "browser", undefined, "fileInputs"]);
       assert.deepEqual(kept, [{ projectId: "project:1", workspaceRoot: "C:\\bound", files: [
         { path: ".playwright-mcp/start.png", sha256: "1".repeat(64) }, { path: ".playwright-mcp/menu.png", sha256: "2".repeat(64) },
       ] }], "each cited image once, from the bound workspace");
@@ -2655,13 +2656,15 @@ export async function verifyContract() {
     assert.equal(nullReference.statusCode, 400, nullReference.body);
     assert.equal(writes.length, 3, "required authorization and shape failures append nothing");
     const missingSupport = await checkpoint({ ...simplePayload, files: ["src/main.ts", ".orchestra/TASK.json"],
-      checks: [{ name: "partial-check", outcome: "inconclusive", details: "A supporting file is not available yet.", files: ["planned.txt"] }] });
+      checks: [{ name: "partial-check", outcome: "inconclusive", details: "A supporting file is not available yet.", files: ["planned.txt"] },
+        { name: "missing-rule", outcome: "passed", details: "Reported before a file disappeared.", kind: "fileInputs", files: ["src/main.ts", "planned.txt"] }] });
     assert.equal(missingSupport.statusCode, 201, missingSupport.body);
     assert.deepEqual(missingSupport.json().warnings, ["files[1]", "files[2]"]);
     const partial = writes.at(-1).command.payload;
     assert.deepEqual(partial.workReport.files.map(file => file.path), ["src/main.ts"]);
     assert.equal(partial.workReport.checks[0].outcome, "inconclusive");
     assert.deepEqual(partial.workReport.checks[0].files, []);
+    assert.equal(partial.workReport.checks[1].kind, undefined, "incomplete file inputs never retain file-only standing");
     assert.match(partial.verifications[0].limitations.join(" "), /could not be bound/);
     assert.equal(partial.unresolvedItems.length, 2);
     assert.match(partial.unresolvedItems[0].summary, /\.orchestra\/TASK.json/);

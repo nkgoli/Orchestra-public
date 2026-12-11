@@ -40,6 +40,16 @@ test("read only matching project diagnostics and emit aggregate counts without p
   assert.ok(!JSON.stringify(report).includes("private"));
 });
 
+test("the checkout summary keeps allowed preparation counters only", async () => {
+  const row = { code: "TASK_WORKSPACE_PREPARATION_STAGE", outcome: "succeeded", durationMs: 10 };
+  const report = await runtimeMetrics([
+    { ...row, stage: "workspacePreparation:gitPrepareDirectories", counters: { directories: 32, levels: 2, path: 10 } },
+    { ...row, stage: "workspacePreparation:gitMaterializeFiles", counters: { files: 64, batches: 1, checkoutIndexMs: 4, copyFilesMs: 5, private: 8 } },
+  ]);
+  assert.deepEqual(Object.fromEntries(Object.entries(report.checkoutCounters).map(([name, value]) => [name, value.median])),
+    { directories: 32, levels: 2, files: 64, batches: 1, checkoutIndexMs: 4, copyFilesMs: 5 });
+});
+
 test("stage and turn failures stay separate from successful timings", async () => {
   const stage = { code: "TASK_WORKSPACE_PREPARATION_STAGE", stage: "workspacePreparation:gitInstallIndex", durationMs: 2, outcome: "succeeded" };
   const report = await runtimeMetrics([stage, { ...stage, outcome: "failed" },

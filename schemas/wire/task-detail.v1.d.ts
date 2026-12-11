@@ -272,9 +272,9 @@ export interface ReviewTaskWorkReport {
         readonly files: readonly string[];
         readonly required: boolean;
         /**
-         * ADR-350: a flow the owner tried in the browser; its files are the screenshots it saved.
+         * Browser files are screenshots. For a deterministic file-only check, fileInputs declares that files lists every input.
          */
-        readonly kind?: "browser";
+        readonly kind?: "browser" | "fileInputs";
     }[];
 }
 export interface ReviewReviewFindingRecordInput {

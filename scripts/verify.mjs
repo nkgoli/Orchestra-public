@@ -28,6 +28,7 @@ const steps = [
   { name: "ACP adapter conformance", command: [npm, "run", "-s", "test:acp-adapters"] },
   ...(quick ? [] : [
     { name: "build all workspaces", command: [npm, "run", "-s", "build", "--workspaces", "--if-present"] },
+    { name: "direct CLI and Orchestra comparison", command: ["node", "--no-warnings", "--test", "scripts/test/benchmark-outcomes.test.mjs"] },
     { name: "test all workspaces", command: [npm, "test", "--workspaces", "--if-present"] },
     { name: "cargo build", command: ["cargo", "build", "--workspace"], optionalTool: "cargo", env: cargoEnvironment },
     { name: "cargo test", command: ["cargo", "test", "--workspace"], optionalTool: "cargo", env: cargoEnvironment },
