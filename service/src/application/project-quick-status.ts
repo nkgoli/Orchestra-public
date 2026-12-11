@@ -74,7 +74,6 @@ const WAIT_WORDS: Readonly<Record<string, string>> = {
 };
 
 const STUCK_ATTENTION = new Set(["BLOCKED", "ESCALATED", "STALE"]);
-const RUNNING_STATES = new Set(["CLAIMED", "IN_PROGRESS", "VERIFYING"]);
 /** Words a status question uses that name no Task. */
 const COMMON_WORDS = new Set(["about", "after", "agent", "again", "all", "and", "any", "are", "btw", "but", "can", "did", "does", "doing",
   "done", "for", "from", "going", "got", "has", "have", "how", "into", "its", "just", "now", "on", "our", "still", "status", "task",
@@ -94,8 +93,15 @@ export function renderQuickStatus(input: QuickStatusInput): StatusAnswerView {
   const line = (item: WorkHierarchyItem, detail: string): StatusAnswerItem =>
     ({ text: clip(`${item.key} ${item.title.trim()} — ${owner(item)}, ${detail}`, 600), workItemId: item.id });
   /** A Task's place in the answer: open Tasks by what holds them, closed ones by their lifecycle. */
-  const describe = (item: WorkHierarchyItem): { readonly bucket?: TaskBucket; readonly detail: string } =>
-    openIds.has(item.id) ? classify(item, activity.get(item.id), keys, openIds) : { detail: STATE_WORDS[item.state] ?? item.state.toLowerCase() };
+  const describe = (item: WorkHierarchyItem): { readonly bucket?: TaskBucket; readonly detail: string } => {
+    if (!openIds.has(item.id)) return { detail: STATE_WORDS[item.state] ?? item.state.toLowerCase() };
+    const task = activity.get(item.id);
+    const status = classify(item, task, keys, openIds);
+    if (!task?.timing) return status;
+    const labels = { queue: "queued", admission: "slot held", activity: "since last activity", state: "in this state",
+      report: "since report", wait: "waiting" };
+    return { ...status, detail: `${status.detail} (${duration(task.timing.since, input.asOf)} ${labels[task.timing.basis]})` };
+  };
 
   const buckets: Record<TaskBucket, StatusAnswerItem[]> = { needsYou: [], stuck: [], working: [], review: [], waiting: [] };
   for (const item of open) {
@@ -233,12 +239,30 @@ function doing(turn: QuickStatusTurn, input: Pick<QuickStatusInput, "concurrentS
 /** Sort one open Task by what holds it, with the projected reason. */
 function classify(item: WorkHierarchyItem, task: AgentActivityTask | undefined, keys: ReadonlyMap<string, string>,
   openIds: ReadonlySet<string>): { readonly bucket: TaskBucket; readonly detail: string } {
-  const state = STATE_WORDS[item.state] ?? item.state.toLowerCase();
+  const state = task?.execution !== "running" && (item.state === "IN_PROGRESS" || item.state === "CLAIMED")
+    ? "assigned" : STATE_WORDS[item.state] ?? item.state.toLowerCase();
+  if (task?.executionPhase === "paused") return { bucket: "waiting", detail: "paused until you resume this subagent" };
+  if (task?.executionPhase === "profilePaused") return { bucket: "waiting", detail: "paused until you resume the profile" };
   if (item.recovery === "needsYou") return { bucket: "needsYou", detail: `${state}; every recovery step is used up, so you decide how it goes on` };
   if (item.takeover !== undefined) {
     return { bucket: "needsYou", detail: `${state}; the Agent asks to hand it to a fresh subagent: ${clip(item.takeover.reason.trim(), 240)}` };
   }
   if (item.assignedTo?.kind === "human") return { bucket: "needsYou", detail: `${state}; it is yours to do` };
+  switch (task?.executionPhase) {
+    case "localModel": return { bucket: "waiting", detail: "queued for a busy local model" };
+    case "resource": return { bucket: "waiting", detail: "queued for a shared resource" };
+    case "preparing": return { bucket: "waiting", detail: "Orchestra is preparing this Task" };
+    case "starting": return { bucket: "waiting", detail: "the runtime is starting" };
+    case "recovering": return { bucket: "waiting", detail: "Orchestra is recovering the turn automatically" };
+    case "stopping": return { bucket: "waiting", detail: "the current turn is stopping" };
+    case "managerReview": return { bucket: "review", detail: "submitted, awaiting the Agent’s review" };
+    case "needsYou": return { bucket: "needsYou", detail: "automatic recovery is exhausted. Choose how to continue in chat" };
+  }
+  if (task?.execution === "queued") return { bucket: "waiting", detail: "queued for a free subagent slot" };
+  if (task?.execution === "running") {
+    const now = task.currentActivity?.label.trim();
+    return { bucket: "working", detail: `${state}${now ? `: ${clip(now, 160)}` : ""}${item.overlay?.kind === "atRisk" ? " (at risk)" : ""}` };
+  }
   const overlayReason = item.overlay?.reason.trim() || undefined;
   if (task?.report?.kind === "blocked") return { bucket: "stuck", detail: `blocked: ${clip(task.report.summary.trim(), 240)}` };
   if (item.overlay?.kind === "blocked" || item.overlay?.kind === "stale" || STUCK_ATTENTION.has(item.attention)) {
@@ -247,17 +271,15 @@ function classify(item: WorkHierarchyItem, task: AgentActivityTask | undefined, 
   }
   if (item.state === "RESOLVED") return { bucket: "review", detail: "submitted, awaiting review" };
   if (task?.report?.kind === "question") return { bucket: "waiting", detail: `asked a question: ${clip(task.report.summary.trim(), 240)}` };
-  if (RUNNING_STATES.has(item.state) && task?.execution !== "queued" && item.overlay?.kind !== "waiting") {
-    const now = task?.currentActivity?.label.trim();
-    return { bucket: "working", detail: `${state}${now ? `: ${clip(now, 160)}` : ""}${item.overlay?.kind === "atRisk" ? " (at risk)" : ""}` };
-  }
   if (task?.wait !== undefined) return { bucket: "waiting", detail: `${WAIT_WORDS[task.wait.kind] ?? "waiting"}: ${clip(task.wait.reason.trim(), 240)}` };
+  if (item.state === "VERIFYING") return { bucket: "waiting", detail: "awaiting submission checks" };
   const after = task?.waitingFor?.map(({ id, title }) => keys.get(id) ?? title.trim()) ??
     item.dependencyWorkItemIds.filter(id => openIds.has(id)).map(id => keys.get(id) ?? id);
   if (after.length > 0) return { bucket: "waiting", detail: `starts after ${after.join(", ")}` };
   const waitReason = overlayReason ?? (item.waitReason?.trim() || undefined);
   if (waitReason !== undefined) return { bucket: "waiting", detail: `waiting: ${clip(waitReason, 240)}` };
-  if (task?.execution === "queued") return { bucket: "waiting", detail: "queued for a free subagent" };
+  if (task?.retry !== undefined) return { bucket: "stuck", detail: "retry available in the agent’s activity" };
+  if (item.state === "IN_PROGRESS" || item.state === "CLAIMED") return { bucket: "waiting", detail: "assigned, no running turn reported" };
   return { bucket: "waiting", detail: item.state === "READY" ? "ready to start" : state };
 }
 

@@ -154,6 +154,13 @@ export function selectOrchestraObservedMemory(input: {
   readonly digest: (content: string) => string;
 }): readonly ManagerProjectMemoryItem[] {
   const candidates: ManagerProjectMemoryItem[] = [projectObservedItem(input)];
+  const freshness = new Map<string, string>();
+  for (const { aggregate, occurredAt } of input.events) {
+    if (aggregate.type === "requirementSet" || aggregate.type === "planVersion" ||
+        aggregate.type === "workItem" || aggregate.type === "work_item") {
+      freshness.set(aggregate.type + ":" + aggregate.id, occurredAt);
+    }
+  }
   for (const state of [...input.requirementSets].sort((left, right) =>
     left.id.localeCompare(right.id, "en")
   )) {
@@ -181,7 +188,7 @@ export function selectOrchestraObservedMemory(input: {
       title: `Requirement Set ${state.id}`,
       content,
       sourceRef,
-      freshAt: latestAggregateFreshness(input.events, "requirementSet", state.id) ?? version.createdAt,
+      freshAt: freshness.get("requirementSet:" + state.id) ?? version.createdAt,
       digest: input.digest,
     }));
   }
@@ -208,14 +215,15 @@ export function selectOrchestraObservedMemory(input: {
       title: `Plan ${state.id}`,
       content,
       sourceRef,
-      freshAt: latestAggregateFreshness(input.events, "planVersion", state.id) ?? version.proposedAt,
+      freshAt: freshness.get("planVersion:" + state.id) ?? version.proposedAt,
       digest: input.digest,
     }));
   }
   for (const item of [...input.jira.items].sort((left, right) =>
     left.key.localeCompare(right.key, "en")
   )) {
-    candidates.push(jiraObservedItem(input, item));
+    candidates.push(jiraObservedItem(input, item, freshness.get("workItem:" + item.id) ??
+      freshness.get("work_item:" + item.id) ?? input.observedAt));
   }
   candidates.push(...communicationObservedItems(input));
 
@@ -318,11 +326,10 @@ function projectObservedItem(input: {
 /** Renders the current work item, ownership, checks and latest submitted summaries from its authoritative projection. */
 function jiraObservedItem(
   input: {
-    readonly events: readonly CommittedDomainEvent[];
-    readonly observedAt: string;
     readonly digest: (content: string) => string;
   },
   item: ProjectJiraItem,
+  freshAt: string,
 ): ManagerProjectMemoryItem {
   const requiredChecks = item.checks.filter(({ required }) => required);
   const latestSubmission = item.submissions.at(-1);
@@ -346,9 +353,7 @@ function jiraObservedItem(
     title: `${item.key} ${item.title}`,
     content,
     sourceRef,
-    freshAt: latestAggregateFreshness(input.events, "workItem", item.id) ??
-      latestAggregateFreshness(input.events, "work_item", item.id) ??
-      input.observedAt,
+    freshAt,
     digest: input.digest,
   });
 }
@@ -383,17 +388,6 @@ function observedItem(input: {
     classification: "internal",
     freshness: input.freshAt,
   };
-}
-
-/** Uses the last matching event in the supplied ordered history as the projection freshness time. */
-function latestAggregateFreshness(
-  events: readonly CommittedDomainEvent[],
-  aggregateType: string,
-  aggregateId: string,
-): string | undefined {
-  return events.findLast((event) =>
-    event.aggregate.type === aggregateType && event.aggregate.id === aggregateId
-  )?.occurredAt;
 }
 
 /** Lists requirement keys compactly while making an empty collection explicit in rendered context. */

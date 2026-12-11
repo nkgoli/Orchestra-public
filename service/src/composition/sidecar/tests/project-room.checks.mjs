@@ -440,10 +440,13 @@ export async function verifyContract() {
     };
     const parsed = parseCockpitProjection(projection).agentActivity.agents[0];
     assert.deepEqual(parsed.tasks[0].currentActivity, row.tasks[0].currentActivity);
-    const legacy = { ...row, tasks: row.tasks.map(({ currentActivity: _activity, ...task }) => task) };
+    assert.deepEqual(parsed.tasks[0].timing, { basis: "activity", since: start.occurredAt });
+    const legacy = { ...row, tasks: row.tasks.map(({ currentActivity: _activity, timing: _timing, ...task }) => task) };
     assert.equal(parseCockpitProjection({ ...projection, agentActivity: { ...projection.agentActivity, agents: [legacy] } }).agentActivity.agents[0].tasks[0].currentActivity,
       undefined, "NFR-COMP-001: legacy Task projections remain valid without the optional field");
     for (const task of [{ ...row.tasks[0], execution: "queued" },
+      { ...row.tasks[0], currentActivity: undefined },
+      { ...row.tasks[0], timing: { basis: "activity", since: stale.occurredAt } },
       { ...row.tasks[0], control: undefined },
       { ...row.tasks[0], currentActivity: { ...row.tasks[0].currentActivity, occurredAt: "not-a-time" } },
       { ...row.tasks[0], currentActivity: { ...row.tasks[0].currentActivity, label: "x".repeat(1201) } },

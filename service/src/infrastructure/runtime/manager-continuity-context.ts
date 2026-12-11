@@ -136,6 +136,21 @@ export function compileManagerProjectContinuity(
   };
 }
 
+function assignedPlanContext(plan: ManagerProjectContext["projectPlan"], task: ManagedWorkTaskContext,
+  current?: ProjectJiraItem): ManagerProjectContinuityContext["acceptedPlanContext"] {
+  if (!plan?.acceptedAt || plan.projectId !== task.scope.projectId || plan.tenantId !== task.scope.tenantId ||
+      !current?.request?.stageId || current.version !== task.workItemVersion) return undefined;
+  const stage = plan.stages.find(entry => entry.id === current.request?.stageId);
+  if (!stage) return undefined;
+  const planned = stage.tasks.find(entry => entry.id === current.request?.planTaskId);
+  if (current.request.planTaskId && !planned) return undefined;
+  const prerequisites = stage.tasks.flatMap(entry =>
+    entry.owner === "you" && entry.done && planned?.after.includes(entry.id)
+      ? [{ id: entry.id, title: entry.title, ...entry.done }] : []);
+  if (plan.guardrails.length === 0 && prerequisites.length === 0) return undefined;
+  return { version: plan.version, stageId: stage.id, guardrails: [...plan.guardrails], prerequisites };
+}
+
 /**
  * Scope the shared accepted baseline to the consultant's exact Task, explicit
  * review references and dependencies, with history on demand.
@@ -148,8 +163,10 @@ export function compileConsultantProjectBaseline(
   agentId: string,
   followup?: string,
   limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS,
+  plan?: ManagerProjectContext["projectPlan"],
 ): ManagerProjectContinuityContext {
   const current = project.jira.items.find(({ id }) => id === task.workItemId);
+  const acceptedPlanContext = assignedPlanContext(plan, task, current);
   const { links, review: reviewTask } = taskPredecessors(project.jira.items, task, current);
   const includedIds = new Set<string>([task.workItemId]);
   // A correction can address a large request. Its results travel only in the bounded handoff.
@@ -198,10 +215,14 @@ export function compileConsultantProjectBaseline(
     authorId === agentId ||
     (workItemId !== null && includedIds.has(workItemId))
   );
-  // ADR-397: the Task's own observed record only restates the Task, and its context receipt never counts it as memory, so it
-  // leaves the slots to records that carry knowledge.
+  const handoff = linkedTaskHandoff(task, links, reviewTask, project.jira.items, project.jira.reviewFindings ?? [],
+    project.jira.contextForm === "index", limits, current);
+  const covered = new Set([`observed:jira:${task.workItemId}`]);
+  for (const result of handoff?.items ?? []) {
+    if (result.latestSubmission !== undefined) covered.add(`observed:jira:${result.workItemId}`);
+  }
   const memorySelection = selectRelevantProjectMemory(
-    project.projectMemory.filter(({ recordId }) => recordId !== `observed:jira:${task.workItemId}`),
+    project.projectMemory.filter(({ recordId }) => !covered.has(recordId)),
     [followup, task.executionContract?.humanDirection?.followup?.instructions ??
       task.managerTask?.humanDirection?.followup?.instructions,
       current?.title, current?.description, task.managerTask?.summary, task.outcomeRef,
@@ -214,11 +235,10 @@ export function compileConsultantProjectBaseline(
     ...sourceJiraItems.map(({ id }) => `work-item:${id}`),
     ...reviewFindings.map(({ fullArtifactRoute }) => fullArtifactRoute),
   ].sort((left, right) => left.localeCompare(right, "en"));
-  const handoff = linkedTaskHandoff(task, links, reviewTask, project.jira.items, project.jira.reviewFindings ?? [],
-    project.jira.contextForm === "index", limits);
   const coveredSourceHash = digest(JSON.stringify({
     asOfPosition: project.asOfPosition,
     jira: sourceJiraItems.map(({ id, version }) => ({ id, version })),
+    acceptedPlanContext,
     ...(handoff ? { linkedTaskHandoff: handoff } : {}),
     reviewFindings: reviewFindings.map(({ findingId, generation, lifecycle }) => ({
       findingId,
@@ -253,9 +273,10 @@ export function compileConsultantProjectBaseline(
       }),
     ),
   }));
-  const { linkedTaskHandoff: _priorHandoff, ...projectContext } = project;
+  const { linkedTaskHandoff: _priorHandoff, acceptedPlanContext: _priorPlan, ...projectContext } = project;
   const scoped = {
     ...projectContext,
+    ...(acceptedPlanContext === undefined ? {} : { acceptedPlanContext }),
     ...(handoff === undefined ? {} : { linkedTaskHandoff: handoff }),
     ...(project.projectRepository === undefined ? {} : { projectRepository: compileProjectRepositoryWorkingIndex(project.projectRepository, limits) }),
     contextForm: "workingSet" as const,

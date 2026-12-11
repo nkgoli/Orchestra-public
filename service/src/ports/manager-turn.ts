@@ -173,7 +173,8 @@ export interface ManagerProjectContext {
   /** Bounded prior answers retained as typed state, never reconstructed from chat prose. */
   readonly statusAnswers?: readonly ManagerProjectStatusAnswerContext[];
   /** ADR-276: this project's running subagent Task turns; queued Tasks wait for a free slot. */
-  readonly subagentTurns?: { readonly limit: number; readonly running: number; readonly queued: readonly string[] };
+  readonly subagentTurns?: { readonly limit: number; readonly running: number; readonly queued: readonly string[];
+    readonly progress?: Readonly<Record<string, { readonly kind: "projectSlot" | "localModel" | "resource" | "admitted"; readonly since: string }>> };
   /** ADR-344: the human's checks that run on every submitted result, and whether a failure holds its merge. */
   readonly projectChecks?: { readonly names: readonly string[]; readonly holdMerge: boolean };
   /** ADR-311: the project's shared plan, when it has one. */
@@ -298,10 +299,17 @@ export type TaskPredecessorRelation = "dependency" | "reviewSubject" | "sourceRe
 /** Coordinates present even when the predecessor's detailed result cannot fit or is unavailable. */
 export interface LinkedTaskHandoffItem extends JsonObject {
   readonly workItemId: string;
-  readonly relation: TaskPredecessorRelation;
+  readonly relation: TaskPredecessorRelation | "previousSubmission";
 }
 
 export interface ManagerProjectContinuityContext {
+  readonly acceptedPlanContext?: {
+    readonly version: number;
+    readonly stageId: string;
+    readonly guardrails: readonly string[];
+    readonly prerequisites: readonly { readonly id: string; readonly title: string; readonly at: string;
+      readonly choice?: string; readonly note?: string; readonly byDefault?: true }[];
+  };
   /** Historical evidence from Tasks explicitly linked to the current assignment. */
   readonly linkedTaskHandoff?: {
     readonly items: readonly LinkedTaskHandoffItem[];

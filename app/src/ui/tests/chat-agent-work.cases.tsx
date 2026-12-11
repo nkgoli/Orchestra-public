@@ -223,6 +223,48 @@ export async function verifyChatAgentWorkContract(): Promise<void> {
     expect(waitRows[0]?.querySelector(".chat-agent-work__details")?.textContent).toContain("The staging API is down.Waiting for an outside service.");
     expect(waitRows[0]?.textContent).not.toContain("not running yet");
 
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-10T12:00:30Z"));
+      const since = "2026-12-10T12:00:00Z";
+      const clocked = (tasks: AgentActivityTask[]) => ({ ...projection, agents: [
+        { ...projection.agents[1]!, status: "working" as const, tasks, activeTaskCount: tasks.length },
+      ] });
+      const timed = clocked([
+        task("model", { execution: "queued", executionPhase: "localModel", timing: { basis: "queue", since } }),
+        task("prepare", { executionPhase: "preparing", timing: { basis: "admission", since } }),
+        task("repair", { executionPhase: "recovering", execution: "running" }),
+        task("review", { state: "VERIFYING", executionPhase: "managerReview", timing: { basis: "state", since } }),
+        task("check", { state: "VERIFYING" }),
+        task("hold", { executionPhase: "profilePaused" }),
+      ]);
+      remount(<ChatAgentWork projection={timed} />);
+      const age = () => strip().querySelector(".chat-agent-work__age")?.textContent;
+      expect(spotlight()).toContain("Local model busy");
+      expect(age()).toBe("30s in queue");
+      open();
+      const activityRows = rows();
+      expect(activityRows[1]?.textContent).toContain("Slot held 30s");
+      expect(activityRows[1]?.textContent).toContain("Orchestra is preparing");
+      expect(activityRows[2]?.textContent).toContain("Recovering");
+      expect(activityRows[2]?.querySelector(".chat-progress__spinner")).toBeNull();
+      expect(activityRows[3]?.textContent).toContain("The Agent needs to accept");
+      expect(activityRows[4]?.textContent).toContain("Waiting for the submission checks");
+      expect(activityRows[4]?.textContent).not.toContain("The Agent needs");
+      expect(activityRows[5]?.textContent).toContain("Resume the profile");
+      const speech = announcements();
+      act(() => vi.advanceTimersByTime(35_000));
+      expect(age()).toBe("1m 5s in queue");
+      expect(announcements()).toEqual(speech);
+      act(() => root.render(<ChatAgentWork projection={clocked([task("model", { execution: "running",
+        currentActivity: { label: "Reading files", occurredAt: "2026-12-10T12:01:00Z" },
+        timing: { basis: "activity", since: "2026-12-10T12:01:00Z" } })])} />));
+      expect(age()).toBe("Last activity 5s ago");
+      expect(container.textContent).not.toContain("Local model busy");
+      act(() => root.render(<ChatAgentWork projection={clocked([])} />));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+
     // Many subagents or Tasks: the line keeps five faces and six dots each, and the list names every Task.
     const crowd: AgentActivityProjection = { ...projection, agents: [projection.agents[0]!, ...Array.from({ length: 6 }, (_, index) => ({
       ...projection.agents[2]!, agent: { ...projection.agents[2]!.agent, id: `beep-${index}`, name: `Beep ${index}` },

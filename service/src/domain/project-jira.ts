@@ -182,6 +182,48 @@ export interface ProjectJiraProjection {
   readonly reviewFindings?: readonly ProjectReviewFinding[];
 }
 
+export type ProjectJiraWorkListItem = Pick<ProjectJiraItem,
+  "id" | "version" | "key" | "level" | "title" | "description" | "kind" | "workKind" | "priority" |
+  "state" | "waitKind" | "attention" | "waitReason" | "reconciliationRequired" | "assignedTo" | "parentId" | "request">;
+
+export interface ProjectJiraWorkList {
+  readonly items: readonly ProjectJiraWorkListItem[];
+  readonly truncated: boolean;
+}
+
+function taskFields(state: WorkItemState) {
+  return {
+    id: state.id,
+    version: state.version,
+    key: state.key,
+    level: "task" as const,
+    title: displayText(state.titleRef, state.key),
+    description: displayText(state.descriptionRef, ""),
+    kind: state.kind,
+    workKind: state.planTask?.workKind ??
+      (state.kind === "epic" || state.kind === "feature" ? null : state.kind),
+    priority: state.priority,
+    state: state.lifecycle,
+    waitKind: state.waitKind,
+    attention: state.attention,
+    waitReason: state.waitReasonRef === undefined ? null : displayText(state.waitReasonRef, ""),
+  };
+}
+
+export function projectJiraWorkList(sources: readonly ProjectJiraSource[]): ProjectJiraWorkList {
+  return {
+    truncated: false,
+    items: sources.filter(({ state }) => state.kind !== "epic" && state.kind !== "feature")
+      .map(({ state, request }) => ({
+        ...taskFields(state),
+        reconciliationRequired: state.reconciliationRequired,
+        assignedTo: state.assignments.findLast(({ active }) => active)?.owner ?? null,
+        parentId: null,
+        ...(request === undefined ? {} : { request: { ...request } }),
+      })).sort(compareJiraItems),
+  };
+}
+
 /**
  * Named server projection for the internal Jira view (ADR-072).
  *
@@ -223,22 +265,7 @@ export function projectJira(
           checks.flatMap(({ evidenceIds }) => evidenceIds),
         );
         return {
-          id: state.id,
-          version: state.version,
-          key: state.key,
-          level: "task" as const,
-          title: displayText(state.titleRef, state.key),
-          description: displayText(state.descriptionRef, ""),
-          kind: state.kind,
-          workKind: state.planTask?.workKind ??
-            (state.kind === "epic" || state.kind === "feature" ? null : state.kind),
-          priority: state.priority,
-          state: state.lifecycle,
-          waitKind: state.waitKind,
-          attention: state.attention,
-          waitReason: state.waitReasonRef === undefined
-            ? null
-            : displayText(state.waitReasonRef, ""),
+          ...taskFields(state),
           ...(overlay === undefined ? {} : { overlay }),
           ...(correspondenceByWorkItemId.has(state.id)
             ? { correspondence: correspondenceByWorkItemId.get(state.id)! }
@@ -394,7 +421,7 @@ function displayText(reference: string, fallback: string): string {
 }
 
 /** Sorts Tasks by work-item key. */
-function compareJiraItems(left: ProjectJiraItem, right: ProjectJiraItem): number {
+function compareJiraItems(left: ProjectJiraWorkListItem, right: ProjectJiraWorkListItem): number {
   return left.key.localeCompare(right.key);
 }
 

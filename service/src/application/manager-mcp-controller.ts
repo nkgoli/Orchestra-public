@@ -1,5 +1,6 @@
 /** Applies native Manager commands through existing project and Jira authorities. Reads expose bounded current evidence; mutations preserve exact owners, versions and recorded completion policy. */
-import type { RegisteredProject, WorkItemState, JsonObject, ProjectJiraItem, ProjectPlanState, ProjectDiagramKind, AdjustableLimitsPort } from "../domain/index.js";
+import type { RegisteredProject, WorkItemState, JsonObject, ProjectJiraItem, ProjectJiraWorkList, ProjectJiraWorkListItem,
+  ProjectPlanState, ProjectDiagramKind, AdjustableLimitsPort } from "../domain/index.js";
 import { DEFAULT_ADJUSTABLE_LIMITS } from "../domain/index.js";
 import { PROJECT_DIAGRAM_KINDS, ProjectDiagramError, parseProjectDiagramDocument, parseProjectDiagramName, projectDiagramShapes,
   MAX_MANAGER_QUESTION_CHARS, MAX_MANAGER_QUESTION_CHOICE_CHARS } from "../domain/index.js";
@@ -63,10 +64,11 @@ export interface ManagerMcpControllerDependencies {
   readonly project: (projectId: string) => Promise<RegisteredProject>;
   readonly overviewContext: (projectId: string, sessionKind?: "human" | "project") => Promise<ManagerProjectContext>;
   readonly taskList: (projectId: string) => Promise<ManagerProjectContext["jira"]>;
+  readonly workList?: (projectId: string) => Promise<ProjectJiraWorkList>;
   readonly contextSection: (project: RegisteredProject, section: ManagerContextSection) => Promise<unknown>;
   /** Only current Tasks and repository coordinates are needed to file a delegation. */
   readonly delegationContext: (projectId: string, needsRequests: boolean) => Promise<{
-    readonly jira: Pick<ManagerProjectContext["jira"], "items">;
+    readonly jira: Pick<ProjectJiraWorkList, "items">;
     readonly projectRepository?: Pick<NonNullable<ManagerProjectContext["projectRepository"]>,
       "repositoryId" | "repositoryGeneration" | "integrationRef" | "headCommit">;
   }>;
@@ -411,7 +413,7 @@ export class ManagerMcpController {
    */
   async #recoveryStep(project: RegisteredProject, state: WorkItemState, authority: WorkItemCommandAuthority, byLoad = true,
     restarts?: number): Promise<TaskRecoveryStep> {
-    const jira = byLoad ? await this.dependencies.taskList(project.id).catch(() => undefined) : undefined;
+    const jira = byLoad ? await (this.dependencies.workList?.(project.id) ?? this.dependencies.taskList(project.id)).catch(() => undefined) : undefined;
     return taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
       takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: restarts ?? await this.#agentRestarts(state, authority),
       limits: taskRecoveryLimits(this.#limits), activeTasks: jira === undefined ? undefined : activeTasksByProfile(jira.items) });
@@ -720,7 +722,7 @@ export class ManagerMcpController {
    * delegation is checked; a replayed one returns its committed result. Returns whether the
    * work continues the phase's current round because its Tasks still run (ADR-326).
    */
-  async #assertPlanTarget(authority: ManagerGitUpstreamAuthority, projectId: string, items: readonly ProjectJiraItem[],
+  async #assertPlanTarget(authority: ManagerGitUpstreamAuthority, projectId: string, items: readonly ProjectJiraWorkListItem[],
     decision: { readonly stageId?: string; readonly fixOf?: string; readonly features: readonly { readonly planTaskId?: string }[] }): Promise<boolean> {
     const plan = await this.#plans().read(authority.tenantId, projectId);
     /** Refuses the delegation and records which phase rule refused it. */
@@ -765,7 +767,8 @@ export class ManagerMcpController {
         revision: project.revision, manager: project.team.manager, consultants: project.team.consultants }, "", this.#limits));
     }
     if (command === "list_work") {
-      return managerToolJson(managerWorkPage({ jira: await this.dependencies.taskList(project.id) }, project.id, args, this.dependencies.digest, this.#limits,
+      const jira = await (this.dependencies.workList?.(project.id) ?? this.dependencies.taskList(project.id));
+      return managerToolJson(managerWorkPage({ jira }, project.id, args, this.dependencies.digest, this.#limits,
         event => this.dependencies.readWarning?.({ ...event, severity: "warning", outcome: "succeeded", stage: "orchestra.list_work:limit",
           projectId: project.id, correlationId: authority.correlationId, attemptId: authority.attemptId })));
     }
@@ -1512,7 +1515,7 @@ function assertParallelWriterPaths(features: readonly { readonly clientRef: stri
  * most one fix, and a fix has none of its own.
  */
 function fixDecision<Decision extends { readonly stageId?: string; readonly fixOf?: string }>(decision: Decision,
-  items: readonly ProjectJiraItem[], fixes: string): Decision {
+  items: readonly ProjectJiraWorkListItem[], fixes: string): Decision {
   const reviewed = items.find(item => item.request?.requestId === fixes)?.request;
   if (reviewed === undefined) {
     throw managerToolFailure("MANAGER_TOOL_FIX_REQUEST_NOT_FOUND", 404,

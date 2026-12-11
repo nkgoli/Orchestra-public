@@ -1,6 +1,7 @@
 /** REQ-106/111/112: model-only working view; canonical receipts and guards stay full. */
 import { createHash } from "node:crypto";
 import { MANAGER_TASK_STOP_CONDITION } from "../../application/index.js";
+import { briefLinkedTaskHandoff } from "./linked-task-handoff.js";
 import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../../ports/index.js";
 
 /** The default starting-brief size; ADR-327: the human sets it (subagentContextKib). */
@@ -85,14 +86,17 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
   // ADR-397: the memory records selected for this Task travel with it; the project index, its hashes and counters stay in the
   // exact packet (get_current_task_context section project), which also carries the repository index.
   const memory = task.projectBaseline?.projectMemory ?? [];
+  const acceptedPlanContext = task.projectBaseline?.acceptedPlanContext;
   const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff;
   const bootstrap = {
     schemaVersion: "orchestra.task-bootstrap.v1",
     task: linkedTaskHandoff === undefined || task.decisionAndSourceRefs.length === 0
       ? taskAuthority : { ...taskAuthority, decisionAndSourceRefs: task.decisionAndSourceRefs },
-    ...(linkedTaskHandoff === undefined ? {} : { linkedTaskHandoff }),
+    ...(linkedTaskHandoff === undefined ? {} : { linkedTaskHandoff: briefLinkedTaskHandoff(linkedTaskHandoff) }),
+    ...(acceptedPlanContext === undefined ? {} : { acceptedPlanContext }),
     ...(memory.length === 0 ? {} : {
-      projectMemory: memory.map(({ recordId, title, content, trust }) => ({ recordId, title, content, trust })),
+      projectMemory: memory.map(({ recordId, version, origin, epistemic, freshness, title, content, trust }) =>
+        ({ recordId, version, origin, epistemic, freshness, title, content, trust })),
     }),
     ...(task.workingSet === undefined ? {} : { continuity: compactWorkingSet(task.workingSet) }),
   };
@@ -103,9 +107,23 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
     const observation = { code: "CONSULTANT_WORKING_CONTEXT_BUDGET_EXCEEDED" as const,
       counters: { contextBytes, contextByteLimit } };
     try { warning?.(observation); } catch { /* A warning observer cannot block an authorized Task. */ }
+    if (acceptedPlanContext) {
+      const reference = { ...bootstrap, acceptedPlanContext: { version: acceptedPlanContext.version,
+        section: "project", tool: "get_current_task_context" } };
+      if (escapedBytes(reference) <= contextByteLimit) return reference;
+    }
     if (linkedTaskHandoff !== undefined) {
       const briefWithReference = { ...bootstrap, linkedTaskHandoff: handoffReference(linkedTaskHandoff) };
       if (escapedBytes(briefWithReference) <= contextByteLimit) return briefWithReference;
+    }
+    if (memory.length) {
+      const withoutNotes = { ...bootstrap, projectMemory: { section: "project", tool: "get_current_task_context",
+        selectionHash: `sha256:${createHash("sha256").update(JSON.stringify(memory)).digest("hex")}` } };
+      if (escapedBytes(withoutNotes) <= contextByteLimit) return withoutNotes;
+      if (linkedTaskHandoff !== undefined) {
+        const withReferences = { ...withoutNotes, linkedTaskHandoff: handoffReference(linkedTaskHandoff) };
+        if (escapedBytes(withReferences) <= contextByteLimit) return withReferences;
+      }
     }
     // The exact packet is written before invocation and exposed by the existing
     // section reader. A pointer does not reinterpret or truncate Task criteria.
@@ -139,31 +157,43 @@ export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLim
   linkedHandoffHeld = false) {
   const workingSet = task.workingSet === undefined ? null : compactWorkingSet(task.workingSet);
   const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff ?? null;
-  if (linkedTaskHandoff !== null && linkedHandoffHeld) return { workingSet, linkedTaskHandoff: { unchanged: true } };
-  const continuity = { workingSet, linkedTaskHandoff };
-  return linkedTaskHandoff !== null && escapedBytes(continuity) > contextByteLimit
+  const continuity = { workingSet, linkedTaskHandoff: linkedTaskHandoff === null ? null :
+    linkedHandoffHeld ? { unchanged: true } : briefLinkedTaskHandoff(linkedTaskHandoff) };
+  const brief = linkedTaskHandoff !== null && !linkedHandoffHeld && escapedBytes(continuity) > contextByteLimit
     ? { workingSet, linkedTaskHandoff: handoffReference(linkedTaskHandoff) } : continuity;
+  if (!task.projectBaseline?.projectMemorySelection) return brief;
+  const heads = task.projectBaseline.projectMemory.map(({ recordId, version }) => ({ recordId, version }));
+  // Even when the selected notes need an on-demand read, explicitly retire stale plan decisions.
+  const versioned = { ...brief, acceptedPlanVersion: task.projectBaseline.acceptedPlanContext?.version ?? null };
+  const refreshed = { ...versioned, selectedMemoryHeads: heads };
+  return escapedBytes(refreshed) <= contextByteLimit ? refreshed :
+    { ...versioned, selectedMemoryHeads: { section: "project", tool: "get_current_task_context" } };
 }
 
 /** Retain recovery decisions and progress while leaving detailed evidence in the exact packet. */
 export function compactWorkingSet(workingSet: NonNullable<ManagedWorkTaskContext["workingSet"]>) {
   const payload = workingSet.projection.payload;
+  const standing = new Map(workingSet.projection.memberDeltas.map(member =>
+    [`${member.memberKind}:${member.memberId}`, member.standing]));
   return {
     schemaVersion: workingSet.schemaVersion,
     binding: workingSet.binding,
     projection: {
       ...(payload.workReport === undefined ? {} : { workReport: payload.workReport }),
       ...(payload.inputDigest === undefined ? {} : { inputDigest: payload.inputDigest }),
-      workUnits: payload.workUnits.map(({ evidence, ...unit }) => ({ ...unit, evidenceCount: evidence.length })),
+      workUnits: payload.workUnits.map(({ evidence, ...unit }) => ({ ...unit, evidenceCount: evidence.length,
+        standing: standing.get(`workUnit:${unit.workUnitId}`) ?? "unconfirmed" })),
       observations: payload.observations.map(({ subjects, evidence, ...observation }) => ({
         ...observation,
         subjectCount: subjects.length,
         evidenceCount: evidence.length,
       })),
-      verifications: payload.verifications,
+      verifications: payload.verifications.map(verification => ({ ...verification,
+        standing: standing.get(`verification:${verification.verificationId}`) ?? "unconfirmed" })),
       unresolvedItems: payload.unresolvedItems,
       changedResources: payload.changedResources,
-      nextAction: payload.nextAction,
+      ...(workingSet.projection.planningDelta?.standing === "historical"
+        ? { historicalNextAction: payload.nextAction } : { nextAction: payload.nextAction }),
       stopConditionRef: payload.stopConditionRef,
       compactionCoverage: {
         sourceKind: payload.compactionCoverage.sourceKind,
@@ -173,7 +203,8 @@ export function compactWorkingSet(workingSet: NonNullable<ManagedWorkTaskContext
         sourceCount: payload.compactionCoverage.sources.length,
       },
       authorityDelta: workingSet.projection.authorityDelta,
-      memberDeltas: workingSet.projection.memberDeltas,
+      memberDeltas: workingSet.projection.memberDeltas.filter(member =>
+        member.standing !== "current" || member.memberKind === "observation" || member.memberKind === "unresolvedItem"),
       changedResourceWarnings: workingSet.projection.changedResourceWarnings,
       ...(workingSet.projection.planningDelta === undefined
         ? {} : { planningDelta: workingSet.projection.planningDelta }),

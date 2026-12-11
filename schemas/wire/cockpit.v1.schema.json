@@ -2335,6 +2335,24 @@
             "queued"
           ]
         },
+        "executionPhase": {
+          "description": "Current Task-specific scheduler, runtime or decision fact. It grants no control or permission to retry.",
+          "type": "string",
+          "enum": ["localModel", "resource", "preparing", "starting", "recovering", "stopping", "paused", "profilePaused", "managerReview", "needsYou"]
+        },
+        "timing": {
+          "description": "The exact observation being timed. A Task lifecycle timestamp cannot stand in for queue entry, preparation or a running model turn.",
+          "type": "object",
+          "properties": {
+            "basis": {
+              "type": "string",
+              "enum": ["queue", "admission", "activity", "state", "wait", "report"]
+            },
+            "since": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "required": ["basis", "since"],
+          "additionalProperties": false
+        },
         "control": {
           "type": "object",
           "properties": {

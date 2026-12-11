@@ -47,6 +47,11 @@ export async function verifyContract() {
     assert.equal(validateProjection(projection), true, JSON.stringify(validateProjection.errors));
     const row = (id) => projection.agents.flatMap((entry) => entry.tasks).find((task) => task.id === id);
     const [reported, blocked, after] = [row("reported"), row("blocked"), row("after")];
+    assert.deepEqual(reported.timing, { basis: "report", since: reported.report.reportedAt });
+    assert.deepEqual(blocked.timing, { basis: "wait", since: "2026-10-06T19:01:00.000Z" });
+    assert.equal(validateTask({ ...after, executionPhase: "fictional" }), false);
+    assert.equal(validateTask({ ...after, timing: { basis: "unknown", since: "2026-10-06T19:02:00Z" } }), false);
+    assert.equal(validateTask({ ...reported, timing: { ...reported.timing, raw: "internal" } }), false);
     const retry = { workItemId: reported.id, expectedVersion: 1, agentId: owner.id, agentAttemptId: "attempt:failed" };
     assert.equal(validateTask({ ...reported, retry }), true);
     for (const invalid of [{ ...retry, expectedVersion: 0 }, { ...retry, expectedVersion: 1.5 }, { ...retry, agentAttemptId: "" },

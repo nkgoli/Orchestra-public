@@ -1,5 +1,5 @@
 /** Persists exact composite Manager commands, completed steps and final results using manager-hierarchy-command.changed.v1 events. The journal records progress without deriving project intent. */
-import type { ActorRef, JsonObject } from "../domain/index.js";
+import type { ActorRef, CommittedDomainEvent, JsonObject } from "../domain/index.js";
 import type {
   ClockPort,
   EventStorePort,
@@ -38,6 +38,7 @@ export interface ManagerHierarchyCommandAuthority {
 /** Provides atomic event storage, time, event identities and command hashing. */
 export interface ManagerHierarchyCommandJournalDependencies {
   readonly events: EventStorePort;
+  readonly readCommandHeads?: (tenantId: string, projectId: string) => Promise<readonly CommittedDomainEvent[]>;
   readonly clock: ClockPort;
   readonly eventIds: IdGeneratorPort;
   readonly digest: (preimage: string) => string;
@@ -167,26 +168,33 @@ export class ManagerHierarchyCommandJournalService {
     readonly projectId: string;
   }): Promise<readonly ManagerHierarchyCommandState[]> {
     const latest = new Map<string, ManagerHierarchyCommandState>();
-    const limit = 512;
-    let after: string | undefined;
-    while (true) {
-      const page = await this.#dependencies.events.readProjectFeed({
-        tenantId: input.tenantId,
-        projectId: input.projectId,
-        aggregateType: AGGREGATE_TYPE,
-        latestPerAggregate: true,
-        ...(after === undefined ? {} : { after }),
-        limit,
-      });
-      for (const event of page.events) {
+    const fold = (events: readonly CommittedDomainEvent[]) => {
+      for (const event of events) {
         if (event.aggregate.type !== AGGREGATE_TYPE) continue;
         latest.set(event.aggregate.id, readState(event.payload));
       }
-      if (page.events.length < limit) break;
-      if (page.nextAfter === undefined || page.nextAfter === after) {
-        throw new Error("MANAGER_HIERARCHY_COMMAND_PROJECT_FEED_CURSOR_INVALID");
+    };
+    if (this.#dependencies.readCommandHeads) {
+      fold(await this.#dependencies.readCommandHeads(input.tenantId, input.projectId));
+    } else {
+      const limit = 512;
+      let after: string | undefined;
+      while (true) {
+        const page = await this.#dependencies.events.readProjectFeed({
+          tenantId: input.tenantId,
+          projectId: input.projectId,
+          aggregateType: AGGREGATE_TYPE,
+          latestPerAggregate: true,
+          ...(after === undefined ? {} : { after }),
+          limit,
+        });
+        fold(page.events);
+        if (page.events.length < limit) break;
+        if (page.nextAfter === undefined || page.nextAfter === after) {
+          throw new Error("MANAGER_HIERARCHY_COMMAND_PROJECT_FEED_CURSOR_INVALID");
+        }
+        after = page.nextAfter;
       }
-      after = page.nextAfter;
     }
     return [...latest.values()].sort((left, right) =>
       left.acceptedAt.localeCompare(right.acceptedAt) ||

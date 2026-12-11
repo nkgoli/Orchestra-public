@@ -2498,6 +2498,36 @@ export async function verifyContract() {
     assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /or human \(say in one sentence what keeps failing\)\.$/u);
   });
 
+  await assertContractCase("PM-124/125: both sessions see recent successful reports and observed slots from saved state", () => {
+    const team = { projectId: "project-1", ...fixture().project.team };
+    const task = (id, day, extra = {}) => ({ id, key: "TASK-" + id, title: "Task " + id, level: "task", version: 3,
+      state: "CLOSED", waitKind: "NONE", attention: "NORMAL", reconciliationRequired: false,
+      submissions: [{ summary: "superseded" }, { id: "submission-" + id, summary: "Report " + id + "界".repeat(400),
+        submittedAt: "2026-11-" + day + "T10:00:00.000Z", evidenceRefs: ["private-evidence"] }],
+      latestResolution: { code: "COMPLETED", summary: "Accepted." }, ...extra });
+    const items = [task("second", 18), task("active", 20, { state: "IN_PROGRESS" }), task("older", 17),
+      task("cancel", 21, { state: "CANCELLED" }), task("failed", 22, { latestResolution: { code: "FAILED" } }),
+      task("unsure", 23, { reconciliationRequired: true }), task("first", 19),
+      task("waiting", 24, { state: "CLAIMED" }), task("retired", 25, { latestResolution: { code: "WONT_DO" } })];
+    const progress = { active: { kind: "admitted", since: "2026-11-25T12:01:00Z" },
+      waiting: { kind: "localModel", since: "2026-11-25T12:02:00Z" } };
+    const context = { jira: { items, asOfPosition: "25", truncated: false },
+      subagentTurns: { limit: 4, running: 1, queued: ["waiting"], progress } };
+    for (const sessionKind of ["human", "project"]) {
+      const overview = managerContextOverview({ ...context, sessionKind }, team, "What has finished?");
+      assert.deepEqual(overview.recentResults.map(result => result.id), ["first", "second"]);
+      assert.equal(overview.recentResults[0].reportTruncated, true);
+      assert.deepEqual(overview.work.items.map(item => [item.key, item.slot]), [["TASK-active", progress.active], ["TASK-waiting", progress.waiting]]);
+      assert.doesNotMatch(JSON.stringify(overview), /superseded|private-evidence|Report (?:cancel|failed|unsure|active|waiting|retired)/u);
+      const tight = managerContextOverview({ ...context, sessionKind }, team, "", adjustableLimits(() => ({
+        agentOverviewKib: 4, agentOverviewTitleCharacters: 1_000, replyExcerptCharacters: 2_000,
+      })));
+      assert.equal(tight.work.items.length, 2, "active work outranks old results");
+      assert.ok(managerOverviewStateBytes(tight) <= 4096);
+      assert.ok((tight.recentResults?.length ?? 0) < 2);
+    }
+  });
+
   await assertContractCase("PM-124/125: named Tasks carry only current ledger facts and bounded result excerpts", () => {
     const key = "TASK-0123ABCD", id = "task:0123abcd-1234-5234-abcd-000000000001";
     const item = { key, id, version: 9, title: "Check the guide", level: "task", workKind: "implementation", state: "CLOSED",

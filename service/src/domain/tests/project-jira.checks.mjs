@@ -5,6 +5,7 @@ import {
   cancelWorkItem,
   createWorkItem,
   projectJira,
+  projectJiraWorkList,
   taskCheckpointScope,
   projectLeadCloseWorkItem,
 } from "../../../dist/domain/index.js";
@@ -74,6 +75,26 @@ export async function verifyContract() {
     assert.deepEqual(projected.progress, { completed: 0, total: 1, percent: 0 });
     assert.deepEqual(projection.items[0].progress, { completed: 1, total: 1, percent: 100 });
     assert.deepEqual(projected.dependencyWorkItemIds, [producer.id]);
+  });
+
+  await assertContractCase("PM-124/NFR-PERF-001: status and delegation read the same saved Task fields without copying reports or contracts", () => {
+    const request = { requestId: "request-1", title: "Ship", stageId: "release", continuesRound: true, fixOf: "previous" };
+    const state = { ...create("task-1", "TASK-1", "implementation"), lifecycle: "IN_PROGRESS", attention: "BLOCKED",
+      waitKind: "QUESTION", waitReasonRef: "reason:Check the release hold", reconciliationRequired: true,
+      assignments: [{ active: false, owner: manager }, { active: true, owner: engineer }] };
+    const full = projectJira([{ state, request }], { asOfPosition: "17", asOf: NOW });
+    const narrow = new Proxy(state, { get(target, property) {
+      if (["executionContract", "checks", "evidence", "submissions", "resolutions"].includes(property)) {
+        throw new Error("unexpected detail read " + property);
+      }
+      return target[property];
+    } });
+    const list = projectJiraWorkList([{ state: create("old", "FEATURE", "feature") }, { state: narrow, request }]);
+    assert.equal(list.items.length, 1);
+    assert.equal(list.truncated, false);
+    for (const [field, value] of Object.entries(list.items[0])) assert.deepEqual(value, full.items[0][field], field);
+    assert.deepEqual([list.items[0].assignedTo.id, list.items[0].request.fixOf, list.items[0].waitReason],
+      ["eli", "previous", "Check the release hold"]);
   });
 
   await assertContractCase("P6-89/REQ-112: Jira carries the canonical execution and verification context", () => {

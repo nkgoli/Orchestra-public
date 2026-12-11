@@ -1,5 +1,6 @@
 /** Bounded native Manager read models (PM-124/125, MEM-101, ADR-202). */
-import { activeTasksByProfile, canUseSubmittedDependency, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type ProjectJiraItem } from "../domain/index.js";
+import { activeTasksByProfile, canUseSubmittedDependency, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort,
+  type ProjectJiraItem, type ProjectJiraWorkList, type ProjectJiraWorkListItem } from "../domain/index.js";
 import type { ManagerProjectContext } from "../ports/index.js";
 import { managerToolFailure, managerToolJson } from "./manager-mcp-commands.js";
 import { selectRelevantProjectMemory } from "./relevant-project-memory.js";
@@ -68,9 +69,9 @@ const stateBytes = managerOverviewStateBytes;
 /** Binds cursor snapshots to the exact serialized view or document. */
 const hash = (value: unknown, digest: Digest) => digest(JSON.stringify(value));
 /** Classifies work for browsing using its committed state; only closed and cancelled items leave the active view. */
-const active = (item: ProjectJiraItem) => item.state !== "CLOSED" && item.state !== "CANCELLED";
+const active = (item: ProjectJiraWorkListItem) => item.state !== "CLOSED" && item.state !== "CANCELLED";
 /** Selects active work with waiting, attention or reconciliation state. */
-const attention = (item: ProjectJiraItem) => active(item) &&
+const attention = (item: ProjectJiraWorkListItem) => active(item) &&
   (item.waitKind !== "NONE" || item.attention !== "NORMAL" || item.reconciliationRequired);
 
 /** Explain only selection-proof refusals; ordinary retry retains all custody and authority checks. */
@@ -101,7 +102,7 @@ export function managerReviewWorkItemIds(groups: readonly { readonly managerId: 
 }
 
 /** Projects concise work identity, ownership and attention fields while explicitly marking truncated titles. */
-export function managerWorkSummary(item: ProjectJiraItem, limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS) {
+export function managerWorkSummary(item: ProjectJiraWorkListItem, limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS) {
   const titleCharacters = limits.value("agentOverviewTitleCharacters");
   return { id: item.id, version: item.version, title: item.title.slice(0, titleCharacters),
     titleTruncated: item.title.length > titleCharacters, level: item.level, kind: item.workKind,
@@ -112,8 +113,7 @@ export function managerWorkSummary(item: ProjectJiraItem, limits: AdjustableLimi
 }
 
 /** Project already-loaded Task heads only for whole IDs or keys in this turn. Ambiguous short keys require an exact lookup. */
-function mentionedTaskResults(items: readonly ProjectJiraItem[], text: string, limits: AdjustableLimitsPort) {
-  const references = new Set(text.toLowerCase().match(/(?<![\w-])task[-:][\w-]+/gu));
+function mentionedTaskResults(items: readonly ProjectJiraItem[], references: ReadonlySet<string>, limits: AdjustableLimitsPort) {
   if (references.size === 0) return undefined;
   const matches = new Map<string, ProjectJiraItem | null>();
   for (const item of items) {
@@ -143,9 +143,49 @@ function mentionedTaskResults(items: readonly ProjectJiraItem[], text: string, l
   return { items: selected, omitted: named.size - selected.length };
 }
 
+function turnDesignGuidance(query: string, designFocused: boolean): string {
+  if (designFocused || !query.trim() ||
+      /\b(?:designs?|redesign|ui|ux|screens?|layouts?|templates?|styles?|styling|themes?|visuals?|websites?|wireframes?|branding|typography|colou?rs?|mockups?|css|html|frontend|accessibility)\b/iu.test(query)) {
+    return MANAGER_DESIGN_GUIDANCE;
+  }
+  return "Reuse the saved visual direction. Cite Designs/<name> and screens in UI assignments. For design work, get_project_context returns full designGuidance. Read with design_read before edits and preserve human changes.";
+}
+
+function recentManagerResults(source: ManagerProjectContext, limits: AdjustableLimitsPort) {
+  const maximum = Math.min(2, limits.value("agentOverviewEndedRequests"));
+  const latest: { item: ProjectJiraItem; resolution: "COMPLETED" | "FIXED" | "VERIFIED"; submission: ProjectJiraItem["submissions"][number] }[] = [];
+  const titleLimit = limits.value("agentOverviewTitleCharacters");
+  const summaryLimit = Math.min(titleLimit, limits.value("replyExcerptCharacters"));
+  const scopedIds = source.sessionKind === "human" || !(source.settledRequests?.length || source.finishedTasks?.length)
+    ? undefined : new Set([
+      ...(source.settledRequests ?? []).slice(-limits.value("agentOverviewEndedRequests")).flatMap(request => request.completedWorkItemIds.slice(0, 16)),
+      ...(source.finishedTasks ?? []).slice(-4).flatMap(request => request.finishedWorkItemIds.slice(0, 16)),
+    ]);
+  for (const item of source.jira.items) {
+    if (item.state !== "CLOSED" || item.level !== "task" || item.reconciliationRequired || !item.latestResolution) continue;
+    if (scopedIds && !scopedIds.has(item.id)) continue;
+    const code = item.latestResolution.code;
+    if (code !== "COMPLETED" && code !== "FIXED" && code !== "VERIFIED") continue;
+    const submission = item.submissions?.at(-1);
+    if (!submission?.submittedAt || typeof submission.summary !== "string") continue;
+    const index = latest.findIndex(entry => submission.submittedAt > entry.submission.submittedAt ||
+      (submission.submittedAt === entry.submission.submittedAt && item.id < entry.item.id));
+    if (index < 0 && latest.length >= maximum) continue;
+    latest.splice(index < 0 ? latest.length : index, 0, { item, resolution: code, submission });
+    if (latest.length > maximum) latest.pop();
+  }
+  return latest.map(({ item, resolution, submission }) => ({
+    id: item.id, key: item.key, version: item.version, title: item.title.slice(0, titleLimit),
+    ...(item.title.length > titleLimit ? { titleTruncated: true } : {}),
+    resolution, submittedAt: submission.submittedAt,
+    report: submission.summary.slice(0, summaryLimit),
+    ...(submission.summary.length > summaryLimit ? { reportTruncated: true } : {}),
+  }));
+}
+
 /** Counts include omitted entries; absence from this window never means absence from storage. */
 export function managerContextOverview(source: ManagerProjectContext, identity: ManagerOverviewIdentity, query = "",
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, taskQuery = query) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, taskQuery = query, designFocused = false) {
   const items = source.jira.items;
   const overviewBytes = limitAmount(limits, "agentOverviewKib");
   const profileLimit = limits.value("agentOverviewProfiles");
@@ -158,7 +198,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   // ADR-356: while subagents do the work the Agent's own profile is not offered; a team with only the Agent offers it.
   const delegating = identity.consultants.length > 0;
   // ADR-357: each profile's unsubmitted Tasks, so the Agent spreads new work across profiles first.
-  const load = activeTasksByProfile(items);
+  const load = activeTasksByProfile(open);
   const agents = [...(delegating ? [] : [identity.manager]), ...identity.consultants].map(agent => ({ id: agent.id,
     name: agent.name.slice(0, 100), runtimeKind: agent.runtimeKind,
     configuredModel: agent.configuredModel, activeTasks: load.get(agent.id) ?? 0,
@@ -167,19 +207,25 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   // ADR-291/356: production supplies recorded policy, including legacy reviews in an Agent-only team. ADR-385: no result
   // waits for review by default, so a context without recorded policy lists none; separate decision authority stays excluded.
   const reviews = new Set(managerReviewWorkItemIds([{ managerId: identity.manager.id,
-    manualWorkItemIds: source.managerReviewWorkItemIds ?? [] }], items));
+    manualWorkItemIds: source.managerReviewWorkItemIds ?? [] }], open));
   const awaitsReview = (item: ProjectJiraItem) => reviews.has(item.id);
   // ADR-276: a queued Task is waiting for a subagent slot, not stalled.
   const turns = source.subagentTurns;
   const queued = new Set(turns?.queued ?? []);
   const selected = [...open].sort((a, b) => Number(attention(b)) - Number(attention(a)) || a.id.localeCompare(b.id))
-    .slice(0, limits.value("agentOverviewOpenTasks")).map(item => ({ ...managerWorkSummary(item, limits), ...(queued.has(item.id) ? { queued: true } : {}) }));
+    .slice(0, limits.value("agentOverviewOpenTasks")).map(item => {
+      const slot = turns?.progress && Object.hasOwn(turns.progress, item.id) ? turns.progress[item.id] : undefined;
+      return { ...managerWorkSummary(item, limits), key: item.key, ...(queued.has(item.id) ? { queued: true } : {}),
+        ...(slot === undefined ? {} : { slot: { kind: slot.kind, since: slot.since } }) };
+    });
   const repository = source.projectRepository;
   const knowledge = selectRelevantProjectMemory(source.projectMemory ?? [], query, limits);
-  const mentionedTasks = mentionedTaskResults(items, taskQuery, limits);
+  const references = new Set(taskQuery.toLowerCase().match(/(?<![\w-])task[-:][\w-]+/gu));
+  const mentionedTasks = mentionedTaskResults(items, references, limits);
+  const recentResults = references.size ? [] : recentManagerResults(source, limits);
   // ADR-393: the instructions for acting on what this overview shows are the coordinator's; the human session reads the facts.
   const coordinator = source.sessionKind !== "human";
-  const result = { schemaVersion: "manager-overview-v1", compilerVersion: "manager-overview-v2", projectId: identity.projectId,
+  const result = { schemaVersion: "manager-overview-v1", compilerVersion: "manager-overview-v3", projectId: identity.projectId,
     name: identity.name?.slice(0, 160), revision: identity.revision, asOfPosition: source.jira.asOfPosition,
     sourceTruncated: source.truncated || source.jira.truncated,
     ...(coordinator ? {} : { coordination: MANAGER_HUMAN_SESSION_OVERVIEW_NOTE }),
@@ -187,9 +233,10 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     // ADR-344: the human's checks run on every result with changes; with holdMerge a failure keeps it from merging.
     ...(source.projectChecks === undefined ? {} : { projectChecks: { names: source.projectChecks.names, holdMerge: source.projectChecks.holdMerge } }),
     work: { total: items.length, active: open.length, closed: items.length - open.length,
-      needsAttention: items.filter(attention).length, omittedActive: open.length - selected.length,
+      needsAttention: open.filter(attention).length, omittedActive: open.length - selected.length,
       ...(turns === undefined ? {} : { subagents: { limit: turns.limit, running: turns.running, queued: turns.queued.length } }),
       items: selected, ...(mentionedTasks === undefined ? {} : { mentionedTasks }) },
+    ...(recentResults.length === 0 ? {} : { recentResults }),
     repository: repository === undefined ? undefined : { repositoryId: repository.repositoryId,
       repositoryGeneration: repository.repositoryGeneration, headCommit: repository.headCommit, integrationRef: repository.integrationRef },
     ...(source.recoveryNotifications?.length ? { recoveryNotifications: source.recoveryNotifications.slice(-6) } : {}),
@@ -234,7 +281,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     } : {}),
     // ADR-291/356: while subagents do the work, submitted results wait for one batched Agent review.
     ...(() => {
-      const waiting = items.filter(awaitsReview);
+      const waiting = open.filter(awaitsReview);
       const dependentIndex = new Map<string, ProjectJiraItem[]>();
       for (const item of open.filter(({ state }) => state === "CLAIMED" || state === "IN_PROGRESS")) {
         for (const prerequisite of new Set(item.dependencyWorkItemIds ?? [])) {
@@ -281,7 +328,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
         designs: designs.slice(0, designLimit).map(({ name, version, document, savedBy }) => ({ cite: `Designs/${name}`, title: document!.title,
           screens: document!.screens.length, revision: version, savedBy: savedBy.kind, ...(savedBy.kind === "subagent" ? { savedByAgent: savedBy.id } : {}) })),
         omittedDesigns: Math.max(0, designs.length - designLimit),
-        ...(coordinator ? { designGuidance: MANAGER_DESIGN_GUIDANCE } : {}),
+        ...(coordinator ? { designGuidance: turnDesignGuidance(query, designFocused) } : {}),
       };
     })(),
     // ADR-316: the project's artifacts by type, within 1 KiB, so the Agent knows what the project holds and how to read it.
@@ -299,25 +346,28 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
       retainedWork: "list_work(scope=all) includes closed Tasks. Use get_work(section=checkout) when the checkout, branch or uncommitted changes matter." },
   };
   // Long display fields never turn growing history into a failed Manager turn.
-  while (stateBytes(result) > overviewBytes && result.knowledge.memory.length) {
+  if (stateBytes(result) <= overviewBytes) return result;
+  while (recentResults.length && stateBytes(result) > overviewBytes) recentResults.pop();
+  if (recentResults.length === 0) delete result.recentResults;
+  while (result.knowledge.memory.length && stateBytes(result) > overviewBytes) {
     result.knowledge.memory.pop();
     result.knowledge.selection.deliveredRecords--;
     result.knowledge.selection.omittedRecords++;
     result.knowledge.selection.deliveredBytes = bytes(result.knowledge.memory);
   }
-  while (stateBytes(result) > overviewBytes && result.work.items.length) {
+  while (result.work.items.length && stateBytes(result) > overviewBytes) {
     result.work.items.pop(); result.work.omittedActive++;
   }
   while (mentionedTasks?.items.length && stateBytes(result) > overviewBytes) {
     mentionedTasks.items.pop(); mentionedTasks.omitted++;
   }
-  while (stateBytes(result) > overviewBytes && result.team.subagentProfiles.length) {
+  while (result.team.subagentProfiles.length && stateBytes(result) > overviewBytes) {
     result.team.subagentProfiles.pop(); result.team.omitted++;
   }
-  while (stateBytes(result) > overviewBytes && (result.awaitingReview?.length ?? 0) > 0) {
+  while ((result.awaitingReview?.length ?? 0) > 0 && stateBytes(result) > overviewBytes) {
     result.awaitingReview!.pop(); result.omittedAwaitingReview!++;
   }
-  while (stateBytes(result) > overviewBytes && (result.responseFailures?.length ?? 0) > 1) {
+  while ((result.responseFailures?.length ?? 0) > 1 && stateBytes(result) > overviewBytes) {
     result.responseFailures!.shift(); result.omittedResponseFailures!++;
   }
   return result;
@@ -341,7 +391,7 @@ export interface ManagerReadCountWarning {
 }
 
 /** Filters current work under explicit browse arguments and returns a snapshot-bound page with omission metadata. */
-export function managerWorkPage(source: Pick<ManagerProjectContext, "jira">, projectId: string, args: Record<string, unknown>, digest: Digest,
+export function managerWorkPage(source: { readonly jira: ProjectJiraWorkList }, projectId: string, args: Record<string, unknown>, digest: Digest,
   limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, warning?: (event: ManagerReadCountWarning) => void) {
   const scope = args.scope ?? "active";
   if (!["active", "closed", "attention", "all"].includes(String(scope))) throw managerToolFailure("MANAGER_CONTEXT_SCOPE_INVALID");
