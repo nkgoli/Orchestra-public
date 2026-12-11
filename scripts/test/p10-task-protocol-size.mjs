@@ -14,6 +14,7 @@ export const TASK_PROMPT_BUDGETS = [
 const SEPARATELY_BOUNDED_LINES = [
   "Use your own tools first for web search and reading, desktop control and Windows automation;",
   "TOOL STOP |",
+  "HELPERS |",
 ];
 /** The prompt's bytes less its separately bounded standing lines and their line breaks. */
 export function countedTaskPromptBytes(prompt) {
@@ -21,7 +22,7 @@ export function countedTaskPromptBytes(prompt) {
     .reduce((bytes, line) => bytes - Buffer.byteLength(`${line}\n`), Buffer.byteLength(prompt));
 }
 
-/** The two common instruction lines have their own independent size and content checks. */
+/** The three common instruction lines have their own independent size and content checks. */
 export function taskPromptSizes() {
   return TASK_PROMPT_BUDGETS.map(([operation, policy, budgetBytes]) => {
     const { task, resolved } = taskInstructionFixture(operation, policy);

@@ -257,6 +257,7 @@ subagent's typed question, blocked report or completion submission to @agent.
 // ADR-403: screens in the design's full look, with character and generated pictures. ADR-404: new designs are HTML and CSS.
 // ADR-487: small changes are exact edits; ADR-488: picture slots take generated pictures. ADR-494: pictures wait for a Task that asks
 // for them, and a screenshot is for a new look's first screen, a Task that asks or a layout in doubt.
+// ADR-495: several screens may go to the subagent's own helper agents, one each, once the stylesheet is settled.
 const ORCHESTRA_DESIGN_SKILL = `---
 name: orchestra-design
 description: Design screens in an Orchestra design when your Task asks for it: finished UI in the design's look, written one screen at a time with design_screen_write or changed in place with design_screen_edit, in HTML and CSS or, for a design written in blocks, from the block catalog; fill picture slots with generated pictures. Also build code from a design your Task cites, with the design's token file.
@@ -275,7 +276,9 @@ Your Task may ask you to design screens of a design it cites as \`Designs/<name>
    again. Any other refusal names the place and what is allowed. To change part of an HTML screen or a rule of its
    stylesheet, such as words, links, prices or classes, use \`design_screen_edit\` instead: exact \`old_str\` to
    \`new_str\` replacements copied from what \`design_read\` shows now, each occurring there once. They apply to the
-   latest revision, all or none; \`DESIGN_EDIT_NOT_FOUND\` means the text changed, so read the screen again.
+   latest revision, all or none; \`DESIGN_EDIT_NOT_FOUND\` means the text changed, so read the screen again. When your
+   Task names several screens, settle any stylesheet change first; then you may give each screen to a helper agent of
+   your own, side by side, each reading the design and writing only its screen.
 3. In an HTML design, write the screen's markup in \`html\`: semantic layout and text elements, tables, inputs,
    buttons, images and inline SVG, with classes the stylesheet styles. Put shared styles in the stylesheet on the
    tokens' custom properties (\`var(--design-primary)\`, \`var(--design-heading-font)\` and the rest), and send

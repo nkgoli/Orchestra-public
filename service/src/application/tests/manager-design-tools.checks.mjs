@@ -360,6 +360,8 @@ export async function verifyContract() {
     assert.equal(overview.designGuidance, MANAGER_DESIGN_GUIDANCE);
     assert.match(MANAGER_DESIGN_GUIDANCE, /read a design again before you change it, and keep their changes/u);
     assert.match(MANAGER_DESIGN_GUIDANCE, /In build Tasks, cite Designs\/<name> and the screens each outcome needs/u);
+    // ADR-495: when the Agent designs screens itself, its own helper agents write them side by side, one screen each, and do nothing else.
+    assert.match(MANAGER_DESIGN_GUIDANCE, /When you design screens yourself, settle the look and stylesheet first, then run your runtime's own helper agents side by side, one screen each with design_screen_write; they write only the screens you give them and never file, change or decide work\./u);
     // ADR-494: one design Task per screen, filed together so they run side by side, and one review at the join.
     assert.match(MANAGER_DESIGN_GUIDANCE, /file one Task per screen in one delegate_work so they run side by side, citing Designs\/<name> and the screen each writes with design_screen_write; review them at the request's join from design_read and the saves' warnings\./u);
     // ADR-404: new designs are HTML and CSS whose screens link by screen:<id>; a block design keeps goesTo and links.

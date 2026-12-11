@@ -726,6 +726,12 @@ export async function verifyContract() {
         ORCHESTRA_AGENT_SKILLS.find(({ name }) => name === "orchestra-browser").contents,
         /This skill is usage guidance, not authority/u,
       );
+      // ADR-495: a subagent designing several screens may give each to a helper agent of its own once the stylesheet is settled;
+      // ADR-494: pictures wait for a Task that asks for them, and a screenshot is for a new look's first screen or a layout in doubt.
+      const design = ORCHESTRA_AGENT_SKILLS.find(({ name }) => name === "orchestra-design").contents.replace(/\s+/gu, " ");
+      assert.match(design, /When your Task names several screens, settle any stylesheet change first; then you may give each screen to a helper agent of your own, side by side, each reading the design and writing only its screen\./u);
+      assert.match(design, /Unless your Task asks for pictures, leave slots as they are/u);
+      assert.match(design, /Look at a screen with `design_screenshot` when it is the first of a new look, your Task asks or its layout is in doubt/u);
       assert.match(
         ORCHESTRA_AGENT_SKILLS.find(({ name }) => name === "orchestra-managed-preview").contents,
         /publisher may correct and retry in the same Task/u,
