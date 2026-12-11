@@ -10,6 +10,7 @@ import {
 import { useProjectJourney, type ProjectJourneyInput } from "../use-project-journey.js";
 import { MAP_CODE_EDIT } from "../PlanWelcome.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import journeyStyles from "../project-journey.css?raw";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -177,6 +178,11 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(readJourney("p1")?.requested).toEqual({ step: "mindmap", before: 0 });
     await render(input);
     expect(container.querySelector(".journey-screen h1")?.textContent).toBe("Mapping your idea");
+    // While the Agent works the picture keeps moving: work travels out along each branch, which writes its note and sprouts a twig.
+    const map = container.querySelector(".journey-picture--map")!;
+    expect(map.getAttribute("aria-hidden")).toBe("true");
+    expect(map.querySelectorAll(".journey-picture__spark animateMotion")).toHaveLength(6);
+    expect(map.querySelectorAll(".journey-picture__ink, .journey-picture__twig, .journey-picture__bud")).toHaveLength(18);
     expect(container.querySelector(".journey-screen__quote")?.textContent).toContain("A game where a cozy farm grows with the seasons.");
     expect(container.querySelector(".journey-screen__progress")?.textContent).toContain("Maya");
     act(() => button("Open the chat").click());
@@ -257,11 +263,16 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     writeJourney("p1", { status: "active", skipped: [], screensDone: true });
     await render(input);
     expect(container.querySelector(".journey-screen h1")?.textContent).toBe("Grow the feature tree");
+    // Before anything is asked for the tree stands still; it moves only while the Agent grows it.
+    expect(container.querySelector(".journey-picture--tree")?.classList.contains("journey-picture--growing")).toBe(false);
+    expect(container.querySelector(".journey-picture__spark, .journey-picture__plan")).toBeNull();
     expect(container.textContent).toContain("Maya turns your mind map and screens into phases");
     await act(async () => { button("Create the feature tree").click(); await Promise.resolve(); });
     expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf({ mindMaps: 1, designs: 1, screens: 3 })));
     await render(input);
     expect(container.querySelector(".journey-screen h1")?.textContent).toBe("Growing your feature tree");
+    expect(container.querySelectorAll(".journey-picture--growing .journey-picture__spark animateMotion")).toHaveLength(3);
+    expect(container.querySelectorAll(".journey-picture--growing .journey-picture__plan")).toHaveLength(6);
     const plan = { version: 3, review: { stageId: "phase-0", approvalId: "approval:plan:1" } };
     const review = { ...setup(flowOf({ mindMaps: 1, designs: 1, screens: 3, plan: "inReview", phases: 4 }), { view: "plan", plan }), go: input.go };
     await render(review);
@@ -298,4 +309,21 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(readJourney("p1")).toEqual({ status: "active", skipped: ["mindmap", "design"], requested: { step: "tree", before: 0 } });
     expect(input.go).toHaveBeenLastCalledWith("plan");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("ADR-492/NFR-UX-001: every looping part stops under reduced motion, which also hides the travelling dots", () => {
+    const css = journeyStyles;
+    const at = css.indexOf("@media (prefers-reduced-motion: reduce)");
+    const rules = (text: string, property: RegExp) => [...text.replace(/\/\*[^]*?\*\//gu, "").matchAll(/([^{}]+)\{([^}]*)\}/gu)]
+      .filter((rule) => property.test(rule[2])).flatMap((rule) => rule[1].split(",").map((selector) => selector.trim()));
+    const stopped = new Set(rules(css.slice(css.indexOf("{", at) + 1), /animation: none/u));
+    const looping = rules(css.slice(0, at), /\binfinite\b/u);
+    expect(looping.length).toBeGreaterThan(10);
+    // A part is stopped by its own selector or its last class; a modifier of the picture itself is stopped with the picture.
+    for (const selector of looping) {
+      const last = selector.split(/\s+/u).at(-1)!;
+      expect(stopped.has(selector) || stopped.has(last) || (/^\.journey-picture--[a-z]+$/u.test(selector) && stopped.has(".journey-picture")),
+        selector).toBe(true);
+    }
+    expect(css.slice(at)).toContain(".journey-picture__spark, .journey-picture__halo, .journey-picture__cursor { display: none; }");
+  }, { before: [], after: [] });
 });

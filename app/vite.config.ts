@@ -62,7 +62,8 @@ export default defineConfig({
     // UI-167/168 and UI-159/161: layout regressions must inspect authored CSS, not empty import stubs.
     // UI-175: the canvas test reads Design mode's drag rules, and ADR-403's ink on gradients, as written; the canvas's own import stays a stub.
     // ADR-387: the code editor case compares the committed CodeMirror rules as written.
-    css: { include: [/(?:chatroom-participants|orchestra|git-diff-view|workspace-appearance|project-folder-selector|remote-chat|chat-image-gallery)\.css(?:\?|$)/u, /design-dnd\.css\?raw$/u, /design-canvas\.css\?raw$/u, /code-editor-base\.css\?raw$/u] },
+    // ADR-492: the journey case checks that reduced motion stops every looping part of its waiting pictures.
+    css: { include: [/(?:chatroom-participants|orchestra|git-diff-view|workspace-appearance|project-folder-selector|remote-chat|chat-image-gallery)\.css(?:\?|$)/u, /design-dnd\.css\?raw$/u, /design-canvas\.css\?raw$/u, /code-editor-base\.css\?raw$/u, /project-journey\.css\?raw$/u] },
     setupFiles: ["./src/tests/setup-dom.ts"],
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },
