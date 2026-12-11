@@ -299,6 +299,36 @@ export async function verifyContract() {
     assert.equal((await apply()).status, "merged");
   });
 
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: a moved target queues only the latest advisory check without holding the merge", async () => {
+    for (const disable of [false, true]) {
+      const { service, runner, git, prepare, apply } = settlement();
+      await save(service, { commands: [tests], holdMerge: false });
+      const held = Promise.withResolvers();
+      runner.beforeRun = () => held.promise;
+      try {
+        await prepare();
+        git.snapshot.targetCommit = sha("d");
+        await prepare();
+        git.snapshot.targetCommit = sha("1");
+        assert.equal((await apply()).status, "merged");
+        assert.equal(git.calls[0].expectedTargetCommit, sha("1"));
+        assert.equal(runner.calls.length, 1, "only one command owns the check folder");
+        if (disable) await save(service, { commands: [], holdMerge: false }, 1);
+      } finally {
+        held.resolve();
+        await service.idle();
+      }
+      assert.equal(runner.calls.length, disable ? 1 : 2);
+      if (!disable) {
+        assert.equal(runner.calls[1].merge.targetCommit, sha("1"));
+        const latest = await service.read("project", "candidate:one");
+        assert.equal(latest.merge.treeSha, git.calls[0].expectedTreeSha);
+        assert.equal(latest.merge.targetCommit, sha("1"));
+        assert.equal(latest.phase, "completed");
+      }
+    }
+  });
+
   await assertContractCase("P10CHECKS-01/FR-GIT-001: preview conflicts retain the exact files and target without checks, a writer or automatic replay", async () => {
     const { service, runner, git, candidate, previews, apply } = settlement();
     await save(service, { commands: [tests], holdMerge: true });

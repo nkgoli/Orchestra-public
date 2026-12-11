@@ -8533,8 +8533,11 @@ export async function startSidecar(
         if (["VERIFYING", "CLOSED"].includes(state.lifecycle) && state.executionContract?.humanDirection !== undefined) await settleHumanTask(project, state.id);
       }
       await settleManagedTasks(project);
+      // Read receipts after the journal so an already answered acceptance cannot restart a refused merge.
+      const completedCommands = await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId });
+      const decisionReceipts = new Set((await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId })).map(({ sourceId }) => sourceId));
       // ADR-373: an acceptance the Agent made while checks ran survives a restart; its result settles when the checks end.
-      for (const kept of keptCheckAcceptances(await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId }))) {
+      for (const kept of keptCheckAcceptances(completedCommands, decisionReceipts)) {
         const key = `${projectId}\0${kept.workItemId}`;
         if (pendingCheckAccepts.has(key)) continue;
         const state = await interruptedWorkItems.read(kept.workItemId, humanJiraAuthority(project, `project-checks:${kept.workItemId}`));
@@ -8545,8 +8548,7 @@ export async function startSidecar(
       // ADR-382: a decision waiting in a subagent's inbox outlives a restart or a new project revision. Every project start queues
       // those whose Task is still at the generation and submission they were made for and that have no receipt yet (one still in the
       // inbox is kept once); each applies once that subagent has no turn. The others were applied or moved on.
-      const decisionReceipts = new Set((await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId })).map(({ sourceId }) => sourceId));
-      for (const decision of queuedAgentDecisions(projectId, await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId }))) {
+      for (const decision of queuedAgentDecisions(projectId, completedCommands)) {
         if (decisionReceipts.has(decision.sourceId)) continue;
         const state = await interruptedWorkItems.read(decision.workItemId, managerJiraAuthority(project, decision.sourceId)).catch(() => undefined);
         if (state?.assignmentGeneration !== decision.generation || state.submissions.at(-1)?.id !== decision.submissionId) continue;

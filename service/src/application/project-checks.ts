@@ -77,7 +77,8 @@ export interface ProjectCheckCandidate {
 /** Keep the check list versioned and every result's run recorded; runs execute one result at a time per project in the runner. */
 export class ProjectCheckService {
   private readonly runs = new Map<string, { readonly projectId: string; readonly candidateId: string;
-    readonly checkDigest: string; readonly done: Promise<void> }>();
+    readonly checkDigest: string; readonly done: Promise<void>;
+    advisory?: { readonly settingsVersion: number; readonly checkDigest: string; readonly merge: ProjectGitCheckTree | undefined } }>();
 
   constructor(private readonly dependencies: {
     readonly tenantId: string;
@@ -125,7 +126,7 @@ export class ProjectCheckService {
     /** Lazily select the tree, so projects with no checks never pay for a preview. */
     readonly preview?: () => Promise<ProjectGitCheckTree | "candidate" | "skip">;
   }): Promise<ProjectCheckGate> {
-    const { settings } = await this.settings(projectId);
+    const { settings, version } = await this.settings(projectId);
     if (settings.commands.length === 0) return { status: "pass" };
     const preview = await options.preview?.();
     if (preview === "skip") return { status: "pass" };
@@ -137,7 +138,14 @@ export class ProjectCheckService {
     const key = this.runKey(projectId, candidateId);
     const record = await this.load(key);
     const running = this.runs.get(key);
-    if (running !== undefined) return settings.holdMerge || running.checkDigest !== checkDigest ? { status: "waiting" } : { status: "pass" };
+    if (running !== undefined) {
+      // Only held checks can delay settlement. If the target moves while advisory checks run,
+      // keep the latest requested tree for a serial follow-up, even if the Task closes first.
+      if (!settings.holdMerge && running.checkDigest !== checkDigest) {
+        running.advisory = { settingsVersion: version, checkDigest, merge };
+      } else delete running.advisory;
+      return settings.holdMerge ? { status: "waiting" } : { status: "pass" };
+    }
     if (record?.phase === "completed" && record.checkDigest === checkDigest && (record.passed === true || !options.rerun)) {
       if (record.passed === true || !settings.holdMerge) return { status: "pass" };
       return { status: "failed", results: (await this.detail(projectId, candidateId))?.results ?? [] };
@@ -199,8 +207,25 @@ export class ProjectCheckService {
       await this.save(key, record);
       return { record, candidate };
     })();
-    const done = intent.then(({ record, candidate }) => this.execute(key, record, candidate, settings), () => undefined)
-      .finally(() => this.runs.delete(key));
+    const done = intent.then(async ({ record, candidate }) => {
+      const active = this.runs.get(key)!;
+      try {
+        await this.execute(key, record, candidate, settings);
+        if (!active.advisory) return;
+        const [current, latest] = await Promise.all([this.settings(projectId), this.load(key)]);
+        const next = active.advisory;
+        // Never issue a queued command after the human replaced or disabled it.
+        if (!next || next.settingsVersion !== current.version || current.settings.holdMerge ||
+            !current.settings.commands.length || latest?.phase !== "completed" || latest.runId !== record.runId) return;
+        this.runs.delete(key);
+        await this.start(projectId, candidateId, current.settings, latest, next.checkDigest, next.merge);
+      } catch {
+        // No new proof was recorded. Settlement must evaluate the latest tree again.
+        this.dependencies.settled?.(projectId, record.workItemId);
+      } finally {
+        if (this.runs.get(key) === active) this.runs.delete(key);
+      }
+    }, () => { this.runs.delete(key); });
     this.runs.set(key, { projectId, candidateId, checkDigest, done });
     await intent;
   }
