@@ -21,6 +21,7 @@ import type {
   WorkspaceTab,
 } from "../core/workspace-tabs.js";
 import type { WorkHierarchyProjection } from "../core/work-hierarchy.js";
+import type { AgentActivityProjection } from "../core/agent-activity.js";
 import type { MemoryInspectorView as MemoryInspectorProjection } from "../core/memory-inspector.js";
 import type { TaskWorkingSetAuditView } from "../core/task-working-set-audit.js";
 import type {
@@ -88,6 +89,7 @@ export interface WorkspaceTabPaneProps {
     readonly diagnostics?: DiagnosticsPort;
   };
   readonly workHierarchy?: WorkHierarchyProjection;
+  readonly agentActivity?: AgentActivityProjection | undefined;
   readonly loadingClosedTasks?: boolean;
   readonly usageBootstrap?: import("../shell/ports.js").ConnectionBootstrap;
   readonly taskUsageClient?: TaskUsageClientPort;
@@ -147,6 +149,7 @@ export function WorkspaceTabPane({
   browser,
   deliveryPreview,
   workHierarchy,
+  agentActivity,
   loadingClosedTasks,
   usageBootstrap,
   taskUsageClient,
@@ -324,6 +327,7 @@ export function WorkspaceTabPane({
               {...(activeWorkItemRoute === undefined ? {} : { activeWorkItemRoute })}
               {...(onOpenThreadRoute === undefined ? {} : { onOpenThreadRoute })}
               {...(workHierarchy === undefined ? {} : { projection: workHierarchy })}
+              agentActivity={agentActivity}
               openWorkItemIds={tabs.flatMap((tab) =>
                 tab.kind === "workItem" ? [tab.workItemId] : [],
               )}
@@ -370,6 +374,7 @@ export function WorkspaceTabPane({
               {...(taskUsageClient === undefined ? {} : { taskUsageClient })}
               {...(onOpenThreadRoute === undefined ? {} : { onOpenThreadRoute })}
               {...(workHierarchy === undefined ? {} : { projection: workHierarchy })}
+              agentActivity={agentActivity}
               {...(onOpenWorkItem === undefined
                 ? {}
                 : { onOpenWorkItem: (item: { id: string; key: string; title?: string }) => onOpenWorkItem(item.id, item.key, item.title) })}

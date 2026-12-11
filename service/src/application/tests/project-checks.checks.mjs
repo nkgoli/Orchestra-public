@@ -34,6 +34,31 @@ async function runs(events) {
     .filter((event) => event.aggregate.type === PROJECT_CHECK_RUN_AGGREGATE_TYPE);
 }
 
+/** A submitted result, the observed target, and the check service sharing real settlement and ledger code. */
+function settlement() {
+  const check = fixture();
+  const candidate = { ...candidates["candidate:one"], candidateId: "candidate:one", projectId: "project", agentId: "agent",
+    branch: "orchestra/work", baseCommit: sha("a"), treeSha: sha("e"), changedPaths: ["src/app.ts"] };
+  const task = { id: candidate.workItemId, projectId: "project", submissions: [{ artifactRefs: ["artifact:git-candidate:candidate:one"] }] };
+  const git = new FakeCandidateMergeGit({ projectRevision: 1, candidate, targetRef: "refs/heads/main",
+    targetCommit: candidate.baseCommit, containsCandidate: false });
+  const merges = new CandidateMergeService({ ...check.dependencies, actor: { kind: "service", id: "orchestra-sidecar" },
+    context: () => git.context(), merge: git.merge });
+  const previews = [];
+  const results = new TaskResultMergeService({ candidate: async () => candidate, merges, checks: check.service,
+    preview: async (projectId, candidateId, targetRef, targetCommit) => {
+      assert.equal(projectId, task.projectId);
+      assert.equal(candidateId, candidate.candidateId);
+      assert.equal(targetRef, git.snapshot.targetRef);
+      previews.push(targetCommit);
+      await git.beforePreview?.();
+      if (git.conflict) throw Object.assign(new Error("PROJECT_GIT_MERGE_CONFLICT"), { mergeConflict: git.conflict });
+      return git.tree ?? sha("f");
+    } });
+  return { ...check, candidate, git, previews, prepare: () => results.prepare(task),
+    apply: (retryBlocked = false, afterChecks = false) => results.merge(task, { retryBlocked, afterChecks }) };
+}
+
 /** Run the check contracts. */
 export async function verifyContract() {
   await assertContractCase("P10CHECKS-01/ADR-344: the check list is bounded, named once each and timed within its range", () => {
@@ -173,6 +198,155 @@ export async function verifyContract() {
     assert.equal(restarted.runner.calls.length, 1);
     await assert.rejects(restarted.service.gate("project", "candidate:unknown", { rerun: false }),
       (error) => error.orchestraReasonCode === "PROJECT_CHECKS_RESULT_NOT_FOUND");
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: held checks follow the combined tree, failures persist and only an explicit retry reruns them", async () => {
+    const { service, runner, git, apply, prepare } = settlement();
+    await save(service, { commands: [tests], holdMerge: true });
+    await prepare();
+    await service.idle();
+    assert.equal(runner.calls[0].merge, undefined);
+    git.snapshot.targetCommit = sha("d");
+    runner.outcomes = { Tests: "failed" };
+    assert.equal((await apply()).status, "waiting");
+    await service.idle();
+    const mergedTree = { targetRef: git.snapshot.targetRef, targetCommit: sha("d"), treeSha: sha("f") };
+    assert.deepEqual(runner.calls[1].merge, mergedTree);
+    assert.deepEqual((await service.read("project", "candidate:one")).merge, mergedTree);
+    const refusal = await apply();
+    assert.equal(refusal.reasonCode, "PROJECT_CHECKS_FAILED");
+    assert.ok(refusal.detail.includes(mergedTree.targetCommit) && refusal.detail.includes(mergedTree.treeSha));
+    assert.equal((await apply()).reasonCode, "PROJECT_CHECKS_FAILED");
+    assert.equal(git.calls.length, 0, "the candidate's passing checks did not admit the combined tree");
+    assert.equal(runner.calls.length, 2);
+    runner.outcomes = {};
+    assert.equal((await apply(true)).status, "waiting");
+    await service.idle();
+    assert.equal((await apply()).status, "merged");
+    assert.equal(git.calls[0].expectedTreeSha, mergedTree.treeSha);
+    assert.equal(git.calls[0].expectedTargetCommit, mergedTree.targetCommit);
+    assert.equal(runner.calls.length, 3);
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: a move before intent or during publication invalidates proof even when the combined tree repeats", async () => {
+    for (const during of ["intent", "publication"]) {
+      const { service, runner, git, apply, prepare } = settlement();
+      git.snapshot.targetCommit = sha("d");
+      await save(service, { commands: [tests], holdMerge: true });
+      await prepare();
+      await service.idle();
+      assert.equal(runner.calls[0].merge.targetCommit, sha("d"));
+      if (during === "intent") {
+        const context = git.context;
+        let reads = 0;
+        git.context = async () => {
+          if (++reads === 2) git.snapshot.targetCommit = sha("1");
+          return context();
+        };
+      } else git.beforeMerge = async () => { git.snapshot.targetCommit = sha("1"); };
+      assert.equal((await apply()).status, "waiting", during);
+      assert.equal(git.calls.length, during === "intent" ? 0 : 1);
+      assert.equal(git.snapshot.containsCandidate, false);
+      await service.idle();
+      assert.equal(runner.calls[1].merge.targetCommit, sha("1"));
+      assert.equal(runner.calls[1].merge.treeSha, runner.calls[0].merge.treeSha);
+      assert.equal((await apply()).status, "merged", "settlement may continue after the fresh checks");
+      assert.equal(git.calls.at(-1).expectedTargetCommit, sha("1"));
+    }
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: a move during preview re-observes once and does not reuse the previous head's pass", async () => {
+    const { service, runner, git, previews, apply } = settlement();
+    git.snapshot.targetCommit = sha("d");
+    await save(service, { commands: [tests], holdMerge: true });
+    git.beforePreview = () => {
+      git.beforePreview = undefined;
+      git.snapshot.targetCommit = sha("1");
+      throw new Error("PROJECT_GIT_MERGE_TARGET_CHANGED");
+    };
+    assert.equal((await apply()).status, "waiting");
+    await service.idle();
+    assert.deepEqual(previews, [sha("d"), sha("1")]);
+    assert.equal(runner.calls[0].merge.targetCommit, sha("1"));
+    git.beforePreview = () => { git.snapshot.targetCommit = sha("2"); };
+    assert.equal((await apply()).status, "waiting", "a silent move while calculating the previous preview is caught before writing");
+    assert.equal(git.calls.length, 0);
+    await service.idle();
+    assert.equal(runner.calls[1].merge.targetCommit, sha("2"));
+    assert.equal((await apply()).status, "merged");
+    assert.equal(git.calls[0].expectedTargetCommit, sha("2"));
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: the latest check list runs after a head move mid-check, without overlapping or reusing stale evidence", async () => {
+    const { service, runner, git, apply, prepare } = settlement();
+    const held = Promise.withResolvers();
+    runner.beforeRun = () => held.promise;
+    git.snapshot.targetCommit = sha("d");
+    await save(service, { commands: [tests], holdMerge: true });
+    await prepare();
+    git.snapshot.targetCommit = sha("1");
+    assert.equal((await apply()).status, "waiting");
+    assert.equal(runner.calls.length, 1);
+    held.resolve();
+    await service.idle();
+    assert.equal((await apply()).status, "waiting");
+    await service.idle();
+    await save(service, { commands: [lint], holdMerge: true }, 1);
+    assert.equal((await apply()).status, "waiting");
+    await service.idle();
+    assert.deepEqual(runner.calls.map(({ merge, commands }) => [merge.targetCommit, commands[0].name]),
+      [[sha("d"), "Tests"], [sha("1"), "Tests"], [sha("1"), "Lint"]]);
+    assert.equal((await apply()).status, "merged");
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: preview conflicts retain the exact files and target without checks, a writer or automatic replay", async () => {
+    const { service, runner, git, candidate, previews, apply } = settlement();
+    await save(service, { commands: [tests], holdMerge: true });
+    git.snapshot.targetCommit = sha("d");
+    git.conflict = { targetRef: git.snapshot.targetRef, targetCommit: sha("d"), candidateCommit: candidate.commitSha,
+      conflictingPaths: ["src/app.ts"] };
+    assert.deepEqual((await apply()).mergeConflict, git.conflict);
+    assert.equal((await apply()).reasonCode, "PROJECT_GIT_MERGE_CONFLICT");
+    assert.deepEqual(previews, [sha("d")]);
+    assert.equal(git.calls.length, 0);
+    assert.equal(runner.calls.length, 0);
+    git.conflict = undefined;
+    git.snapshot.targetCommit = sha("1");
+    assert.equal((await apply(true)).status, "waiting", "the Agent explicitly retries the resolved conflict");
+    await service.idle();
+    assert.equal((await apply(true, true)).status, "merged", "the same acceptance continues once checks finish");
+    assert.equal(git.calls[0].expectedTargetCommit, sha("1"));
+    assert.equal(runner.calls.length, 1);
+  });
+
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: equivalent results reuse checks, disabled and integrated ones do no work and advisory checks stay advisory", async () => {
+    const same = settlement();
+    await save(same.service, { commands: [tests], holdMerge: true });
+    await same.prepare(); await same.service.idle();
+    same.git.snapshot.targetCommit = sha("d");
+    same.git.tree = same.candidate.treeSha;
+    assert.equal((await same.apply()).status, "merged");
+    assert.equal(same.runner.calls.length, 1);
+    assert.equal(same.git.calls[0].expectedTreeSha, same.candidate.treeSha);
+    assert.equal(same.git.calls[0].expectedTargetCommit, sha("d"));
+    for (const integrated of [true, false]) {
+      const idle = settlement();
+      if (integrated) await save(idle.service, { commands: [tests], holdMerge: true });
+      idle.git.snapshot.containsCandidate = integrated;
+      idle.git.snapshot.targetCommit = sha("d");
+      await idle.prepare();
+      assert.equal((await idle.apply()).status, "merged");
+      assert.deepEqual(idle.previews, []);
+      assert.equal(idle.runner.calls.length, 0);
+    }
+    const advisory = settlement();
+    advisory.git.snapshot.targetCommit = sha("d");
+    await save(advisory.service, { commands: [tests], holdMerge: false });
+    advisory.runner.outcomes = { Tests: "failed" };
+    assert.equal((await advisory.apply()).status, "merged");
+    await advisory.service.idle();
+    assert.equal(advisory.runner.calls[0].merge.targetCommit, sha("d"));
+    assert.equal((await advisory.service.read("project", "candidate:one")).passed, false);
   });
 
   await assertContractCase("P10CHECKS-01/ADR-344/FR-GIT-001: a result merges only after its held checks pass, and a failure names what failed", async () => {

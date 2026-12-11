@@ -1,6 +1,13 @@
 /** Manager and consultant continuity contracts over retained requirements, plans, Git facts and work history. */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../../dist/domain/task-work-report.js";
+import { observeHandoffInputs, briefLinkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
+import { captureSelectedWorkspaceEvidence } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import {
   compileConsultantProjectBaseline,
   compileManagerProjectContinuity,
@@ -835,6 +842,71 @@ export async function verifyContract() {
     assert.equal(scope(), "repositoryChanged");
     delete earlier.executionContract.git;
     assert.equal(scope(), "unconfirmed");
+  });
+
+  await assertContractCase("MEM-101/REQ-112: only complete, settled file checks match their inputs in the new checkout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-file-checks-"));
+    try {
+      const { task, resolved } = taskInstructionFixture();
+      const project = compileManagerProjectContinuity(fixture());
+      const current = project.jira.items.find(item => item.id === "task-1");
+      const prior = project.jira.items.find(item => item.id === "task-2");
+      task.workItemId = current.id;
+      current.dependencyWorkItemIds = [prior.id];
+      const commitSha = "a".repeat(40);
+      task.executionContract.git = { repositoryId: "project", repositoryGeneration: 1, baseCommit: commitSha };
+      prior.executionContract.git = { ...task.executionContract.git };
+      prior.state = "CLOSED";
+      prior.latestResolution = { code: "COMPLETED", summary: "Delivered" };
+      prior.checks = [];
+      prior.evidence = [];
+      const paths = ["evidence.log", "a.txt", "b.txt", "rules.txt"];
+      for (const path of paths) await writeFile(join(root, path), "data-" + path);
+      const snapshot = await captureSelectedWorkspaceEvidence(root, paths);
+      const check = { outcome: "passed", details: "Reported", kind: "fileInputs" };
+      const report = bindTaskWorkReport(parseTaskWorkReportInput({
+        files: ["evidence.log"], repositoryChanges: { mode: "commit", commitSha },
+        checks: [{ ...check, name: "first", files: ["a.txt", "rules.txt"] },
+          { ...check, name: "second", files: ["b.txt", "rules.txt"] },
+          { ...check, name: "browser", kind: "browser", files: ["evidence.log"] },
+          { name: "suite", outcome: "passed", details: "Ran tests", files: ["a.txt"] }],
+      }), { taskId: prior.id, attemptId: "attempt", workspaceDigest: snapshot.digest,
+        files: snapshot.files, digest: value => createHash("sha256").update(value).digest("hex") });
+      prior.submissions = [{ ...current.submissions[0], id: "prior", summary: "Saved checks", workReport: report }];
+      const baseline = (memoryBriefRecords = 4) => compileConsultantProjectBaseline(project, task, "C1", undefined,
+        adjustableLimits(() => ({ memoryBriefRecords, memoryBriefKib: 8 })));
+      const raw = baseline().linkedTaskHandoff;
+      const first = await observeHandoffInputs(raw, root);
+      const view = handoff => briefLinkedTaskHandoff(handoff).items[0];
+      assert.deepEqual(view(raw).ownerFileChecks.map(entry => entry.status), ["unconfirmed", "unconfirmed"]);
+      assert.deepEqual(view(first).ownerFileChecks, [{ name: "first", status: "matched" }, { name: "second", status: "matched" }]);
+      assert.deepEqual(view(first).ownerReportedPassed, ["browser", "suite"]);
+      assert.doesNotMatch(JSON.stringify(view(first)), /sha256:|data-a.txt/u);
+      await writeFile(join(root, "evidence.log"), "changed evidence");
+      await writeFile(join(root, "a.txt"), "replacement");
+      const changed = await observeHandoffInputs(first, root);
+      assert.deepEqual(view(changed).ownerFileChecks, [
+        { name: "first", status: "changed", changed: ["a.txt"] }, { name: "second", status: "matched" }]);
+      const packet = { ...task, projectBaseline: { ...baseline(), linkedTaskHandoff: changed } };
+      assert.deepEqual(taskBootstrapContext(packet, resolved).linkedTaskHandoff, taskReplyContinuity(packet).linkedTaskHandoff);
+      assert.equal(view(baseline(1).linkedTaskHandoff).ownerFileChecks, undefined, "omitted rules cannot match");
+      report.files.push({ ...report.files[0], digest: "sha256:" + "e".repeat(64) });
+      assert.equal(view(baseline().linkedTaskHandoff).ownerFileChecks, undefined, "ambiguous input identities stay historical");
+      report.files.pop();
+      await rm(join(root, "rules.txt"));
+      const missing = await observeHandoffInputs(changed, root);
+      assert.deepEqual(view(missing).ownerFileChecks[1], { name: "second", status: "unconfirmed", unknown: ["rules.txt"] });
+      await assert.rejects(captureSelectedWorkspaceEvidence(root, ["b.txt"], undefined,
+        { remainingBytes: 1, signal: new AbortController().signal }), /EVIDENCE_BOUND/u);
+      task.executionContract.git.baseCommit = "b".repeat(40);
+      assert.equal(view(baseline().linkedTaskHandoff).reportedCheckScope, "baseChanged");
+      prior.reconciliationRequired = true;
+      assert.equal(view(baseline().linkedTaskHandoff).ownerFileChecks, undefined);
+      prior.reconciliationRequired = false;
+      prior.executionContract.git.repositoryGeneration++;
+      const foreign = baseline().linkedTaskHandoff;
+      assert.equal(await observeHandoffInputs(foreign, root), foreign, "no observations for a different repository");
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   await assertContractCase("MEM-101/REQ-112: optional scope annotations never displace a linked result", () => {

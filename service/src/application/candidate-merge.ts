@@ -25,8 +25,19 @@ export interface CandidateMergeStatus {
   readonly status: "ready" | "queued" | "merging" | "merged" | "unchanged" | "blocked";
   readonly taskId?: string;
   readonly reasonCode?: string;
+  /** Keep a safe refusal distinct from an uncertain or already-completed operation during asynchronous checks. */
+  readonly beforeApply?: "blocked" | "targetMoved";
   /** The failed operation's observed target; it is not rebound when the current target moves. */
   readonly mergeConflict?: ProjectGitMergeConflict;
+}
+/** The exact observation for which settlement made its check decision. */
+interface CandidateMergeFence {
+  readonly commitSha: string;
+  readonly targetRef: string;
+  readonly targetCommit: string;
+  readonly expectedTreeSha?: string;
+  /** Record preview conflicts on the same ledger without starting a writer. */
+  readonly conflict?: { readonly mergeConflict?: ProjectGitMergeConflict };
 }
 interface MergeRecord {
   readonly version: number;
@@ -43,6 +54,7 @@ const AGGREGATE = CANDIDATE_MERGE_AGGREGATE_TYPE;
 // Only errors known to precede checkout application may start a fresh operation on another click.
 const BEFORE_EFFECT = new Set([
   "PROJECT_GIT_MERGE_CONFLICT", "PROJECT_GIT_MERGE_FAILED", "PROJECT_GIT_MERGE_TARGET_CHANGED",
+  "PROJECT_GIT_MERGE_TREE_CHANGED",
   "PROJECT_GIT_WORKSPACE_DIRTY", "PROJECT_GIT_WORKSPACE_BUSY", "PROJECT_GIT_WORKSPACE_BRANCH_CHANGED",
   "PROJECT_GIT_WORKSPACE_COMMIT_CHANGED", "PROJECT_GIT_WORKSPACE_OPERATION_IN_PROGRESS",
 ]);
@@ -112,24 +124,30 @@ export class CandidateMergeService {
     if (context.legacyMergeActive) return { ...common, ...(context.legacyTaskId ? { taskId: context.legacyTaskId } : {}), status: "blocked", reasonCode: "MERGE_EXISTING_TASK_ACTIVE" };
     if (this.runs.has(key)) return { ...common, status: "merging" };
     if (record === undefined) return { ...common, status: "ready" };
-    return { ...common, ...(record.mergeConflict === undefined ? {} : { mergeConflict: record.mergeConflict }), status: "blocked", reasonCode: record.reasonCode ??
+    return { ...common, ...(record.mergeConflict === undefined ? {} : { mergeConflict: record.mergeConflict }),
+      ...(record.phase === "blocked" ? { beforeApply: record.reasonCode === "PROJECT_GIT_MERGE_TARGET_CHANGED" &&
+        record.operation.expectedTargetCommit !== context.targetCommit ? "targetMoved" as const : "blocked" as const } : {}),
+      status: "blocked", reasonCode: record.reasonCode ??
       (record.phase === "completed" ? "PROJECT_GIT_MERGE_TARGET_CHANGED" : "PROJECT_GIT_MERGE_INTERRUPTED") };
   }
 
   /** Coalesce concurrent requests and refresh observed status after the merge attempt settles. */
-  submit(projectId: string, candidateId: string): Promise<CandidateMergeStatus> {
+  submit(projectId: string, candidateId: string, fence?: CandidateMergeFence): Promise<CandidateMergeStatus> {
     const key = this.key(projectId, candidateId);
     const existing = this.runs.get(key);
     if (existing) return existing;
-    const run = this.apply(projectId, candidateId, key).finally(() => this.runs.delete(key))
+    const run = this.apply(projectId, candidateId, key, fence).finally(() => this.runs.delete(key))
       .then(() => this.read(projectId, candidateId));
     this.runs.set(key, run);
     return run;
   }
 
   /** Persist intent before Git application, reuse pending operation identity and mark completion only after ancestry confirms the candidate is present. */
-  private async apply(projectId: string, candidateId: string, key: string): Promise<void> {
+  private async apply(projectId: string, candidateId: string, key: string, fence?: CandidateMergeFence): Promise<void> {
     const context = await this.dependencies.context(projectId, candidateId);
+    if (fence !== undefined && (fence.commitSha !== context.candidate.commitSha || fence.targetRef !== context.targetRef)) {
+      throw new Error("PROJECT_GIT_MERGE_CONTRACT_CHANGED");
+    }
     let record = await this.load(key);
     if (context.containsCandidate) {
       if (record?.phase === "pending") await this.save(key, { ...record, version: record.version + 1, phase: "completed" });
@@ -146,13 +164,25 @@ export class CandidateMergeService {
       return;
     }
     if (context.legacyMergeActive) return;
+    if (fence !== undefined && fence.targetCommit !== context.targetCommit) throw new Error("PROJECT_GIT_MERGE_TARGET_CHANGED");
+    if (record?.phase === "pending" && fence !== undefined && (record.operation.expectedTargetCommit !== fence.targetCommit ||
+        record.operation.expectedTreeSha !== fence.expectedTreeSha || fence.conflict !== undefined)) {
+      throw new Error("PROJECT_GIT_MERGE_INTERRUPTED");
+    }
     if (record === undefined || record.phase !== "pending") {
       record = { version: (record?.version ?? 0) + 1, phase: "pending", operation: {
         operationId: "git-merge:" + this.dependencies.createId(), projectId, candidateId,
         repositoryId: context.candidate.repositoryId, repositoryGeneration: context.candidate.repositoryGeneration,
         commitSha: context.candidate.commitSha, targetRef: context.targetRef,
+        ...(fence?.expectedTreeSha === undefined ? {} : { expectedTreeSha: fence.expectedTreeSha }),
         expectedTargetCommit: context.targetCommit, requestedAt: this.dependencies.now(),
       } };
+      if (fence?.conflict !== undefined) {
+        const reasonCode = "PROJECT_GIT_MERGE_CONFLICT";
+        const mergeConflict = operationConflict(fence.conflict.mergeConflict, record.operation, reasonCode);
+        await this.save(key, { ...record, phase: "blocked", reasonCode, ...(mergeConflict === undefined ? {} : { mergeConflict }) });
+        return;
+      }
       await this.save(key, record);
     }
     const operation = record.operation;
@@ -163,6 +193,7 @@ export class CandidateMergeService {
         fresh.candidate.repositoryId !== operation.repositoryId || fresh.candidate.repositoryGeneration !== operation.repositoryGeneration ||
         fresh.candidate.commitSha !== operation.commitSha || fresh.targetRef !== operation.targetRef ||
         fresh.legacyMergeActive) throw new Error("PROJECT_GIT_MERGE_CONTRACT_CHANGED");
+      if (fresh.targetCommit !== operation.expectedTargetCommit) throw new Error("PROJECT_GIT_MERGE_TARGET_CHANGED");
     };
     let receipt: ProjectGitPublishReceipt;
     try { receipt = await this.dependencies.merge(operation, validate); }

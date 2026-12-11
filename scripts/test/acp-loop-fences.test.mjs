@@ -52,6 +52,45 @@ test("six identical completed reads across model messages stop the loop once", (
   }
 });
 
+test("polling a changing result stays live, then an unchanged result stops at the configured limit", () => {
+  const guard = new RepeatedToolGuard(3);
+  const call = (i, progress) => {
+    const base = { type: "tool_call", toolCallId: String(i), toolName: "mcp__orchestra__get_work", kind: "other" };
+    const rawInput = i % 2 ? { id: "same", section: "summary" } : { section: "summary", id: "same" };
+    guard.observe({ ...base, status: "pending", rawInput });
+    const rawOutput = i % 2 ? { progress, ready: false } : { ready: false, progress };
+    guard.observe({ type: "tool_call", toolCallId: String(i), status: "in_progress", rawOutput });
+    return guard.observe({ type: "tool_call", toolCallId: String(i), status: "completed" });
+  };
+  for (let i = 0; i <= 10; i++) assert.equal(call(i, i), false);
+  assert.equal(call(11, 10), false);
+  assert.equal(call(12, 10), true);
+});
+
+test("a changed file at the same path, a failed read and a missing result break the run", () => {
+  const guard = new RepeatedToolGuard(2);
+  const read = (id, text, status = "completed") => guard.observe({ type: "tool_call", toolCallId: id,
+    kind: "read", title: "read", rawInput: { path: "same" }, status, ...(text === undefined ? {} :
+      { content: [{ type: "content", content: { type: "text", text } }] }) });
+  assert.equal(read("1", "before"), false);
+  assert.equal(read("2", "after"), false);
+  assert.equal(read("3", "after", "failed"), false);
+  assert.equal(read("4", "after"), false);
+  assert.equal(read("5"), false);
+  assert.equal(read("6", "after"), false);
+  assert.equal(read("7", "after"), true);
+});
+
+test("a read whose output cannot be compared never terminates the turn", () => {
+  const guard = new RepeatedToolGuard(2);
+  const rawOutput = {};
+  rawOutput.self = rawOutput;
+  for (const id of ["1", "2"]) {
+    assert.equal(guard.observe({ type: "tool_call", toolCallId: id, kind: "read", title: "read",
+      rawInput: { id: "same" }, rawOutput, status: "completed" }), false);
+  }
+});
+
 test("different inputs and writes reset the repeated-read streak", () => {
   const guard = new RepeatedToolGuard();
   for (let index = 0; index < 12; index += 1) {

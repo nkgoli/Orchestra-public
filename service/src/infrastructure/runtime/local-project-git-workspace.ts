@@ -1555,6 +1555,24 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     }
   }
 
+  /** Preview only the bound candidate and target in private custody. No index, checkout, hooks or target ref changes. */
+  async previewCandidateMerge(projectId: string, candidateId: string, targetRef: string, targetCommit: string): Promise<string> {
+    const binding = await this.#requireBinding(projectId);
+    return this.#mergeTree(binding, await this.#requireCandidate(binding, candidateId), targetRef, targetCommit);
+  }
+
+  /** Use one Git strategy for both the prospective checks and publication, including structured conflict evidence. */
+  async #mergeTree(binding: StoredBinding, candidate: ProjectGitCommitCandidate, targetRef: string, targetCommit: string): Promise<string> {
+    if (targetRef !== binding.integrationRef || !SHA.test(targetCommit)) fail("PROJECT_GIT_MERGE_CONTRACT_CHANGED");
+    const merged = await this.#command(binding.repositoryPath, ["merge-tree", "--write-tree", "-z", "--name-only", targetCommit, candidate.commitSha]);
+    if (merged.code === 1) throw new ProjectGitWorkspaceError("PROJECT_GIT_MERGE_CONFLICT", undefined, undefined,
+      mergeConflictContext(merged.stdout, targetRef, targetCommit, candidate.commitSha));
+    if (merged.code !== 0) fail("PROJECT_GIT_MERGE_FAILED");
+    const treeSha = utf8(merged.stdout).split("\0", 1)[0]!;
+    if (!SHA.test(treeSha)) fail("PROJECT_GIT_MERGE_FAILED");
+    return treeSha;
+  }
+
   /** Build a deterministic two-parent merge in private custody, return a target conflict when needed, and apply it through the bound-checkout publication fence. */
   mergeCandidate(input: ProjectGitMergeOperation, validate: () => Promise<void>): Promise<ProjectGitPublishReceipt> {
     return this.#exclusive("publish:" + input.projectId, async () => {
@@ -1577,13 +1595,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       let commitSha: string;
       let treeSha: string;
       if (saved === undefined) {
-        // Merge only immutable objects in private custody: conflicts never dirty the user's checkout.
-        const merged = await this.#command(binding.repositoryPath, ["merge-tree", "--write-tree", "-z", "--name-only", input.expectedTargetCommit, candidate.commitSha]);
-        if (merged.code === 1) throw new ProjectGitWorkspaceError("PROJECT_GIT_MERGE_CONFLICT", undefined, undefined,
-          mergeConflictContext(merged.stdout, input.targetRef, input.expectedTargetCommit, candidate.commitSha));
-        if (merged.code !== 0) fail("PROJECT_GIT_MERGE_FAILED");
-        treeSha = utf8(merged.stdout).split("\0", 1)[0]!;
-        if (!SHA.test(treeSha)) fail("PROJECT_GIT_MERGE_FAILED");
+        treeSha = await this.#mergeTree(binding, candidate, input.targetRef, input.expectedTargetCommit);
         const commit = await this.#command(binding.repositoryPath,
           ["commit-tree", treeSha, "-p", input.expectedTargetCommit, "-p", candidate.commitSha],
           Buffer.from("Merge submitted changes " + candidate.commitSha + "\n\nOrchestra operation: " + input.operationId + "\n"),
@@ -1601,6 +1613,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
           input.expectedTargetCommit + " " + candidate.commitSha ||
           await this.#text(binding.repositoryPath, ["rev-parse", commitSha + "^{tree}"]) !== treeSha) fail("PROJECT_GIT_MERGE_CONTRACT_CHANGED");
       }
+      if (input.expectedTreeSha !== undefined && treeSha !== input.expectedTreeSha) fail("PROJECT_GIT_MERGE_TREE_CHANGED");
       const mergedCandidate = { ...candidate, commitSha, treeSha,
         git: { ...candidate.git, targetRef: input.targetRef, expectedTargetCommit: input.expectedTargetCommit } };
       const checkout = await this.#prepareWorkspacePublication(binding, mergedCandidate, input.operationId);
@@ -1703,7 +1716,19 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       if (!SHA.test(input.commitSha)) fail("PROJECT_CHECKS_CONTRACT_CHANGED");
       const binding = await this.#requireBinding(input.projectId);
       requireRepository(binding, input);
-      if ((await this.#requireCandidate(binding, input.candidateId)).commitSha !== input.commitSha) fail("PROJECT_CHECKS_CONTRACT_CHANGED");
+      const candidate = await this.#requireCandidate(binding, input.candidateId);
+      if (candidate.commitSha !== input.commitSha) fail("PROJECT_CHECKS_CONTRACT_CHANGED");
+      let checkCommit = input.commitSha;
+      if (input.merge !== undefined) {
+        const { targetRef, targetCommit, treeSha } = input.merge;
+        if (await this.#mergeTree(binding, candidate, targetRef, targetCommit) !== treeSha) fail("PROJECT_CHECKS_CONTRACT_CHANGED");
+        // A detached two-parent commit exposes the combined files and history to checks. Never advance either branch.
+        if (treeSha !== candidate.treeSha) {
+          checkCommit = await this.#text(binding.repositoryPath, ["commit-tree", treeSha, "-p", targetCommit, "-p", candidate.commitSha],
+            Buffer.from("Check submitted changes against the project branch\n"));
+          if (!SHA.test(checkCommit)) fail("PROJECT_CHECKS_FOLDER_UNAVAILABLE");
+        }
+      }
       const folder = join(binding.workspaceRoot, ".orchestra", "checks", "repository");
       requireTaskWorkspacePath(folder);
       // A folder Git no longer knows as this worktree is rebuilt rather than trusted.
@@ -1713,12 +1738,12 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       if (!await exists(folder)) {
         await ensureDirectory(binding.workspaceRoot, dirname(folder));
         await this.#git(binding.repositoryPath, ["worktree", "prune"]);
-        await this.#git(binding.repositoryPath, ["worktree", "add", "--quiet", "--detach", "--force", folder, input.commitSha]);
+        await this.#git(binding.repositoryPath, ["worktree", "add", "--quiet", "--detach", "--force", folder, checkCommit]);
       } else {
-        await this.#git(folder, ["checkout", "--quiet", "--detach", "--force", input.commitSha]);
+        await this.#git(folder, ["checkout", "--quiet", "--detach", "--force", checkCommit]);
       }
       await this.#git(folder, ["clean", "-ffdq"]);
-      if (await this.#text(folder, ["rev-parse", "--verify", "HEAD^{commit}"]) !== input.commitSha) fail("PROJECT_CHECKS_FOLDER_UNAVAILABLE");
+      if (await this.#text(folder, ["rev-parse", "--verify", "HEAD^{commit}"]) !== checkCommit) fail("PROJECT_CHECKS_FOLDER_UNAVAILABLE");
       return use(await canonicalDirectory(folder));
     });
   }
@@ -2963,13 +2988,12 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
         const indexed = await this.#command(binding.repositoryPath, ["read-tree", intent.baseCommit],
           undefined, MAX_METADATA_BYTES, false, index);
         if (indexed.code !== 0) fail("PROJECT_GIT_OPERATION_FAILED");
-        // Create and verify each directory once, parents first, then copy files in
-        // bounded parallel batches; per-file syscalls dominated Task startup.
-        timing?.start("gitPrepareDirectories");
+        // A preparation plan belongs only to this allocation. Never share writable
+        // files or cache trust in a path across a retry or another checkout.
+        const preparation = { directories: 0, levels: 0, directoriesCreated: 0 };
+        timing?.start("gitPrepareDirectories", preparation);
         const destinationOf = (path: string) => join(workspace, ...path.split("/"));
-        const directories = [...new Set(files.map(file => dirname(destinationOf(file.path))))]
-          .sort((left, right) => left.length - right.length || left.localeCompare(right));
-        for (const directory of directories) await ensureDirectory(workspace, directory);
+        const verifyDestination = await prepareCheckoutDirectories(workspace, files, preparation);
         // Apply the Git deadline to each bounded batch, so a large source tree
         // can make progress while retaining the same passive checkout semantics.
         const counts = { files: files.length, batches: 0, checkoutIndexMs: 0, copyFilesMs: 0 };
@@ -2980,6 +3004,10 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
           const checkout = await GitPreparationTiming.batch(timing, counts, "checkoutIndexMs", () => this.#command(
             binding.repositoryPath, ["--work-tree", tree, "checkout-index", "-z", "--stdin"], paths, MAX_METADATA_BYTES, false, index));
           if (checkout.code !== 0) fail("PROJECT_GIT_OPERATION_FAILED");
+          // The extraction above can take seconds. Recheck each destination
+          // directory in this batch before touching any existing or new file.
+          const parents = new Set(batch.map(file => dirname(destinationOf(file.path))));
+          await forEachBounded([...parents], WORKSPACE_COPY_CONCURRENCY, verifyDestination);
           await GitPreparationTiming.batch(timing, counts, "copyFilesMs", () => forEachBounded(batch, WORKSPACE_COPY_CONCURRENCY, async (file) => {
             const sourceFile = join(tree, ...file.path.split("/")), destination = destinationOf(file.path);
             if (await exists(destination)) {
@@ -4008,7 +4036,6 @@ async function directoryEntriesIfPresent(path: string): Promise<string[]> {
   try { await canonicalDirectory(path); return await readdir(path); } catch (error) { if (missing(error)) return []; throw error; }
 }
 
-/** Create descendants under the requested root while checking each canonical directory remains contained. */
 /** Files materialized at once when a Task checkout is created. */
 const WORKSPACE_COPY_CONCURRENCY = 16;
 
@@ -4043,6 +4070,39 @@ async function forEachBounded<T>(items: readonly T[], limit: number, action: (it
   if (failure !== undefined) throw failure.error;
 }
 
+/** Build each shared prefix once, joining every level before creating any children. */
+async function prepareCheckoutDirectories(root: string, files: readonly TreeFile[],
+  counters: { directories: number; levels: number; directoriesCreated: number }): Promise<(directory: string) => Promise<void>> {
+  const location = await canonicalDirectory(root);
+  const verify = async (directory: string) => {
+    const expected = join(location, relative(root, directory));
+    const actual = await canonicalDirectory(directory);
+    if (!isWithin(location, actual) || relative(expected, actual) !== "") fail("PROJECT_GIT_PATH_ESCAPE");
+  };
+  const levels: Set<string>[] = [];
+  for (const file of files) {
+    // safeProductPath has already rejected traversal and private paths.
+    const parts = file.path.split("/");
+    let directory = root;
+    for (let depth = 0; depth < parts.length - 1; depth++) {
+      directory = join(directory, parts[depth]!);
+      (levels[depth] ??= new Set()).add(directory);
+    }
+  }
+  counters.levels = levels.length;
+  for (const level of levels) {
+    counters.directories += level.size;
+    await forEachBounded([...level], WORKSPACE_COPY_CONCURRENCY, async directory => {
+      if (!isWithin(root, directory)) fail("PROJECT_GIT_PATH_ESCAPE");
+      try { await mkdir(directory); counters.directoriesCreated++; }
+      catch (error) { if (objectError(error)?.code !== "EEXIST") throw error; }
+      await verify(directory);
+    });
+  }
+  return verify;
+}
+
+/** Create descendants under the requested root while checking each canonical directory remains contained. */
 async function ensureDirectory(root: string, destination: string): Promise<void> {
   if (!isWithin(root, destination)) fail("PROJECT_GIT_PATH_ESCAPE");
   await mkdir(root, { recursive: true });

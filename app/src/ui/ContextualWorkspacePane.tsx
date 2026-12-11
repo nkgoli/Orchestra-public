@@ -35,6 +35,7 @@ interface ContextualWorkspacePaneProps {
   readonly browser?: WorkspaceTabPaneProps["browser"];
   readonly deliveryPreview?: WorkspaceTabPaneProps["deliveryPreview"];
   readonly workHierarchy?: WorkspaceTabPaneProps["workHierarchy"];
+  readonly agentActivity?: WorkspaceTabPaneProps["agentActivity"];
   readonly loadingClosedTasks: boolean;
   readonly memoryInspector?: WorkspaceTabPaneProps["memoryInspector"];
   readonly usageBootstrap?: WorkspaceTabPaneProps["usageBootstrap"];
@@ -66,6 +67,7 @@ export function ContextualWorkspacePane({
   browser,
   deliveryPreview,
   workHierarchy,
+  agentActivity,
   loadingClosedTasks,
   memoryInspector,
   usageBootstrap,
@@ -117,6 +119,7 @@ export function ContextualWorkspacePane({
           {...(browser === undefined ? {} : { browser })}
           {...(deliveryPreview === undefined ? {} : { deliveryPreview })}
           {...(workHierarchy === undefined ? {} : { workHierarchy })}
+          agentActivity={agentActivity}
           {...(memoryInspector === undefined ? {} : { memoryInspector })}
           {...(usageBootstrap === undefined ? {} : { usageBootstrap })}
           {...(taskUsageClient === undefined ? {} : { taskUsageClient })}

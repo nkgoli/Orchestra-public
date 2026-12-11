@@ -47,7 +47,12 @@ export function prepareTaskCheckpoint(value: unknown, scope: {
     // missing coordinates as uncertainty; completion still uses strict binding.
     report = bindTaskWorkReport({
       files: input.files.filter(path => availableFiles.has(path)),
-      checks: input.checks.map(check => ({ ...check, files: check.files.filter(path => availableFiles.has(path)) })),
+      checks: input.checks.map(({ kind, ...check }) => {
+        const files = check.files.filter(path => availableFiles.has(path));
+        // A partial checkpoint must never turn an incomplete input set into a match.
+        if (!kind || kind === "fileInputs" && files.length !== check.files.length) return { ...check, files };
+        return { ...check, kind, files };
+      }),
     }, scope);
     report = { ...report, inputDigest: taskReportDigest(input, scope.digest) };
     input.checks.forEach((check, index) => {

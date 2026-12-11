@@ -3,6 +3,7 @@
 import type { MemoryInspectorView as MemoryInspectorProjection } from "../core/memory-inspector.js";
 import type { TaskWorkingSetAuditView } from "../core/task-working-set-audit.js";
 import type { WorkHierarchyProjection } from "../core/work-hierarchy.js";
+import type { AgentActivityProjection } from "../core/agent-activity.js";
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import {
   MemoryInspectorView,
@@ -28,6 +29,7 @@ type GovernanceWorkspaceViewProps =
       readonly kind: "work";
       readonly projectId: string;
       readonly projection?: WorkHierarchyProjection;
+      readonly agentActivity?: AgentActivityProjection | undefined;
       readonly agents: readonly WorkspaceAgent[];
       readonly loadTaskWorkingSetAudit?: (
         projectId: string,
@@ -94,6 +96,7 @@ export default function GovernanceWorkspaceView(props: GovernanceWorkspaceViewPr
     return (
       <WorkItemDetailView
         projection={props.projection}
+        agentActivity={props.agentActivity}
         workItemId={props.workItemId}
         agents={props.agents}
         {...auditLoader}
@@ -108,6 +111,7 @@ export default function GovernanceWorkspaceView(props: GovernanceWorkspaceViewPr
   return (
     <WorkHierarchyView
       projection={props.projection}
+      agentActivity={props.agentActivity}
       agents={props.agents}
       projectId={props.projectId}
       {...(props.activeWorkItemRoute === undefined

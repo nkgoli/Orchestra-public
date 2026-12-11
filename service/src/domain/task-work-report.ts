@@ -10,8 +10,8 @@ export interface TaskCheckObservation {
   readonly details: string;
   readonly files: readonly string[];
   readonly required: boolean;
-  /** ADR-350: a flow the owner tried in the browser; its files are the screenshots it saved. */
-  readonly kind?: "browser";
+  /** Browser files are screenshots. For fileInputs only, files declares every input of a deterministic file-only check. */
+  readonly kind?: "browser" | "fileInputs";
 }
 /** An exact committed result, or legacy explicit paths and a retain-uncommitted policy. */
 export interface TaskRepositoryChanges {
@@ -90,9 +90,11 @@ export function parseTaskWorkReportInput(value: unknown): TaskWorkReportInput {
       const check = object(value, ["name", "outcome", "details", "files", "required", "kind"]);
       if (!["passed", "failed", "inconclusive", "notRun"].includes(String(check.outcome)) ||
         (check.required !== undefined && typeof check.required !== "boolean") ||
-        (check.kind !== undefined && check.kind !== "browser")) throw new Error("TASK_WORK_REPORT_INVALID");
+        (check.kind !== undefined && check.kind !== "browser" && check.kind !== "fileInputs")) throw new Error("TASK_WORK_REPORT_INVALID");
+      const files = [...new Set(list(check.files === undefined ? [] : check.files, 64).map(taskReportPath))];
+      if (check.kind === "fileInputs" && !files.length) throw new Error("TASK_WORK_REPORT_INVALID");
       return { name: text(check.name, 256), outcome: check.outcome as TaskCheckObservation["outcome"],
-        details: text(check.details, 2_048), files: [...new Set(list(check.files === undefined ? [] : check.files, 64).map(taskReportPath))], required: check.required === true,
+        details: text(check.details, 2_048), files, required: check.required === true,
         ...(check.kind === undefined ? {} : { kind: check.kind }) };
     }),
   };

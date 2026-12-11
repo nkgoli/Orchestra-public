@@ -258,7 +258,8 @@ export async function verifyContract() {
             assert.equal(schema.properties.checks.items.properties.details.type, "string");
             assert.deepEqual(schema.properties.checks.items.properties.outcome.enum, ["passed", "failed", "inconclusive", "notRun"]);
             // ADR-350: a browser check names its flow and cites its screenshots under .playwright-mcp/.
-            assert.deepEqual(schema.properties.checks.items.properties.kind.enum, ["browser"]);
+            assert.deepEqual(schema.properties.checks.items.properties.kind.enum, ["browser", "fileInputs"]);
+            assert.match(schema.properties.checks.items.properties.kind.description, /every file/u);
             assert.match(schema.properties.checks.items.properties.kind.description, /\.playwright-mcp\//u);
             assert.equal(schema.properties.checks.items.required.includes("kind"), false);
             assert.equal(schema.required.includes("files"), false);

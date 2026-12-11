@@ -54,7 +54,8 @@ export class LocalProjectCheckRunner implements ProjectCheckRunnerPort {
   /** One result per command, in order; the commands after one that does not pass are skipped. */
   run(request: ProjectCheckRunRequest): Promise<readonly ProjectCheckResult[]> {
     return this.options.folders.withCheckFolder({ projectId: request.projectId, repositoryId: request.repositoryId,
-      repositoryGeneration: request.repositoryGeneration, candidateId: request.candidateId, commitSha: request.commitSha }, async (root) => {
+      repositoryGeneration: request.repositoryGeneration, candidateId: request.candidateId, commitSha: request.commitSha,
+      ...(request.merge === undefined ? {} : { merge: request.merge }) }, async (root) => {
       const results: ProjectCheckResult[] = [];
       let stopped = false;
       for (const [index, check] of request.commands.entries()) {

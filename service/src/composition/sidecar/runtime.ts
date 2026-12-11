@@ -5034,6 +5034,8 @@ export async function startSidecar(
       options.projectGit.mergeCandidate === undefined ? undefined : projectWorkspaces.readableCandidate(projectId, candidateId, TENANT_ID),
     merges: candidateMerges,
     checks: projectChecks,
+    ...(options.projectGit?.previewCandidateMerge === undefined ? {}
+      : { preview: options.projectGit.previewCandidateMerge.bind(options.projectGit) }),
   });
 
   /** A successful close is bookkeeping, including an older pending notice restored at startup. */
@@ -5520,7 +5522,7 @@ export async function startSidecar(
       let merge = await taskResultMerges.merge(state, { retryBlocked: true });
       // ADR-344: checks already running get a short wait, within the Agent's tool call.
       if (merge.status === "waiting" && await projectChecks.wait(project.id, merge.candidateId, ACCEPT_CHECK_WAIT_MS)) {
-        merge = await taskResultMerges.merge(state, { retryBlocked: false });
+        merge = await taskResultMerges.merge(state, { retryBlocked: true, afterChecks: true });
       }
       if (merge.status === "blocked" && merge.reasonCode === "PROJECT_GIT_MERGE_CONFLICT") {
         const conflict = merge;
@@ -9528,7 +9530,7 @@ export async function startSidecar(
       const state = await interruptedWorkItems.read(workItemId, humanJiraAuthority(project, `project-checks:${workItemId}`));
       if (state?.lifecycle !== "VERIFYING") return;
       if (pending !== undefined && pending.expectedVersion === state.version) {
-        const merge = await taskResultMerges.merge(state, { retryBlocked: false });
+        const merge = await taskResultMerges.merge(state, { retryBlocked: true, afterChecks: true });
         if (merge.status === "waiting") { pendingCheckAccepts.set(`${projectId}\0${workItemId}`, pending); return; }
         if (merge.status !== "blocked") {
           const receipts = await applyManagerJiraActions(project, pending.sourceId, [{ clientRef: "accept", action: "close", workItemId,

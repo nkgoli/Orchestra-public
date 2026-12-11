@@ -210,6 +210,21 @@ export async function verifyContract() {
     assert.ok(inspector.calls.some(call => call.fieldPath === "workReport.checks[0].details"));
   });
 
+  await assertContractCase("MEM-101: an explicit file-only check needs a nonempty, fully bound set of inputs", () => {
+    const check = { name: "Rules", outcome: "passed", details: "Matches", kind: "fileInputs" };
+    assert.throws(() => parseTaskWorkReportInput({ checks: [check] }), /TASK_WORK_REPORT_INVALID/u);
+    const reported = parseTaskWorkReportInput({ checks: [{ ...check, files: ["item.txt", "rules.txt"] }] });
+    const input = draft();
+    const scope = { taskId: input.taskId, attemptId: input.attemptId, workspaceDigest: sha256("c"),
+      files: [{ relativePath: "item.txt", digest: sha256("1") }], digest: () => "d".repeat(64) };
+    assert.throws(() => bindTaskWorkReport(reported, scope), /TASK_REPORT_FILE_1_NOT_FOUND/u);
+    scope.files.push({ relativePath: "rules.txt", digest: sha256("2") });
+    input.payload.workReport = bindTaskWorkReport(reported, scope);
+    input.payload.inputDigest = sha256("e");
+    assert.deepEqual(parseTaskWorkReport(input.payload.workReport), input.payload.workReport);
+    assert.equal(create(input).payload.workReport.checks[0].kind, "fileInputs");
+  });
+
   await assertContractCase("ADR-350: a browser check keeps its kind through binding, stored reports and checkpoints", () => {
     assert.throws(() => parseTaskWorkReportInput({ checks: [{ name: "Sign up", outcome: "passed", details: "Saw the dashboard.", kind: "unit" }] }),
       /TASK_WORK_REPORT_INVALID/u);

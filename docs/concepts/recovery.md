@@ -47,11 +47,15 @@ Only the limits and a failing agent backend stop a Task. Orchestra never blocks 
 
 Open **All agents** above the message box to see what each Task is waiting for. A Task can be queued for a free slot or a busy local model, preparing its workspace, starting its runtime, or recovering automatically. A paused profile can hold several Tasks. A paused subagent holds just its own work. **Awaiting review** means the Agent has a decision to make. **Needs input** directs you to the recovery choice in chat.
 
-The time label names the event being measured. Time in the queue, time since the last activity and time since a report answer different questions. An old activity timestamp alone does not mean a turn has failed.
+Chat and Work use the same live Task status, reason and elapsed time. A Task marked **Working** can still have an older blocker in its history. The time label names the event being measured. Time in the queue, time since the last activity and time since a report answer different questions. An old activity timestamp alone does not mean a turn has failed.
 
 ## What the next subagent knows
 
-When a Task reopens or builds on another Task, the subagent gets a short account of the last submission, what its owner says passed, checks left open and any reported risks. It can request the detailed evidence when needed. A matching commit still leaves the test inputs and environment to confirm. A changed revision or an unsettled result makes earlier checks historical. An independent review still has to run when required.
+When a Task reopens or builds on another Task, the subagent gets a short account of the last submission, what its owner says passed, checks left open and any reported risks. It can request the detailed evidence when needed.
+
+For a check that depends entirely on specified files, the owner can report `kind: "fileInputs"` and list every input under `files`. At the start of the next linked turn Orchestra compares the reported hashes with those files in the prepared checkout. An unrelated edit can leave the check **matched**. An edited input makes it **changed**. Missing, unsafe or unreadable inputs leave it **unconfirmed**. Orchestra limits this comparison to 64 files, 64 MiB and a one-second read budget.
+
+These matches describe earlier owner-reported evidence. Checks that depend on an environment, service or unspecified inputs still need confirmation. Unsettled results and older reports without declared inputs remain historical. Required project checks and independent review still apply.
 
 Saved progress marks changed inputs and keeps unresolved effects visible. Your current instructions take precedence over an earlier suggested next step. Relevant project notes carry their source, version and verification status. A Task tied to an accepted plan also gets the plan’s guardrails and answers to its completed prerequisites. An older note cannot grant permission to publish.
 

@@ -42,6 +42,7 @@ export async function captureSelectedWorkspaceEvidence(
   root: string,
   paths: readonly string[],
   managedOutputRoot?: string,
+  budget?: { remainingBytes: number; readonly signal: AbortSignal },
 ): Promise<WorkspaceSnapshotEvidence> {
   const files: WorkspaceSnapshotFileEvidence[] = [];
   if (paths.length > 64) throw new WorkspaceSnapshotEvidenceBoundError();
@@ -74,6 +75,7 @@ export async function captureSelectedWorkspaceEvidence(
     }
     let missing = false;
     for (const part of segments) {
+      budget?.signal.throwIfAborted();
       current = join(current, part);
       const stat = await lstat(current).catch((error: unknown) => {
         if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
@@ -90,10 +92,21 @@ export async function captureSelectedWorkspaceEvidence(
     if (!contained || isAbsolute(contained) || contained === ".." || contained.startsWith(`..${sep}`)) {
       throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
     }
+    if (budget) {
+      budget.signal.throwIfAborted();
+      if (stat.size > budget.remainingBytes) throw new WorkspaceSnapshotEvidenceBoundError();
+      // Charge even failed observations, including a file that changes while hashing.
+      budget.remainingBytes -= stat.size;
+    }
     const hash = createHash("sha256");
-    for await (const chunk of createReadStream(current)) hash.update(chunk);
+    let read = 0;
+    const options = budget ? { signal: budget.signal, end: Math.max(0, stat.size - 1) } : undefined;
+    for await (const chunk of createReadStream(current, options)) {
+      read += chunk.length;
+      hash.update(chunk);
+    }
     const after = await lstat(current);
-    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || await realpath(current) !== physicalFile ||
+    if (read !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || await realpath(current) !== physicalFile ||
         outputMount !== undefined && await realpath(outputMount) !== physicalBase) {
       throw new Error("TASK_REPORT_FILE_CHANGED_DURING_CAPTURE");
     }

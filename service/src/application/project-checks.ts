@@ -14,7 +14,7 @@ import {
   type ProjectCheckSettings,
   type ProjectCheckStatus,
 } from "../domain/index.js";
-import type { AppendDomainEventRequest, EventStorePort, ProjectCheckRunnerPort } from "../ports/index.js";
+import type { AppendDomainEventRequest, EventStorePort, ProjectCheckRunnerPort, ProjectGitCheckTree } from "../ports/index.js";
 
 export const PROJECT_CHECK_SETTINGS_EVENT_SCHEMA = "orchestra.project-checks.settings.v1";
 export const PROJECT_CHECK_SETTINGS_AGGREGATE_TYPE = "project_check_settings";
@@ -41,6 +41,10 @@ export interface ProjectCheckRunRecord {
   readonly candidateId: string;
   readonly workItemId: string;
   readonly commitSha: string;
+  /** Absent on historical runs. A run is reusable only with the same commands, timeout and checked source. */
+  readonly checkDigest?: string;
+  /** Present when the checked tree included other changes from the target. */
+  readonly merge?: ProjectGitCheckTree;
   readonly phase: "running" | "completed";
   readonly checks: readonly ProjectCheckRunEntry[];
   readonly passed?: boolean;
@@ -72,7 +76,8 @@ export interface ProjectCheckCandidate {
 
 /** Keep the check list versioned and every result's run recorded; runs execute one result at a time per project in the runner. */
 export class ProjectCheckService {
-  private readonly runs = new Map<string, { readonly projectId: string; readonly candidateId: string; readonly done: Promise<void> }>();
+  private readonly runs = new Map<string, { readonly projectId: string; readonly candidateId: string;
+    readonly checkDigest: string; readonly done: Promise<void> }>();
 
   constructor(private readonly dependencies: {
     readonly tenantId: string;
@@ -115,17 +120,29 @@ export class ProjectCheckService {
    * Whether a result may merge now, starting its run when it has none. `rerun` (the Agent accepting the result again)
    * runs failed checks once more. A run interrupted by a restart starts again.
    */
-  async gate(projectId: string, candidateId: string, options: { readonly rerun: boolean }): Promise<ProjectCheckGate> {
+  async gate(projectId: string, candidateId: string, options: {
+    readonly rerun: boolean;
+    /** Lazily select the tree, so projects with no checks never pay for a preview. */
+    readonly preview?: () => Promise<ProjectGitCheckTree | "candidate" | "skip">;
+  }): Promise<ProjectCheckGate> {
     const { settings } = await this.settings(projectId);
     if (settings.commands.length === 0) return { status: "pass" };
+    const preview = await options.preview?.();
+    if (preview === "skip") return { status: "pass" };
+    const merge = typeof preview === "object" ? preview : undefined;
+    // The candidate ID already binds the submitted commit. A different combined head must get its own run,
+    // even if its tree matches the previous combined tree. Changing only holdMerge reuses the same evidence.
+    const checkDigest = this.dependencies.digest(JSON.stringify([settings.commands, settings.timeoutMinutes,
+      merge?.targetRef, merge?.targetCommit, merge?.treeSha]));
     const key = this.runKey(projectId, candidateId);
     const record = await this.load(key);
-    if (this.runs.has(key)) return settings.holdMerge ? { status: "waiting" } : { status: "pass" };
-    if (record?.phase === "completed" && (record.passed === true || !options.rerun)) {
+    const running = this.runs.get(key);
+    if (running !== undefined) return settings.holdMerge || running.checkDigest !== checkDigest ? { status: "waiting" } : { status: "pass" };
+    if (record?.phase === "completed" && record.checkDigest === checkDigest && (record.passed === true || !options.rerun)) {
       if (record.passed === true || !settings.holdMerge) return { status: "pass" };
       return { status: "failed", results: (await this.detail(projectId, candidateId))?.results ?? [] };
     }
-    await this.start(projectId, candidateId, settings, record);
+    await this.start(projectId, candidateId, settings, record, checkDigest, merge);
     return settings.holdMerge ? { status: "waiting" } : { status: "pass" };
   }
 
@@ -168,7 +185,8 @@ export class ProjectCheckService {
   }
 
   /** Record the intent, then run the checks in the background and record their outcome; concurrent starts share the run. */
-  private async start(projectId: string, candidateId: string, settings: ProjectCheckSettings, previous: ProjectCheckRunRecord | undefined): Promise<void> {
+  private async start(projectId: string, candidateId: string, settings: ProjectCheckSettings, previous: ProjectCheckRunRecord | undefined,
+    checkDigest: string, merge: ProjectGitCheckTree | undefined): Promise<void> {
     const key = this.runKey(projectId, candidateId);
     if (this.runs.has(key)) return;
     const intent = (async () => {
@@ -176,13 +194,14 @@ export class ProjectCheckService {
       if (candidate === undefined) throw failure("PROJECT_CHECKS_RESULT_NOT_FOUND", 404);
       const record: ProjectCheckRunRecord = { version: (previous?.version ?? 0) + 1, runId: "project-check-run:" + this.dependencies.createId(),
         projectId, candidateId, workItemId: candidate.workItemId, commitSha: candidate.commitSha, phase: "running",
+        checkDigest, ...(merge === undefined ? {} : { merge }),
         checks: settings.commands.map(({ name }) => ({ name, status: "pending" })), startedAt: this.dependencies.now() };
       await this.save(key, record);
       return { record, candidate };
     })();
     const done = intent.then(({ record, candidate }) => this.execute(key, record, candidate, settings), () => undefined)
       .finally(() => this.runs.delete(key));
-    this.runs.set(key, { projectId, candidateId, done });
+    this.runs.set(key, { projectId, candidateId, checkDigest, done });
     await intent;
   }
 
@@ -193,7 +212,8 @@ export class ProjectCheckService {
       if (this.dependencies.runner === undefined) throw failure("PROJECT_CHECKS_UNAVAILABLE", 503);
       results = await this.dependencies.runner.run({ runId: record.runId, projectId: record.projectId,
         repositoryId: candidate.repositoryId, repositoryGeneration: candidate.repositoryGeneration, candidateId: record.candidateId,
-        commitSha: record.commitSha, commands: settings.commands, timeoutMs: settings.timeoutMinutes * 60_000 });
+        commitSha: record.commitSha, ...(record.merge === undefined ? {} : { merge: record.merge }),
+        commands: settings.commands, timeoutMs: settings.timeoutMinutes * 60_000 });
       if (results.length !== settings.commands.length) throw failure("PROJECT_CHECKS_RESULT_INVALID", 500);
     } catch (error) {
       const reasonCode = typedReason(error);

@@ -12,6 +12,9 @@ import type { TaskUsageClientPort } from "../../core/task-usage-port.js";
 import type { WorkPlanProjection } from "../../core/project-plan.js";
 import type { WorkspaceAgent } from "../FactoryWorkspaceShared.js";
 import { WorkHierarchyView, WorkItemDetailView } from "../WorkHierarchyView.js";
+import type { AgentActivityProjection, AgentActivityTask } from "../../core/agent-activity.js";
+import { ChatAgentWork } from "../ChatAgentWork.js";
+import GovernanceWorkspaceView from "../GovernanceWorkspaceView.js";
 import WorkspaceToolbar from "../WorkspaceToolbar.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
 import { assertUICase } from "../../tests/scenario-case.js";
@@ -342,6 +345,74 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         expect(openItem.mock.calls[0]![0]).toMatchObject({ id: task.id, key: task.key });
         expect(container.querySelector(".work-detail")).toBeNull();
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-159: Chat, Work and Task detail show one current turn and share one display clock", () => {
+      const executionAgentId = `${consultant.id}.sub-123456789abc`;
+      const work = item({ id: "a", key: "TASK-A", title: "Review the deployment", assignedTo: { kind: "agent", id: executionAgentId } });
+      const since = "2026-11-01T12:00:00Z";
+      const show = (turn?: Partial<AgentActivityTask>, current = work, position = projection.asOfPosition) => {
+        const activity: AgentActivityProjection | undefined = turn === undefined ? undefined : {
+          asOfPosition: position, rosterCount: 1, activeAgentCount: 1,
+          agents: [{ agent: consultant, responsibility: "consultant", status: "assigned", activeTaskCount: 1,
+            narrative: [], narrativeTruncated: false, tasks: [{ id: work.id, key: work.key, title: work.title,
+              state: "IN_PROGRESS", attention: "NORMAL", executionAgentId, ...turn }] }],
+        };
+        const props = { kind: "work" as const, projectId: "test", agents: [manager, consultant],
+          projection: { ...projection, items: [current] }, agentActivity: activity };
+        act(() => root.render(<>
+          {activity && <ChatAgentWork projection={activity} />}
+          <GovernanceWorkspaceView {...props} />
+          <GovernanceWorkspaceView {...props} workItemId={work.id} />
+        </>));
+      };
+      const texts = (selector: string) => [...container.querySelectorAll(selector)].map(node => node.textContent);
+      const same = (status: string, line: string, elapsed?: string) => {
+        expect(texts(".chat-agent-work__strip .chat-agent-work__status, .work-tree__state")).toEqual(Array(3).fill(status));
+        expect(texts(".chat-agent-work__spotlight-text, .work-execution__step")).toEqual(Array(3).fill(line));
+        expect(texts(".chat-agent-work__strip time, .work-execution time")).toEqual(elapsed ? Array(3).fill(elapsed) : []);
+      };
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(new Date("2026-11-01T12:01:00Z"));
+      try {
+        const queued: Partial<AgentActivityTask> = { execution: "queued", executionPhase: "localModel", timing: { basis: "queue", since } };
+        show(queued);
+        const row = container.querySelector(".work-tree__disclosure")!;
+        expect(document.getElementById(row.getAttribute("aria-describedby")!)?.textContent).toContain("Local model busy");
+        same("Queued", "Local model busy. The turn starts when it’s free.", "1m 0s in queue");
+        expect(vi.getTimerCount()).toBe(1);
+        act(() => vi.advanceTimersByTime(5_000));
+        same("Queued", "Local model busy. The turn starts when it’s free.", "1m 5s in queue");
+        show({ executionPhase: "paused" });
+        same("Paused", "In chat, open All agents and resume this subagent in Details.");
+        expect(vi.getTimerCount()).toBe(0);
+        show({ report: { kind: "blocked", summary: "Missing account.", reportedAt: since }, timing: { basis: "report", since } });
+        same("Blocked", "Waiting for the Agent · Missing account.", "Reported 1m 5s ago");
+        show({ execution: "running", attention: "BLOCKED", currentActivity: { label: "Checking deployment", occurredAt: since } });
+        same("Working", "Checking deployment");
+        show({ state: "VERIFYING", executionPhase: "managerReview" }, { ...work, state: "VERIFYING" });
+        same("Awaiting review", "The Agent needs to accept the result or request changes.");
+
+        // An older snapshot, a former subagent or another lifecycle must not keep a turn alive in Work.
+        const stageOnly = (stage: string) => {
+          expect(texts(".work-tree__state")).toEqual([stage, stage]);
+          expect(container.querySelector(".work-execution")).toBeNull();
+        };
+        show(queued, work, "103");
+        stageOnly("In progress");
+        show({ ...queued, executionAgentId: `${consultant.id}.sub-123456789def` });
+        stageOnly("In progress");
+        show(queued, { ...work, state: "VERIFYING" });
+        stageOnly("Verifying");
+        show(queued, { ...work, state: "CLOSED" });
+        stageOnly("Closed");
+        show(undefined);
+        stageOnly("In progress");
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        act(() => root.render(null));
+        vi.useRealTimers();
+      }
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("UI-159: a later projection push adds work in place without disturbing what is collapsed", () => {
 

@@ -47,6 +47,7 @@ export const PRODUCTION_ENTRY_POINTS = Object.freeze([
   moduleGraph("scripts/remote-chat-local-smoke.mjs", "Opt-in source remote main-chat qualification over actual local HTTP (ADR-345)"),
   moduleGraph("scripts/verify.mjs", "Root local pre-merge verify command (ADR-257)"),
   moduleGraph("scripts/benchmark-continuity.mjs", "Read-only Task, memory and Manager replay benchmark (NFR-PERF-001)"),
+  moduleGraph("scripts/benchmark-outcomes.mjs", "Paired local Task and direct CLI outcomes (NFR-PERF-001)"),
   moduleGraph("scripts/check-service-boundaries.mjs", "Root service-boundary command"),
   moduleGraph("scripts/check-app-boundaries.mjs", "Root app-boundary command"),
   moduleGraph("scripts/check-app-bundle-budget.mjs", "Root app-budget command"),

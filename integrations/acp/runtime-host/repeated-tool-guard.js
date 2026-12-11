@@ -1,4 +1,4 @@
-/** Stop an identical read/search/fetch cycle across assistant messages, independent of provider tool-call IDs. */
+/** Count identical reads only while the observed result stays the same. */
 import { createHash } from "node:crypto";
 
 const READ_CATEGORIES = new Set(["read", "search", "fetch"]);
@@ -31,37 +31,61 @@ export class RepeatedToolGuard {
       if (!this.#pending.has(event.toolCallId)) {
         if (this.#pending.size >= MAX_PENDING) this.#pending.delete(this.#pending.keys().next().value);
       }
-      if (hasArguments(event.rawInput) || !this.#pending.has(event.toolCallId)) {
-        this.#pending.set(event.toolCallId, {
-          identity: fingerprint(event), category: categoryOf(event), inputKnown: hasArguments(event.rawInput),
-        });
-      }
+      const prior = this.#pending.get(event.toolCallId);
+      this.#pending.set(event.toolCallId, observation(event, prior));
       return false;
     }
     if (this.#completed.has(event.toolCallId)) return false;
     if (this.#completed.size >= MAX_PENDING) this.#completed.delete(this.#completed.values().next().value);
     this.#completed.add(event.toolCallId);
     const pending = this.#pending.get(event.toolCallId);
-    const inputKnown = hasArguments(event.rawInput) || pending?.inputKnown === true;
-    const identity = hasArguments(event.rawInput) ? fingerprint(event) : pending?.identity ?? fingerprint(event);
-    const category = pending?.category ?? categoryOf(event);
     this.#pending.delete(event.toolCallId);
-    if (!READ_CATEGORIES.has(category) || event.status !== "completed" || !inputKnown) {
+    const { category, tool, input, result, uncertain } = observation(event, pending);
+    if (!READ_CATEGORIES.has(category) || event.status !== "completed" || !input || uncertain) {
       this.#lastFingerprint = undefined;
       this.#count = 0;
       return false;
     }
+    // A provider that never reports output retains the existing input-only
+    // bound. A transition to or from visible output always breaks the streak.
+    const identity = JSON.stringify([category, tool, input, result]);
     this.#count = this.#lastFingerprint === identity ? this.#count + 1 : 1;
     this.#lastFingerprint = identity;
     return this.#count === this.#limit;
   }
 }
 
-/** Hash arguments in memory so tool input cannot enter operational events. */
-function fingerprint(event) {
-  return createHash("sha256").update(JSON.stringify([
-    categoryOf(event), event.toolName ?? event.rawInput?.tool ?? event.title ?? "", event.rawInput ?? null,
-  ])).digest("hex");
+/** ACP can send arguments, results and terminal status on different frames.
+ * Keep only digests in memory. No input, output or digest enters diagnostics. */
+function observation(event, prior) {
+  const current = categoryOf(event);
+  const category = current && current !== "other" ? current : prior?.category ?? current;
+  // Do not walk large command outputs or file edits. The adapter sometimes
+  // supplies the read classification only after its initial argument frame.
+  if (category && category !== "other" && !READ_CATEGORIES.has(category)) return { category };
+  const tool = event.toolName ?? event.rawInput?.tool;
+  const hasOutput = event.rawOutput != null || event.content?.length > 0;
+  if (prior?.uncertain) return prior;
+  try {
+    return {
+      category,
+      tool: tool !== undefined ? digest(tool) : prior?.tool ?? digest(event.title ?? ""),
+      input: hasArguments(event.rawInput) ? digest(event.rawInput) : prior?.input,
+      result: hasOutput ? digest([prior?.result, event.rawOutput, event.content]) : prior?.result,
+    };
+  } catch {
+    // Uncomparable output is not evidence of a loop and must never abort a turn.
+    return { uncertain: true };
+  }
+}
+
+/** Object member order does not change a JSON value. Array order does. */
+function digest(value) {
+  const json = JSON.stringify(value, (_key, item) => {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+  });
+  return createHash("sha256").update(json).digest("hex");
 }
 
 /**

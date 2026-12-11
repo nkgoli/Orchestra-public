@@ -716,9 +716,8 @@ export function AgentTeamWorkspace({
             contextual={contextual}
             commands={commands}
             loadingClosedTasks={loadingClosedTasks}
-            {...(projection.workHierarchy === undefined
-              ? {}
-              : { workHierarchy: projection.workHierarchy })}
+            agentActivity={projection.agentActivity}
+            workHierarchy={projection.workHierarchy}
             {...(projection.memoryInspector === undefined
               ? {}
               : { memoryInspector: projection.memoryInspector })}

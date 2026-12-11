@@ -87,6 +87,7 @@ import { unknownOutcomeNotice } from "./runtime-service-recovery-receipts.js";
 import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
 import { boundGitWorktree } from "./bound-git-worktree.js";
 import { WorkspaceSnapshotEvidenceBoundError } from "./workspace-snapshot-evidence.js";
+import { observeHandoffInputs } from "./linked-task-handoff.js";
 import {
   hardenedGitArguments,
   hardenedGitEnvironment,
@@ -1607,6 +1608,16 @@ export class LocalCodingAgentWorkExecutor
           ...(workingSet.projection.planningDelta?.reasonRefs ?? []), "canonical:followup-received",
         ])] },
       } } };
+    }
+    const baseline = effectiveTaskContext.projectBaseline;
+    if (input.recovery !== "reconnect" && baseline?.linkedTaskHandoff) {
+      const linkedTaskHandoff = await observeHandoffInputs(baseline.linkedTaskHandoff, lease.path);
+      if (linkedTaskHandoff !== baseline.linkedTaskHandoff) {
+        const updated = { ...baseline, linkedTaskHandoff };
+        effectiveTaskContext = { ...effectiveTaskContext, projectBaseline: {
+          ...updated, canonicalPayloadHash: sha256(JSON.stringify({ ...updated, canonicalPayloadHash: undefined })),
+        } };
+      }
     }
     const compiledContext = resolveContext(
       input.planVersion,

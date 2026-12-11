@@ -75,6 +75,30 @@ The replay measures the warm active Task list, observed Task memory and a Manage
 
 Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching Task and attempt IDs contribute to the combined measurement. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
 
+### Compare a Task with a direct CLI run
+
+Build the service first. Each run creates its own disposable local Git repository. These commands leave saved projects and provider accounts alone.
+
+```powershell
+npm.cmd run build -w @orchestra/service
+npm.cmd run benchmark:outcomes -- --rounds 3
+npm.cmd run benchmark:outcomes -- --checkouts --files 512 --rounds 3
+npm.cmd run benchmark:outcomes -- --checkouts --files 512 --rounds 3 --build service/.live-evidence/continuity-before
+```
+
+The first command after the build alternates the order of a direct Node CLI and a delegated Task. Each starts from the same commit, repairs one value, verifies the edit and commits it. Orchestra uses a temporary service, a scripted Manager and a fixed worker. The benchmark waits for a submission receipt, Task closure and integration. Both runs must produce the same Git tree and leave the working files clean. The JSON summary counts failures separately and reports median time for successful runs. Any failed run gives a nonzero exit code.
+
+For real OpenCode process and tool overhead, use the executable from the prepared Windows development bundle. Both paths use the same local scripted model and one native edit. The direct path uses OpenCode CLI and the Task uses OpenCode through ACPX. This excludes live model latency, Manager reasoning and network variability.
+
+```powershell
+$cli = 'app/src-tauri/resources/agent-runtime/node_modules/@opencode/cli-windows-x64/bin/opencode.exe'
+npm.cmd run benchmark:outcomes -- --opencode $cli --rounds 3
+```
+
+Compare `elapsedMs` from direct execution or delegation through final verification. Milestones on this clock include `firstResultMs` for the first verified edit, `committedMs`, and for Orchestra, `receiptMs` and `closedMs`. The latter is when the benchmark observes a closed Task. Subtract milestones to estimate intervals. Checkout and worker durations overlap those milestones. Fixture setup, project activation and shutdown are outside the comparison and included in `includingSetupAndCloseMs`.
+
+The `--checkouts` runs measure a fresh checkout, a second writer joining the request, and resuming a saved attempt. They verify that the uncommitted edit survives and stays out of the original folder. Use the same `--files` count for each build. Each extra file has its own directory under a shared prefix.
+
 ## Rebuild and reopen
 
 From a PowerShell window outside Orchestra, run `npm.cmd run dev:refresh` again. The command closes the development app, refreshes changed inputs and verifies that the rebuilt service is ready. Closing the window with **X** hides the app in the tray. Use **Quit Orchestra** to exit it.

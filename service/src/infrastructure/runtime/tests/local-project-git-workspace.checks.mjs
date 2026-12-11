@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { fork, spawn, spawnSync } from "node:child_process";
 import { getEventListeners, once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, renameSync, symlinkSync } from "node:fs";
 import { chmod, copyFile, mkdtemp, mkdir, open, readFile, writeFile, lstat, realpath, readdir, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, isAbsolute, resolve, toNamespacedPath } from "node:path";
@@ -904,8 +904,54 @@ export async function verifyGitCommandShutdownContract() {
   });
 }
 
+/** Check both sides separately and together without putting the combined files into either real checkout. */
+export async function verifyCombinedBranchChecksContract() {
+  await assertContractCase("P10CHECKS-01/FR-GIT-001: a check that passes on each branch fails on their combined files, before publication", () => fixture(async ({ root, custody }) => {
+    const binding = await custody.prepareProject({ projectId: "check-combined", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const input = task(binding, "check-combined", "builder"), attempt = await custody.allocateForExecution(input);
+    await commit(attempt.workspace, "candidate.txt", "candidate\n");
+    const candidate = await custody.seal({ ...input, workspace: attempt.workspace });
+    const target = await mergedResult(custody, binding, "check-target", "target.txt", "target\n");
+    const { projectId, repositoryId, repositoryGeneration } = binding;
+    const { candidateId, commitSha } = candidate;
+    const { targetRef, targetCommit } = await custody.observeCandidateMerge(projectId, candidateId);
+    const treeSha = await custody.previewCandidateMerge(projectId, candidateId, targetRef, targetCommit);
+    assert.notEqual(treeSha, candidate.treeSha);
+    const merge = { targetRef, targetCommit, treeSha };
+    const request = { projectId, repositoryId, repositoryGeneration, candidateId, commitSha };
+    const supervisorExecutable = prepareNativeCommandTestSupervisor();
+    const runner = new LocalProjectCheckRunner({ folders: custody, receiptRoot: join(root, "receipts"), parentEnvironment: process.env,
+      launcher: async () => options => startManagedCommand({ ...options, supervisorExecutable }) });
+    const commands = [{ name: "No duplicate configuration", command: process.platform === "win32"
+      ? "if ((Test-Path candidate.txt) -and (Test-Path target.txt)) { exit 2 }"
+      : "if test -f candidate.txt && test -f target.txt; then exit 2; fi" }];
+    const run = (id, fields) => runner.run({ ...request, runId: "project-check-run:" + id, commands, timeoutMs: 60_000, ...fields });
+    assert.equal((await run("alone", {}))[0].status, "passed");
+    assert.equal((await run("target", { candidateId: target.candidateId, commitSha: target.commitSha }))[0].status, "passed");
+    assert.equal((await run("together", { merge }))[0].exitCode, 2);
+    await custody.withCheckFolder({ ...request, merge }, async (folder) => {
+      assert.equal(git(folder, ["rev-parse", "HEAD^{tree}"]), treeSha);
+      assert.equal(git(folder, ["show", "-s", "--format=%P"]), targetCommit + " " + commitSha);
+    });
+    await assert.rejects(custody.withCheckFolder({ ...request, merge: { ...merge, treeSha: candidate.treeSha } },
+      async () => assert.fail("wrong tree ran")), /PROJECT_CHECKS_CONTRACT_CHANGED/u);
+    const operation = { ...request, operationId: "merge:stale", targetRef, expectedTargetCommit: targetCommit,
+      expectedTreeSha: candidate.treeSha, requestedAt: NOW };
+    await assert.rejects(custody.mergeCandidate(operation, async () => {}), /PROJECT_GIT_MERGE_TREE_CHANGED/u);
+    assert.equal(git(binding.workspaceRoot, ["rev-parse", "HEAD"]), targetCommit);
+    assert.equal(git(attempt.workspace, ["rev-parse", "HEAD"]), commitSha);
+    assert.equal(existsSync(join(binding.workspaceRoot, "candidate.txt")), false);
+    assert.equal(existsSync(join(attempt.workspace, "target.txt")), false);
+    assert.equal(git(binding.workspaceRoot, ["status", "--porcelain"]), "");
+    assert.equal((await custody.mergeCandidate({ ...operation, operationId: "merge:checked", expectedTreeSha: treeSha },
+      async () => {})).status, "applied", "the Git adapter accepts only a matching tree fence");
+    assert.equal(git(binding.workspaceRoot, ["rev-parse", "HEAD^{tree}"]), treeSha);
+  }));
+}
+
 /** Focused native command gate, retained unchanged in the owning custody scenario. */
 export async function verifyProjectCheckCommandsContract() {
+  await verifyCombinedBranchChecksContract();
   await verifyNativeTaskScratchContract();
   await assertContractCase("P10CHECKS-01/FR-RUNTIME-004/NFR-SEC-001: native command fixtures own their isolated setup without changing explicit owners or portable groups", () => {
     const noBuild = () => { throw new Error("Unexpected native fixture build"); };
@@ -975,6 +1021,46 @@ export async function verifyProjectCheckCommandsContract() {
 
 /** ADR-440: retries preserve the first shared join; legacy poisoned attempts repair from private allocation evidence. */
 export async function verifySharedCheckoutBaselineContract() {
+  await assertContractCase("FR-GIT-001: checkout preparation visits each directory once, preserves isolation and refuses a swapped parent", () => fixture(async ({ root, custody }) => {
+    const source = join(root, "source");
+    await mkdir(source);
+    git(source, ["init", "--quiet", "--initial-branch=main"]);
+    for (let index = 0; index < 40; index++) {
+      const directory = join(source, "bank", "practice", String(index));
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "item.txt"), "original");
+    }
+    git(source, ["add", "--", "bank"]);
+    git(source, ["commit", "--quiet", "-m", "nested fixture"]);
+    const binding = await custody.prepareProject({ projectId: "nested", repositoryId: "repo", repositoryGeneration: 1,
+      sourceKind: "git", sourceRoot: source });
+    let counters;
+    const first = await custody.allocate(task(binding, "first", "one"), (stage, outcome, _ms, counts) => {
+      if (stage === "gitPrepareDirectories" && outcome === "succeeded") counters = counts;
+    });
+    assert.deepEqual(counters, { directories: 42, levels: 3, directoriesCreated: 42 });
+    const relativeFile = join("bank", "practice", "2", "item.txt");
+    await writeFile(join(first.workspace, relativeFile), "saved change");
+    const second = await custody.allocate(task(binding, "other", "two"));
+    assert.notEqual(first.workspace, second.workspace);
+    assert.equal(await readFile(join(second.workspace, relativeFile), "utf8"), "original");
+    assert.equal(await readFile(join(first.workspace, relativeFile), "utf8"), "saved change");
+    const external = join(root, "external");
+    await mkdir(external);
+    let swapped = false;
+    await assert.rejects(custody.allocate(task(binding, "third", "three"), (stage, outcome) => {
+      if (stage !== "gitMaterializeFiles" || outcome !== "started") return;
+      const checkout = git(source, ["worktree", "list", "--porcelain"]).split("\n")
+        .filter(line => line.startsWith("worktree ")).map(line => resolve(line.slice(9)))
+        .find(path => ![source, first.workspace, second.workspace].some(known => relative(known, path) === ""));
+      const leaf = join(checkout, "bank", "practice", "2");
+      renameSync(leaf, leaf + "-old");
+      symlinkSync(external, leaf, "junction");
+      swapped = true;
+    }), /PROJECT_GIT_DIRECTORY_LINK_FORBIDDEN/);
+    assert.ok(swapped);
+    assert.deepEqual(await readdir(external), []);
+  }));
   await assertContractCase("P10MANAGERLATENCY-01/FR-RUNTIME-008: checkout preparation times only reached stages for fresh, reused and failed work", () => fixture(async ({ root, options }) => {
     const source = join(root, "source");
     await mkdir(source);
