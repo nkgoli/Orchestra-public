@@ -2,8 +2,7 @@
 
 Thanks for your interest in Orchestra. This page explains how the code is organized, the rules it follows and how to propose a change.
 
-> [!IMPORTANT]
-> Orchestra doesn't have a license yet; see the [README](README.md#license). Open an issue to discuss a change before you start substantial work.
+Orchestra's own code is licensed under the [Apache License, Version 2.0](LICENSE). Open an issue to discuss a change before you start substantial work.
 
 ## Set up
 

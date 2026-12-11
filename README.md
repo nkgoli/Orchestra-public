@@ -76,4 +76,4 @@ Orchestra keeps project history, logs and delivered files in `%USERPROFILE%\.orc
 
 ## License
 
-The project owner is still choosing a license for Orchestra's own code. Third-party tools, themes and design templates keep their own licenses, and their notices are included alongside each component.
+Orchestra's own code is licensed under the [Apache License, Version 2.0](LICENSE) (`Apache-2.0`). Third-party tools, themes and design templates retain their own licenses. Their notices are included alongside each component.
