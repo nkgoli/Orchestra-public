@@ -975,6 +975,10 @@ export async function verifyContract() {
     assert.ok(Buffer.byteLength(standing(first)) > 6_000, `${Buffer.byteLength(standing(first))} bytes of shared opening`);
     assert.match(standing(first), /^TOOL STOP \| .*source is unknown.*original receipt and effects.*same requestId/mu);
     assert.equal(standing(first).split("TOOL STOP | ").length, 2);
+    // ADR-495: a runtime's own helper agents are part of the Task, side by side on independent parts; only the owner updates the Task.
+    assert.match(standing(first), /^HELPERS \| Your runtime's own helper agents are part of this Task, not other subagents\. .*side by side on independent parts.*They share your checkout, paths and grants.*Only you ask, report or submit\.$/mu);
+    assert.equal(standing(first).split("HELPERS | ").length, 2);
+    assert.ok(standing(first).indexOf("HELPERS | ") > standing(first).indexOf("Scope your checks to what you changed."), "after the scoped-check line");
     // ADR-410: every subagent uses its own web, desktop and Windows tools first and takes turns at the desktop.
     assert.match(standing(first), /^Use your own tools first for web search and reading, desktop control and Windows automation;.*mcp_connections.*take_desktop.*release_desktop.*never send them to external MCPs\.$/mu);
     assert.match(standing(first), /^TOOL RECOVERY \| .*retryable:true with delivery:notDispatched.*one explicit retry or read-only availability probe.*authorized and was not cancelled.*resumed retained runtime or replacement runtime.*current read-only availability probe before treating a prior transport failure as current.*Respect Stop and cancellation.*Never blindly retry cancelled calls or sent calls with uncertain outcomes;/mu,

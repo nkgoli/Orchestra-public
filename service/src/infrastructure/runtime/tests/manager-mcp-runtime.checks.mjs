@@ -566,8 +566,9 @@ export async function verifyContract() {
     assert.match(MANAGER_FLOW_GUIDANCE, /planned tasks cite the Designs\/<name> screens and Diagrams\/<name> branches they build\./u);
     // ADR-494: a short critical path, so subagents work side by side: phases after only what they need, tasks on separate paths.
     assert.match(MANAGER_FLOW_GUIDANCE, /Keep the critical path short: a small foundation, then each phase after only the phases it needs, so unrelated phases run side by side, and in each phase tasks on separate paths, each after another only when it needs that result;/u);
-    // ADR-494: the Home screen sets the look; the other screens are designed side by side, one design Task each.
-    assert.match(MANAGER_FLOW_GUIDANCE, /\(design_theme_write\): the Home screen first, then the others side by side, one design Task each;/u);
+    // ADR-494: the Home screen sets the look; the other screens are designed side by side, one design Task each. ADR-495: or one of the
+    // Agent's own helper agents each, when it designs them itself.
+    assert.match(MANAGER_FLOW_GUIDANCE, /\(design_theme_write\): the Home screen first, then the others side by side, one design Task or your own helper agent each;/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /draw architecture, flowchart or sequence diagrams only when the build needs them; then submit_stage\(phase-0\) with the mind map and designs as artifacts\./u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Code, once approved: work every active phase with delegate_work\(stageId\), then submit_stage \(unanswered, it is approved by default\)\./u);
     // ADR-492: the guided journey asks for one step at a time; the Agent does that step and leaves the next to the human. ADR-494: it never

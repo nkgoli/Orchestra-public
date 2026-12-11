@@ -22,7 +22,8 @@ export const MANAGER_FLOW_GUIDANCE = "For a new product or a large goal, go one 
   + "Design: screens for its features, a screen or a few linked ones per main flow, from a template when one fits (design_from_template), "
   // ADR-494: the Home screen sets the look, then the other screens are designed side by side.
   + "on a look the human picks from three suggested themes (design_theme_write): the Home screen first, then the others side by side, one "
-  + "design Task each; work without screens, such as a report, skips it. "
+  // ADR-495: or the Agent's own helper agents, when it designs the screens itself.
+  + "design Task or your own helper agent each; work without screens, such as a report, skips it. "
   + "After the mind map and after the designs, ask_human whether to go on, with choices, and end your turn; "
   + "on \"No answer in … Continue on your own judgement.\" go on. "
   // ADR-494: a short critical path keeps the subagents busy.

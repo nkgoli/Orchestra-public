@@ -637,6 +637,14 @@ export function taskStandingInstructions(runtimeName: string, taskContext: Manag
 }
 
 /** ADR-398: the lines shared by every Task of this runtime, action and result policy, in the same order. */
+/**
+ * ADR-495: a Task's owner may run its runtime's own helper agents side by side on independent parts. They share its checkout,
+ * paths and grants, so Orchestra sees and fences their calls as the owner's own; only the owner asks, reports or submits.
+ */
+export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Your runtime's own helper agents are part of this Task, not other subagents. To finish "
+  + "sooner, run them side by side on independent parts, such as one screen or one set of files each. They share your checkout, paths and "
+  + "grants: give each its part, check what they return, and keep every Task update yours. Only you ask, report or submit.";
+
 function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskContext): string[] {
   const featureScoped = taskContext.constraints.includes("work-item-kind:feature");
   const executionContract = taskContext.executionContract ??
@@ -671,6 +679,9 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
     "Plan an efficient evidence-complete execution. Batch independent read-only checks when safe, reuse current successful results, and repeat a read or check only when state changed, a command failed, or the acceptance evidence requires it.",
     // ADR-284: the full suite runs once per request, in the Task that asks for it.
     "Scope your checks to what you changed. Run the whole project's test suite only when this Task's acceptance criteria or evidence requirements ask for it.",
+    // ADR-495: the runtime's own helper agents are part of this Task, never other subagents, and every Task update stays with
+    // its owner.
+    TASK_HELPER_AGENTS_INSTRUCTION,
     ...(action === "work"
       ? [
           // ADR-305: the Agent's instructions carry its findings; confirm them rather than rediscover them.

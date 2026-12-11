@@ -322,7 +322,13 @@ export async function verifyContract() {
       assert.equal(stopGuidance.length, 1, "one standing stop-provenance instruction, not Task-specific duplication");
       assert.ok(Buffer.byteLength(stopGuidance[0]) <= 512, "stop guidance remains bounded independently of the historical reduction");
       assert.match(stopGuidance[0], /explicit Stop\/Pause receipt.*source is unknown.*original receipt and effects.*same requestId/u);
-      assert.equal(countedTaskPromptBytes(prompt), Buffer.byteLength(prompt) - Buffer.byteLength(`${ownToolsFirst}\n${stopGuidance[0]}\n`));
+      // ADR-495: one standing helper-agents line, bounded on its own: a runtime's own helpers are part of the Task.
+      const helpers = prompt.split("\n").filter((line) => line.startsWith("HELPERS |"));
+      assert.equal(helpers.length, 1, "one standing helper-agents instruction, not Task-specific duplication");
+      assert.ok(Buffer.byteLength(helpers[0]) <= 400, "helper guidance remains bounded independently of the historical reduction");
+      assert.match(helpers[0], /own helper agents are part of this Task, not other subagents\..*Only you ask, report or submit\.$/u);
+      assert.equal(countedTaskPromptBytes(prompt),
+        Buffer.byteLength(prompt) - Buffer.byteLength(`${ownToolsFirst}\n${stopGuidance[0]}\n${helpers[0]}\n`));
       assert.ok(countedTaskPromptBytes(prompt) <= budgetBytes, `${operation}/${policy} exceeds budget`);
       assert.deepEqual([size.countedPromptBytes, size.budgetBytes], [countedTaskPromptBytes(prompt), budgetBytes],
         "the standalone comparison measures the same bytes against the same budget");
