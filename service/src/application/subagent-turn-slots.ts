@@ -29,8 +29,14 @@ export interface SubagentTurnObservation {
   readonly queued: readonly string[];
 }
 
+export type SubagentTurnProgress = {
+  readonly kind: "projectSlot" | "localModel" | "resource" | "admitted";
+  readonly since: string;
+};
+
 interface Waiter {
   readonly workItemId: string;
+  readonly since: string;
   readonly lane: "resume" | "start";
   readonly exclusiveKeys: readonly string[];
   readonly admit: (slot: symbol | undefined) => void;
@@ -38,6 +44,7 @@ interface Waiter {
 
 interface RunningTurn {
   readonly workItemId: string;
+  readonly since: string;
   readonly exclusiveKeys: readonly string[];
 }
 
@@ -53,6 +60,7 @@ export class SubagentTurnSlots {
 
   /** `changed` is told whenever a project's running or queued turns change; `limit` is read live, so a lowered limit lets running turns finish. */
   constructor(private readonly options: {
+    readonly now?: () => string;
     readonly limit?: number | (() => number);
     /** ADR-327: how many turns may hold one exclusive key at once (one by default), such as a local model server's. */
     readonly keyCapacity?: (key: string) => number;
@@ -87,6 +95,19 @@ export class SubagentTurnSlots {
       running: slots?.running.size ?? 0,
       queued: slots?.waiting.map(({ workItemId }) => workItemId) ?? [],
     };
+  }
+
+  progress(projectId: string): ReadonlyMap<string, SubagentTurnProgress> {
+    const slots = this.#projects.get(projectId);
+    const progress = new Map<string, SubagentTurnProgress>();
+    if (slots === undefined) return progress;
+    const projectFull = slots.running.size >= this.#limit;
+    for (const { workItemId, exclusiveKeys, since } of slots.waiting) {
+      const localBusy = !projectFull && exclusiveKeys.some(key => key.startsWith("local-model:") && this.#held(slots, [key]));
+      progress.set(workItemId, { kind: projectFull ? "projectSlot" : localBusy ? "localModel" : "resource", since });
+    }
+    for (const { workItemId, since } of slots.running.values()) progress.set(workItemId, { kind: "admitted", since });
+    return progress;
   }
 
   /**
@@ -149,7 +170,7 @@ export class SubagentTurnSlots {
       return Promise.resolve(slot);
     }
     return new Promise((admit) => {
-      const waiter: Waiter = { workItemId, lane, exclusiveKeys, admit };
+      const waiter: Waiter = { workItemId, lane, exclusiveKeys, admit, since: this.options.now?.() ?? new Date().toISOString() };
       const firstStart = lane === "resume" ? slots.waiting.findIndex((entry) => entry.lane === "start") : -1;
       if (firstStart === -1) slots.waiting.push(waiter);
       else slots.waiting.splice(firstStart, 0, waiter);
@@ -195,7 +216,7 @@ export class SubagentTurnSlots {
   /** Record one running turn for the Task. */
   #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = []): symbol {
     const slot = Symbol(workItemId);
-    slots.running.set(slot, { workItemId, exclusiveKeys });
+    slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString() });
     return slot;
   }
 

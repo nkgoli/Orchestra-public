@@ -82,6 +82,51 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("PM-124/FR-RUNTIME-008: direct delegation avoids surveys and later design work restores its full guidance by delta", () => {
+    const context = { jira: { items: [], asOfPosition: "42", truncated: false },
+      projectDesigns: [{ name: "app", version: 1, document: { title: "App", screens: [{ id: "home" }] }, savedBy: { kind: "human" } }] };
+    const team = { projectId: "sample", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] };
+    const routine = managerContextOverview(context, team, "What finished?");
+    const explicit = managerContextOverview(context, team);
+    const focused = managerContextOverview(context, team, "Change this", undefined, "Change this", true);
+    assert.deepEqual(routine.designs, explicit.designs);
+    assert.match(routine.designGuidance, /get_project_context returns full designGuidance/u);
+    assert.ok(Buffer.byteLength(JSON.stringify(explicit)) - Buffer.byteLength(JSON.stringify(routine)) > 3000);
+    assert.equal(focused.designGuidance, explicit.designGuidance);
+    assert.equal(managerContextOverview(context, team, "Improve the UI").designGuidance, explicit.designGuidance);
+    const delta = managerMcpPrompt({ ...team, sessionKind: "project", trigger: "humanMessage",
+      conversation: [{ content: "Change this", design: { screen: "home" } }], projectContext: context,
+      previousMcpOverview: JSON.stringify(routine) });
+    assert.deepEqual(JSON.parse(delta.split("CURRENT_CONTEXT_DELTA: ")[1]).replace, { designGuidance: explicit.designGuidance });
+    assert.match(managerStandingInstructions("project"), /When ready, call delegate_work first/u);
+    for (const kind of ["project", "human"]) {
+      assert.match(managerStandingInstructions(kind), /newer human corrections within scope/u);
+      assert.match(managerStandingInstructions(kind), /never proof of current checks or publication/u);
+    }
+  });
+
+  await assertContractCase("PM-124: named or scoped turns avoid unrelated reports and remove older facts by delta", () => {
+    const team = { projectId: "sample", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] };
+    const closed = id => ({ id: "task:" + id, key: "TASK-" + id, level: "task", state: "CLOSED", title: "Test " + id, version: 7,
+      submissions: [{ summary: "Evidence " + id, submittedAt: "2026-11-20T10:00:00.000Z" }],
+      latestResolution: { code: "COMPLETED", summary: "Settled" } });
+    const context = { sessionKind: "project", jira: { items: [closed("one"), closed("two")], asOfPosition: "42", truncated: false } };
+    const before = managerContextOverview(context, team, "What finished?");
+    const scoped = managerContextOverview({ ...context, settledRequests: [{ completedWorkItemIds: ["task:one"],
+      cancelledWorkItemIds: [], otherWorkItemIds: [] }] }, team);
+    assert.deepEqual(scoped.recentResults.map(row => row.id), ["task:one"]);
+    const after = managerContextOverview(context, team, "Tell me about TASK-one");
+    assert.equal(after.recentResults, undefined);
+    assert.equal(after.work.mentionedTasks.items[0].latestSubmission.summary, "Evidence one");
+    assert.equal(managerContextOverview(context, team, "TASK-unknown").recentResults, undefined);
+    const prompt = managerMcpPrompt({ ...team, sessionKind: "project", trigger: "humanMessage",
+      conversation: [], projectContext: context, previousMcpOverview: JSON.stringify(before), preparedMcpOverview: JSON.stringify(after) });
+    const delta = JSON.parse(prompt.split("CURRENT_CONTEXT_DELTA: ")[1]);
+    assert.deepEqual(delta.remove, ["recentResults"]);
+    assert.equal(prompt.match(/Evidence one/gu)?.length, 1);
+    assert.doesNotMatch(prompt, /Evidence two/u);
+  });
+
   await assertContractCase("UI-163/ADR-420: each attachment in the Agent's conversation names its artifact path, and the guidance says to cite it in Tasks", () => {
     const digest = "a".repeat(64);
     const screenshot = { attachmentId: `attachment:${digest}`, versionId: `attachment:${digest}:v1`, safeName: "login.png", detectedMediaType: "image/png",

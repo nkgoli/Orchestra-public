@@ -101,6 +101,65 @@ function roundOf(fixtures, stageId, ref, extra = {}) {
 export async function verifyContract() {
   const fixtures = new FakeProjectPlanFactory();
 
+  await assertContractCase("PM-135: preserve decision provenance and surface omitted constraints on large plans", async () => {
+    const project = fixture();
+    await project.call("plan_edit", { expectedVersion: 0, ops: fixtures.gamePlanOps() });
+    const plan = await project.plans.read("tenant-1", "project-1");
+    const decisions = [
+      { at: "2026-10-01T01:00:00Z", by: "human", text: "Use blue" },
+      { at: "2026-10-01T02:00:00Z", by: "agent", text: "Reusable styles" },
+      { at: "2026-10-01T03:00:00Z", by: "human", byDefault: true, text: "Phase 0 approved by default" },
+      { at: "2026-10-01T04:00:00Z", by: "human", text: "Use red instead" },
+    ];
+    const jira = await project.projectJira();
+    const summary = managerPlanOverview({ ...plan, decisions, guardrails: ["Do not publish"] }, jira);
+    assert.deepEqual(summary.decisions, decisions.slice(-3));
+    assert.equal(summary.omittedDecisions, 1);
+    assert.deepEqual(summary.guardrails, ["Do not publish"]);
+    assert.equal(summary.omittedGuardrails, undefined);
+    assert.equal(summary.omittedPhases, undefined);
+    const packed = managerPlanOverview({ ...plan, decisions, guardrails: Array(8).fill("界".repeat(160)) }, jira);
+    assert.deepEqual(packed.decisions.at(-1), decisions.at(-1));
+    assert.ok(packed.omittedGuardrails > 0);
+    assert.equal(packed.omittedGuardrails + packed.guardrails.length, 8);
+    assert.ok(Buffer.byteLength(JSON.stringify(packed)) <= 2048);
+  });
+
+  await assertContractCase("PM-135: dense phases retain guardrails and count every omitted planned and filed Task", async () => {
+    const f = fixture();
+    await f.call("plan_edit", { expectedVersion: 0, ops: fixtures.gamePlanOps() });
+    const plan = await f.plans.read("tenant-1", "project-1");
+    const jira = await f.projectJira();
+    const stages = [{ ...plan.stages[0], doneWhen: ["Build", "Verify", "Submit"],
+      tasks: Array.from({ length: 16 }, (_, index) => ({ id: `implementation-${index}`, owner: "team",
+        title: `Implement and verify role ${index}`, doneWhen: "Tests pass",
+        after: index === 0 ? [] : [`implementation-${index - 1}`] })) }];
+    const dense = { ...plan, stages, guardrails: ["Keep publication on hold", "Do not change the model"],
+      decisions: [{ at: "2026-10-01T04:00:00Z", by: "human", text: "Local checks only" }] };
+    const summary = managerPlanOverview(dense, jira);
+    assert.deepEqual(summary.guardrails, dense.guardrails);
+    assert.deepEqual(summary.decisions, dense.decisions);
+    const phase = summary.active[0];
+    assert.ok(phase.omittedTasks > 0);
+    assert.equal(phase.tasks.length + phase.omittedTasks, 16);
+    assert.equal(phase.omittedFiledTasks, undefined);
+    assert.equal(summary.omittedDecisions, undefined);
+    assert.ok(Buffer.byteLength(JSON.stringify(summary)) <= 2048);
+    assert.match(MANAGER_PLAN_GUIDANCE, /Before delegating, use plan_read if omitted guardrails, phases or Tasks/u);
+    const items = Array.from({ length: 11 }, (_, index) => ({ id: `task:${index}`, version: 2, title: "Build",
+      state: "IN_PROGRESS", request: { stageId: stages[0].id, requestId: "request" } }));
+    const withFiled = managerPlanOverview(dense, { ...jira, items }).active[0];
+    assert.equal(withFiled.filedTasks.length + withFiled.omittedFiledTasks, items.length);
+    const parallel = managerPlanOverview({ ...dense, stages: [
+      { ...stages[0], completion: { at: "2026-10-01T04:00:00Z", by: "human", summary: "Done", artifacts: [] } },
+      ...Array.from({ length: 11 }, (_, index) => ({ ...stages[0], id: `phase-${index + 1}`, after: [],
+        tasks: [], doneWhen: ["界".repeat(80)] })),
+    ] }, jira);
+    assert.equal(parallel.omittedPhases + parallel.phases.length, 12);
+    assert.equal(parallel.omittedActivePhases + parallel.active.length, 11);
+    assert.ok(Buffer.byteLength(JSON.stringify(parallel)) <= 2048);
+  });
+
   await assertContractCase("PM-135/UI-171/FR-TOOL-001: in Phase 0 the Agent drafts the plan and files one task per character under it", async () => {
     const f = fixture();
     const empty = await f.call("plan_read", {});

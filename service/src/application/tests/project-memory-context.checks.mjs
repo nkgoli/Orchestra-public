@@ -34,6 +34,11 @@ export async function verifyContract() {
     assert.equal(selected.memory[0].contentHash, "original-content-hash");
     assert.equal(selected.selection.deliveredBytes, Buffer.byteLength(JSON.stringify(selected.memory)));
     assert.deepEqual(selectRelevantProjectMemory(source, "").memory, []);
+    const accented = fact("unicode", { title: "CAFÉ", content: "年度 摘要" });
+    const substring = fact("unrelated", { title: "caféteria", content: "年度別" });
+    for (const query of ["café 年度", "café 年度 two three four five six seven eight nine ten"]) {
+      assert.deepEqual(selectRelevantProjectMemory([substring, accented], query).memory, [accented]);
+    }
     const growth = Array.from({ length: 10000 }, (_, i) => fact(`history:${i}`, {
       title: "Earlier decision", content: "Unrelated project history.",
     }));
@@ -45,6 +50,10 @@ export async function verifyContract() {
     const fat = selectRelevantProjectMemory(ranked.map(item => ({ ...item, content: "desktop ".repeat(200) })), "desktop");
     assert.ok(fat.memory.length > 0 && fat.memory.length < 4);
     assert.ok(fat.selection.deliveredBytes <= 4096);
+    const utf8 = selectRelevantProjectMemory([fact("large", { content: "界".repeat(2000) }),
+      fact("small", { content: "界".repeat(200) }), fact("quote", { content: '"desktop"\n' })], "desktop");
+    assert.deepEqual(utf8.memory.map(item => item.recordId), ["quote", "small"]);
+    assert.equal(utf8.selection.deliveredBytes, Buffer.byteLength(JSON.stringify(utf8.memory), "utf8"));
   });
 
   /** Build the canonical accepted memory snapshot. */
@@ -169,6 +178,20 @@ export async function verifyContract() {
     assert.equal(candidates[1].epistemicState, "unverified");
     assert.equal(selected[0].origin, "humanRecorded");
     assert.equal(selected[0].factKind, "memoryRecord");
+  });
+
+  await assertContractCase("MEM-101: memory timestamps preserve feed order, legacy aliases and absent history", () => {
+    const item = id => ({ id, key: id, level: "task", version: 4, title: id, state: "IN_PROGRESS",
+      checks: [], submissions: [], dependencyWorkItemIds: [], progress: { completed: 0, total: 1 }, waitReason: null });
+    const events = [["workItem", "one", "first"], ["workItem", "one", "last"],
+      ["work_item", "one", "ignored"], ["work_item", "two", "legacy"], ["other", "three", "unrelated"]]
+      .map(([aggregateType, aggregateId, occurredAt], position) =>
+        event({ id: String(position), aggregateType, aggregateId, position, occurredAt, payload: {} }));
+    const observed = selectOrchestraObservedMemory({ project: { id: "project-1", team: { consultants: [] } },
+      requirementSets: [], plans: [], jira: { items: ["one", "two", "three"].map(item) }, events, observedAt: "fallback",
+      digest: content => createHash("sha256").update(content).digest("hex") });
+    assert.deepEqual(Object.fromEntries(observed.filter(item => item.factKind === "jira").map(item => [item.title, item.freshness])),
+      { "one one": "last", "two two": "legacy", "three three": "fallback" });
   });
 
   await assertContractCase("ADR-125: Orchestra projects exact project continuity without an agent write", async () => {

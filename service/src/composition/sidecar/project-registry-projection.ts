@@ -1,6 +1,7 @@
 /** Composes project navigation, dashboard attention and agent activity from registry, Jira and exact runtime observations. */
 import type { ApprovalState, JsonObject } from "../../domain/index.js";
-import { projectTeamPreview } from "../../application/index.js";
+import { projectTeamPreview, type SubagentTurnProgress } from "../../application/index.js";
+import type { AgentActivityTask } from "@orchestra/schemas/wire";
 import type {
   ProjectJiraItem,
   ProjectJiraProjection,
@@ -53,6 +54,11 @@ interface ActiveAgentAssignment {
 }
 
 export interface AgentActivityProjectionInput {
+  readonly stateSince?: ReadonlyMap<string, string>;
+  readonly slotProgress?: ReadonlyMap<string, SubagentTurnProgress>;
+  readonly paused?: (agentId: string) => boolean;
+  readonly recoveryNeedsYou?: ReadonlySet<string>;
+  readonly managerReviews?: ReadonlySet<string>;
   /** Exact starts and automatic recoveries still owned by a service queue; never inferred from an error's retryability. */
   readonly pendingProgress?: readonly { readonly agentId: string; readonly workItemId?: string; readonly state: "starting" | "recovering" }[];
   readonly taskRetries?: ReadonlyMap<string, import("../../application/index.js").HumanTaskRetryCapability>;
@@ -417,15 +423,32 @@ export function agentActivityProjection(
   const runningByTask = new Map(currentControls.flatMap((control) =>
     control.state === "running" && control.workItemId !== undefined ? [[control.workItemId, control] as const] : []));
   const queuedTaskIds = new Set(input.queuedWorkItemIds ?? []);
-  const execution = (task: ProjectJiraItem) => {
+  const stopping = new Set(currentControls.flatMap(control => control.state === "interruptRequested" &&
+    control.workItemId !== undefined ? [control.workItemId] : []));
+  const timing = (basis: NonNullable<AgentActivityTask["timing"]>["basis"], since: string | undefined) =>
+    since !== undefined && since.length <= 64 && Number.isFinite(Date.parse(since)) ? { timing: { basis, since } } : {};
+  const execution = (task: ProjectJiraItem): Pick<AgentActivityTask,
+    "execution" | "executionPhase" | "control" | "timing" | "currentActivity"> => {
     if (task.state !== "IN_PROGRESS") return {};
     const running = runningByTask.get(task.id);
-    if (running === undefined) return queuedTaskIds.has(task.id) ? { execution: "queued" as const } : {};
+    const slot = input.slotProgress?.get(task.id);
+    const admission = slot?.kind === "admitted" ? timing("admission", slot.since) : {};
+    if (running === undefined) {
+      if (stopping.has(task.id)) return { executionPhase: "stopping" };
+      if (!queuedTaskIds.has(task.id)) return {};
+      return { execution: "queued" as const,
+        ...(slot?.kind === "localModel" || slot?.kind === "resource" ? { executionPhase: slot.kind } : {}),
+        ...(slot !== undefined && slot.kind !== "admitted" ? timing("queue", slot.since) : {}) };
+    }
     const activity = input.currentTaskActivities?.get(task.id);
+    const current = activity?.agentId === running.agentId && activity.agentAttemptId === running.agentAttemptId;
     // Each running subagent turn keeps its own exact stop control; a recovering turn has none.
-    return { execution: "running" as const, ...(running.phase === "recovering" ? {} : {
+    return { execution: "running" as const, ...admission,
+      ...(running.phase === "recovering" || running.phase === "starting" ? { executionPhase: running.phase } : {}),
+      ...(running.phase === "recovering" ? {} : {
       control: { agentId: running.agentId, agentAttemptId: running.agentAttemptId, version: running.version },
-      ...(activity?.agentId === running.agentId && activity.agentAttemptId === running.agentAttemptId ? {
+      ...(current ? {
+        ...timing("activity", activity.occurredAt),
         currentActivity: { label: activity.label, occurredAt: activity.occurredAt },
       } : {}),
     }) };
@@ -440,7 +463,8 @@ export function agentActivityProjection(
     const reason = task.waitKind === "NONE" ? "" : taskReasonLine(task.waitReason ?? "");
     const wait = reason.length === 0 ? undefined : { kind: task.waitKind, reason };
     // The newer account of the stop wins: a wait recorded since the owner reported settles the report.
-    const report = ownReport !== undefined && owner !== undefined && subagentProfileId(ownReport.authorId) === subagentProfileId(owner) &&
+    const report = ownReport !== undefined && owner !== undefined && (ownReport.authorId === owner ||
+      ownReport.authorId === subagentProfileId(owner) || subagentProfileId(ownReport.authorId) === owner) &&
       (wait === undefined || Date.parse(ownReport.reportedAt) > Date.parse(task.overlay?.startedAt ?? "")) ? ownReport : undefined;
     const waitingFor = task.dependencyWorkItemIds.flatMap((id) => {
       const prerequisite = itemsById.get(id);
@@ -451,8 +475,10 @@ export function agentActivityProjection(
       return [{ id, title: prerequisite.title, state: prerequisite.state, ...(ownerName === undefined ? {} : { ownerName }) }];
     }).slice(0, MAX_WAITING_FOR);
     return {
-      ...(report !== undefined ? { report: { kind: report.kind, summary: report.summary, reportedAt: report.reportedAt } }
-        : wait !== undefined ? { wait } : {}),
+      ...(report !== undefined ? { report: { kind: report.kind, summary: report.summary, reportedAt: report.reportedAt },
+        ...timing("report", report.reportedAt) } : wait !== undefined ? { wait, ...timing("wait", task.overlay?.startedAt) }
+        : { ...timing("state", input.stateSince?.get(task.id)),
+          ...(task.state === "VERIFYING" && input.managerReviews?.has(task.id) ? { executionPhase: "managerReview" } : {}) }),
       ...(waitingFor.length === 0 ? {} : { waitingFor }),
     };
   };
@@ -500,9 +526,23 @@ export function agentActivityProjection(
       activeTaskCount: Math.min(tasks.length, MAX_ACTIVE_ROWS),
       tasks: tasks.slice(0, MAX_ACTIVE_ROWS).map(({ task, subagentId }) => {
         const executing = execution(task);
+        const summary = { ...activityTask(task), executionAgentId: subagentId };
+        if (executing.execution === "running" || executing.executionPhase === "stopping") return { ...summary, ...executing };
+        if (task.state === "IN_PROGRESS") {
+          if (input.paused?.(agent.id)) return { ...summary, executionPhase: "profilePaused" };
+          if (input.paused?.(subagentId)) return { ...summary, executionPhase: "paused" };
+          if (executing.execution === "queued") return { ...summary, ...executing };
+          const pending = pendingProgress?.find(progress => progress.workItemId === task.id && progress.agentId === subagentId);
+          if (pending !== undefined) {
+            const slot = input.slotProgress?.get(task.id);
+            return { ...summary, executionPhase: pending.state === "recovering" ? "recovering" : "preparing",
+              ...(slot?.kind === "admitted" ? timing("admission", slot.since) : {}) };
+          }
+        }
         const retry = input.taskRetries?.get(task.id);
-        const retryable = !isManager && task.state === "IN_PROGRESS" && executing.execution === undefined && retry?.agentId === subagentId && retry.workItemId === task.id && retry.expectedVersion === task.version;
-        return { ...(retryable ? { retry: { ...retry! } } : {}), ...activityTask(task), executionAgentId: subagentId, ...executing, ...(executing.execution === undefined ? stopped(task) : {}) };
+        const retryable = !isManager && task.state === "IN_PROGRESS" && retry?.agentId === subagentId && retry.workItemId === task.id && retry.expectedVersion === task.version;
+        return { ...summary, ...(retryable ? { retry: { ...retry! } } : {}), ...stopped(task),
+          ...(task.state === "IN_PROGRESS" && input.recoveryNeedsYou?.has(task.id) ? { executionPhase: "needsYou" } : {}) };
       }),
       narrative:
         narrative?.entries.map((entry) => ({

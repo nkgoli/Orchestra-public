@@ -43,6 +43,20 @@ flowchart TD
 
 Only the limits and a failing agent backend stop a Task. Orchestra never blocks work because of its own internal state; it records a warning instead.
 
+## Reading the activity line
+
+Open **All agents** above the message box to see what each Task is waiting for. A Task can be queued for a free slot or a busy local model, preparing its workspace, starting its runtime, or recovering automatically. A paused profile can hold several Tasks. A paused subagent holds just its own work. **Awaiting review** means the Agent has a decision to make. **Needs input** directs you to the recovery choice in chat.
+
+The time label names the event being measured. Time in the queue, time since the last activity and time since a report answer different questions. An old activity timestamp alone does not mean a turn has failed.
+
+## What the next subagent knows
+
+When a Task reopens or builds on another Task, the subagent gets a short account of the last submission, what its owner says passed, checks left open and any reported risks. It can request the detailed evidence when needed. A matching commit still leaves the test inputs and environment to confirm. A changed revision or an unsettled result makes earlier checks historical. An independent review still has to run when required.
+
+Saved progress marks changed inputs and keeps unresolved effects visible. Your current instructions take precedence over an earlier suggested next step. Relevant project notes carry their source, version and verification status. A Task tied to an accepted plan also gets the plan’s guardrails and answers to its completed prerequisites. An older note cannot grant permission to publish.
+
+For routine status questions the Agent starts with the saved overview, including recent results when space permits. Name a Task by its key to focus on that result. The Agent can delegate directly when the outcome, scope, owner and dependencies are clear. It can still request detailed evidence and check the checkout when those details matter.
+
 ## Your recovery controls
 
 | Control | Where | What it does |

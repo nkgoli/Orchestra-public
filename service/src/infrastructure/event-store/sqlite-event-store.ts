@@ -140,7 +140,7 @@ export class SqliteEventStore implements EventStorePort, OutboxPort {
     this.#readLatestProjectFeedOfType = this.#db.prepare(
       `SELECT d.* FROM domain_events AS d JOIN (
          SELECT aggregate_id, MAX(aggregate_sequence) AS sequence FROM domain_events
-         WHERE tenant_id = ? AND project_id = ? AND aggregate_type = ? AND project_position <= ? GROUP BY aggregate_id
+         WHERE tenant_id = ? AND project_id = ? AND aggregate_type = ? AND project_position > ? AND project_position <= ? GROUP BY aggregate_id
        ) AS heads ON d.aggregate_type = ? AND d.aggregate_id = heads.aggregate_id AND d.aggregate_sequence = heads.sequence
        WHERE d.tenant_id = ? AND d.project_id = ? AND d.project_position > ?
        ORDER BY d.project_position LIMIT ?`,
@@ -318,7 +318,7 @@ export class SqliteEventStore implements EventStorePort, OutboxPort {
       const statement = request.latestPerAggregate === true ? this.#readLatestProjectFeedOfType
         : request.aggregateType === undefined ? this.#readProjectFeedWithoutType : this.#readProjectFeedOfType;
       const values = request.latestPerAggregate === true
-        ? [request.tenantId, request.projectId, filter, through, filter, request.tenantId, request.projectId, after, request.limit]
+        ? [request.tenantId, request.projectId, filter, after, through, filter, request.tenantId, request.projectId, after, request.limit]
         : [request.tenantId, request.projectId, after, through, filter, request.limit];
       const rows = statement.all(...values) as Row[];
       const events = rows.map(rowToEvent);

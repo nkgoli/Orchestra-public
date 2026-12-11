@@ -108,9 +108,16 @@ export async function verifyContract() {
     assert.equal(brief.executionContract.stopCondition, undefined, "the fixed stop condition is in the standing instructions");
     assert.deepEqual(brief.executionContract.acceptanceCriteria, task.executionContract.acceptanceCriteria);
     assert.deepEqual(brief.managerTask, { inputAttachments: [{ attachmentId: "attachment:1" }] });
-    assert.deepEqual(bootstrap.projectMemory, [{ recordId: "memory:style", title: "Buttons",
+    assert.deepEqual(bootstrap.projectMemory, [{ recordId: "memory:style", version: 1, origin: "humanRecorded",
+      epistemic: "verified", freshness: "2026-10-12T00:00:00.000Z", title: "Buttons",
       content: "Buttons use the shared Button component.", trust: "authorized_data" }], "the selected memory travels with the Task");
     assert.equal(bootstrap.projectContext, undefined);
+
+    const largeMemory = structuredClone(task);
+    largeMemory.projectBaseline.projectMemory[0].content = "界".repeat(8_192);
+    const small = taskBootstrapContext(largeMemory, resolved, 8_192);
+    assert.equal(small.projectMemory.section, "project");
+    assert.deepEqual(small.task, brief);
 
     // A requirement that only copies the instructions leaves with its reference; an authored stop condition stays.
     resolved.requirements = [`requirements-version:1#REQ-1: ${instructions}`];
@@ -123,6 +130,27 @@ export async function verifyContract() {
     const prompt = taskPrompt("Codex", task, resolved);
     assert.match(prompt, /Follow TASK_PROTOCOL_JSON \(orchestra\.task-instructions\.v2\) and TASK_BOOTSTRAP_JSON: instructions, objective, criteria, evidence, constraints and stop condition\./u);
     assert.match(prompt, /Repair failures within scope; ask only for needed decisions\. Questions pause dependent work only\./u);
+  });
+
+  await assertContractCase("MEM-101/REQ-112: a changed input makes its earlier check historical alongside a still-current pass", () => {
+    const { task, resolved } = taskInstructionFixture();
+    task.workingSet = { binding: { checkpointId: "saved" }, projection: { payload: {
+      workUnits: [{ workUnitId: "unit", status: "completed", label: "Saved", evidence: [] }], observations: [],
+      verifications: ["current", "changed", "unknown"].map(verificationId => ({ verificationId, outcome: "passed" })),
+      unresolvedItems: [{ kind: "unknownSideEffect", summary: "Check the receipt before another upload." }],
+      nextAction: "Upload", changedResources: [], compactionCoverage: { sources: [] } },
+      planningDelta: { standing: "historical" }, changedResourceWarnings: [{ standing: "stale" }],
+      memberDeltas: [{ memberKind: "workUnit", memberId: "unit", standing: "current" },
+        { memberKind: "verification", memberId: "current", standing: "current" },
+        { memberKind: "verification", memberId: "changed", standing: "stale", reasonRefs: ["changed"] }] } };
+    const projected = taskBootstrapContext(task, resolved).continuity.projection;
+    assert.deepEqual(projected.verifications.map(check => check.standing), ["current", "stale", "unconfirmed"]);
+    assert.equal(projected.workUnits[0].standing, "current");
+    assert.equal(projected.nextAction, undefined);
+    assert.equal(projected.historicalNextAction, "Upload");
+    assert.deepEqual(projected.memberDeltas[0].reasonRefs, ["changed"]);
+    assert.equal(projected.changedResourceWarnings.length, 1);
+    assert.deepEqual(projected.unresolvedItems, task.workingSet.projection.payload.unresolvedItems);
   });
 
   await assertContractCase("REQ-111/112: an oversized Task brief warns and points to its exact paged packet", () => {

@@ -913,6 +913,27 @@ function validateAgentActivity(value, projectId) {
                 throw new Error("COCKPIT_PROJECTION_INVALID");
             }
             if (task["executionAgentId"] !== undefined) identifier(task["executionAgentId"]);
+            const phase = task["executionPhase"];
+            if (phase !== undefined) {
+                const expected = phase === "localModel" || phase === "resource" ? "queued"
+                    : phase === "starting" ? "running" : phase === "recovering" ? task["execution"] : undefined;
+                if (task["state"] !== (phase === "managerReview" ? "VERIFYING" : "IN_PROGRESS") ||
+                    task["execution"] !== expected || (phase === "recovering" && task["execution"] === "queued")) {
+                    throw new Error("COCKPIT_PROJECTION_INVALID");
+                }
+            }
+            if (task["timing"] !== undefined) {
+                const timing = object(task["timing"], "COCKPIT_PROJECTION_INVALID");
+                const basis = timing["basis"];
+                if (!Number.isFinite(Date.parse(String(timing["since"]))) ||
+                    (basis === "queue" && task["execution"] !== "queued") ||
+                    (basis === "admission" && task["execution"] !== "running" && phase !== "preparing" && phase !== "recovering") ||
+                    (basis === "activity" && task["currentActivity"]?.["occurredAt"] !== timing["since"]) ||
+                    (basis === "report" && task["report"]?.["reportedAt"] !== timing["since"]) ||
+                    (basis === "wait" && task["wait"] === undefined)) {
+                    throw new Error("COCKPIT_PROJECTION_INVALID");
+                }
+            }
             // A Task's own stop control names its exact running subagent attempt.
             if (task["control"] !== undefined) {
                 const control = object(task["control"], "COCKPIT_PROJECTION_INVALID");

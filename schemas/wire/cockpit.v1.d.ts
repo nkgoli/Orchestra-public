@@ -1035,6 +1035,17 @@ export interface AgentActivityTask {
         readonly occurredAt: string;
     };
     readonly execution?: "running" | "queued";
+    /**
+     * Current Task-specific scheduler, runtime or decision fact. It grants no control or permission to retry.
+     */
+    readonly executionPhase?: "localModel" | "resource" | "preparing" | "starting" | "recovering" | "stopping" | "paused" | "profilePaused" | "managerReview" | "needsYou";
+    /**
+     * The exact observation being timed. A Task lifecycle timestamp cannot stand in for queue entry, preparation or a running model turn.
+     */
+    readonly timing?: {
+        readonly basis: "queue" | "admission" | "activity" | "state" | "wait" | "report";
+        readonly since: string;
+    };
     readonly control?: {
         readonly agentId: string;
         readonly agentAttemptId: string;

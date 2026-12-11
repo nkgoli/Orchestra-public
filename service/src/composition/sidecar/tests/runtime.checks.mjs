@@ -261,6 +261,38 @@ export async function verifyFilteredSnapshotReaderContract() {
     id: `event:${position}`, aggregate: { type, id, sequence: position },
     projectFeed: { projectId: "project:filtered", position: String(position) }, payload,
   });
+  await assertContractCase("PM-124/NFR-PERF-001: Manager head reads use a current, isolated snapshot plus new typed records", async () => {
+    const records = [event(1, "workItem", "first"), event(2, "workItem", "second"), event(3, "manager_hierarchy_command", "one"), event(4)];
+    const fixture = filteredSnapshotFixture(records);
+    const projectId = "project:filtered";
+    const read = createProjectSnapshotEventReader({ events: fixture.events, pageLimit: 2 });
+    const tasks = () => read.readHeads("local", projectId, "workItem").then(rows => rows.map(row => row.id));
+    assert.deepEqual(await tasks(), ["event:1", "event:2"]);
+    assert.ok(fixture.calls.every(({ request }) => request.latestPerAggregate && request.aggregateType === "workItem"));
+    await read({ projectId });
+    fixture.calls.length = 0;
+    records.push(event(5, "workItem", "first"), event(6, "workItem", "third"), event(7, "manager_hierarchy_command", "one"), event(8));
+    assert.deepEqual(await tasks(), ["event:2", "event:5", "event:6"]);
+    assert.deepEqual(fixture.calls.map(call => call.request.after), ["4", "6"]);
+    const commands = await read.readHeads("local", projectId, "manager_hierarchy_command");
+    assert.deepEqual(commands.map(row => row.id), ["event:7"]);
+    assert.equal(fixture.calls.at(-1).request.after, "4");
+    assert.equal((await read({ projectId })).nextAfter, "8");
+    fixture.calls.length = 0;
+    assert.deepEqual(await tasks(), ["event:2", "event:5", "event:6"]);
+    assert.deepEqual(fixture.calls.map(call => call.returned), [[]]);
+    const original = fixture.events.readProjectFeed;
+    fixture.events.readProjectFeed = async request => {
+      if (request.tenantId !== "local" || request.projectId !== projectId) return { events: [] };
+      throw new Error("STORAGE_OFFLINE");
+    };
+    assert.deepEqual(await read.readHeads("local", "unrelated", "workItem"), []);
+    assert.deepEqual(await read.readHeads("unrelated", projectId, "workItem"), []);
+    await assert.rejects(tasks(), /STORAGE_OFFLINE/u);
+    fixture.events.readProjectFeed = original;
+    records.push(event(9, "workItem", "second"));
+    assert.deepEqual(await tasks(), ["event:5", "event:6", "event:9"]);
+  });
   await assertContractCase("P10CRASHMEMORY-02/NFR-PERF-001: default hydration batches yield without truncating complete Task state", async () => {
     const records = Array.from({ length: 1100 }, (_, index) => ({
       ...event(index + 1, "workItem", `task:${index}`, { type: "orchestra.work-item.transitioned.v1",

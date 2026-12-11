@@ -70,13 +70,44 @@ export async function verifyContract() {
       "2 other wake-ups (finished Tasks, updates, reviews) wait after yours.",
     ]);
     assert.deepEqual(text("needsYou"), ["The Agent asks: “Which art style?”", "Phase 1 “Prototype” waits for your review.",
-      "EMB-3 Wire the sound — Coder, working; every recovery step is used up, so you decide how it goes on"]);
-    assert.deepEqual(text("stuck"), ["EMB-5 Fix the menu — Coder, working, blocked: The build tool is missing"]);
+      "EMB-3 Wire the sound — Coder, assigned; every recovery step is used up, so you decide how it goes on"]);
+    assert.deepEqual(text("stuck"), ["EMB-5 Fix the menu — Coder, assigned, blocked: The build tool is missing"]);
     assert.deepEqual(text("working"), ["EMB-1 Build the title screen — Coder, working: Running tests"]);
     assert.deepEqual(text("review"), ["EMB-4 Write tests — Coder, submitted, awaiting review"]);
     assert.deepEqual(text("waiting"), ["EMB-2 Draw the map — Coder, starts after EMB-1"]);
     assert.deepEqual(text("closed"), ["1 Task done, 1 cancelled."], "only the lifecycle closes a Task");
     assert.equal(answer.sections.find(({ kind }) => kind === "working").items[0].workItemId, "task:EMB-1", "a Task line opens its Task");
+  });
+
+  await assertContractCase("UI-131: quick status separates active turns from waiting Tasks with the same lifecycle", () => {
+    const snapshot = projection(["local", "new", "idle", "review", "checking"].map(key =>
+      task(key, key, { state: ["review", "checking"].includes(key) ? "VERIFYING" : "IN_PROGRESS" })));
+    snapshot.agentActivity.agents[0].tasks = [
+      { id: "task:local", execution: "queued", executionPhase: "localModel", timing: { basis: "queue", since: "2026-10-08T11:57:00Z" } },
+      { id: "task:new", executionPhase: "preparing" }, { id: "task:idle" }, { id: "task:review", executionPhase: "managerReview" },
+    ];
+    const result = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: snapshot, queued: { human: 0, routine: 0 } });
+    assert.equal(result.sections.some(section => section.kind === "working"), false);
+    assert.deepEqual(result.sections.find(section => section.kind === "waiting").items.map(item => item.text), [
+      "local local — Coder, queued for a busy local model (3 minutes queued)",
+      "new new — Coder, Orchestra is preparing this Task",
+      "idle idle — Coder, assigned, no running turn reported",
+      "checking checking — Coder, awaiting submission checks",
+    ]);
+    assert.match(result.sections.find(section => section.kind === "review").items[0].text, /awaiting the Agent’s review/u);
+  });
+
+  await assertContractCase("UI-131: quick status reflects a current pause before asking about exhausted recovery", () => {
+    const snapshot = projection([task("hold", "Hold", { recovery: "needsYou" }), task("child", "Child", { recovery: "needsYou" })]);
+    snapshot.agentActivity.agents[0].tasks = [
+      { id: "task:hold", executionPhase: "profilePaused" }, { id: "task:child", executionPhase: "paused" },
+    ];
+    const result = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: snapshot, queued: { human: 0, routine: 0 } });
+    assert.equal(result.sections.some(section => section.kind === "needsYou"), false);
+    assert.deepEqual(result.sections.find(section => section.kind === "waiting").items.map(item => item.text), [
+      "hold Hold — Coder, paused until you resume the profile",
+      "child Child — Coder, paused until you resume this subagent",
+    ]);
   });
 
   await assertContractCase("ADR-379: Tasks the question names by key or title come first; other words focus nothing", () => {

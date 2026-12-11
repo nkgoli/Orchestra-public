@@ -1,24 +1,45 @@
 /** Historical Task results selected from the same Jira snapshot as the assigned Task. */
-import { limitAmount, type AdjustableLimitsPort, type JsonValue,
+import { limitAmount, type AdjustableLimitsPort, type JsonObject, type JsonValue,
   type ProjectJiraItem, type ProjectReviewFinding, type ReviewTaskContract } from "../../domain/index.js";
 import type { LinkedTaskHandoffItem, ManagedWorkTaskContext, ManagerProjectContinuityContext, TaskPredecessorRelation } from "../../ports/index.js";
 
 type Handoff = NonNullable<ManagerProjectContinuityContext["linkedTaskHandoff"]>;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
+function checkScope(item: ProjectJiraItem, task: ManagedWorkTaskContext, commit: string | undefined,
+  row: LinkedTaskHandoffItem) {
+  if (row.relation === "previousSubmission") return "reopened";
+  if (row.requestedVersion !== undefined && row.requestedVersion !== item.version) return "reviewVersionChanged";
+  const prior = item.executionContract?.git;
+  const assigned = task.executionContract?.git;
+  if (!prior || !assigned || !commit || !prior.repositoryId || !prior.repositoryGeneration || !assigned.baseCommit) return "unconfirmed";
+  if (prior.repositoryId !== assigned.repositoryId || prior.repositoryGeneration !== assigned.repositoryGeneration) return "repositoryChanged";
+  if (commit !== assigned.baseCommit) return "baseChanged";
+  if (item.latestResolution?.code !== "COMPLETED" || item.state !== "CLOSED" || item.reconciliationRequired ||
+      item.checks.some(check => check.required && check.state !== "PASSED") || item.evidence.some(entry => entry.quarantined)) return "unsettled";
+  return "sameBaseConfirmInputs";
+}
+
 /** Bound each list before projecting it, then fit the combined result to the brief's UTF-8 budget. */
 export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyMap<string, TaskPredecessorRelation>, review: ReviewTaskContract | undefined,
   items: readonly ProjectJiraItem[], findings: readonly ProjectReviewFinding[], indexed: boolean,
-  limits: AdjustableLimitsPort): Handoff | undefined {
-  if (links.size === 0) return undefined;
-  const result = { items: [] as LinkedTaskHandoffItem[], omittedTasks: links.size, detailsTool: "get_related_work" as const };
+  limits: AdjustableLimitsPort, current?: ProjectJiraItem): Handoff | undefined {
+  const reopened = !indexed && current?.id === task.workItemId && current.state === "IN_PROGRESS" &&
+    current.detail !== "summary" && current.submissions.length > 0;
+  if (links.size === 0 && !reopened) return undefined;
+  const sources = reopened
+    ? new Map<string, LinkedTaskHandoffItem["relation"]>([[current.id, "previousSubmission"], ...links])
+    : links;
+  const result = { items: [] as LinkedTaskHandoffItem[], omittedTasks: sources.size, detailsTool: "get_related_work" as const };
   const byId = new Map(items.filter(item => links.has(item.id)).map(item => [item.id, item]));
+  if (reopened) byId.set(current.id, current);
   const maxRows = limits.value("subagentRelatedTasks");
   const maxDetails = limits.value("memoryBriefRecords");
   const maxText = limits.value("replyExcerptCharacters");
   const byteLimit = limitAmount(limits, "memoryBriefKib");
+  const annotations: { row: Record<string, JsonValue>; scope: string; omittedTotals?: Record<string, number> }[] = [];
   let remainingBytes = byteLimit - bytes(result);
-  for (const [workItemId, relation] of links) {
+  for (const [workItemId, relation] of sources) {
     if (result.items.length === maxRows) break;
     const item = byId.get(workItemId);
     let detailsOmitted = false;
@@ -67,7 +88,9 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
         add("evidenceRefs", submission.evidenceRefs, ref => ref);
         add("checkRefs", submission.checkRefs, ref => ref);
       }
-      add("recordedChecks", item.checks, check => ({ key: check.key, version: check.version,
+      const checks = item.checks.length <= maxDetails ? item.checks : [...item.checks].sort((left, right) =>
+        Number(left.state === "PASSED" || left.state === "WAIVED") - Number(right.state === "PASSED" || right.state === "WAIVED"));
+      add("recordedChecks", checks, check => ({ key: check.key, version: check.version,
         required: check.required, state: check.state, verifierKind: check.verifierKind }));
       const requested = review?.kind === "findingFix" || review?.kind === "focusedRecheck" ? review.findings : undefined;
       const scopedFindings = findings.filter(finding => (finding.subjectWorkItemId === workItemId ||
@@ -104,6 +127,55 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
     result.items.push(delivered);
     result.omittedTasks--;
     remainingBytes -= size;
+    const report = item?.submissions.at(-1)?.workReport;
+    if (item && delivered === row && isRecord(row.latestSubmission) && report?.checks.length) {
+      const scope = checkScope(item, task, report.repositoryChanges?.commitSha, row);
+      if (Array.isArray(row.reportedChecks) && row.reportedChecks.length < report.checks.length) {
+        const omittedTotals: Record<string, number> = {};
+        for (const { outcome } of report.checks) omittedTotals[outcome] = (omittedTotals[outcome] ?? 0) + 1;
+        annotations.push({ row, scope, omittedTotals });
+      } else annotations.push({ row, scope });
+    }
+  }
+  for (const { row, scope } of annotations) {
+    const size = bytes({ reportedCheckScope: scope }) - 1;
+    if (size > remainingBytes) continue;
+    row.reportedCheckScope = scope;
+    remainingBytes -= size;
+  }
+  for (const { row, omittedTotals } of annotations) {
+    if (!omittedTotals) continue;
+    const size = bytes({ reportedCheckTotals: omittedTotals }) - 1;
+    if (size > remainingBytes) continue;
+    row.reportedCheckTotals = omittedTotals;
+    remainingBytes -= size;
   }
   return result;
+}
+
+function isRecord(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Prompt view only. The receipt-bound handoff and the related-work reader retain the full evidence. */
+export function briefLinkedTaskHandoff(handoff: Handoff): Handoff {
+  const items = handoff.items.map(item => {
+    if (!isRecord(item.latestSubmission)) return item;
+    const { reportedChecks, reportedFiles, evidenceRefs: _evidence, checkRefs: _checks, resolution, ...summary } = item;
+    const { attemptId: _attempt, inputDigest: _input, workspaceDigest: _workspace, ...latestSubmission } = item.latestSubmission;
+    const checks: readonly JsonObject[] = Array.isArray(reportedChecks) ? reportedChecks.filter(isRecord) : [];
+    const passed = checks.flatMap(check => check.outcome === "passed" && typeof check.name === "string" ? [check.name] : []);
+    const outstanding = checks.filter(check => check.outcome !== "passed").map(({ referenceId: _reference, ...check }) => check);
+    const files = Array.isArray(reportedFiles) ? reportedFiles.flatMap(file => isRecord(file) && typeof file.path === "string" ? [file.path] : []) : [];
+    return {
+      ...summary, latestSubmission,
+      ...(resolution === undefined ? {} : { resolution: isRecord(resolution) && resolution.summary === latestSubmission.summary
+        ? { code: resolution.code ?? null } : resolution }),
+      ...(checks.length && !item.reportedCheckScope ? { reportedCheckScope: "historical" } : {}),
+      ...(passed.length ? { ownerReportedPassed: passed } : {}),
+      ...(outstanding.length ? { ownerReportedOutstanding: outstanding } : {}),
+      ...(files.length ? { reportedPaths: files } : {}),
+    };
+  });
+  return { ...handoff, items };
 }

@@ -1,5 +1,5 @@
 /** ADR-383: durable human Pause/Resume intent, independent of Task lifecycle and provider failures. */
-import { subagentProfileId, type ActorRef, type JsonObject } from "../domain/index.js";
+import { subagentProfileId, type ActorRef, type CommittedDomainEvent, type JsonObject } from "../domain/index.js";
 import { ExecutionFailureError, type EventStorePort } from "../ports/index.js";
 
 export interface AgentExecutionIntent { readonly agentId: string; readonly version: number; readonly paused: boolean;
@@ -61,6 +61,25 @@ export class AgentExecutionControlService {
   cachedPaused(projectId: string, agentId: string): boolean {
     return this.#intents.get(this.key(projectId, agentId))?.paused === true ||
       this.#intents.get(this.key(projectId, subagentProfileId(agentId)))?.paused === true;
+  }
+
+  /** Read-only cockpit view. Keep profile and child holds separate, even before the first control read after restart. */
+  projectedPause(projectId: string, events: readonly CommittedDomainEvent[]): (agentId: string) => boolean {
+    const saved = new Map<string, Pick<AgentExecutionIntent, "version" | "paused">>();
+    for (const event of events) {
+      if (event.aggregate.type !== AGENT_EXECUTION_CONTROL_AGGREGATE || event.schema !== AGENT_EXECUTION_CONTROL_SCHEMA ||
+          event.tenantId !== this.deps.tenantId || event.projectFeed?.projectId !== projectId) continue;
+      const agentId = event.payload["agentId"];
+      const paused = event.payload["paused"];
+      if (typeof agentId !== "string" || typeof paused !== "boolean" || event.aggregate.id !== this.key(projectId, agentId)) continue;
+      const version = event.aggregate.sequence;
+      if (version > (saved.get(agentId)?.version ?? 0)) saved.set(agentId, { version, paused });
+    }
+    return agentId => {
+      const intent = this.#intents.get(this.key(projectId, agentId));
+      const snapshot = saved.get(agentId);
+      return intent !== undefined && intent.version > (snapshot?.version ?? 0) ? intent.paused : snapshot?.paused === true;
+    };
   }
 
   /** Called again immediately before a provider invocation to close the preparation race. */

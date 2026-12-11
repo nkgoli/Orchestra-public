@@ -2,7 +2,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { it, expect } from "vitest";
+import { expect } from "vitest";
 import type { AgentActivityStatus } from "../../core/agent-activity.js";
 import {
   AgentStatusAvatar,
@@ -40,7 +40,7 @@ function renderStatus(status: AgentActivityStatus, unavailable = false) {
   ));
 }
 
-it("UI-157/NFR-MNT-001: agent-status-avatar scenario", async () => {
+export async function verifyAgentStatusAvatarContract(): Promise<void> {
   {
     await assertUICases<[AgentActivityStatus, string]>([
         ["idle", "ready"],
@@ -104,4 +104,4 @@ it("UI-157/NFR-MNT-001: agent-status-avatar scenario", async () => {
         expect(avatar?.classList.contains("agent-status-avatar--working")).toBe(false);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   }
-}, 120_000);
+}

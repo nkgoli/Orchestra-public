@@ -386,6 +386,12 @@ export async function verifyContract() {
     assert.deepEqual(fresh.projectPlans.map(item => item.sourceMessageId), [sourceMessageId]);
     assert.deepEqual(fresh.reviewGroups.map(group => group.workItemIds), [plan.taskIds]);
     assert.deepEqual(fresh, { projectPlans: await commands.projectPlans(scope), reviewGroups: await commands.automatedWorkGroups(scope) });
+    const reviewed = await commands.persistPlan({ ...scope, sourceMessageId: "manual-review", managerId: "agent-maya",
+      decision, manualReviewTaskRefs: [decision.features[0].clientRef], authority, attachments: new Map() });
+    const saved = await completed(scope);
+    const groups = commands.reviewGroupsInSnapshot(saved, new Set([reviewed.taskIds[0]]));
+    assert.deepEqual(groups[0].manualWorkItemIds, [reviewed.taskIds[0]]);
+    assert.deepEqual(commands.reviewGroupsInSnapshot(saved, new Set(plan.taskIds)), []);
   });
 
   await assertContractCase("REQ-106/110/111: the durable Manager Requirement reaches only its linked Task without filling criteria", async () => {

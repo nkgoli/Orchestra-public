@@ -190,6 +190,7 @@ import {
   CONSULTATION_EVENT_SCHEMA,
   PLAN_VERSION_EVENT_SCHEMA,
   projectJira,
+  projectJiraWorkList,
   readChannel,
   REQUIREMENT_SET_EVENT_SCHEMA,
   replayStaffingTransition,
@@ -1327,6 +1328,7 @@ export async function startSidecar(
   const projectionInvalidations = createProjectionInvalidationHub();
   // ADR-276: one per-project limit for every subagent Task turn this sidecar starts or resumes.
   const subagentTurnSlots = new SubagentTurnSlots({
+    now,
     limit: () => limits.value("parallelSubagents"),
     // ADR-293/327: turns on one model server on this machine or the network; one at a time unless the human allows more.
     keyCapacity: key => key.startsWith("local-model:") ? limits.value("localModelTurns") : 1,
@@ -1442,6 +1444,7 @@ export async function startSidecar(
         );
   const managerHierarchyJournal = new ManagerHierarchyCommandJournalService({
     events,
+    readCommandHeads: (tenantId, projectId) => readSnapshotEvents.readHeads(tenantId, projectId, "manager_hierarchy_command"),
     clock: { now },
     eventIds: { nextId: () => `event-${randomUUID()}` },
     digest: (value) => createHash("sha256").update(value, "utf8").digest("hex"),
@@ -2599,6 +2602,9 @@ export async function startSidecar(
     ))) as JsonObject,
     chatrooms: JSON.parse(JSON.stringify(projectChatrooms(page, { projectId: project.id, jira, team: project.team, now: now() }))) as JsonObject[],
   });
+  const managerTurnProgress = (projectId: string) => ({
+    ...subagentTurnSlots.observe(projectId), progress: Object.fromEntries(subagentTurnSlots.progress(projectId)),
+  });
   const managerProjectContext = async (projectId: string, retrieval = true, readerId?: string, promptOnly = false) => {
     // Initial prompts defer output and Git inventories to explicit retrieval.
     const settled = <T,>(promise: Promise<T>) => { promise.catch(() => undefined); return promise; };
@@ -2643,7 +2649,7 @@ export async function startSidecar(
       deliveryPreview: managerPreview(projectId),
       projectMemory,
       statusView: buildProjectStatusView(projectId, jira),
-      subagentTurns: subagentTurnSlots.observe(projectId),
+      subagentTurns: managerTurnProgress(projectId),
       // ADR-344: the Agent knows the checks that hold or report every result.
       ...await (async () => {
         const checks = (await projectChecks.settings(projectId).catch(() => undefined))?.settings;
@@ -2675,7 +2681,7 @@ export async function startSidecar(
       outputFiles: [],
       deliveryPreview: { state: preview.state, sessionGeneration: preview.sessionGeneration,
         ...(preview.reasonCode === undefined ? {} : { reasonCode: preview.reasonCode }) },
-      statusView: buildProjectStatusView(projectId, jira), subagentTurns: subagentTurnSlots.observe(projectId),
+      statusView: buildProjectStatusView(projectId, jira), subagentTurns: managerTurnProgress(projectId),
       ...managerEventSections({ projectId, team: project.team, events: page.events, attention, jira, jiraSources,
         reviewGroups: await reviewGroupsRead }) };
   };
@@ -4019,7 +4025,7 @@ export async function startSidecar(
         void options.diagnostics?.record({ severity: "warning", code, counters,
           subsystem: "runtime", stage: "consultationInventory", projectId: task.scope.projectId }).catch(() => undefined);
       });
-    const projectBaseline = compileConsultantProjectBaseline(continuity, task, agentId, followup, limits);
+    const projectBaseline = compileConsultantProjectBaseline(continuity, task, agentId, followup, limits, projectContext.projectPlan);
     if (task.assignmentGeneration === undefined) throw new Error("MANAGER_JIRA_ASSIGNMENT_GENERATION_MISSING");
     const reviewDigests = compileTaskReviewDigests({
       tenantId: task.scope.tenantId, projectId: task.scope.projectId,
@@ -5360,21 +5366,19 @@ export async function startSidecar(
       ...(committed?.currentVersion === undefined ? {} : { workItemVersion: committed.currentVersion }) };
   };
   /** Read current records of a single kind without replaying project history. */
-  const readManagerHeads = async (projectId: string, aggregateType: string) => {
-    const heads: CommittedDomainEvent[] = [];
-    await visitCompleteProjectFeed({
-      events, tenantId: TENANT_ID, projectId, aggregateType, latestPerAggregate: true, pageLimit: 512,
-      visit: event => { heads.push(event); return false; },
-    });
-    return heads;
-  };
-  const readManagerTaskList = async (projectId: string, needsRequests: boolean) => {
+  const readManagerHeads = (projectId: string, aggregateType: ManagerSnapshotType) =>
+    readSnapshotEvents.readHeads(TENANT_ID, projectId, aggregateType);
+  const readManagerTaskSources = async (projectId: string, needsRequests: boolean) => {
     const [tasks, requests] = await Promise.all([
       readManagerHeads(projectId, "workItem"),
       needsRequests ? readManagerHeads(projectId, "manager_hierarchy_command") : [],
     ]);
-    return projectJira(projectJiraSources([...tasks, ...requests]), { asOfPosition: "0", asOf: now() });
+    return projectJiraSources([...tasks, ...requests]);
   };
+  const readManagerTaskList = async (projectId: string, needsRequests: boolean) =>
+    projectJira(await readManagerTaskSources(projectId, needsRequests), { asOfPosition: "0", asOf: now() });
+  const readManagerWorkList = async (projectId: string, needsRequests: boolean) =>
+    projectJiraWorkList(await readManagerTaskSources(projectId, needsRequests));
   /** Resolve only the selected detail. File inventories and Git candidates have separate readers. */
   const readManagerContextSection = async (project: RegisteredProject, section: ManagerContextSection): Promise<unknown> => {
     const projectId = project.id;
@@ -5383,7 +5387,7 @@ export async function startSidecar(
       const preview = managerPreview(projectId);
       const [files, outputs] = await Promise.all([
         workOutputFiles?.(projectId) ?? [],
-        projectOutputs === undefined ? undefined : readManagerTaskList(projectId, false).then(jira =>
+        projectOutputs === undefined ? undefined : readManagerWorkList(projectId, false).then(jira =>
           projectOutputs.context(TENANT_ID, projectId, jira.items.map(({ id }) => id))),
       ]);
       return { files, outputs, preview };
@@ -5423,12 +5427,13 @@ export async function startSidecar(
     },
     overviewContext: (projectId, sessionKind) => sessionKind === "human" ? managerHumanContext(projectId) : managerProjectContext(projectId, false, undefined, true),
     taskList: projectId => readManagerTaskList(projectId, true),
+    workList: projectId => readManagerWorkList(projectId, true),
     contextSection: readManagerContextSection,
     authority: managerJiraAuthority,
     delegationContext: async (projectId, needsRequests) => {
       const [repository, jira] = await Promise.all([
         projectWorkspaces?.taskBase(projectId, TENANT_ID),
-        readManagerTaskList(projectId, needsRequests),
+        readManagerWorkList(projectId, needsRequests),
       ]);
       return { jira, ...(repository === undefined ? {} : { projectRepository: repository }) };
     },
@@ -6279,7 +6284,8 @@ export async function startSidecar(
       const turnQuery = conversation.findLast(message => causativeMessageIds.has(message.messageId) && message.authorId !== manager.id)?.content;
       const memoryQuery = turnQuery ?? conversation.findLast(message => message.authorKind === "human")?.content ?? "";
       const overview = managerContextOverview(projectContext, { projectId: project.id, name: project.name,
-        revision: project.revision, manager, consultants: project.team.consultants }, memoryQuery, limits, turnQuery ?? "");
+        revision: project.revision, manager, consultants: project.team.consultants }, memoryQuery, limits, turnQuery ?? "",
+        conversation.some(message => message.design !== undefined && causativeMessageIds.has(message.messageId)));
       // ADR-382/447: terminal ACK precedes settlement's attention append. A review may already show an exact sibling
       // result whose notification has not arrived. Reconcile only shown versions/latest submission IDs from committed
       // typed source messages, so its later delivery remains consumed instead of starting the same review again.
@@ -10035,6 +10041,9 @@ export async function startSidecar(
     }
     const observedManagerActivity = managerObservedActivity(projectId);
     const activeAttemptControls = agentAttemptControls?.observeActiveAttempts(project.id) ?? [];
+    // One observation for both queue membership and timing. The worker can start while the rest of the view loads.
+    const slotProgress = subagentTurnSlots.progress(project.id);
+    const queuedTaskIds = [...slotProgress].flatMap(([id, slot]) => slot.kind === "admitted" ? [] : [id]);
     const managerId = project.team.manager?.id;
     const managerTasks = new Set(activeAttemptControls.flatMap(control =>
       control.agentId === managerId && control.state === "running" && control.workItemId !== undefined ? [control.workItemId] : []));
@@ -10104,9 +10113,11 @@ export async function startSidecar(
     }));
     // ADR-413: only a finished failed current assignment gets an explicit human Retry capability.
     // The cached feed already holds activation snapshots; no extra history reads are needed per Task.
-    const retryObservations = taskRetryObservations(page.events.flatMap(event => event.aggregate.type === "manager_hierarchy_command" &&
-      event.payload["type"] === "orchestra.manager-hierarchy-command.changed.v1" ? [event.payload["snapshot"] as unknown as import("../../application/index.js").ManagerHierarchyCommandState] : []));
-    const queuedTaskIds = subagentTurnSlots.observe(project.id).queued;
+    const savedCommands = page.events.flatMap(event => event.aggregate.type === "manager_hierarchy_command" &&
+      event.payload["type"] === "orchestra.manager-hierarchy-command.changed.v1" ? [event.payload["snapshot"] as unknown as import("../../application/index.js").ManagerHierarchyCommandState] : []);
+    const retryObservations = taskRetryObservations(savedCommands);
+    const verifying = new Set(jira.items.filter(item => item.state === "VERIFYING").map(item => item.id));
+    const reviewGroups = managerJiraCommands?.reviewGroupsInSnapshot(savedCommands, verifying) ?? [];
     // A recorded failure remains history while a queue owns its automatic recovery. Retryability alone never promises a retry.
     const recoveringSources = new Set(managerTurnFailures.filter(failure =>
       managerTurnOwner.handling(project.id, failure.attentionSourceId) || managerTurnContinuations.has(
@@ -10249,6 +10260,11 @@ export async function startSidecar(
             attachmentsPerMessage: limits.value("attachmentsPerMessage"),
             attachmentMaxBytes: limitAmount(limits, "attachmentMegabytes"),
             agentActivity: agentActivityProjection(project.team, jira, {
+              stateSince,
+              slotProgress,
+              paused: executionControl.projectedPause(project.id, page.events),
+              recoveryNeedsYou,
+              managerReviews: new Set(reviewGroups.length === 0 ? [] : managerReviewWorkItemIds(reviewGroups, jira.items)),
               pendingProgress,
               taskRetries,
               recovery: recoveryObservations,
@@ -10275,7 +10291,7 @@ export async function startSidecar(
               ...(workingOutputByAgent.size === 0
                 ? {}
                 : { workingOutputByAgent }),
-              queuedWorkItemIds: subagentTurnSlots.observe(project.id).queued,
+              queuedWorkItemIds: queuedTaskIds,
               // P10AGENTWORK-01: a stopped Task's unanswered blocker or question, from the project room.
               taskReports: projectTaskOwnerReports(channel?.messages ?? []),
             }),
@@ -12385,6 +12401,14 @@ interface ProjectSnapshotFoldState {
   queue: Promise<void>;
 }
 
+type ManagerSnapshotType = "workItem" | "manager_hierarchy_command" | "requirementSet" | "planVersion"
+  | "consultation" | "manager_attention" | "approval";
+
+interface ProjectSnapshotReader {
+  (request: { readonly projectId: string; readonly activityLimit?: number }): Promise<ProjectSnapshotEventPage>;
+  readHeads(tenantId: string, projectId: string, aggregateType: ManagerSnapshotType): Promise<CommittedDomainEvent[]>;
+}
+
 /**
  * Build a runtime-scoped snapshot reader that folds only events committed after its last
  * boundary. The event log remains authoritative; this is a disposable, rebuildable projection.
@@ -12398,10 +12422,7 @@ export function createProjectSnapshotEventReader(input: {
   readonly yield?: () => Promise<void>;
   /** State-only recovery reads chat through its own channel authority and need no duplicate history. */
   readonly retainChannelHistory?: boolean;
-}): (request: {
-  readonly projectId: string;
-  readonly activityLimit?: number;
-}) => Promise<ProjectSnapshotEventPage> {
+}): ProjectSnapshotReader {
   // This is a hydration batch, not a history or work limit. Yield between small
   // batches instead of transiently parsing many megabytes of obsolete state.
   const pageLimit = input.pageLimit ?? 512;
@@ -12416,7 +12437,29 @@ export function createProjectSnapshotEventReader(input: {
     throw new Error("PROJECT_SNAPSHOT_FEED_LIMIT_INVALID");
   }
   const states = new Map<string, ProjectSnapshotFoldState>();
-  return async (request) => {
+  const readHeads: ProjectSnapshotReader["readHeads"] = async (tenantId, projectId, aggregateType) => {
+    const state = tenantId === TENANT_ID ? states.get(projectId) : undefined;
+    let after = state?.nextAfter;
+    const heads = new Map<string, CommittedDomainEvent>();
+    if (state && after !== undefined) {
+      for (const event of state.latest.values()) {
+        if (event.aggregate.type === aggregateType) heads.set(event.aggregate.id, event);
+      }
+    }
+    for (;;) {
+      const page = await input.events.readProjectFeed({ tenantId, projectId, aggregateType, latestPerAggregate: true,
+        ...(after === undefined ? {} : { after }), limit: pageLimit });
+      for (const event of page.events) {
+        if (event.aggregate.type === aggregateType) heads.set(event.aggregate.id, event);
+      }
+      if (page.events.length < pageLimit) break;
+      if (page.nextAfter === undefined || Number(page.nextAfter) <= Number(after ?? 0)) throw new Error("PROJECT_FEED_CURSOR_INVALID");
+      after = page.nextAfter;
+      await (input.yield ?? yieldSnapshotPage)();
+    }
+    return [...heads.values()].sort((left, right) => Number(left.projectFeed?.position) - Number(right.projectFeed?.position));
+  };
+  const readSnapshot: ProjectSnapshotReader = async (request) => {
     const activityLimit = request.activityLimit ?? activityCapacity;
     if (
       !Number.isSafeInteger(activityLimit)
@@ -12458,6 +12501,8 @@ export function createProjectSnapshotEventReader(input: {
     selected.queue = result.then(() => undefined, () => undefined);
     return await result;
   };
+  readSnapshot.readHeads = readHeads;
+  return readSnapshot;
 }
 
 /** A composition-level macrotask checkpoint; unlike a resolved promise this admits I/O. */

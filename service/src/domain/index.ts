@@ -226,9 +226,11 @@ export {
   verifyResolution,
   waiveCheck,
 } from "./work-item.js";
-export { projectJira, taskCheckpointScope } from "./project-jira.js";
+export { projectJira, projectJiraWorkList, taskCheckpointScope } from "./project-jira.js";
 export type {
   ProjectJiraItem,
+  ProjectJiraWorkList,
+  ProjectJiraWorkListItem,
   ProjectJiraCheck,
   ProjectJiraEvidence,
   ProjectJiraLevel,

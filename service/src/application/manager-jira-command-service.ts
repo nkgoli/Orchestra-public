@@ -211,6 +211,13 @@ export class ManagerJiraCommandService {
     return this.#groupsFromCompleted(await this.#dependencies.hierarchyJournal.completed(input));
   }
 
+  reviewGroupsInSnapshot(commands: readonly ManagerHierarchyCommandState[], verifying: ReadonlySet<string>) {
+    if (verifying.size === 0) return [];
+    return this.#groupsFromCompleted(commands.filter(state => state.status === "completed" &&
+      Array.isArray(state.command["manualReviewTaskRefs"]) && state.command["manualReviewTaskRefs"].length > 0 &&
+      state.completedStepIds.some(step => step.startsWith("work-item:") && verifying.has(step.slice("work-item:".length)))));
+  }
+
   #groupsFromCompleted(commands: readonly ManagerHierarchyCommandState[]) {
     return commands.flatMap(state => {
       if ((state.command as Partial<PersistedAcceptedPlanCommand>).commandKind === "acceptedPlanMaterialization") {

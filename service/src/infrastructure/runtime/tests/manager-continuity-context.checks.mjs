@@ -6,6 +6,9 @@ import {
   compileManagerProjectContinuity,
 } from "../../../../dist/infrastructure/runtime/manager-continuity-context.js";
 import { projectContextFragments } from "../../../../dist/infrastructure/runtime/project-context-retrieval.js";
+import { taskBootstrapContext, taskReplyContinuity } from "../../../../dist/infrastructure/runtime/task-model-context.js";
+import { consultantRelatedWork, consultantTaskContextSection } from "../../../../dist/application/consultant-task-context-view.js";
+import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 import { managerFailureSection } from "../../../../dist/application/manager-context-view.js";
 import { adjustableLimits } from "../../../../dist/domain/adjustable-limits.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
@@ -705,6 +708,7 @@ export async function verifyContract() {
     const reviewed = baseline().linkedTaskHandoff.items[0];
     assert.equal(reviewed.relation, "reviewSubject");
     assert.equal(reviewed.requestedVersion, 2);
+    assert.equal(reviewed.reportedCheckScope, "reviewVersionChanged");
     assert.equal(reviewed.resolution.code, "COMPLETED");
     assert.equal(reviewed.state, "CLOSED");
     const finding = { findingId: "finding:1", generation: 2, lifecycle: "stillOpen", severity: "high",
@@ -725,6 +729,136 @@ export async function verifyContract() {
     task.executionContract.reviewTask = current.executionContract.reviewTask;
     delete current.executionContract.reviewTask;
     assert.equal(baseline().linkedTaskHandoff, undefined);
+  });
+
+  await assertContractCase("PM-124/MEM-101: an assigned stage carries only its accepted constraints and linked human choices", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const project = compileManagerProjectContinuity(fixture());
+    const current = project.jira.items.find(item => item.id === "task-1");
+    task.workItemId = current.id;
+    task.workItemVersion = current.version;
+    current.request = { stageId: "build", planTaskId: "implement" };
+    const plan = { projectId: task.scope.projectId, tenantId: task.scope.tenantId, version: 8,
+      acceptedAt: "2026-12-01T10:00:00Z", guardrails: ["Keep publication on hold."],
+      proposal: { summary: "PENDING_CHANGE" }, stages: [{ id: "build", tasks: [
+        { id: "choice", title: "Palette", owner: "you", done: { at: "2026-12-01T11:00:00Z", choice: "Blue", byDefault: true } },
+        { id: "elsewhere", owner: "you", done: { note: "UNRELATED_ANSWER" } },
+        { id: "implement", after: ["choice"] },
+      ] }] };
+    const baseline = input => compileConsultantProjectBaseline(project, task, "C1", undefined, undefined, input);
+    task.projectBaseline = baseline(plan);
+    const brief = taskBootstrapContext(task, resolved);
+    assert.deepEqual(brief.acceptedPlanContext.guardrails, plan.guardrails);
+    assert.deepEqual(brief.acceptedPlanContext.prerequisites, [{ id: "choice", title: "Palette", ...plan.stages[0].tasks[0].done }]);
+    assert.doesNotMatch(JSON.stringify(brief), /PENDING_CHANGE|UNRELATED_ANSWER/u);
+    assert.equal(taskReplyContinuity(task).acceptedPlanVersion, 8);
+    const overflow = projectBaseline => taskReplyContinuity({ ...task, projectBaseline: { ...projectBaseline,
+      projectMemory: Array.from({ length: 50 }, (_, index) => ({ recordId: "note:" + index, version: 1 })) } }, 1024);
+    assert.equal(overflow(task.projectBaseline).selectedMemoryHeads.section, "project");
+    assert.equal(overflow(task.projectBaseline).acceptedPlanVersion, 8);
+    assert.notEqual(baseline({ ...plan, version: 9 }).coveredSourceHash, task.projectBaseline.coveredSourceHash);
+    for (const invalid of [{ acceptedAt: undefined }, { tenantId: "different" }, { projectId: "different" }, { stages: [] }]) {
+      const refreshed = baseline({ ...plan, ...invalid });
+      assert.equal(refreshed.acceptedPlanContext, undefined);
+      assert.equal(taskReplyContinuity({ ...task, projectBaseline: refreshed }).acceptedPlanVersion, null);
+      assert.equal(overflow(refreshed).acceptedPlanVersion, null);
+    }
+    current.version++;
+    assert.equal(baseline(plan).acceptedPlanContext, undefined);
+  });
+
+  await assertContractCase("MEM-101/REQ-112: a reopened Task keeps the latest result, current decisions and independent evidence standing", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const project = compileManagerProjectContinuity(fixture());
+    const current = project.jira.items.find(item => item.id === "task-1");
+    const earlier = project.jira.items.find(item => item.id === "task-2");
+    task.workItemId = current.id;
+    current.state = "IN_PROGRESS";
+    current.dependencyWorkItemIds = [earlier.id];
+    task.executionContract.humanDirection = { followup: { instructions: "Hold the release." } };
+    const commitSha = "a".repeat(40);
+    task.executionContract.git = { repositoryId: "project", repositoryGeneration: 1, baseCommit: commitSha };
+    earlier.executionContract.git = { ...task.executionContract.git };
+    earlier.state = "CLOSED";
+    earlier.latestResolution = { code: "COMPLETED", summary: "Delivered" };
+    const check = { name: "Build", required: true, outcome: "passed", details: "Exact build details.", referenceId: "check:build" };
+    earlier.submissions = [{ ...current.submissions[0], id: "prior", summary: "Saved build.", workReport: {
+      attemptId: "prior-attempt", inputDigest: "sha256:input", workspaceDigest: "sha256:workspace", repositoryChanges: { commitSha },
+      checks: [check, { ...check, outcome: "notRun", name: "Live test", details: "No test account." }],
+      files: [{ path: "output/report.md", referenceId: "file:report", digest: "sha256:report" }] } }];
+    const note = { recordId: "style", title: "Release", version: 2, content: "Hold the release.", origin: "humanRecorded",
+      trust: "authorized_data", classification: "internal", governance: "accepted", epistemic: "verified", freshness: "2026-01-01" };
+    project.projectMemory = [note, { ...note, version: 1, content: "OLD_DECISION" },
+      { ...note, origin: "orchestraObserved", recordId: "observed:jira:task-2", content: "REPEATED_FACT" }];
+    const baseline = () => compileConsultantProjectBaseline(project, task, "C1");
+    task.projectBaseline = baseline();
+    const brief = taskBootstrapContext(task, resolved);
+    assert.equal(brief.task.executionContract.humanDirection.followup.instructions, "Hold the release.");
+    assert.deepEqual(brief.projectMemory.map(memory => memory.version), [2]);
+    assert.doesNotMatch(JSON.stringify(brief), /OLD_DECISION|REPEATED_FACT|Exact build details|sha256:workspace/u);
+    assert.deepEqual(brief.linkedTaskHandoff.items.map(item => item.relation), ["previousSubmission", "dependency"]);
+    const exact = consultantTaskContextSection({ task, resolved }, { section: "handoff" }, () => "test-digest");
+    assert.equal(exact.value.items[0].latestSubmission.id, current.submissions.at(-1).id);
+    const reopened = consultantRelatedWork(project.jira, { task, resolved }, { workItemId: current.id });
+    assert.deepEqual(reopened.submissions.at(-1), current.submissions.at(-1));
+    const previous = brief.linkedTaskHandoff.items[1];
+    assert.equal(previous.reportedCheckScope, "sameBaseConfirmInputs");
+    assert.deepEqual(previous.ownerReportedPassed, ["Build"]);
+    assert.deepEqual(previous.reportedPaths, ["output/report.md"]);
+    assert.equal(previous.ownerReportedOutstanding[0].details, "No test account.");
+    assert.equal(task.projectBaseline.linkedTaskHandoff.items[1].reportedChecks[0].details, "Exact build details.");
+    assert.deepEqual(taskReplyContinuity(task).linkedTaskHandoff, brief.linkedTaskHandoff);
+    assert.deepEqual(taskReplyContinuity(task, undefined, true).linkedTaskHandoff, { unchanged: true });
+    const reply = () => taskReplyContinuity({ ...task, projectBaseline: baseline() }, undefined, true);
+    assert.deepEqual(reply().selectedMemoryHeads, [{ recordId: "style", version: 2 }]);
+    project.projectMemory.reverse();
+    const update = { ...note, version: 3, content: "Correct the staging tests only." };
+    project.projectMemory.unshift(update);
+    assert.deepEqual(reply().selectedMemoryHeads, [{ recordId: "style", version: 3 }]);
+    assert.deepEqual(baseline().projectMemory, [update]);
+    project.projectMemory.push({ ...note, version: 4, trust: "quarantined" });
+    assert.deepEqual(reply().selectedMemoryHeads, []);
+    project.projectMemory.reverse();
+    assert.deepEqual(baseline().projectMemory, []);
+    earlier.submissions.push({ ...earlier.submissions[0], id: "correction", summary: "Corrected the tests." });
+    project.jira.items.reverse();
+    const changed = taskReplyContinuity({ ...task, projectBaseline: baseline() }).linkedTaskHandoff.items;
+    assert.deepEqual(changed.map(item => item.latestSubmission.id), [current.submissions.at(-1).id, "correction"]);
+    assert.doesNotMatch(JSON.stringify(changed), /Saved build/u);
+    const scope = () => baseline().linkedTaskHandoff.items[1].reportedCheckScope;
+    earlier.evidence.push({ quarantined: true });
+    assert.equal(scope(), "unsettled");
+    earlier.evidence = [];
+    task.executionContract.git.baseCommit = "b".repeat(40);
+    assert.equal(scope(), "baseChanged");
+    earlier.executionContract.git.repositoryGeneration++;
+    assert.equal(scope(), "repositoryChanged");
+    delete earlier.executionContract.git;
+    assert.equal(scope(), "unconfirmed");
+  });
+
+  await assertContractCase("MEM-101/REQ-112: optional scope annotations never displace a linked result", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const source = fixture();
+    const current = source.jira.items.find(item => item.id === "task-1");
+    const prior = source.jira.items.find(item => item.id === "task-2");
+    current.dependencyWorkItemIds = [prior.id, "unavailable"];
+    task.workItemId = current.id;
+    prior.submissions = [{ ...current.submissions[0], summary: "", workReport: {
+      attemptId: "prior", inputDigest: "input", workspaceDigest: "workspace", files: [],
+      checks: [{ name: "Build", outcome: "passed", details: "Passed", referenceId: "build", required: true }] } }];
+    const limits = adjustableLimits(() => ({ memoryBriefKib: 1, replyExcerptCharacters: 1024 }));
+    const build = () => compileConsultantProjectBaseline(compileManagerProjectContinuity(source), task, "C1", undefined, limits);
+    const minimal = build().linkedTaskHandoff;
+    assert.equal(minimal.items[0].reportedCheckScope, "unconfirmed");
+    delete minimal.items[0].reportedCheckScope;
+    prior.submissions[0].summary = "x".repeat(1024 - Buffer.byteLength(JSON.stringify(minimal)));
+    task.projectBaseline = build();
+    const packed = task.projectBaseline.linkedTaskHandoff;
+    assert.equal(Buffer.byteLength(JSON.stringify(packed)), 1024);
+    assert.equal(packed.omittedTasks, 0);
+    assert.equal(packed.items[1].workItemId, "unavailable");
+    assert.equal(taskBootstrapContext(task, resolved).linkedTaskHandoff.items[0].reportedCheckScope, "historical");
   });
 
   await assertContractCase("PM-121/REQ-112: a large material consultation inventory warns and retains exact retrieval", () => {

@@ -52,6 +52,29 @@ See [Contributing](CONTRIBUTING.md) for the repository layout and the rules of t
 
 Settings that use the Windows credential store and integrations that control native windows need the desktop build for an end-to-end check. Use generated test data in fixtures. Enter provider secrets through the app’s secure prompt.
 
+## Measure Task and Manager performance
+
+Use the same saved project for both builds. To keep a baseline before making changes, compile the service into a separate, ignored directory. Use only trusted local builds.
+
+```powershell
+.\node_modules\.bin\tsc.cmd --project service/tsconfig.json --outDir service/.live-evidence/continuity-before --declaration false --declarationMap false --sourceMap false
+```
+
+After changing the code, build the service and supply a local project ID. Replace the placeholder before running.
+
+```powershell
+npm.cmd run build -w @orchestra/service
+$project = '<project-id>'
+npm.cmd run benchmark:continuity -- --database "$HOME\.orchestra\orchestra.db" --project $project --baseline service/.live-evidence/continuity-before
+npm.cmd run benchmark:continuity -- --logs "$HOME\.orchestra\logs" --project $project
+```
+
+The database replay opens SQLite read-only and pins both builds to the same project position. It runs two warmups, then alternates build order for 20 measured rounds. Use `--position` to repeat a particular snapshot and `--rounds` for 1 to 100 samples. Omit `--baseline` for one build. The comparison stops if the Task list pages, Task memory, selected search records or linked handoff IDs differ.
+
+The replay measures the warm active Task list, observed Task memory and a Manager overview compiled from prepared state. It uses a fixed team and status question with saved Tasks, commands, plan and design data. Brief sizes count serialized bytes for linked Tasks and refreshed follow-ups. They exclude provider framing. The replay never invokes a model, scans a checkout or starts work.
+
+Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching Task and attempt IDs contribute to the combined measurement. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
+
 ## Rebuild and reopen
 
 From a PowerShell window outside Orchestra, run `npm.cmd run dev:refresh` again. The command closes the development app, refreshes changed inputs and verifies that the rebuilt service is ready. Closing the window with **X** hides the app in the tray. Use **Quit Orchestra** to exit it.

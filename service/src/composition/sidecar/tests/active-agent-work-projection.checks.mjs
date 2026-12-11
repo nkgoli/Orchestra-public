@@ -147,6 +147,50 @@ export async function verifyContract() {
       pendingProgress: [{ agentId: "agent-manager", state: "recovering" }] }).status, "responding");
   });
 
+  await assertContractCase("UI-151/165: execution reasons and clocks describe one Task and the exact observation being timed", () => {
+    const owner = "agent-c1.sub-000000000001";
+    const previous = "agent-c1.sub-000000000002";
+    const since = "2026-12-10T11:59:11.000Z";
+    const stateSince = new Map([["work-item", "2026-12-10T11:00:00.000Z"]]);
+    const current = { agentId: owner, workItemId: "work-item" };
+    const project = (input, extra = {}) => agentActivityProjection(team, { asOfPosition: "timing", items: [
+      item({ assignedTo: { kind: "agent", id: owner }, ...extra })] }, { stateSince, ...input }).agents[1].tasks[0];
+    const slot = kind => new Map([["work-item", { kind, since }]]);
+    const pendingProgress = [{ ...current, state: "starting" }];
+    const taskReports = new Map([["work-item", { authorId: owner, kind: "blocked", summary: "Needs access", reportedAt: since }]]);
+    const queued = project({ queuedWorkItemIds: ["work-item"], slotProgress: slot("localModel"), pendingProgress, taskReports });
+    assert.equal(queued.executionPhase, "localModel");
+    assert.deepEqual(queued.timing, { basis: "queue", since });
+    assert.equal(queued.report, undefined);
+    const prep = project({ pendingProgress, slotProgress: slot("admitted"), taskReports });
+    assert.equal(prep.executionPhase, "preparing");
+    assert.deepEqual(prep.timing, { basis: "admission", since });
+    assert.equal(prep.execution, undefined);
+    assert.equal(prep.report, undefined);
+    assert.equal(project({ pendingProgress }).timing, undefined, "lifecycle start is not preparation time");
+    assert.equal(project({ pendingProgress: [{ ...current, agentId: previous, state: "recovering" }] }).executionPhase, undefined);
+    assert.equal(project({ paused: id => id === owner }).executionPhase, "paused");
+    assert.equal(project({ paused: id => id === "agent-c1" }).executionPhase, "profilePaused");
+    const paused = project({ paused: id => id === owner, queuedWorkItemIds: ["work-item"], slotProgress: slot("localModel"),
+      recoveryNeedsYou: new Set(["work-item"]), pendingProgress, taskReports });
+    assert.equal(paused.executionPhase, "paused");
+    assert.equal(paused.execution, undefined);
+    assert.equal(paused.timing, undefined, "a pause never borrows earlier queue, report or lifecycle timing");
+    assert.equal(project({ recoveryNeedsYou: new Set(["work-item"]) }).executionPhase, "needsYou");
+    const running = { ...current, agentAttemptId: "run", state: "running", version: 1, phase: "working" };
+    const activity = agentAttemptId => new Map([["work-item", { agentId: owner, agentAttemptId, label: "Checking files", occurredAt: since }]]);
+    assert.deepEqual(project({ activeAttemptControls: [running], currentTaskActivities: activity("run") }).timing, { basis: "activity", since });
+    assert.equal(project({ activeAttemptControls: [running], currentTaskActivities: activity("old") }).timing, undefined);
+    assert.equal(project({ activeAttemptControls: [{ ...running, phase: "recovering" }] }).executionPhase, "recovering");
+    assert.equal(project({ activeAttemptControls: [{ ...running, state: "interruptRequested" }] }).executionPhase, "stopping");
+    assert.deepEqual(project({ taskReports }).timing, { basis: "report", since });
+    assert.equal(project({ taskReports }, { assignedTo: { kind: "agent", id: previous } }).report, undefined);
+    const review = project({ managerReviews: new Set(["work-item"]), pendingProgress }, { state: "VERIFYING" });
+    assert.equal(review.executionPhase, "managerReview");
+    assert.deepEqual(review.timing, { basis: "state", since: stateSince.get("work-item") });
+    assert.equal(project({}, { state: "VERIFYING" }).executionPhase, undefined, "verification alone never implies an Agent review");
+  });
+
   await assertContractCase("UI-151: a working sibling takes precedence over a reconnecting or interrupted sibling in either producer order", () => {
     const subagent = suffix => `agent-c1.sub-00000000000${suffix}`;
     const jira = { asOfPosition: "siblings", items: ["1", "2"].map(suffix => item({ id: `task-${suffix}`,

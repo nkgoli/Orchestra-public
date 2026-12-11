@@ -36,20 +36,26 @@ export async function verifyContract() {
 
   // ADR-356 retired the Conserve tokens writer key; the exclusive key itself remains for local model servers (ADR-293).
   await assertContractCase("ADR-293: turns that share an exclusive key run one at a time without holding up other turns", async () => {
-    const slots = new SubagentTurnSlots();
+    let instant = "2026-12-10T11:00:00.000Z";
+    const slots = new SubagentTurnSlots({ now: () => instant });
     const started = [];
     const gate = Promise.withResolvers();
     const first = slots.run("p", "writer-a", "start", async () => { started.push("writer-a"); await gate.promise; }, "local-model:loopback:11434");
+    instant = "2026-12-10T11:00:15.000Z";
     const second = slots.run("p", "writer-b", "start", async () => { started.push("writer-b"); }, "local-model:loopback:11434");
     const reader = slots.run("p", "reader", "start", async () => { started.push("reader"); });
     const otherRequest = slots.run("p", "writer-c", "start", async () => { started.push("writer-c"); }, "local-model:192.168.1.5:11434");
     await Promise.all([reader, otherRequest]);
     assert.deepEqual(started, ["writer-a", "reader", "writer-c"], "the second turn on the same server waits; unrelated turns pass it");
     assert.deepEqual(slots.observe("p"), { limit: 6, running: 1, queued: ["writer-b"] });
+    assert.deepEqual([...slots.progress("p")], [["writer-b", { kind: "localModel", since: instant }],
+      ["writer-a", { kind: "admitted", since: "2026-12-10T11:00:00.000Z" }]]);
+    assert.equal(slots.progress("another-project").size, 0);
     gate.resolve();
     await Promise.all([first, second]);
     assert.deepEqual(started, ["writer-a", "reader", "writer-c", "writer-b"]);
     assert.deepEqual(slots.observe("p"), { limit: 6, running: 0, queued: [] });
+    assert.equal(slots.progress("p").size, 0);
   });
 
   await assertContractCase("ADR-293: turns on one local model server run one at a time, whichever profile or request they come from", async () => {
@@ -84,11 +90,13 @@ export async function verifyContract() {
     const runs = gates.map((gate, index) => slots.run("p", `t${index}`, "start", async () => { started.push(`t${index}`); await gate.promise; }));
     await settle();
     assert.deepEqual(slots.observe("p"), { limit: 2, running: 2, queued: ["t2", "t3"] });
+    assert.equal(slots.progress("p").get("t2").kind, "projectSlot");
     limit = 3;
     changes.length = 0;
     slots.admitQueued();
     await settle();
     assert.deepEqual(started, ["t0", "t1", "t2"], "a raised limit admits a queued turn without waiting for a release");
+    assert.equal(slots.progress("p").get("t2").kind, "admitted");
     assert.deepEqual(changes, ["p"]);
     limit = 1;
     gates[0].resolve();
