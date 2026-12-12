@@ -23,6 +23,8 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | A model you expect isn't in the picker | In **Settings → Agents**, refresh the provider, check the model is offered for new selections, and select **Save models**. |
 | Two Tasks on one Ollama server run one after another | That's by design: Tasks on a model server on this computer or your network run one at a time per server. Raise it in [`limits.json`](reference/limits.md) if your hardware allows. |
 | An API account test fails | Check the base URL and key. The URL must use `https://` unless the API runs on this computer or your local network. Select **Try again** to test the saved key, or **Replace key**. |
+| "Sign in for API billing in Settings → Agents → Claude Code first." | The agent's **Billing** is **Anthropic API**, and that account isn't signed in. Select **Sign in for API billing** on the Claude Code card in **Settings → Agents**, then select **Connect** again. |
+| **Limit reached** under **Plan usage** | That usage window of your plan is used up until the time shown. Wait for it to reset, or change a Claude Code agent's [Billing](guides/team-and-models.md#billing-for-claude-code) to the Anthropic API or a cloud provider. Orchestra never switches billing for you. |
 
 ## Tasks and the Agent
 
@@ -45,6 +47,9 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | "The project folder is not on the project branch." | Switch your folder back to the project's branch. |
 | "Another Git operation was using the project folder. Try again." | Let your own Git command finish, then try again. |
 | "Later changes touched the same lines, so undoing would conflict." | Undo can't apply cleanly. Ask the Agent to reverse the change instead. |
+| "This Task is still working. Undo it once it has finished." | Wait for the Task to finish, then select **Undo Task** again. |
+| "Nothing of this Task is left to reverse on the project branch." | An earlier undo, such as **Undo request**, already reversed it. Nothing more is needed. |
+| "This result is no longer on the project branch, so Orchestra cannot go back to it." | An undo already reversed that result. Go back to a result that's still merged, or ask the Agent. |
 | "This diff exceeds the review limit (1 MiB or 20,000 lines)." | Inspect the change in Git, using **Copy identifiers** on the **Changes** card. |
 
 ## Preview and designs
@@ -56,6 +61,8 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | "The preview server has stopped. Reload to start it again." | Select **Reload preview**. |
 | "Showing HTML designs needs Orchestra's browser, which isn't set up on this computer." | Select **Install agent tools** in **Settings → General**. |
 | A theme doesn't seem to apply | Save your own edits first: a theme applies to the saved design. A wireframe shows no theme until you turn off **Wireframe** under **Look**. |
+| **Point** isn't shown | **Point** appears on the latest revision of an HTML design, and in Preview while it's **Live**. In a block design, turn off **Click through** and select a block instead. |
+| "Couldn’t draw the page to point at." | Select **Retry**. If it keeps failing, select **Install agent tools** in **Settings → General**: Orchestra's browser draws the page. |
 
 ## Settings, tools and phone
 

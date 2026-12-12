@@ -8,6 +8,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Agent** | The project lead you talk to in Project Chat. It plans, files Tasks, assigns each one to a subagent profile and reviews the results. Each project has one. |
 | **Artifact** | Something the project keeps: inputs, deliverables, evidence, research, assets, mind maps, designs, plans and diagrams. The **Artifacts** menu (**Alt+A**) lists them at their latest version. |
 | **Artifact policy** | What a Task may produce: **Evidence only**, **Workspace changes** or **Project output**. |
+| **Billing** | Which account pays for a Claude Code agent's work: **Claude Code's sign-in** (the default), **Anthropic API**, **Amazon Bedrock** or **Google Vertex AI**. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code). |
 | **Bundled tools** | The tool servers that ship with Orchestra: Playwright, Chrome DevTools, Windows-MCP, Serena and Semgrep. Agents use their own tools first. See [Bundled tools](bundled-tools.md). |
 | **Check** | A command, such as a test, lint or build, that runs on every submitted result. You set checks in **Settings → Checks**. |
 | **Checkout** | The working copy where a request's Tasks change files, under the project's `.orchestra` folder. A request's writing Tasks share one checkout and branch. See [Workspaces and Git](../concepts/workspaces-and-git.md). |
@@ -30,13 +31,16 @@ Terms used in the app and these docs, in alphabetical order.
 | **Own tools** | MCP servers and connectors that Claude Code and Codex bring from their own settings. Each project chooses which it allows. |
 | **Phase** | A stage of an approved plan. Phases run side by side unless one is set to wait for another. |
 | **Plan** | The phases and Tasks for a goal. The Agent proposes it, and you approve it before building starts. See [Plans and review](../guides/plans-and-review.md). |
+| **Plan usage** | How much of each of your Claude or ChatGPT plan's usage windows the account has used, such as the 5-hour window and the week. It shows on the Claude Code and Codex cards in **Settings → Agents**. |
+| **Point** | Selecting one part of an HTML design's screen, or of the app running in Preview, so your next message names it for the Agent. See [Design mode](../guides/design-mode.md#point-at-part-of-a-screen). |
 | **Preview** | A managed run of the web app the team built, which you can open and try. A Task can also run its own Preview to test its work. |
-| **Profile** | A subagent profile: a name, runtime, model and optional **Profile instructions**. The Agent assigns each Task to a profile. |
+| **Profile** | A subagent profile: a name, runtime, model, an optional **Role** and optional **Profile instructions**. The Agent assigns each Task to a profile. |
 | **Project Chat** | Your conversation with the Agent: **View → Project Chat**. |
 | **Project flow** | Mind map › Design › Plan › Code: the four steps for building something new. Every step is optional. See [Project flow](../concepts/project-flow.md). |
 | **Project output** | Files a Task delivers as the project's product rather than as source changes, kept as revisions in the data folder. |
 | **Request** | The work one message started. The Tasks the Agent files for it share the request, and the Agent reviews them together when the last one ends. |
 | **Reset and retry** | Your command to restart stuck Tasks: each one is replaced by a fresh copy that starts over. See [Recovery](../concepts/recovery.md). |
+| **Role** | What a subagent profile is for: **Any work** (the default), **Designer** or **Code reviewer**. The Agent gives a Designer the design work and a Code reviewer each request's review and fixes. See [Team roles](../guides/team-and-models.md#team-roles). |
 | **Runtime** | The agent program and model an agent runs on, such as Claude Code with a chosen model, or Ollama through OpenCode. |
 | **Settle** | A Task settles when it closes or is cancelled. A routine result settles when its owner submits it. |
 | **Subagent** | An agent Orchestra starts from a profile for one Task. It keeps its conversation and checkout across retries and ends when the Task settles. |
@@ -47,6 +51,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Theme** | A ready-made design look with colors and fonts, in light and dark. You or the Agent can apply one to a design. |
 | **Token budget** | The most weighted tokens one Task execution may spend before it pauses. See [Settings → Token budget](settings.md#token-budget). |
 | **Turn** | One run of an agent, in reply to a message or a wake-up. The Agent's turns run one at a time, and yours come first. |
+| **Undo** | Reversing merged changes with one new commit: a whole request (**Undo request**), one Task (**Undo Task**), or a Task's later results (**Go back to this result**). See [Undo a change](../guides/review-and-ship.md#undo-a-change). |
 | **Wake-up** | Something that gives the Agent a turn: your message, a subagent's question or blocker, a finished Task or a finished request. |
 | **Work view** | **View → Work**: the project's Tasks, their state, owners and results. |
 
@@ -59,6 +64,7 @@ The code and its comments use some older names. They mean the same things.
 | manager, Project Lead, M1 | Agent |
 | consultant | subagent |
 | consultant profile | subagent profile |
+| `teamRole`: `designer`, `reviewer` | a profile's **Role**: **Designer**, **Code reviewer** |
 | work item | Task |
 | cockpit, project view | the project's working set in the app |
 | sidecar | the Orchestra service |

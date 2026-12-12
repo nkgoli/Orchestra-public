@@ -71,7 +71,7 @@ sequenceDiagram
 - **Steps 1 to 3: Orchestra validates, but doesn't choose.** The Agent picks the owner and writes the Task. The service checks authority, profiles, dependencies and path ownership, and refuses a Task it can't run with a typed reason. [Delegation](../../service/src/application/manager-mcp-controller.ts)
 - **Steps 4 to 6: a fresh subagent per Task.** The subagent keeps its conversation and checkout across retries of the same Task. [ACP backend](../../service/src/infrastructure/runtime/acp-agent-backend.ts) · [Task executor](../../service/src/infrastructure/runtime/local-coding-agent-work-executor.ts)
 - **Steps 8 to 9: acknowledged first, settled after.** The submission is acknowledged as soon as it is durably recorded. The follow-up work of checks, merge, closing the Task, starting dependents and waking the Agent runs on the project's settlement queue. No agent waits for a settlement pass. [Settlement queue](../../service/src/application/project-settlement-queue.ts) · [Git workspace](../../service/src/infrastructure/runtime/local-project-git-workspace.ts)
-- **Steps 13 to 15: one review per request.** When a Task finishes while others of the same request are still working, the Agent is woken once to file independent work for idle subagents. When the last Task ends, it reviews the whole request.
+- **Steps 13 to 15: one review per request.** When a Task finishes while others of the same request are still working, the Agent is woken once to file independent work for idle subagents. When the last Task ends, it reviews the whole request, or gives the review to a Code reviewer profile as the request's one fix Task.
 
 ## 3 · Live updates
 

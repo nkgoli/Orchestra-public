@@ -10,7 +10,7 @@ flowchart LR
     merge --> card["Changes card<br/>in Project Chat"]
     card --> inspect["Show changed files<br/>Review changes"]
     card --> preview["Open Preview"]
-    card --> undo["Undo request"]
+    card --> undo["Undo request<br/>Undo Task · Go back"]
     merge --> push["Push or pull request<br/>when you ask"]
 ```
 
@@ -34,7 +34,7 @@ Commands run in order. After the first failure, the remaining commands show as s
 
 Each request that changes files posts a **Changes** card in Project Chat. Its status reads **Merged into** *branch*, **Not merged yet** or **Not merged**.
 
-![A Changes card under the Agent's reply. It reads Merged into main, names the Task, lists two passed checks, Tests and Lint, and offers Show check output, Show changed files, Review changes, Undo request and Copy identifiers.](../images/project-chat.png)
+![A Changes card under the Agent's reply. It reads Merged into main, names the Task, lists two passed checks, Tests and Lint, and offers Show check output, Show changed files, Review changes, Undo request, Undo Task and Copy identifiers.](../images/project-chat.png)
 
 *A Changes card after a merge: the checks that ran, and the actions you can take.*
 
@@ -45,8 +45,22 @@ Each request that changes files posts a **Changes** card in Project Chat. Its st
 | **Show check output** | Shows each check's output for this result. |
 | **Copy identifiers** | Copies the full candidate, commit and branch identifiers, for Git or a bug report. |
 | **Undo request** | Adds one commit that reverses every merge of this request on the project branch. History keeps both the merge and the undo. |
+| **Undo Task** | Adds one commit that reverses what this Task's merges brought into the project branch. The request's other Tasks stay. |
+| **Go back to this result** | Shown when the Task merged later results too, for example after another round of changes. Adds one commit that reverses only those later results and keeps this one. Use it to return to an earlier attempt that was nearly right. |
 
-Undo refuses when later changes touched the same lines; nothing changes, and you can ask the Agent to sort it out.
+### Undo a change
+
+Each undo asks you first, then adds one new commit. Nothing is reset or force-pushed, and history keeps every merge.
+
+- **A Task can be undone once it has finished.** While it's still working, the card says so; try again when it's done.
+- **Nothing is reversed twice.** After **Undo Task**, **Undo request** reverses only what's left. A result that an undo already reversed says so on its card.
+- **Undo changes only the project branch.** Tasks keep their status, and delivered files and a running Preview stay as they are.
+- **The Agent hears about it.** Each undo is posted as your message in Project Chat, and the Agent decides what follows, such as filing the Task again.
+
+Undo refuses when later changes touched the same lines. Nothing changes, and you can ask the Agent to sort it out.
+
+> [!NOTE]
+> The Tasks of one request can share a checkout, so a Task's merge can carry another Task's earlier commits. **Undo Task** reverses everything its merges brought in, including those commits.
 
 ### When a merge doesn't happen
 
@@ -72,6 +86,18 @@ Select **Open Preview** in the toolbar to run what the team built. Preview start
 | **Nothing to preview yet** | The project has nothing runnable yet. When the Agent delivers something you can run, it opens here. |
 
 Subagents can also run a Preview of their own Task to test their work, without changing yours. Updating the project's Preview to a new result is a Task the Agent files.
+
+### Point at part of the app
+
+To ask for a change to one part of the app, point at it instead of describing where it is:
+
+1. While Preview is **Live**, select **Point** beside the Preview's address. The page shows as a picture. Each part you can point at is outlined and named as you move over it.
+2. Select the part you mean, or move between parts with the arrow keys and press **Enter**. Select it again to let it go.
+3. Say what to change in the message box. The box names the part, for example **Preview › /settings › Button “Save”**. Select **×** to leave it out of the message, or **Include it** to put it back.
+
+Select **Point** again, or press **Escape**, to return to the live app. The part you pointed at stays named in the message box. The Agent gets the page, the part and its words with your message. Your message shows **About the app ›** and the part.
+
+The picture shows the page as it loads at that address, not what you did to it. An open menu or text you typed isn't in it, so describe those in words.
 
 ## Deliverables and evidence
 

@@ -14,6 +14,8 @@ Orchestra doesn't contain a model. It drives existing coding agents through the 
 
 Claude Code and Codex always run from your own installation, with your own sign-in. Orchestra never substitutes another program, provider or model. If a saved agent's runtime becomes unavailable, Orchestra reports that and starts nothing for it until you choose another.
 
+A Claude Code agent's [billing](../guides/team-and-models.md#billing-for-claude-code) reaches Claude Code only as its own settings in the runtime host's environment. **Anthropic API** points Claude Code to a separate configuration folder in the data folder, where its Console sign-in lives. **Amazon Bedrock** and **Google Vertex AI** pass the region and the profile or project, and Claude Code reads your cloud credentials itself. No key or token crosses. A billing choice is part of the conversation's identity, so a conversation never resumes under another account. [Runtime host settings](../../service/src/infrastructure/runtime/managed-acp-runtime-host.ts)
+
 ```mermaid
 flowchart LR
     service["Local service"] --> host["Agent runtime host"]
