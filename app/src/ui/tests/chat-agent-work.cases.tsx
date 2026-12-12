@@ -57,6 +57,7 @@ export async function verifyChatAgentWorkContract(): Promise<void> {
     expect(strip().getAttribute("aria-expanded")).toBe("true");
     expect(strip().getAttribute("aria-controls")).toBe(container.querySelector(".chat-agent-work__panel")?.id);
     expect(rows()).toHaveLength(4);
+    expect(container.querySelector(".chat-agent-work__counts")?.textContent?.trim()).toBe("2 owners · 4 Tasks");
     expect(rows().map(row => row.querySelector(".chat-agent-work__task")?.textContent))
       .toEqual(["Deliver art", "Deliver sound", "Deliver layout", "Deliver tests"]);
     expect(rows()[0]?.textContent).toContain("Noodle NinjaWorkingDeliver artChecking image sizes");

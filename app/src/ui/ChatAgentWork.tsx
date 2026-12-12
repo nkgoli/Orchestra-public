@@ -99,7 +99,9 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
   const shown = spotlight(rows);
   const shownLine = taskLine(shown.task) ?? shown.task.title;
   const close = (): void => { setOpen(false); strip.current?.focus(); };
-  return <div ref={root} className="chat-agent-work" data-open={open} onKeyDown={(event) => {
+  return <div ref={root} className="chat-agent-work" data-open={open} onBlur={event => {
+    if (open && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+  }} onKeyDown={(event) => {
     if (event.key === "Escape" && open) { event.stopPropagation(); close(); }
   }}>
     {/* Each Task's state is announced once when it changes, whether or not the list is open. */}
@@ -133,7 +135,9 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
     </button>
     {open && <section id={listId} className="chat-agent-work__panel" aria-label="Current agent work">
       <header>
-        <strong>Agent work</strong>
+        <strong>Agent work<span className="chat-agent-work__counts">
+          {owners.length} {owners.length === 1 ? "owner" : "owners"} · {rows.length} {rows.length === 1 ? "Task" : "Tasks"}
+        </span></strong>
         {onReset !== undefined && <ResetButton label="Reset and retry" onReset={() => onReset({})}
           question="Stop what is stuck and start it again with fresh subagents?" />}
         <button type="button" className="chat-agent-work__close" aria-label="Close agent work" onClick={close}>×</button>

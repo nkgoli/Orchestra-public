@@ -44,7 +44,9 @@ export function AgentMentionComposer({ draft, mentions, agents, inputRef, disabl
     onChange(next, [...retained, { agentId: agent.id, label: agent.name, start: at, end: at + token.length }].sort((a, b) => a.start - b.start));
     setSelection(0);
   };
-  return <div className="agent-mention-composer">
+  return <div className="agent-mention-composer" onBlur={event => {
+    if (open && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setDismissed(queryKey);
+  }}>
     <div className="agent-mention-composer__overlay" ref={overlay} aria-hidden="true"><AgentMentionText text={draft + "\n"} mentions={mentions} /></div>
     <textarea ref={inputRef} id="manager-message" rows={1} value={draft} disabled={disabled} placeholder={placeholder}
       aria-describedby="manager-message-attachment-hint manager-communication-status" aria-autocomplete="list"

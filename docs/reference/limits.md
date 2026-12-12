@@ -57,7 +57,7 @@ Change these in **Settings → Limits**. The **Takes effect** column says when a
 | **Agent runtime start timeout** | 90 seconds | 15–900 | Applies from its next use | How long Orchestra waits for an agent runtime to start. |
 | **Git operation timeout** | 60 seconds | 10–1,800 | Applies from its next use | How long one Git command on the project may run. |
 | **Longest Preview session** | 8 hours | 1–72 | Applies from its next use | How long one Preview may keep running. |
-| **Decide by default after** | 10 minutes | 1–10,080 | Applies from its next use | How long a request waits for your answer. Eligible tool prompts use Approve for me for the current turn. Phase reviews, plan changes and takeovers go ahead, and unanswered questions and your tasks go back to the Agent. |
+| **Decide by default after** | 10 minutes | 1–10,080 | Applies from its next use | How long a request waits for your answer. Eligible tool prompts default to **Allow this turn**. Phase reviews, plan changes and takeovers go ahead, and unanswered questions and your tasks go back to the Agent. |
 
 ### What the agents see
 

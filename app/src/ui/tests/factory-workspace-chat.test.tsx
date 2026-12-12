@@ -448,6 +448,92 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
   await verifyAgentProgressLineContract();
   await assertUICase("UI-125: a non-Claude agent uses the same card for a scoped one-time choice",
     verifyNativeToolPermissionContract, { before: [], after: [] });
+  await assertUICase("UI-125/FR-RUNTIME-008: the composer exposes a separate project setting between tool requests", async () => {
+    const b = { serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: "s".repeat(48),
+      contractVersion: "1.0.0", serviceVersion: "0.0.1", instanceId: "approval" };
+    let grant = { enabled: false, version: 0 };
+    let conflict = false;
+    let unavailable = false;
+    const onSubmit = vi.fn();
+    const { inits, urls } = stubBrowserFetch((url, init) => {
+      if (url.endsWith("/execution-control")) return Response.json({ agentId: manager.id, version: 0, paused: false, state: "running" });
+      if (url.includes("/other/tool-permissions")) return Response.json([]);
+      if (init?.method === "POST") {
+        if (conflict) {
+          grant = { enabled: true, version: 4 };
+          return new Response(null, { status: 409 });
+        }
+        grant = { enabled: !grant.enabled, version: grant.version + 1 };
+        return Response.json(grant);
+      }
+      if (unavailable) return new Response(null, { status: 503 });
+      return Response.json({ requests: [], autoApprovals: [], projectApproval: grant });
+    });
+    const render = async (projectId: string, suspended = false) => {
+      await act(async () => {
+        root.render(cloneElement(chat([humanMessage], []), {
+          projectId, projectName: "StoreFront", projectSuspended: suspended,
+          draft: "Keep my draft", commands: { promote: vi.fn(), b }, onSubmit,
+        }));
+      });
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    const posts = () => inits.filter(init => init?.method === "POST");
+    const trigger = () => container.querySelector<HTMLButtonElement>(".factory-chat__tools .chat-approval__trigger")!;
+    const toggle = () => container.querySelector<HTMLButtonElement>(".chat-approval [role=switch]")!;
+    const refresh = async () => act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await render("store");
+    expect(urls.filter(url => url.includes("/tool-permissions?"))).toHaveLength(1);
+    expect(trigger().textContent).toContain("Approve for me");
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(".native-tool-permission")).toBeNull();
+    await act(async () => trigger().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector(".chat-approval__panel")?.textContent).toContain("StoreFront");
+    expect(posts()).toHaveLength(0);
+    await act(async () => {
+      toggle().focus();
+      toggle().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(toggle()).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+    await act(async () => trigger().click());
+    await act(async () => toggle().click());
+    expect(posts()[0]?.body).toBe(JSON.stringify({ enabled: true, expectedVersion: 0 }));
+    expect(urls).toContain("http://127.0.0.1:49152/projects/store/tool-permissions/project-approval");
+    expect(trigger().dataset.enabled).toBe("true");
+    expect(container.querySelector(".native-tool-permission")).toBeNull();
+    await act(async () => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    expect(toggle()).toBeNull();
+    await act(async () => trigger().click());
+    unavailable = true;
+    await refresh();
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => toggle().click());
+    expect(posts()).toHaveLength(1);
+    unavailable = false;
+    await refresh();
+    conflict = true;
+    await act(async () => toggle().click());
+    expect(posts()).toHaveLength(2);
+    expect(container.querySelector(".chat-approval__panel")?.textContent).toContain("changed elsewhere");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => trigger().click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".chat-approval__notice button")!.click());
+    expect(container.querySelector(".chat-approval__notice")).toBeNull();
+    await act(async () => trigger().click());
+    conflict = false;
+    await act(async () => toggle().click());
+    expect(posts()[2]?.body).toBe(JSON.stringify({ enabled: false, expectedVersion: 4 }));
+    expect(trigger().dataset.enabled).toBe("false");
+    expect(container.querySelector<HTMLTextAreaElement>("#manager-message")!.value).toBe("Keep my draft");
+    expect(onSubmit).not.toHaveBeenCalled();
+    await render("store", true);
+    expect(trigger()).toBeNull();
+    await render("other");
+    expect(trigger()).toBeNull();
+    expect(posts()).toHaveLength(3);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await verifyResearchRunCardContract();
   await verifyChatAgentWorkContract();
   await verifyComposerDesignContract();

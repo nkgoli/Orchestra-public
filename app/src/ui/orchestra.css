@@ -5509,7 +5509,7 @@ button.team-activity-status__agent:hover { color: var(--o-accent); }
 }
 
 .factory-chat__pending-attachments small[role="alert"] {
-  color: #a62e2e;
+  color: var(--o-danger);
 }
 
 .factory-message__attachments {
@@ -5517,16 +5517,16 @@ button.team-activity-status__agent:hover { color: var(--o-accent); }
 }
 
 .chat-attachment-preview {
-  min-width: 190px;
-  max-width: 280px;
+  min-width: min(190px, 100%);
+  max-width: min(280px, 100%);
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 8px 9px;
-  border: 1px solid #ded9ea;
+  border: 1px solid var(--o-line);
   border-radius: 13px;
-  background: #f8f7fb;
+  background: var(--o-surface-soft);
   text-align: left;
 }
 
@@ -5612,7 +5612,7 @@ button.team-activity-status__agent:hover { color: var(--o-accent); }
 }
 
 .chat-attachment-preview__details small {
-  color: #716a7b;
+  color: var(--o-ink-muted);
   font-size: var(--o-type-caption);
 }
 
@@ -5624,7 +5624,11 @@ button.team-activity-status__agent:hover { color: var(--o-accent); }
   padding: 0;
   border-radius: 50%;
   background: transparent;
-  color: #615b6c;
+  color: var(--o-ink-muted);
+}
+.factory-chat__composer .chat-attachment-preview__remove:hover {
+  background: var(--o-hover-surface);
+  color: var(--o-ink);
 }
 
 .factory-chat__composer button,
@@ -6531,6 +6535,13 @@ body.factory-pane-resizing .factory-rail,
   display: grid;
   gap: 4px;
 }
+
+/* ADR-496: the Claude Code model card's Billing choice and the cloud's names. */
+.factory-runtime-actions .factory-runtime-billing { grid-column: 1 / -1; display: grid; min-width: 0; gap: 10px; }
+.factory-runtime-billing small { color: var(--o-ink-muted); font-size: var(--o-type-caption); line-height: 1.6; }
+.factory-runtime-billing__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 10px; }
+.factory-runtime-billing__fields small { grid-column: 1 / -1; }
+.factory-runtime-billing__fields input[aria-invalid="true"] { border-color: var(--o-danger); }
 
 .factory-runtime-actions .factory-runtime-context-preference {
   grid-column: 1 / -1;

@@ -51,6 +51,8 @@ The first build downloads dependencies, builds the app and its local service, an
 2. If the Agent has no model yet, select **Connect** on the first screen and choose one.
 3. Describe what you're building and follow the steps, skipping any you don't need. For a quick change, select **Leave the guide** and ask in **Project Chat**.
 
+In **Project Chat**, select **Approve for me** next to **+** to manage [automatic tool approvals for this project](docs/guides/working-with-the-agent.md#tool-permissions).
+
 [Your first project](docs/get-started/first-project.md) walks through it. If you have a signed release, see [Install a signed release](docs/get-started/install.md#install-a-signed-release).
 
 ## Documentation

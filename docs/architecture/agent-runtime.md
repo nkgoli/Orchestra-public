@@ -74,7 +74,7 @@ When an agent wants to use a tool that needs permission, Orchestra shows the req
 
 - **Allow once** allows this request.
 - **Deny** refuses it.
-- **Approve for me**, when offered, allows that agent's tool requests for the rest of its current Task turn.
+- **Allow this turn**, when offered, allows that agent's tool requests for the rest of its current Task turn.
 
 Agents can't grant themselves authority. A subagent can't create Tasks, and no agent can change Orchestra's limits.
 

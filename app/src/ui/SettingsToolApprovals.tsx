@@ -70,14 +70,14 @@ export function SettingsToolApprovals({ bootstrap, scope }: {
             <label className="settings-row__label" htmlFor="project-tool-approval">Approve for this project</label>
             <p id={descriptionId} className="settings-row__help">Automatically approve eligible tool requests from all agents
               working on Tasks in <strong>{scope.projectName}</strong>. This includes pending requests and future Tasks,
-              even after you restart Orchestra. Turn it off here or in Chat.</p>
+              even after you restart Orchestra. You can also change it with <strong>Approve for me</strong> next to <strong>+</strong> in Project Chat.</p>
           </div>
           <input type="checkbox" className="settings-switch" id="project-tool-approval" checked={approval.enabled}
             aria-describedby={descriptionId} disabled={saving} onChange={event => void save(event.target.checked)} />
         </div>
       </div>}
     {notice && <p role="status">{notice}</p>}
-    <p className="settings-footnote">This setting is off by default. Your choices for individual turns and the wait for
-      unanswered requests still apply when it’s off. Release approvals and regular Manager conversations stay separate.</p>
+    <p className="settings-footnote">Off by default. Turning this off keeps existing turn approvals and the timer for
+      unanswered requests. Release approvals and regular Manager conversations stay separate.</p>
   </section>;
 }

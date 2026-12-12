@@ -1,24 +1,45 @@
 .project-folder-selector { position: relative; font-size: var(--o-type-ui); margin-block: 8px; }
-.project-folder-selector summary { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 10px; cursor: pointer; list-style: none; border: 1px solid var(--o-line); border-radius: 8px; }
+.project-folder-selector summary { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 6px 10px; cursor: pointer; list-style: none; border: 1px solid var(--o-line); border-radius: 8px; }
 .project-folder-selector summary::-webkit-details-marker { display: none; }
 .project-folder-selector summary:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.project-folder-selector summary svg { flex: none; }
+.project-folder-selector details[open] > summary svg:last-child { transform: rotate(180deg); }
 .project-folder-selector__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-folder-selector__menu { position: absolute; bottom: 100%; left: 0; z-index: 10; min-width: 230px; max-width: min(340px, 90vw); padding: 8px; border: 1px solid var(--o-line); border-radius: 10px; background: var(--o-surface); box-shadow: var(--o-shadow); }
+.project-folder-selector__menu {
+  position: absolute;
+  z-index: 10;
+  bottom: min(calc(100% + 6px), 116px);
+  inset-inline-start: clamp(0px, 25%, calc(100% - 320px));
+  box-sizing: border-box;
+  width: min(320px, 100%);
+  max-height: min(40vh, 340px);
+  padding: 6px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+  background: var(--o-surface);
+  box-shadow: var(--o-shadow);
+}
+.project-folder-selector__current { display: block; margin: 6px 10px; padding-bottom: 8px; border-bottom: 1px solid var(--o-line); color: var(--o-ink); }
 .project-folder-selector__menu button { display: block; width: 100%; min-height: 36px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--o-ink); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.project-folder-selector__menu button:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
 .project-folder-selector__menu button:hover:not(:disabled) { background: var(--o-surface-soft); }
 .project-folder-selector__menu button:disabled { cursor: default; opacity: 0.6; }
-.project-folder-selector__menu p { margin: 8px; color: var(--o-ink-muted); }
-/*
- * P10COMPOSER-01: in the message box the folder is a chip in the toolbar. Its menu opens above it, and
- * opening progress or a failure shows on its own line inside the box.
- */
+.project-folder-selector__menu p { margin: 8px 10px; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+/* Anchor the popup to the whole composer so it stays within a narrow conversation pane. */
 .factory-chat__tools .project-folder-selector { display: contents; }
-.factory-chat__tools .project-folder-selector > details { position: relative; min-width: 0; }
-.factory-chat__tools .project-folder-selector summary { min-height: 28px; padding: 3px 8px; border: 0; border-radius: 999px; color: var(--o-ink-muted); font-size: 12px; }
+.factory-chat__tools .project-folder-selector > details { flex: 1 1 40px; min-width: 0; }
+.factory-chat__tools .project-folder-selector summary { display: flex; width: fit-content; min-height: 32px; padding: 3px 8px; border: 0; border-radius: 999px; color: var(--o-ink-muted); font-size: 13px; }
 .factory-chat__tools .project-folder-selector summary:hover,
 .factory-chat__tools .project-folder-selector details[open] > summary { background: var(--o-hover-surface); color: var(--o-ink); }
 .factory-chat__tools .project-folder-selector__label { max-width: 18ch; }
-.factory-chat__tools .project-folder-selector > :not(details) { order: 2; flex: 1 0 100%; margin: 4px 2px 0; font-size: 12px; }
+.factory-chat__tools .project-folder-selector > :not(details) { order: 2; flex: 1 0 100%; min-width: 0; margin: 4px 0 0; font-size: 12px; overflow-wrap: anywhere; }
 .factory-chat__composer .project-folder-selector__menu button { display: block; min-width: 0; font-weight: 400; background: transparent; color: var(--o-ink); }
 .factory-chat__composer .project-folder-selector__menu button:hover:not(:disabled) { background: var(--o-surface-soft); }
 .factory-chat__composer .project-folder-selector__menu button:disabled { background: transparent; cursor: default; }
+@container composer (max-width: 400px) {
+  .factory-chat__tools .project-folder-selector summary { gap: 1px; padding-inline: 4px; }
+  .factory-chat__tools .project-folder-selector__label { display: none; }
+}
