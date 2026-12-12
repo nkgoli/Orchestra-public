@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
-import { parseProjectToolPermissionState } from "@orchestra/schemas/wire/tool-permissions";
+import { projectDecisionInbox } from "../../../dist/composition/sidecar/decision-inbox.js";
+import { parseProjectDecisionInbox, parseProjectToolPermissionState } from "@orchestra/schemas/wire/tool-permissions";
 import { NativeToolPermissionDirectory } from "../../../dist/infrastructure/runtime/native-tool-permissions.js";
 import { registerToolPermissionRoutes } from "../../../dist/transport/tool-permission-routes.js";
 import { createNativeToolPermissions } from "../../../../integrations/acp/runtime-host/native-tool-permissions.js";
@@ -78,7 +79,14 @@ const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the
   });
   registerToolPermissionRoutes(server, {
     authorize: (_subject, project) => ["project-a", "project-b"].includes(project),
-    list: (tenantId, projectId) => directory.list(tenantId, projectId),
+    decisionInbox: async (tenantId, projectId) => projectDecisionInbox({
+      projectId, paused: projectId === "project-b", permissions: directory.observed(tenantId, projectId), agentName: () => "Maya",
+      questions: [{ questionId: "q1", question: "Which version?" }],
+      deadlines: [{ kind: "question", id: "q1", decidesAt: "2026-11-06T22:00:00.000Z" }],
+      tasks: [{ id: "stalled", title: "Review" }, { id: "waiting", title: "Waiting" },
+        { id: "transfer", title: "Reassign", takeover: {} }], needsYou: new Set(["stalled", "transfer"]), yourTasks: [],
+    }),
+    list: (tenantId, projectId) => directory.list(tenantId, projectId, undefined, async () => true),
     autoApprovals: (tenantId, projectId) => directory.autoApprovals(tenantId, projectId),
     stopAutoApproval: (tenantId, projectId, id) => directory.stopAutoApproval(tenantId, projectId, id),
     decide: (tenantId, projectId, id, decision) => directory.decide(tenantId, projectId, id, decision, async observed => {
@@ -87,12 +95,37 @@ const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the
     }),
   });
   const route = project => "/projects/" + project + "/tool-permissions";
+  const index = "/projects/project-a/decision-inbox";
+  directory.setProjectApproval("local", "project-a", { enabled: true, version: 1 });
+  const unobserved = await server.inject(index);
+  assert.equal(unobserved.statusCode, 200);
+  assert.equal(unobserved.json().items.some(item => item.kind === "permission"), false,
+    "a passive read never lists the host or starts an approval");
+  await new Promise(setImmediate);
+  assert.equal(permissions.list().length, 1);
+  assert.equal(scheduledApprovals.size, 0);
+  directory.setProjectApproval("local", "project-a", { enabled: false, version: 2 });
   const list = await server.inject(route("project-a"));
   assert.equal(list.statusCode, 200);
   assert.equal(list.headers["cache-control"], "no-store");
   const [view] = list.json();
   assert.equal(view.tool, "Edit files");
   assert.equal(view.details, "src/example.js");
+  assert.deepEqual(directory.observed("local", "project-a", new Set(["other"])), []);
+  assert.equal("details" in directory.observed("local", "project-a")[0], false);
+  const response = await server.inject(index);
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers["cache-control"], "no-store");
+  const { items } = parseProjectDecisionInbox(response.json(), "project-a");
+  assert.deepEqual(items.map(item => item.kind), ["question", "recovery", "takeover", "permission"]);
+  assert.equal(items[0].deadline, "2026-11-06T22:00:00.000Z");
+  assert.equal(items[3].id, view.permissionId);
+  assert.equal(response.body.includes("src/example.js"), false);
+  assert.throws(() => parseProjectDecisionInbox(response.json(), "project-b"));
+  assert.equal((await server.inject("/projects/project-b/decision-inbox")).json().items[0].deadline, undefined);
+  assert.equal((await server.inject("/projects/unknown/decision-inbox")).statusCode, 404);
+  assert.equal((await server.inject({ url: index, headers: { "x-fixture-agent": "1" } })).statusCode, 404);
+  assert.equal(permissions.list().length, 1);
   assert.equal(view.agentId, "codex.sub-aaaa");
   assert.deepEqual((await server.inject(route("project-b"))).json(), []);
   assert.equal((await server.inject({ url: route("project-a"), headers: { "x-fixture-agent": "1" } })).statusCode, 404);
@@ -106,6 +139,7 @@ const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the
   assert.equal(permissions.list().length, 1);
   current = true;
   assert.deepEqual((await decide("project-a", view.permissionId, "allow")).json(), { status: "recorded" });
+  assert.deepEqual(directory.observed("local", "project-a"), [], "answered prompts leave the inbox immediately");
   assert.equal((await pending).decision, "allow");
   assert.deepEqual((await decide("project-a", view.permissionId, "allow")).json(), { status: "recorded" });
   assert.deepEqual((await decide("project-a", view.permissionId, "deny")).json(), { status: "conflict" });
@@ -224,9 +258,15 @@ const verifyDefaultApproval = () => assertContractCase("UI-125/NFR-SEC-001: an u
   } });
 
   const pending = ask();
+  const timerCount = timers.size;
+  assert.deepEqual(directory.observed("local", "project"), []);
+  assert.equal(timers.size, timerCount, "the inbox never starts a permission timer");
   await advance(2_000);
   const [prompt] = parseProjectToolPermissionState({ requests: await list(), autoApprovals: [] }).requests;
   assert.equal(prompt.autoApproveAt, new Date(now + waitMs).toISOString());
+  const scheduled = timers.size;
+  assert.equal(directory.observed("local", "project")[0].autoApproveAt, prompt.autoApproveAt);
+  assert.equal(timers.size, scheduled, "a passive read cannot reschedule the decision");
   assert.deepEqual(await list(), [prompt], "refreshes preserve the original timer");
   const [{ turnId }] = permissions.list({ includeTurn: true });
   assert.deepEqual(permissions.decide({ permissionId: prompt.permissionId, turnId, decision: "allowTurn", automatic: true }),
