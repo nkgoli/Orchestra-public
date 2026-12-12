@@ -16,6 +16,7 @@ import {
   committedHumanRequirementDecision,
   managerActivityProvisionalId,
   managerResponseContent,
+  createActivationSnapshotReaders,
   createProjectSnapshotEventReader,
   projectJiraSources,
   readLatestRecoveryWorkItemStates,
@@ -185,6 +186,10 @@ export async function verifyStartupHistoryReplayContract() {
     assert.deepEqual(calls, [fixture.missing], "existing pending and consumed facts do not require per-message aggregate reads");
     assert.equal(result.counters.existingAttention, 130);
     assert.equal(result.counters.recreatedAttention, 1);
+    assert.ok(result.durationMs >= 0 && Object.keys(result.counters).length <= 12);
+    for (const name of ["interruptedWorkMs", "stateRecoveryMs", "roomProjectionMs", "attentionRecoveryMs", "commandReceiptsMs"]) {
+      assert.ok(result.counters[name] >= 0, name);
+    }
     for (const before of [fixture.saved[0], fixture.saved[1], fixture.saved.at(-1)]) {
       assert.deepEqual(await fixture.attention.read({ tenantId: "local", projectId: "welcome", sourceId: before.sourceId }), before,
         "retained status, version and authored payload are never reinterpreted or resurrected");
@@ -260,6 +265,65 @@ export async function verifyFilteredSnapshotReaderContract() {
   const event = (position, type = activityType, id = `record:${position}`, payload = {}) => ({
     id: `event:${position}`, aggregate: { type, id, sequence: position },
     projectFeed: { projectId: "project:filtered", position: String(position) }, payload,
+  });
+  await assertContractCase("NFR-PERF-001: a small activation read widens activity on demand, even at the same cursor", async () => {
+    const records = [event(1, "project"), event(2), event(3), event(4), event(5)];
+    const fixture = filteredSnapshotFixture(records);
+    const read = createProjectSnapshotEventReader({ events: fixture.events, pageLimit: 3, activityCapacity: 5 });
+    const projectId = "project:filtered";
+    const small = await read({ projectId, activityLimit: 1 });
+    assert.deepEqual(small.events.map(row => row.id), ["event:1", "event:5"]);
+    assert.equal(small.activityTruncated, true);
+    assert.deepEqual(fixture.calls.filter(row => row.kind === "tail").map(row => row.request.limit), [2]);
+    const wide = await read({ projectId });
+    assert.deepEqual(wide.events, records);
+    assert.equal(wide.activityTruncated, false);
+    fixture.calls.length = 0;
+    records.push(event(6));
+    await read({ projectId, activityLimit: 1 });
+    assert.deepEqual((await read({ projectId })).events, records);
+    assert.equal(fixture.calls.some(row => row.kind === "tail"), false, "a small read does not evict a previously expanded tail");
+  });
+  await assertContractCase("NFR-PERF-001: activation inherits a project fold, backfills chat once and catches up across concurrent appends", async () => {
+    const projectId = "project:filtered";
+    const room = (position, kind) => ({ ...event(position, "work_item_channel", "room"), schema: `orchestra.channel.${kind}.v2` });
+    const records = [event(1, "workItem", "first", { action: "assign" }), room(2, "checkpoint"), event(3),
+      event(4, "manager_hierarchy_command", "request"), room(5, "delta"), event(6)];
+    let backfills = 0;
+    const fixture = filteredSnapshotFixture(records, request => {
+      if (request.aggregateType === "work_item_channel" && ++backfills === 2) throw new Error("TEMPORARY_READ_FAILURE");
+    });
+    const { readSnapshotEvents: foreground, readRecoverySnapshotEvents: recovery } =
+      createActivationSnapshotReaders({ events: fixture.events, pageLimit: 1 });
+    const state = await recovery({ projectId });
+    assert.deepEqual(state.events.map(row => row.id), ["event:1", "event:4"]);
+    fixture.calls.length = 0;
+    assert.deepEqual(await foreground.readHeads("local", projectId, "manager_hierarchy_command"), [records[3]]);
+    assert.equal(fixture.calls[0].request.after, "6");
+    records.push(room(7, "delta"), event(8, "workItem", "first", { action: "start" }), event(9));
+    await assert.rejects(foreground({ projectId }), /TEMPORARY_READ_FAILURE/u);
+    const full = await foreground({ projectId });
+    assert.deepEqual(full.events, records, "no lost or duplicate checkpoint, delta, assignment or activity");
+    assert.ok(fixture.calls.filter(row => row.request.excludeAggregateType).every(row => Number(row.request.after) >= 6));
+    assert.deepEqual((await recovery({ projectId })).events.map(row => row.id), ["event:1", "event:4", "event:8"]);
+    assert.deepEqual((await foreground({ projectId })).events, records);
+  });
+  await assertContractCase("NFR-PERF-001: starting recovery during a foreground read never queues behind it", async () => {
+    const projectId = "project:filtered";
+    const records = [event(1, "workItem"), event(2)];
+    const fixture = filteredSnapshotFixture(records);
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const tail = fixture.events.readProjectFeedTail;
+    fixture.events.readProjectFeedTail = async request => { entered.resolve(); await release.promise; return tail(request); };
+    const { readSnapshotEvents: foreground, readRecoverySnapshotEvents: recovery } = createActivationSnapshotReaders({ events: fixture.events });
+    const first = foreground({ projectId });
+    await entered.promise;
+    try {
+      const page = await recovery({ projectId });
+      assert.deepEqual(page.events, [records[0]]);
+      assert.equal(fixture.calls.at(-1).request.after, "2");
+    } finally { release.resolve(); }
+    assert.deepEqual((await first).events, records);
   });
   await assertContractCase("PM-124/NFR-PERF-001: Manager head reads use a current, isolated snapshot plus new typed records", async () => {
     const records = [event(1, "workItem", "first"), event(2, "workItem", "second"), event(3, "manager_hierarchy_command", "one"), event(4)];

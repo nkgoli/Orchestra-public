@@ -1423,6 +1423,10 @@ export class LocalCodingAgentWorkExecutor
       throw new Error("LOCAL_CODING_EXECUTION_BINDING_MISSING");
     }
     validateBinding(input, assignment, taskContext, this.#options);
+    const { step } = taskWorkspacePreparationTiming(this.#options.diagnostics, this.#options.now, {
+      projectId: input.projectId, workItemId: input.workItemId, journeyId: input.journeyId, attemptId: assignment.attemptId,
+      ...(taskContext.assignmentGeneration === undefined ? {} : { assignmentGeneration: taskContext.assignmentGeneration }),
+    });
     const validateWorkspaceAuthority = async () => {
       if ((taskContext.executionContract?.git ?? taskContext.managerTask?.git) === undefined) return;
       await this.#options.agentBridge?.validateTaskAuthority?.({
@@ -1430,8 +1434,10 @@ export class LocalCodingAgentWorkExecutor
         agentId: assignment.agentId, attemptId: assignment.attemptId, executorId: assignment.executorId,
       });
     };
-    await validateWorkspaceAuthority();
-    const recovery = input.recovery === undefined ? undefined : await this.recoveryRecord(taskContext);
+    if (taskContext.executionContract?.git ?? taskContext.managerTask?.git) {
+      await step("validateExecutionAuthority", validateWorkspaceAuthority);
+    }
+    const recovery = input.recovery === undefined ? undefined : await step("restoreExecution", () => this.recoveryRecord(taskContext));
     if (input.recovery === "continuation" && (recovery?.phase !== "waiting" || input.managerResponse === undefined)) {
       throw new Error("TASK_RECOVERY_CONTINUATION_NOT_WAITING");
     }
@@ -1469,7 +1475,7 @@ export class LocalCodingAgentWorkExecutor
     if (lease === null) throw new Error("LOCAL_CODING_WORKSPACE_LEASE_MISSING");
     const firstPacketForAttempt = input.recovery === undefined && input.managerResponse === undefined &&
       !this.#providerEnteredAttempts.has(assignment.attemptId) &&
-      (await this.#options.workspace.readRecovery(input.workItemId))?.assignment.attemptId !== assignment.attemptId;
+      (await step("readExecutionRecovery", () => this.#options.workspace.readRecovery(input.workItemId)))?.assignment.attemptId !== assignment.attemptId;
     const priorConversation = recovery ?? lease.retryPredecessor;
     const profileDigest = providerProfileDigest(this.#options);
     // ADR-444: only a newly authorized attempt leaves rejected native history
@@ -1492,14 +1498,15 @@ export class LocalCodingAgentWorkExecutor
           workReceiptId: `work-receipt:${priorConversation.assignment.attemptId}`, profileDigest,
         }
       : { attemptId: assignment.attemptId, workReceiptId: `work-receipt:${assignment.attemptId}`, profileDigest };
-    if (input.recovery !== "reconnect") await this.#options.workspace.prepareExecution(lease, async attemptId => {
+    if (input.recovery !== "reconnect") await step("prepareExecution", () => this.#options.workspace.prepareExecution(lease, async attemptId => {
       if (this.#options.quiesceAttempt === undefined) throw new Error("ACP_PROCESS_OWNERSHIP_UNAVAILABLE");
       await this.#options.quiesceAttempt(attemptId, input.workItemId);
-    }, validateWorkspaceAuthority);
+    }, validateWorkspaceAuthority));
     // ADR-388: a new attempt after a stopped one is told how many of its predecessor's tool calls never returned a result.
     const predecessorAttemptId = input.recovery === undefined ? lease.retryPredecessor?.assignment.attemptId : undefined;
     const unknownOutcomes = predecessorAttemptId === undefined || predecessorAttemptId === assignment.attemptId ? 0
-      : await this.#options.unknownOperationOutcomes?.(predecessorAttemptId).catch(() => undefined);
+      : this.#options.unknownOperationOutcomes === undefined ? undefined
+      : await step("readPredecessorOutcomes", () => this.#options.unknownOperationOutcomes!(predecessorAttemptId)).catch(() => undefined);
     const assignedInputAttachments = taskContext.managerTask?.inputAttachments ?? [];
     if (
       assignedInputAttachments.length > 0 &&
@@ -1510,7 +1517,7 @@ export class LocalCodingAgentWorkExecutor
     const materializedInputAttachments =
       recovery !== undefined ? recovery.prepared.task.inputAttachments ?? [] : assignedInputAttachments.length === 0
         ? []
-        : await materializeProjectInputs(
+        : await step("materializeInputs", () => materializeProjectInputs(
             this.#options.projectInputAttachments!,
             {
               projectId: input.projectId,
@@ -1520,7 +1527,7 @@ export class LocalCodingAgentWorkExecutor
               references: assignedInputAttachments,
               coordinate: { kind: "attachment" },
             },
-          );
+          ));
     let effectiveTaskContext: ManagedWorkTaskContext = {
       ...taskContext,
       ...(materializedInputAttachments.length === 0
@@ -1546,7 +1553,8 @@ export class LocalCodingAgentWorkExecutor
         counters: { bytes: attachment.byteLength, attachments: 1 },
       }).catch(() => undefined);
     }
-    if (input.recovery !== "reconnect" && this.#options.taskWorkingSetContinuity !== undefined) {
+    const continuityService = this.#options.taskWorkingSetContinuity;
+    if (input.recovery !== "reconnect" && continuityService !== undefined) {
       let continuity: Awaited<ReturnType<
         TaskWorkingSetContinuityPort["restore"]
       >>;
@@ -1558,7 +1566,7 @@ export class LocalCodingAgentWorkExecutor
         maximumTokens: 8_192,
       };
       try {
-        continuity = await this.#options.taskWorkingSetContinuity.restore(restoreInput);
+        continuity = await step("restoreWorkingSet", () => continuityService.restore(restoreInput));
         if (continuity.status === "capacityBlocked") {
           const requiredTokens = continuity.requiredTokens;
           const validAllowance = Number.isSafeInteger(requiredTokens) && requiredTokens > 0;
@@ -1568,9 +1576,9 @@ export class LocalCodingAgentWorkExecutor
             } });
           // This allowance measures restored packet context, not the provider's
           // token budget. Restore once more without dropping the safe minimum.
-          if (validAllowance) continuity = await this.#options.taskWorkingSetContinuity.restore({
+          if (validAllowance) continuity = await step("restoreWorkingSet", () => continuityService.restore({
             ...restoreInput, maximumTokens: Math.max(restoreInput.maximumTokens, requiredTokens),
-          });
+          }));
           if (continuity.status === "capacityBlocked") {
             await record(this.#options.diagnostics, "warning", "TASK_WORKING_SET_CAPACITY_WARNING", input,
               "CAPACITY_RETRIEVAL_REQUIRED");
@@ -1625,7 +1633,7 @@ export class LocalCodingAgentWorkExecutor
     }
     const baseline = effectiveTaskContext.projectBaseline;
     if (input.recovery !== "reconnect" && baseline?.linkedTaskHandoff) {
-      const linkedTaskHandoff = await observeHandoffInputs(baseline.linkedTaskHandoff, lease.path);
+      const linkedTaskHandoff = await step("observeHandoffInputs", () => observeHandoffInputs(baseline.linkedTaskHandoff!, lease.path));
       if (linkedTaskHandoff !== baseline.linkedTaskHandoff) {
         const updated = { ...baseline, linkedTaskHandoff };
         effectiveTaskContext = { ...effectiveTaskContext, projectBaseline: {
@@ -1639,10 +1647,11 @@ export class LocalCodingAgentWorkExecutor
     );
     let resolvedContext = compiledContext;
     try {
-      if (this.#options.taskContext !== undefined) {
-        resolvedContext = await this.#options.taskContext.resolve(effectiveTaskContext, input.planVersion, compiledContext);
+      const taskContextService = this.#options.taskContext;
+      if (taskContextService !== undefined) {
+        resolvedContext = await step("resolveTaskContext", () => taskContextService.resolve(effectiveTaskContext, input.planVersion, compiledContext));
       }
-      const reviewSubject = await this.#options.workspace.reviewSubject(lease);
+      const reviewSubject = await step("resolveReviewSubject", () => this.#options.workspace.reviewSubject(lease));
       if (reviewSubject !== undefined) resolvedContext = { ...resolvedContext, reviewSubject };
     } catch (error) {
       // Missing/revoked input must also invalidate opaque provider context.
@@ -1654,11 +1663,12 @@ export class LocalCodingAgentWorkExecutor
     const runtimeBinding = { tenantId: effectiveTaskContext.scope.tenantId, projectId: input.projectId,
       taskId: effectiveTaskContext.workItemId, attemptId: assignment.attemptId,
       workReceiptId: `work-receipt:${assignment.attemptId}` };
+    const agentBridge = this.#options.agentBridge;
     const bridgeSession =
-      this.#options.agentBridge === undefined ||
+      agentBridge === undefined ||
       this.#bridgeAttemptId === assignment.attemptId
         ? undefined
-        : await this.#options.agentBridge.provision({
+        : await step("provisionBridge", () => agentBridge.provision({
             helperBindingDigest: profileDigest,
             task: effectiveTaskContext,
             resolved: resolvedContext,
@@ -1687,13 +1697,13 @@ export class LocalCodingAgentWorkExecutor
               leaseGeneration: assignment.fence,
               fence: assignment.fence,
             },
-          });
+          }));
     if (bridgeSession !== undefined) {
       this.#bridgeAttemptId = assignment.attemptId;
       this.#bridgeBearerToken = bridgeSession.bearerToken;
-    } else if (this.#bridgeAttemptId === assignment.attemptId) {
+    } else if (this.#bridgeAttemptId === assignment.attemptId && agentBridge?.refresh !== undefined) {
       try {
-        await this.#options.agentBridge?.refresh?.({
+        await step("refreshBridge", () => agentBridge.refresh!({
           helperBindingDigest: profileDigest,
           task: effectiveTaskContext,
           resolved: resolvedContext,
@@ -1706,7 +1716,7 @@ export class LocalCodingAgentWorkExecutor
                 runtimeKind: this.#options.profile.runtimeKind,
                 configuredModel: this.#options.profile.target.configuredModel,
               }),
-        });
+        }));
       } catch (error) {
         await this.#clearProviderSession();
         throw error;

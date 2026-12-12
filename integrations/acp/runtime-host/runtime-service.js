@@ -552,7 +552,13 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       const fingerprint = runtimeServiceDigest(params);
       if (prior) {
         if (prior.fingerprint !== fingerprint) throw runtimeServiceError("ACP_RUNTIME_SESSION_CHANGED");
-        return prior.result;
+        // Keep the original session receipt. Its startup timing belongs only to
+        // the caller that prepared the session, never a reconnect or replay.
+        const receipt = await prior.result;
+        if (!receipt?.preparationTiming) return receipt;
+        const cached = { ...receipt };
+        delete cached.preparationTiming;
+        return cached;
       }
       const result = hostRequest(method, params, startupTimeoutMs);
       sessions.set(params.sessionKey, { fingerprint, result });

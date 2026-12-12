@@ -75,6 +75,20 @@ The replay measures the warm active Task list, observed Task memory and a Manage
 
 Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching Task and attempt IDs contribute to the combined measurement. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
 
+### Compare project activation
+
+Use the saved service build and project ID above to replay the startup reads for a project with a configured Manager.
+
+```powershell
+npm.cmd run benchmark:activation -- --database "$HOME\.orchestra\orchestra.db" --project $project --baseline service/.live-evidence/continuity-before --rounds 3
+```
+
+Each round creates fresh readers for both builds and alternates which runs first. The benchmark pins one project position, opens the database read-only and stops on a difference in the compared results. Pass `--position` to repeat that snapshot. The settlement step covers only groups whose work items are all closed. The report counts excluded groups and measures subsequent history loading separately.
+
+`totalMs` sums the measured reads, projections and closed-group settlement. It excludes application launch, rendering, agent execution and model requests. The operating system may cache disk reads between rounds.
+
+For a live start, inspect the stage counters on `PROJECT_STARTUP_RECONCILIATION_COMPLETED` and `PROJECT_ACTIVATION_ATTENTION_RELEASED`. The latter includes time spent waiting for recovery, so the durations can overlap. Follow a Task attempt through `TASK_WORKSPACE_PREPARATION_STAGE` and `PERSISTENT_BACKEND_START_FINISHED` to distinguish receipt checks, context preparation, bridge setup and provider session startup. A reused session may have no new preparation timings.
+
 ### Measure parallel checks and turn waits
 
 Use the saved build above as the serial baseline. Set `$repo` to a local repository. The benchmark pins its current commit, runs three fixed read-only Git inspections in both builds, alternates the order for ten pairs and checks the full output hashes. It measures the check runner and Git processes. It excludes checkout creation, the native command wrapper, project builds and model calls.

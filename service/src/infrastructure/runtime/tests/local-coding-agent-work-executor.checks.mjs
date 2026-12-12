@@ -2355,7 +2355,7 @@ export async function verifyContract() {
     const now = () => "2026-10-06T20:00:00.000Z";
     const store = new LocalTaskRuntimeRecoveryStore(join(root, "task-recovery"), "welcome");
     const configurations = [], turns = [], provisions = [], quiesced = [], bridgeBindings = [], prompts = [], counted = [];
-    const unknownByAttempt = new Map();
+    const unknownByAttempt = new Map(), preparation = [];
     const pools = [], executors = [];
     let leaseRestores = 0;
     const create = (providerProfileId) => {
@@ -2366,6 +2366,10 @@ export async function verifyContract() {
       const executor = new LocalCodingAgentWorkExecutor({
         profile: repairProfile(), agentId: "eli", lineageId: "lineage:eli", executorId: "executor:codex:eli",
         providerProfileId, workspace, parentEnvironment: {}, now,
+        diagnostics: { async record(event) {
+          if (event.code === "TASK_WORKSPACE_PREPARATION_STAGE") preparation.push(event);
+          if (event.stage === "workspacePreparation:readPredecessorOutcomes") throw new Error("observer offline");
+        } },
         quiesceAttempt: async attemptId => { quiesced.push(attemptId); },
         unknownOperationOutcomes: async attemptId => { counted.push(attemptId); return unknownByAttempt.get(attemptId) ?? 0; },
         agentBridgeEndpoint: () => "http://127.0.0.1:49152",
@@ -2469,6 +2473,7 @@ export async function verifyContract() {
 
       await historicalPacket(original);
       assert.deepEqual(counted, [], "a first attempt has no predecessor to report");
+      assert.equal(preparation.some(event => event.stage === "workspacePreparation:readPredecessorOutcomes"), false);
       assert.equal(prompts[0].startsWith("[Orchestra]"), false);
       // ADR-388: the stopped predecessor sent two tool calls whose results never came back.
       unknownByAttempt.set(assignment.attemptId, 2);
@@ -2478,6 +2483,14 @@ export async function verifyContract() {
       assert.equal((await changedOwner.executor.execute({ ...executionInput, assignment: replacement,
         taskContext: { ...context, assignmentGeneration: 2 } })).disposition, "question");
       assert.deepEqual(counted, [assignment.attemptId]);
+      for (const stage of ["readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "resolveReviewSubject", "provisionBridge"]) {
+        const trace = preparation.filter(event => event.stage === "workspacePreparation:" + stage && event.attemptId === replacement.attemptId);
+        assert.deepEqual(trace.map(event => event.outcome), ["started", "succeeded"], stage);
+        assert.equal(trace[1].durationMs, 0, "fixture clock is fixed");
+        assert.equal(trace[1].workItemId, executionInput.workItemId);
+        assert.equal(trace[1].assignmentGeneration, "2");
+        assert.doesNotMatch(JSON.stringify(trace), /fixture-only|kept\.txt|provider-profile:chosen-next|observer offline/u);
+      }
       assert.ok(prompts.at(-1).startsWith(`${unknownOutcomeNotice(2)}\n`), "the retried attempt is told before it continues");
       const selected = configurations.at(-1);
       assert.equal(selected.providerProfileId, "provider-profile:chosen-next");

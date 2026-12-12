@@ -107,15 +107,16 @@ export async function applyAndVerifySessionPreferences(
   handle,
   preferences,
 ) {
-  let status = await runtime.getStatus({ handle });
+  // ACPX's model write resolves and flushes the retained control session itself.
+  // Only the inventory after that write can describe the selected model's controls.
   if (preferences.model !== undefined) {
     await runtime.setConfigOption({
       handle,
       key: "model",
       value: preferences.model,
     });
-    status = await runtime.getStatus({ handle });
   }
+  let status = await runtime.getStatus({ handle });
   // Model restoration can change the adapter's control list. Never apply aliases
   // cached before that transition (or before another preference changed it).
   const requested = [];

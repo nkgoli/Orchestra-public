@@ -145,6 +145,29 @@ function fixture(contextOverride = {}, retryFailure, { execution, checkout } = {
 
 /** Run delegation, recovery, settlement, pagination, and context-view contracts. */
 export async function verifyContract() {
+  await assertContractCase("NFR-PERF-001: closed requests share one project read without skipping a new submission or fabricating a wake", async () => {
+    const f = fixture(), closed = [], joins = [];
+    for (const key of ["first", "second", "third"]) {
+      const [id] = (await f.delegate([assignment(key, "worker-a")], key)).taskIds;
+      await f.ownerClose(id);
+      closed.push(id);
+    }
+    let projectReads = 0;
+    const individual = [];
+    const lifecycle = f.lifecycle({
+      projectWork: async () => { projectReads++; return f.allWork(); },
+      workItems: { read: async (...args) => { individual.push(args[0]); return f.workItems.read(...args); } },
+      requestSettled: async (_group, tasks) => { joins.push(tasks.map(({ id }) => id)); },
+    });
+    assert.deepEqual(await f.reconcile(lifecycle), new Set(closed));
+    assert.equal(projectReads, 1);
+    assert.deepEqual(individual, []);
+    assert.deepEqual(joins, []);
+    assert.deepEqual(await f.reconcile(lifecycle, closed[2]), new Set(closed));
+    assert.deepEqual(joins, [[closed[2]]]);
+    assert.ok(individual.includes(closed[2]));
+    assert.ok(!individual.includes(closed[0]));
+  });
   await assertContractCase("Explicit helper grants follow only the intended Task through dispatch and restart", async () => {
     const f = fixture();
     const result = await f.delegate([assignment("improve-search", "worker-a", { helperProfileIds: ["worker-b"] })]);
@@ -1616,6 +1639,28 @@ export async function verifyContract() {
     const profiles = Object.fromEntries(overview.team.subagentProfiles.map(profile => [profile.id, profile]));
     assert.equal(profiles["worker-a"].role, undefined);
     assert.equal(profiles["worker-a"].instructions, "Cite paths.");
+  });
+  await assertContractCase("PM-132: settling an already-submitted discussion peer never schedules an extra Manager join", async () => {
+    const f = fixture();
+    const { taskIds: [first, peer] } = await f.delegate([assignment("first", "worker-a"), assignment("peer", "worker-b")]);
+    await f.ownerClose(first);
+    await f.submit(peer);
+    const wakes = [];
+    const lifecycle = f.lifecycle({
+      workItems: {
+        async read(...args) {
+          const state = await f.workItems.read(...args);
+          if (!state?.executionContract) return state;
+          return { ...state, executionContract: { ...state.executionContract, deliberation: { sessionId: "discussion" } } };
+        },
+        completeManagedSubmission: (...args) => f.workItems.completeManagedSubmission(...args),
+      },
+      requestSettled: async () => { wakes.push("request"); },
+      taskSettled: async () => { wakes.push("task"); },
+    });
+    assert.deepEqual(await f.reconcile(lifecycle, first), new Set([first, peer]));
+    assert.equal((await f.workItems.read(peer, workAuthority)).lifecycle, "CLOSED");
+    assert.deepEqual(wakes, []);
   });
   await assertContractCase("ADR-279/292: the pass that ends a request's last Task reports one join, including a one-Task request", async () => {
     const f = fixture({}, undefined, undefined, true);

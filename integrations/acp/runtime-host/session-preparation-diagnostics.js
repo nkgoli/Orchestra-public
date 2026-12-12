@@ -1,4 +1,18 @@
 /** Classify session preparation failures into content-free stage and recovery reasons while retaining the original cause only for internal error chaining. */
+/** Time consecutive startup steps without recording any session or provider identifiers. */
+export function sessionPreparationTimer(now = () => performance.now()) {
+  const counters = {};
+  let previous = Math.floor(now());
+  return {
+    counters,
+    mark(key) {
+      const current = Math.max(previous, Math.floor(now()));
+      counters[key] = current - previous;
+      previous = current;
+    },
+  };
+}
+
 /** NFR-SUP-001: content-free preparation coordinates; never serialize the cause. */
 export class SessionPreparationFailure extends Error {
   /** Map the preparation stage and recognized failure signature to the closed diagnostic reason vocabulary. */

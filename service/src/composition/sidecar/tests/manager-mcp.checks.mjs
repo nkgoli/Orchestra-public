@@ -359,7 +359,9 @@ export async function verifyContract() {
     assert.equal(activated.status, 200, await activated.clone().text());
     const failure = await failed.promise;
     assert.equal(failure.reasonCode, "PROJECT_RUNTIME_PROVIDER_PROFILE_UNAVAILABLE");
-    assert.deepEqual(failure.counters, { activationAttempt: 1, retryAfterSeconds: 30 }, "ADR-373's timed start retry applies again");
+    const { recoveryWaitMs, bindingsMs, runtimeDiscoveryMs, ...retry } = failure.counters;
+    assert.ok([recoveryWaitMs, bindingsMs, runtimeDiscoveryMs].every(ms => ms >= 0));
+    assert.deepEqual(retry, { activationAttempt: 1, retryAfterSeconds: 30 }, "ADR-373's timed start retry applies again");
     assert.equal(diagnostics.records.some(event => event.code === "MANAGER_HUMAN_PREPARATION_FAILED"), false, "a shared failure is not a warning");
     assert.equal(diagnostics.records.some(event => event.code === "PROJECT_ACTIVATION_ATTENTION_RELEASED" && event.projectId === "shared"), false,
       "the project does not start, so no wake-up runs against the failed runtime");
