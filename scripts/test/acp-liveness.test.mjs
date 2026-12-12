@@ -5,6 +5,67 @@ import { ActivityDeadline, ModelStreamActivity } from "../../integrations/acp/ru
 import { AcpModelIdle, portableModelIdleApplies } from "../../integrations/acp/runtime-host/acp-model-idle.js";
 import { runtimeLimits } from "../../integrations/acp/runtime-host/runtime-limits.js";
 import { fakeDeadlineClock } from "../../testkit/src/fake-command-process.mjs";
+import { RuntimeServiceState } from "../../integrations/acp/runtime-host/runtime-service-state.js";
+import { turnTimingReport } from "../turn-timing.mjs";
+
+test("FR-RUNTIME-008: terminal timings count concurrent waits once and mark unobserved gaps as quiet", async () => {
+  let now = 0;
+  const state = new RuntimeServiceState({ binding: {}, now: () => now, timingNow: () => now });
+  const identity = { sessionKey: "session", requestId: "request" };
+  const send = event => state.observe({ kind: "turn.event", ...identity, event });
+  const sample = stream => send({ type: "text_delta", text: "sensitive-content", stream });
+  const tool = (toolCallId, status) => send({ type: "tool_call", toolCallId, status });
+  const permission = status => state.observePrivateActivity({ ...identity,
+    activity: { type: "tool_call", toolCallId: "permission:secret", status } });
+  state.admitTurn(identity);
+  now = 500; send({ type: "status", tag: "turn_started" });
+  now = 600; sample("thought");
+  now = 700; sample("thought");
+  now = 3_700; sample("thought"); // A multi-second gap is not evidence of reasoning.
+  now = 3_800; sample("output");
+  now = 3_900; sample("output");
+  now = 4_000; tool("A", "pending");
+  now = 4_050; tool("A", "in_progress");
+  now = 4_100; tool("B", "pending");
+  now = 4_200; permission("pending");
+  now = 4_300; tool("A", "completed");
+  now = 4_800; permission("completed");
+  now = 4_900; tool("B", "failed");
+  now = 5_000;
+  const terminal = state.observe({ kind: "turn.failure", ...identity, code: "MODEL_IDLE_TIMEOUT" });
+  assert.deepEqual(terminal.turnTiming, {
+    durationMs: 4_500, outputMs: 100, reasoningMs: 100, toolWaitMs: 300, permissionWaitMs: 600, quietMs: 3_400,
+    tools: 2, permissions: 1, outputEvents: 2, reasoningEvents: 3, firstOutputMs: 3_300, firstToolMs: 3_500,
+  });
+  assert.equal(JSON.stringify(state.events(0)).includes("permission:secret"), false);
+  assert.equal(terminal.payload.turnTiming, undefined);
+  assert.equal(state.observe({ kind: "turn.result", ...identity }).turnTiming, undefined, "late result cannot add a sample");
+  const record = { code: "ACP_TURN_TIMING", diagnosticId: "private", durationMs: 4500, counters: terminal.turnTiming };
+  const report = await turnTimingReport([record, record, { ...record, diagnosticId: "bad", durationMs: 1 }]);
+  assert.equal(report.turns, 1);
+  assert.equal(report.totals.quietMs, 3400);
+  assert.equal(report.firstOutputMs.median, 3300);
+  assert.equal(JSON.stringify(report).includes("private"), false);
+  assert.equal((await turnTimingReport([])).turns, 0);
+});
+
+test("FR-RUNTIME-008: no reported thought or visible output leaves silence unclassified on a successful turn", () => {
+  let now = 0;
+  const state = new RuntimeServiceState({ binding: {}, now: () => now, timingNow: () => now });
+  const identity = { sessionKey: "session", requestId: "normal" };
+  state.admitTurn(identity);
+  state.startTurn(identity);
+  now = 100;
+  state.observePrivateActivity({ ...identity, activity: { type: "tool_call", toolCallId: "mirrored", status: "pending" } });
+  now = 500;
+  state.observe({ kind: "turn.event", ...identity, event: { type: "status", tag: "usage_update" } });
+  now = 1_000;
+  const { turnTiming } = state.observe({ kind: "turn.result", ...identity, result: { status: "completed" } });
+  assert.equal(turnTiming.quietMs, 1000);
+  assert.equal(turnTiming.tools, 0);
+  assert.equal(turnTiming.reasoningMs, 0);
+  assert.equal(turnTiming.firstOutputMs, undefined);
+});
 
 /** Drain promise-only native clock responses without advancing either time source. */
 async function settleClock() { for (let turn = 0; turn < 16; turn += 1) await Promise.resolve(); }

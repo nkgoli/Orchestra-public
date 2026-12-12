@@ -46,13 +46,22 @@ export async function verifyContract() {
     assert.equal(await again.resumesFailure("project:one", "worker", "failure:new"), false, "a newer failure needs a new Resume");
     assert.equal(await again.resumes("project:one", "worker.sub-000000000001", "task:one", "attempt:old"), true);
     assert.equal(await again.resumes("project:one", "worker.sub-000000000001", "task:one", "attempt:new"), false, "a newer attempt is not covered");
+    const receipt = service => service.resumeReceipt("project:one", "worker.sub-000000000001", "task:one", "attempt:old");
+    const original = await receipt(again);
+    assert.ok(original);
+    assert.equal(await receipt(restarted), original, "the saved Resume keeps its identity");
     await again.update("project:one", "worker.sub-000000000001", { ...command, idempotencyKey: "pause:child" });
+    assert.equal(await receipt(again), undefined, "the child hold supersedes its profile's Resume");
     const cold = new AgentExecutionControlService(dependencies).projectedPause("project:one", (await snapshot()).reverse());
     assert.equal(cold("worker"), false, "the highest sequence wins, independent of arrival order");
     assert.equal(cold("worker.sub-000000000001"), true);
     assert.equal(cold("worker.sub-000000000002"), false);
     assert.equal(await again.paused("project:one", "worker.sub-000000000001"), true);
     assert.equal(await again.paused("project:one", "worker.sub-000000000002"), false, "one subagent hold does not stop its siblings");
+    await again.update("project:one", "worker.sub-000000000001", { ...command, expectedVersion: 1, paused: false,
+      idempotencyKey: "resume:child", resumeAttempts: [{ taskId: "task:one", attemptId: "attempt:old" }] });
+    assert.ok(await receipt(again));
+    assert.notEqual(await receipt(again), original, "new Resume of the same stopped attempt has its own identity");
     const delayed = Promise.withResolvers(), captured = Promise.withResolvers();
     const load = events.loadAggregate.bind(events); let delay = true;
     events.loadAggregate = async query => { const result = await load(query); if (delay) { delay = false; captured.resolve(); await delayed.promise; } return result; };

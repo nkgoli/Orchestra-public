@@ -89,7 +89,8 @@ import { registerProjectArchiveRoutes } from "../../transport/index.js";
 import process from "node:process";
 import { v5 as uuidv5 } from "uuid";
 import { TaskCollaborationService, projectTechnicalCollaboration, projectChatrooms, chatroomSubmissionAttention } from "../../application/index.js";
-import { registerTaskCollaborationRoutes } from "../../transport/index.js";
+import { registerTaskCollaborationRoutes, registerTaskHelperRoutes } from "../../transport/index.js";
+import { ProjectToolApproval, TaskHelpers } from "../../application/index.js";
 import { registerManagerMcpRoutes } from "../../transport/index.js";
 import { ManagerMcpService, ManagerMcpController, isTaskRetryPreflightRejection, isTaskRepairPreflightRejection, managerToolFailure, managerToolText, managerFailureSection, type ManagerContextSection, ManagedTaskLifecycleService, ManagedTaskActivationService, dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "../../application/index.js";
 import { localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
@@ -1321,6 +1322,7 @@ export async function startSidecar(
   /** Fence shutdown immediately, cancel activation waits and remove pending chatroom deadline timers. */
   const clearChatroomAttentionDeadlines = (): void => {
     closing = true;
+    options.nativeToolPermissions?.close();
     clearInterval(humanWaitTimer);
     clearInterval(researchSweepTimer);
     for (const cancel of managedActivationWaits) cancel();
@@ -1762,6 +1764,45 @@ export async function startSidecar(
   // A restart reconstructs durable attention globally, but only an authenticated
   // presentation activation may release work for a project in this process.
   const activatedProjects = new Map<string, number>();
+  // Local-only consent is loaded once per project. A late activation read must never undo a newer human decision.
+  const approvalStore = new ProjectToolApproval({ events, now, nextId: () => `event-${randomUUID()}` });
+  type Approval = Awaited<ReturnType<typeof approvalStore.read>>;
+  const approvalState = new Map<string, Approval>();
+  function observeApproval(projectId: string, saved: Approval): Approval {
+    const latest = approvalState.get(projectId);
+    if (latest && latest.version >= saved.version) return latest;
+    approvalState.set(projectId, saved);
+    options.nativeToolPermissions?.setProjectApproval(TENANT_ID, projectId, saved, async () => {
+      const current = await approvalStore.read(TENANT_ID, projectId);
+      return !closing && current.enabled && current.version === saved.version;
+    });
+    return saved;
+  }
+  const projectApproval = {
+    async read(projectId: string) {
+      const cached = approvalState.get(projectId);
+      if (cached || !options.nativeToolPermissions || closing) return cached;
+      try {
+        return observeApproval(projectId, await approvalStore.read(TENANT_ID, projectId));
+      } catch (error) {
+        // Keep manual decisions available if the saved choice cannot be verified.
+        void recordDiagnostic(options.diagnostics, { severity: "warning", code: "PROJECT_TOOL_APPROVAL_READ_FAILED",
+          subsystem: "runtime", stage: "toolPermission", projectId, outcome: "failed", reasonCode: safeReasonCode(error) });
+        return undefined;
+      }
+    },
+    async set(projectId: string, subjectId: string, command: Parameters<typeof approvalStore.set>[3]) {
+      if (closing || subjectId !== SUBJECT_ID) throw Object.assign(new Error("PROJECT_TOOL_APPROVAL_UNAVAILABLE"), { statusCode: 409 });
+      try {
+        const saved = await approvalStore.set(TENANT_ID, projectId, subjectId, command);
+        return observeApproval(projectId, saved);
+      } catch (error) {
+        // Refresh after concurrent edits or an uncertain write. Automatic decisions always check durable consent.
+        approvalState.delete(projectId);
+        throw error;
+      }
+    },
+  };
   // ADR-337: when each project became active in this process. The human's wait counts from then at the earliest, so time
   // with Orchestra closed or the project not yet resumed never counts toward a default.
   const projectActiveSince = new Map<string, string>();
@@ -2612,6 +2653,7 @@ export async function startSidecar(
   });
   const managerTurnProgress = (projectId: string) => ({
     ...subagentTurnSlots.observe(projectId), progress: Object.fromEntries(subagentTurnSlots.progress(projectId)),
+    attempts: agentAttemptControls?.observeActiveAttempts(projectId).filter(attempt => attempt.workItemId !== undefined) ?? [],
   });
   const managerProjectContext = async (projectId: string, retrieval = true, readerId?: string, promptOnly = false) => {
     // Initial prompts defer output and Git inventories to explicit retrieval.
@@ -2879,6 +2921,7 @@ export async function startSidecar(
 
     const cleanup = (async () => {
       activatedProjects.delete(deletion.projectId);
+      approvalState.delete(deletion.projectId);
       projectActiveSince.delete(deletion.projectId);
       requestedProjectActivations.delete(deletion.projectId);
       pendingProjectActivations.delete(deletion.projectId);
@@ -8243,7 +8286,7 @@ export async function startSidecar(
   // ADR-257: retained consultant attempts are resumed by one coordinator; this root binds its ports.
   const taskRecovery = new TaskRecoveryCoordinator({
     paused: (projectId, agentId) => executionControl.paused(projectId, agentId),
-    resumesPausedAttempt: (projectId, agentId, taskId, attemptId) => executionControl.resumes(projectId, agentId, taskId, attemptId),
+    resumeReceipt: (projectId, agentId, taskId, attemptId) => executionControl.resumeReceipt(projectId, agentId, taskId, attemptId),
     localModelEndpoint,
     executor: () => workExecutor,
     slots: subagentTurnSlots,
@@ -8448,7 +8491,7 @@ export async function startSidecar(
     }
 
     const activation = (async () => {
-      await mcpProjects.start(projectId);
+      await Promise.all([mcpProjects.start(projectId), projectApproval.read(projectId)]);
       if (project.team.manager !== undefined) {
         await managerTurns?.refreshInstalledRuntimes?.(projectId, project.team.manager.id, { deferOtherProfiles: true });
       }
@@ -10785,6 +10828,7 @@ export async function startSidecar(
       const toolPermissions = options.nativeToolPermissions;
       const toolPermissionIsCurrent = async (binding: AgentTaskBinding, agentId: string, callId: string) => {
         const { projectId } = binding;
+        if (closing || binding.tenantId !== TENANT_ID) return false;
         const project = (await loadRegistry()).projects.find(({ id }) => id === projectId);
         if (project === undefined || activatedProjects.get(projectId) !== project.revision ||
             await executionControl.paused(projectId, agentId)) return false;
@@ -10792,10 +10836,19 @@ export async function startSidecar(
         if (profileId !== agentId && await executionControl.paused(projectId, profileId)) return false;
         const state = await interruptedWorkItems.read(binding.taskId, humanJiraAuthority(project, callId)).catch(() => undefined);
         const owner = state?.assignments.findLast(assignment => assignment.active)?.owner;
-        return state?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === agentId &&
+        return !closing && state?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === agentId &&
+          (agentAttemptControls === undefined || agentAttemptControls.observeActiveAttempts(projectId).some(control =>
+            control.state === "running" && control.agentAttemptId === binding.attemptId &&
+            control.agentId === agentId && control.workItemId === binding.taskId)) &&
           (owner.agentAttemptId === undefined || owner.agentAttemptId === binding.attemptId);
       };
+      if (agentAttemptControls !== undefined) {
+        toolPermissions?.watch(projectId => new Set(agentAttemptControls.observeActiveAttempts(projectId)
+          .filter(control => control.state === "running" && control.workItemId !== undefined)
+          .map(control => control.agentAttemptId)), toolPermissionIsCurrent);
+      }
       registerToolPermissionRoutes(instance, {
+        ...(toolPermissions ? { projectApproval } : {}),
         async authorize(subject, projectId) {
           return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);
         },
@@ -12061,6 +12114,23 @@ export async function startSidecar(
       registerDesktopControlRoutes(instance, {
         supervisor: desktopControl,
         executionTask: (subjectId) => agentBridge.executionTask(subjectId),
+      });
+      if (consultationExecutor?.analyzeForOwner) registerTaskHelperRoutes(instance, {
+        helpers: new TaskHelpers(subagentTurnSlots, consultationExecutor.analyzeForOwner.bind(consultationExecutor)),
+        bridge: agentBridge, tasks: consultantTasks,
+        timeoutMs: () => limitAmount(limits, "toolCallSeconds") - 5_000,
+        active: async packet => {
+          const { projectId } = packet.task.scope;
+          const project = (await loadRegistry()).projects.find(entry => entry.id === projectId);
+          const profile = subagentProfileId(packet.agentId);
+          if (!project || !project.team.consultants.some(agent => agent.id === profile) ||
+            packet.task.managerTask?.remoteExecution || await executionControl.paused(projectId, packet.agentId)) return undefined;
+          const endpoint = await localModelEndpoint(project, packet.agentId);
+          // Both pause checks cover the owner and its profile. A pause can arrive while resolving a custom model.
+          if (closing || activatedProjects.get(projectId) !== project.revision ||
+            executionControl.cachedPaused(projectId, packet.agentId)) return undefined;
+          return { projectRevision: project.revision, ...(endpoint ? { endpoint } : {}) };
+        },
       });
       registerTaskCollaborationRoutes(instance, {
         collaboration: new TaskCollaborationService({ events, now,

@@ -20,6 +20,7 @@ import { verifyContract as verify14 } from "../../transport/tests/task-collabora
 import { verifyContract as verifyResearchRun } from "../../domain/tests/research-run.checks.mjs";
 import { verifyContract as verifyResearchRunService } from "../../application/tests/research-run-service.checks.mjs";
 import { verifyContract as verifyResearchRunRoutes } from "../../transport/tests/research-run-routes.checks.mjs";
+import { verifyContract as verifyHelpers } from "../../transport/tests/task-helpers.checks.mjs";
 
 test("PM-103/123/131/132/133/134: bounded consultation, Task collaboration and research runs", async (t) => {
   // Each checks module is its own subtest so one failure never hides the rest.
@@ -42,4 +43,5 @@ test("PM-103/123/131/132/133/134: bounded consultation, Task collaboration and r
   await t.test("research-run", () => runContractModule(() => verifyResearchRun()));
   await t.test("research-run-service", () => runContractModule(() => verifyResearchRunService()));
   await t.test("research-run-routes", () => runContractModule(() => verifyResearchRunRoutes()));
+  await t.test("task-helpers", () => runContractModule(() => verifyHelpers()));
 });

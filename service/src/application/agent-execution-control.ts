@@ -44,12 +44,21 @@ export class AgentExecutionControlService {
 
   /** Only the exact attempt the human resumed gets cancellation-continuation authority. */
   async resumes(projectId: string, agentId: string, taskId: string, attemptId: string | undefined): Promise<boolean> {
-    if (attemptId === undefined || await this.paused(projectId, agentId)) return false;
+    return await this.resumeReceipt(projectId, agentId, taskId, attemptId) !== undefined;
+  }
+
+  /** Repeated reads of the same human Resume have one identity. A later Resume can name the very same attempt. */
+  async resumeReceipt(projectId: string, agentId: string, taskId: string, attemptId: string | undefined): Promise<string | undefined> {
+    if (attemptId === undefined) return undefined;
+    const versions: number[] = [];
+    let authorized = false;
     for (const id of new Set([agentId, subagentProfileId(agentId)])) {
       const intent = await this.read(projectId, id);
-      if (!intent.paused && intent.resumeAttempts.some(value => value.taskId === taskId && value.attemptId === attemptId)) return true;
+      if (intent.paused) return undefined;
+      versions.push(intent.version);
+      authorized ||= intent.resumeAttempts.some(value => value.taskId === taskId && value.attemptId === attemptId);
     }
-    return false;
+    return authorized ? JSON.stringify([agentId, attemptId, ...versions]) : undefined;
   }
 
   /** A committed Resume authorizes only the stopped Manager failure it observed, even after a crash. */

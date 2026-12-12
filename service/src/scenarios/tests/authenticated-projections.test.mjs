@@ -21,6 +21,8 @@ import { verifyContract as verify16 } from "../../transport/tests/limit-settings
 import { verifyContract as verify17 } from "../../composition/sidecar/tests/limit-settings-sidecar.checks.mjs";
 import { verifyContract as verify18 } from "../../application/tests/project-agent-tools.checks.mjs";
 import { verifyContract as verify19 } from "../../transport/tests/project-agent-tool-routes.checks.mjs";
+import { verifyContract as verifyToolApproval } from "../../application/tests/project-tool-approval.checks.mjs";
+import { verifyContract as verifyProjectApprovalRoutes } from "../../transport/tests/project-tool-approval-routes.checks.mjs";
 
 test("UI-152/157/NFR-SEC-001: authenticated HTTP and truthful projections", async (t) => {
   // Each checks module is its own subtest so one failure never hides the rest.
@@ -44,4 +46,6 @@ test("UI-152/157/NFR-SEC-001: authenticated HTTP and truthful projections", asyn
   await t.test("limit-settings-sidecar", () => runContractModule(() => verify17()));
   await t.test("project-agent-tools", () => runContractModule(() => verify18()));
   await t.test("project-agent-tool-routes", () => runContractModule(() => verify19()));
+  await t.test("project-tool-approval", () => runContractModule(() => verifyToolApproval()));
+  await t.test("project-tool-approval-routes", () => runContractModule(() => verifyProjectApprovalRoutes()));
 });

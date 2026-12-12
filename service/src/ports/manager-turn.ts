@@ -185,6 +185,7 @@ export interface ManagerProjectContext {
   readonly statusAnswers?: readonly ManagerProjectStatusAnswerContext[];
   /** ADR-276: this project's running subagent Task turns; queued Tasks wait for a free slot. */
   readonly subagentTurns?: { readonly limit: number; readonly running: number; readonly queued: readonly string[];
+    readonly attempts?: readonly import("./managed-work.js").ActiveAgentAttemptControl[];
     readonly progress?: Readonly<Record<string, { readonly kind: "projectSlot" | "localModel" | "resource" | "admitted"; readonly since: string }>> };
   /** ADR-344: the human's checks that run on every submitted result, and whether a failure holds its merge. */
   readonly projectChecks?: { readonly names: readonly string[]; readonly holdMerge: boolean };

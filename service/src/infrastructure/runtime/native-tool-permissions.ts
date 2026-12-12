@@ -11,6 +11,7 @@ export interface NativeToolPermissionSource {
 }
 
 type CheckAuthority = (binding: AgentTaskBinding, agentId: string, permissionId: string) => Promise<boolean>;
+type Discovery = { active: (projectId: string) => ReadonlySet<string>; current: CheckAuthority };
 interface AutoApproval {
   readonly permissionId: string;
   readonly turnId: string;
@@ -23,18 +24,31 @@ interface ObservedRequest {
 }
 type Source = NativeToolPermissionSource & {
   snapshot?: Promise<readonly ObservedRequest[]>;
+  lastListAt?: number;
   autoApproval?: AutoApproval;
   stoppedTurnId?: string;
 };
 interface RoutedRequest {
   readonly source: Source;
   readonly turnId?: string;
-  defaultDecision?: { readonly cancel: () => void } | false;
+  defaultDecision?: AutomaticDecision | false;
+}
+interface ProjectApproval {
+  readonly enabled: boolean;
+  readonly version: number;
+  readonly verify?: () => Promise<boolean>;
+  queue?: Promise<void>;
+}
+interface AutomaticDecision {
+  readonly project?: ProjectApproval;
+  cancel?: () => void;
 }
 
 const MAX_PROJECT_REQUESTS = 96;
 const MAX_ROUTED_REQUESTS = 1024;
 const ACTIVE_APPROVAL_POLL_MS = 750;
+// Well inside the host's 30s transport allowance. Visible clients already check every 2s.
+const BACKGROUND_POLL_MS = 3_000;
 const scheduleTimer = (run: () => void, delayMs: number): (() => void) => {
   const timer = setTimeout(run, delayMs);
   timer.unref();
@@ -44,7 +58,11 @@ const projectKey = (tenantId: string, projectId: string): string => JSON.stringi
 
 export class NativeToolPermissionDirectory {
   readonly #projects = new Map<string, Map<string, Source>>();
+  readonly #approvalPolicies = new Map<string, ProjectApproval>();
   readonly #requests = new Map<string, RoutedRequest>();
+  #background: Discovery | undefined;
+  #cancelDiscovery: (() => void) | undefined;
+  #closed = false;
 
   constructor(
     private readonly schedule: (run: () => void) => () => void = run => scheduleTimer(run, ACTIVE_APPROVAL_POLL_MS),
@@ -52,7 +70,95 @@ export class NativeToolPermissionDirectory {
     private readonly now: () => number = Date.now,
   ) {}
 
+  /** The service owns the decision window even while the desktop is hidden or showing another project. */
+  watch(active: (projectId: string) => ReadonlySet<string>, current: CheckAuthority): void {
+    if (this.#closed) return;
+    this.#background = { active, current };
+    this.#scheduleDiscovery();
+  }
+
+  /** Only the sidecar supplies saved human choices. A late load cannot undo a newer revocation. */
+  setProjectApproval(tenantId: string, projectId: string, policy: { enabled: boolean; version: number },
+    verify?: () => Promise<boolean>): void {
+    if (this.#closed || typeof policy.enabled !== "boolean" || !Number.isSafeInteger(policy.version) ||
+        policy.version < 0 || (policy.enabled && policy.version === 0)) return;
+    const key = projectKey(tenantId, projectId);
+    const previous = this.#approvalPolicies.get(key);
+    if (previous && policy.version <= previous.version) return;
+    this.#approvalPolicies.set(key, { enabled: policy.enabled, version: policy.version, ...(verify ? { verify } : {}) });
+    const sources = this.#projects.get(key);
+    if (!sources) return;
+    for (const routed of this.#requests.values()) {
+      const { binding } = routed.source;
+      if (binding.tenantId !== tenantId || binding.projectId !== projectId || routed.defaultDecision === false) continue;
+      if (previous?.enabled || policy.enabled) {
+        this.#cancelDefault(routed);
+        // Re-list against the new grant. A revoked request stays manual, even after another refresh.
+        if (policy.enabled) delete routed.defaultDecision;
+      }
+    }
+    if (policy.enabled && this.#background) {
+      for (const source of sources.values()) delete source.lastListAt;
+      this.#discover(sources, this.#background);
+    }
+    this.#rescheduleDiscovery();
+  }
+
+  #rescheduleDiscovery(): void {
+    this.#cancelDiscovery?.();
+    this.#cancelDiscovery = undefined;
+    this.#scheduleDiscovery();
+  }
+
+  #scheduleDiscovery(): void {
+    const background = this.#background;
+    if (background === undefined || this.#projects.size === 0 || this.#cancelDiscovery !== undefined) return;
+    const immediate = [...this.#projects.keys()].some(key => this.#approvalPolicies.get(key)?.enabled);
+    this.#cancelDiscovery = this.scheduleDefault(() => {
+      this.#cancelDiscovery = undefined;
+      if (this.#background !== background) return;
+      for (const sources of this.#projects.values()) this.#discover(sources, background);
+      this.#scheduleDiscovery();
+    }, immediate ? ACTIVE_APPROVAL_POLL_MS : BACKGROUND_POLL_MS);
+  }
+
+  #discover(sources: Map<string, Source>, background: Discovery): void {
+    const first = sources.values().next().value;
+    if (!first) return;
+    const { tenantId, projectId } = first.binding;
+    const cadence = this.#approvalPolicies.get(projectKey(tenantId, projectId))?.enabled ? ACTIVE_APPROVAL_POLL_MS : BACKGROUND_POLL_MS;
+    let attempts: ReadonlySet<string>;
+    try { attempts = background.active(projectId); }
+    catch { return; }
+    if (attempts.size === 0) return;
+    const now = this.now();
+    const due = new Set<string>();
+    for (const source of sources.values()) {
+      if (attempts.has(source.binding.attemptId) && source.autoApproval === undefined && source.snapshot === undefined &&
+          (source.lastListAt === undefined || source.lastListAt > now || now - source.lastListAt >= cadence)) {
+        due.add(source.binding.attemptId);
+      }
+    }
+    if (due.size > 0) void this.list(tenantId, projectId, due, background.current).catch(() => undefined);
+  }
+
+  /** Fence pending snapshots, timers and in-flight authority checks before the service releases controllers. */
+  close(): void {
+    this.#closed = true;
+    this.#background = undefined;
+    this.#cancelDiscovery?.();
+    this.#cancelDiscovery = undefined;
+    for (const sources of this.#projects.values()) {
+      for (const source of sources.values()) this.#stop(source);
+      sources.clear();
+    }
+    this.#projects.clear();
+    this.#approvalPolicies.clear();
+    for (const id of this.#requests.keys()) this.#forget(id);
+  }
+
   track(input: NativeToolPermissionSource): () => void {
+    if (this.#closed) return () => {};
     const { projectId, tenantId, attemptId, taskId } = input.binding;
     const key = projectKey(tenantId, projectId);
     const sourceKey = JSON.stringify([taskId, attemptId]);
@@ -66,10 +172,16 @@ export class NativeToolPermissionDirectory {
     const previous = sources.get(sourceKey);
     if (previous !== undefined) retire(previous);
     sources.set(sourceKey, source);
+    if (sources.size === 1 && this.#approvalPolicies.get(key)?.enabled) this.#rescheduleDiscovery();
+    else this.#scheduleDiscovery();
     return () => {
       if (sources.get(sourceKey) === source) {
         sources.delete(sourceKey);
         if (sources.size === 0) this.#projects.delete(key);
+        if (this.#projects.size === 0) {
+          this.#cancelDiscovery?.();
+          this.#cancelDiscovery = undefined;
+        }
       }
       retire(source);
     };
@@ -77,7 +189,9 @@ export class NativeToolPermissionDirectory {
 
   async list(tenantId: string, projectId: string, activeAttempts?: ReadonlySet<string>,
     current?: CheckAuthority): Promise<readonly ProjectToolPermission[]> {
-    const sources = this.#projects.get(projectKey(tenantId, projectId));
+    const project = projectKey(tenantId, projectId);
+    const policyAtRead = this.#approvalPolicies.get(project);
+    const sources = this.#projects.get(project);
     if (sources === undefined) return [];
     const entries = [...sources.entries()].filter(([, source]) =>
       activeAttempts === undefined || activeAttempts.has(source.binding.attemptId));
@@ -101,12 +215,28 @@ export class NativeToolPermissionDirectory {
       this.#requests.delete(permissionId);
       this.#requests.set(permissionId, routed);
       if (this.#requests.size > MAX_ROUTED_REQUESTS) this.#forget(this.#requests.keys().next().value!);
-      if (current === undefined || turnId === undefined || source.stoppedTurnId === turnId ||
-          autoApproveAt === undefined || routed.defaultDecision === false) return item;
-      routed.defaultDecision ??= { cancel: this.scheduleDefault(
-        () => void this.#applyDefault(permissionId, routed, current),
-        Math.max(0, Date.parse(autoApproveAt) - this.now()),
-      ) };
+      const policy = this.#approvalPolicies.get(project);
+      // The list may have started before both an enable and its revocation.
+      if (policy && !policy.enabled && policy.version > (policyAtRead?.version ?? 0)) this.#cancelDefault(routed);
+      if (current === undefined || turnId === undefined || turnId !== routed.turnId ||
+          source.stoppedTurnId === turnId || routed.defaultDecision === false) return item;
+      if (policy?.enabled) {
+        if (routed.defaultDecision === undefined) {
+          const decision = { project: policy };
+          routed.defaultDecision = decision;
+          // Serialize single, turn-bound decisions. Each rechecks authority when it reaches the front.
+          policy.queue = (policy.queue ?? Promise.resolve()).then(() =>
+            this.#applyDefault(permissionId, routed, current, decision));
+        }
+        return item;
+      }
+      if (autoApproveAt === undefined) return item;
+      if (routed.defaultDecision === undefined) {
+        const decision: AutomaticDecision = {};
+        routed.defaultDecision = decision;
+        decision.cancel = this.scheduleDefault(() => void this.#applyDefault(permissionId, routed, current, decision),
+          Math.max(0, Date.parse(autoApproveAt) - this.now()));
+      }
       return { ...item, autoApproveAt };
     });
   }
@@ -139,7 +269,7 @@ export class NativeToolPermissionDirectory {
   }
 
   #cancelDefault(routed: RoutedRequest): void {
-    if (routed.defaultDecision) routed.defaultDecision.cancel();
+    if (routed.defaultDecision) routed.defaultDecision.cancel?.();
     routed.defaultDecision = false;
   }
 
@@ -149,28 +279,31 @@ export class NativeToolPermissionDirectory {
     this.#requests.delete(id);
   }
 
-  async #applyDefault(id: string, routed: RoutedRequest, current: CheckAuthority): Promise<void> {
+  async #applyDefault(id: string, routed: RoutedRequest, current: CheckAuthority, automatic: AutomaticDecision): Promise<void> {
     try {
-      await this.#decide(id, routed, "allowTurn", current, true);
+      await this.#decide(id, routed, automatic.project ? "allow" : "allowTurn", current, automatic);
     } catch {
       // The live controller may have gone away. An individual choice remains available if it is still current.
     } finally {
-      this.#cancelDefault(routed);
+      if (routed.defaultDecision === automatic) this.#cancelDefault(routed);
     }
   }
 
   async #decide(id: string, routed: RoutedRequest, decision: ToolPermissionDecision, current: CheckAuthority,
-    automatic = false): Promise<ToolPermissionReceipt> {
+    automatic?: AutomaticDecision): Promise<ToolPermissionReceipt> {
     const { source, turnId } = routed;
     const enable = decision === "allowTurn";
     if (enable && turnId === undefined) return "expired";
     const stillPending = () => this.#requests.get(id) === routed && (!automatic ||
-      (routed.defaultDecision && source.stoppedTurnId !== turnId && source.autoApproval?.turnId !== turnId));
+      (routed.defaultDecision === automatic && source.stoppedTurnId !== turnId && source.autoApproval?.turnId !== turnId &&
+        (!automatic.project || this.#approvalPolicies.get(projectKey(source.binding.tenantId, source.binding.projectId)) === automatic.project)));
     if (!stillPending()) return "expired";
     if (decision !== "deny" && !await current(source.binding, source.agentId, id)) return "stale";
+    if (automatic?.project?.verify && (!stillPending() || await automatic.project.verify() !== true)) return "stale";
     if (!stillPending()) return "expired";
+    if (automatic) this.#cancelDefault(routed);
     const result = await source.client.request<{ status?: unknown; autoApprovalStarted?: unknown }>(
-      "permissions.decide", { permissionId: id, decision, ...(enable ? { turnId } : {}), ...(automatic ? { automatic } : {}) });
+      "permissions.decide", { permissionId: id, decision, ...(enable || automatic ? { turnId } : {}), ...(automatic ? { automatic: true } : {}) });
     if (enable && turnId !== undefined && result.status === "recorded" && result.autoApprovalStarted === true &&
         this.#requests.get(id) === routed && source.autoApproval?.turnId !== turnId &&
         (!automatic || source.stoppedTurnId !== turnId)) {
@@ -220,6 +353,7 @@ export class NativeToolPermissionDirectory {
 
   async #listFrom(source: Source): Promise<readonly ObservedRequest[]> {
     try {
+      source.lastListAt = this.now();
       const result = await source.client.request<unknown>("permissions.list", { includeTurn: true });
       if (!Array.isArray(result) || result.length > 12) return [];
       return result.map(value => {

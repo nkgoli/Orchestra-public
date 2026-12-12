@@ -13,6 +13,7 @@ export {
   PROJECT_AGENT_TOOL_SERVERS_AGGREGATE_TYPE,
   type ProjectAgentToolServer, type ProjectAgentToolsView, type TaskAgentToolCall, type TaskAgentToolCallsView,
 } from "./project-agent-tools.js";
+export { ProjectToolApproval } from "./project-tool-approval.js";
 export {
   RequestUndoService, REQUEST_UNDO_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE, recordScope,
   type RequestUndoContext, type RequestUndoRecord, type RequestUndoStatus, type TaskUndoStatus, type UndoScope,
@@ -22,6 +23,7 @@ export * from "./task-activation-owner.js";
 export * from "./human-command-owner.js";
 export * from "./consultant-response-owner.js";
 export * from "./subagent-turn-slots.js";
+export * from "./task-helpers.js";
 export * from "./project-settlement-queue.js";
 export * from "./subagent-inbox.js";
 

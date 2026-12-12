@@ -4,6 +4,54 @@ import type { AgentBridgeService, ConsultantTaskService } from "../application/i
 import { TaskCollaborationService, sameEndpoint,
   type CollaborationScope, type CollaborationEndpoint } from "../application/index.js";
 import type { AgentBridgeTaskPacket } from "../ports/index.js";
+import type { TaskHelpers } from "../application/index.js";
+import { createHash } from "node:crypto";
+
+/** A distinct route so a slow analysis never holds a project's submission queue. */
+export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: {
+  readonly helpers: TaskHelpers;
+  readonly bridge: Pick<AgentBridgeService, "captureExecutionSession">;
+  readonly tasks: Pick<ConsultantTaskService, "validate">;
+  readonly timeoutMs: () => number;
+  readonly active: (packet: AgentBridgeTaskPacket) => Promise<{ projectRevision: number; endpoint?: string } | undefined>;
+}): void {
+  server.post("/agent/v1/task/helpers", async (request, reply) => {
+    if (request.orchestraAuth.method !== "agentAttempt") fail("ATTEMPT_REQUIRED");
+    const body = object(request.body);
+    const start = body["action"] === "start";
+    if (!start && body["action"] !== "collect") fail("COMMAND_INVALID");
+    keys(body, start ? ["action", "key", "questions"] : ["action", "key"]);
+    const key = text(body["key"], 80);
+    if (!/^[a-zA-Z0-9._-]+$/u.test(key)) fail("COMMAND_INVALID");
+    const list = body["questions"];
+    if (start && (!Array.isArray(list) || list.length < 1 || list.length > 3)) fail("COMMAND_INVALID");
+    const questions = Array.isArray(list) ? list.map(q => text(q, 8192)) : [];
+    if (new Set(questions.map(q => q.trim())).size !== questions.length) fail("COMMAND_INVALID");
+    const { packet, revoked, assertCurrent } = dependencies.bridge.captureExecutionSession(request.orchestraAuth.subjectId);
+    const bindingDigest = packet.helperBindingDigest;
+    if (!bindingDigest) fail("OWNER_BINDING_REQUIRED");
+    const validate = async () => {
+      const state = await dependencies.tasks.validate(packet).catch(() => fail("TASK_STALE"));
+      if (state.lifecycle !== "IN_PROGRESS") fail("TASK_STALE");
+      const active = await dependencies.active(packet);
+      if (!active) fail("OWNER_UNAVAILABLE");
+      assertCurrent();
+      return active;
+    };
+    const current = await validate();
+    const closed = new AbortController();
+    reply.raw.once("close", () => closed.abort());
+    if (reply.raw.destroyed) fail("REQUEST_CLOSED");
+    const result = await dependencies.helpers.request({
+      ...current, key, bindingDigest, revoked, assertCurrent, collectSignal: closed.signal,
+      projectId: packet.task.scope.projectId, ownerId: packet.agentId, workItemId: packet.task.workItemId,
+      attemptId: packet.attemptId, timeoutMs: dependencies.timeoutMs(),
+      ...(start ? { start: { questions, digest: createHash("sha256").update(JSON.stringify(questions)).digest("hex") } } : {}),
+    });
+    if (!start) await validate();
+    return reply.send(result);
+  });
+}
 
 /** Authenticated Task tools only; no public addressing, scheduling or wake endpoint. */
 export function registerTaskCollaborationRoutes(server: FastifyInstance, dependencies: {

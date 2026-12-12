@@ -23,7 +23,7 @@ const COMMANDS_TOOL_NAMES = new Set(["exec_command", "poll_command", "command_lo
 const PUBLIC_TOOL_NAME = "publish_progress";
 const NON_PUBLIC_TOOL_NAMES = new Set([
   "mcp_connections", "mcp_tools", "mcp_call",
-  "get_project_context", "git_inspect",
+  "get_project_context", "git_inspect", "task_helpers",
   "list_work",
   "read_project_context",
   "get_work",

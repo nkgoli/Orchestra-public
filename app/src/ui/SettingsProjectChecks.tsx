@@ -20,7 +20,10 @@ const REFUSALS: Readonly<Record<string, string>> = {
   PROJECT_CHECKS_CHANGED: "The checks changed elsewhere. They were reloaded, so check them and save again.",
 };
 
-type Draft = { readonly commands: readonly { readonly name: string; readonly command: string }[]; readonly holdMerge: boolean; readonly timeout: string };
+type Draft = { readonly commands: ProjectCheckSettingsView["commands"]; readonly holdMerge: boolean; readonly timeout: string };
+
+// Moving or removing a row must never silently put a different pair of commands in parallel.
+const separate = ({ name, command }: Draft["commands"][number]) => ({ name, command });
 
 /** Mirror a saved list into the editable form. */
 const draftOf = (view: ProjectChecksView): Draft => ({ commands: view.settings.commands.map((entry) => ({ ...entry })),
@@ -61,8 +64,8 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
     names.add(key);
     return valid;
   }) ?? false;
-  const settings: ProjectCheckSettingsView | undefined = draft === undefined ? undefined : { commands: draft.commands.map(({ name, command }) => ({
-    name: name.trim(), command: command.trim() })), holdMerge: draft.holdMerge, timeoutMinutes: timeout };
+  const settings: ProjectCheckSettingsView | undefined = draft === undefined ? undefined : { commands: draft.commands.map(entry => ({
+    ...entry, name: entry.name.trim(), command: entry.command.trim() })), holdMerge: draft.holdMerge, timeoutMinutes: timeout };
   const changed = current !== undefined && settings !== undefined && JSON.stringify(settings) !== JSON.stringify(current.settings);
   const presets = current?.presets ?? [];
   const listed = new Set(draft?.commands.map(({ name }) => name.trim().toLowerCase()) ?? []);
@@ -76,7 +79,8 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
     if (before === undefined || index + by < 0 || index + by >= before.commands.length) return before;
     const commands = [...before.commands];
     [commands[index], commands[index + by]] = [commands[index + by]!, commands[index]!];
-    return { ...before, commands };
+    const first = Math.min(index, index + by);
+    return { ...before, commands: commands.map((entry, at) => at >= first && at <= first + 2 ? separate(entry) : entry) };
   });
 
   /** Add a suggested check as a new row, to edit and save like any other. */
@@ -102,7 +106,7 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
   return (
     <section className="factory-settings__providers settings-limits settings-checks" aria-label="Checks">
       <header className="factory-settings__provider-header"><div>
-        <p>Commands that run on every result an agent submits with changes, in order, in a clean copy of that result. Their outcome shows on the result's Changes card.</p>
+        <p>Checks run in order in a clean copy of the proposed changes. Run independent checks together only if they can safely share files and ports. A failed group stops later checks.</p>
       </div></header>
       {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
       {current === undefined && !error && <p role="status">Loading checks…</p>}
@@ -125,8 +129,15 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
                     <button type="button" className="settings-icon-button" disabled={busy || index === draft.commands.length - 1} aria-label={`Move ${entry.name || "check"} down`}
                       title="Move down" onClick={() => move(index, 1)}><FactoryIcon name="chevronDown" size={15} /></button>
                     <button type="button" className="settings-icon-button" disabled={busy} aria-label={`Remove ${entry.name || "check"}`}
-                      title="Remove" onClick={() => setDraft({ ...draft, commands: draft.commands.filter((_, at) => at !== index) })}><FactoryIcon name="x" size={14} /></button>
+                      title="Remove" onClick={() => setDraft({ ...draft, commands: draft.commands.filter((_, at) => at !== index)
+                        .map((row, at) => at === index ? separate(row) : row) })}><FactoryIcon name="x" size={14} /></button>
                   </div>
+                  {index > 0 && <label className="settings-checks__parallel">
+                    <input type="checkbox" checked={entry.parallelWithPrevious === true} disabled={busy}
+                      onChange={event => setDraft({ ...draft, commands: draft.commands.map((row, at) =>
+                        at !== index ? row : event.target.checked ? { ...row, parallelWithPrevious: true } : separate(row)) })} />
+                    Run alongside {draft.commands[index - 1]?.name.trim() || "previous check"}
+                  </label>}
                 </li>
               ))}
             </ol>}

@@ -18,6 +18,7 @@ import { verifyContract as verify12 } from "../../application/tests/project-chec
 import { verifyContract as verify13 } from "../../transport/tests/project-check-routes.checks.mjs";
 import { verifyContract as verify14 } from "../../application/tests/project-quick-status.checks.mjs";
 import { verifyContract as verify15 } from "../../transport/tests/status-answer-routes.checks.mjs";
+import { verifyContract as verifyParallelChecks } from "../../infrastructure/runtime/tests/parallel-checks.checks.mjs";
 
 test("UI-106/140/PM-107: project selection and authoritative status", async (t) => {
   // Each checks module is its own subtest so one failure never hides the rest.
@@ -38,4 +39,5 @@ test("UI-106/140/PM-107: project selection and authoritative status", async (t) 
   await t.test("project-check-routes", () => runContractModule(() => verify13()));
   await t.test("project-quick-status", () => runContractModule(() => verify14()));
   await t.test("status-answer-routes", () => runContractModule(() => verify15()));
+  await t.test("parallel-checks", () => runContractModule(() => verifyParallelChecks()));
 });

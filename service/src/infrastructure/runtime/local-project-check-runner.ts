@@ -1,6 +1,6 @@
 /**
- * ADR-344/P10CHECKS-01: run the human's check commands in the project's check folder, in order, stopping at the first
- * that does not pass. Each command runs through the native command owner (PowerShell under the supervisor's Job Object
+ * ADR-344/P10CHECKS-01: run the human's checks in ordered groups, stopping after the first failed group.
+ * Each command runs through the native command owner (PowerShell under the supervisor's Job Object
  * on Windows, `sh` in its own process group elsewhere), so a timeout stops its whole process tree.
  */
 import { createHash } from "node:crypto";
@@ -51,18 +51,27 @@ export class LocalProjectCheckRunner implements ProjectCheckRunnerPort {
     readonly unschedule?: (handle: unknown) => void;
   }) {}
 
-  /** One result per command, in order; the commands after one that does not pass are skipped. */
+  /** Only explicitly independent neighbours overlap. Drain every launched command before releasing the folder. */
   run(request: ProjectCheckRunRequest): Promise<readonly ProjectCheckResult[]> {
     return this.options.folders.withCheckFolder({ projectId: request.projectId, repositoryId: request.repositoryId,
       repositoryGeneration: request.repositoryGeneration, candidateId: request.candidateId, commitSha: request.commitSha,
       ...(request.merge === undefined ? {} : { merge: request.merge }) }, async (root) => {
       const results: ProjectCheckResult[] = [];
       let stopped = false;
-      for (const [index, check] of request.commands.entries()) {
-        if (stopped) { results.push({ name: check.name, command: check.command, status: "skipped" }); continue; }
-        const result = await this.#runOne(request, index, check.command, root);
-        results.push({ name: check.name, ...result, command: check.command });
-        stopped = result.status !== "passed";
+      for (let start = 0; start < request.commands.length;) {
+        let end = start + 1;
+        while (request.commands[end]?.parallelWithPrevious) end++;
+        const group = await Promise.all(request.commands.slice(start, end).map(async ({ name, command }, offset): Promise<ProjectCheckResult> => {
+          if (stopped) return { name, command, status: "skipped" };
+          try {
+            return { name, command, ...await this.#runOne(request, start + offset, command, root) };
+          } catch {
+            return { name, command, status: "error", reasonCode: "PROJECT_CHECKS_COMMAND_FAILED" };
+          }
+        }));
+        results.push(...group);
+        stopped = group.some(result => result.status !== "passed");
+        start = end;
       }
       return results;
     });

@@ -75,6 +75,19 @@ The replay measures the warm active Task list, observed Task memory and a Manage
 
 Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching Task and attempt IDs contribute to the combined measurement. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
 
+### Measure parallel checks and turn waits
+
+Use the saved build above as the serial baseline. Set `$repo` to a local repository. The benchmark pins its current commit, runs three fixed read-only Git inspections in both builds, alternates the order for ten pairs and checks the full output hashes. It measures the check runner and Git processes. It excludes checkout creation, the native command wrapper, project builds and model calls.
+
+```powershell
+npm.cmd run benchmark:checks -- --baseline service/.live-evidence/continuity-before --repo $repo
+npm.cmd run timing:turns -- "$HOME\.orchestra\logs" $project
+```
+
+The turn report reads new `ACP_TURN_TIMING` records. An optional final ISO timestamp filters older samples. Permission windows take precedence over open tools. Streaming time is an estimate from consecutive observations of the same stream at most two seconds apart. Quiet time includes unreported model work and gaps without observations. Concurrent turns add agent time, which can exceed wall time. A missing sample from an earlier build gives no timing information.
+
+The continuity replay also measures how many settled Task versions and submission IDs reach the Manager directly. It resolves missing IDs against the captured records to estimate follow-up reads. This measures local work for that query, independent of which calls an actual Manager might choose.
+
 ### Compare a Task with a direct CLI run
 
 Build the service first. Each run creates its own disposable local Git repository. These commands leave saved projects and provider accounts alone.

@@ -1484,6 +1484,27 @@ export async function verifyEventStreamReconnection() {
   globalThis.setTimeout = (callback, delay, ...args) => reconnectDelays.includes(delay)
     ? (delays.push(delay), queueMicrotask(() => callback(...args)), undefined) : nativeSetTimeout(callback, delay, ...args);
   try {
+    await assertContractCase("FR-RUNTIME-008: only new, valid terminal timings reach diagnostics and observer failure never interrupts replay", async () => {
+      const timing = { durationMs: 20, quietMs: 10, outputMs: 0, reasoningMs: 0, toolWaitMs: 5, permissionWaitMs: 5,
+        tools: 1, permissions: 1, outputEvents: 0, reasoningEvents: 0, firstToolMs: 10 };
+      const frame = (sequence, turnTiming) => 'data: ' + JSON.stringify({ sequence, observedAt: NOW, turnTiming,
+        payload: { kind: "turn.result", sessionKey: "session", requestId: "private-id", result: { status: "completed" } } }) + '\n\n';
+      const samples = [];
+      await eventClientFixture(async ({ client }) => {
+        const events = client.events();
+        try {
+          for (let i = 1; i <= 5; i++) {
+            const observation = (await events.next()).value;
+            assert.equal(observation.payload.runtimeSequence, i);
+            assert.equal(observation.payload.turnTiming, undefined);
+          }
+          const { durationMs, ...counters } = timing;
+          assert.deepEqual(samples, [{ durationMs, counters: { ...counters, turnSequence: 5 }, outcome: "succeeded" }]);
+        } finally { await client.close(); await events.return(); }
+      }, () => new Response(frame(1, timing) + frame(2, timing) + frame(3, { ...timing, privateText: "hidden" }) +
+        frame(4, { ...timing, durationMs: 30 }) + frame(5, timing)), undefined,
+      sample => { samples.push(sample); throw new Error("diagnostics unavailable"); });
+    });
     await assertContractCase("FR-RUNTIME-008/009: transient SSE fetch and partial-body drops replay only the last validated cursor", async () => {
       for (const mode of ["fetch", "body", "progress"]) await eventClientFixture(async ({ client, calls }) => {
         const events = client.events();
@@ -1689,7 +1710,7 @@ export async function verifyEventStreamReconnection() {
 }
 
 /** Retain one authenticated fake host; every event read uses its original lease and descriptor. */
-async function eventClientFixture(body, eventResponse, statusResponse = () => eventStatus("working", 2)) {
+async function eventClientFixture(body, eventResponse, statusResponse = () => eventStatus("working", 2), onTurnTiming) {
   await fixture(async root => {
     const cwd = await realpath(root), serviceDirectory = join(cwd, "runtime-service");
     await mkdir(serviceDirectory);
@@ -1701,7 +1722,7 @@ async function eventClientFixture(body, eventResponse, statusResponse = () => ev
     const calls = []; let streams = 0, statuses = 0;
     const client = await ReconnectableAcpRuntimeHostClient.connect({ executable: process.execPath,
       runtimeEntry: join(cwd, "index.js"), agent: "codex", stateDir: cwd, cwd, environment: {},
-      workspaceAccess: "readOnly", binding, serviceDirectory,
+      workspaceAccess: "readOnly", binding, serviceDirectory, onTurnTiming,
       async fetchImpl(url, options) {
         const method = options.body === undefined ? undefined : JSON.parse(options.body).method;
         calls.push({ path: url.pathname, method, after: Number(url.searchParams.get("after")) });

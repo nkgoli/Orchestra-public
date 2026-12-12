@@ -10,6 +10,8 @@ import { assertContractCase } from "../../../../testkit/scenarios/contract-case.
 export async function verifyContract() {
   await verifyPermissionRoutes();
   await verifyDefaultApproval();
+  await verifyBackgroundApproval();
+  await verifyProjectApproval();
 }
 
 const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the owning local session may decide the original native request once", { timeout: 10_000 }, async t => {
@@ -245,3 +247,243 @@ const verifyDefaultApproval = () => assertContractCase("UI-125/NFR-SEC-001: an u
   await advance(waitMs);
   assert.equal((await short).reasonCode, "ACP_PERMISSION_TURN_DEADLINE");
 });
+
+const verifyProjectApproval = () => assertContractCase(
+  "UI-125/NFR-SEC-001: project approval sends single live decisions, fences revocation and never grants a turn",
+  { timeout: 10_000 }, async t => {
+    const timers = new Map(), sent = [];
+    let now = 0, authority = true, checking, listing;
+    const schedule = (run, delay) => { timers.set(run, now + delay); return () => timers.delete(run); };
+    const advance = async delay => {
+      now += delay;
+      for (const [run, due] of timers) if (due <= now) { timers.delete(run); run(); }
+      await new Promise(setImmediate);
+    };
+    const directory = new NativeToolPermissionDirectory(run => schedule(run, 750), schedule, () => now);
+    const binding = { tenantId: "local", projectId: "first", taskId: "task:a", attemptId: "attempt", workReceiptId: "receipt" };
+    const current = async (observed, agent) => observed === binding && agent === "tester.sub-aaaa" && (checking ?? authority);
+    const permissions = createNativeToolPermissions({ timeoutMs: 630_000, autoApprovalWaitMs: 600_000,
+      now: () => now, schedule, clear: cancel => cancel() });
+    let end = permissions.begin("session", new AbortController().signal);
+    t.after(() => { end(); directory.close(); });
+    const ask = () => permissions.request({ sessionId: "session", raw: {
+      toolCall: { kind: "edit", locations: [{ path: "src/example.ts" }] }, options: [{ kind: "allow_once" }],
+    } });
+    const active = new Set(["attempt"]);
+    directory.watch(() => active, current);
+    const list = () => directory.list("local", "first", active, current);
+    const set = (enabled, version, verify) => directory.setProjectApproval("local", "first", { enabled, version }, verify);
+    const decide = (prompt, decision) => directory.decide("local", "first", prompt.permissionId, decision, current);
+    directory.track({ binding, agentId: "tester.sub-aaaa", client: {
+      async request(method, input) {
+        if (method === "permissions.list") {
+          if (listing) await listing;
+          return permissions.list(input);
+        }
+        sent.push(input);
+        return permissions.decide(input);
+      },
+    } });
+    const pending = ask();
+    set(true, 0);
+    directory.setProjectApproval("remote", "first", { enabled: true, version: 20 });
+    directory.setProjectApproval("local", "second", { enabled: true, version: 20 });
+    await advance(3_000);
+    assert.equal(sent.length, 0, "other tenants and projects cannot authorize an existing prompt");
+    let reads = 0;
+    set(true, 1, async () => { reads++; return true; });
+    await advance(0);
+    assert.equal(sent.length, 1, "enabling the project picks up its already waiting prompt without the UI");
+    assert.equal((await pending).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    assert.equal(sent[0].decision, "allow");
+    assert.equal(sent[0].automatic, true);
+    assert.ok(sent[0].turnId);
+    assert.deepEqual(directory.autoApprovals("local", "first"), []);
+
+    const next = ask();
+    await advance(750);
+    assert.equal(sent.length, 2, "new prompt discovered even without listing it in the UI");
+    assert.equal((await next).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    assert.equal(reads, 2, "the saved grant is checked immediately before each choice");
+    let release;
+    checking = new Promise(resolve => { release = resolve; });
+    const first = ask(), second = ask();
+    const [one, two] = await list();
+    await list();
+    assert.equal(await decide(two, "deny"), "recorded");
+    release(true);
+    checking = undefined;
+    await advance(0);
+    assert.equal((await first).decision, "allow");
+    assert.equal((await second).reasonCode, "ACP_PERMISSION_HUMAN_DENIED");
+    assert.deepEqual(sent.slice(2).map(item => item.permissionId), [two.permissionId, one.permissionId],
+      "one choice per prompt despite concurrent lists and a human denial");
+
+    checking = new Promise(resolve => { release = resolve; });
+    const revoked = ask(), queued = ask();
+    const prompts = await list();
+    await advance(0);
+    set(false, 2);
+    set(true, 1);
+    release(true);
+    checking = undefined;
+    await advance(0);
+    assert.equal((await list()).every(item => item.autoApproveAt === undefined), true);
+    await advance(600_000);
+    assert.equal(sent.length, 4, "neither the in-flight authority check nor the queued prompt falls back to a timed grant");
+    for (const prompt of prompts) assert.equal(await decide(prompt, "deny"), "recorded");
+    assert.equal((await revoked).decision, "deny");
+    assert.equal((await queued).decision, "deny");
+
+    const delayedRead = ask();
+    listing = new Promise(resolve => { release = resolve; });
+    set(true, 3);
+    set(false, 4);
+    release();
+    listing = undefined;
+    await advance(0);
+    const [unseen] = await list();
+    assert.equal(unseen.autoApproveAt, undefined, "revoking while discovering a request also leaves it manual");
+    await decide(unseen, "deny");
+    assert.equal((await delayedRead).decision, "deny");
+
+    const manual = ask();
+    const [anchor] = await list();
+    assert.ok(anchor.autoApproveAt, "fresh prompts use the normal policy after disable");
+    await decide(anchor, "allowTurn");
+    assert.equal((await manual).decision, "allow");
+    assert.equal(directory.stopAutoApproval("local", "first", anchor.permissionId), "recorded");
+    const stopped = ask();
+    set(true, 5);
+    await advance(750);
+    assert.equal(permissions.list().length, 1, "a stopped turn stays manual");
+    end();
+    assert.equal((await stopped).decision, "cancel");
+
+    end = permissions.begin("session", new AbortController().signal);
+    authority = false;
+    const paused = ask();
+    await advance(750);
+    assert.equal(permissions.list().length, 1, "paused or stale work cannot be approved");
+    end();
+    assert.equal((await paused).decision, "cancel");
+    authority = true;
+    end = permissions.begin("session", new AbortController().signal, undefined, now + 60_000);
+    const short = ask();
+    await advance(750);
+    assert.equal(permissions.list().length, 0, "a new, eligible turn does not have to outlast the fallback timer");
+    assert.equal((await short).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    assert.notEqual(sent.at(-1).turnId, sent[0].turnId);
+    assert.equal(sent.filter(item => item.decision === "allowTurn").length, 1, "only the human granted a whole turn");
+    const before = sent.length;
+    for (const [index, verify] of [async () => false, async () => { throw new Error("saved choice unavailable"); }].entries()) {
+      const unavailable = ask();
+      set(true, 6 + index, verify);
+      await advance(750);
+      assert.equal(sent.length, before, "a missing or changed saved choice cannot authorize a tool");
+      end();
+      assert.equal((await unavailable).decision, "cancel");
+      end = permissions.begin("session", new AbortController().signal);
+    }
+    const verifying = ask();
+    set(true, 8, () => new Promise(resolve => { release = resolve; }));
+    await advance(0);
+    set(false, 9);
+    release(true);
+    await advance(0);
+    assert.equal(sent.length, before, "a late positive storage check cannot restore a revoked grant");
+    end();
+    assert.equal((await verifying).decision, "cancel");
+  });
+
+const verifyBackgroundApproval = () => assertContractCase(
+  "UI-125/FR-RUNTIME-008: active turns keep the full approval window without a visible project",
+  { timeout: 10_000 }, async t => {
+    const wait = 600_000;
+    let now = 0;
+    const timers = new Map();
+    const schedule = (run, ms) => { timers.set(run, now + ms); return () => timers.delete(run); };
+    const advance = async ms => {
+      now += ms;
+      for (const [run, due] of timers) if (due <= now) { timers.delete(run); run(); }
+      await new Promise(setImmediate);
+    };
+    const directory = new NativeToolPermissionDirectory(run => schedule(run, 750), schedule, () => now);
+    const binding = { tenantId: "local", projectId: "project", taskId: "task:a", attemptId: "attempt", workReceiptId: "receipt" };
+    const permissions = createNativeToolPermissions({ timeoutMs: wait + 30_000, autoApprovalWaitMs: wait,
+      now: () => now, schedule, clear: cancel => cancel() });
+    let end = permissions.begin("session", new AbortController().signal);
+    t.after(() => { end(); directory.close(); });
+    const active = new Set();
+    let current = true;
+    const authorized = async observed => observed === binding && active.has(observed.attemptId) && current;
+    directory.watch(projectId => projectId === binding.projectId ? active : new Set(), authorized);
+    assert.equal(timers.size, 0, "no background timer without a tracked source");
+    let reads = 0;
+    let holdRead;
+    const source = { binding, agentId: "codex.sub-aaaa", client: {
+      async request(method, input) {
+        if (method === "permissions.decide") return permissions.decide(input);
+        reads++;
+        if (holdRead) await holdRead;
+        return permissions.list(input);
+      },
+    } };
+    const untrack = directory.track(source);
+    const ask = () => permissions.request({ sessionId: "session", raw: {
+      toolCall: { kind: "edit", locations: [{ path: "src/example.ts" }] }, options: [{ kind: "allow_once" }],
+    } });
+    await advance(3_000);
+    assert.equal(reads, 0, "a retained idle runtime has no background requests");
+    active.add(binding.attemptId);
+    const pending = ask();
+    await advance(3_000);
+    assert.equal(reads, 1);
+    await advance(wait - 1);
+    assert.equal(permissions.list().length, 1, "the default cannot fire early");
+    await advance(1);
+    assert.equal((await pending).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    const followUp = ask();
+    await advance(750);
+    assert.equal((await followUp).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    const [grant] = directory.autoApprovals("local", "project");
+    assert.equal(directory.stopAutoApproval("local", "project", grant.permissionId), "recorded");
+    const revoked = ask();
+    await advance(3_000);
+    await advance(wait);
+    assert.equal(permissions.list().length, 1, "discovery cannot re-enable a stopped grant");
+    end();
+    assert.equal((await revoked).decision, "cancel");
+
+    end = permissions.begin("session", new AbortController().signal);
+    const stale = ask();
+    await advance(3_000);
+    current = false;
+    await advance(wait);
+    end();
+    assert.equal((await stale).decision, "cancel", "the default rechecks authority after the full wait");
+    current = true;
+    end = permissions.begin("session", new AbortController().signal);
+    const selected = ask();
+    const before = reads;
+    let release;
+    holdRead = new Promise(resolve => { release = resolve; });
+    await advance(3_000);
+    const visible = directory.list("local", "project", active, authorized);
+    assert.equal(reads, before + 1, "opening the UI shares the in-flight snapshot");
+    release();
+    const [prompt] = await visible;
+    assert.equal(await directory.decide("local", "project", prompt.permissionId, "deny", authorized), "recorded");
+    assert.equal((await selected).reasonCode, "ACP_PERMISSION_HUMAN_DENIED");
+    untrack();
+    assert.equal(timers.size, 0, "untracking cancels discovery and any default");
+
+    directory.track(source);
+    const stopping = ask();
+    await advance(3_000);
+    directory.close();
+    await advance(wait);
+    end();
+    assert.equal((await stopping).decision, "cancel");
+    assert.equal(timers.size, 0, "shutdown releases all timers");
+  });

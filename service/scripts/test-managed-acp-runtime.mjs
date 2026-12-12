@@ -264,6 +264,7 @@ async function verifyTerminalNotificationServer(runtimeRoot) {
           "release_desktop",
           "report_read",
           "take_desktop",
+          "task_helpers",
         ])
     ) {
       throw new Error(

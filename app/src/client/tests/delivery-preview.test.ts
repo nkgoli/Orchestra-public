@@ -146,10 +146,8 @@ it("UI-157/NFR-MNT-001: delivery-preview scenario", async () => {
         );
       }, { before: [], after: [] });
   }
-}, 120_000);
 
-it("ADR-498/UI-175: the Preview snapshot asks for the pane's size and path and reads the page strictly", async () => {
-  await assertUICase("sends whole-pixel sizes and the WebView path, reads a valid snapshot, and refuses any other shape", async () => {
+  await assertUICase("ADR-498/UI-175: sends whole-pixel sizes and the WebView path, reads a valid snapshot, and refuses any other shape", async () => {
     const elements = [{ path: "main > form > button", tag: "button", text: "Save", box: { x: 24, y: 300, width: 120, height: 40 } }];
     let reply: unknown = { snapshot: { path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements } };
     const fetchPort = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
@@ -175,4 +173,4 @@ it("ADR-498/UI-175: the Preview snapshot asks for the pane's size and path and r
       await expect(client.snapshot("project:one", { width: 600, height: 480 })).rejects.toThrow("POINTING_RESPONSE_INVALID");
     }
   }, { before: [], after: [] });
-});
+}, 120_000);

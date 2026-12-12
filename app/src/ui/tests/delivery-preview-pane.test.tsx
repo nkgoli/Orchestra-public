@@ -528,10 +528,8 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
         expect(webview.open).toHaveBeenCalledTimes(2);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   }
-}, 120_000);
 
-it("ADR-498/UI-175: Point draws the running page and names the element pointed at for the next message", async () => {
-  await assertUICase("Point hides the live view, draws the page at the path the WebView shows, and reports the pointed element", async () => {
+  await assertUICase("ADR-498/UI-175: Point hides the live view, draws the page at the path the WebView shows, and reports the pointed element", async () => {
     const created: string[] = [];
     vi.stubGlobal("URL", Object.assign(class extends URL {}, {
       createObjectURL: vi.fn(() => { created.push("blob:page"); return "blob:page"; }),
@@ -602,4 +600,4 @@ it("ADR-498/UI-175: Point draws the running page and names the element pointed a
     expect(container.querySelector(".delivery-preview__point")).toBeNull();
     expect(reported.at(-1)).toBeUndefined();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
-});
+}, 120_000);

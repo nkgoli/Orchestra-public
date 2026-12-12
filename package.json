@@ -45,6 +45,8 @@
     "test:orchestra-cli": "npm run build -w @orchestra/service && cargo build -p orchestra-cli && node --test scripts/test/orchestra-cli.test.mjs",
     "verify": "node scripts/verify.mjs",
     "benchmark:continuity": "node --no-warnings scripts/benchmark-continuity.mjs",
+    "benchmark:checks": "node --no-warnings scripts/benchmark-parallel-checks.mjs",
+    "timing:turns": "node --no-warnings scripts/turn-timing.mjs",
     "benchmark:outcomes": "node --no-warnings scripts/benchmark-outcomes.mjs",
     "check:service-boundaries": "node scripts/check-service-boundaries.mjs",
     "check:app-boundaries": "node scripts/check-app-boundaries.mjs",

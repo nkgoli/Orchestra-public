@@ -8,10 +8,11 @@ export async function technicalCollaborationRequest(operation, input = {}, optio
   const base = options.base ?? process.env.ORCHESTRA_AGENT_BRIDGE_URL;
   const token = options.token ?? process.env.ORCHESTRA_AGENT_BRIDGE_TOKEN;
   if (!base || !token) throw new Error("TECHNICAL_COLLABORATION_UNAVAILABLE");
-  const body = operation === "inbox" ? {} : { ...input,
+  const body = operation === "inbox" ? {} : operation === "helpers" ? input : { ...input,
     idempotencyKey: `technical-${createHash("sha256").update(JSON.stringify([operation,
       Object.keys(input).sort().map((key) => [key, input[key]])])).digest("hex").slice(0, 40)}` };
-  const response = await (options.fetchImpl ?? fetch)(new URL(`/agent/v1/technical-collaboration/${operation}`, base), {
+  const path = operation === "helpers" ? "/agent/v1/task/helpers" : `/agent/v1/technical-collaboration/${operation}`;
+  const response = await (options.fetchImpl ?? fetch)(new URL(path, base), {
     method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify(body), signal: options.signal ?? AbortSignal.timeout(runtimeLimits(options.environment).toolCallMs),
   });
@@ -29,6 +30,10 @@ export async function technicalCollaborationToolResult(operation, input, options
     const result = await technicalCollaborationRequest(operation, input, options);
     return { content: [{ type: "text", text: JSON.stringify(result) }] };
   } catch (error) {
+    if (operation === "helpers") {
+      const code = /^[A-Z][A-Z0-9_]{0,127}$/u.test(error?.message ?? "") ? error.message : "TASK_HELPER_UNAVAILABLE";
+      return { isError: true, content: [{ type: "text", text: code + ". Continue independently. A lost start reply can be checked with collect using the same key." }] };
+    }
     return collaborationFailure(error);
   }
 }

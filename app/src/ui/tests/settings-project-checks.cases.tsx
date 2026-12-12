@@ -87,15 +87,21 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     expect(button("Save")!.disabled).toBe(true);
     await type(rows()[1]!.name, "Lint");
     await type(rows()[1]!.command, "  npm run lint  ");
+    const parallel = () => container.querySelector<HTMLInputElement>(".settings-checks__parallel input")!;
+    await act(async () => { parallel().click(); });
+    expect(parallel().checked).toBe(true);
     await click("Move Lint up");
+    expect(parallel().checked).toBe(false);
     expect(rows().map(({ name }) => name.value), "checks run in the order shown").toEqual(["Lint", "Tests"]);
     expect(button("Move Lint up")!.disabled).toBe(true);
-    await act(async () => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    await act(async () => { container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click(); });
+    await act(async () => { parallel().click(); });
     expect(container.textContent).toContain("A result whose checks fail does not merge.");
     await type(container.querySelector<HTMLInputElement>("#checks-timeout")!, "20");
     await click("Save");
     expect(client.save).toHaveBeenCalledWith("project-1", 1, { commands: [{ name: "Lint", command: "npm run lint" },
-      { name: "Tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 20 });
+      { name: "Tests", command: "npm test", parallelWithPrevious: true }], holdMerge: true, timeoutMinutes: 20 });
+    expect(parallel().checked).toBe(true);
     expect(container.textContent).toContain("Saved. The checks run on results submitted from now on.");
     expect(button("Save")!.disabled, "the saved list is the form").toBe(true);
 

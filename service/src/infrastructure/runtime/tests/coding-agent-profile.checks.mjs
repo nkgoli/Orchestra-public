@@ -977,6 +977,7 @@ export async function verifyContract() {
     assert.equal(standing(first).split("TOOL STOP | ").length, 2);
     // ADR-495: a runtime's own helper agents are part of the Task, side by side on independent parts; only the owner updates the Task.
     assert.match(standing(first), /^HELPERS \| Your runtime's own helper agents are part of this Task, not other subagents\. .*side by side on independent parts.*They share your checkout, paths and grants.*Only you ask, report or submit\.$/mu);
+    assert.match(standing(first), /task_helpers takes non-secret excerpts without checkout access/u);
     assert.equal(standing(first).split("HELPERS | ").length, 2);
     assert.ok(standing(first).indexOf("HELPERS | ") > standing(first).indexOf("Scope your checks to what you changed."), "after the scoped-check line");
     // ADR-410: every subagent uses its own web, desktop and Windows tools first and takes turns at the desktop.

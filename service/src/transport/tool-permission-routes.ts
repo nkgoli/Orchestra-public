@@ -1,10 +1,15 @@
 /** Only a local human in the owning project can inspect or answer a live native prompt. */
 import type { FastifyInstance } from "fastify";
 import { isToolPermissionDecision, isToolPermissionId, type ProjectToolAutoApproval, type ProjectToolPermission, type ToolPermissionDecision,
-  type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
+  type ProjectToolApproval, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
 import type { AuthenticatedSubject } from "./auth.js";
 
 interface ToolPermissionRoutes {
+  readonly projectApproval?: {
+    read(projectId: string): Promise<ProjectToolApproval | undefined>;
+    set(projectId: string, subjectId: string,
+      command: { enabled: boolean; expectedVersion: number; idempotencyKey: string }): Promise<ProjectToolApproval>;
+  };
   readonly authorize: (subject: AuthenticatedSubject, projectId: string) => boolean | Promise<boolean>;
   readonly list: (tenantId: string, projectId: string) => Promise<readonly ProjectToolPermission[]>;
   readonly decide: (tenantId: string, projectId: string, permissionId: string,
@@ -24,8 +29,28 @@ export function registerToolPermissionRoutes(server: FastifyInstance, dependenci
     const { tenantId } = request.orchestraAuth;
     const requests = await dependencies.list(tenantId, projectId);
     if (request.query.includeAutoApprovals !== "1") return requests;
-    return { requests, autoApprovals: dependencies.autoApprovals(tenantId, projectId) };
+    const projectApproval = await dependencies.projectApproval?.read(projectId);
+    return { requests, autoApprovals: dependencies.autoApprovals(tenantId, projectId),
+      ...(projectApproval === undefined ? {} : { projectApproval }) };
   });
+  server.post<{ Params: { projectId: string } }>(
+    path + "/project-approval", { bodyLimit: 1024 }, async (request, reply) => {
+      const { projectId } = request.params;
+      if (request.orchestraAuth.method !== "localSession" || !dependencies.projectApproval ||
+          !await dependencies.authorize(request.orchestraAuth, projectId)) {
+        throw failure("TOOL_PERMISSION_PROJECT_NOT_FOUND", 404);
+      }
+      const body = request.body as { enabled?: unknown; expectedVersion?: unknown } | undefined;
+      const idempotencyKey = request.headers["idempotency-key"];
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 ||
+          typeof body.enabled !== "boolean" || typeof body.expectedVersion !== "number" ||
+          !Number.isSafeInteger(body.expectedVersion) || body.expectedVersion < 0 || !isToolPermissionId(idempotencyKey)) {
+        throw failure("TOOL_PERMISSION_DECISION_INVALID", 400);
+      }
+      reply.header("Cache-Control", "no-store");
+      return dependencies.projectApproval.set(projectId, request.orchestraAuth.subjectId,
+        { enabled: body.enabled, expectedVersion: body.expectedVersion, idempotencyKey });
+    });
   server.post<{ Params: { projectId: string; permissionId: string } }>(
     path + "/:permissionId/decision", { bodyLimit: 1024 }, async (request, reply) => {
       const { projectId, permissionId } = request.params;

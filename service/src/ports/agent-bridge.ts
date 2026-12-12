@@ -15,6 +15,8 @@ export type AgentTaskUpdateKind =
 
 /** Binds the canonical Task and resolved execution context to one agent, attempt and executor. */
 export interface AgentBridgeTaskPacket {
+  /** Internal comparison only. A helper can never select a different runtime account or model. */
+  readonly helperBindingDigest?: string;
   readonly task: ManagedWorkTaskContext;
   readonly resolved: CodingAgentResolvedTaskContext;
   readonly agentId: string;

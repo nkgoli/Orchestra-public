@@ -1,5 +1,6 @@
 /** ADR-481, FR-TOOL-001, NFR-PRV-001: a bundled browser server runs hidden unless the human chose to show its windows. */
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import test from "node:test";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,7 +27,12 @@ async function launchedArguments(root, packet) {
   try {
     return JSON.parse(await readFile(join(root, "state", "argv.json"), "utf8"));
   } finally {
-    child.kill();
+    // Windows holds the fixture's working directory until the child has actually exited.
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill();
+      await exited;
+    }
   }
 }
 

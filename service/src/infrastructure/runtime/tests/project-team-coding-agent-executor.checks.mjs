@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { operatorAuthorityDigest, operatorDigest } from "../../../../dist/infrastructure/runtime/operator-continuation-record.js";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import process from "node:process";
@@ -22,6 +22,7 @@ import { ManagerSessionPreparationError } from "../../../../dist/ports/index.js"
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { WorkspaceSnapshotEvidenceBoundError } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import { LocalTaskRuntimeRecoveryStore } from "../../../../dist/infrastructure/runtime/local-task-runtime-recovery-store.js";
+import { providerProfileDigest } from "../../../../dist/infrastructure/runtime/local-coding-agent-work-executor.js";
 import { MUSE_CODE_CLI_CONFIGURATION_DIGEST } from "../../../../dist/infrastructure/runtime/coding-agent-discovery.js";
 
 /** Exercise retained linked-file reads without starting, preparing or restoring any runtime. */
@@ -253,6 +254,158 @@ export async function verifyContract() {
     assert.equal(observed().agents.find(agent => agent.agentId === tiny.id).state, "ready");
     assert.equal(observed().agents.find(agent => agent.agentId === tiny.id).reasonCode, undefined);
     assert.equal(turns, 0);
+  });
+
+  await assertContractCase("FR-RUNTIME-008/PM-125: an owner's read-only analysis is isolated, bound to the exact provider and admitted once", { timeout: 10000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-helper-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const owner = { ...developer, runtimeKind: "codex-cli", executionBackendId: "acp-runtime",
+      providerProfileId: "provider-profile:chosen", configuredModel: "chosen-model", configuredReasoningEffort: "high",
+      configuredSpeed: "fast", experimentalContextManagement: true };
+    const registered = project({ manager, consultants: [owner] });
+    const ownerId = owner.id + ".sub-0123456789ab";
+    const bindingDigest = providerProfileDigest({ ...owner, profile: profile(owner.runtimeKind, owner.configuredModel) });
+    const controller = new AbortController();
+    const input = { projectId: registered.id, projectRevision: registered.revision, ownerId, bindingDigest,
+      workItemId: "task:owner", attemptId: "attempt:owner", position: 1, question: "Compare the two supplied approaches.",
+      timeoutMs: 38000, signal: controller.signal, assertCurrent() {} };
+    const reader = new FakeProjectReadContextBridge(), opened = [], turns = [], closed = [], interrupted = [];
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+    const create = () => new ProjectTeamCodingAgentExecutor({
+      executionRoot: root, now: () => registered.updatedAt, loadProject: async () => registered, profile,
+      parentEnvironment: { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "private",
+        ORCHESTRA_MANAGER_COMMANDS: "private", ORCHESTRA_TASK_SCRATCH_DIRECTORY: root, OPENAI_API_KEY: "private" },
+      executionBackendAvailable: () => true,
+      providerBindingAvailable: async () => true,
+      blockedMcpServers: async () => ["disabled-server"],
+      projectReadContextBridge: reader,
+      agentBridge: { async provision() { assert.fail("an analyst cannot receive the owner's Task bridge"); } },
+      persistentSessionFactory: { open(config) {
+        opened.push(config);
+        return { runtimeKind: config.profile.runtimeKind,
+          async runTurn(turn) {
+            turns.push(turn);
+            if (turns.length === 1) {
+              entered.resolve();
+              await finish.promise;
+            }
+            return { finalMessage: "x".repeat(9000), usage: { inputTokens: 41, outputTokens: 19, totalCostMicros: 95 } };
+          },
+          async interrupt() { interrupted.push(config.cwd); },
+          async close() { closed.push(config.cwd); },
+        };
+      } },
+    });
+    const executor = create();
+    await assert.rejects(executor.analyzeForOwner({ ...input, projectRevision: input.projectRevision + 1 }), /TASK_HELPER_BINDING_CHANGED/);
+    for (const changed of [{ profile: profile(owner.runtimeKind, "wrong-model") }, { providerProfileId: "provider-profile:other" }]) {
+      const stale = providerProfileDigest({ ...owner, profile: profile(owner.runtimeKind, owner.configuredModel), ...changed });
+      await assert.rejects(executor.analyzeForOwner({ ...input, bindingDigest: stale }), /TASK_HELPER_BINDING_CHANGED/);
+    }
+    await assert.rejects(executor.analyzeForOwner({ ...input, ownerId: manager.id,
+      bindingDigest: providerProfileDigest({ profile: profile(manager.runtimeKind) }) }), /TASK_HELPER_BINDING_CHANGED/);
+    const remote = { ...owner, executionBackendId: "remote:host" };
+    registered.team.consultants = [remote];
+    await assert.rejects(executor.analyzeForOwner({ ...input, bindingDigest: providerProfileDigest({
+      ...remote, profile: profile(remote.runtimeKind, remote.configuredModel) }) }), /TASK_HELPER_BINDING_CHANGED/);
+    registered.team.consultants = [owner];
+    await assert.rejects(executor.analyzeForOwner({ ...input, assertCurrent() { throw new Error("OWNER_CHANGED"); } }), /OWNER_CHANGED/);
+    assert.equal(opened.length, 0, "stale calls cannot start a session or consume the position");
+    const running = executor.analyzeForOwner(input);
+    try {
+      await Promise.race([entered.promise, running]);
+      await assert.rejects(executor.analyzeForOwner(input), /TASK_HELPER_ALREADY_ATTEMPTED/);
+    } finally { finish.resolve(); }
+    assert.deepEqual(await running, { answer: "x".repeat(8192), inputTokens: 41, outputTokens: 19, costMicros: 95 });
+    const config = opened[0], turn = turns[0];
+    assert.equal(config.profile.runtimeKind, owner.runtimeKind);
+    assert.equal(config.profile.target.configuredModel, owner.configuredModel);
+    assert.equal(config.providerProfileId, owner.providerProfileId);
+    assert.equal(config.executionBackendId, owner.executionBackendId);
+    assert.equal(config.reasoningEffort, owner.configuredReasoningEffort);
+    assert.equal(config.speed, owner.configuredSpeed);
+    assert.equal(config.experimentalContextManagement, true);
+    assert.equal(config.authority.logicalAgentId, ownerId);
+    assert.equal(config.authority.projectId, registered.id);
+    assert.notEqual(config.authority.taskId, input.workItemId);
+    assert.notEqual(config.authority.attemptId, input.attemptId);
+    assert.equal(config.authority.correlationId, input.attemptId);
+    assert.equal(config.sandbox, "read-only");
+    assert.equal(config.includeAttemptBridgeAuthority, false);
+    assert.deepEqual(config.blockedMcpServers, ["disabled-server"]);
+    assert.deepEqual(reader.observations, []);
+    assert.deepEqual(config.env, {});
+    for (const key of ["additionalReadableDirectories", "additionalWritableDirectories", "providerConversation", "gitWorkspace"])
+      assert.equal(config[key], undefined, key);
+    assert.ok(relative(root, config.cwd) && !relative(root, config.cwd).startsWith("..") && !isAbsolute(relative(root, config.cwd)));
+    assert.deepEqual(await readdir(config.cwd), [], "the exclusive admission folder contains no Task files or credentials");
+    assert.equal(turn.timeoutMs, input.timeoutMs);
+    assert.equal(turn.clientTurnId, config.authority.attemptId);
+    assert.match(turn.prompt, /read-only/u);
+    assert.ok(turn.prompt.endsWith(input.question));
+    await assert.rejects(create().analyzeForOwner({ ...input, question: "Changed text" }), /TASK_HELPER_ALREADY_ATTEMPTED/);
+    assert.equal(opened.length, 1, "lost answers and restarts cannot repeat the same analysis");
+    await executor.analyzeForOwner({ ...input, position: 2 });
+    assert.notEqual(opened[1].cwd, config.cwd);
+    assert.notEqual(opened[1].authority.attemptId, config.authority.attemptId);
+
+    // A helper must use the same billing account as its owner, even when the model is unchanged.
+    const claude = { ...owner, runtimeKind: "claude-code-cli" };
+    const claudeRuntime = { ...claude, profile: profile(claude.runtimeKind, claude.configuredModel) };
+    const billing = { kind: "bedrock", region: "us-east-1", awsProfile: "test-account" };
+    registered.team.consultants = [{ ...claude, billing }];
+    const next = { ...input, attemptId: "attempt:claude", bindingDigest: providerProfileDigest(claudeRuntime) };
+    assert.equal(providerProfileDigest({ ...claudeRuntime, billing: { kind: "subscription" } }), next.bindingDigest);
+    await assert.rejects(executor.analyzeForOwner(next), /TASK_HELPER_BINDING_CHANGED/);
+    assert.equal(opened.length, 2);
+    await executor.analyzeForOwner({ ...next, bindingDigest: providerProfileDigest({ ...claudeRuntime, billing }) });
+    assert.deepEqual(opened[2].billing, billing);
+    controller.abort();
+    assert.deepEqual(interrupted, [], "settled sessions remove their cancellation listeners");
+    assert.deepEqual(closed, opened.map(value => value.cwd));
+  });
+
+  await assertContractCase("FR-RUNTIME-008: owner analysis cancels only the helper and discards stale, empty and failed answers", { timeout: 10000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-helper-cancel-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const registered = project({ manager, consultants: [developer] });
+    const bindingDigest = providerProfileDigest({ profile: profile(developer.runtimeKind) });
+    for (const [position, mode] of ["early", "cancel", "stale", "empty", "failure"].entries()) {
+      const controller = new AbortController(), events = [], entered = Promise.withResolvers(), finish = Promise.withResolvers();
+      const executor = new ProjectTeamCodingAgentExecutor({ executionRoot: root, now: () => registered.updatedAt,
+        profile, loadProject: async () => registered, parentEnvironment: {},
+        persistentSessionFactory: { open() {
+          events.push("open");
+          return { runtimeKind: developer.runtimeKind,
+            async runTurn() {
+              events.push("run");
+              entered.resolve();
+              if (mode === "cancel") await finish.promise;
+              if (mode === "failure") throw new Error("MODEL_FAILED");
+              return { finalMessage: mode === "empty" ? "   " : "Late answer" };
+            },
+            // A provider can reject interruption and leave its turn pending until the session closes.
+            async interrupt() { events.push("interrupt"); throw new Error("INTERRUPT_REJECTED"); },
+            async close() { events.push("close"); finish.resolve(); },
+          };
+        } },
+      });
+      const request = { projectId: registered.id, projectRevision: registered.revision, ownerId: developer.id, bindingDigest,
+        workItemId: "task:owner", attemptId: "attempt:owner", position, question: "Check the excerpt.", timeoutMs: 1000,
+        signal: controller.signal, assertCurrent() { if (mode === "stale" && events.includes("run")) throw new Error("OWNER_CHANGED"); } };
+      if (mode === "early") controller.abort();
+      const running = executor.analyzeForOwner(request);
+      if (mode === "cancel") {
+        await Promise.race([entered.promise, running]);
+        controller.abort();
+      }
+      await assert.rejects(running, mode === "stale" ? /OWNER_CHANGED/ : mode === "failure" ? /MODEL_FAILED/ :
+        mode === "empty" ? /TASK_HELPER_EMPTY_ANSWER/ : { name: "AbortError" });
+      controller.abort();
+      assert.deepEqual(events, mode === "early" ? [] : mode === "cancel" ? ["open", "run", "interrupt", "close"] : ["open", "run", "close"]);
+      if (mode !== "early") await assert.rejects(executor.analyzeForOwner({ ...request, signal: new AbortController().signal, assertCurrent() {} }),
+        /TASK_HELPER_ALREADY_ATTEMPTED/);
+    }
   });
 
   for (const failure of [undefined, "open", "run"]) await assertContractCase(`ADR-234/PM-125: consultation read capability is revoked after ${failure ?? "success"}`, async () => {
@@ -2408,7 +2561,7 @@ export async function verifyContract() {
   });
 
   await assertContractCase("FR-RUNTIME-008/PM-125: restart reattaches the exact Task, copies only a stopped attempt, and preserves waiting replies", async () => {
-    for (const mode of ["reattach", "replacement", "runtime-restart", "waiting", "unknown", "changed", "retry", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
+    for (const mode of ["reattach", "replacement", "runtime-restart", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
       const root = await mkdtemp(join(tmpdir(), "orchestra-task-recovery-"));
       const owner = mode === "retry-self" ? manager : developer;
       const managerStarted = deferred(), releaseManager = deferred();
@@ -2426,8 +2579,15 @@ export async function verifyContract() {
         targetAgentId: owner.id, managerTask: task.managerTask, planVersion: consultantPlan(registered.id) };
       const tasks = new Map(), turns = [], configs = [], contextRefreshes = [];
       const ownership = new FakeAgentProcessOwnership();
+      const receiptReads = [], diagnostics = [];
+      ownership.unknownOperationOutcomes = async attempt => {
+        receiptReads.push(attempt);
+        if (mode === "replacement") throw new Error("RECEIPTS_UNAVAILABLE");
+        return mode === "runtime-restart" ? 1 : 0;
+      };
       let operatorWriter;
       const options = { executionRoot: root, parentEnvironment: process.env, now: () => "2026-09-11T12:00:00.000Z",
+        diagnostics: { async record(event) { diagnostics.push(event); return { diagnosticId: "diagnostic:fixture" }; } },
         ...(mode === "retry-operator" ? { projectGit: { async readProject() { return undefined; }, async readWorkspaceWriter() { return operatorWriter; } } } : {}),
         refreshTaskContext: async (currentTask, agentId, followup) => {
           assert.equal(currentTask.workItemVersion, current.version);
@@ -2470,10 +2630,12 @@ export async function verifyContract() {
             if (mode === "retry-overflow") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_CONTEXT_WINDOW_EXCEEDED"); }
             if (mode === "retry-history") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_PROVIDER_HISTORY_INVALID"); }
             if (mode === "retry-config") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_CONFIGURATION_INVALID"); }
+            if (mode === "retry-repeated") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE"); }
             if (mode === "runtime-restart") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE"); }
             if (mode !== "waiting") { await release.promise; throw new Error("SYNTHETIC_OLD_CONTROLLER_EXIT"); }
           } else {
             if (turn.reconnectExisting && ["replacement", "runtime-restart", "unknown"].includes(mode)) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE");
+            if (mode === "retry-repeated" && turns.length === 2) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE");
             if (!mode.startsWith("retry")) {
               const packet = JSON.parse(await readFile(join(config.cwd, ".orchestra", "TASK.json"), "utf8"));
               assert.ok(packet.task.decisionAndSourceRefs.includes("context:current"), `${mode}: recovered local packet contains refreshed context`);
@@ -2547,7 +2709,26 @@ export async function verifyContract() {
           assert.equal(observed.lastActivityAt, options.now());
           const retry = { projectId: registered.id, workItem: current, executionStarted: true };
           await assert.rejects(next.prepareRetry({ ...retry, workItem: { ...current, assignmentGeneration: 2 } }), /AUTHORITY_CHANGED/);
-          if (mode === "retry-operator") {
+          if (mode === "retry-repeated") {
+            assert.equal(observed.repeatedRuntimeFailure, undefined);
+            await next.prepareRetry(retry);
+            const replacement = await next.assign(work);
+            await assert.rejects(next.execute({ ...work, assignment: replacement, taskContext: { ...task, assignmentGeneration: 2 } }),
+              /PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE/);
+            const repeated = await next.taskExecutionObservation({ ...activation, assignmentGeneration: 2 });
+            assert.equal(repeated.repeatedRuntimeFailure, true);
+            assert.match(repeated.recoveryHint, /reconcile pending tool results/u);
+            assert.equal((await next.taskExecutionObservation(activation)).recoveryHint, undefined, "an older generation has no retry advice");
+            assert.equal(diagnostics.filter(value => value.code === "TASK_RUNTIME_FAILURE_REPEATED").length, 1);
+            assert.equal(turns.length, 2, "reading the hint does not start a retry");
+            ownership.set(replacement.attemptId, "stopped");
+            await next.prepareRetry({ ...retry, workItem: { ...current, assignmentGeneration: 2 } });
+            const resumed = await next.assign(work);
+            assert.equal((await next.execute({ ...work, assignment: resumed, taskContext: { ...task, assignmentGeneration: 3 } })).disposition, "question");
+            assert.deepEqual(configs[2].providerConversation, configs[0].providerConversation);
+            assert.match(turns[2].prompt, /Continue only the unfinished step/u);
+            assert.equal((await next.taskExecutionObservation({ ...activation, assignmentGeneration: 3 })).recoveryHint, undefined);
+          } else if (mode === "retry-operator") {
             const state = { ...current, version: 7, assignmentGeneration: 2, waitKind: "NONE", reconciliationRequired: false,
               assignments: [{ active: true, generation: 2, owner: { kind: "agent", id: owner.id } }] };
             const directory = join(root, createHash("sha256").update(registered.id).digest("hex").slice(0, 24),
@@ -2680,6 +2861,12 @@ export async function verifyContract() {
             assert.notEqual(turns[2].attemptId, assignment.attemptId);
             assert.notEqual(configs.at(-1).cwd, configs[0].cwd);
             assert.deepEqual(ownership.calls, [assignment.attemptId]);
+            assert.deepEqual(configs.at(-1).providerConversation, configs[0].providerConversation, "recovery preserves compatible native history");
+            assert.deepEqual(receiptReads, [assignment.attemptId], "a stopped predecessor's receipts follow the copied checkout");
+            if (mode === "runtime-restart") {
+              assert.match(turns[2].prompt, /1 tool call sent/u);
+              assert.doesNotMatch(turns[2].prompt, /Fixture Task instructions\./u, "the retained conversation receives only changed instructions");
+            } else assert.match(turns[2].prompt, /Prior tool receipts are unavailable/u);
             assert.equal(await readFile(join(configs[0].cwd, "unfinished.txt"), "utf8"), "preserved work");
           }
         }

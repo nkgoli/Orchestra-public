@@ -13,6 +13,8 @@ export const PROJECT_CHECK_LIMITS = Object.freeze({
 export interface ProjectCheckCommand {
   readonly name: string;
   readonly command: string;
+  /** The human has confirmed this command is independent of the preceding group. */
+  readonly parallelWithPrevious?: true;
 }
 
 /** The human's checks: run in order on every submitted result with changes. */
@@ -62,9 +64,10 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
   if (!Number.isSafeInteger(timeout) || Number(timeout) < PROJECT_CHECK_LIMITS.timeoutMinutes.minimum ||
     Number(timeout) > PROJECT_CHECK_LIMITS.timeoutMinutes.maximum) throw new ProjectCheckError("PROJECT_CHECKS_TIMEOUT_INVALID");
   const names = new Set<string>();
-  const commands = input["commands"].map((entry): ProjectCheckCommand => {
+  const commands = input["commands"].map((entry, index): ProjectCheckCommand => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
-      Object.keys(entry).some(key => key !== "name" && key !== "command")) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+      Object.keys(entry).some(key => key !== "name" && key !== "command" && key !== "parallelWithPrevious")) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    if ("parallelWithPrevious" in entry && (index === 0 || entry.parallelWithPrevious !== true)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
     const { name: rawName, command: rawCommand } = entry as Record<string, unknown>;
     if (typeof rawName !== "string" || typeof rawCommand !== "string") throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
     const name = rawName.replace(/\s+/gu, " ").trim(), command = rawCommand.trim();
@@ -72,7 +75,7 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
     if (!command || command.length > PROJECT_CHECK_LIMITS.command || command.includes("\0")) throw new ProjectCheckError("PROJECT_CHECKS_COMMAND_INVALID");
     if (names.has(name.toLowerCase())) throw new ProjectCheckError("PROJECT_CHECKS_NAME_REPEATED");
     names.add(name.toLowerCase());
-    return { name, command };
+    return { name, command, ...(entry.parallelWithPrevious === true ? { parallelWithPrevious: true } : {}) };
   });
   return { commands, holdMerge: input["holdMerge"], timeoutMinutes: Number(timeout) };
 }
