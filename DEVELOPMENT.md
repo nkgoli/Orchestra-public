@@ -9,8 +9,10 @@ Use x64 Windows 11 or x64 Windows 10 version 2004 or later. Install the followin
 | Git | Git for Windows, with `git` on your PATH |
 | Node.js and npm | The [.nvmrc](.nvmrc) version, 22.19.0, with its bundled npm |
 | Rust | Rustup with the `x86_64-pc-windows-msvc` host. Rustup selects Rust 1.88 and the listed components from [rust-toolchain.toml](rust-toolchain.toml). |
-| C++ tools | Visual Studio Build Tools with **Desktop development with C++**, MSVC x64/x86 build tools and a Windows SDK |
+| C++ tools | Visual Studio Build Tools with **Desktop development with C++**, MSVC x64/x86 build tools and a Windows SDK with SignTool |
 | WebView | Microsoft Edge WebView2 Evergreen Runtime |
+
+When Node.js is signed, the build uses the Windows SDK’s SignTool to remove the original signature from a temporary copy before embedding the Orchestra service. The installed Node.js executable stays unchanged. If the SDK is in a custom location, set `ORCHESTRA_SIGNTOOL_PATH` to the full path of `signtool.exe`.
 
 Use a new PowerShell window after installing the tools. Run the following from the repository root:
 

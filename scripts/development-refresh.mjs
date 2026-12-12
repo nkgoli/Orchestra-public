@@ -221,6 +221,8 @@ export function sidecarInputPaths(repositoryRoot) {
     path.join(repositoryRoot, "service", "package.json"),
     path.join(repositoryRoot, "service", "tsconfig.json"),
     path.join(repositoryRoot, "service", "scripts", "build-sidecar-sea.mjs"),
+    path.join(repositoryRoot, "app", "src-tauri", "scripts", "sidecar-packaging.mjs"),
+    path.join(repositoryRoot, "app", "src-tauri", "scripts", "prepare-sidecar-node.ps1"),
     path.join(repositoryRoot, "service", "src"),
   ];
 }
