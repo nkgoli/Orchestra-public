@@ -1128,9 +1128,12 @@ async function verifyRemainingManagerFlows() {
                 headers: { authorization: `Bearer ${session.bearerToken}` },
               });
               assert.equal(response.status, 200, `MCP configuration must be readable before project activation finishes: ${await response.clone().text()}`);
-              assert.deepEqual(await response.json(), {
+              // Preparation advertises enabled connections only. This project has never opted into Video Creation.
+              const configuration = await response.json();
+              assert.equal(configuration.connections.some(({ id }) => id === "bundled:video-creation"), false);
+              assert.deepEqual(configuration, {
                 version: 0,
-                connections: bundledMcpSettings().map((server) => ({
+                connections: bundledMcpSettings().filter(server => server.enabled).map((server) => ({
                   id: server.id,
                   name: `mcp_${server.id.replaceAll(/[^A-Za-z0-9_]/gu, "_")}`,
                   path: `/agent/v1/mcp/${encodeURIComponent(server.id)}`,

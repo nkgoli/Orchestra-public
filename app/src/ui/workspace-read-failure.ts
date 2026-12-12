@@ -21,7 +21,7 @@ const MESSAGES = new Map([
   ["PROJECT_WORKSPACE_DIRECTORY_INVALID", "The service returned an invalid file or folder response. Refresh project files and try again."],
   ["PROJECT_WORKSPACE_PAGE_INVALID", "The service returned an invalid file or folder response. Refresh project files and try again."],
   ["PROJECT_OUTPUT_TOO_LARGE", "This file is larger than the media preview size in Settings → Limits."],
-  ["PROJECT_OUTPUT_MEDIA_UNSUPPORTED", "This file is not a supported image or PDF, or its contents are damaged."],
+  ["PROJECT_OUTPUT_MEDIA_UNSUPPORTED", "This image, PDF or MP4 is damaged or uses an unsupported format."],
   ["PROJECT_OUTPUT_CHANGED", "The file changed while opening. Try again when the write finishes."],
 ]);
 

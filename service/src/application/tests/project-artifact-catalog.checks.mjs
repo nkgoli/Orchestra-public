@@ -258,6 +258,7 @@ export async function verifyContract() {
     const spec = input("1", "spec.pdf", "application/pdf", pdfBytes.byteLength, "2026-09-30T09:07:00.000Z");
     const poster = input("2", "poster.png", "image/png", limitAmount(DEFAULT_ADJUSTABLE_LIMITS, "outputMediaMegabytes") + 1, "2026-09-30T09:08:00.000Z");
     const torn = input("3", "torn.gif", "image/gif", 100, "2026-09-30T09:01:00.000Z");
+    const upload = input("4", "uploaded.mp4", "video/mp4", 10, "2026-09-30T09:09:00.000Z");
     const withMedia = { ...sources, inputs: [...sources.inputs, spec, poster, torn] };
     const bytes = new Map([[screenshot.attachmentId, new Uint8Array(screenshot.byteLength)], [spec.attachmentId, pdfBytes], [torn.attachmentId, new Uint8Array(50)]]);
     const reads = [];
@@ -273,6 +274,7 @@ export async function verifyContract() {
       },
       readOutputMedia: async (_projectId, reference, path) => {
         reads.push(`${reference.submissionId}:${path}`);
+        if (path === "videos/clip/video.mp4" || path === "wrong.png") return { content: new Uint8Array([1]), mediaType: "video/mp4" };
         if (path !== "cover.png") throw Object.assign(new Error("OUTPUT_FILE_NOT_FOUND"), { name: "ProjectOutputFileError" });
         return { content: new Uint8Array([137, 80, 78, 71]), mediaType: "image/png" };
       },
@@ -293,6 +295,8 @@ export async function verifyContract() {
     for (const id of [`input:${hex("a")}`, `input:${hex("c")}`, `input:${hex("2")}`, `input:${hex("3")}`, "report:memory:market", "diagram:ideas"]) {
       await rejects(preview.media(agent, id), "ARTIFACT_MEDIA_UNAVAILABLE");
     }
+    withMedia.inputs.push(upload);
+    await rejects(preview.media(agent, `input:${hex("4")}`), "ARTIFACT_MEDIA_UNAVAILABLE");
     assert.deepEqual(reads, [torn.attachmentId]);
     await rejects(preview.media(agent, `input:${hex("b")}`, { path: "home.png" }), "ARTIFACT_PATH_INVALID");
     await rejects(preview.media(agent, "Inputs/home.png"), "ARTIFACT_ID_INVALID");
@@ -301,6 +305,9 @@ export async function verifyContract() {
     // A delivered file previews through the Output reader at the Task's latest submission; one it cannot read is not previewed.
     assert.deepEqual((await preview.media(agent, "deliverable:task-7", { path: "cover.png" })).mediaType, "image/png");
     assert.equal(reads.at(-1), "sub-2:cover.png");
+    assert.equal((await preview.media(agent, "deliverable:task-7", { path: "videos/clip/video.mp4" })).mediaType, "video/mp4");
+    assert.equal(reads.at(-1), "sub-2:videos/clip/video.mp4");
+    await rejects(preview.media(agent, "deliverable:task-7", { path: "wrong.png" }), "ARTIFACT_MEDIA_UNAVAILABLE");
     await rejects(preview.media(agent, "deliverable:task-7", { path: "index.html" }), "ARTIFACT_MEDIA_UNAVAILABLE");
     await rejects(preview.media(agent, "deliverable:task-7"), "ARTIFACT_PATH_INVALID");
     for (const path of ["../cover.png", "/cover.png", ""]) await rejects(preview.media(agent, "deliverable:task-7", { path }), "ARTIFACT_PATH_INVALID");

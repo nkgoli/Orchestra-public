@@ -69,6 +69,10 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
           </>}
           {!useBuiltIn && !unavailable && <p>Saved server</p>}
           {unavailable && <small className="settings-mcp__hint">Choose another provider or restore the built-in to use this capability.</small>}
+          {server?.id === "bundled:video-creation" && useBuiltIn && <small className="settings-mcp__hint">
+            Optional. Render narrated videos in Task Output on this PC. The first render downloads the tools it needs.
+            Math animation and speech install only when used.
+          </small>}
           {component?.id === "memory" && <small className="settings-mcp__hint">New notes and queries go to this provider. Existing notes stay with their original provider. Task and chat history stay in Orchestra.</small>}
         </li>;
       })}

@@ -47,6 +47,7 @@ const sourceDigest = await digestSources([
   path.join(sourceRoot, "launchers", "design-render.mjs"),
   // ADR-475: the Chrome DevTools audit server's launcher.
   path.join(sourceRoot, "launchers", "chrome-devtools.mjs"),
+  ...await allFiles(path.join(sourceRoot, "launchers", "video")),
   ...await allFiles(designRenderOutput),
   path.join(managedRuntimeRoot, "package-lock.json"),
   new URL(import.meta.url),

@@ -42,6 +42,7 @@ export class ProjectOutputClient {
     output?: SubmittedOutputReference,
   ): Promise<OutputFileContent | OutputMediaContent> {
     const expectedMedia = mediaTypeForPath(relativePath);
+    if (expectedMedia === "video/mp4" && output === undefined) throw new Error("PROJECT_OUTPUT_REFERENCE_INVALID");
     if (output !== undefined) {
       validateSubmittedOutputReference(output);
       if (agentAttemptId !== undefined) throw new Error("PROJECT_OUTPUT_REFERENCE_INVALID");
@@ -115,13 +116,14 @@ export class ProjectOutputClient {
   }
 }
 
-/** Selects the binary endpoint only for the supported image and PDF extensions. */
+/** Selects the binary endpoint for supported image, PDF and submitted video extensions. */
 function mediaTypeForPath(path: string): OutputMediaContent["mediaType"] | undefined {
   switch (path.split(".").at(-1)?.toLowerCase()) {
     case "png": return "image/png";
     case "jpg": case "jpeg": return "image/jpeg";
     case "gif": return "image/gif";
     case "pdf": return "application/pdf";
+    case "mp4": return "video/mp4";
     default: return undefined;
   }
 }

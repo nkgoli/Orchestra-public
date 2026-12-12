@@ -2,7 +2,7 @@
  * ADR-407: one catalog type's artifacts in a dialog, opened from the menu bar's Artifacts menu. Each artifact
  * shows once, at its latest version, with its title, summary, who saved it, when and its version; search and
  * a media kind narrow the list on the service's side (ADR-316 step 2). Markdown, text and JSON read in place,
- * an image or a PDF previews as itself, and a deliverable lists its files. The catalog projects the entries
+ * images, PDFs and delivered videos preview in place, and a deliverable lists its files. The catalog projects the entries
  * (UI-157); this draws them and changes nothing.
  */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -16,7 +16,7 @@ import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import type { ReportLinkOpeners } from "./LinkedProjectReport.js";
 import "./project-artifacts.css";
 
-// An image or a PDF draws with the workspace's media view, loaded only when one opens.
+// An image, PDF or delivered video opens with the workspace's media view, loaded only when one opens.
 const WorkspaceMediaView = lazy(() => import("./WorkspaceMediaView.js"));
 
 /** A catalog type as the Artifacts menu names it, with what it holds. */
@@ -36,7 +36,7 @@ const MEDIA: readonly { readonly value: ProjectArtifactMedia | ""; readonly labe
 const PREVIEW_MEDIA: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "application/pdf"]);
 
 /** A delivered file that previews as itself, by its extension; the service checks its bytes. */
-const previewsAsMedia = (path: string): boolean => /\.(?:png|jpe?g|gif|pdf)$/iu.test(path);
+const previewsAsMedia = (path: string): boolean => /\.(?:png|jpe?g|gif|pdf|mp4)$/iu.test(path);
 
 /** Who saved it, when, and its version; a deliverable also says how many files it holds. */
 function meta(artifact: ProjectArtifactEntry): string {
@@ -121,7 +121,7 @@ export default function ProjectArtifactList({ projectId, client, folder, onClose
   );
 }
 
-/** What an opened artifact reads as: its content, or its image or PDF. */
+/** What an opened artifact reads as: its content or selected media. */
 export type ArtifactPreviewContent = { readonly read: ProjectArtifactRead } | { readonly media: OutputMediaContent };
 
 /** Read the addressed file through the catalog's existing text or media route. */

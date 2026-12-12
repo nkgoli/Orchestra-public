@@ -6,6 +6,7 @@ export const MCP_COMPONENTS = Object.freeze([
   Object.freeze({ id: "code-scanning", name: "Code scanning", defaultName: "Semgrep", bundledId: "bundled:semgrep" }),
   Object.freeze({ id: "browser-automation", name: "Browser automation", defaultName: "Playwright", bundledId: "bundled:playwright" }),
   Object.freeze({ id: "browser-debugging", name: "Browser debugging", defaultName: "Chrome DevTools", bundledId: "bundled:chrome-devtools" }),
+  Object.freeze({ id: "video-creation", name: "Video creation", defaultName: "Video Creation MCP", bundledId: "bundled:video-creation" }),
 ]);
 
 /** Stable release-owned identities; saved settings contain switches, never commands. */
@@ -39,11 +40,11 @@ export function isMcpComponentProvider(connection) {
 export const BUNDLED_MCP_WINDOW_SERVERS = Object.freeze(["bundled:playwright"]);
 /**
  * Create enabled defaults or validate at most one boolean switch per known server, restoring release-owned names and order.
- * ADR-475: a server a later release added is missing from earlier saved switches, so it starts enabled.
+ * Older registries use each release default. Video creation is opt-in, including after an upgrade.
  * ADR-481: a server with browser windows also carries `showWindow`, false (hidden) unless saved otherwise.
  */
 export function bundledMcpSettings(value) {
-  if (value === undefined) return BUNDLED_MCP_SERVERS.map((server) => withWindow({ ...server, enabled: true }));
+  if (value === undefined) value = [];
   if (
     !Array.isArray(value) ||
     value.length > BUNDLED_MCP_SERVERS.length ||
@@ -60,7 +61,7 @@ export function bundledMcpSettings(value) {
   }
   return BUNDLED_MCP_SERVERS.map((server) => {
     const saved = value.find((entry) => entry.id === server.id);
-    return withWindow({ ...server, enabled: saved?.enabled ?? true }, saved?.showWindow);
+    return withWindow({ ...server, enabled: saved?.enabled ?? (server.id !== "bundled:video-creation") }, saved?.showWindow);
   });
 }
 /** Add the window switch only to servers that open browser windows. */

@@ -211,6 +211,47 @@ export async function verifyArtifactsMenuContract(): Promise<void> {
     await click("guide.md", preview());
     expect(container.querySelectorAll('[role="tab"][title="guide.md"]')).toHaveLength(1);
   }, fixtures);
+  await assertUICase("UI-160/173: a selected delivered video plays only from a revocable blob in the right panel", async () => {
+    const create = vi.fn((_blob: Blob) => "blob:submitted-mp4"), revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    const load = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const client = catalog(), path = "videos/clip/video.mp4";
+    client.artifactReads = new Map([...client.artifactReads,
+      [landing.id, { artifact: landing, files: [path, "videos/clip/captions.vtt"] }],
+      [`${landing.id}#${path}`, { kind: "media", relativePath: path, mediaType: "video/mp4", bytes: new Uint8Array([1, 2, 3]), byteLength: 3, truncated: false }],
+    ]);
+    await act(async () => root.render(<ReportLinks client={client} />));
+    await click("Open delivered file", container);
+    await settle();
+    const preview = () => container.querySelector<HTMLElement>("aside.workspace-tabs .workspace-document")!;
+    await click("All files", preview());
+    await settle();
+    expect(client.artifactMediaRequests).toHaveLength(0);
+    await click(path, preview());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    expect(client.artifactMediaRequests).toHaveLength(1);
+    expect(client.artifactMediaRequests[0]).toMatchObject({ projectId: "project:one", id: landing.id, path });
+    const video = preview().querySelector("video")!;
+    expect(video.getAttribute("src")).toBe("blob:submitted-mp4");
+    expect(video.getAttribute("aria-label")).toBe(path);
+    expect(video.controls).toBe(true);
+    expect(video.autoplay).toBe(false);
+    expect(video.preload).toBe("metadata");
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ type: "video/mp4", size: 3 });
+    await click("All files", preview());
+    await settle();
+    expect(video.hasAttribute("src")).toBe(false);
+    expect(pause).toHaveBeenCalledOnce();
+    expect(load).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith("blob:submitted-mp4");
+    await click(path, preview());
+    await settle();
+    await act(async () => { preview().querySelector("video")!.dispatchEvent(new Event("error")); });
+    expect(preview().querySelector('[role="alert"]')?.textContent).toContain("unsupported codec");
+    expect(revoke).toHaveBeenCalledTimes(2);
+  }, fixtures);
   await assertUICase("P10REPORTLINKS-01/UI-121/173: failed saved-file reads retry and project changes retire pending content", async () => {
     const client = catalog();
     client.linkedFileHandler = async () => { throw new Error("unavailable"); };
@@ -463,8 +504,16 @@ export async function verifyArtifactsMenuContract(): Promise<void> {
     expect(requests.at(-1)!.url.pathname).toBe("/projects/project%3Aone/artifacts/read");
     expect(Object.fromEntries(requests.at(-1)!.url.searchParams)).toEqual({ id: landing.id, path: "docs/guide.md" });
     await expect(files.readArtifact!({ projectId: "project:one", id: brief.id, signal })).rejects.toThrow("PROJECT_WORKSPACE_RESPONSE_INVALID");
-    // A preview takes only image or PDF bytes, of the type the service names.
+    // MP4s come from explicit deliverable paths only. Inputs and other file types cannot supply video.
+    const video = { projectId: "project:one", id: landing.id, path: "videos/clip/video.mp4", signal };
+    reply = () => new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "video/mp4" } });
+    expect((await files.readArtifactMedia!(video)).mediaType).toBe("video/mp4");
+    expect(new Headers(requests.at(-1)!.init?.headers).get("Accept")).toBe("video/mp4");
+    await expect(files.readArtifactMedia!({ projectId: "project:one", id: home.id, signal })).rejects.toThrow("PROJECT_WORKSPACE_RESPONSE_INVALID");
+    await expect(files.readArtifactMedia!({ ...video, path: "cover.png" })).rejects.toThrow("PROJECT_WORKSPACE_RESPONSE_INVALID");
+    // Other previews take only image or PDF bytes, of the type the service names.
     reply = () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/png" } });
+    await expect(files.readArtifactMedia!(video)).rejects.toThrow("PROJECT_WORKSPACE_RESPONSE_INVALID");
     const media = await files.readArtifactMedia!({ projectId: "project:one", id: home.id, signal });
     expect([media.mediaType, media.byteLength, media.relativePath]).toEqual(["image/png", 4, home.id]);
     expect(requests.at(-1)!.url.pathname).toBe("/projects/project%3Aone/artifacts/media");

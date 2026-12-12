@@ -29,7 +29,7 @@ const MAX_FILE_BYTES = 16 * 1_048_576;
 const MAX_PREVIEW_BYTES = 1_048_576;
 const MAX_SEARCH_BYTES = 512 * 1_024;
 const MAX_PROBLEM_BYTES = 4_096;
-// ADR-316 step 2: an artifact page, a text read and a previewed image or PDF; the service applies the human's limits within these.
+// ADR-316 step 2: an artifact page, a text read and a media preview; the service applies the human's limits within these.
 const MAX_ARTIFACT_LIST_BYTES = 4 * 1_048_576;
 const MAX_ARTIFACT_READ_BYTES = 8 * 1_048_576;
 const MAX_ARTIFACT_MEDIA_BYTES = 128 * 1_048_576;
@@ -149,12 +149,13 @@ export function createProjectWorkspaceFilesClient(
       input.signal.throwIfAborted();
       try { return linkedFile(value); } catch { throw failure("PROJECT_WORKSPACE_RESPONSE_INVALID"); }
     },
-    /** Read an Input's or a delivered file's image or PDF bytes; the service checks the format, and this the type and size. */
+    /** The service checks the format. Accept video only for an explicitly selected MP4 in a deliverable. */
     async readArtifactMedia(input) {
       const url = new URL(`/projects/${encodeURIComponent(identifier(input.projectId))}/artifacts/media`, base);
       url.searchParams.set("id", input.id);
       if (input.path !== undefined) url.searchParams.set("path", input.path);
-      const { bytes, mediaType } = await fetchBounded(url, input.signal, ARTIFACT_MEDIA_TYPES, MAX_ARTIFACT_MEDIA_BYTES);
+      const video = input.id.startsWith("deliverable:") && /\.mp4$/iu.test(input.path ?? "");
+      const { bytes, mediaType } = await fetchBounded(url, input.signal, video ? ["video/mp4"] : ARTIFACT_MEDIA_TYPES, MAX_ARTIFACT_MEDIA_BYTES);
       if (bytes.byteLength === 0) throw failure("PROJECT_WORKSPACE_RESPONSE_INVALID");
       return { kind: "media", relativePath: input.path ?? input.id, mediaType: mediaType as OutputMediaContent["mediaType"], bytes,
         byteLength: bytes.byteLength, truncated: false };

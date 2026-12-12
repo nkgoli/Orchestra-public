@@ -46,9 +46,8 @@ export async function verifyContract() {
   });
   const authority = { tenantId: "tenant:one", subjectId: "human:one", correlationId: "correlation:one" };
   const initial = await service.load(authority);
-  assert.equal(initial.bundledServers.length, 5);
-  assert.equal(initial.bundledServers.at(-1).id, "bundled:chrome-devtools");
-  assert.ok(initial.bundledServers.every((entry) => entry.enabled));
+  assert.equal(initial.bundledServers.length, 6);
+  assert.deepEqual(initial.bundledServers.filter(server => !server.enabled).map(server => server.id), ["bundled:video-creation"]);
   assert.equal(connections.calls.length, 0, "Settings does not start or discover bundled servers");
   const project = new McpProjectBindings(service, authority);
   await project.start("project:one");
@@ -128,10 +127,10 @@ export async function verifyContract() {
     () => bundledMcpSettings([{ id: "arbitrary-command", enabled: true }]),
     /MCP_CONFIGURATION_INVALID/,
   );
-  // ADR-475: switches saved before a release added a server load with it switched on, in release order; the others keep their choice.
+  // ADR-475: switches saved before a release added a server use its release default, in release order; the others keep their choice.
   assert.deepEqual(
     bundledMcpSettings([{ id: "bundled:playwright", enabled: false }, { id: "bundled:serena", enabled: true }]).map(({ id, enabled }) => [id, enabled]),
-    [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true]],
+    [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", false]],
   );
   assert.throws(
     () => bundledMcpSettings([{ id: "bundled:serena", enabled: true }, { id: "bundled:serena", enabled: false }]),
@@ -140,11 +139,11 @@ export async function verifyContract() {
   const upgradeEvents = new FakeEventStore();
   const releaseOptions = { connections, events: upgradeEvents, ids: { nextId: () => `upgrade:${++sequence}` }, clock: { now: () => "2026-12-07T00:00:00.000Z" } };
   const olderRelease = new McpConnectionService({ ...releaseOptions,
-    bundledServers: bundledMcpSettings().filter(({ id }) => id !== "bundled:chrome-devtools") });
+    bundledServers: bundledMcpSettings().filter(({ id }) => id !== "bundled:chrome-devtools" && id !== "bundled:video-creation") });
   await olderRelease.change({ id: "bundled:playwright", action: "disable", expectedVersion: 0, idempotencyKey: "older", idempotencyFingerprint: "older" }, authority);
   const upgraded = await new McpConnectionService({ ...releaseOptions, bundledServers: bundledMcpSettings() }).load(authority);
   assert.deepEqual([upgraded.version, upgraded.bundledServers.map(({ id, enabled }) => [id, enabled])],
-    [1, [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true]]]);
+    [1, [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", false]]]);
 
   // ADR-481: Playwright's browsers run hidden unless the human shows them; only browser servers carry the switch.
   await assertContractCase("FR-TOOL-001, NFR-PRV-001: the bundled browser's window switch is hidden by default and saved like the others", async () => {

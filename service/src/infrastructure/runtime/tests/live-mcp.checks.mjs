@@ -63,10 +63,22 @@ export async function verifyContract() {
     const catalog = async () => (await fixture.fetch("/agent/v1/mcp/configuration", "project")).json().connections;
     const live = async () => (await fixture.fetch("/agent/v1/mcp/live/connections", "task")).json();
     try {
+      const slots = MCP_COMPONENTS.map(({ id }) => id);
+      const defaults = bundledMcpSettings().filter(server => server.enabled).map(server => server.id);
+      assert.ok(!defaults.includes("bundled:video-creation"), "Video creation requires an explicit opt-in");
+      const video = "bundled:video-creation";
+      assert.ok(!(await live()).builtinComponents.some(item => item.connectionId === video));
+      await fixture.change(video, "enable");
+      assert.match((await live()).builtinComponents.find(item => item.connectionId === video).guidance, /projectOutput/);
+      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      assert.ok((await catalog()).some(item => item.id === video));
+      await fixture.change(video, "disable");
+      assert.ok(!(await live()).builtinComponents.some(item => item.connectionId === video));
+      const denied = await fixture.fetch("/agent/v1/mcp/" + video, "task", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "video_export", arguments: {} } });
+      assert.equal(denied.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
+      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
       const first = await fixture.save(), second = await fixture.save("https://other.example.test/mcp");
       const path = "/agent/v1/mcp/live/" + first.id;
-      const slots = MCP_COMPONENTS.map(({ id }) => id);
-      const defaults = MCP_COMPONENTS.flatMap(({ bundledId }) => bundledId ? [bundledId] : []);
       assert.deepEqual((await catalog()).map(entry => entry.id), defaults);
       for (const id of slots) await fixture.select(id, first.id);
       assert.deepEqual(await catalog(), [], "native descriptors stay pinned and replaced builtins are hidden");

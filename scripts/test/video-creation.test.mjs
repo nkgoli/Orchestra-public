@@ -1,0 +1,94 @@
+/** FR-TOOL-001/004, UI-160. Offline tests use no installed encoders or voice models. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { bundledMcpSettings, MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
+import { createVideoTools, videoTools } from "../../integrations/acp/browser-runtime/launchers/video/tools.mjs";
+import { captions, waveSeconds } from "../../integrations/acp/browser-runtime/launchers/video/render.mjs";
+
+const title = { kind: "title", title: "Warm up" };
+const recipe = { title: "A quick lesson", scenes: [title, { kind: "math", title: "Add", lines: ["1 + 1 = 2"] }] };
+const outputRoot = "granted";
+function identity({ videoId, revision }) { return { videoId, revision }; }
+
+test("video is off on install and upgrade and registered in the verified runtime manifest", async () => {
+  const id = "bundled:video-creation";
+  for (const saved of [undefined, [{ id: "bundled:serena", enabled: true }], [{ id, enabled: true }]]) {
+    assert.equal(bundledMcpSettings(saved).find(s => s.id === id).enabled, saved?.[0].id === id);
+  }
+  assert.equal(MCP_COMPONENTS.find(s => s.id === "video-creation").bundledId, id);
+  const manifest = JSON.parse(await readFile(new URL("../../app/src-tauri/mcp/launch-manifest.json", import.meta.url)));
+  assert.deepEqual(manifest.servers[id].workspaceArguments, ["$" + "{WORKSPACE}"]);
+  assert.equal(manifest.servers[id].arguments[0], "$" + "{ROOT}/browser-runtime/launchers/video/server.mjs");
+  assert.equal(new Set(videoTools.map(t => t.name)).size, 7);
+});
+
+test("no writable Task Output means no export, preview, installation or model-selected path", async () => {
+  let renders = 0;
+  const call = createVideoTools({}, () => { renders++; });
+  const draft = await call("video_create", recipe);
+  assert.equal(draft.canExport, false);
+  const request = identity(draft);
+  assert.equal((await call("video_export", request)).code, "VIDEO_TASK_OUTPUT_REQUIRED");
+  assert.equal((await call("video_preview", { ...request, number: 1 })).code, "VIDEO_TASK_OUTPUT_REQUIRED");
+  for (const bad of [{ ...recipe, output: "../other" }, { ...recipe, scenes: [{ ...title, code: "untrusted" }] },
+    { ...recipe, scenes: Array(17).fill(title) }, { ...recipe, scenes: [{ ...title, duration: 70 }] },
+    { ...recipe, scenes: [{ ...title, title: " " }] }, { ...recipe, title: "line\nbreak" }])
+    assert.equal((await call("video_create", bad)).code, "VIDEO_INPUT_INVALID");
+  assert.equal((await call("video_create", { ...recipe, scenes: [{ kind: "math", title: "Missing" }] })).code, "VIDEO_SCENE_NEEDS_LINES");
+  assert.equal(renders, 0);
+});
+
+test("drafts stay per launch, rendered revisions are immutable, concurrent calls cannot start a second job", async () => {
+  const rendered = [];
+  let finish;
+  const call = createVideoTools({ outputRoot }, (_options, recipe, { progress }) => {
+    progress("animating", 1);
+    rendered.push(recipe);
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const request = identity(await call("video_create", recipe));
+  assert.equal((await createVideoTools({ outputRoot })("video_storyboard", { videoId: request.videoId })).code, "VIDEO_DRAFT_NOT_FOUND");
+  const { jobId } = await call("video_export", request);
+  assert.equal((await call("video_export", request)).jobId, jobId);
+  assert.equal((await call("video_status", { jobId })).currentScene, 1);
+  const revised = await call("video_edit_scene", { ...request, number: 1, scene: { ...title, title: "New" } });
+  assert.equal(revised.revision, 2);
+  assert.equal((await call("video_export", request)).code, "VIDEO_REVISION_CHANGED");
+  assert.equal((await call("video_preview", revised)).activeJobId, jobId);
+  assert.equal(rendered[0].scenes[0].title, "Warm up");
+  finish({ outputs: [] });
+  assert.equal((await call("video_status", { jobId, waitSeconds: 1 })).state, "completed");
+  const preview = await call("video_preview", revised);
+  assert.equal(rendered.length, 2);
+  assert.equal(rendered[1].scenes.length, 1);
+  assert.equal(rendered[1].scenes[0].title, "New");
+  finish({ outputs: [] });
+  assert.equal((await call("video_status", { jobId: preview.jobId, waitSeconds: 1 })).state, "completed");
+});
+
+test("cancellation reaches the renderer and failures cannot leak tool output", async () => {
+  let count = 0;
+  const call = createVideoTools({ outputRoot }, async (_options, _recipe, { signal }) => {
+    if (count++) throw new Error("private output");
+    await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  });
+  const request = identity(await call("video_create", recipe));
+  const { jobId } = await call("video_export", request);
+  assert.equal((await call("video_cancel", { jobId })).state, "cancelled");
+  const retry = await call("video_export", request);
+  assert.notEqual(retry.jobId, jobId);
+  const status = await call("video_status", { jobId: retry.jobId, waitSeconds: 1 });
+  assert.equal(status.code, "VIDEO_RENDER_FAILED");
+  assert.doesNotMatch(JSON.stringify(status), /private output/);
+});
+
+test("caption times follow measured speech and silent scenes with escaped WebVTT cue text", () => {
+  const header = Buffer.alloc(44 + 48000);
+  header.write("RIFF"); header.write("WAVEfmt ", 8); header.writeUInt32LE(16, 16);
+  header.writeUInt32LE(48000, 28); header.write("data", 36); header.writeUInt32LE(48000, 40);
+  assert.equal(waveSeconds(header), 1);
+  assert.throws(() => waveSeconds(header.subarray(0, 80)), /VIDEO_AUDIO_INVALID/);
+  const text = captions([{ scene: { duration: 3.5, narration: "" }, seconds: 0 }, { scene: { duration: 6, narration: "x < 5 & y > 2" }, seconds: 1 }]);
+  assert.match(text, /00:00:03.500 --> 00:00:04.500\nx &lt; 5 &amp; y &gt; 2/);
+});

@@ -69,6 +69,37 @@ export async function verifyContract() {
         assert.deepEqual(file.content, bytes);
         await assert.rejects(reader.read("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
       }
+      // MP4 preview admits only submitted video. The synthetic headers exercise the boundary, not a decoder.
+      const output = { workItemId: "task:one", submissionId: "submission:one", outputRevision: "a".repeat(64) };
+      const box = (type, ...parts) => {
+        const value = Buffer.concat([Buffer.alloc(4), Buffer.from(type), ...parts]);
+        value.writeUInt32BE(value.length);
+        return value;
+      };
+      const clip = (width, handler = "vide", brand = "isom") => {
+        const header = Buffer.alloc(84);
+        header.writeUInt16BE(width, 76);
+        header.writeUInt16BE(1080, 80);
+        const track = box("trak", box("tkhd", header), box("mdia", box("hdlr", Buffer.alloc(8), Buffer.from(handler))));
+        return Buffer.concat([box("ftyp", Buffer.from(brand), Buffer.alloc(4)), box("moov", track), box("mdat", Buffer.from([1]))]);
+      };
+      const mp4 = clip(1920), name = "src/video.MP4";
+      await writeFile(join(root, name), mp4);
+      assert.deepEqual(await reader.readMedia("project:one", name, undefined, output), { content: mp4, mediaType: "video/mp4" });
+      await assert.rejects(reader.readMedia("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      await assert.rejects(reader.readMedia("project:one", name, "attempt:current"), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      await assert.rejects(reader.readMedia("project:one", name, "attempt:current", output), { code: "OUTPUT_FILE_PATH_REFUSED" });
+      await assert.rejects(reader.read("project:one", name, undefined, output), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      for (const invalid of [png, clip(0), clip(20_000), clip(1920, "soun"), clip(1920, "vide", "avif"),
+        mp4.subarray(0, -1), mp4.subarray(0, -9), Buffer.concat([mp4, Buffer.alloc(8)])]) {
+        await writeFile(join(root, name), invalid);
+        await assert.rejects(reader.readMedia("project:one", name, undefined, output), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      }
+      const captions = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nFirst frame\n";
+      await writeFile(join(root, "captions.vtt"), captions);
+      await assert.rejects(reader.read("project:one", "captions.vtt"), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      const text = await reader.read("project:one", "captions.vtt", undefined, output);
+      assert.deepEqual([text.mediaType, text.language, text.content], ["text/vtt", "text", captions]);
       await writeFile(join(root, "large.pdf"), Buffer.alloc(30 * 1_048_576 + 1));
       await writeFile(join(root, "spoof.png"), "<svg onload='fail()'></svg>");
       const huge = Buffer.from(png);

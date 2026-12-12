@@ -387,12 +387,12 @@ async function readProjectConfiguration(bridge, bridgeHeaders, fetchImpl, timeou
   } catch {
     throw new Error("MCP_CONFIGURATION_INVALID");
   }
-  // The maximal native catalog is 32 saved endpoints plus five bundled servers. managed-mcp.checks verifies the release registry fits.
+  // The maximal native catalog is 32 saved endpoints plus six bundled servers. managed-mcp.checks verifies the release registry fits.
   if (
     !configuration ||
     !Number.isSafeInteger(configuration.version) ||
     !Array.isArray(configuration.connections) ||
-    configuration.connections.length > 37 ||
+    configuration.connections.length > 38 ||
     configuration.connections.some(
       (entry) =>
         typeof entry.name !== "string" ||

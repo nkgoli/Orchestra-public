@@ -45,6 +45,8 @@ export interface AgentBridgeRuntimeContinuity {
 /** Supplies the service-selected workspace and optional qualified continuity fence. */
 export interface AgentBridgeProvisioningContext {
   /** Server-only lease check. Never accept a checkout or scratch path from a tool caller. */
+  /** Exact writable Task Output, resolved only for the local video component. */
+  readonly videoOutput?: () => Promise<string | null>;
   readonly helperWorkspace?: () => Promise<{ readonly root: string; readonly scratch: string }>;
   readonly workspaceRoot: string;
   /** Server-owned retained provider conversation coordinate; a child header never selects it. */
