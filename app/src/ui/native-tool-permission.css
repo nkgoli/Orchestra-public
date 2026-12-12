@@ -35,6 +35,25 @@
   margin-top: 8px;
 }
 
+.native-tool-permission__project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--o-reading-line);
+}
+
+.native-tool-permission__project span {
+  flex: 1 1 32ch;
+}
+
+.native-tool-permission__project .action-flyout__link {
+  min-height: 30px;
+  color: var(--o-reading-ink);
+}
+
 .native-tool-permission__expiry {
   margin-inline-end: auto;
 }

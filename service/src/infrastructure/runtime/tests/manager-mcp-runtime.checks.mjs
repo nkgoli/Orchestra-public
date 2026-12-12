@@ -13,7 +13,7 @@ import { MANAGER_FINISHED_TASK_GUIDANCE, MANAGER_HUMAN_SESSION_OVERVIEW_NOTE, MA
   managerOverviewStateBytes } from "../../../../dist/application/manager-context-view.js";
 import { MANAGER_FLOW_GUIDANCE } from "../../../../dist/application/manager-plan-view.js";
 import { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS, assertManagerSessionCommand, isManagerMcpRead } from "../../../../dist/application/manager-mcp-commands.js";
-import { agentSessionIdentity, isHumanSessionIdentity, wakeUpSessionKind } from "../../../../dist/domain/index.js";
+import { adjustableLimits, agentSessionIdentity, isHumanSessionIdentity, wakeUpSessionKind } from "../../../../dist/domain/index.js";
 import { AGENT_READ_COMMANDS, HUMAN_SESSION_TOOL_NAMES } from "../../../../../integrations/acp/runtime-host/agent-session-tools.js";
 import { managerCommandRequest, registerManagerCommandTools } from "../../../../../integrations/acp/managed-runtime/manager-commands.mjs";
 import { managedAcpRuntimeEnvironment } from "../../../../dist/infrastructure/runtime/managed-acp-runtime-host.js";
@@ -114,7 +114,8 @@ export async function verifyContract() {
     const before = managerContextOverview(context, team, "What finished?");
     const scoped = managerContextOverview({ ...context, settledRequests: [{ completedWorkItemIds: ["task:one"],
       cancelledWorkItemIds: [], otherWorkItemIds: [] }] }, team);
-    assert.deepEqual(scoped.recentResults.map(row => row.id), ["task:one"]);
+    assert.deepEqual(scoped.taskEvents.items.map(row => row.id), ["task:one"]);
+    assert.equal(scoped.recentResults, undefined, "a join carries its report only once");
     const after = managerContextOverview(context, team, "Tell me about TASK-one");
     assert.equal(after.recentResults, undefined);
     assert.equal(after.work.mentionedTasks.items[0].latestSubmission.summary, "Evidence one");
@@ -125,6 +126,44 @@ export async function verifyContract() {
     assert.deepEqual(delta.remove, ["recentResults"]);
     assert.equal(prompt.match(/Evidence one/gu)?.length, 1);
     assert.doesNotMatch(prompt, /Evidence two/u);
+  });
+
+  await assertContractCase("PM-124/125: pending wakeups deliver bounded current heads, never stale submissions or inferred model activity", () => {
+    const team = { projectId: "sample", manager: { id: "lead", name: "Lead" }, consultants: [] };
+    const task = id => ({ id, key: "TASK-" + id, state: "IN_PROGRESS", version: 9, title: "Task " + id, level: "task",
+      assignedTo: { kind: "agent", id: "a", agentAttemptId: "attempt-current" }, waitKind: "NONE", attention: "NORMAL",
+      submissions: [{ id: "old", summary: "previous-attempt" }] });
+    const done = { ...task("done"), state: "CLOSED", latestResolution: { code: "COMPLETED" }, submissions: [
+      { id: "earlier", summary: "previous-attempt" },
+      { id: "latest", summary: "Passed" + "界".repeat(500), submittedAt: "2026-11-22T12:00:00Z", evidenceRefs: ["hidden"] }] };
+    const active = ["a", "b", "c", "d", "e", "z"].map(task);
+    const attempt = (workItemId, changes = {}) => ({ workItemId, agentId: "a", agentAttemptId: "attempt-current",
+      phase: "working", state: "running", ...changes });
+    const source = { jira: { items: [...active, done], asOfPosition: "42", truncated: false },
+      materialUpdates: [{ kind: "question", workItemId: "z" }, { kind: "submission", workItemId: "done" }],
+      finishedTasks: [{ finishedWorkItemIds: ["done"] }],
+      subagentTurns: { limit: 6, running: 2, queued: ["d"], attempts: [attempt("a"), attempt("b", { agentId: "old-owner" }),
+        attempt("c", { agentAttemptId: "old-attempt" }), attempt("d"), attempt("e", { state: "interruptRequested" }), attempt("z")] } };
+    const limits = adjustableLimits(() => ({ agentOverviewOpenTasks: 5, agentOverviewKib: 4, replyExcerptCharacters: 40 }));
+    for (const sessionKind of ["project", "human"]) {
+      const overview = managerContextOverview({ ...source, sessionKind }, team, "", limits);
+      assert.deepEqual(overview.work.items.map(row => row.turnPhase), ["working", undefined, undefined, undefined, "stopping"]);
+      const [question, result] = overview.taskEvents.items;
+      assert.deepEqual([question.id, question.event, question.owner, question.turnPhase], ["z", "question", "a", "working"]);
+      assert.equal(question.submission, undefined);
+      assert.equal(overview.taskEvents.items.length, 2, "coalesce multiple notifications for one Task");
+      assert.deepEqual([result.event, result.id, result.state, result.version, result.submission.id], ["finished", "done", "CLOSED", 9, "latest"]);
+      assert.equal(result.submission.summaryTruncated, true);
+      assert.doesNotMatch(JSON.stringify(overview), /previous-attempt|hidden|old-attempt|attempt-current/u);
+      assert.ok(managerOverviewStateBytes(overview) <= 4096);
+      assert.match(managerStandingInstructions(sessionKind), /instead of polling/u);
+    }
+    const small = managerContextOverview({ ...source, materialUpdates: active.map(item => ({ kind: "blocked", workItemId: item.id })) },
+      team, "", adjustableLimits(() => ({ agentOverviewOpenTasks: 3 })));
+    assert.equal(small.taskEvents.items.length, 3);
+    assert.equal(small.taskEvents.omitted, 4);
+    const next = managerContextOverview({ jira: source.jira }, team);
+    assert.equal(next.taskEvents, undefined, "consumed notices disappear at the next snapshot");
   });
 
   await assertContractCase("UI-163/ADR-420: each attachment in the Agent's conversation names its artifact path, and the guidance says to cite it in Tasks", () => {
@@ -655,7 +694,7 @@ export async function verifyContract() {
       MANAGER_SUBAGENT_UPDATES_GUIDANCE, MANAGER_RECOVERY_STEP_GUIDANCE, MANAGER_RECOVERY_NOTIFICATION_GUIDANCE]) {
       assert.ok(MANAGER_MCP_INSTRUCTIONS.includes(rule), rule);
     }
-    assert.match(MANAGER_SETTLED_REQUEST_GUIDANCE, /^settledRequests: their completed results are merged\. Review each request once, as a whole, against what it asked \(get_work\): one fix Task with every finding for one subagent \(delegate_work fixes=requestId\)/u);
+    assert.match(MANAGER_SETTLED_REQUEST_GUIDANCE, /^settledRequests: their completed results are merged\. Review each request once, as a whole, against what it asked \(taskEvents first\): one fix Task with every finding for one subagent \(delegate_work fixes=requestId\)/u);
     assert.match(MANAGER_SETTLED_REQUEST_GUIDANCE, /Never review or fix a fixOf request\./u);
     assert.match(MANAGER_REVIEW_GUIDANCE, /^awaitingReview keeps its recorded policy\. Review one with holdsUp now: its dependents cannot be admitted until it settles/u);
     assert.match(MANAGER_REVIEW_GUIDANCE, /accept_work what meets its criteria and send every other finding in one request_changes to the same subagent/u);

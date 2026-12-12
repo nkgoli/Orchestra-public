@@ -209,6 +209,14 @@ if (bridgeSession && !readSession && !humanManagerSession && (process.env.ORCHES
 if (bridgeSession && !readSession && !humanManagerSession) registerDesktopTools();
 
 if (terminalSession) {
+  registerTool("task_helpers", {
+    description: "Start a single batch of one to three independent analyses using your own model and spare project slots. Each reader gets only its question. Include relevant non-secret excerpts. Keep working, then collect by the same key without questions. Use answers as suggestions, verify them and submit the Task yourself. If skipped or unavailable, continue independently.",
+    inputSchema: {
+      action: z.enum(["start", "collect"]),
+      key: z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/u),
+      questions: z.array(z.string().trim().min(1).max(8192)).min(1).max(3).optional(),
+    },
+  }, (input, extra) => technicalCollaborationToolResult("helpers", input, { signal: extra.signal }));
   if (offers("image")) registerTool("generate_image", {
     description: "Generate one image with the human-selected OpenRouter image model and save it inside this Task's workspace. Returns a relative file path, digest and media type. The Task's coding model remains unchanged. After any failure or timeout, reuse only the same requestKey to check its receipt; a new key requests and may bill for another image. To show it in a design, deliver it as this Task's project output (name the file in notify_completion.files) and name it in the design as deliverable:<this Task's id>/<that path>, in an Image or behind a Stack or Card; it shows once the Task delivers it.",
     inputSchema: { prompt: z.string().min(1).max(4_000),

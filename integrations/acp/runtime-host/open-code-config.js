@@ -26,9 +26,22 @@ export function configureIsolatedOpenCode(environment, cwd, catalogNames = new S
   environment.OPENCODE_DISABLE_DEFAULT_PLUGINS = "true";
   environment.OPENCODE_DISABLE_EXTERNAL_SKILLS = "true";
   environment.OPENCODE_DISABLE_CLAUDE_CODE = "true";
+  const config = JSON.parse(environment.OPENCODE_CONFIG_CONTENT);
+  if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
+    // Keep provider routing and its authentication. Do not even read personal/project MCP configuration.
+    delete environment.OPENCODE_ENABLE_EXA;
+    delete config.mcp.servers;
+    config.skills = [];
+    config.instructions = [];
+    config.permissions = [{ action: "*", resource: "*", effect: "deny" }];
+    for (const provider of Object.values(config.providers)) {
+      for (const model of Object.values(provider.models)) model.capabilities.tools = false;
+    }
+    environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
+    return [];
+  }
   // ADR-410: OpenCode offers web search for other providers than its own only when this is on; Exa needs no key.
   environment.OPENCODE_ENABLE_EXA = "1";
-  const config = JSON.parse(environment.OPENCODE_CONFIG_CONTENT);
   const own = ownMcpServers(environment, cwd, catalogNames);
   // Native ACP additions replace the server after the first tool round, losing direct exposure. Give the exact
   // admitted HTTP catalog through startup configuration instead, keeping its short-lived headers in this process.

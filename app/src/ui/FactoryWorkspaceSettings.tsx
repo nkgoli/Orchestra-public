@@ -39,6 +39,7 @@ import { SettingsProjectGitSource } from "./SettingsProjectGitSource.js";
 import { SettingsProjectChecks } from "./SettingsProjectChecks.js";
 import { ProjectChecksClient } from "../client/project-checks.js";
 import { SettingsAgentTools } from "./SettingsAgentTools.js";
+import { SettingsToolApprovals } from "./SettingsToolApprovals.js";
 import { ProjectAgentToolsClient } from "../client/agent-tools.js";
 import { RemoteChatAccessClient } from "../client/remote-chat-access.js";
 import { SettingsPhoneAccess } from "./SettingsPhoneAccess.js";
@@ -72,6 +73,7 @@ type SettingsTabId =
   | "remote-machines"
   | "checks"
   | "own-tools"
+  | "tool-approvals"
   | "github"
   | "phone"
   | "data-support";
@@ -222,7 +224,10 @@ function FactoryWorkspaceSettingsView({
     ...(hasAgentSettings
       ? [{ id: "own-tools", label: "Own tools", group: "Project",
           summary: "Servers and connectors the agents bring from their own settings, and which this project allows.",
-          searchTerms: "own tools mcp servers connectors plugins allow block claude codex agents" } satisfies SettingsTab]
+          searchTerms: "own tools mcp servers connectors plugins allow block claude codex agents" } satisfies SettingsTab,
+        { id: "tool-approvals", label: "Tool approvals", group: "Project",
+          summary: "Choose whether agents can use eligible tools automatically during Tasks in this project.",
+          searchTerms: "approve for me approve for this project auto-approval permission prompts allow deny" } satisfies SettingsTab]
       : []),
     // ADR-344: the commands that run on every submitted result of the current project.
     {
@@ -469,6 +474,12 @@ function FactoryWorkspaceSettingsView({
             <div id="factory-settings-panel-own-tools" className="factory-settings__panel" role="tabpanel" aria-labelledby="factory-settings-tab-own-tools">
               {scope === undefined ? <section className="factory-settings__unavailable"><h3>Own tools</h3><p>Select a project to choose which of the agents&apos; own tools it allows.</p></section>
                 : <SettingsAgentTools scope={scope} {...(agentTools === undefined ? {} : { client: agentTools })} />}
+            </div>
+          )}
+          {activeTab === "tool-approvals" && providerAccountBootstrap !== undefined && (
+            <div id="factory-settings-panel-tool-approvals" className="factory-settings__panel" role="tabpanel" aria-labelledby="factory-settings-tab-tool-approvals">
+              {scope === undefined ? <section className="factory-settings__unavailable"><h3>Tool approvals</h3><p>Select a project to manage tool approvals.</p></section>
+                : <SettingsToolApprovals key={`${providerAccountBootstrap.instanceId}:${scope.projectId}`} scope={scope} bootstrap={providerAccountBootstrap} />}
             </div>
           )}
           {hasAgentSettings && activeTab === "agents" && (

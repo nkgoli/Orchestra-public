@@ -44,6 +44,50 @@ export async function verifyContract() {
   const turn = { sourceMessageId: "message:1", attemptId: "turn:1", contextReceiptId: "receipt:1",
     contextReceiptHash: "a".repeat(64), inputAttachments: [] };
 
+  await assertContractCase("PM-124/125: repeat status hints follow fresh authority, runtime and recovery reads, scoped to one turn", async () => {
+    let next = 0, calls = 0, current = true, phase = "starting", recovery = "retry";
+    const diagnostics = [];
+    const bridge = new ManagerContextBridgeService({ tenantId: "tenant:1", nextId: () => String(++next),
+      digest: value => createHash("sha256").update(value).digest("hex"), isCurrent: async () => current,
+      capabilities: { issue: () => ({ bearerToken: "token", tokenDigest: "token" }), matches: (a, b) => a === b },
+      command: async (_authority, _turn, command, input) => {
+        calls++;
+        if (command !== "get_work") return { status: "ok" };
+        if (input.arguments.section) return { page: calls };
+        return { work: { id: input.arguments.workItemId, version: 9, title: "private-title" },
+          execution: { status: phase }, recovery: { next: recovery } };
+      } });
+    const { subjectId } = bridge.provision(binding);
+    await bridge.activate(subjectId, turn);
+    const read = (workItemId = "t1", section) => bridge.command(subjectId, "get_work",
+      { arguments: { workItemId, section } }, undefined, { record: event => diagnostics.push(event) });
+    assert.equal((await read()).unchangedSincePreviousRead, undefined);
+    assert.equal((await read("t2")).unchangedSincePreviousRead, undefined);
+    const same = await read();
+    assert.equal(same.unchangedSincePreviousRead, true);
+    assert.equal(same.work.title, "private-title");
+    assert.equal(calls, 3, "all three calls reached the authority-checked handler");
+    assert.equal(diagnostics.filter(event => event.code === "MANAGER_MCP_STATUS_UNCHANGED").length, 1);
+    assert.doesNotMatch(JSON.stringify(diagnostics), /private-title/u);
+    phase = "working";
+    assert.equal((await read()).unchangedSincePreviousRead, undefined);
+    recovery = "handover";
+    assert.equal((await read()).unchangedSincePreviousRead, undefined);
+    assert.deepEqual(await read("t1", "checkout"), { page: 6 });
+    await bridge.command(subjectId, "retry_work", {});
+    assert.equal((await read()).unchangedSincePreviousRead, undefined);
+    phase = "unavailable";
+    await read();
+    assert.equal((await read()).unchangedSincePreviousRead, undefined);
+    phase = "working";
+    await read();
+    bridge.deactivate(subjectId, turn.attemptId);
+    await bridge.activate(subjectId, turn);
+    assert.equal((await read()).unchangedSincePreviousRead, undefined, "a new activation starts fresh");
+    current = false;
+    await assert.rejects(read(), /AUTHORITY_CHANGED/u);
+  });
+
   await assertContractCase("P10DUALAGENTBR-01/PM-124/125: human session reads and forwards with its exact runtime proof but has no project effect grant", async () => {
     let next = 0;
     const calls = [], digest = value => createHash("sha256").update(value).digest("hex");

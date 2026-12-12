@@ -5,7 +5,7 @@ import projectCheckRun from './project-check-run.v1.validator.mjs';
 
 /** Validate a project's check list view and return a detached copy. */
 export function parseProjectChecks(value) {
-  if (!projectChecks(value) || value.settings.commands.length > value.limits.commands) throw new Error('PROJECT_CHECKS_INVALID');
+  if (!projectChecks(value) || value.settings.commands.length > value.limits.commands || value.settings.commands[0]?.parallelWithPrevious) throw new Error('PROJECT_CHECKS_INVALID');
   return structuredClone(value);
 }
 

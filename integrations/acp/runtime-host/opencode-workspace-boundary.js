@@ -88,6 +88,17 @@ export function createMcpCatalogReady(context, expectedCounts, {
 export default {
   id: "orchestra.workspace-boundary",
   async setup(context) {
+    if (process.env.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
+      // Guard native tool execution independently of which tools the selected model advertises.
+      const deny = async () => { throw new Error("ACP_RUNTIME_ANALYSIS_TOOLS_DISABLED"); };
+      await context.tool.hook("execute.before", deny);
+      await context.shell.hook("create.before", deny);
+      for (const kind of ["context", "generate", "compaction"])
+        await context.session.hook(kind, event => {
+          for (const name of Object.keys(event.tools ?? {})) delete event.tools[name];
+        });
+      return;
+    }
     const check = createWorkspaceBoundary(
       context.location.directory,
       JSON.parse(

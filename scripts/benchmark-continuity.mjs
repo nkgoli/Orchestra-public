@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { distribution, projectRecords, runtimeMetrics } from "./continuity-metrics.mjs";
+import { distribution, projectRecords, runtimeMetrics, settledCoverage, settledSamples } from "./continuity-metrics.mjs";
 
 const digest = value => createHash("sha256").update(value).digest("hex");
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
@@ -13,6 +13,7 @@ async function loadService(directory) {
   const load = name => import(pathToFileURL(resolve(directory, name + ".js")).href);
   return Object.assign({}, ...await Promise.all([
     "domain/index", "application/project-memory-context", "application/manager-context-view", "application/relevant-project-memory",
+    "application/manager-mcp-controller",
     "composition/sidecar/runtime", "infrastructure/event-store/append", "infrastructure/runtime/manager-mcp-prompt",
     "infrastructure/runtime/task-model-context", "infrastructure/runtime/manager-continuity-context",
   ].map(load)));
@@ -36,6 +37,52 @@ function capture(db, projectId, position) {
     .sort((left, right) => left.project_position - right.project_position);
   if (!rows.some(row => row.aggregate_type === "workItem")) throw new Error("NO_TASKS");
   return { rows, read, projectId, asOf: head.occurred_at, asOfPosition: String(through) };
+}
+
+// Recreate each requestSettled notification on the same saved snapshot. Missing exact submission coordinates
+// take the real get_work projection path over captured rows. No provider, DB, authentication or transport latency.
+function settledReplay(service, data, source, identity) {
+  const groups = settledSamples(source.jira.items);
+  const rows = new Map(data.rows.filter(row => row.aggregate_type === "workItem").map(row => [row.aggregate_id, row]));
+  const reader = new service.ManagerMcpController({
+    project: async () => ({ id: identity.projectId, team: { manager: identity.manager } }),
+    authority: () => ({}),
+    workItems: { read: async id => service.rowToEvent(rows.get(id)).payload.state },
+  });
+  const authority = { projectId: identity.projectId, actorId: identity.manager.id, validate: async () => {} };
+  const samples = groups.map(group => {
+    const { requestId, title, fixOf } = group[0].request;
+    const notification = { sourceMessageId: "replay", requestId, title, fixOf,
+      completedWorkItemIds: group.map(item => item.id), cancelledWorkItemIds: [], otherWorkItemIds: [] };
+    const context = { ...source, sessionKind: "project", settledRequests: [notification] };
+    return { group, overview: () => service.managerContextOverview(context, identity, "Review the request") };
+  });
+  return {
+    ids: groups.map(group => group.map(item => item.id)),
+    async run(timing) {
+      const stats = { requests: groups.length, tasks: 0, excerpts: 0, exactHeads: 0, getWorkReads: 0, overviewBytes: 0, readBytes: 0 };
+      for (const { group, overview } of samples) {
+        const start = performance.now();
+        const view = overview();
+        const ready = performance.now();
+        const { excerpts, missing } = settledCoverage(group, view);
+        stats.tasks += group.length;
+        stats.excerpts += excerpts;
+        stats.exactHeads += group.length - missing.length;
+        stats.overviewBytes += bytes(view);
+        for (const item of missing) {
+          const response = await reader.execute(authority, {}, "get_work", { workItemId: item.id }, "replay");
+          if (response.work?.version !== item.version || response.work.id !== item.id ||
+              response.submission?.id !== item.submissions.at(-1).id) throw new Error("SNAPSHOT_RESULT_MISMATCH");
+          stats.getWorkReads++;
+          stats.readBytes += bytes(response);
+        }
+        timing?.overview.push(ready - start);
+        timing?.includingReads.push(performance.now() - start);
+      }
+      return stats;
+    },
+  };
 }
 
 async function prepare(service, data) {
@@ -118,10 +165,12 @@ async function prepare(service, data) {
   const sum = field => linked.reduce((total, row) => total + row[field], 0);
   const result = await workList(["active", "closed", "all", "attention"]);
   const selected = service.selectRelevantProjectMemory(projectMemory, query);
-  return { workList, memory, overview, pages: result.pages, memoryDigest: digest(JSON.stringify([projectMemory, selected])),
+  const settled = settledReplay(service, data, { ...source, projectMemory }, identity);
+  return { workList, memory, overview, settled, pages: result.pages, memoryDigest: digest(JSON.stringify([projectMemory, selected])),
     linkedIds: linked.map(row => [row.id, row.references]),
     stats: { taskCount: jira.items.length, decodedHeadsPerList: result.decoded, conversation: promptMetrics("human"),
-      coordinator: promptMetrics("project"), linkedTasks: linked.length, linkedRecordsShown: linked.flatMap(row => row.references).length,
+      coordinator: promptMetrics("project"), settledWakeups: await settled.run(),
+      linkedTasks: linked.length, linkedRecordsShown: linked.flatMap(row => row.references).length,
       checkScopesShown: sum("scopedChecks"), linkedBriefBytes: sum("brief"), linkedFollowupBytes: sum("followup") } };
 }
 
@@ -131,21 +180,24 @@ async function compare(data, directories, rounds) {
     const replay = await prepare(await loadService(directory), data);
     const reference = entries[0]?.replay;
     if (reference && (reference.memoryDigest !== replay.memoryDigest || JSON.stringify(reference.pages) !== JSON.stringify(replay.pages) ||
+        JSON.stringify(reference.settled.ids) !== JSON.stringify(replay.settled.ids) ||
         JSON.stringify(reference.linkedIds) !== JSON.stringify(replay.linkedIds))) throw new Error("SNAPSHOT_RESULT_MISMATCH");
-    entries.push({ label, replay, ms: { workList: [], memory: [], overview: [] } });
+    entries.push({ label, replay, ms: { workList: [], memory: [], overview: [] }, wakeups: { overview: [], includingReads: [] } });
   }
   for (let round = -2; round < rounds; round++) {
-    for (const { replay, ms } of round % 2 === 0 ? entries : entries.toReversed()) {
+    for (const { replay, ms, wakeups } of round % 2 === 0 ? entries : entries.toReversed()) {
       for (const step of Object.keys(ms)) {
         const start = performance.now();
         await replay[step]();
         if (round >= 0) ms[step].push(performance.now() - start);
       }
+      await replay.settled.run(round >= 0 ? wakeups : undefined);
     }
   }
-  return Object.fromEntries(entries.map(({ label, ms, replay }) => [label, {
+  return Object.fromEntries(entries.map(({ label, ms, replay, wakeups }) => [label, {
     ...replay.stats, warmActiveListMs: distribution(ms.workList),
     observedTaskMemoryMs: distribution(ms.memory), overviewFromPreparedStateMs: distribution(ms.overview),
+    settledOverviewMsPerRequest: distribution(wakeups.overview), settledWithExactHeadsMsPerRequest: distribution(wakeups.includingReads),
   }]));
 }
 

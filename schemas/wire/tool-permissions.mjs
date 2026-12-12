@@ -39,6 +39,11 @@ export function parseProjectToolPermissions(value) {
     return { ...permission, ...parseOwner(item), ...(item.approveForTurn === true ? { approveForTurn: true } : {}) };
   });
 }
+export function parseProjectToolApproval(value) {
+  if (!value || typeof value.enabled !== "boolean" || !Number.isSafeInteger(value.version) ||
+      value.version < 0 || value.enabled && value.version === 0) throw new Error("TOOL_PERMISSION_INVALID");
+  return { enabled: value.enabled, version: value.version };
+}
 export function parseProjectToolPermissionState(value) {
   // Older services still expose the array and manual decisions.
   if (Array.isArray(value)) return { requests: parseProjectToolPermissions(value), autoApprovals: [] };
@@ -47,5 +52,6 @@ export function parseProjectToolPermissionState(value) {
     if (!item || !isToolPermissionId(item.permissionId)) throw new Error("TOOL_PERMISSION_INVALID");
     return { permissionId: item.permissionId, ...parseOwner(item) };
   });
-  return { requests: parseProjectToolPermissions(value.requests), autoApprovals };
+  return { requests: parseProjectToolPermissions(value.requests), autoApprovals,
+    ...(value.projectApproval === undefined ? {} : { projectApproval: parseProjectToolApproval(value.projectApproval) }) };
 }

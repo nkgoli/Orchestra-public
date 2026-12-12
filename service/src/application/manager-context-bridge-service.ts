@@ -57,6 +57,8 @@ interface Session {
 /** Ephemeral, turn-fenced access for the human-designated Lead; no synthetic Jira Task. */
 export class ManagerContextBridgeService implements ManagerContextBridgePort {
   readonly #sessions = new Map<string, Session>();
+  // One digest per inspected Task for this exact activation. Never cache a response or reuse a turn's authority.
+  readonly #statusReads = new WeakMap<ManagerContextBridgeTurn, Map<string, string>>();
   /** Bind capability issuance, live configuration/turn checks and optional typed command dispatch. */
   constructor(private readonly options: {
     readonly onSessionRevoked?: (subjectId: string) => void;
@@ -112,7 +114,28 @@ export class ManagerContextBridgeService implements ManagerContextBridgePort {
         if (!await this.options.isCurrent(session.binding)) throw managerToolFailure("MANAGER_CONTEXT_AUTHORITY_CHANGED", 409);
       },
     } : authority;
-    return this.options.command(commandAuthority, structuredClone(turn), command, input, runtimeRequest, trace);
+    if (!isManagerMcpRead(command)) this.#statusReads.delete(turn);
+    const result = await this.options.command(commandAuthority, structuredClone(turn), command, input, runtimeRequest, trace);
+    // Only the default get_work response contains a work head. Detail pages and checkout checks always pass through.
+    const work = result.work;
+    if (command !== "get_work" || !work || typeof work !== "object" || !("id" in work) || typeof work.id !== "string") return result;
+    const reads = this.#statusReads.get(turn) ?? new Map<string, string>();
+    const execution = result.execution;
+    if (execution && typeof execution === "object" && "status" in execution && execution.status === "unavailable") {
+      reads.delete(work.id);
+      return result;
+    }
+    // Runtime or recovery can change even when the Task version does not. Compare the *fresh* full observation.
+    const digest = this.options.digest(JSON.stringify(result));
+    const unchanged = reads.get(work.id) === digest;
+    reads.set(work.id, digest);
+    this.#statusReads.set(turn, reads);
+    if (!unchanged) return result;
+    try {
+      trace?.record({ severity: "info", code: "MANAGER_MCP_STATUS_UNCHANGED", subsystem: "toolGateway", stage: command,
+        outcome: "succeeded", projectId: authority.projectId, attemptId: authority.attemptId, correlationId: authority.correlationId });
+    } catch { /* Observability must not replace a fresh status result. */ }
+    return { ...result, unchangedSincePreviousRead: true };
   }
 
   /** Issue an initially inactive capability and retain only its digest with a copied Manager binding. */

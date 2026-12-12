@@ -402,6 +402,17 @@ export class ManagedAcpRuntimeHostSupervisor {
       this.#options.includeAttemptBridgeAuthority ?? false,
       this.#options,
     ));
+    // Only an isolated owner helper has this service-issued binding. Ordinary readers and discovery retain their tools.
+    const binding = this.#options.executionBinding;
+    const analysisOnly = binding?.taskId.startsWith("analysis:") === true;
+    if (analysisOnly) {
+      if (binding.taskId !== binding.attemptId || binding.taskId !== binding.workReceiptId ||
+          this.#options.workspaceAccess !== "readOnly" || this.#options.includeAttemptBridgeAuthority !== false ||
+          this.#options.additionalReadableDirectories?.length || additionalWritableDirectories.length) {
+        throw new Error("ACP_RUNTIME_ANALYSIS_BINDING_INVALID");
+      }
+      environment.ORCHESTRA_ACP_ANALYSIS_ONLY = "1";
+    }
     if (this.#options.configuredModel !== undefined) {
       environment.ORCHESTRA_ACP_MODEL = this.#options.configuredModel;
     }
@@ -417,7 +428,8 @@ export class ManagedAcpRuntimeHostSupervisor {
       // FR-RUNTIME-003/008: admit this Task workspace's rules, skills and native
       // subagent definitions. Trust does not disable native sandboxing; read-only
       // hosts still prohibit native writes and every native shell invocation.
-      environment.MUSE_SERVE_ARGS = this.#options.workspaceAccess === "readOnly"
+      environment.MUSE_SERVE_ARGS = analysisOnly ? "--disable-write --disable-shell --disable-request-user-input"
+        : this.#options.workspaceAccess === "readOnly"
         ? "--trust-workspace --disable-write --disable-shell"
         : "--trust-workspace";
       await preflight("ACP_RUNTIME_MUSE_STATE", () => Promise.all([
@@ -437,7 +449,7 @@ export class ManagedAcpRuntimeHostSupervisor {
     environment.ORCHESTRA_ACP_ADDITIONAL_READABLE_DIRECTORIES = JSON.stringify(
       await preflight("ACP_RUNTIME_READABLE_DIRECTORIES", () => Promise.all((this.#options.additionalReadableDirectories ?? []).map(directory => realpath(directory)))));
     // Explicit service-owned skills remain available while ambient discovery is disabled.
-    environment.ORCHESTRA_ACP_SKILL_PATHS = JSON.stringify([
+    environment.ORCHESTRA_ACP_SKILL_PATHS = analysisOnly ? "[]" : JSON.stringify([
       ...ORCHESTRA_AGENT_SKILLS.map(skill => skill.name),
       ORCHESTRA_MANAGER_DECISION_SKILL.name, "orchestra-git-workflow",
     ].map(name => join(this.#options.cwd, ".agents", "skills", name)));
@@ -480,7 +492,7 @@ export class ManagedAcpRuntimeHostSupervisor {
       environment.ORCHESTRA_ACP_MODEL = route.modelId;
       // ADR-410: the host reads the MCP servers the person's own OpenCode configuration names; nothing else in it.
       const ownConfig = openCodeOwnConfigDirectory(this.#options.parentEnvironment);
-      if (ownConfig !== undefined) environment.ORCHESTRA_OPENCODE_OWN_CONFIG_DIR = ownConfig;
+      if (!analysisOnly && ownConfig !== undefined) environment.ORCHESTRA_OPENCODE_OWN_CONFIG_DIR = ownConfig;
       const root = join(this.#options.conversationDataRoot ?? this.#options.dataRoot, "opencode");
       environment.OPENCODE_CONFIG_DIR = join(root, "config", "opencode");
       environment.XDG_CONFIG_HOME = join(root, "config");
@@ -524,7 +536,6 @@ export class ManagedAcpRuntimeHostSupervisor {
         if (observed === "unknown") await this.#record({ severity: "warning", code: "ACP_RUNTIME_MUSE_SANDBOX_UNOBSERVED", outcome: "succeeded" });
       });
     }
-    const binding = this.#options.executionBinding;
     // Long-lived Agent sessions and consultations reuse logical attempt labels.
     // Native custody must also distinguish their project and work scope.
     const scopedCustody = binding !== undefined &&
@@ -579,6 +590,9 @@ export class ManagedAcpRuntimeHostSupervisor {
         : this.#options.executionBinding !== undefined && supervision !== undefined
           ? await ReconnectableAcpRuntimeHostClient.connect({ ...clientOptions,
               binding: this.#options.executionBinding,
+              onTurnTiming: timing => diagnostics?.record({ ...this.#options.diagnosticCoordinates,
+                severity: "info", code: "ACP_TURN_TIMING", subsystem: "runtime", stage: "turnTiming", ...timing })
+                .then(() => undefined),
               ...(this.#options.terminalSubmissions === undefined ? {} : { terminalSubmissions: this.#options.terminalSubmissions }),
               ...(this.#options.workspaceRelocation === undefined ? {} : {
                 previousCwd: relocatedAcpWorkspace(this.#options.cwd, this.#options.workspaceRelocation),

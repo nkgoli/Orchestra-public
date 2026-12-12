@@ -1,6 +1,6 @@
-/** Display native requests as inert text and expose the live turn approval controls. */
+/** Display native requests as inert text and expose turn and project approval controls. */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ProjectToolAutoApproval, ProjectToolPermission, ToolPermissionDecision } from "@orchestra/schemas/wire/tool-permissions";
+import type { ProjectToolApproval, ProjectToolAutoApproval, ProjectToolPermission, ToolPermissionDecision } from "@orchestra/schemas/wire/tool-permissions";
 import { ToolPermissionsClient } from "../client/tool-permissions.js";
 import { teamAgentLabel } from "../core/subagent.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
@@ -18,9 +18,11 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   readonly tasks?: readonly { readonly id: string; readonly title: string }[] | undefined;
 }) {
   const autoScopeId = useId();
+  const projectScopeId = useId();
   const client = useMemo(() => new ToolPermissionsClient(bootstrap, projectId), [bootstrap, projectId]);
   const [requests, setRequests] = useState(EMPTY);
   const [autoApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
+  const [projectApproval, setProjectApproval] = useState<ProjectToolApproval>();
   const [selected, setSelected] = useState<string>();
   const [sending, setSending] = useState<string>();
   const [error, setError] = useState<string>();
@@ -33,29 +35,36 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     lifetime.current = controller;
     let scheduled: ReturnType<typeof setTimeout> | undefined;
     let running = false;
+    let refreshRequested = false;
     let unavailable = false;
     const visiblePage = () => document.visibilityState !== "hidden";
     const load = async () => {
-      if (running || unavailable || controller.signal.aborted || !visiblePage()) return;
+      if (running) { refreshRequested = true; return; }
+      if (unavailable || controller.signal.aborted || !visiblePage()) return;
       running = true;
+      refreshRequested = false;
       clearTimeout(scheduled);
       try {
         const next = await client.list(AbortSignal.any([controller.signal, AbortSignal.timeout(6_000)]));
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || refreshRequested) return;
         unavailable = next === undefined;
+        const grant = next?.projectApproval;
+        setProjectApproval(previous => previous && grant && previous.version >= grant.version ? previous : grant);
         const visible = (next?.requests ?? EMPTY).filter(request => !answered.current.has(request.permissionId));
         const approvals = next?.autoApprovals ?? NO_AUTO_APPROVALS;
         setAutoApprovals(previous => previous.length === approvals.length &&
           previous.every((approval, index) => approval.permissionId === approvals[index]?.permissionId) ? previous : approvals);
         setRequests(previous => previous.length === visible.length &&
           previous.every((request, index) => request.permissionId === visible[index]?.permissionId &&
-            request.autoApproveAt === visible[index]?.autoApproveAt) ? previous : visible);
+            request.autoApproveAt === visible[index]?.autoApproveAt &&
+            request.approveForTurn === visible[index]?.approveForTurn) ? previous : visible);
       } catch {
-        if (!controller.signal.aborted) setRequests(EMPTY);
+        if (!controller.signal.aborted && !refreshRequested) setRequests(EMPTY);
       } finally {
         running = false;
         if (!unavailable && !controller.signal.aborted && visiblePage()) {
-          scheduled = setTimeout(() => void load(), 2_000);
+          if (refreshRequested) void load();
+          else scheduled = setTimeout(() => void load(), 2_000);
         }
       }
     };
@@ -113,10 +122,37 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     }
   }
 
-  if (current === undefined && autoApprovals.length === 0 && error === undefined) return null;
+  async function changeProjectApproval(grant: ProjectToolApproval): Promise<void> {
+    const controller = lifetime.current;
+    if (controller === undefined || controller.signal.aborted || sending !== undefined) return;
+    setSending("project");
+    setError(undefined);
+    try {
+      const result = await client.setProjectApproval(!grant.enabled, grant.version,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
+      if (controller.signal.aborted) return;
+      if (result === "conflict") setError("Project approval changed elsewhere. Check the latest setting before trying again.");
+      else setProjectApproval(previous => previous !== undefined && previous.version > result.version ? previous : result);
+    } catch {
+      if (!controller.signal.aborted) setError("Orchestra couldn’t confirm project approval. Check Settings → Tool approvals.");
+    } finally {
+      if (!controller.signal.aborted) {
+        setSending(undefined);
+        // Only the service knows which pending requests were eligible and have been resolved.
+        void reload.current?.();
+      }
+    }
+  }
+
+  if (current === undefined && autoApprovals.length === 0 && !projectApproval?.enabled && error === undefined) return null;
   const task = tasks?.find(item => item.id === current?.workItemId);
   return (
     <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
+      {projectApproval?.enabled && <div className="native-tool-permission__auto">
+        <strong>Task tool auto-approval is on for this project</strong>
+        <button type="button" className="action-flyout__link" disabled={sending !== undefined}
+          onClick={() => void changeProjectApproval(projectApproval)}>Stop project approval</button>
+      </div>}
       {autoApprovals.map(approval => {
         const agentName = teamAgentLabel(agents, approval.agentId) ?? "Agent";
         const taskTitle = tasks?.find(item => item.id === approval.workItemId)?.title;
@@ -166,6 +202,14 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
         {current.approveForTurn === true && <span id={autoScopeId} className="native-tool-permission__detail">
           Approve for me allows tool requests from this agent for the rest of this Task turn.
         </span>}
+        {current.approveForTurn === true && projectApproval?.enabled === false &&
+          <div className="native-tool-permission__project">
+            <span id={projectScopeId} className="native-tool-permission__detail">
+              Automatically approve eligible tool requests for all agents across Tasks, even after a restart, until you turn it off.
+            </span>
+            <button type="button" className="action-flyout__link" aria-describedby={projectScopeId}
+              disabled={sending !== undefined} onClick={() => void changeProjectApproval(projectApproval)}>Approve for this project</button>
+          </div>}
       </div>}
     </section>
   );

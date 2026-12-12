@@ -1,5 +1,5 @@
 /** Read and control live native permissions over the authenticated local service. */
-import { parseProjectToolPermissionState, type ProjectToolPermissionState, type ToolPermissionDecision,
+import { parseProjectToolApproval, parseProjectToolPermissionState, type ProjectToolApproval, type ProjectToolPermissionState, type ToolPermissionDecision,
   type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 
@@ -31,6 +31,19 @@ export class ToolPermissionsClient {
 
   stopAutoApproval(permissionId: string, signal: AbortSignal): Promise<ToolPermissionReceipt> {
     return this.#post(permissionId, "auto-approval/stop", signal);
+  }
+
+  /** A project preference is a separate, explicit action. Never replay a stale choice on a newer version. */
+  async setProjectApproval(enabled: boolean, expectedVersion: number, signal: AbortSignal): Promise<ProjectToolApproval | "conflict"> {
+    const url = new URL(this.#url);
+    url.pathname += "/project-approval";
+    const response = await this.#fetch(url, { signal, method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-Orchestra-Session": this.#session,
+        "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ enabled, expectedVersion }) });
+    if (response.status === 409) return "conflict";
+    if (!response.ok) throw new Error("TOOL_PROJECT_APPROVAL_UNAVAILABLE");
+    return parseProjectToolApproval(await response.json());
   }
 
   async #post(permissionId: string, action: string, signal: AbortSignal, body?: string): Promise<ToolPermissionReceipt> {

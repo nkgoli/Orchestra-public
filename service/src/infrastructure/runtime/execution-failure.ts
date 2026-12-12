@@ -1,6 +1,25 @@
 /** Translate observed backend outcomes once at the runtime boundary; uncertain effects require reconciliation. */
+import { isDeepStrictEqual } from "node:util";
 import { parseExecutionFailure } from "@orchestra/schemas/wire";
-import { ExecutionFailureError, executionFailureOf, type ExecutionFailure, type TaskRuntimeRecoveryRecord } from "../../ports/index.js";
+import { ExecutionFailureError, executionFailureNeedsRuntimeReconciliation, executionFailureOf, type ExecutionFailure, type TaskRuntimeRecoveryRecord } from "../../ports/index.js";
+
+/** Compare the two exact packets already in custody. A cancellation, model refusal or changed assignment breaks the streak. */
+export function repeatedTaskRuntimeFailure(previous: TaskRuntimeRecoveryRecord | undefined, current: TaskRuntimeRecoveryRecord,
+  failure: ExecutionFailure): boolean {
+  if (!executionFailureNeedsRuntimeReconciliation(failure) &&
+      !["PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE", "PERSISTENT_BACKEND_PROTOCOL_FAILURE", "PERSISTENT_TURN_TIMEOUT",
+        "PERSISTENT_BACKEND_SHELL_TOOL_TIMEOUT"].includes(failure.cause)) return false;
+  return previous?.phase === "failed" && previous.failure?.cause === failure.cause &&
+    previous.failure.stage === failure.stage && previous.failure.effect === failure.effect &&
+    previous.projectId === current.projectId && previous.workItemId === current.workItemId &&
+    previous.assignment.agentId === current.assignment.agentId && previous.assignment.executorId === current.assignment.executorId &&
+    previous.assignment.attemptId !== current.assignment.attemptId && previous.assignment.fence < current.assignment.fence &&
+    previous.providerConversation !== undefined && previous.providerConversation.profileDigest === current.providerConversation?.profileDigest &&
+    previous.providerConversation.attemptId === current.providerConversation.attemptId &&
+    previous.input.managerResponse === undefined && current.input.managerResponse === undefined &&
+    isDeepStrictEqual(previous.prepared.task.executionContract, current.prepared.task.executionContract) &&
+    isDeepStrictEqual(previous.prepared.task.managerTask, current.prepared.task.managerTask);
+}
 
 /** A first-turn native broker refusal occurs before ACP host creation; later or ambiguous failures cannot prove no writer launched. */
 export function taskRuntimeLaunchNotStarted(record: TaskRuntimeRecoveryRecord | undefined,

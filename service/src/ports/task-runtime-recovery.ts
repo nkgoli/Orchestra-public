@@ -16,6 +16,8 @@ export interface TaskRuntimeRecoveryRecord {
   readonly assignment: ManagedWorkAssignment;
   readonly phase: "prepared" | "executing" | "waiting" | "terminal" | "failed";
   readonly failure?: ExecutionFailure;
+  /** Advisory only. The preceding attempt failed on this same runtime and Task contract with the same typed cause. */
+  readonly repeatedRuntimeFailure?: true;
   readonly updatedAt: string;
   /** Provider activity observations, distinct from dispatch/preparation timestamps. */
   readonly firstActivityAt?: string;

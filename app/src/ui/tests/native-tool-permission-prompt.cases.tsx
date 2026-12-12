@@ -55,6 +55,7 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     const approve = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Approve for me");
     expect(approve?.classList.contains("action-flyout__primary")).toBe(true);
+    expect(step.textContent).not.toContain("Approve for this project");
     expect(step.querySelector("time")?.dateTime).toBe(autoApproveAt);
     expect(step.querySelector("time")?.textContent).toContain("Auto-approves at");
     expect(step.textContent).toContain("for the rest of this Task turn");
@@ -67,6 +68,52 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     await act(async () => stop?.click());
     expect(fetch.mock.calls.some(([url, options]) =>
       options?.method === "POST" && url.pathname.endsWith(secondId + "/auto-approval/stop"))).toBe(true);
+    expect(step.querySelector("section")).toBeNull();
+
+    // Older services have no grant field. A current service offers the persistent option only on eligible requests.
+    let projectApproval = { enabled: false, version: 0 };
+    let eligible = false;
+    let waiting = true;
+    const projection = () => Response.json({ requests: waiting ? [{ ...prompt, permissionId,
+      ...(eligible ? { approveForTurn: true } : {}) }] : [], autoApprovals: [], projectApproval });
+    fetch.mockClear();
+    fetch.mockImplementation(async (_url, options) => {
+      if (options?.method !== "POST") return projection();
+      projectApproval = { enabled: !projectApproval.enabled, version: projectApproval.version + 1 };
+      waiting = false;
+      return Response.json(projectApproval);
+    });
+    const display = (key: string) => <NativeToolPermissionPrompt key={key} bootstrap={bootstrap} projectId="project-1"
+      agents={[{ id: "codex", name: "Sleepy Pixel" }]} />;
+    const button = (label: string) => Array.from(step.querySelectorAll("button")).find(item => item.textContent === label);
+    await act(async () => root.render(display("project-1")));
+    expect(button("Allow once")).toBeDefined();
+    expect(button("Approve for this project")).toBeUndefined();
+    eligible = true;
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(button("Deny")).toBeDefined();
+    expect(button("Approve for me")).toBeDefined();
+    expect(step.textContent).toContain("even after a restart");
+    expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+    // A poll may still have the old request and version when a project-wide approval takes effect.
+    const stale = projection();
+    let release!: (response: Response) => void;
+    fetch.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => button("Approve for this project")!.click());
+    await act(async () => release(stale));
+    const posts = () => fetch.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0]![0].pathname).toBe("/projects/project-1/tool-permissions/project-approval");
+    expect(posts()[0]![1]?.headers).toMatchObject({ "X-Orchestra-Session": "local-session", "Content-Type": "application/json" });
+    expect(posts()[0]![1]?.body).toBe(JSON.stringify({ enabled: true, expectedVersion: 0 }));
+    expect(button("Stop project approval")).toBeDefined();
+    expect(button("Deny")).toBeUndefined();
+    await act(async () => root.render(display("reopened")));
+    expect(step.textContent).toContain("Task tool auto-approval is on for this project");
+    expect(posts()).toHaveLength(1);
+    await act(async () => button("Stop project approval")!.click());
+    expect(posts()[1]![1]?.body).toBe(JSON.stringify({ enabled: false, expectedVersion: 1 }));
     expect(step.querySelector("section")).toBeNull();
   } finally {
     await act(async () => root.unmount());

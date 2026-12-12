@@ -357,6 +357,7 @@ export async function verifyContract() {
           assert.equal((await client.callTool({ name: "design_guide", arguments: { skill: "unknown" } })).isError, true);
           assert.deepEqual(lookups, [{}, { skill: "impeccable" }]);
         }
+        assert.equal(tools.some(({ name }) => name === "task_helpers"), label === "task", "analysis belongs only to Task owners");
         assert.deepEqual(tools.filter(({ _meta }) => _meta?.["anthropic/alwaysLoad"] === true).map(({ name }) => name).sort(), alwaysLoaded, label);
         assert.equal(tools.every(({ _meta }) => _meta === undefined || Object.keys(_meta).join() === "anthropic/alwaysLoad"), true, `${label}: no other metadata`);
         if (instructions === undefined) assert.equal(client.getInstructions(), undefined, label);

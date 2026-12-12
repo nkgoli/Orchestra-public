@@ -39,6 +39,7 @@ const models = codexSessionModels(selectedModel(), (catalog) => {
 });
 const recordUsage = appServer && typeof usageFile === "string" && usageFile.length > 0;
 const blocks = codexServerBlocks({ blocked: appServer ? blockedMcpServers(process.env) : [],
+  analysisOnly: process.env.ORCHESTRA_ACP_ANALYSIS_ONLY === "1",
   send: (line) => child.stdin.write(`${line}\n`) });
 const observe = appServer;
 const child = spawn(codexExecutable, args, {
@@ -52,7 +53,15 @@ if (appServer) {
   let order = Promise.resolve();
   const forward = async (line) => {
     const prepared = withCodexDeveloperInstructions(withCodexWorkspaceAccess(withCodexMcpToolTimeouts(line)));
-    child.stdin.write(`${models.toAppServer(await blocks.toAppServer(prepared))}\n`);
+    let scoped;
+    try { scoped = await blocks.toAppServer(prepared); }
+    catch (error) {
+      if (error.message !== "ACP_RUNTIME_ANALYSIS_MCP_UNAVAILABLE") throw error;
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(line).id,
+        error: { code: -32000, message: error.message } }) + "\n");
+      return;
+    }
+    child.stdin.write(`${models.toAppServer(scoped)}\n`);
   };
   createInterface({ input: process.stdin, crlfDelay: Infinity }).on("line", (line) => {
     order = order.then(() => forward(line));

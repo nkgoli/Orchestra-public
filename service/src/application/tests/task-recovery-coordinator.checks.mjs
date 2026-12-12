@@ -18,7 +18,7 @@ function task(id, owner, extra = {}) {
 
 /** Fakes for every port, with a controllable executor. */
 function fixture({ states, recoveryFor = () => ({ status: "current", phase: "executing", recordedAt: "2026-09-23T00:01:00.000Z", attemptId: "a" }),
-  slots = new SubagentTurnSlots(), paused = async () => false, resumesPausedAttempt,
+  slots = new SubagentTurnSlots(), paused = async () => false, resumeReceipt,
   activationObservation = async () => ({ status: "pending", executionStarted: true }) }) {
   const events = { recovered: [], settled: [], blocked: [], diagnostics: [] };
   let outcome = async () => ({ status: "completed" });
@@ -28,7 +28,7 @@ function fixture({ states, recoveryFor = () => ({ status: "current", phase: "exe
     async taskRecoveryObservation({ workItemId }) { return recoveryFor(workItemId); },
   };
   const coordinator = new TaskRecoveryCoordinator({
-    executor: () => executor, paused, resumesPausedAttempt,
+    executor: () => executor, paused, resumeReceipt,
     slots,
     recoveryStates: async () => states,
     isManagedActivation: () => true,
@@ -68,7 +68,7 @@ export async function verifyContract() {
     let held = true, attempt = "old";
     const f = fixture({ states: [task("t1", "worker")], paused: async () => held,
       recoveryFor: () => ({ status: "current", phase: "failed", attemptId: attempt, failureReasonCode: "PERSISTENT_BACKEND_CANCELLED" }),
-      resumesPausedAttempt: async (_project, _owner, taskId, attemptId) => !held && taskId === "t1" && attemptId === "old" });
+      resumeReceipt: async (_project, _owner, taskId, attemptId) => !held && taskId === "t1" && attemptId === "old" ? "resume-1" : undefined });
     assert.equal((await f.coordinator.queue(project, undefined)).size, 0); assert.deepEqual(f.events.recovered, []);
     held = false; await f.coordinator.queue(project, undefined); await f.settle();
     assert.deepEqual(f.events.recovered, ["t1"]); assert.equal(f.events.resumeAfterPause, true);
@@ -77,7 +77,7 @@ export async function verifyContract() {
   });
   await assertContractCase("ADR-383: simultaneous Resume delivery joins the exact recovery already preparing or running", async () => {
     const finish = Promise.withResolvers();
-    const f = fixture({ states: [task("t1", "worker")], resumesPausedAttempt: async () => true,
+    const f = fixture({ states: [task("t1", "worker")], resumeReceipt: async () => "resume-1",
       recoveryFor: () => ({ status: "current", phase: "failed", attemptId: "old", failureReasonCode: "PERSISTENT_BACKEND_CANCELLED" }) });
     f.run(async () => { await finish.promise; return { status: "completed" }; });
     try {
@@ -90,6 +90,28 @@ export async function verifyContract() {
       }
     } finally { finish.resolve(); await f.settle(); }
     assert.equal(f.coordinator.owns(project.id, "t1", "worker", 1), false, "settlement clears automatic recovery progress");
+  });
+  await assertContractCase("FR-RUNTIME-008: a durable Resume never multiplies failed preparation across scans and a later human Resume is admitted", async () => {
+    let receipt = "resume-1";
+    const f = fixture({ states: [task("t1", "worker")], resumeReceipt: async () => receipt,
+      recoveryFor: () => ({ status: "current", phase: "failed", attemptId: "old", failureReasonCode: "PERSISTENT_BACKEND_CANCELLED" }) });
+    f.fail(new Error("TASK_RECOVERY_WORKSPACE_UNAVAILABLE"));
+    for (let index = 0; index < 10; index++) {
+      await f.coordinator.queue(project, undefined, { afterReadiness: index % 2 === 0 });
+      await f.settle();
+    }
+    assert.deepEqual(f.events.recovered, ["t1"], "the same durable receipt ran just once");
+    assert.deepEqual(f.events.blocked, [["t1", "TASK_RECOVERY_WORKSPACE_UNAVAILABLE"]]);
+    assert.equal(f.events.diagnostics.filter(code => code === "CURRENT_TASK_RECOVERY_DUPLICATE_SKIPPED").length, 1);
+    receipt = "resume-2";
+    f.fail(new Error("ACP_RUNTIME_HOST_EXITED"));
+    await f.coordinator.queue(project, undefined); await f.settle();
+    await f.coordinator.queue(project, undefined); await f.settle();
+    assert.equal(f.events.recovered.length, 2, "a changed receipt permits one new recovery");
+    f.succeed();
+    await f.coordinator.queue(project, undefined, { afterReadiness: true }); await f.settle();
+    await f.coordinator.queue(project, undefined, { afterReadiness: true }); await f.settle();
+    assert.equal(f.events.recovered.length, 3, "a real readiness transition can still reopen a transient wait");
   });
   await assertContractCase("ADR-257: one exact attempt per owner; ambiguity is reported and left alone", async () => {
     const same = "2026-09-23T00:01:00.000Z";

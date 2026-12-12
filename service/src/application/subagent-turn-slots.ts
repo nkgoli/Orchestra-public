@@ -46,6 +46,8 @@ interface RunningTurn {
   readonly workItemId: string;
   readonly since: string;
   readonly exclusiveKeys: readonly string[];
+  /** The owner has separate attempt controls. Only a borrowed slot owns a helper signal. */
+  readonly helper?: AbortController;
 }
 
 interface ProjectSlots {
@@ -87,6 +89,22 @@ export class SubagentTurnSlots {
     }
   }
 
+  /** Helpers borrow spare capacity only. A parent holding the last slot must never queue behind itself. */
+  tryHelper<T>(projectId: string, workItemId: string, key: string | undefined,
+    work: (shutdown: AbortSignal) => Promise<T>): Promise<T> | undefined {
+    if (this.#closed) return undefined;
+    const slots = this.#slots(projectId);
+    const keys = key === undefined ? [] : [key];
+    if (slots.waiting.length || slots.running.size >= this.#limit || this.#held(slots, keys)) return undefined;
+    const helper = new AbortController();
+    const slot = this.#occupy(slots, workItemId, keys, helper);
+    this.options.changed?.(projectId);
+    return Promise.resolve().then(() => {
+      helper.signal.throwIfAborted();
+      return work(helper.signal);
+    }).finally(() => this.#release(projectId, slot));
+  }
+
   /** Report the project's running count and queued Tasks without changing them. */
   observe(projectId: string): SubagentTurnObservation {
     const slots = this.#projects.get(projectId);
@@ -106,7 +124,10 @@ export class SubagentTurnSlots {
       const localBusy = !projectFull && exclusiveKeys.some(key => key.startsWith("local-model:") && this.#held(slots, [key]));
       progress.set(workItemId, { kind: projectFull ? "projectSlot" : localBusy ? "localModel" : "resource", since });
     }
-    for (const { workItemId, since } of slots.running.values()) progress.set(workItemId, { kind: "admitted", since });
+    // Additional readers for the same Task must not reset its observed start time.
+    for (const { workItemId, since } of slots.running.values()) {
+      if (progress.get(workItemId)?.kind !== "admitted") progress.set(workItemId, { kind: "admitted", since });
+    }
     return progress;
   }
 
@@ -135,10 +156,13 @@ export class SubagentTurnSlots {
     }
   }
 
-  /** Remove named waiting turns; their durable activations remain not-started for Resume. */
+  /** Stop only the named Tasks' helpers and remove their waiting turns. Retained owner sessions can stay open. */
   pause(projectId: string, workItemIds: ReadonlySet<string>): void {
     const slots = this.#projects.get(projectId);
     if (slots === undefined) return;
+    for (const turn of slots.running.values()) {
+      if (workItemIds.has(turn.workItemId)) turn.helper?.abort();
+    }
     for (let index = slots.waiting.length - 1; index >= 0; index--) {
       const waiter = slots.waiting[index]!;
       if (!workItemIds.has(waiter.workItemId)) continue;
@@ -152,6 +176,7 @@ export class SubagentTurnSlots {
   close(): void {
     this.#closed = true;
     for (const [projectId, slots] of [...this.#projects]) {
+      for (const turn of slots.running.values()) turn.helper?.abort();
       const waiting = slots.waiting.splice(0);
       for (const waiter of waiting) waiter.admit(undefined);
       this.#forgetIdle(projectId, slots);
@@ -214,9 +239,10 @@ export class SubagentTurnSlots {
   }
 
   /** Record one running turn for the Task. */
-  #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = []): symbol {
+  #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = [], helper?: AbortController): symbol {
     const slot = Symbol(workItemId);
-    slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString() });
+    slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString(),
+      ...(helper ? { helper } : {}) });
     return slot;
   }
 

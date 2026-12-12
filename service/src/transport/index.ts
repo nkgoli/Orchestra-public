@@ -127,7 +127,7 @@ export type {
   ProviderAccountRouteAuthorizer,
   ProviderAccountRouteDependencies,
 } from "./provider-account-routes.js";
-export { registerTaskCollaborationRoutes } from "./task-collaboration-routes.js";
+export { registerTaskCollaborationRoutes, registerTaskHelperRoutes } from "./task-collaboration-routes.js";
 export { registerProjectWorkspaceRoutes } from "./project-workspace-routes.js";
 export { registerProjectGitHubRoutes } from "./project-github-routes.js";
 export { registerProjectGitHubPublicationRoutes } from "./project-github-publication-routes.js";

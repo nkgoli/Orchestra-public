@@ -274,6 +274,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
   /** A synchronous identity fence; revocation or even same-attempt replacement invalidates it. */
   captureExecutionSession(subjectId: string): {
     readonly packet: AgentBridgeTaskPacket;
+    readonly revoked: AbortSignal;
     readonly assertCurrent: () => void;
   } {
     const session = this.#bySubject.get(subjectId);
@@ -282,6 +283,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
     const packet = session.packet;
     return {
       packet: structuredClone(packet),
+      revoked: session.revocation.signal,
       assertCurrent: () => {
         if (session.revoked || this.#bySubject.get(subjectId) !== session ||
             this.#byAttempt.get(packet.attemptId) !== session || session.packet !== packet) throw notFound();

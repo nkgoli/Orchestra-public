@@ -15,12 +15,84 @@ import { ADJUSTABLE_LIMITS, DEFAULT_ADJUSTABLE_LIMITS } from "../../../../dist/d
 import { runtimeLimits, turnLimits, RUNTIME_LIMIT_DEFAULTS, TURN_LIMIT_DEFAULTS } from "../../../../../integrations/acp/runtime-host/runtime-limits.js";
 import { createAcpPermissionHandler, createManagedPublicCommentaryController } from "../../../../../integrations/acp/runtime-host/public-commentary.js";
 import { createNativeToolPermissions } from "../../../../../integrations/acp/runtime-host/native-tool-permissions.js";
+import { codexServerBlocks, withClaudeSessionOptions, withCodexWorkspaceAccess } from "../../../../../integrations/acp/runtime-host/acp-adapter-profiles.js";
+import { copilotAdapterArguments } from "../../../../../integrations/acp/runtime-host/copilot-adapter.js";
+import { configureIsolatedOpenCode, createOpenCodeConfig } from "../../../../../integrations/acp/runtime-host/open-code-config.js";
+import openCodeBoundary from "../../../../../integrations/acp/runtime-host/opencode-workspace-boundary.js";
+import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/runtime-host/runtime-service.js";
 import { FakeAdjustableLimits } from "../../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 /** Verify exact provider routes, restricted environment forwarding, shared OpenCode isolation and lease cleanup. */
 export async function verifyContract() {
   await verifyTaskScratchForwardingContract();
+  await assertContractCase("FR-RUNTIME-003: owner helpers isolate tools without changing the provider or normal reader sessions", async () => {
+    const helper = { ORCHESTRA_ACP_WORKSPACE_ACCESS: "readOnly", ORCHESTRA_ACP_ANALYSIS_ONLY: "1" };
+    const start = JSON.stringify({ method: "session/new", params: { mcpServers: [{ name: "unwanted" }] } });
+    const claude = JSON.parse(withClaudeSessionOptions(start, helper)).params;
+    assert.deepEqual(claude.mcpServers, []);
+    assert.deepEqual(claude._meta.claudeCode.options.tools, []);
+    assert.equal(claude._meta.claudeCode.options.strictMcpConfig, true);
+    assert.deepEqual(claude._meta.claudeCode.options.settingSources, []);
+    assert.equal(JSON.parse(withClaudeSessionOptions(start, { ORCHESTRA_ACP_WORKSPACE_ACCESS: "readOnly" })).params.mcpServers.length, 1);
+    const argv = copilotAdapterArguments(helper, "normal.json", ["external"]);
+    assert.ok(argv.includes("--no-ask-user") && argv.includes("--available-tools=ask_user") && argv.includes("--disable-builtin-mcps"));
+    assert.ok(!argv.some(arg => arg.startsWith("--additional-mcp-config") || arg.startsWith("--allow-tool")));
+    const config = createOpenCodeConfig({ provider: "ollama", model: "fixture", baseUrl: "http://127.0.0.1:11434/v1", contextWindowTokens: null });
+    const environment = { ...helper, OPENCODE_CONFIG_CONTENT: JSON.stringify(config), ORCHESTRA_ACP_SKILL_PATHS: '["private"]' };
+    assert.deepEqual(configureIsolatedOpenCode(environment, resolve("empty"), new Set(["external"]),
+      [{ name: "external", type: "http", url: "http://127.0.0.1:1" }]), []);
+    const isolated = JSON.parse(environment.OPENCODE_CONFIG_CONTENT);
+    assert.equal(isolated.providers.ollama.models.fixture.capabilities.tools, false);
+    assert.deepEqual(isolated.providers.ollama.settings, config.providers.ollama.settings);
+    assert.deepEqual(isolated.instructions, []);
+    assert.deepEqual(isolated.skills, []);
+    assert.equal(isolated.mcp.servers, undefined);
+    assert.equal(environment.OPENCODE_ENABLE_EXA, undefined);
+    const previous = process.env.ORCHESTRA_ACP_ANALYSIS_ONLY;
+    try {
+      process.env.ORCHESTRA_ACP_ANALYSIS_ONLY = "1";
+      const hooks = {};
+      const hook = async (name, handler) => { hooks[name] = handler; };
+      await openCodeBoundary.setup({ tool: { hook }, shell: { hook }, session: { hook } });
+      for (const kind of ["context", "generate", "compaction"]) {
+        const event = { tools: { shell: {}, read: {}, mcp_custom: {} } };
+        await hooks[kind](event);
+        assert.deepEqual(event.tools, {});
+      }
+      await assert.rejects(hooks["execute.before"]({ tool: "read" }), /ANALYSIS_TOOLS_DISABLED/u);
+      await assert.rejects(hooks["create.before"]({}), /ANALYSIS_TOOLS_DISABLED/u);
+    } finally {
+      if (previous === undefined) delete process.env.ORCHESTRA_ACP_ANALYSIS_ONLY;
+      else process.env.ORCHESTRA_ACP_ANALYSIS_ONLY = previous;
+    }
+    const classify = body => isMcpReadOrLifecycleRequest("/agent/v1/task/helpers", "POST", Buffer.from(JSON.stringify(body)));
+    assert.equal(classify({ action: "collect", key: "batch" }), true);
+    assert.equal(classify({ action: "collect", key: "batch", questions: ["not a read"] }), false);
+    assert.equal(classify({ action: "start", key: "batch", questions: ["inspect"] }), false);
+  });
+  await assertContractCase("FR-RUNTIME-003: Codex helpers disable every configured MCP and never reopen without the restrictions", async () => {
+    const helper = { ORCHESTRA_ACP_WORKSPACE_ACCESS: "readOnly", ORCHESTRA_ACP_ANALYSIS_ONLY: "1" };
+    const line = withCodexWorkspaceAccess(JSON.stringify({ id: 1, method: "thread/start", params: {
+      config: { mcp_servers: { external: { url: "unwanted" } }, model: "fixture" } } }), helper);
+    let question;
+    const blocks = codexServerBlocks({ blocked: [], analysisOnly: true, send: value => { question = JSON.parse(value); } });
+    const pending = blocks.toAppServer(line);
+    assert.equal(question.method, "config/read");
+    blocks.fromAppServer(JSON.stringify({ id: question.id, result: { config: {
+      mcp_servers: { personal: { command: "private" }, hosted: { url: "private" } } } } }));
+    const { params } = JSON.parse(await pending);
+    assert.equal(params.sandbox, "read-only");
+    assert.deepEqual(params.config.mcp_servers, { personal: { enabled: false }, hosted: { enabled: false } });
+    assert.equal(params.config.model, "fixture");
+    assert.equal(params.config.features.shell_tool, false);
+    assert.equal(params.config.features.apps, false);
+    assert.equal(params.config.web_search, "disabled");
+    const refusal = JSON.stringify({ id: 1, error: { message: "mcp_servers invalid" } });
+    assert.deepEqual(blocks.fromAppServer(refusal), { forward: refusal });
+    const failed = codexServerBlocks({ blocked: [], analysisOnly: true, send: () => { throw new Error("offline"); } });
+    await assert.rejects(failed.toAppServer(line), /ANALYSIS_MCP_UNAVAILABLE/u);
+  });
   await assertContractCase("P10MCPSTOPCAUSE-01/NFR-SUP-001: content-free MCP notes retain trusted coordinates and never wait for a diagnostic sink", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-managed-trace-"));
     const runtimeRoot = join(root, "runtime"), nodeExecutable = join(root, "node.exe");
@@ -153,10 +225,25 @@ export async function verifyContract() {
         prepareMuseSandbox: async () => "unknown", diagnostics: { async record(value) { observations.push(value); } } }).start();
       assert.ok(observations.some(value => value.code === "ACP_RUNTIME_MUSE_SANDBOX_UNOBSERVED" && value.severity === "warning"));
       await legacy.close();
+      const id = "analysis:" + "a".repeat(64);
+      const helper = { ...options, workspaceAccess: "readOnly", includeAttemptBridgeAuthority: false,
+        executionBinding: { tenantId: "local", projectId: "p", taskId: id, attemptId: id, workReceiptId: id } };
+      const analysis = await new ManagedAcpRuntimeHostSupervisor(helper).start();
+      const environment = captures.at(-1).environment;
+      assert.equal(environment.ORCHESTRA_ACP_ANALYSIS_ONLY, "1");
+      assert.equal(environment.ORCHESTRA_AGENT_BRIDGE_TOKEN, undefined);
+      assert.equal(environment.ORCHESTRA_ACP_SKILL_PATHS, "[]");
+      assert.equal(environment.XDG_CONFIG_HOME, configHome);
+      assert.equal(environment.MUSE_SERVE_ARGS, "--disable-write --disable-shell --disable-request-user-input");
+      await analysis.close();
+      await assert.rejects(new ManagedAcpRuntimeHostSupervisor({ ...helper, workspaceAccess: "readWrite" }).start(),
+        /ANALYSIS_BINDING_INVALID/u);
+      await assert.rejects(new ManagedAcpRuntimeHostSupervisor({ ...helper, additionalReadableDirectories: [root] }).start(),
+        /ANALYSIS_BINDING_INVALID/u);
       await writeFile(nodeExecutable,"replaced");
       await assert.rejects(new ManagedAcpRuntimeHostSupervisor({...options,workspaceAccess:"readWrite"}).start(),
         /ACP_RUNTIME_MUSE_EXECUTABLE_CHANGED/u);
-      assert.equal(captures.length,4,"changed binaries never launch");
+      assert.equal(captures.length,5,"changed binaries never launch");
     } finally { await rm(root, {recursive:true,force:true}); }
   });
   await assertContractCase("ADR-410/FR-TOOL-004: an OpenCode host is told where the person's own OpenCode configuration is, and stays isolated", async () => {

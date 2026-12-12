@@ -71,6 +71,49 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
   await verifyPhoneAccessContract();
   await verifySettingsProjectChecksContract();
   await verifySettingsAgentToolsContract();
+  await assertUICase("UI-157: project approval works without a Task, refreshes a stale version and never replays a choice", async () => {
+    let grant = { enabled: false, version: 0 };
+    const fetchPort = vi.fn<typeof fetch>(async (url, init) => {
+      if (init?.method !== "POST") return Response.json({ requests: [], autoApprovals: [], projectApproval: grant });
+      expect(new URL(String(url)).pathname).toBe("/projects/project-1/tool-permissions/project-approval");
+      if (grant.version === 0) {
+        grant = { enabled: false, version: 2 };
+        return new Response(null, { status: 409 });
+      }
+      grant = { enabled: !grant.enabled, version: grant.version + 1 };
+      return Response.json(grant);
+    });
+    vi.stubGlobal("fetch", fetchPort);
+    const open = (project?: ScopeDescriptor) => <FactoryWorkspaceSettings onChooseImportFile={undefined}
+      onClose={vi.fn()} providerAccountBootstrap={bootstrap} {...(project ? { scope: project } : {})} />;
+    await act(async () => root.render(open()));
+    await act(async () => setInput(container.querySelector<HTMLInputElement>('input[type="search"]')!, "approve for me"));
+    expect(container.textContent).toContain("Select a project to manage tool approvals.");
+    expect(fetchPort).not.toHaveBeenCalled();
+    await act(async () => root.render(open(scope)));
+    const toggle = () => container.querySelector<HTMLInputElement>("#project-tool-approval")!;
+    const posts = () => fetchPort.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(toggle().checked).toBe(false);
+    expect(container.textContent).toContain("even after you restart Orchestra");
+    expect(posts()).toHaveLength(0);
+    await act(async () => toggle().click());
+    expect(container.textContent).toContain("Project approval changed elsewhere");
+    expect(toggle().checked).toBe(false);
+    expect(posts()).toHaveLength(1);
+    await act(async () => toggle().click());
+    expect(toggle().checked).toBe(true);
+    await act(async () => toggle().click());
+    expect(toggle().checked).toBe(false);
+    expect(posts().map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { enabled: true, expectedVersion: 0 }, { enabled: true, expectedVersion: 2 }, { enabled: false, expectedVersion: 3 },
+    ]);
+    const keys = posts().map(([, init]) => new Headers(init?.headers).get("Idempotency-Key"));
+    expect(new Set(keys).size).toBe(3);
+    for (const key of keys) expect(key).toMatch(/^[a-f0-9-]{36}$/u);
+    await act(async () => root.render(open({ ...scope, projectId: "another" })));
+    expect(new URL(String(fetchPort.mock.calls.at(-1)?.[0])).pathname).toBe("/projects/another/tool-permissions");
+    expect(posts()).toHaveLength(3);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("ADR-334/UI-157: searching model requests discovers Limits and its authenticated budget controls", async () => {
     const budget = { version: 0, taskTokenLimit: 10_000_000, defaultTaskTokenLimit: 10_000_000,
       minimumTaskTokenLimit: 10_000, maximumTaskTokenLimit: 10_000_000_000, cacheReadWeight: 0.1,
@@ -613,13 +656,14 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
           "Limits",
           "Remote machines",
           "Own tools",
+          "Tool approvals",
           "Checks",
           "Project GitHub",
           "Phone access",
           "General",
           "Data & support",
         ]);
-        expect(tabs.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]);
+        expect(tabs.map(({ tabIndex }) => tabIndex)).toEqual([0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1]);
 
         const personalizationPanel = container.querySelector<HTMLElement>(
           "#factory-settings-panel-personalization",
@@ -657,7 +701,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
           await Promise.resolve();
         });
         const restoredTabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-        expect(restoredTabs).toHaveLength(12);
+        expect(restoredTabs).toHaveLength(13);
         expect(container.querySelector("#factory-settings-panel-personalization")).toBeNull();
         expect(container.querySelector("#factory-settings-panel-agents")).toBeNull();
         expect(container.querySelector("#factory-settings-panel-remote-machines")).not.toBeNull();
@@ -697,7 +741,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
             bubbles: true,
           }));
         });
-        expect(document.activeElement).toBe(restoredTabs[11]);
+        expect(document.activeElement).toBe(restoredTabs.at(-1));
         const dataPanel = container.querySelector<HTMLElement>(
           "#factory-settings-panel-data-support",
         );
@@ -705,7 +749,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
         expect(dataPanel?.textContent).toContain("Backups");
 
         act(() => {
-          restoredTabs[11]!.dispatchEvent(new KeyboardEvent("keydown", {
+          restoredTabs.at(-1)!.dispatchEvent(new KeyboardEvent("keydown", {
             key: "ArrowRight",
             bubbles: true,
           }));

@@ -53,6 +53,14 @@ const OWNED_READ_ROUTES = new Set([
 /** Exact owned reads, MCP lifecycle and protocol reads cannot commit model tool effects. */
 export function isMcpReadOrLifecycleRequest(path, method, body) {
   if (OWNED_READ_ROUTES.has(`${method} ${path}`)) return true;
+  // Starting helpers consumes provider capacity. Collecting an existing batch is an observation only.
+  if (path === "/agent/v1/task/helpers" && method === "POST" && body !== undefined) {
+    try {
+      const request = JSON.parse(body.toString("utf8"));
+      return request?.action === "collect" && typeof request.key === "string" && request.key.length > 0 &&
+        Object.keys(request).every(key => key === "action" || key === "key");
+    } catch { return false; }
+  }
   if (!path.startsWith("/agent/v1/mcp/")) return false;
   // Streamable HTTP opens a GET event stream and closes sessions with DELETE.
   // Neither request invokes a model-selected tool, and the GET may never end.
@@ -116,7 +124,8 @@ export class RuntimeEventStream {
 /** Independent transport owner. Only the admitted main-service controller supplies work. */
 export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock = {}, providerClock = {}, modelClock,
   awakeClockFactory = createNativeAwakeClock } = {}) {
-  const state = new RuntimeServiceState({ binding: config.binding, now: Date.now, newId: randomUUID });
+  const state = new RuntimeServiceState({ binding: config.binding, now: Date.now, newId: randomUUID,
+    timingNow: () => performance.now() });
   const diagnosticJournal = new McpCallTraceJournal();
   const proxyTraces = new Map();
   /** Only opted-in authenticated callers receive the private, independent diagnostic cursor. */
@@ -287,6 +296,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
           if (state.isActiveTurn(value) && !cancelling) portableModelIdle?.observe({ ...value,
             ...(value.kind === "turn.activity" ? { kind: "turn.event", event: value.activity } : {}) });
           if (value.kind === "turn.activity") {
+            state.observePrivateActivity(value);
             if (providerKind && state.isActiveTurn(value) && !cancelling) shellDeadlines.observePermission(value);
             continue;
           }

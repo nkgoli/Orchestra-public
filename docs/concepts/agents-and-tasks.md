@@ -24,6 +24,10 @@ The Agent spreads independent Tasks across the profiles that fit, giving work to
 
 If your team has no subagent profiles, the Agent does the Tasks with its own profile.
 
+For substantial independent questions, a Task owner can start up to three parallel analyses on its own configured model while it continues working. Each reader receives a question and relevant excerpts. The owner checks the answers, edits files and submits the result. Readers get no Task checkout or reporting authority. These extra model calls can use tokens and count against provider limits.
+
+The **Subagents at once** limit includes these readers. Queued Tasks take priority. If there are no spare slots or the model server is busy, the owner continues alone. An attempt can start one batch. Pausing the attempt or ending its session stops pending readers.
+
 ## What a Task contains
 
 The Agent writes each Task as a one-sentence goal and short bullet points. A Task also records:

@@ -1,5 +1,6 @@
 /** In-memory custody for one supervised runtime: controller fencing, exact turn receipts and bounded event replay. Task authority and recovery decisions remain outside this state machine. */
 import { createHash } from "node:crypto";
+import { TurnTiming } from "./turn-timing.js";
 
 const MAX_EVENTS_BYTES = 64 * 1024 * 1024;
 const MAX_TURNS = 256;
@@ -36,8 +37,9 @@ export class RuntimeServiceState {
   #lastActivityAt;
 
   /** Copy the admitted execution binding and inject time, IDs and the replay-byte budget. */
-  constructor({ binding, now, newId, maxEventBytes = MAX_EVENTS_BYTES }) {
+  constructor({ binding, now, newId, maxEventBytes = MAX_EVENTS_BYTES, timingNow }) {
     this.binding = structuredClone(binding);
+    this.timingNow = timingNow;
     this.now = now;
     this.newId = newId;
     this.maxEventBytes = maxEventBytes;
@@ -234,6 +236,7 @@ export class RuntimeServiceState {
       throw runtimeServiceError("ACP_RUNTIME_CONCURRENT_TURN");
     }
     if (turn.cancelRequested) throw runtimeServiceError("ACP_RUNTIME_TURN_CANCELLED");
+    if (this.timingNow) turn.timing ??= new TurnTiming(this.timingNow);
     turn.status = "running";
     turn.accepted = true;
     if (this.#execution) {
@@ -259,6 +262,7 @@ export class RuntimeServiceState {
     for (const turn of this.#turns.values()) {
       if (turn.sessionKey === sessionKey && turn.cancelRequested) {
         turn.status = "finished";
+        delete turn.timing;
         cancelledIds.add(turn.requestId);
       }
     }
@@ -302,6 +306,11 @@ export class RuntimeServiceState {
     if (turnKey !== undefined && this.#turns.has(turnKey)) this.#providerBudgetExhaustedTurns.add(turnKey);
   }
 
+  /** Permission frames inform timing only. They never enter the activity journal. */
+  observePrivateActivity({ sessionKey, requestId, activity }) {
+    this.#turns.get(sessionKey + "\0" + requestId)?.timing?.observe(activity, true);
+  }
+
   /** Append ordered replay data within the memory budget and settle only the matching turn/execution on terminal observations. */
   observe(event) {
     // The adapter may wrap a provider 422 as a generic error or even report a
@@ -333,6 +342,16 @@ export class RuntimeServiceState {
       throw runtimeServiceError("ACP_RUNTIME_EVENT_REPLAY_LIMIT");
     }
     const entry = { sequence: this.#events.length + 1, observedAt: new Date(this.now()).toISOString(), payload: structuredClone(event) };
+    const measured = this.#turns.get(turnKey);
+    if (measured?.timing) {
+      if (event.kind === "turn.event") measured.timing.observe(event.event);
+      else if (event.kind === "turn.result" || event.kind === "turn.failure") {
+        // Optional envelope metadata, outside model replay and its byte budget.
+        // Leave room for the SSE envelope on near-limit frames.
+        if (bytes < 511 * 1024) entry.turnTiming = measured.timing.finish();
+        delete measured.timing;
+      }
+    }
     this.#events.push(entry);
     this.#eventBytes += bytes;
     this.#lastActivityAt = this.now();

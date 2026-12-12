@@ -10,6 +10,7 @@ import { selectedOpenCodeProvider } from "./open-code-provider-route.js";
 import { AcpRuntimeHostClientError, type AcpRuntimeHostClientPort, type AcpRuntimeHostEvent,
   type AcpRuntimeHostObservation, type StdioAcpRuntimeHostClientOptions } from "./acp-runtime-host-client.js";
 import { MCP_TRACE_CURSOR_HEADER, McpCallTraceReceiver, type McpCallTraceCallback } from "./mcp-call-trace.js";
+import { observeTurnTiming, type TurnTimingCallback } from "./turn-timing.js";
 
 const VERSION = "orchestra.acp-runtime-service.v1";
 const MAX_RESPONSE = 1024 * 1024;
@@ -38,6 +39,7 @@ export interface RuntimeDescriptor {
 }
 
 export interface ReconnectableAcpRuntimeHostClientOptions extends StdioAcpRuntimeHostClientOptions {
+  readonly onTurnTiming?: TurnTimingCallback;
   readonly binding: AgentTaskBinding;
   readonly serviceDirectory: string;
   readonly terminalSubmissions?: RuntimeTerminalSubmissionLookup;
@@ -83,7 +85,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     private readonly nativeStopTimeoutMs: number,
     private readonly unknownOutcomes: number,
     private readonly isProcessAlive: (pid: number) => boolean = processAlive,
-    onDiagnostic?: McpCallTraceCallback) {
+    onDiagnostic?: McpCallTraceCallback, private readonly onTurnTiming?: TurnTimingCallback) {
     this.#descriptor = descriptor;
     this.#lease = lease;
     this.#descriptorPath = descriptorPath;
@@ -312,7 +314,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     const status = result["status"];
     const client = new ReconnectableAcpRuntimeHostClient(descriptor, descriptorPath, result["lease"], fetchImpl,
       isRecord(status) && Number.isSafeInteger(status["sequence"]) ? status["sequence"] as number : 0, startupRequestTimeoutMs, nativeStopTimeoutMs,
-      unknownOutcomes, options.isProcessAlive, options.onDiagnostic);
+      unknownOutcomes, options.isProcessAlive, options.onDiagnostic, options.onTurnTiming);
     client.#diagnostics.snapshot(result["diagnostics"]);
     // A finished turn has no active execution; refresh its packaged tools or installed CLI before another turn starts.
     if (identity.runtimeUpgrade && isRecord(status) && ["ready", "finished", "failed"].includes(String(status["state"]))) {
@@ -444,6 +446,10 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
               }
               cursor = sequence as number;
               reconnectDelayMs = EVENT_RECONNECT_DELAY_MS;
+              // Reattaching replays history. Only newly observed turns count toward current performance.
+              if (this.onTurnTiming && cursor > this.#replayThrough && value["turnTiming"] !== undefined) {
+                observeTurnTiming(value["turnTiming"], value["payload"], cursor, this.onTurnTiming);
+              }
               yield { kind: "event", payload: { ...value["payload"], runtimeSequence: sequence,
                 observedAt: value["observedAt"], ...(cursor <= this.#replayThrough ? { replayed: true } : {}) } as unknown as AcpRuntimeHostObservation };
               if (terminal !== undefined && cursor >= terminal.sequence) throw failure(terminal.reasonCode);

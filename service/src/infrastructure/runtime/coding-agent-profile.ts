@@ -647,9 +647,8 @@ export function taskStandingInstructions(runtimeName: string, taskContext: Manag
  * ADR-495: a Task's owner may run its runtime's own helper agents side by side on independent parts. They share its checkout,
  * paths and grants, so Orchestra sees and fences their calls as the owner's own; only the owner asks, reports or submits.
  */
-export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Your runtime's own helper agents are part of this Task, not other subagents. To finish "
-  + "sooner, run them side by side on independent parts, such as one screen or one set of files each. They share your checkout, paths and "
-  + "grants: give each its part, check what they return, and keep every Task update yours. Only you ask, report or submit.";
+export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Your runtime's own helper agents are part of this Task, not other subagents. Run them "
+  + "side by side on independent parts. They share your checkout, paths and grants. For parallel analysis only, task_helpers takes non-secret excerpts without checkout access. Verify results. Only you ask, report or submit.";
 
 function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskContext): string[] {
   const featureScoped = taskContext.constraints.includes("work-item-kind:feature");

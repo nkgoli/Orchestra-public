@@ -42,6 +42,13 @@
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__list + .settings-checks__add,
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__list + [role="alert"] { margin-top: 2px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__list ~ [role="alert"] { padding-bottom: 4px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__row label.settings-checks__parallel {
+  display: flex;
+  align-items: center;
+  grid-column: 2 / -1;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
 
 /* ADR-480: suggested checks, each a name, what it finds and its command on request, with one Add action. */
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__presets { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }

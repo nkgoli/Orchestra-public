@@ -9,7 +9,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProjectCheckService, ProjectGitHubService, ProjectRegistryService, PROJECT_CHECK_SETTINGS_AGGREGATE_TYPE } from "../../../../dist/application/index.js";
+import { ProjectCheckService, ProjectGitHubService, ProjectRegistryService, ProjectToolApproval, PROJECT_CHECK_SETTINGS_AGGREGATE_TYPE } from "../../../../dist/application/index.js";
 import { PROJECT_GITHUB_CONNECTION_SCHEMA } from "../../../../dist/domain/index.js";
 import { ProjectArchiveService, contextSigningKeyId, readArchive, writeArchive } from "../../../../dist/infrastructure/index.js";
 import {
@@ -141,6 +141,34 @@ export async function verifyContract() {
     assert.deepEqual(await b.git.readProject("moving").then(({ mode, workspaceRoot, repositoryId }) => ({ mode, workspaceRoot, repositoryId })),
       { mode: "selected", workspaceRoot: CLONE, repositoryId: "repository:moving" }, "the project works in the human's clone, with its identity kept");
     assert.deepEqual(await readdir(b.root), [], "staging and the journal are removed");
+  });
+
+  await assertContractCase("NFR-SEC-001: local tool consent cannot travel, arrive in crafted history or revive through a deleted project", async (t) => {
+    const root = await scratch(t);
+    const a = machine(root, "a"), b = machine(root, "b");
+    await source(a);
+    const approval = new ProjectToolApproval({ events: a.events, now: () => NOW, nextId: () => "approval-1" });
+    await approval.set("local", "moving", "local-user", { enabled: true, expectedVersion: 0, idempotencyKey: "allow" });
+    const grant = a.events.events.at(-1);
+    const target = join(root, "original.orchestra-project");
+    const exported = await a.archives.export("moving", target);
+    assert.equal(exported.counts.events, 2, "only checks and GitHub travel");
+    const injected = join(root, "injected.orchestra-project");
+    await repack(root, target, injected, (path, bytes) => path === "history/events.jsonl"
+      ? Buffer.from(bytes.toString("utf8").replace(/^[^\n]+/u, JSON.stringify({ event: grant, receipts: [] }))) : bytes);
+    await assert.rejects(b.archives.stageImport(injected), refusal("PROJECT_ARCHIVE_HISTORY_INVALID"));
+    assert.equal(b.events.events.length, 0);
+
+    // A tombstone alone blocks reusing this ID even with no feed or repository left on the receiving installation.
+    await b.registry.create({ expectedVersion: 0, idempotencyKey: "create", idempotencyFingerprint: "create",
+      project: { id: "moving", name: "Earlier project", organization: "Local", environment: "Development",
+        dataClassification: "local", definitionSchemaVersion: 1, team: { consultants: [] } } }, AUTHORITY);
+    await b.registry.delete({ projectId: "moving", expectedVersion: 1, expectedProjectRevision: 1,
+      idempotencyKey: "delete", idempotencyFingerprint: sha("delete") }, AUTHORITY);
+    const preview = await b.archives.stageImport(target);
+    assert.equal(preview.blocked, "PROJECT_ARCHIVE_PROJECT_KNOWN");
+    await assert.rejects(b.archives.commitImport(preview.importId, AUTHORITY, into(CLONE)), refusal("PROJECT_ARCHIVE_PROJECT_KNOWN"));
+    await b.archives.discardImport(preview.importId);
   });
 
   await assertContractCase("ADR-353/NFR-SEC-001: a tampered archive is refused before anything is interpreted", async (t) => {

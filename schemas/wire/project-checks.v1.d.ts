@@ -38,7 +38,7 @@ export interface ProjectChecksView {
  */
 export interface ProjectCheckSettingsView {
     /**
-     * Run in order on every submitted result with changes.
+     * Run in ordered groups on every submitted result with changes.
      */
     readonly commands: readonly ProjectCheckCommandView[];
     /**
@@ -57,6 +57,10 @@ export interface ProjectCheckSettingsView {
 export interface ProjectCheckCommandView {
     readonly name: string;
     readonly command: string;
+    /**
+     * Join the preceding group of independent commands in the same check folder.
+     */
+    readonly parallelWithPrevious?: true;
 }
 /**
  * This interface was referenced by `ProjectChecksView`'s JSON-Schema

@@ -1,0 +1,73 @@
+// A single delta proves an observation, not how long the provider was computing.
+// Only consecutive samples on the same stream estimate streaming time. A larger
+// gap is unknown in full, even when the next sample reports more reasoning.
+const MAX_SAMPLE_GAP_MS = 2_000;
+const MAX_OPEN_IDS = 1_024;
+
+/** Partition observed elapsed time, independent of watchdogs and provider usage.
+ * Content and tool names never enter the counters. IDs exist only while open. */
+export class TurnTiming {
+  #tools = new Set();
+  #permissions = new Set();
+  #previousStream;
+  #start;
+  #last;
+  #counts = { outputMs: 0, reasoningMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 0,
+    outputEvents: 0, reasoningEvents: 0, tools: 0, permissions: 0 };
+
+  constructor(now) {
+    this.now = now;
+    this.#start = this.#last = Math.floor(now());
+  }
+
+  #advance(stream) {
+    const at = Math.max(this.#last, Math.floor(this.now()));
+    const elapsed = at - this.#last;
+    // A tool prompting for approval remains open. Concurrent tools and
+    // overlapping prompts must never multiply elapsed time.
+    const bucket = this.#permissions.size ? "permissionWaitMs" : this.#tools.size ? "toolWaitMs"
+      : stream && this.#previousStream === stream && elapsed <= MAX_SAMPLE_GAP_MS ? stream : "quietMs";
+    this.#counts[bucket] += elapsed;
+    this.#last = at;
+    this.#previousStream = stream;
+    return at - this.#start;
+  }
+
+  observe(event, privateActivity = false) {
+    if (!privateActivity && typeof event?.text === "string" && event.text.length > 0 &&
+        (event.type === "public_commentary" || event.type === "text_delta" &&
+          (event.stream === "output" || event.stream === "thought"))) {
+      if (event.type === "text_delta" && event.stream === "thought") {
+        this.#advance("reasoningMs");
+        this.#counts.reasoningEvents++;
+      } else {
+        const elapsed = this.#advance("outputMs");
+        this.#counts.firstOutputMs ??= elapsed;
+        this.#counts.outputEvents++;
+      }
+      return;
+    }
+    if (event?.type !== "tool_call" || typeof event.toolCallId !== "string" ||
+        event.toolCallId.length === 0 || event.toolCallId.length > 512) return;
+    // Private frames also mirror ordinary ACP tools before commentary filtering.
+    // Only the permission pair is missing from the public activity stream.
+    if (privateActivity && !event.toolCallId.startsWith("permission:")) return;
+    const open = privateActivity ? this.#permissions : this.#tools;
+    if (["pending", "in_progress"].includes(event.status) && !open.has(event.toolCallId) && open.size < MAX_OPEN_IDS) {
+      const elapsed = this.#advance();
+      open.add(event.toolCallId);
+      if (privateActivity) this.#counts.permissions++;
+      else {
+        this.#counts.firstToolMs ??= elapsed;
+        this.#counts.tools++;
+      }
+    } else if (["completed", "failed", "error", "cancelled"].includes(event.status) && open.has(event.toolCallId)) {
+      this.#advance();
+      open.delete(event.toolCallId);
+    }
+  }
+
+  finish() {
+    return { durationMs: this.#advance(), ...this.#counts };
+  }
+}

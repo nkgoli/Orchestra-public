@@ -39,6 +39,21 @@ export type ConsultationTurnResult = Omit<
 
 /** Executes only the exact participant turn authored by the Project Lead. */
 export interface ConsultationExecutorPort {
+  /** An isolated, one-turn analysis using the assigned owner's exact binding and no Task tools. */
+  analyzeForOwner?(input: {
+    readonly projectId: string;
+    readonly projectRevision: number;
+    readonly ownerId: string;
+    readonly bindingDigest: string;
+    readonly workItemId: string;
+    readonly attemptId: string;
+    readonly position: number;
+    readonly question: string;
+    readonly timeoutMs: number;
+    readonly signal: AbortSignal;
+    readonly assertCurrent: () => void;
+  }): Promise<{ readonly answer: string; readonly inputTokens?: number; readonly outputTokens?: number; readonly costMicros?: number }>;
+
   /** Runs only the addressed consultation turn and returns its structured response. */
   consult(input: ConsultationTurnInput): Promise<ConsultationTurnResult>;
 }

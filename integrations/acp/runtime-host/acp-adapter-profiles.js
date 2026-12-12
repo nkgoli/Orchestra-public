@@ -95,6 +95,7 @@ export function withClaudeSessionOptions(line, environment = process.env) {
   const claudeCode = isRecord(meta.claudeCode) ? meta.claudeCode : {};
   const options = isRecord(claudeCode.options) ? claudeCode.options : {};
   const readOnly = environment.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readOnly";
+  const analysisOnly = environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1";
   // ADR-346: a rule naming only the server removes all of its tools, from the session and its subagents.
   const blocked = blockedMcpServers(environment).map((name) => `mcp__${name}`);
   const disallowedTools = [...new Set([...(Array.isArray(options.disallowedTools) ? options.disallowedTools : []),
@@ -103,6 +104,7 @@ export function withClaudeSessionOptions(line, environment = process.env) {
     ...message,
     params: {
       ...params,
+      ...(analysisOnly ? { mcpServers: [] } : {}),
       _meta: {
         ...meta,
         ...(standing === undefined ? {} : { systemPrompt: { append: standing, excludeDynamicSections: true } }),
@@ -111,7 +113,8 @@ export function withClaudeSessionOptions(line, environment = process.env) {
           options: {
             ...options,
             // The catalog passed through ACP joins Claude's own MCP servers (ADR-342).
-            settingSources: [...CLAUDE_SETTING_SOURCES],
+            settingSources: analysisOnly ? [] : [...CLAUDE_SETTING_SOURCES],
+            ...(analysisOnly ? { tools: [], mcpServers: {}, strictMcpConfig: true, plugins: [] } : {}),
             // Claude's remote MCP requests otherwise stop at 60 seconds, before the service's tool deadline.
             env: { ...(isRecord(options.env) ? options.env : {}), MCP_TOOL_TIMEOUT: String(mcpNativeDeadlineMs(runtimeLimits(environment).toolCallMs)) },
             // Read-only sessions lose the editing and shell tools. Subagents draw their tools from the
@@ -298,7 +301,7 @@ export function withCodexBlockedMcpServers(line, present) {
  * refuse a thread over a disabled server, the thread starts again as it would have without the block, so a block never
  * stops a Task; its calls then show on the Task.
  */
-export function codexServerBlocks({ blocked, send, timeoutMs = 15_000 }) {
+export function codexServerBlocks({ blocked, send, timeoutMs = 15_000, analysisOnly = false }) {
   const unblocked = new Map();
   const folders = new Map();
   const questions = new Map();
@@ -308,10 +311,16 @@ export function codexServerBlocks({ blocked, send, timeoutMs = 15_000 }) {
     if (!folders.has(key)) {
       folders.set(key, new Promise((resolve) => {
         const id = `${CODEX_CONFIG_READ_ID}${++asked}`;
-        const timer = setTimeout(() => { questions.delete(id); resolve(new Set()); }, timeoutMs);
-        questions.set(id, (answer) => { clearTimeout(timer); resolve(codexConfiguredServers(answer)); });
+        const unavailable = () => resolve(analysisOnly ? undefined : new Set());
+        const timer = setTimeout(() => { questions.delete(id); unavailable(); }, timeoutMs);
+        questions.set(id, (answer) => {
+          clearTimeout(timer);
+          const config = answer.result?.config;
+          if (analysisOnly && (!isRecord(config) || (config.mcp_servers != null && !isRecord(config.mcp_servers)))) unavailable();
+          else resolve(codexConfiguredServers(answer));
+        });
         try { send(JSON.stringify({ jsonrpc: "2.0", id, method: "config/read", params: cwd === undefined ? {} : { cwd } })); }
-        catch { questions.delete(id); clearTimeout(timer); resolve(new Set()); }
+        catch { questions.delete(id); clearTimeout(timer); unavailable(); }
       }));
     }
     return folders.get(key);
@@ -319,10 +328,15 @@ export function codexServerBlocks({ blocked, send, timeoutMs = 15_000 }) {
   return {
     /** Rewrite one client line for the app-server, remembering the thread request as it was. */
     async toAppServer(line) {
-      if (blocked.length === 0) return line;
+      if (!analysisOnly && blocked.length === 0) return line;
       const message = parse(line);
       if (message === undefined || !CODEX_THREAD_METHODS.has(message.method) || message.id === undefined || !isRecord(message.params)) return line;
       const servers = await configured(typeof message.params.cwd === "string" ? message.params.cwd : undefined);
+      // A helper never retries with personal servers enabled, even if Codex refuses the override.
+      if (analysisOnly) {
+        if (servers === undefined) throw new Error("ACP_RUNTIME_ANALYSIS_MCP_UNAVAILABLE");
+        return withCodexBlockedMcpServers(line, [...servers]);
+      }
       const rewritten = withCodexBlockedMcpServers(line, blocked.filter((name) => servers.has(name)));
       if (rewritten !== line) unblocked.set(JSON.stringify(message.id), line);
       return rewritten;
@@ -387,8 +401,17 @@ export function withCodexWorkspaceAccess(line, environment = process.env) {
   if (environment.ORCHESTRA_ACP_WORKSPACE_ACCESS !== "readOnly") return line;
   const message = parse(line);
   if (!message || !isRecord(message.params)) return line;
-  if (CODEX_THREAD_METHODS.has(message.method)) return JSON.stringify({ ...message, params: { ...message.params,
-    sandbox: "read-only", config: { ...(isRecord(message.params.config) ? message.params.config : {}), sandbox_mode: "read-only" } } });
+  if (CODEX_THREAD_METHODS.has(message.method)) {
+    const config = { ...(isRecord(message.params.config) ? message.params.config : {}), sandbox_mode: "read-only" };
+    if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
+      config.mcp_servers = {};
+      config.web_search = "disabled";
+      config.features = { ...(isRecord(config.features) ? config.features : {}), apps: false, plugins: false,
+        hooks: false, shell_tool: false, shell_snapshot: false, unified_exec: false, multi_agent: false,
+        computer_use: false, code_mode: false, skill_mcp_dependency_install: false };
+    }
+    return JSON.stringify({ ...message, params: { ...message.params, sandbox: "read-only", config } });
+  }
   if (["turn/start", "thread/settings/update"].includes(message.method)) return JSON.stringify({ ...message,
     params: { ...message.params, sandboxPolicy: { type: "readOnly" } } });
   return line;

@@ -22,6 +22,8 @@ Checks are commands that run on every submitted result: tests, lint, a type chec
 2. Choose **When a check fails**. With **Hold the merge when a check fails** on, a failing result isn't merged and its owner repairs it. With it off, results merge anyway and the failure shows on the result's **Changes** card.
 3. Set **Stop a check after** to a time limit in minutes, and select **Save**.
 
+Checks run in order by default. Select **Run alongside** for independent checks, such as lint and a type check that writes no files. Adjacent linked checks start together in the same folder. Keep installation, builds and anything that uses their output in separate steps. If one check fails, Orchestra waits for the rest of its group to finish and skips later groups.
+
 Checks run in a separate checkout at `<project>\.orchestra\checks\repository`. If the target branch has moved, Orchestra prepares the combined files there. Two changes that passed individually can fail when combined. A conflict is reported before applying the changes to your branch.
 
 Orchestra reuses a passing candidate check when the combined files are identical. Otherwise it binds the result to the target commit and combined tree. A new target or changed check commands can require a new run. With **Hold the merge when a check fails** enabled, the exact result must pass before integration. With the setting off, checks remain advisory.

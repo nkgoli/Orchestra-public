@@ -2,7 +2,7 @@
 
 export type SettingsCategoryIconName =
   | "general" | "personalization" | "agents" | "mcp" | "own-tools" | "token-budget"
-  | "limits" | "remote-machines" | "checks" | "github" | "phone" | "data-support";
+  | "limits" | "remote-machines" | "tool-approvals" | "checks" | "github" | "phone" | "data-support";
 
 const PATHS: Readonly<Record<SettingsCategoryIconName, React.ReactNode>> = {
   // A box: the installed components.
@@ -16,6 +16,7 @@ const PATHS: Readonly<Record<SettingsCategoryIconName, React.ReactNode>> = {
   mcp: <><path d="M9 3v4M15 3v4" /><path d="M6.5 7h11v3.5a5.5 5.5 0 0 1-11 0z" /><path d="M12 16v5" /></>,
   // A wrench: the tools the agents bring themselves.
   "own-tools": <path d="M15.2 4.2a4.6 4.6 0 0 0-5.5 6.1L3.9 16.1a2 2 0 0 0 2.8 2.8l5.8-5.8a4.6 4.6 0 0 0 6.1-5.5l-2.7 2.7-2.4-.4-.4-2.4z" />,
+  "tool-approvals": <><path d="m12 3 8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z" /><path d="m8.5 11.5 2.5 2.5 4.5-5" /></>,
   // A gauge: how much one execution may spend.
   "token-budget": <><path d="M4.2 18.5a9 9 0 1 1 15.6 0" /><path d="m12 14 3.5-4.5" /><circle cx="12" cy="14" r="1.2" /></>,
   // Sliders: the adjustable limits.

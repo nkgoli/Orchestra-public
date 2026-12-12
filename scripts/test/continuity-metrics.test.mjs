@@ -3,11 +3,24 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { distribution, projectRecords, runtimeMetrics } from "../continuity-metrics.mjs";
+import { distribution, projectRecords, runtimeMetrics, settledCoverage, settledSamples } from "../continuity-metrics.mjs";
 
 test("nearest ranks retain zeroes and distinguish missing measurements", () => {
   assert.deepEqual(distribution([NaN, "4", undefined, -1]), { count: 0 });
   assert.deepEqual(distribution([0, 5, 4.56789]), { count: 3, median: 4.568, p95: 5 });
+});
+
+test("replay complete requests only and distinguish report excerpts from exact current submissions", () => {
+  const item = (id, requestId, day) => ({ id, request: { requestId }, level: "task", state: "CLOSED", version: 4,
+    latestResolution: { code: "COMPLETED" }, submissions: [{ id: "s-" + id, submittedAt: "2026-11-" + day, summary: "passed" }] });
+  const a = item("a", "first", 11), b = item("b", "first", 13), c = item("c", "second", 12);
+  assert.deepEqual(settledSamples([c, a, b, item("d", "active", 15), { ...item("e", "active", 14), state: "IN_PROGRESS" },
+    { ...item("f", "failed", 16), latestResolution: { code: "FAILED" } }]), [[a, b], [c]]);
+  assert.deepEqual(settledCoverage([a, b], { recentResults: [{ id: "a", version: 4, report: "pas" }] }),
+    { excerpts: 1, missing: [a, b] });
+  assert.deepEqual(settledCoverage([a, b], { taskEvents: { items: [
+    { id: "a", version: 3, submission: a.submissions[0] }, { id: "b", version: 4, submission: b.submissions[0] }] } }),
+    { excerpts: 1, missing: [a] });
 });
 
 test("start time requires the exact Task and attempt, regardless of log order", async () => {
@@ -31,12 +44,15 @@ test("read only matching project diagnostics and emit aggregate counts without p
   await writeFile(join(folder, "sidecar.jsonl.1"), JSON.stringify(read));
   await writeFile(join(folder, "sidecar.jsonl"), [
     read, { ...read, diagnosticId: "d2", stage: "get_work" },
+    { ...read, diagnosticId: "d5", stage: "get_work", code: "MANAGER_MCP_STATUS_UNCHANGED" },
+    { ...read, diagnosticId: "d5", stage: "get_work", code: "MANAGER_MCP_STATUS_UNCHANGED" },
     { ...read, diagnosticId: "d3", projectId: "other" },
     { ...read, diagnosticId: "d4", observedAt: "2026-01-01T00:00:00Z" },
   ].map(row => JSON.stringify(row)).join("\n") + "\n{");
   const report = await runtimeMetrics(projectRecords(folder, "p", Date.parse("2026-01-02T00:00:00Z")));
   assert.deepEqual(report.successfulStatusReadMs, { count: 2, median: 32, p95: 32 });
   assert.equal(report.statusReadsPerReadingTurn.median, 2);
+  assert.equal(report.unchangedTaskReads, 1);
   assert.ok(!JSON.stringify(report).includes("private"));
 });
 

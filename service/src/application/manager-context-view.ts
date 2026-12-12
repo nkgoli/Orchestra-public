@@ -31,7 +31,7 @@ export const MANAGER_FINISHED_TASK_GUIDANCE = "finishedTasks: file ready outcome
   + "profiles with the fewest activeTasks, and leave running Tasks alone. If nothing can start yet, reply in one line (an Activity note).";
 /** ADR-385: a request's end is its one review, and every finding goes into one fix Task. */
 export const MANAGER_SETTLED_REQUEST_GUIDANCE = "settledRequests: their completed results are merged. Review each request once, as a "
-  + "whole, against what it asked (get_work): one fix Task with every finding for one subagent (delegate_work fixes=requestId), else "
+  + "whole, against what it asked (taskEvents first): one fix Task with every finding for one subagent (delegate_work fixes=requestId), else "
   + "tell the human the outcome plainly or start the next round. Never review or fix a fixOf request. For a Task under other: "
   + "restart_work, stop_work or tell the human.";
 /** ADR-291: results under a recorded review policy; one that holds up dependents comes first. */
@@ -151,19 +151,66 @@ function turnDesignGuidance(query: string, designFocused: boolean): string {
   return "Reuse the saved visual direction. Cite Designs/<name> and screens in UI assignments. For design work, get_project_context returns full designGuidance. Read with design_read before edits and preserve human changes.";
 }
 
+/** Admission is distinct from an observed turn. Never attribute a stale owner's runtime to a replacement. */
+function observedTurn(item: ProjectJiraItem, turns: ManagerProjectContext["subagentTurns"]) {
+  if (item.state !== "IN_PROGRESS" || !item.assignedTo || turns?.queued.includes(item.id)) return {};
+  const owner = item.assignedTo;
+  const matching = turns?.attempts?.filter(attempt => attempt.workItemId === item.id && attempt.agentId === owner.id &&
+    (!owner.agentAttemptId || attempt.agentAttemptId === owner.agentAttemptId));
+  if (matching?.length !== 1) return {};
+  const attempt = matching[0]!;
+  return { turnPhase: attempt.state === "interruptRequested" ? "stopping" : attempt.phase ?? "running" };
+}
+
+/** Join each pending notification to the current ledger head, even outside the open Task window. No history or Git reads. */
+function managerTaskEvents(source: ManagerProjectContext, reviews: ReadonlySet<string>, limits: AdjustableLimitsPort) {
+  const events = new Map<string, string>();
+  const add = (id: string | null, kind: string) => { if (id && !events.has(id)) events.set(id, kind); };
+  for (const update of source.materialUpdates ?? []) {
+    if (update.kind === "question" || update.kind === "blocked") add(update.workItemId, update.kind);
+  }
+  for (const failure of source.workActivationFailures ?? []) add(failure.workItemId, "activationFailure");
+  for (const failure of source.consultantResponseFailures ?? []) add(failure.workItemId, "responseFailure");
+  for (const id of reviews) add(id, "review");
+  for (const request of source.settledRequests ?? []) {
+    for (const id of request.completedWorkItemIds) add(id, "settled");
+    for (const id of request.cancelledWorkItemIds) add(id, "settled");
+    for (const id of request.otherWorkItemIds) add(id, "settled");
+  }
+  for (const request of source.finishedTasks ?? []) {
+    for (const id of request.finishedWorkItemIds) add(id, "finished");
+  }
+  for (const update of source.materialUpdates ?? []) {
+    if (update.kind === "submission") add(update.workItemId, update.kind);
+  }
+  if (!events.size) return undefined;
+  const heads = new Map<string, ProjectJiraItem>();
+  for (const item of source.jira.items) {
+    if (item.level === "task" && events.has(item.id)) heads.set(item.id, item);
+  }
+  const excerpt = limits.value("replyExcerptCharacters");
+  const items = [];
+  for (const [id, event] of events) {
+    const item = heads.get(id);
+    if (!item) continue;
+    // A reopened Task can still have an older submission. Do not present it as this attempt's result.
+    const latest = item.state === "CLOSED" || item.state === "VERIFYING" ? item.submissions?.at(-1) : undefined;
+    items.push({ ...managerWorkSummary(item, limits), key: item.key, event, ...observedTurn(item, source.subagentTurns),
+      ...(item.latestResolution && item.state === "CLOSED" ? { resolution: item.latestResolution.code } : {}),
+      ...(latest && typeof latest.summary === "string" ? { submission: { id: latest.id, submittedAt: latest.submittedAt,
+        summary: latest.summary.slice(0, excerpt), summaryTruncated: latest.summary.length > excerpt } } : {}) });
+    if (items.length >= limits.value("agentOverviewOpenTasks")) break;
+  }
+  return { items, omitted: events.size - items.length };
+}
+
 function recentManagerResults(source: ManagerProjectContext, limits: AdjustableLimitsPort) {
   const maximum = Math.min(2, limits.value("agentOverviewEndedRequests"));
   const latest: { item: ProjectJiraItem; resolution: "COMPLETED" | "FIXED" | "VERIFIED"; submission: ProjectJiraItem["submissions"][number] }[] = [];
   const titleLimit = limits.value("agentOverviewTitleCharacters");
   const summaryLimit = Math.min(titleLimit, limits.value("replyExcerptCharacters"));
-  const scopedIds = source.sessionKind === "human" || !(source.settledRequests?.length || source.finishedTasks?.length)
-    ? undefined : new Set([
-      ...(source.settledRequests ?? []).slice(-limits.value("agentOverviewEndedRequests")).flatMap(request => request.completedWorkItemIds.slice(0, 16)),
-      ...(source.finishedTasks ?? []).slice(-4).flatMap(request => request.finishedWorkItemIds.slice(0, 16)),
-    ]);
   for (const item of source.jira.items) {
     if (item.state !== "CLOSED" || item.level !== "task" || item.reconciliationRequired || !item.latestResolution) continue;
-    if (scopedIds && !scopedIds.has(item.id)) continue;
     const code = item.latestResolution.code;
     if (code !== "COMPLETED" && code !== "FIXED" && code !== "VERIFIED") continue;
     const submission = item.submissions?.at(-1);
@@ -215,14 +262,16 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   const selected = [...open].sort((a, b) => Number(attention(b)) - Number(attention(a)) || a.id.localeCompare(b.id))
     .slice(0, limits.value("agentOverviewOpenTasks")).map(item => {
       const slot = turns?.progress && Object.hasOwn(turns.progress, item.id) ? turns.progress[item.id] : undefined;
-      return { ...managerWorkSummary(item, limits), key: item.key, ...(queued.has(item.id) ? { queued: true } : {}),
+      return { ...managerWorkSummary(item, limits), key: item.key, ...(queued.has(item.id) ? { queued: true } : observedTurn(item, turns)),
         ...(slot === undefined ? {} : { slot: { kind: slot.kind, since: slot.since } }) };
     });
   const repository = source.projectRepository;
   const knowledge = selectRelevantProjectMemory(source.projectMemory ?? [], query, limits);
   const references = new Set(taskQuery.toLowerCase().match(/(?<![\w-])task[-:][\w-]+/gu));
   const mentionedTasks = mentionedTaskResults(items, references, limits);
-  const recentResults = references.size ? [] : recentManagerResults(source, limits);
+  const taskEvents = managerTaskEvents(source, reviews, limits);
+  // A coordinator wake-up already has the relevant results. Avoid repeating reports or adding unrelated history.
+  const recentResults = references.size || (taskEvents && source.sessionKind !== "human") ? [] : recentManagerResults(source, limits);
   // ADR-393: the instructions for acting on what this overview shows are the coordinator's; the human session reads the facts.
   const coordinator = source.sessionKind !== "human";
   const result = { schemaVersion: "manager-overview-v1", compilerVersion: "manager-overview-v3", projectId: identity.projectId,
@@ -237,6 +286,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
       ...(turns === undefined ? {} : { subagents: { limit: turns.limit, running: turns.running, queued: turns.queued.length } }),
       items: selected, ...(mentionedTasks === undefined ? {} : { mentionedTasks }) },
     ...(recentResults.length === 0 ? {} : { recentResults }),
+    ...(taskEvents === undefined ? {} : { taskEvents }),
     repository: repository === undefined ? undefined : { repositoryId: repository.repositoryId,
       repositoryGeneration: repository.repositoryGeneration, headCommit: repository.headCommit, integrationRef: repository.integrationRef },
     ...(source.recoveryNotifications?.length ? { recoveryNotifications: source.recoveryNotifications.slice(-6) } : {}),
@@ -354,6 +404,9 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     result.knowledge.selection.deliveredRecords--;
     result.knowledge.selection.omittedRecords++;
     result.knowledge.selection.deliveredBytes = bytes(result.knowledge.memory);
+  }
+  while (taskEvents?.items.length && stateBytes(result) > overviewBytes) {
+    taskEvents.items.pop(); taskEvents.omitted++;
   }
   while (result.work.items.length && stateBytes(result) > overviewBytes) {
     result.work.items.pop(); result.work.omittedActive++;

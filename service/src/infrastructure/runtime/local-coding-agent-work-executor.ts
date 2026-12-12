@@ -19,7 +19,7 @@ import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
 import { executionFailureOf, executionFailureRetryable } from "../../ports/index.js";
-import { contextWindowExceeded, providerHistoryInvalid, runtimeExecutionFailure, taskRuntimeLaunchNotStarted } from "./execution-failure.js";
+import { contextWindowExceeded, providerHistoryInvalid, repeatedTaskRuntimeFailure, runtimeExecutionFailure, taskRuntimeLaunchNotStarted } from "./execution-failure.js";
 
 import type {
   ManagedWorkAssignment,
@@ -319,7 +319,9 @@ export class LocalCodingAgentWorkspacePool {
       if (gitAttempt === undefined) await timing.step("bindOutput", () => bindProjectOutput(join(path, "output"), previous.outputRevisionPath!));
     }
     const { gitAttempt: _oldGit, outputRevision: _oldRevision, outputRevisionPath: _oldRevisionPath, scratchDirectory: _oldScratch, ...rest } = previous;
-    const lease: LocalWorkspaceLease = { ...rest, assignment, path,
+    // Recovery has already stopped the writer and copied the saved work. Retain the history
+    // and unanswered operation receipts for the new fence without copying a second time.
+    const lease: LocalWorkspaceLease = { ...rest, assignment, path, retryPredecessor: record, retryPrepared: true,
       ...(previous.outputBinding !== "revision" ? {} : { outputRevision: _oldRevision!, outputRevisionPath: _oldRevisionPath! }),
       leaseId: `workspace-lease:${assignment.attemptId}:${assignment.fence}`,
       ...(gitAttempt === undefined ? {} : { gitAttempt }) };
@@ -1387,10 +1389,18 @@ export class LocalCodingAgentWorkExecutor
               attemptId: observedFailure.identity.attemptId ?? record.assignment.attemptId,
             },
           };
+          const previous = this.#options.workspace.load(record.workItemId, record.assignment)?.retryPredecessor;
+          const repeated = failure !== undefined && repeatedTaskRuntimeFailure(previous, record, failure);
           await this.#options.workspace.saveRecovery({
             ...record, phase: "failed", updatedAt: this.#options.now(),
+            ...(repeated ? { repeatedRuntimeFailure: true } : {}),
             ...(failure === undefined ? {} : { failure }),
           });
+          if (repeated) await this.#options.diagnostics?.record({
+            severity: "warning", code: "TASK_RUNTIME_FAILURE_REPEATED", reasonCode: failure.cause,
+            subsystem: "runtime", stage: "localCodingCli", projectId: record.projectId, workItemId: record.workItemId,
+            attemptId: record.assignment.attemptId, counters: { providerActivity: record.firstActivityAt === undefined ? 0 : 1 },
+          }).catch(() => undefined);
         }
       }
       throw error;
@@ -1485,7 +1495,7 @@ export class LocalCodingAgentWorkExecutor
     // ADR-388: a new attempt after a stopped one is told how many of its predecessor's tool calls never returned a result.
     const predecessorAttemptId = input.recovery === undefined ? lease.retryPredecessor?.assignment.attemptId : undefined;
     const unknownOutcomes = predecessorAttemptId === undefined || predecessorAttemptId === assignment.attemptId ? 0
-      : await this.#options.unknownOperationOutcomes?.(predecessorAttemptId).catch(() => 0) ?? 0;
+      : await this.#options.unknownOperationOutcomes?.(predecessorAttemptId).catch(() => undefined);
     const assignedInputAttachments = taskContext.managerTask?.inputAttachments ?? [];
     if (
       assignedInputAttachments.length > 0 &&
@@ -1645,6 +1655,7 @@ export class LocalCodingAgentWorkExecutor
       this.#bridgeAttemptId === assignment.attemptId
         ? undefined
         : await this.#options.agentBridge.provision({
+            helperBindingDigest: profileDigest,
             task: effectiveTaskContext,
             resolved: resolvedContext,
             agentId: assignment.agentId,
@@ -1674,6 +1685,7 @@ export class LocalCodingAgentWorkExecutor
     } else if (this.#bridgeAttemptId === assignment.attemptId) {
       try {
         await this.#options.agentBridge?.refresh?.({
+          helperBindingDigest: profileDigest,
           task: effectiveTaskContext,
           resolved: resolvedContext,
           agentId: assignment.agentId,
@@ -1832,7 +1844,13 @@ export class LocalCodingAgentWorkExecutor
     const repositoryHeld = repositoryDigest !== undefined && (input.managerResponse === undefined
       ? deltaBaseline?.prepared.repositoryDigest === repositoryDigest : heldRules?.repositoryDigest === repositoryDigest);
     const promptWith = (taskPart: string, repository: readonly string[]) => [
-      ...(unknownOutcomes === 0 ? [] : [unknownOutcomeNotice(unknownOutcomes), ""]),
+      ...(unknownOutcomes === undefined ? [
+        "[Orchestra] Prior tool receipts are unavailable. Check the saved result before repeating any interrupted action. Never repeat an uncertain effect.",
+      ] : unknownOutcomes === 0 ? [] : [unknownOutcomeNotice(unknownOutcomes), ""]),
+      ...(!retainConversation || input.managerResponse !== undefined || input.recovery !== undefined ||
+          priorConversation.phase !== "failed" || priorConversation.repeatedRuntimeFailure !== true ? [] : [
+        "The same runtime failure interrupted consecutive attempts. Check the saved work and receipts first. Continue only the unfinished step. If it still fails, report the failing step and what must change before retrying.",
+      ]),
       // An answer says itself that it continues the same live attempt.
       ...(providerConversation.attemptId === assignment.attemptId || input.managerResponse !== undefined ? [] : [
         taskPart === generatedPrompt
@@ -2895,7 +2913,8 @@ function validateBinding(
 }
 
 /** Keep the existing v1 conversation digest identical for publication and same-attempt recovery. */
-function providerProfileDigest(options: LocalCodingAgentWorkExecutorOptions): string {
+export function providerProfileDigest(options: Pick<LocalCodingAgentWorkExecutorOptions,
+  "profile" | "executionBackendId" | "providerProfileId" | "experimentalContextManagement">): string {
   return sha256(JSON.stringify([options.profile.runtimeKind, options.profile.target,
     options.executionBackendId, options.providerProfileId, options.experimentalContextManagement === true]));
 }

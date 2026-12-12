@@ -21,7 +21,14 @@ export interface ProjectToolAutoApproval extends ProjectToolPermissionOwner {
 export interface ProjectToolPermissionState {
   readonly requests: readonly ProjectToolPermission[];
   readonly autoApprovals: readonly ProjectToolAutoApproval[];
+  /** Only a local human may opt a project into approval across Task turns. Absent on older services. */
+  readonly projectApproval?: ProjectToolApproval;
 }
+export interface ProjectToolApproval {
+  readonly enabled: boolean;
+  readonly version: number;
+}
+export function parseProjectToolApproval(value: unknown): ProjectToolApproval;
 export type ToolPermissionDecision = "allow" | "deny" | "allowTurn";
 export type ToolPermissionReceipt = "recorded" | "expired" | "conflict" | "stale";
 export function isToolPermissionId(value: unknown): value is string;
