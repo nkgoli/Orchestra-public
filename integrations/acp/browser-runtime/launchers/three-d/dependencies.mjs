@@ -1,0 +1,182 @@
+/**
+ * Resolve one portable 3D dependency on demand. The launcher supplies the private cache and
+ * scratch roots. No project files, shell scripts or package installers participate in setup.
+ */
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm } from "node:fs/promises";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import lock from "./dependencies.lock.json" with { type: "json" };
+import { preparePython } from "../video/python.mjs";
+
+// The managed pack places native bindings next to browser-runtime. Source tests import
+// the same shell module directly and never resolve it relative to the working directory.
+const native = import.meta.url.endsWith("/integrations/acp/browser-runtime/launchers/three-d/dependencies.mjs")
+  ? await import("../../../../../app/src-tauri/mcp/three-d-windows.mjs")
+  : await import("../../../managed-mcp/three-d-windows.mjs");
+
+/** Build a private child environment for the renderer's scratch directory. */
+export const engineEnvironment = native.engineEnvironment;
+
+const sha256 = () => createHash("sha256");
+const fail = code => { throw new Error("THREE_D_" + code); };
+
+async function privateRoot(directory) {
+  await mkdir(directory, { recursive: true });
+  if (!(await lstat(directory)).isDirectory() || path.relative(directory, await realpath(directory))) {
+    fail("RUNTIME_PATH_INVALID");
+  }
+}
+
+/** Only the pinned Godot GitHub release may redirect. No credentials accompany either request. */
+async function download(asset, file, signal) {
+  const options = { signal, redirect: "manual", credentials: "omit" };
+  let response = await fetch(asset.url, options);
+  if (asset === lock.godot && response.status === 302) {
+    await response.body?.cancel();
+    const target = new URL(response.headers.get("location"));
+    if (target.origin !== "https://release-assets.githubusercontent.com" || target.username || target.password) {
+      fail("DOWNLOAD_ORIGIN");
+    }
+    response = await fetch(target, options);
+  }
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel();
+    fail("DOWNLOAD_FAILED");
+  }
+  const digest = sha256();
+  let bytes = 0;
+  await pipeline(response.body, async function* (chunks) {
+    for await (const chunk of chunks) {
+      bytes += chunk.length;
+      if (bytes > asset.bytes) fail("DOWNLOAD_SIZE");
+      digest.update(chunk);
+      yield chunk;
+    }
+  }, createWriteStream(file, { flags: "wx" }), { signal });
+  if (bytes !== asset.bytes || digest.digest("hex") !== asset.sha256) fail("DOWNLOAD_DIGEST");
+}
+
+/**
+ * Match the complete install on each use, including Blender's Python and native libraries.
+ * The digest covers the sorted slash-separated file names and their corresponding SHA-256
+ * values. Count directories too and refuse links or excess data before loading any code.
+ */
+async function verified(directory, asset, signal) {
+  const info = await lstat(directory).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) return false;
+  if (!info.isDirectory()) fail("CACHE_INVALID");
+  const files = [];
+  let entries = 0;
+  async function visit(folder) {
+    signal.throwIfAborted();
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      if (++entries > asset.entries) fail("CACHE_INVALID");
+      const file = path.join(folder, entry.name);
+      if (entry.isDirectory()) await visit(file);
+      else if (entry.isFile()) files.push(path.relative(directory, file).replaceAll(path.sep, "/"));
+      else fail("CACHE_INVALID");
+    }
+  }
+  await visit(directory);
+  if (entries !== asset.entries) fail("CACHE_INVALID");
+  files.sort();
+  const hashes = [];
+  let next = 0, bytes = 0;
+  const stop = new AbortController();
+  const active = AbortSignal.any([signal, stop.signal]);
+  async function worker() {
+    try {
+      while (next < files.length) {
+        active.throwIfAborted();
+        const index = next++;
+        const file = path.join(directory, files[index]);
+        const info = await lstat(file);
+        if (!info.isFile() || info.nlink !== 1) fail("CACHE_INVALID");
+        const digest = sha256();
+        for await (const chunk of createReadStream(file, { signal: active })) {
+          bytes += chunk.length;
+          if (bytes > asset.installedBytes) fail("CACHE_INVALID");
+          digest.update(chunk);
+        }
+        hashes[index] = digest.digest("hex");
+      }
+    } catch (error) {
+      stop.abort(error);
+    }
+  }
+  // Bound concurrent reads, and drain them before cleanup or publication.
+  await Promise.all(Array.from({ length: 4 }, worker));
+  active.throwIfAborted();
+  if (bytes !== asset.installedBytes ||
+      sha256().update(JSON.stringify([files, hashes])).digest("hex") !== asset.installedSha256) fail("CACHE_INVALID");
+  return true;
+}
+
+async function install(name, cache, signal, progress) {
+  const asset = lock[name];
+  const directory = path.join(cache, name + "-" + asset.version);
+  const result = asset.executable ? path.join(directory, asset.executable) : directory;
+  if (await verified(directory, asset, signal)) return result;
+  progress("install_" + name);
+  signal.throwIfAborted();
+  const stage = await mkdtemp(path.join(cache, ".install-"));
+  try {
+    const archive = path.join(stage, "archive");
+    const tree = path.join(stage, "tree");
+    try {
+      await download(asset, archive, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error.message?.startsWith("THREE_D_DOWNLOAD_")) throw error;
+      fail("DOWNLOAD_FAILED");
+    }
+    await mkdir(tree);
+    await native.extractEngine(name, archive, tree, signal);
+    if (!(await verified(tree, asset, signal))) fail("CACHE_INVALID");
+    signal.throwIfAborted();
+    try {
+      await rename(tree, directory);
+    } catch (error) {
+      // A concurrent launch can win the atomic publish. Verify its tree before reusing it.
+      if (!(await verified(directory, asset, signal))) throw error;
+    }
+    return result;
+  } finally {
+    await rm(stage, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+/**
+ * Return an absolute executable path, or the directory of Three.js modules and their license.
+ * Godot runs directly so cancellation ends the engine itself. Only a missing install downloads.
+ * Reject changed caches, unsupported platforms and failed integrity checks. Cancellation preserves
+ * the caller's reason and stops any active download, verification or extraction.
+ */
+export async function ensureEngine(name, { cache, scratch, signal, progress = () => {} }) {
+  signal?.throwIfAborted();
+  if (typeof name !== "string" || (name !== "ffmpeg" && !Object.hasOwn(lock, name))) fail("ENGINE_INVALID");
+  native.checkEnginePlatform(cache, scratch);
+  const deadline = AbortSignal.timeout(600_000);
+  const active = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  try {
+    await privateRoot(cache);
+    await privateRoot(scratch);
+    active.throwIfAborted();
+    // The video installer already pins and verifies the encoder alone when neither optional
+    // Python feature is requested. Keep a single source of truth for that build and its license.
+    if (name === "ffmpeg") {
+      return (await preparePython({ cache, scratch, signal: active, progress })).ffmpeg;
+    }
+    return await install(name, cache, active, progress);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (deadline.aborted) fail("INSTALL_TIMEOUT");
+    if (/^THREE_D_[A-Z_]+$/u.test(error?.message)) throw error;
+    if (/^VIDEO_[A-Z_]+$/u.test(error?.message)) fail(error.message.slice(6));
+    fail("INSTALL_FAILED");
+  }
+}

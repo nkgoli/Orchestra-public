@@ -1,6 +1,6 @@
 # Bundled tools
 
-Orchestra ships five MCP servers enabled by default and an optional video server. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
+Orchestra ships five MCP servers enabled by default and two optional servers for video and 3D creation. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
 
 | Server | Version | What agents use it for |
 | --- | --- | --- |
@@ -9,9 +9,10 @@ Orchestra ships five MCP servers enabled by default and an optional video server
 | **Windows-MCP** | 0.8.5 | Seeing and controlling Windows applications on your desktop |
 | **Serena** | 1.7.0, with the TypeScript language server | Finding symbols, references and definitions across the code |
 | **Semgrep** | 1.188.0 | Scanning code for bugs and security issues with rules |
+| **3D Creation MCP** | Blender 4.5.17 LTS, Godot 4.8, Three.js 0.187.0 and FFmpeg 9.0.2 | [Local 3D scenes, web viewers and orbit videos](../guides/tools-and-mcp.md#create-a-3d-scene) |
 | **Video Creation MCP** | HyperFrames 0.10.39, Manim 0.22.1, Kokoro ONNX 0.6.1 and FFmpeg 9.0.2 | [Narrated videos and animated lessons](../guides/tools-and-mcp.md#create-a-video) |
 
-Versions and download hashes are pinned. Video tools download on first use and are verified before use.
+Versions and download hashes are pinned. Video and 3D tools download on first use and are verified before use.
 
 ## Agents' own tools come first
 
@@ -34,6 +35,7 @@ Server-specific protections:
 | Windows-MCP | Its analytics key is forced empty. Agents take turns at the desktop: an agent takes it with `take_desktop` and gives it back with `release_desktop`. The hold also ends with the agent's turn, with **Stop** or after a time limit. |
 | Serena | Keeps its project data in private state. Uses the bundled TypeScript language server instead of downloading one. |
 | Semgrep | Scans only inside the Task's workspace and refuses files outside it. Metrics are off. |
+| 3D Creation MCP | Structured local scenes and writable local Task Output only. Optional Tripo generation through fal requires a separate native approval and API key for each asset. |
 | Video Creation MCP | Accepts structured scenes only. The renderer accepts no user-supplied script, URL or file inputs. Exports require writable local Task Output. |
 
 ## Previews

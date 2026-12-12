@@ -34,3 +34,16 @@ The launcher retrieves the required components on demand. Their own licenses app
 | Kokoro ONNX and Kokoro-82M model | 0.6.1 and v1.0 | [MIT runtime](https://github.com/thewh1teagle/kokoro-onnx) and [Apache-2.0 weights](https://huggingface.co/hexgrad/Kokoro-82M) |
 | Phonemizer and eSpeak NG | 3.6.0 and espeakng-loader 0.2.4 | [Phonemizer](https://github.com/bootphon/phonemizer) and [eSpeak NG](https://github.com/espeak-ng/espeak-ng), GPL-3.0-or-later |
 | FFmpeg executable with libx264 | 9.0.2 | [FFmpeg](https://ffmpeg.org/legal.html), GPL-3.0-or-later build supplied by [imageio-ffmpeg 0.8.2](https://github.com/imageio/imageio-ffmpeg). Separate from the Playwright binary. |
+
+## Optional 3D Creation MCP
+
+A render downloads only the tools it needs into a private Windows x64 cache. The
+[3D dependency lock](launchers/three-d/dependencies.lock.json) pins the upstream archives
+and their extracted contents. Video exports reuse the [FFmpeg build](launchers/video/python.lock.json)
+listed above. Each component retains its own license.
+
+| Component | Version | License and upstream |
+| --- | --- | --- |
+| Blender portable | 4.5.17 LTS | [GNU GPL and bundled licenses](https://www.blender.org/about/license/), [official archive checksums](https://download.blender.org/release/Blender4.5/blender-4.5.17.sha256) |
+| Godot Engine | 4.8 stable | [MIT and third-party notices](https://godotengine.org/license/), [release](https://github.com/godotengine/godot/releases/tag/4.8-stable) |
+| Three.js and glTF loader modules | 0.187.0 | [MIT](https://github.com/mrdoob/three.js/blob/r187/LICENSE), [npm package](https://www.npmjs.com/package/three/v/0.187.0). The viewer includes the upstream license. |

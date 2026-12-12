@@ -1,10 +1,16 @@
 /** ADR-456: stable discovery/call tools read saved MCP connections at each request boundary. */
-import { MCP_COMPONENTS } from "@orchestra/schemas/wire";
+import { MCP_COMPONENTS, type McpComponentId } from "@orchestra/schemas/wire";
 import { externalComponentConnection, requireLiveBuiltin, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { isMcpComponentProvider, mcpError, type McpConfiguration } from "../domain/index.js";
 import type { McpConnectionPort, McpRequestContext, McpTransportConnection, OperationalDiagnosticsPort } from "../ports/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
+
+/** Only opted-in built-ins advertise guidance. An external provider owns its own tool names and schemas. */
+const creationGuidance: Partial<Record<McpComponentId, string>> = {
+  "video-creation": "For a requested video use one local Task with artifactPolicy projectOutput. Draft scenes with video_create, call video_export and wait for video_status before checking and submitting the returned Output files.",
+  "3d-creation": "For a requested 3D scene use one local Task with artifactPolicy projectOutput. Use scene_create, scene_get and scene_update for drafts. Use scene_preview or scene_export, then check scene_status before submitting Output files. Use scene_cancel to stop a job. Use scene_request_asset only for a requested paid asset from Tripo via fal. Each call requires explicit human approval and a fal API key in the native prompt. Never ask for keys in chat or use a paid fallback.",
+};
 
 /** Existing sessions keep their native catalog; these stable tools reach newly saved endpoints without replacing it. */
 export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
@@ -33,9 +39,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
     const builtinComponents = MCP_COMPONENTS.flatMap(({ id: component, bundledId }) =>
       bundledId && configuration.componentProviders?.[component] === undefined &&
       configuration.bundledServers?.some(entry => entry.id === bundledId && entry.enabled)
-        ? [{ component, connectionId: bundledId, ...(component === "video-creation" ? {
-          guidance: "For a requested video use one local Task with artifactPolicy projectOutput. Draft scenes with video_create, call video_export and wait for video_status before checking and submitting the returned Output files.",
-        } : {}) }] : []);
+        ? [{ component, connectionId: bundledId, ...(creationGuidance[component] ? { guidance: creationGuidance[component] } : {}) }] : []);
     return { version: configuration.version, ...(builtinComponents.length ? { builtinComponents } : {}), connections: enabled.map(entry => ({
       id: entry.id, name: entry.discovery.name, revision: entry.revision, tools: entry.discovery.tools,
       skills: entry.discovery.capabilities.skills === true,

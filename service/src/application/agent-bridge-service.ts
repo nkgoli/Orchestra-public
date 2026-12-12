@@ -51,7 +51,7 @@ export interface AgentBridgeServiceOptions {
 }
 
 interface Session {
-  readonly videoOutput?: NonNullable<AgentBridgeProvisioningContext["videoOutput"]>;
+  readonly creationOutput?: NonNullable<AgentBridgeProvisioningContext["creationOutput"]>;
   readonly helperWorkspace?: NonNullable<AgentBridgeProvisioningContext["helperWorkspace"]>;
   packet: AgentBridgeTaskPacket;
   readonly subjectId: string;
@@ -172,7 +172,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
       packet: structuredClone(packet),
       subjectId,
       tokenDigest: capability.tokenDigest,
-      ...(context?.videoOutput ? { videoOutput: context.videoOutput } : {}),
+      ...(context?.creationOutput ? { creationOutput: context.creationOutput } : {}),
       ...(context?.helperWorkspace ? { helperWorkspace: context.helperWorkspace } : {}),
       ...(runtimeBinding === undefined ? {} : { runtimeBinding: structuredClone(runtimeBinding) }),
       ...(context === undefined
@@ -277,7 +277,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
 
   /** A synchronous identity fence; revocation or even same-attempt replacement invalidates it. */
   captureExecutionSession(subjectId: string): {
-    readonly videoOutput?: NonNullable<AgentBridgeProvisioningContext["videoOutput"]>;
+    readonly creationOutput?: NonNullable<AgentBridgeProvisioningContext["creationOutput"]>;
     readonly helperWorkspace?: NonNullable<AgentBridgeProvisioningContext["helperWorkspace"]>;
     readonly packet: AgentBridgeTaskPacket;
     readonly revoked: AbortSignal;
@@ -290,7 +290,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
     return {
       packet: structuredClone(packet),
       revoked: session.revocation.signal,
-      ...(session.videoOutput ? { videoOutput: session.videoOutput } : {}),
+      ...(session.creationOutput ? { creationOutput: session.creationOutput } : {}),
       ...(session.helperWorkspace ? { helperWorkspace: session.helperWorkspace } : {}),
       assertCurrent: () => {
         if (session.revoked || this.#bySubject.get(subjectId) !== session ||

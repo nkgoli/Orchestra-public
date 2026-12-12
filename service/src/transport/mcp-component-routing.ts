@@ -1,16 +1,21 @@
 /** Resolve explicit component bindings against the same catalog used to dispatch the call. */
-import { MCP_COMPONENTS } from "@orchestra/schemas/wire";
+import { BUNDLED_MCP_CREATION_SERVERS, MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
 import { isMcpComponentProvider, mcpError, type McpConfiguration, type McpConnection } from "../domain/index.js";
 
-export function bundledComponentReplaced(configuration: McpConfiguration, id: string): boolean {
-  return MCP_COMPONENTS.some(component => component.bundledId === id && configuration.componentProviders?.[component.id] !== undefined);
+/** Use current Settings for both native discovery and cached calls, even when the project snapshot predates an opt-out. */
+export function bundledComponentRefusal(configuration: McpConfiguration, id: string) {
+  if (MCP_COMPONENTS.some(component => component.bundledId === id && configuration.componentProviders?.[component.id] !== undefined))
+    return "MCP_COMPONENT_PROVIDER_CHANGED";
+  // Creation tools can download dependencies. Require a current opt-in before launch and again before dispatch.
+  if (BUNDLED_MCP_CREATION_SERVERS.includes(id) && !configuration.bundledServers?.some(server => server.id === id && server.enabled))
+    return "MCP_COMPONENT_PROVIDER_UNAVAILABLE";
+  return undefined;
 }
 
+/** Reject a cached native tool after the human opts out or selects another provider. */
 export function requireBuiltinComponent(configuration: McpConfiguration, id: string): void {
-  if (bundledComponentReplaced(configuration, id)) throw mcpError("MCP_COMPONENT_PROVIDER_CHANGED", 409);
-  // A cached native descriptor cannot start a download or render after opt-out.
-  if (id === "bundled:video-creation" && !configuration.bundledServers?.some(server => server.id === id && server.enabled))
-    throw mcpError("MCP_COMPONENT_PROVIDER_UNAVAILABLE", 409);
+  const refusal = bundledComponentRefusal(configuration, id);
+  if (refusal) throw mcpError(refusal, 409);
 }
 
 /** Only a selected and enabled release-owned server may be addressed through its component. */

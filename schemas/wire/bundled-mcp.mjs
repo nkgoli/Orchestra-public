@@ -7,6 +7,7 @@ export const MCP_COMPONENTS = Object.freeze([
   Object.freeze({ id: "browser-automation", name: "Browser automation", defaultName: "Playwright", bundledId: "bundled:playwright" }),
   Object.freeze({ id: "browser-debugging", name: "Browser debugging", defaultName: "Chrome DevTools", bundledId: "bundled:chrome-devtools" }),
   Object.freeze({ id: "video-creation", name: "Video creation", defaultName: "Video Creation MCP", bundledId: "bundled:video-creation" }),
+  Object.freeze({ id: "3d-creation", name: "3D creation", defaultName: "3D Creation MCP", bundledId: "bundled:3d-creation" }),
 ]);
 
 /** Stable release-owned identities; saved settings contain switches, never commands. */
@@ -38,9 +39,11 @@ export function isMcpComponentProvider(connection) {
  * `showWindow` on; Chrome DevTools always runs headless.
  */
 export const BUNDLED_MCP_WINDOW_SERVERS = Object.freeze(["bundled:playwright"]);
+/** Opt-in renderers receive a writable local Task Output grant or no workspace argument. */
+export const BUNDLED_MCP_CREATION_SERVERS = Object.freeze(["bundled:video-creation", "bundled:3d-creation"]);
 /**
- * Create enabled defaults or validate at most one boolean switch per known server, restoring release-owned names and order.
- * Older registries use each release default. Video creation is opt-in, including after an upgrade.
+ * Create release defaults or validate at most one boolean switch per known server, restoring release-owned names and order.
+ * Older registries use each release default. Video and 3D creation are opt-in, including after an upgrade.
  * ADR-481: a server with browser windows also carries `showWindow`, false (hidden) unless saved otherwise.
  */
 export function bundledMcpSettings(value) {
@@ -61,7 +64,7 @@ export function bundledMcpSettings(value) {
   }
   return BUNDLED_MCP_SERVERS.map((server) => {
     const saved = value.find((entry) => entry.id === server.id);
-    return withWindow({ ...server, enabled: saved?.enabled ?? (server.id !== "bundled:video-creation") }, saved?.showWindow);
+    return withWindow({ ...server, enabled: saved?.enabled ?? !BUNDLED_MCP_CREATION_SERVERS.includes(server.id) }, saved?.showWindow);
   });
 }
 /** Add the window switch only to servers that open browser windows. */

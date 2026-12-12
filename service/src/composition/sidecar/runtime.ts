@@ -1,5 +1,5 @@
 /** Sidecar composition root: wires durable project state, authority, execution/recovery owners, read models and authenticated loopback HTTP/SSE routes. */
-import { bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
+import { BUNDLED_MCP_CREATION_SERVERS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
 import { isDeepStrictEqual } from "node:util";
 
 import { ProjectStartupRecovery } from "./project-startup-recovery.js";
@@ -12239,10 +12239,10 @@ export async function startSidecar(
           if (packet) {
             const session = agentBridge.captureExecutionSession(subject.subjectId);
             await consultantTasks.validate(session.packet); session.assertCurrent();
-            // Video can only publish under a local Task's assigned Output. Never infer a writable path
+            // Video and 3D renderers can only publish under a local Task's assigned Output. Never infer a writable path
             // from a project checkout, a read-only revision, a remote attempt or model arguments.
-            const workspaceRoot = _connectionId === "bundled:video-creation"
-              ? await session.videoOutput?.() : agentBridge.workspaceRoot(subject.subjectId);
+            const workspaceRoot = BUNDLED_MCP_CREATION_SERVERS.includes(_connectionId)
+              ? await session.creationOutput?.() : agentBridge.workspaceRoot(subject.subjectId);
             session.assertCurrent();
             return { projectId: packet.task.scope.projectId, workItemId: packet.task.workItemId, attemptId: packet.attemptId, correlationId: packet.attemptId, ...(workspaceRoot ? { workspaceRoot } : {}) };
           }
