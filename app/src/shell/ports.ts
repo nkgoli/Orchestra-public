@@ -281,6 +281,8 @@ export interface DeliveryPreviewWebviewPort {
   setShellObscured(obscured: boolean): Promise<void>;
   /** Close the native surface associated with a project. */
   close(projectId: string): Promise<void>;
+  /** On explicit review only. The visible child surface, never a new navigation or desktop capture. */
+  capture?(request: { readonly projectId: string; readonly sessionGeneration: number }): Promise<ArrayBuffer>;
   /** Read document loading facts for the exact surface generation. */
   probeReadiness(request: {
     readonly projectId: string;

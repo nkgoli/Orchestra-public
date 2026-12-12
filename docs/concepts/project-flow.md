@@ -19,7 +19,7 @@ Each tab shows where its step stands. The flow is a guide, not a gate: you can s
 
 ## The guided start
 
-A new project opens on the **guided start**, whether you create it or open a folder that isn't a project yet, and so does a project you import. It takes the steps one screen at a time:
+An empty project opens on the **guided start**. When you open a folder with existing code, you start in **Chat**. Ask for a change directly, select **Map this code** to explore the project first, or choose **Step by step** to follow the guide.
 
 ```mermaid
 flowchart TD
@@ -36,7 +36,7 @@ flowchart TD
 - **A step without work shows its own screen**, with its action and **Skip**. While the Agent makes the step, the screen shows it taking shape beside the Agent's progress. When it's ready, a bar above the canvas offers the next step.
 - **Only you send.** A step's button sends your words to the Agent as your message, asking for that step alone, and the Agent does just that step. Skipping sends nothing.
 - **Start building is your approval.** It approves Phase 0 of the plan, as **Approve and accept the plan** does, and the build starts.
-- **Imports take the same steps.** An imported definition starts at the first step. A project file arrives paused with its history: the steps it already holds show as done, and the guide waits until you resume the project. A folder that already has code also offers **Map this code** on the first screen.
+- **Imports preserve progress.** A project file arrives paused with its history. The steps it already holds show as done. Resume the project when you're ready to work.
 - **Leave it any time.** **Leave the guide** takes you to Project Chat. While the project has nothing made yet, the chat's welcome card offers **Step by step** to come back. The guide remembers where you are on this computer only.
 
 Without the guide, an empty step offers a starting request in the message box, citing the step before it.

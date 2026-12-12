@@ -1,7 +1,7 @@
 /**
  * ADR-387/UI-176: Code mode's editor over the authorized workspace port. It edits a current file and saves it under the
  * fence of the bytes it opened, keeps line endings and byte-order marks, survives tab switches, offers Reload from disk
- * or Save anyway when the file changed, opens snapshots and unsafe files read-only, and sends Go to definition with the
+ * or Compare versions when the file changed, opens snapshots and unsafe files read-only, and sends Go to definition with the
  * name's place. The Code workspace asks before an edited tab closes and opens files, symbols and lines from Ctrl+P.
  */
 import { act } from "react";
@@ -12,6 +12,7 @@ import { isolateHistory, undo } from "@codemirror/commands";
 import { projectWorkspaceFileTab, type WorkspaceTab } from "../../core/workspace-tabs.js";
 import type { ProjectWorkspaceSearchResponse } from "../../core/project-workspace-files.js";
 import { FakeProjectWorkspaceFiles } from "../../../../testkit/ui/fake-project-workspace-files.js";
+import { CodeReviewContext } from "../code-review-context.js";
 import { WorkspaceTabPane } from "../WorkspaceTabPane.js";
 import ProjectCodeWorkspace from "../ProjectCodeWorkspace.js";
 import ProjectCodeBrowser from "../ProjectCodeBrowser.js";
@@ -208,7 +209,7 @@ export async function verifyProjectCodeEditorContract(): Promise<void> {
     expect(sessions.isDirty(tab.id)).toBe(false);
   }, fixtures, 20_000);
 
-  await assertUICase("ADR-387/UI-176: when the file changed on disk, Save anyway saves over it only when asked, and Reload from disk is one undoable change", async () => {
+  await assertUICase("ADR-387/UI-176: when the file changed on disk, only the reviewed version can be overwritten, and Reload from disk is one undoable change", async () => {
     const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
     files.currentFiles.set("app.js", { content: "let a;\n", language: "javascript" });
     const tab = projectWorkspaceFileTab("app.js", FOLDER);
@@ -219,7 +220,11 @@ export async function verifyProjectCodeEditorContract(): Promise<void> {
     press(view, "s", { ctrlKey: true });
     await vi.waitFor(() => expect(container.querySelector(".project-code-editor__notice.is-warning")?.textContent).toContain("changed on disk"));
     expect(files.currentFiles.get("app.js")?.content).toBe("let agent;\n");
-    click("Save anyway");
+    click("Compare versions");
+    await settle();
+    expect(container.querySelector('dialog [aria-label="On disk"] mark')?.textContent).toBe("let agent;\n");
+    expect(container.querySelector('dialog [aria-label="Your draft"] mark')?.textContent).toBe("// mine\n");
+    click("Save my draft");
     await vi.waitFor(() => expect(files.writeRequests).toHaveLength(2));
     expect(files.writeRequests[1]).toMatchObject({ content: "// mine\nlet a;\n", expectedSha256: await sha256("let agent;\n") });
     await settle();
@@ -230,6 +235,8 @@ export async function verifyProjectCodeEditorContract(): Promise<void> {
     files.currentFiles.set("app.js", { content: "let theirs;\n", language: "javascript" });
     press(view, "s", { ctrlKey: true });
     await vi.waitFor(() => expect(container.querySelector(".project-code-editor__notice.is-warning")).not.toBeNull());
+    click("Compare versions");
+    await settle();
     click("Reload from disk");
     await vi.waitFor(() => expect(view.state.doc.toString()).toBe("let theirs;\n"));
     await settle();
@@ -238,6 +245,124 @@ export async function verifyProjectCodeEditorContract(): Promise<void> {
     act(() => { undo(view); });
     expect(view.state.doc.toString()).toBe("// again\n// mine\nlet a;\n");
     expect(sessions.isDirty(tab.id)).toBe(true);
+  }, fixtures, 20_000);
+
+  await assertUICase("UI-176: a changed comparison requires review again, keeps the combined draft and never writes a partial file", async () => {
+    const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
+    const tab = projectWorkspaceFileTab("notes.txt", FOLDER);
+    files.currentFiles.set("notes.txt", { content: "one\ntwo\nthree\n" });
+    await act(async () => renderPane({ files, sessions, tabs: [tab], active: tab }));
+    const view = await editor();
+    act(() => view.dispatch({ changes: { from: 0, to: 3, insert: "mine" } }));
+    files.currentFiles.set("notes.txt", { content: "one\ntwo\ntheirs\n" });
+    press(view, "s", { ctrlKey: true });
+    await settle();
+    click("Compare versions");
+    await settle();
+    click("Combine changes");
+    expect(container.querySelector("dialog textarea")?.textContent).toBe("mine\ntwo\ntheirs\n");
+    const area = container.querySelector("dialog textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "mine\nmanual\ntheirs\n");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    files.currentFiles.set("notes.txt", { content: "one\ntwo\nnewer\n" });
+    click("Save combined draft");
+    await settle();
+    expect(container.querySelector("dialog [role=alert]")?.textContent).toContain("changed again");
+    expect(container.querySelector("dialog textarea")?.textContent).toBe("mine\nmanual\ntheirs\n");
+    expect(container.querySelector('dialog [aria-label="On disk"]')?.textContent).toContain("newer");
+    expect(files.writeRequests).toHaveLength(1);
+    expect(view.state.doc.toString()).toBe("mine\ntwo\nthree\n");
+    click("Save combined draft");
+    await settle();
+    expect(files.writeRequests).toHaveLength(1);
+    expect(files.currentFiles.get("notes.txt")?.content).toBe("one\ntwo\nnewer\n");
+    click("Check again");
+    await settle();
+    expect(container.querySelector<HTMLButtonElement>(".code-compare__save")?.disabled).toBe(true);
+    click("Combine with latest");
+    expect(container.querySelector('dialog [aria-label="Previous combination"]')?.textContent).toBe("mine\nmanual\ntheirs\n");
+    expect(container.querySelector("dialog textarea")?.textContent).toBe("mine\ntwo\nnewer\n");
+    click("Save combined draft");
+    await settle();
+    expect(files.writeRequests[1]).toMatchObject({ content: "mine\ntwo\nnewer\n", expectedSha256: await sha256("one\ntwo\nnewer\n") });
+    act(() => { undo(view); });
+    expect(view.state.doc.toString()).toBe("mine\ntwo\nthree\n");
+    files.currentFiles.set("notes.txt", { content: "only partial", editing: { editable: false, reason: "truncated" } });
+    press(view, "s", { ctrlKey: true });
+    await settle();
+    click("Compare versions");
+    await settle();
+    expect(container.querySelector("dialog")?.textContent).not.toMatch(/Save my draft|Reload from disk/u);
+    click("Cancel");
+    expect(view.state.doc.toString()).toBe("mine\ntwo\nthree\n");
+    expect(files.writeRequests).toHaveLength(3);
+  }, fixtures, 20_000);
+
+  await assertUICase("UI-176: comments on saved selections recheck the file before sending and never include its contents", async () => {
+    const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
+    const tab = projectWorkspaceFileTab("study.txt", FOLDER);
+    const content = "hidden text\nother line\n";
+    files.currentFiles.set("study.txt", { content });
+    const send = vi.fn(async (_message: string) => true);
+    await act(async () => root.render(<CodeReviewContext.Provider value={{ projectId: "project:one", send,
+      open: vi.fn(), changes: [], drafts: new Map() }}>
+      <WorkspaceTabPane presentation="code" projectId="project:one" projectName="One" tabs={[tab]} activeTabId={tab.id}
+        workspaceFiles={files} editorSessions={sessions} onActivate={() => undefined} onClose={() => undefined} onOpenEvidence={() => undefined} />
+    </CodeReviewContext.Provider>));
+    const view = await editor();
+    act(() => view.dispatch({ selection: { anchor: 0, head: content.length } }));
+    click("Comment on selection");
+    const area = container.querySelector("dialog textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "Explain this section");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    click("Add note");
+    click("Review 1 note");
+    files.currentFiles.set("study.txt", { content: "someone else's edit" });
+    click("Send review");
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+    expect(container.querySelector("dialog")?.textContent).toContain("file version");
+    files.currentFiles.set("study.txt", { content });
+    click("Send review");
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = send.mock.calls[0][0];
+    expect(text).toContain("Explain this section");
+    expect(text).toContain("study.txt");
+    expect(text).toContain("lines 1–2");
+    expect(text).toContain(await sha256(content));
+    expect(text).not.toContain("hidden text");
+  }, fixtures, 20_000);
+
+  await assertUICase("UI-176: recreating a missing file cannot overwrite a file that returned during comparison", async () => {
+    const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
+    const tab = projectWorkspaceFileTab("study.txt", FOLDER);
+    files.currentFiles.set("study.txt", { content: "text" });
+    await act(async () => renderPane({ files, sessions, tabs: [tab], active: tab }));
+    const view = await editor();
+    act(() => view.dispatch({ changes: { from: 0, insert: "new " } }));
+    files.currentFiles.delete("study.txt");
+    press(view, "s", { ctrlKey: true });
+    await settle();
+    click("Compare versions");
+    await settle();
+    files.currentFiles.set("study.txt", { content: "restored" });
+    click("Recreate file");
+    await settle();
+    expect(files.currentFiles.get("study.txt")?.content).toBe("restored");
+    expect(container.querySelector("dialog [role=alert]")?.textContent).toContain("changed again");
+    expect(files.writeRequests).toHaveLength(1);
+    files.currentFiles.delete("study.txt");
+    click("Check again");
+    await settle();
+    click("Recreate file");
+    await settle();
+    expect(files.writeRequests[1]).toMatchObject({ content: "new text", expectedSha256: null });
+    expect(sessions.isDirty(tab.id)).toBe(false);
   }, fixtures, 20_000);
 
   await assertUICase("ADR-387/UI-176: Git snapshots, mixed line endings and shortened large files open read-only and say why; Ctrl+S writes nothing", async () => {

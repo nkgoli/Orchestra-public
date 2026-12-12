@@ -1,5 +1,6 @@
 /** Render committed work with local status filtering, tree expansion and on-demand Task detail. */
 
+import { LIFECYCLE_LABELS } from "./task-stage-labels.js";
 import { teamAgentLabel } from "../core/subagent.js";
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-activity.js";
@@ -13,6 +14,7 @@ import type { TaskWorkingSetAuditView } from "../core/task-working-set-audit.js"
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import type { ProjectPlanDecision } from "../core/project-plan.js";
+import { TaskExecution } from "./TaskExecution.js";
 import { TaskUsagePanel } from "./TaskUsagePanel.js";
 import { TaskAgentToolCallsPanel } from "./TaskAgentToolCallsPanel.js";
 import { ReportBody, RequestResults, TaskEvidence, type WorkResultContext } from "./WorkResult.js";
@@ -46,17 +48,6 @@ export interface WorkHierarchyViewProps {
   /** The project whose status filter this view keeps across tabs and restarts; without it the filter lasts only while mounted. */
   readonly projectId?: string;
 }
-
-const LIFECYCLE_LABELS: Record<WorkHierarchyLifecycle, string> = {
-  BACKLOG: "Backlog",
-  READY: "Ready",
-  CLAIMED: "Claimed",
-  IN_PROGRESS: "In progress",
-  VERIFYING: "Verifying",
-  RESOLVED: "Resolved",
-  CLOSED: "Closed",
-  CANCELLED: "Cancelled",
-};
 
 const LIFECYCLES = Object.keys(LIFECYCLE_LABELS) as WorkHierarchyLifecycle[];
 
@@ -763,6 +754,8 @@ function TaskDetails({
     >
       {/* The Task view's header already names the Task, so the body starts with its result, then its instructions. */}
       <TaskResult task={task} results={results} />
+      {taskUsage && <TaskExecution key={task.id} taskId={task.id} projectId={taskUsage.projectId} agents={results?.agents ?? []}
+        requested={contract?.helperProfileIds} client={taskUsage.client} />}
       <WorkItemBrief item={task} />
       <details className="work-hierarchy__details">
         <summary aria-label={`Task details: ${task.title}`}>Task details</summary>

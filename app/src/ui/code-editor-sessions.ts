@@ -4,7 +4,7 @@
  * authenticated save.
  */
 import { useEffect, useSyncExternalStore } from "react";
-import type { ProjectWorkspaceEditing } from "../core/project-workspace-files.js";
+import type { ProjectWorkspaceEditing, ProjectWorkspaceTextFile } from "../core/project-workspace-files.js";
 
 /** ADR-387: where Go to definition was asked from: the name under the cursor and where it starts (one-based). */
 export interface CodeDefinitionRequest {
@@ -142,4 +142,12 @@ export function useCodeEditorSessions(projectId: string): CodeEditorSessions {
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
   return sessions;
+}
+
+/** Bound both the editor and the comparison to the requested file and the same text limit. */
+export function validCodeFile(file: ProjectWorkspaceTextFile, relativePath: string): boolean {
+  return file !== null && typeof file === "object" && file.relativePath === relativePath && typeof file.content === "string" &&
+    file.content.length <= 1_048_576 && typeof file.language === "string" && file.language.length <= 128 &&
+    typeof file.mediaType === "string" && file.mediaType.length <= 128 && Number.isSafeInteger(file.byteLength) && file.byteLength >= 0 &&
+    typeof file.truncated === "boolean" && (file.sha256 === undefined || /^[a-f0-9]{64}$/u.test(file.sha256));
 }

@@ -157,6 +157,12 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   // A journey begun at creation or import opens its step once, as soon as the project's flow is read.
   useEffect(() => {
     if (record?.status !== "active" || record.land !== true || flow === undefined || stage === undefined) return;
+    // Only the automatic first landing changes. A guide opened by hand keeps its place.
+    if (projection.codeOrigin === "existingFolder" && stage === "idea" && !record.requested && !record.skipped.length) {
+      writeJourney(projectId, undefined);
+      go("chat");
+      return;
+    }
     update(({ land: _land, ...rest }) => rest);
     const target = journeyView(stage);
     go(target);

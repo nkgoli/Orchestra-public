@@ -5,15 +5,19 @@
  */
 import "./code-editor-base.css";
 import "./project-code-editor.css";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EditorState, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
-import { codeEditorCompartments, codeEditorExtensions, detectIndentation, identifierAt, readOnlyExtension, referenceQueryAt,
+import { codeEditorCompartments, codeEditorExtensions, detectIndentation, identifierAt, referenceQueryAt,
   type CodeEditorCompartments, type CodeEditorHooks } from "./code-editor-setup.js";
 import { codeEditorLanguageLabel, loadCodeEditorLanguage } from "./code-editor-languages.js";
 import type { CodeDefinitionOutcome, CodeEditorSaveOutcome, CodeEditorSession, CodeEditorSessions } from "./code-editor-sessions.js";
-import type { ProjectWorkspaceFileLocation, ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
+import type { ProjectWorkspaceFileLocation, ProjectWorkspaceFilesPort, ProjectWorkspaceTextFile } from "../core/project-workspace-files.js";
+import { CodeReviewContext } from "./code-review-context.js";
+import { SelectionSheet } from "./SelectionSheet.js";
+import { LineNote, ReviewNotes, useReviewDraft, type LineAnchor } from "./CodeFeedback.js";
+import { CodeConflictReview } from "./CodeConflictReview.js";
 import { saveFailureMessage } from "./code-editor-messages.js";
 
 const WRAP_STORAGE_KEY = "orchestra.code.wrap";
@@ -31,12 +35,13 @@ const editorParts = new WeakMap<CodeEditorSession, EditorParts>();
 
 /** What the editor tells the human about the file, above the text. */
 type Notice =
-  | { readonly kind: "saving" | "saved" | "deleted" | "loading" }
+  | { readonly kind: "saving" | "saved" }
   | { readonly kind: "failed"; readonly code: string }
   | { readonly kind: "definition"; readonly identifier: string; readonly outcome: "none" | "failed" };
 
 export interface ProjectCodeEditorProps {
   readonly projectId: string;
+  readonly revision?: string | undefined;
   readonly session: CodeEditorSession;
   readonly sessions: CodeEditorSessions;
   readonly workspaceFiles: ProjectWorkspaceFilesPort;
@@ -47,11 +52,12 @@ export interface ProjectCodeEditorProps {
 }
 
 /** UI-176: one file's editor with its notices and status bar. */
-export default function ProjectCodeEditor({ projectId, session, sessions, workspaceFiles, location, onDefinition, onReferences }: ProjectCodeEditorProps) {
+export default function ProjectCodeEditor({ projectId, revision, session, sessions, workspaceFiles, location, onDefinition, onReferences }: ProjectCodeEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | undefined>(undefined);
   const [cursor, setCursor] = useState({ line: 1, column: 1, selected: 0, ranges: 1 });
   const [notice, setNotice] = useState<Notice>();
+  const [comparison, setComparison] = useState<{ draft: Text; original: Text }>();
   const [wrap, setWrap] = useState(readWrap);
   const [editing, setEditing] = useState(session.editing);
   const parts = editorPartsFor(session);
@@ -68,44 +74,31 @@ export default function ProjectCodeEditor({ projectId, session, sessions, worksp
     setNotice(outcome.status === "saved" ? { kind: "saved" } : outcome.status === "changed" ? undefined : { kind: "failed", code: outcome.code });
   }, [currentState, projectId, session, sessions, workspaceFiles]);
 
-  /** Replace the text with the file as it is now, as one change, so Undo brings the human's version back. */
-  const reload = useCallback(async (): Promise<void> => {
-    if (workspaceFiles.readCurrentFile === undefined) return;
-    setNotice({ kind: "loading" });
-    try {
-      const file = await workspaceFiles.readCurrentFile({ projectId, relativePath: session.relativePath, signal: new AbortController().signal });
-      const nextEditing = file.editing ?? { editable: false as const, reason: "snapshot" as const };
-      // Its own undo step, never joined with the human's last edit.
-      const replace = { changes: { from: 0, to: currentState().doc.length, insert: file.content },
-        effects: parts.compartments.readOnly.reconfigure(readOnlyExtension(!nextEditing.editable)), annotations: isolateHistory.of("full") };
-      if (view.current !== undefined) view.current.dispatch(replace);
-      else session.state = currentState().update(replace).state;
-      session.editing = nextEditing;
-      if (file.sha256 === undefined) delete session.baseSha256; else session.baseSha256 = file.sha256;
-      session.savedDoc = currentState().doc;
+  /** Resolve only the version reviewed in this editor. A reload or combined draft is one undo step. */
+  const resolve = (disk: ProjectWorkspaceTextFile | null, result: string | undefined): void => {
+    const editor = view.current;
+    setComparison(undefined);
+    if (!editor || !comparison || editor.state.doc !== comparison.draft || session.savedDoc !== comparison.original) return;
+    if (disk && (!disk.editing?.editable || disk.truncated || !disk.sha256)) return;
+    const content = result ?? disk?.content;
+    if (content === undefined) return;
+    const next = editor.state.toText(content);
+    if (!editor.state.doc.eq(next)) {
+      editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: next }, annotations: isolateHistory.of("full") });
+    }
+    if (result === undefined && disk?.editing?.editable && disk.sha256) {
+      session.savedDoc = editor.state.doc;
+      session.baseSha256 = disk.sha256;
+      session.editing = disk.editing;
+      setEditing(disk.editing);
       sessions.setConflict(session.key, undefined);
       sessions.setDirty(session.key, false);
-      setEditing(nextEditing);
       setNotice(undefined);
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "PROJECT_WORKSPACE_REQUEST_FAILED";
-      setNotice(code === "PROJECT_WORKSPACE_FILE_UNAVAILABLE" ? { kind: "deleted" } : { kind: "failed", code });
+    } else {
+      // Keep the original baseline until the service acknowledges this exact replacement.
+      void save({ sha256: disk?.sha256 ?? null });
     }
-  }, [currentState, parts, projectId, session, sessions, workspaceFiles]);
-
-  /** Save over whatever is on disk now, after the human chose it: the file's current bytes, or none if it was deleted. */
-  const saveAnyway = useCallback(async (): Promise<void> => {
-    if (workspaceFiles.readCurrentFile === undefined) return;
-    setNotice({ kind: "saving" });
-    try {
-      const file = await workspaceFiles.readCurrentFile({ projectId, relativePath: session.relativePath, signal: new AbortController().signal });
-      await save({ sha256: file.sha256 ?? null });
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "PROJECT_WORKSPACE_REQUEST_FAILED";
-      if (code === "PROJECT_WORKSPACE_FILE_UNAVAILABLE") await save({ sha256: null });
-      else setNotice({ kind: "failed", code });
-    }
-  }, [projectId, save, session, workspaceFiles]);
+  };
 
   const toggleWrap = useCallback((): void => {
     setWrap((value) => {
@@ -195,15 +188,12 @@ export default function ProjectCodeEditor({ projectId, session, sessions, worksp
   const readOnlyReason = !editing.editable ? READ_ONLY_REASONS[editing.reason] : undefined;
   const dirty = sessions.isDirty(session.key);
   return <section className="project-code-editor" aria-label={`Editor: ${session.relativePath}`} data-read-only={readOnlyReason === undefined ? undefined : true}>
-    {session.conflict === "changed" && notice?.kind !== "saving" && notice?.kind !== "loading" && <div className="project-code-editor__notice is-warning" role="alert">
-      <span>This file changed on disk after you opened it.</span>
-      <button type="button" onClick={() => void reload()}>Reload from disk</button>
-      <button type="button" onClick={() => void saveAnyway()}>Save anyway</button>
+    {session.conflict === "changed" && notice?.kind !== "saving" && <div className="project-code-editor__notice is-warning" role="alert">
+      <span>This file changed on disk after you opened it. Your draft is still here.</span>
+      <button type="button" onClick={() => setComparison({ draft: currentState().doc, original: session.savedDoc as Text })}>Compare versions</button>
     </div>}
-    {notice?.kind === "deleted" && <div className="project-code-editor__notice is-warning" role="alert">
-      <span>This file is no longer in the project folder.</span>
-      <button type="button" onClick={() => void saveAnyway()}>Save it again</button>
-    </div>}
+    {comparison && <CodeConflictReview projectId={projectId} path={session.relativePath} files={workspaceFiles}
+      original={comparison.original.toString()} draft={comparison.draft.toString()} onClose={() => setComparison(undefined)} onResolve={resolve} />}
     {notice?.kind === "failed" && <div className="project-code-editor__notice is-error" role="alert">
       <span>{saveFailureMessage(notice.code)}</span>
       <button type="button" onClick={() => setNotice(undefined)}>Dismiss</button>
@@ -216,9 +206,11 @@ export default function ProjectCodeEditor({ projectId, session, sessions, worksp
     <div ref={host} className="project-code-editor__host" />
     <footer className="project-code-editor__status" aria-label="Editor status">
       <span className="project-code-editor__state" role="status" aria-live="polite">{readOnlyReason ?? (notice?.kind === "saving" ? "Saving…"
-        : notice?.kind === "loading" ? "Reloading…" : dirty ? "Edited" : notice?.kind === "saved" ? "Saved" : "")}</span>
+        : dirty ? "Edited" : notice?.kind === "saved" ? "Saved" : "")}</span>
       <span>Ln {cursor.line}, Col {cursor.column}</span>
       {cursor.ranges > 1 ? <span>{cursor.ranges} cursors</span> : cursor.selected > 0 ? <span>{cursor.selected} selected</span> : null}
+      {session.state !== undefined && <SelectionFeedback key={session.baseSha256 ?? revision} state={currentState()} projectId={projectId}
+        session={session} workspaceFiles={workspaceFiles} revision={revision} />}
       <span>{parts.indentLabel}</span>
       <span>{editing.editable && editing.byteOrderMark ? "UTF-8 with BOM" : "UTF-8"}</span>
       {editing.editable && <span>{editing.lineSeparator === "\r\n" ? "CRLF" : "LF"}</span>}
@@ -295,4 +287,37 @@ function cursorOf(state: EditorState): { line: number; column: number; selected:
 /** The viewer's own word-wrap choice; unwrapped when it cannot be read. */
 function readWrap(): boolean {
   try { return window.localStorage.getItem(WRAP_STORAGE_KEY) === "true"; } catch { return false; }
+}
+
+/** A selection on a saved file identifies lines, never copied source. Revalidate mutable files immediately before sending. */
+function SelectionFeedback({ state, projectId, session, workspaceFiles, revision }: Pick<ProjectCodeEditorProps,
+  "projectId" | "session" | "workspaceFiles" | "revision"> & { state: EditorState }) {
+  const scope = useContext(CodeReviewContext);
+  const [pending, setPending] = useState<LineAnchor>();
+  const snapshot = revision && !revision.startsWith("folder:") ? revision : undefined;
+  const version = snapshot ?? session.baseSha256;
+  const path = session.relativePath;
+  const key = JSON.stringify(["selection", projectId, path, version]);
+  const draft = useReviewDraft(scope?.projectId === projectId ? scope : undefined, key);
+  if (!draft || !version || session.truncated) return null;
+  const { from, to } = state.selection.main;
+  const selected = from !== to && state.selection.ranges.length === 1;
+  const stale = session.dirty || session.conflict ? "Save your changes and check the selected lines before sending." : undefined;
+  const range = { path, side: "file" as const, line: state.doc.lineAt(from).number, end: state.doc.lineAt(Math.max(from, to - 1)).number };
+  const check = async () => {
+    if (snapshot) return true;
+    if (!workspaceFiles.readCurrentFile) return false;
+    const file = await workspaceFiles.readCurrentFile({ projectId, relativePath: path, signal: new AbortController().signal });
+    return file.relativePath === path && file.sha256 === version && !file.truncated && !session.dirty && !session.conflict;
+  };
+  return <>
+    {selected && <button type="button" disabled={!!stale} title={stale ?? "Only your note and the file location are shared"}
+      onClick={() => setPending(range)}>Comment on selection</button>}
+    {pending && <SelectionSheet className="code-feedback" title="Comment on selection"
+      description="Only your note and the file location will be shared when you send the review." onClose={() => setPending(undefined)}>
+      <LineNote draft={draft} anchor={pending} onClose={() => setPending(undefined)} />
+    </SelectionSheet>}
+    <ReviewNotes draft={draft} title={path + " · " + version.slice(0, 8)}
+      reference={(snapshot ? "Commit " : "Saved file SHA-256 ") + version} stale={stale} verify={check} />
+  </>;
 }

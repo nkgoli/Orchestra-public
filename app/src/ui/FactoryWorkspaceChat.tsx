@@ -118,6 +118,8 @@ export interface FactoryWorkspaceChatProps {
   /** ADR-296: messages shown only through their changes and delivered-files cards. */
   readonly cardOnlyMessageIds?: ReadonlySet<string>;
   readonly onReviewChanges?: (change: GitChangeReference, path?: string) => void;
+  readonly messageTarget?: { id: string } | undefined;
+  readonly onMessageLocated?: (target: undefined) => void;
   readonly scrollRestoration?: ChatScrollRestoration;
   readonly chatrooms?: readonly import("../core/chatroom.js").ChatroomView[];
   readonly onOpenChatroom?: (roomId: string) => void;
@@ -182,7 +184,7 @@ export interface FactoryWorkspaceChatProps {
   /** ADR-360 step 2: the design in view in Design mode, which the next message names unless the human leaves it out. */
   readonly designInView?: { readonly label: string; readonly included: boolean; readonly onToggle: () => void;
     /** ADR-498: what the message is about when it is not a design, such as the part of the app pointed at in the Preview. */
-    readonly subject?: string } | undefined;
+    readonly subject?: string; readonly privateImage?: true } | undefined;
   /** ADR-360 step 2: the project's designs, to name a message's design and open Designs/<name> in Design mode. */
   readonly designs?: readonly import("@orchestra/schemas/wire").ProjectDesignSummary[] | undefined;
   readonly onOpenDesign?: (name: string, screenId?: string) => void;
@@ -230,7 +232,7 @@ export function FactoryWorkspaceChat({
   gitChanges = [],
   cardOnlyMessageIds = NO_CARD_ONLY_MESSAGES,
   onReviewChanges,
-  scrollRestoration,
+  messageTarget, onMessageLocated, scrollRestoration,
   chatrooms = [],
   onOpenChatroom,
   channelTitle,
@@ -302,6 +304,18 @@ export function FactoryWorkspaceChat({
   onLoadEarlier,
 }: FactoryWorkspaceChatProps) {
   const { timeline, awayFromLatest, jumpToLatest } = useChatScrollRestoration(scrollRestoration);
+  useEffect(() => {
+    if (!messageTarget || !timeline.current) return;
+    const row = Array.from(timeline.current.querySelectorAll<HTMLElement>("[data-scroll-anchor]"))
+      .find(item => item.dataset.scrollAnchor === messageTarget.id);
+    if (row) {
+      row.tabIndex = -1;
+      row.focus({ preventScroll: true });
+      row.scrollIntoView?.({ block: "center" });
+      row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
+    }
+    onMessageLocated?.(undefined);
+  }, [messageTarget, timeline, onMessageLocated]);
   // ADR-360 step 4: a phase review reads the designs it shows at their revisions.
   const navigation = useDecisionNavigation(projectId);
   const loadDesign = useDesignLoader(commands.b, projectId);
@@ -712,6 +726,8 @@ export function FactoryWorkspaceChat({
                 </Suspense> : welcome ? <Suspense fallback={null}>
                   <PlanWelcome draft={draft} draftSource={draftSource} onDraft={(prompt) => onDraftChange(prompt)} onOpenPlan={onOpenPlan}
                     onGuidedStart={onGuidedStart}
+                    onRequestChange={codeOrigin === "existingFolder" && (projectPlan === undefined || isEmptyPlan(projectPlan))
+                      ? () => composerInput.current?.focus() : undefined}
                     onStart={() => { onStartPlan?.(); composerInput.current?.focus(); }}
                     onMapCode={codeOrigin === "existingFolder" && commands.decideProjectPlan !== undefined && !projectSuspended && !projectControlsUnavailable &&
                       (projectPlan === undefined || isEmptyPlan(projectPlan)) ? async (ops) => {
@@ -929,12 +945,12 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             )}
             {designInView !== undefined && (designInView.included
               ? <div className="design-in-view" role="status">
-                <span>About <strong>{designInView.label}</strong></span>
+                <span>{designInView.privateImage ? "Attach" : "About"} <strong>{designInView.label}</strong></span>
                 <button type="button" disabled={sending} aria-label={`Leave ${designInView.subject ?? "the design"} out of this message`}
                   title={`Leave ${designInView.subject ?? "the design"} out of this message`} onClick={designInView.onToggle}>×</button>
               </div>
               : <div className="design-in-view design-in-view--off" role="status">
-                <span>{designInView.subject === undefined ? "The design is" : "The part of the app you pointed at is"} left out of this message.</span>
+                <span>{designInView.privateImage ? "The reviewed image is" : designInView.subject === undefined ? "The design is" : "The part of the app you pointed at is"} left out of this message.</span>
                 <button type="button" disabled={sending} onClick={designInView.onToggle}>Include it</button>
               </div>)}
           </div>

@@ -85,6 +85,14 @@ Open **View → Work** and select **Running** to see Tasks with an active turn. 
 
 For a paused Task, **Resume** continues that Task. **Resume profile** clears the pause for all Tasks on that profile. For a failed turn, use **Retry** when offered to keep the saved work. If Orchestra is already recovering the turn, wait for the status to update. **Recovery options** and **Review takeover** appear when a decision is needed.
 
+### See where time went
+
+In **Work**, open a Task or expand a request’s results and select **Timing and helpers**. The breakdown loads only when opened. **Refresh** reads the latest retained measurements.
+
+**Measured time** counts overlapping preparation, owner turns and helper turns once. It excludes gaps. Owner turns separate visible model activity from tool waits, permission waits and quiet time. A quiet interval doesn’t reveal what the model was doing.
+
+**Requested helpers** come from the Task instructions. **Observed helper turns** show the profiles Orchestra saw start and any recorded outcomes. A start alone doesn’t confirm a helper is still running. Provider-native helpers may be invisible, and older records may have expired. Missing measurements stay unmeasured.
+
 ## Find your way around
 
 | Where | What's there |

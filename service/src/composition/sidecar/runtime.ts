@@ -91,7 +91,7 @@ import process from "node:process";
 import { v5 as uuidv5 } from "uuid";
 import { TaskCollaborationService, projectTechnicalCollaboration, projectChatrooms, chatroomSubmissionAttention } from "../../application/index.js";
 import { registerTaskCollaborationRoutes, registerTaskHelperRoutes } from "../../transport/index.js";
-import { ProjectToolApproval, TaskHelpers } from "../../application/index.js";
+import { ProjectToolApproval, readTaskExecution, TaskHelpers } from "../../application/index.js";
 import { registerManagerMcpRoutes } from "../../transport/index.js";
 import { ManagerMcpService, ManagerMcpController, isTaskRetryPreflightRejection, isTaskRepairPreflightRejection, managerToolFailure, managerToolText, managerFailureSection, type ManagerContextSection, ManagedTaskLifecycleService, ManagedTaskActivationService, dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "../../application/index.js";
 import { localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
@@ -10997,6 +10997,7 @@ export async function startSidecar(
       });
       registerTaskTokenBudgetRoutes(instance, {
         budget: taskTokenBudget,
+        taskExecution: (projectId, taskId) => readTaskExecution(diagnosticReader, projectId, taskId),
         continueTask: continueTaskTokenBudget,
         /** ADR-256: the Task's measured turns, totals and budget position, authored here. */
         async taskUsage(scope) {

@@ -43,7 +43,9 @@ export function ConnectAgentWelcome({ agentName, onConnect }: {
   );
 }
 
-export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, onMapCode, onGuidedStart }: {
+export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, onMapCode, onGuidedStart, onRequestChange }: {
+  /** Existing code opens directly in chat. Focusing the composer never replaces the user's draft. */
+  readonly onRequestChange?: (() => void) | undefined;
   /** The message box's draft: a starter left as it was gives way to another, and the human's own words stay. */
   readonly draft: string;
   readonly draftSource?: HumanChatDraftSource;
@@ -59,9 +61,10 @@ export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, 
 }) {
   const docked = onOpenPlan === undefined;
   const [mapping, setMapping] = useState<"idle" | "sending" | "started" | "failed">("idle");
-  if (onMapCode !== undefined) {
+  if (onRequestChange !== undefined) {
     /** Starts the map once: a recorded start keeps the button off until the plan arrives, and a refusal leaves the card to try again. */
     const map = async (): Promise<void> => {
+      if (!onMapCode) return;
       setMapping("sending");
       setMapping(await onMapCode(MAP_CODE_EDIT).catch(() => false) ? "started" : "failed");
     };
@@ -69,14 +72,18 @@ export function PlanWelcome({ draft, draftSource, onDraft, onStart, onOpenPlan, 
     return (
       <section className="factory-chat__welcome-card" aria-labelledby="factory-chat-welcome-title">
         <header>
-          <h2 id="factory-chat-welcome-title">This folder already has code</h2>
+          <h2 id="factory-chat-welcome-title">What would you like to change?</h2>
           {!docked && <button type="button" className="factory-chat__welcome-open" onClick={onOpenPlan}>Open Plan mode</button>}
         </header>
-        <p>Let the Agent map it first: its architecture and key flows as diagrams, then a first plan for you to review.</p>
+        <p>Describe a change or ask about the existing code in chat.</p>
         <div className="factory-chat__welcome-starters">
-          <button type="button" className="factory-chat__welcome-starter" disabled={busy} onClick={() => void map()}>
+          <button type="button" className="factory-chat__welcome-starter factory-chat__welcome-change"
+            onClick={onRequestChange}>Request a change</button>
+          {onMapCode !== undefined && <button type="button" className="factory-chat__welcome-starter" disabled={busy} onClick={() => void map()}>
             {busy ? "Starting the map…" : "Map this code"}
-          </button>
+          </button>}
+          {!docked && onGuidedStart !== undefined &&
+            <button type="button" className="factory-chat__welcome-starter" disabled={busy} onClick={onGuidedStart}>Step by step</button>}
         </div>
         {mapping === "failed" && <p role="alert">The map could not be started. Try again.</p>}
       </section>

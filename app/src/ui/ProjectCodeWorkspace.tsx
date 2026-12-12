@@ -163,7 +163,7 @@ export default function ProjectCodeWorkspace({ projectId, projectName, visible, 
       {...(revision === undefined ? {} : { revision })} />}
     {closing !== undefined && closingTab !== undefined && <div className="project-code-workspace__confirm" role="alertdialog"
       aria-label={`Unsaved changes in ${closingTab.title}`}>
-      <p>{closing.problem === "changed" ? <><strong>{closingTab.title}</strong> changed on disk after you opened it. Show it to reload or save anyway.</>
+      <p>{closing.problem === "changed" ? <><strong>{closingTab.title}</strong> changed on disk after you opened it. Show it to compare versions before saving.</>
         : closing.problem !== undefined ? <>Couldn’t save <strong>{closingTab.title}</strong>. {saveFailureMessage(closing.problem.code)}</>
           : <>Save your changes to <strong>{closingTab.title}</strong> before closing?</>}</p>
       {closing.problem === "changed"

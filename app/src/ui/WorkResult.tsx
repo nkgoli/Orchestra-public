@@ -10,6 +10,7 @@ import { conversationArtifactLink, parseSavedFileReference } from "./conversatio
 import type { ReportLinkOpeners } from "./LinkedProjectReport.js";
 import { ConversationMarkdown } from "./ConversationMarkdown.js";
 import { useTaskDetail, withTaskDetail } from "./work-task-detail.js";
+import { TaskExecution } from "./TaskExecution.js";
 import "./work-result.css";
 
 const ReviewBrowserChecks = lazy(async () => ({ default: (await import("./ReviewBrowserChecks.js")).ReviewBrowserChecks }));
@@ -70,6 +71,8 @@ function RequestPart({ listed, results, onOpenWorkItem }: ResultProps & { readon
     <strong>{onOpenWorkItem === undefined ? task.title :
       <button type="button" className="request-results__link" onClick={() => onOpenWorkItem(task)}>{task.title}</button>}</strong>
     <span>{task.key} · {task.assignedTo === null ? "Unassigned" : name(task.assignedTo.id)}</span>
+    <TaskExecution projectId={results.projectId} taskId={task.id} agents={results.agents}
+      requested={task.executionContract?.helperProfileIds} client={results.taskUsageClient} />
     {task.detail === "summary" ? detail.status === "loading" ? <span role="status">Loading result…</span>
       : detail.status === "failed" ? <span role="alert">Couldn’t load this result.{" "}
         <button type="button" className="request-results__link" onClick={detail.retry}>Retry</button></span>
@@ -188,7 +191,6 @@ export function TaskEvidence({ task, results }: { readonly task: WorkHierarchyIt
   if (submission === undefined) return null;
   const { changes, delivery, olderEvidence, expectsOutput, expectsGit } = matchRecords(task, submission, results);
   const report = submission.workReport?.taskId === task.id ? submission.workReport : undefined;
-  const helpers = task.executionContract?.helperProfileIds ?? [];
   const citations = [...new Set([...submission.artifactRefs, ...submission.checkRefs, ...submission.evidenceRefs])];
   const linked = citations.filter(value => conversationArtifactLink(value) !== undefined || parseSavedFileReference(value) !== undefined);
   const cited = new Set(submission.evidenceRefs);
@@ -200,7 +202,6 @@ export function TaskEvidence({ task, results }: { readonly task: WorkHierarchyIt
   const hasChecks = changes.some(change => change.checks !== undefined) || recorded.length > 0;
   const output = delivery?.output;
   return <div className="work-result">
-    {helpers.length > 0 && <span>Requested helpers · {helpers.map(id => teamAgentLabel(results.agents, id) ?? id).join(", ")}</span>}
     {delivery !== undefined && output !== undefined && <Suspense fallback={<span>Loading files…</span>}>
       <DeliveredFilesCard key={output.outputRevision} delivery={delivery} onOpenFile={path => results.onOpenFile(path, undefined, output)} />
     </Suspense>}

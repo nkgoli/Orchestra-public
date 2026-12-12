@@ -369,6 +369,18 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(bare.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf(), "A todo app."));
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+  await assertUICase("UI-157: importing existing code opens chat, with the guide still available on request", async () => {
+    beginJourney("p1", { land: true });
+    const input = setup(flowOf(), { codeOrigin: "existingFolder", view: "chat" });
+    await render(input);
+    expect(input.go).toHaveBeenCalledExactlyOnceWith("chat");
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+    expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
+    await act(async () => button("Step by step").click());
+    expect(input.go).toHaveBeenLastCalledWith("map");
+    expect(readJourney("p1")).toEqual({ status: "active", skipped: [] });
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("ADR-492/ADR-355: a folder with code can map its code first, which moves the journey to the feature tree", async () => {
     beginJourney("p1");
     const input = setup(flowOf(), { codeOrigin: "existingFolder" });

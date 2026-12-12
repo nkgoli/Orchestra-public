@@ -48,12 +48,33 @@ Each request that changes files posts a **Changes** card in Project Chat. Its st
 | Action | What it does |
 | --- | --- |
 | **Show changed files** | Lists the files the request changed, with line counts. |
-| **Review changes** | Opens a read-only diff. Diffs over 1 MiB or 20,000 lines aren't shown, rather than shown partly. |
+| **Review changes** | Opens a read-only diff with line notes. Use **Browse files** when the patch exceeds 1 MiB or 20,000 lines. |
 | **Show check output** | Shows each check's output for this result. |
 | **Copy identifiers** | Copies the full candidate, commit and branch identifiers, for Git or a bug report. |
 | **Undo request** | Adds one commit that reverses every merge of this request on the project branch. History keeps both the merge and the undo. |
 | **Undo Task** | Adds one commit that reverses what this Task's merges brought into the project branch. The request's other Tasks stay. |
 | **Go back to this result** | Shown when the Task merged later results too, for example after another round of changes. Adds one commit that reverses only those later results and keeps this one. Use it to return to an earlier attempt that was nearly right. |
+
+### Send one review across files
+
+1. Open **Review changes** on the Task’s Changes card. Choose **Browse files** to focus on one file. You can do this even when the full diff exceeds the display limit.
+2. Select an old or new line number, describe the change and choose **Add note**. With the keyboard, Tab to the first line number, use the arrow keys to move and press Enter. Line notes are available in the editor diff for a known Task submission.
+3. Open another file in the same submission and add more notes. Select the review button with your note count to edit or remove any of them.
+4. Expand **Preview one message to Project Chat**. Select **Send review** to send the Agent one message containing the Task, candidate, base and commit, plus the file, side, line number and text of each note. Orchestra leaves your regular chat draft alone.
+
+Notes stay in the open project window. Send or copy them before switching projects or closing Orchestra. If Orchestra sees a newer submission or a reversal, it disables sending from the old diff. Check the new version and add notes at the correct lines. Old line numbers never move to a new commit automatically.
+
+To comment outside a Task diff, select text in a saved file in **Code** and choose **Comment on selection**. The message includes the path, line range and file version. The selected code stays out of the message. Orchestra checks the version of a current file again before sending.
+
+### Compare concurrent edits in Code
+
+If another editor or an agent changed a file since you opened it, **Ctrl+S** keeps your draft and offers **Compare versions**. Compare **Your draft** with **On disk**, or expand the original to see what each version changed. Use the copy button beside a version to keep a separate copy.
+
+- Choose **Reload from disk** to use the current file. **Ctrl+Z** brings back your draft.
+- Choose **Combine changes** to edit a combined draft. Orchestra suggests both edits when it can separate them. If they overlap, start with your draft and bring over the changes you want. Read the result before choosing **Save combined draft**.
+- Choose **Save my draft** to replace the version you reviewed, or **Cancel** to keep editing without writing anything.
+
+If the file changes again during comparison, Orchestra keeps your draft and asks you to check the new version. A deleted file has a separate **Recreate file** action. A partial or read-only file cannot be overwritten here.
 
 ### Undo a change
 
@@ -104,7 +125,19 @@ To ask for a change to one part of the app, point at it instead of describing wh
 
 Select **Point** again, or press **Escape**, to return to the live app. The part you pointed at stays named in the message box. The Agent gets the page, the part and its words with your message. Your message shows **About the app ›** and the part.
 
-The picture shows the page as it loads at that address, not what you did to it. An open menu or text you typed isn't in it, so describe those in words.
+**Point** draws a fresh copy of the page. To show an open menu, a partially filled form or an error that appears only after a click, use **Annotate**.
+
+### Annotate the visible Preview
+
+1. Open the state you want to show. Select **Annotate** beside the Preview address. On Windows, Orchestra captures the visible area of the running app. If it can't capture the frame, you can choose a PNG or JPEG. Orchestra labels that image **Manual screenshot**.
+2. Use **Highlight** to outline the problem, **Redact** to cover private details, or **Crop** to keep just part of the picture. Drag between two corners, or use the arrow keys and press **Enter** at each corner. Hold **Shift** for one-pixel steps. **Undo** reverses the last edit.
+3. Select **Attach to chat** and describe the change in Project Chat. Check that the image is included above your message. The picture stays local until you press **Send**. Only the flattened, edited picture goes with your message.
+
+Editing the picture or choosing **Back to live** removes it from the draft. You can also select **Remove from draft** and continue reviewing.
+
+### Compare a design with the running app
+
+In **Annotate**, select **Compare design**. Choose a saved design, the revision you approved and its screen. The latest save may include newer edits. The reference appears beside the captured app, or above it in a narrow pane. Each image shows its own dimensions. Compare the layout, content and interactions you expected at that size. The reference stays out of your message.
 
 ## Deliverables and evidence
 

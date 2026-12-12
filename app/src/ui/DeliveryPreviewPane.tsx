@@ -1,5 +1,7 @@
 /** Observe the service Preview lifecycle and dock its separate native surface. Probe the rendered document independently of server readiness and attempt one bounded navigation-stall recovery. */
 import {
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -20,6 +22,8 @@ import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { PointPicker } from "./PointPicker.js";
 import { PreviewInViewContext } from "./point-context.js";
 import { pointedElementLabel, previewFocus, type PointableElement, type PreviewSnapshot } from "../core/pointing.js";
+
+const PreviewReview = lazy(() => import("./PreviewReview.js"));
 
 /** ADR-498: a WebView document path the snapshot route accepts; another is left out and the Preview's first page is drawn. */
 const SNAPSHOT_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,511}$/u;
@@ -62,8 +66,37 @@ export function DeliveryPreviewPane({
   // ADR-498: Point draws the running page once and shows it with its elements; the native view gives way to it while it lasts.
   const reportInView = useContext(PreviewInViewContext);
   const [pointing, setPointing] = useState(false);
-  const pointingRef = useRef(pointing);
-  pointingRef.current = pointing;
+  // Capture while the native surface is still visible. Never re-navigate to approximate its state.
+  const [review, setReview] = useState<{ frame?: Blob; at: number; revision?: string }>();
+  const [capturing, setCapturing] = useState(false);
+  const captureRequest = useRef<symbol | undefined>(undefined);
+  const hideSurface = pointing || review !== undefined;
+  const hidden = hideSurface || obscured;
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  useEffect(() => {
+    setCapturing(false);
+    setReview(undefined);
+    return () => { captureRequest.current = undefined; };
+  }, [projectId, previewGeneration, previewState, previewUrl]);
+  const capture = async () => {
+    if (previewGeneration === undefined || obscured || captureRequest.current || busy || hideSurface) return;
+    const request = Symbol();
+    captureRequest.current = request;
+    setCapturing(true);
+    let frame: Blob | undefined;
+    try {
+      const bytes = await webview.capture?.({ projectId, sessionGeneration: previewGeneration });
+      if (bytes?.byteLength) frame = new Blob([bytes], { type: "image/png" });
+    } catch {
+      // Keep a manual screenshot option even if this platform cannot capture its child.
+    }
+    if (captureRequest.current !== request) return;
+    captureRequest.current = undefined;
+    setCapturing(false);
+    setPointed(undefined);
+    setReview({ ...(frame && { frame }), at: Date.now(), revision: projection?.descriptor?.outputRevision });
+  };
   const relayout = useRef<(() => void) | undefined>(undefined);
   const [snapshot, setSnapshot] = useState<{ readonly url: string; readonly page: PreviewSnapshot } | null>();
   const [snapshotAttempt, setSnapshotAttempt] = useState(0);
@@ -122,7 +155,6 @@ export function DeliveryPreviewPane({
 
   useEffect(() => {
     const ready =
-      !obscured &&
       previewState === "ready" &&
       previewGeneration !== undefined &&
       previewUrl !== undefined;
@@ -162,6 +194,88 @@ export function DeliveryPreviewPane({
       };
     };
 
+    // Opening the WebView navigates. Dialogs and local reviews must only change visibility,
+    // or an open form (and its original state before annotation) is lost.
+    let opened = false;
+    let checking = false;
+    let settled = false;
+    let recoveryStartedAt: number | undefined;
+    const loadStartedAt = performance.now();
+    const check = async (bounds: DeliveryPreviewWebviewBounds): Promise<void> => {
+      if (!active || hiddenRef.current) return;
+      if (!opened) {
+        await webview.open({ projectId, sessionGeneration: previewGeneration, url: previewUrl, bounds });
+        if (!active) return;
+        opened = true;
+        if (hiddenRef.current) {
+          // An overlay can appear while the asynchronous native child is being created.
+          await webview.layout({ projectId, sessionGeneration: previewGeneration, bounds, visible: false });
+          return;
+        }
+      }
+      const loaded = await waitForVisibleDocument(webview, projectId, previewGeneration, previewUrl,
+        () => active && !hiddenRef.current, recoveryStartedAt === undefined);
+      if (!active || hiddenRef.current) return;
+      if (loaded.status === "stalled") {
+        recoveryStartedAt = performance.now();
+        void diagnostics?.record({
+          code: "APP_DELIVERY_PREVIEW_WEBVIEW_RECOVERY_STARTED",
+          severity: "warning",
+          reasonCode: loaded.reasonCode,
+          operationId: previewOperationId(projectId, previewGeneration),
+        }).catch(() => undefined);
+        await webview.close(projectId);
+        opened = false;
+        return check(measure() ?? bounds);
+      }
+      settled = true;
+      if (loaded.status === "ready") {
+        if (recoveryStartedAt !== undefined) {
+          void diagnostics?.record({
+            code: "APP_DELIVERY_PREVIEW_WEBVIEW_RECOVERED",
+            severity: "info",
+            operationId: previewOperationId(projectId, previewGeneration),
+            durationMs: boundedRendererDuration(performance.now() - recoveryStartedAt),
+          }).catch(() => undefined);
+        }
+        setFailure(undefined);
+        void diagnostics?.record({
+          code: "APP_DELIVERY_PREVIEW_WEBVIEW_READY",
+          severity: "info",
+          operationId: previewOperationId(projectId, previewGeneration),
+          durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
+        }).catch(() => undefined);
+        return;
+      }
+      setFailure("The WebView2 preview did not load the generated application.");
+      void diagnostics?.record({
+        code: "APP_DELIVERY_PREVIEW_FAILED",
+        severity: "error",
+        reasonCode: loaded.reasonCode,
+        operationId: previewOperationId(projectId, previewGeneration),
+        durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
+      }).catch(() => undefined);
+    };
+    const ensureReady = (bounds: DeliveryPreviewWebviewBounds): void => {
+      if (checking || settled || hiddenRef.current) return;
+      checking = true;
+      void check(bounds).catch((error) => {
+        if (!active) return;
+        settled = true;
+        setFailure("The WebView2 preview surface could not be opened.");
+        void diagnostics?.record({
+          code: "APP_DELIVERY_PREVIEW_FAILED",
+          severity: "error",
+          reasonCode: readinessFailureCode(error),
+          operationId: previewOperationId(projectId, previewGeneration),
+          durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
+        }).catch(() => undefined);
+      }).finally(() => {
+        checking = false;
+        if (active && !settled && !hiddenRef.current) layout();
+      });
+    };
+
     /** Coalesce DOM geometry changes to a frame before sending generation-bound layout updates. */
     const layout = (): void => {
       if (!active || layoutPending) return;
@@ -171,95 +285,19 @@ export function DeliveryPreviewPane({
         frame = undefined;
         const bounds = measure();
         if (bounds === undefined) return;
+        ensureReady(bounds);
+        if (!opened) return;
         void webview.layout({
           projectId,
           sessionGeneration: previewGeneration,
           bounds,
-          visible: !pointingRef.current,
+          visible: !hiddenRef.current,
         }).catch(() => undefined);
       });
     };
     relayout.current = layout;
     const bounds = measure();
-    if (bounds !== undefined) {
-      const loadStartedAt = performance.now();
-
-      /** Open the projected session URL and then probe the expected document path, optionally detecting repeated navigation timeouts. */
-      const openAndWait = async (
-        openBounds: DeliveryPreviewWebviewBounds,
-        detectNavigationStall: boolean,
-      ) => {
-        await webview.open({
-          projectId,
-          sessionGeneration: previewGeneration,
-          url: previewUrl,
-          bounds: openBounds,
-        });
-        return waitForVisibleDocument(
-          webview,
-          projectId,
-          previewGeneration,
-          previewUrl,
-          () => active,
-          detectNavigationStall,
-        );
-      };
-
-      void (async () => {
-        let loaded = await openAndWait(bounds, true);
-        if (!active) return;
-        if (loaded.status === "stalled") {
-          const recoveryStartedAt = performance.now();
-          void diagnostics?.record({
-            code: "APP_DELIVERY_PREVIEW_WEBVIEW_RECOVERY_STARTED",
-            severity: "warning",
-            reasonCode: loaded.reasonCode,
-            operationId: previewOperationId(projectId, previewGeneration),
-          }).catch(() => undefined);
-          await webview.close(projectId);
-          if (!active) return;
-          loaded = await openAndWait(measure() ?? bounds, false);
-          if (!active) return;
-          if (loaded.status === "ready") {
-            void diagnostics?.record({
-              code: "APP_DELIVERY_PREVIEW_WEBVIEW_RECOVERED",
-              severity: "info",
-              operationId: previewOperationId(projectId, previewGeneration),
-              durationMs: boundedRendererDuration(performance.now() - recoveryStartedAt),
-            }).catch(() => undefined);
-          }
-        }
-        if (loaded.status === "ready") {
-          setFailure(undefined);
-          void diagnostics?.record({
-            code: "APP_DELIVERY_PREVIEW_WEBVIEW_READY",
-            severity: "info",
-            operationId: previewOperationId(projectId, previewGeneration),
-            durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
-          }).catch(() => undefined);
-          return;
-        }
-        setFailure("The WebView2 preview did not load the generated application.");
-        void diagnostics?.record({
-          code: "APP_DELIVERY_PREVIEW_FAILED",
-          severity: "error",
-          reasonCode: loaded.reasonCode,
-          operationId: previewOperationId(projectId, previewGeneration),
-          durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
-        }).catch(() => undefined);
-      })().catch((error) => {
-        if (active) {
-          setFailure("The WebView2 preview surface could not be opened.");
-          void diagnostics?.record({
-            code: "APP_DELIVERY_PREVIEW_FAILED",
-            severity: "error",
-            reasonCode: readinessFailureCode(error),
-            operationId: previewOperationId(projectId, previewGeneration),
-            durationMs: boundedRendererDuration(performance.now() - loadStartedAt),
-          }).catch(() => undefined);
-        }
-      });
-    }
+    if (bounds) ensureReady(bounds);
     const resize = new ResizeObserver(layout);
     if (host.current !== null) resize.observe(host.current);
     const workspace = host.current?.closest<HTMLElement>(".factory-workspace");
@@ -277,16 +315,16 @@ export function DeliveryPreviewPane({
       window.removeEventListener("scroll", layout, true);
       void webview.close(projectId).catch(() => undefined);
     };
-  }, [diagnostics, obscured, previewGeneration, previewState, previewUrl, projectId, webview]);
+  }, [diagnostics, previewGeneration, previewState, previewUrl, projectId, webview]);
 
   // ADR-498: Point hides the native view and shows the picture; turning it off lays the live view out again where it was.
   useEffect(() => {
-    if (pointing && previewGeneration !== undefined) {
+    if (hidden && previewGeneration !== undefined) {
       void webview.layout({ projectId, sessionGeneration: previewGeneration, bounds: { x: 0, y: 0, width: 1, height: 1 }, visible: false })
         .catch(() => undefined);
     }
     relayout.current?.();
-  }, [pointing, previewGeneration, projectId, webview]);
+  }, [hidden, previewGeneration, projectId, webview]);
   useEffect(() => {
     if (!canPoint) setPointing(false);
   }, [canPoint]);
@@ -346,16 +384,24 @@ export function DeliveryPreviewPane({
           className="delivery-preview__reload"
           aria-label={busy ? "Reloading preview" : "Reload preview"}
           title={busy ? "Reloading preview" : "Reload preview"}
-          disabled={busy}
+          disabled={busy || capturing || review !== undefined}
           onClick={() => void start("restart")}
         >
           <FactoryIcon name="refresh" size={15} />
         </button>
-        {canPoint && (
-          <button type="button" className="delivery-preview__point" aria-pressed={pointing}
+        {canPoint && review === undefined && (
+          <button type="button" className="delivery-preview__point" disabled={capturing} aria-pressed={pointing}
             title={pointing ? "Back to the live app; the part you pointed at stays named in the message box"
-              : "Point at a part of the app, then say what to change in the message box"}
+              : "Point at an element in a fresh page render. To mark the exact visible state, use Annotate."}
             onClick={() => setPointing((on) => !on)}>Point</button>
+        )}
+        {state === "ready" && !pointing && (
+          <button type="button" className="delivery-preview__review"
+            disabled={busy || capturing || obscured}
+            title={review ? "Close the review and discard its local image" : "Capture the visible Preview to mark it up or compare with a saved design"}
+            onClick={() => review ? setReview(undefined) : void capture()}>
+            {capturing ? "Capturing…" : review ? "Back to live" : "Annotate"}
+          </button>
         )}
         <input
           type="text"
@@ -368,7 +414,7 @@ export function DeliveryPreviewPane({
       {failure !== undefined && (
         <div className="delivery-preview__failure" role="alert">
           <p>{failure}</p>
-          <button type="button" onClick={() => void start("restart")}>
+          <button type="button" disabled={busy || capturing || review !== undefined || obscured} onClick={() => void start("restart")}>
             Try again
           </button>
         </div>
@@ -378,9 +424,15 @@ export function DeliveryPreviewPane({
         {projection?.state === "ready" ? (
           <div
             ref={host}
-            className={`delivery-preview__webview-host${pointing ? " delivery-preview__webview-host--pointing" : ""}`}
-            aria-label={pointing ? "The generated application, to point at" : "Live generated application preview"}
+            className={`delivery-preview__webview-host${hideSurface ? " delivery-preview__webview-host--pointing" : ""}`}
+            aria-label={review ? "Preview review" : pointing ? "The generated application, to point at" : "Live generated application preview"}
           >
+            {review && (
+              <Suspense fallback={<p role="status">Opening local review…</p>}>
+                <PreviewReview frame={review.frame} at={review.at} revision={review.revision} />
+              </Suspense>
+            )}
+            {pointing && <p className="delivery-preview__fresh">Fresh page render · Use Annotate to capture the live view.</p>}
             {pointing && (snapshot === undefined
               ? <p className="delivery-preview__point-state" role="status">Drawing the page to point at…</p>
               : snapshot === null

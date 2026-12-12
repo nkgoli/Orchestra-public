@@ -8,7 +8,7 @@ import {
   readinessFailureCode,
 } from "../DeliveryPreviewPane.js";
 import { assertUICase } from "../../tests/scenario-case.js";
-import { PreviewInViewContext } from "../point-context.js";
+import { PreviewDesigns, PreviewInViewContext } from "../point-context.js";
 
 let container: HTMLDivElement;
 
@@ -44,6 +44,7 @@ const readyDocumentReadiness = {
 };
 
 const scenarioFixture0 = () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -516,16 +517,16 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
             await Promise.resolve();
           });
 
+        await render(true);
+        expect(webview.open).not.toHaveBeenCalled();
         await render(false);
         expect(webview.open).toHaveBeenCalledTimes(1);
-
         await render(true);
-        expect(webview.layout).toHaveBeenLastCalledWith(
-          expect.objectContaining({ visible: false }),
-        );
-
+        expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
         await render(false);
-        expect(webview.open).toHaveBeenCalledTimes(2);
+        expect(webview.open).toHaveBeenCalledTimes(1);
+        expect(webview.close).not.toHaveBeenCalled();
+        expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   }
 
@@ -599,5 +600,106 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
     });
     expect(container.querySelector(".delivery-preview__point")).toBeNull();
     expect(reported.at(-1)).toBeUndefined();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: review captures only on request, flattens edits locally and compares a pinned saved design", async () => {
+    await import("../PreviewReview.js");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const client = {
+      observe: vi.fn(async () => ready), start: vi.fn(async () => ready), restart: vi.fn(async () => ready),
+      stop: vi.fn(async () => ({ ...ready, state: "stopped" as const, url: undefined })), snapshot: vi.fn(),
+    };
+    const webview = {
+      open: vi.fn(async () => undefined), layout: vi.fn(async () => undefined),
+      setShellObscured: vi.fn(async () => undefined), close: vi.fn(async () => undefined),
+      capture: vi.fn().mockResolvedValueOnce(new Uint8Array([1, 2, 3]).buffer).mockRejectedValue(new Error("unavailable")),
+      probeReadiness: vi.fn(async () => readyDocumentReadiness),
+    };
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 600, height: 400, close })));
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => "blob:design"), revokeObjectURL: vi.fn(),
+    }));
+    const context = { clearRect: vi.fn(), drawImage: vi.fn(), fillRect: vi.fn(), strokeRect: vi.fn() };
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => callback(new Blob(["clean"])));
+    const reported = vi.fn();
+    const screenImage = vi.fn(async () => new Blob(["design"]));
+    const load = Object.assign(vi.fn(async (name: string, revision: number) => ({
+      name, revision, screens: [{ id: "home", title: "Home" }, { id: "cart", title: "Cart" }],
+      history: [{ revision: 4 }, { revision: 3 }],
+    } as unknown as import("../../core/project-designs.js").ProjectDesignView)), { screenImage });
+    const button = (name: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent === name)!;
+    const click = async (name: string) => { await act(async () => { button(name).click(); }); };
+    const render = (obscured: boolean) => act(async () => {
+        root.render(<PreviewInViewContext.Provider value={reported}>
+          <PreviewDesigns.Provider value={{ load, attach: true, designs: [
+            { name: "shop", title: "Shop", revision: 4, screens: 2, savedBy: "human", savedAt: "" },
+          ] }}>
+            <DeliveryPreviewPane projectId="project:one" client={client} webview={webview} obscured={obscured} onOpenEvidence={vi.fn()} />
+          </PreviewDesigns.Provider>
+        </PreviewInViewContext.Provider>);
+      });
+    try {
+      await render(false);
+      expect(webview.capture).not.toHaveBeenCalled();
+      expect(load).not.toHaveBeenCalled();
+      await click("Annotate");
+      expect(webview.capture).toHaveBeenCalledWith({ projectId: "project:one", sessionGeneration: 3 });
+      expect(client.snapshot).not.toHaveBeenCalled();
+      expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+      expect(container.textContent).toContain("Visible Preview");
+      expect(encode).not.toHaveBeenCalled();
+      await click("Compare design");
+      expect(screenImage).toHaveBeenCalledWith("shop", 4, "home", expect.any(AbortSignal));
+      for (const [index, value] of [[1, "3"], [2, "cart"]] as const) {
+        await act(async () => {
+          const select = container.querySelectorAll("select")[index]!;
+          select.value = value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      }
+      expect(screenImage).toHaveBeenLastCalledWith("shop", 3, "cart", expect.any(AbortSignal));
+      expect(container.textContent).toContain("Design · revision 3");
+      const canvas = container.querySelector("canvas")!;
+      const mark = async (name: string) => {
+        await click(name);
+        for (const key of ["Enter", "ArrowRight", "ArrowDown", "Enter"]) {
+          await act(async () => { canvas.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
+        }
+      };
+      await mark("Redact");
+      expect(context.fillRect).toHaveBeenCalledWith(0, 0, 10, 10);
+      await mark("Crop");
+      expect([canvas.width, canvas.height]).toEqual([10, 10]);
+      expect(encode).not.toHaveBeenCalled();
+      await click("Attach to chat");
+      expect(encode).toHaveBeenCalledOnce();
+      const staged = reported.mock.calls.at(-1)![0];
+      expect((await staged.prepare()).frame.size).toBe(5);
+      await render(true);
+      await render(false);
+      expect(webview.open).toHaveBeenCalledOnce();
+      expect(webview.close).not.toHaveBeenCalled();
+      expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+      expect(container.querySelector("canvas")).toBe(canvas);
+      expect(reported.mock.calls.at(-1)![0]).toBe(staged);
+      client.observe.mockRejectedValueOnce(new Error("unavailable"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(button("Try again").disabled).toBe(true);
+      await click("Try again");
+      expect(client.restart).not.toHaveBeenCalled();
+      await click("Undo");
+      expect([canvas.width, canvas.height]).toEqual([600, 400]);
+      expect(await staged.prepare()).toHaveProperty("refused");
+      expect(reported).toHaveBeenLastCalledWith(undefined);
+      await click("Back to live");
+      expect(button("Try again").disabled).toBe(false);
+      expect(close).toHaveBeenCalled();
+      expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
+      await click("Annotate");
+      expect(container.textContent).toContain("Choose a manual screenshot");
+      expect(client.snapshot).not.toHaveBeenCalled();
+    } finally { getContext.mockRestore(); encode.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 }, 120_000);

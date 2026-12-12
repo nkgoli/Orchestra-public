@@ -24,6 +24,7 @@ export * from "./human-command-owner.js";
 export * from "./consultant-response-owner.js";
 export * from "./subagent-turn-slots.js";
 export * from "./task-helpers.js";
+export { readTaskExecution } from "./task-execution-projection.js";
 export * from "./project-settlement-queue.js";
 export * from "./subagent-inbox.js";
 

@@ -302,6 +302,10 @@
 
 /* A new project's starters sit in the same flyout, without a card of their own. */
 .action-flyout--welcome { padding-top: 12px; }
+.action-flyout--welcome .factory-chat__welcome-change {
+  color: var(--o-accent);
+  border-color: currentColor;
+}
 .action-flyout--welcome .factory-chat__welcome-card {
   width: auto;
   padding: 0;

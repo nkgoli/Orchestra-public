@@ -423,8 +423,12 @@ export async function verifyContract() {
       const request = { projectId: registered.id, projectRevision: registered.revision, ownerId: owner.id + ".sub-0123456789ab",
         bindingDigest: providerProfileDigest(binding), profileId: owner.id, workItemId: "task:owner", attemptId: "attempt:owner",
         mode: "implement", instructions: "Fix the lookup.", timeoutMs: 30000, signal: t.signal, assertCurrent() {} };
-      const opened = [], probes = [];
+      const opened = [], probes = [], measurements = [];
       const executor = new ProjectTeamCodingAgentExecutor({
+        diagnostics: { async record(event) {
+          if (event.code === "TASK_HELPER_TURN") measurements.push(event);
+          return { diagnosticId: "diagnostic:test" };
+        } },
         executionRoot: root, now: () => registered.updatedAt, loadProject: async () => registered, profile, parentEnvironment: {},
         executionBackendAvailable: () => true,
         providerBindingAvailable: async id => { probes.push(id); return id === owner.providerProfileId; },
@@ -444,7 +448,17 @@ export async function verifyContract() {
         await assert.rejects(executor.implementForOwner({ ...jobs[0], ownerId: manager.id }), /TASK_HELPER_BINDING_CHANGED/);
       assert.equal(opened.length, 0);
       probes.length = 0;
+      assert.deepEqual(measurements, [], "rejected bindings never count as helper starts");
       await Promise.all(jobs.map(job => executor.implementForOwner(job)));
+      assert.equal(measurements.length, 4);
+      assert.equal(new Set(measurements.map(event => event.runId)).size, 2);
+      for (const event of measurements) {
+        assert.equal(event.operationId, owner.id);
+        assert.equal(event.workItemId, request.workItemId);
+        assert.equal(event.stage, "implement");
+        assert.equal(event.durationMs === undefined, event.outcome === "started");
+        assert.doesNotMatch(JSON.stringify(event), /Fix the lookup|Check edge conditions|Done\.|lib\//);
+      }
       assert.deepEqual(probes, [owner.providerProfileId, owner.providerProfileId], "each helper resolves the owner only once");
       assert.deepEqual(new Set(opened.map(config => config.cwd)), new Set(copies));
       assert.notEqual(opened[0].authority.attemptId, opened[1].authority.attemptId);

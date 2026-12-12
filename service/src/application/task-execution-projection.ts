@@ -1,0 +1,79 @@
+import type { DiagnosticQueryOutcome, DiagnosticTraceQueryPort } from "../ports/index.js";
+
+type Interval = { start: number; end: number };
+// The transport checks the assembled result against the versioned response type.
+type Helper = {
+  profileId: string;
+  mode: "analyze" | "implement" | "investigate";
+  outcome: "started" | "succeeded" | "failed" | "cancelled";
+  durationMs?: number;
+};
+const identifier = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u.test(value);
+const duration = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER / 1000;
+
+/** Elapsed time covered by the observations. Concurrent work and nested preparation steps count once. */
+function covered(intervals: Interval[]): number {
+  let through = -Infinity, total = 0;
+  for (const { start, end } of intervals.sort((a, b) => a.start - b.start)) {
+    total += Math.max(0, end - Math.max(through, start));
+    through = Math.max(through, end);
+  }
+  return total;
+}
+
+/** Only the requested Task's closed timing vocabulary crosses the HTTP boundary. */
+export function taskExecutionProjection(projectId: string, taskId: string, page: DiagnosticQueryOutcome) {
+  if (page.status !== "ok") return { projectId, taskId, helpers: [], partial: true };
+  const setup: Interval[] = [], execution: Interval[] = [];
+  const turns = { count: 0, modelMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 0 };
+  const helpers = new Map<string, Helper>();
+  const seen = new Set<string>();
+  let partial = page.truncatedScan || !!page.nextCursor || !!page.omittedUnsafeRecords;
+  for (const { fields, code, observedAt, diagnosticId } of page.records) {
+    if (fields["projectId"] !== projectId || fields["workItemId"] !== taskId) continue;
+    if (diagnosticId && seen.has(diagnosticId)) continue;
+    if (diagnosticId) seen.add(diagnosticId);
+    const end = Date.parse(observedAt), ms = fields["durationMs"], outcome = fields["outcome"];
+    if (code === "TASK_HELPER_TURN") {
+      const key = fields["runId"], profileId = fields["operationId"], mode = fields["stage"];
+      if (!identifier(profileId) || !identifier(key) || (mode !== "analyze" && mode !== "implement" && mode !== "investigate")) continue;
+      if (helpers.has(key) && helpers.get(key)?.outcome !== "started") continue;
+      if (outcome === "started") {
+        helpers.set(key, { profileId, mode, outcome });
+      } else if (outcome === "succeeded" || outcome === "failed" || outcome === "cancelled") {
+        helpers.set(key, { profileId, mode, outcome, ...(duration(ms) ? { durationMs: ms } : {}) });
+        if (duration(ms) && Number.isFinite(end)) execution.push({ start: end - ms, end });
+      }
+      continue;
+    }
+    if (!Number.isFinite(end) || !duration(ms)) continue;
+    if (code === "TASK_WORKSPACE_PREPARATION_STAGE" && (outcome === "succeeded" || outcome === "failed")) {
+      setup.push({ start: end - ms, end });
+    } else if (code === "ACP_TURN_TIMING") {
+      const counters = fields["counters"] as Record<string, unknown> | undefined;
+      const values = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs"].map(key => counters?.[key]);
+      if (!values.every(duration) || values.reduce((total, x) => total + x, 0) !== ms) {
+        partial = true;
+        continue;
+      }
+      execution.push({ start: end - ms, end });
+      turns.count++;
+      turns.modelMs += values[0]! + values[1]!;
+      turns.toolWaitMs += values[2]!;
+      turns.permissionWaitMs += values[3]!;
+      turns.quietMs += values[4]!;
+    }
+  }
+  return { projectId, taskId, partial, helpers: [...helpers.values()],
+    ...(execution.length || setup.length ? { observedMs: covered([...setup, ...execution]) } : {}),
+    ...(setup.length ? { preparationMs: covered(setup) } : {}), ...(turns.count ? { turns } : {}) };
+}
+
+/** Retained records are read on explicit request only. Never scan a checkout or infer execution from an assignment. */
+export async function readTaskExecution(reader: DiagnosticTraceQueryPort, projectId: string, taskId: string) {
+  const page = await reader.query({ projectId, workItemId: taskId, component: "sidecar", limit: 500,
+    recentTaskCodes: ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"] });
+  return taskExecutionProjection(projectId, taskId, page);
+}

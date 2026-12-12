@@ -29,6 +29,7 @@ export interface TaskTokenBudgetRouteDependencies {
   };
   /** The service-authored usage and budget view for one Task. */
   taskUsage(scope: { readonly tenantId: string; readonly projectId: string; readonly taskId: string }): Promise<TaskUsageProjection>;
+  taskExecution(projectId: string, taskId: string): Promise<import("@orchestra/schemas/wire/task-execution").TaskExecutionView>;
   /** Grant tokens and resume the exact paused Task under the human's authority. */
   continueTask(input: { readonly projectId: string; readonly workItemId: string; readonly tokens: unknown;
     readonly subjectId: string; readonly correlationId: string; readonly idempotencyKey: string }): Promise<TaskTokenBudgetContinueResult>;
@@ -70,6 +71,12 @@ export function registerTaskTokenBudgetRoutes(server: FastifyInstance, dependenc
       expectedVersion: Number(body["expectedVersion"]), taskTokenLimit: body["taskTokenLimit"],
       ...(body["executionRequestLimit"] === undefined ? {} : { executionRequestLimit: body["executionRequestLimit"] }),
       ...(body["useDefaultExecutionRequestLimit"] === undefined ? {} : { useDefaultExecutionRequestLimit: body["useDefaultExecutionRequestLimit"] }) }));
+  });
+  server.get("/projects/:projectId/tasks/:workItemId/execution", async (request) => {
+    const { projectId, workItemId } = taskParams(request);
+    await authorize(request, projectId);
+    if (Object.keys(object(request.query ?? {})).length > 0) throw invalid();
+    return dependencies.taskExecution(projectId, workItemId);
   });
   server.get("/projects/:projectId/tasks/:workItemId/usage", async (request) => {
     const { projectId, workItemId } = taskParams(request);

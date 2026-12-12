@@ -74,6 +74,7 @@ const permittedCommands = [
   "diagnostics_reveal",
   "delivery_preview_webview_open",
   "delivery_preview_webview_probe_readiness",
+  "delivery_preview_webview_capture",
   "delivery_preview_webview_layout",
   "delivery_preview_webview_set_shell_obscured",
   "delivery_preview_webview_close",
@@ -119,13 +120,26 @@ for (const [file, source, command] of [
   }
 }
 
+// Visible-frame review has one fixed read-only PNG operation on the generated app child.
+// Keep capture out of the readiness probe, lifecycle hooks and all automation.
+const capture = deliveryPreviewNativeSource.match(/fn capture_visible_frame\(child: tauri::Webview\)[\s\S]*?\n\}/u)?.[0] ?? "";
+const request = deliveryPreviewNativeSource.match(/pub async fn delivery_preview_webview_capture\([\s\S]*?\n\}/u)?.[0] ?? "";
+if (!capture.includes("CapturePreviewCompletedHandler") ||
+    (capture.match(/\.CapturePreview\(/gu) ?? []).length !== 1 ||
+    /ExecuteScript|CallDevToolsProtocolMethod|Navigate\(|\.eval\(/u.test(capture) ||
+    deliveryPreviewNativeSource.replace(capture, "").includes("CapturePreview") ||
+    !request.includes('webview.label() != "main"') || !request.includes(".get_webview(PREVIEW_LABEL)") ||
+    !request.includes("request: PreviewReadinessRequest") ||
+    (request.match(/visible_instance\(&state, &request\)/gu) ?? []).length !== 2) {
+  violations.push("app/src-tauri/src/delivery_preview.rs: only the current visible Preview may be captured for local review");
+}
+
 for (const retiredPreviewAutomation of [
   "PreviewControlOperation",
   "PreviewControlRequest",
   "PreviewExpectation",
   "TargetAction",
   "accessibility_snapshot_script",
-  "CapturePreviewCompletedHandler",
   "RESET_STORAGE_SCRIPT",
   "data-orchestra-target",
 ]) {

@@ -195,6 +195,10 @@ export function createTauriShell(): ShellPorts {
         await invoke("delivery_preview_webview_close", { projectId });
       },
 
+      /** Capture only the visible generated application's native child. */
+      async capture(request) {
+        return await invoke<ArrayBuffer>("delivery_preview_webview_capture", { request });
+      },
       /** Read bounded native document state for the exact Preview generation. */
       async probeReadiness(request) {
         return await invoke("delivery_preview_webview_probe_readiness", { request });
