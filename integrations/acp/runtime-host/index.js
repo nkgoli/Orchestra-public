@@ -37,6 +37,7 @@ import {
 } from "./turn-result.js";
 import {
   SessionPreparationFailure,
+  sessionPreparationTimer,
   withSessionPreparationDiagnostics,
 } from "./session-preparation-diagnostics.js";
 import {
@@ -409,6 +410,7 @@ async function dispatch(method, rawParams) {
 
 /** Bind the native session to its checkout and exact preferences, verify HTTP MCP support and preserve required retained context. */
 async function startSession(params) {
+  const timing = sessionPreparationTimer();
   const sessionKey = requiredText(params.sessionKey, "sessionKey");
   const cwd = path.resolve(requiredText(params.cwd, "cwd"));
   const mode = params.sessionMode === "oneshot" ? "oneshot" : "persistent";
@@ -448,6 +450,7 @@ async function startSession(params) {
         previousCwd: process.env.ORCHESTRA_ACP_PREVIOUS_CWD, currentCwd: cwd,
       }, mode),
   };
+  timing.mark("sessionLookupMs");
   // A catalog that was unreadable at host start gets one short, bounded retry
   // so a new session can include it; failure leaves the owned tools unchanged.
   // Copilot receives its descriptors once through its startup config file.
@@ -457,6 +460,7 @@ async function startSession(params) {
     // OpenCode reads its catalog at adapter startup, after this bounded retry.
     // models.list never creates an OpenCode adapter; its model inventory belongs to the provider.
     if (Object.hasOwn(OPEN_CODE_PROVIDERS, agent)) openCodeAdapterArguments();
+    timing.mark("catalogRetryMs");
   }
   const existing = sessions.get(sessionKey);
   if (existing) {
@@ -477,15 +481,19 @@ async function startSession(params) {
   }
   const ensured = await withSessionPreparationDiagnostics("ensure", () =>
     runtime.ensureSession(ensureOptions));
+  timing.mark("sessionEnsureMs");
   await requireHttpMcpSupport(runtime, sessionStore, ensured, runtimeMcpServers);
+  timing.mark("mcpSupportCheckMs");
   const handle = await applySessionPreferences(
     ensured,
     ensureOptions,
     requested,
   );
+  timing.mark("sessionPreferencesMs");
   const features = await nativeSteeringFeatures(handle);
+  timing.mark("steeringCheckMs");
   sessions.set(sessionKey, { cwd, handle, features, mode });
-  return sessionResult(sessionKey, handle, features);
+  return { ...sessionResult(sessionKey, handle, features), preparationTiming: timing.counters };
 }
 
 /** Reserve the identity before the first asynchronous injection decision. Both

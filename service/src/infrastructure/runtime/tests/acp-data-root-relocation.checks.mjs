@@ -192,6 +192,44 @@ await assertContractCase("FR-RUNTIME-008/NFR-REL-001/ADR-388: excess operation r
   assert.equal(await reportRuntimeOperationReceipts(root, onWarning), 1, "an unreadable receipt counts as unknown instead of refusing");
 });
 
+await assertContractCase("FR-RUNTIME-008: parallel retry inventory retains archived and unresolved receipts across every batch", { timeout: 15_000 }, async t => {
+  const root = await recoveryInventoryFixture(t);
+  const pending = { schemaVersion: "orchestra.acp-proxy-operation.v1", state: "dispatching",
+    kind: "submission", attemptId: binding.attemptId, requestIdentityHash: hash("request") };
+  let archived;
+  for (let index = 0; index < 18; index++) {
+    const directory = join(root, index.toString(16).padStart(32, "0"), "runtime-service");
+    await mkdir(directory, { recursive: true });
+    const current = index === 17 ? { ...binding, attemptId: "other" } : binding;
+    await writeFile(join(directory, "connection.json"), JSON.stringify({ schemaVersion: "orchestra.acp-runtime-service.v1", binding: current }));
+    await writeFile(join(directory, `operation-${uuid}.json`), JSON.stringify({ ...pending, requestDigest: hash(index) }));
+    if (index === 16) {
+      archived = directory + "-archive-" + uuid;
+      await mkdir(archived);
+      await writeFile(join(archived, "connection.json"), JSON.stringify({ schemaVersion: "orchestra.acp-runtime-service.v1", binding }));
+      await writeFile(join(archived, `operation-${uuid}.json`), "malformed receipt");
+    }
+  }
+  const warnings = [], lookups = [], joined = Promise.withResolvers();
+  let active = 0, peak = 0;
+  const count = await reportAttemptOperationReceipts(root, binding.attemptId, (code, counters) => warnings.push({ code, counters }),
+    async actual => {
+      lookups.push(actual);
+      peak = Math.max(peak, ++active);
+      if (active === 2) joined.resolve();
+      await joined.promise;
+      active--;
+      return [{ binding, requestIdentityHash: pending.requestIdentityHash, requestDigest: hash(0) }];
+    });
+  assert.ok(peak > 1 && peak <= 8);
+  assert.equal(active, 0);
+  assert.deepEqual(lookups, Array(17).fill(binding), "no lookup for an unrelated attempt");
+  assert.equal(count, 17, "one exact proof plus sixteen unproven operations and one malformed archive receipt");
+  assert.deepEqual(warnings, [{ code: "ACP_RUNTIME_MCP_OUTCOME_UNKNOWN", counters: { unknownOperations: count } }]);
+  await writeFile(join(archived, "connection.json"), "x".repeat(4097));
+  await assert.rejects(reportAttemptOperationReceipts(root, binding.attemptId), /ACP_RUNTIME_DESCRIPTOR_INVALID/u);
+});
+
 await assertContractCase("FR-RUNTIME-008/NFR-REL-001/ADR-388: excess runtime inventories warn without hiding an archived unknown effect", async t => {
   const root = await recoveryInventoryFixture(t);
   const attempts = join(root, "attempts");

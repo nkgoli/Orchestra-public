@@ -1273,10 +1273,7 @@ export async function startSidecar(
       };
     },
   };
-  const readSnapshotEvents = createProjectSnapshotEventReader({ events });
-  // Recovery never reserves the foreground reader's per-project queue or keeps
-  // a second copy of room history; its chat read has its own existing authority.
-  const readRecoverySnapshotEvents = createProjectSnapshotEventReader({ events, activityCapacity: 1, retainChannelHistory: false, retainActivity: false });
+  const { readSnapshotEvents, readRecoverySnapshotEvents } = createActivationSnapshotReaders({ events });
   const cockpitReadModels = new CockpitReadModels();
   // ADR-346: the agents' own MCP servers each project uses and blocks.
   const executionControl = new AgentExecutionControlService({ tenantId: TENANT_ID, events, now: () => new Date().toISOString(),
@@ -7725,7 +7722,9 @@ export async function startSidecar(
       }
       const latest = (await loadRegistry()).projects.find(value => value.id === projectId);
       if (latest?.revision !== project.revision) throw new Error("PROJECT_RUNTIME_TEAM_CHANGED");
-      if (activatedProjects.get(projectId) !== project.revision) {
+      // The UI becomes ready before activation releases retained inputs.
+      // Explicit retry must join that release before taking its queue snapshot.
+      if (activatedProjects.get(projectId) !== project.revision || projectActivationRuns.has(projectId)) {
         // Retry is an explicit request to start this project. Restore that
         // authority before Manager preparation so its MCP catalog capability
         // can resolve the project after a sidecar restart, then wait for the
@@ -7988,6 +7987,7 @@ export async function startSidecar(
 
   /** Rebuild missing decision attention from owned work, chat and approval records, yielding at recovery checkpoints without dispatching execution. */
   const reconcileInterruptedWork = async (projectId: string, checkpoint: (step: number) => Promise<void>): Promise<void> => {
+    const timing = startupStageTimer();
     const project = (await loadRegistry()).projects.find(item => item.id === projectId);
     if (project === undefined) return;
     {
@@ -8012,6 +8012,7 @@ export async function startSidecar(
       try {
         await checkpoint(0);
         const interrupted = await reconcileInterruptedCodingWork(project.id);
+        timing.mark("interruptedWorkMs");
         await checkpoint(1);
         const authority = {
           tenantId: TENANT_ID,
@@ -8031,6 +8032,7 @@ export async function startSidecar(
         // ADR-343: an undo whose message was not written is announced; Git is not read at startup (ADR-224).
         stage = "startupRecovery:requestUndo";
         await requestUndos.reconcile(project.id, (await readRecoverySnapshotEvents({ projectId: project.id, activityLimit: 1 })).events);
+        timing.mark("stateRecoveryMs");
         await checkpoint(2);
         stage = "startupRecovery:projectRoom";
         const channel = await collaboration.readChannel(
@@ -8052,6 +8054,7 @@ export async function startSidecar(
           .filter(group => group.managerId === project.team.manager?.id);
         const managedWorkIds = new Set(managedGroups.flatMap(group => group.workItemIds));
         const managedSubmissionIds = new Set(managedGroups.flatMap(group => group.workItemIds.filter(id => !group.manualWorkItemIds.includes(id))));
+        timing.mark("roomProjectionMs");
         let roomEntriesSinceCheckpoint = 0;
         for (const message of channel?.messages ?? []) {
           if (++roomEntriesSinceCheckpoint === 64) { await checkpoint(2); roomEntriesSinceCheckpoint = 0; }
@@ -8162,6 +8165,7 @@ export async function startSidecar(
         stage = "startupRecovery:stalledTask";
         stalledTasks = await recoverStalledTaskAttention(project, interrupted,
           recoveryAttention, checkpoint);
+        timing.mark("attentionRecoveryMs");
         await checkpoint(3);
         stage = "startupRecovery:commandReceiptRead";
         operationId = `project-reconciliation:${project.id}`;
@@ -8183,6 +8187,7 @@ export async function startSidecar(
             recoveryJira,
           );
         }
+        timing.mark("commandReceiptsMs");
         await recordDiagnostic(options.diagnostics, {
           severity: "info",
           code: "PROJECT_STARTUP_RECONCILIATION_COMPLETED",
@@ -8192,7 +8197,9 @@ export async function startSidecar(
           operationId: `project-reconciliation:${project.id}`,
           correlationId,
           outcome: "succeeded",
+          durationMs: timing.elapsed(),
           counters: {
+            ...timing.counters,
             messagesVisited,
             interruptedWork: interrupted.length,
             existingAttention,
@@ -8215,7 +8222,9 @@ export async function startSidecar(
           outcome: "failed",
           reasonCode: safeReasonCode(error),
           retryable: true,
+          durationMs: timing.elapsed(),
           counters: {
+            ...timing.counters,
             messagesVisited,
             existingAttention,
             recreatedAttention,
@@ -8480,7 +8489,9 @@ export async function startSidecar(
     projectId: string,
     recovery: { readonly managerFailureAfterTeamChange?: boolean } = {},
   ): Promise<void> => {
+    const timing = startupStageTimer();
     await startupRecovery.ensure(projectId);
+    timing.mark("recoveryWaitMs");
     const current = await loadRegistry();
     const project = current.projects.find(({ id }) => id === projectId);
     if (project === undefined) throw new Error("PROJECT_REGISTRY_SCOPE_MISSING");
@@ -8494,12 +8505,15 @@ export async function startSidecar(
 
     const activation = (async () => {
       await Promise.all([mcpProjects.start(projectId), projectApproval.read(projectId)]);
+      timing.mark("bindingsMs");
       if (project.team.manager !== undefined) {
         await managerTurns?.refreshInstalledRuntimes?.(projectId, project.team.manager.id, { deferOtherProfiles: true });
       }
+      timing.mark("runtimeDiscoveryMs");
       if (managerTurns?.prepare !== undefined && project.team.manager !== undefined) {
         await prepareManagerCommunication(projectId, "PROJECT_ROSTER_RUNTIME_NOT_READY");
       }
+      timing.mark("managerPreparationMs");
       const latest = await loadRegistry();
       if (closing || requestedProjectActivations.get(projectId) !== project.revision || !latest.projects.some(
         ({ id, revision }) =>
@@ -8525,6 +8539,7 @@ export async function startSidecar(
         .filter(({ command }) => command["commandKind"] === "humanTaskReply" && command["actorId"] === SUBJECT_ID);
       const recoveringTasks = new Set(await queueCurrentTaskRecovery(project, channel,
         new Set(replyCommands.map(({ command }) => (command["envelope"] as unknown as HumanTaskFollowupEnvelope).workItemId))));
+      timing.mark("taskRecoveryMs");
       for (const message of channel?.messages ?? []) {
         if (message.authorKind === "human" && message.humanCommand !== undefined) await dispatchHumanMessage(project, message);
       }
@@ -8583,11 +8598,13 @@ export async function startSidecar(
         if (activation !== undefined) queueManagerActivation({ project, sourceMessageId, activation });
       }
       for (const id of await queueCurrentTaskRecovery(project, channel)) recoveringTasks.add(id);
+      timing.mark("commandRecoveryMs");
       const humanSettlementSnapshot = await readSnapshotEvents({ projectId, activityLimit: 1 });
       for (const { state } of projectJiraSources(humanSettlementSnapshot.events)) {
         if (["VERIFYING", "CLOSED"].includes(state.lifecycle) && state.executionContract?.humanDirection !== undefined) await settleHumanTask(project, state.id);
       }
       await settleManagedTasks(project);
+      timing.mark("settlementMs");
       // Read receipts after the journal so an already answered acceptance cannot restart a refused merge.
       const completedCommands = await managerHierarchyJournal.completed({ tenantId: TENANT_ID, projectId });
       const decisionReceipts = new Set((await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId })).map(({ sourceId }) => sourceId));
@@ -8616,6 +8633,7 @@ export async function startSidecar(
       const failedSourceMessageIds = new Set(pending.flatMap(attention =>
         attention.sourceKind === "managerTurnFailure" && attention.managerTurnFailure !== undefined
           ? [attention.managerTurnFailure.sourceMessageId] : []));
+      timing.mark("pendingDecisionsMs");
       // ADR-373: only a wake-up's latest failure owns its recovery. One an interruption left pending behind a later one is
       // retired here, so it neither continues on its own nor holds Retry back.
       const supersededFailures = new Set(supersededManagerTurnFailures(pending.flatMap(attention =>
@@ -8673,6 +8691,7 @@ export async function startSidecar(
         channel,
       );
       const recoveredConsultations = await recoverProjectConsultations(project);
+      timing.mark("releaseMs");
       await recordDiagnostic(options.diagnostics, {
         severity: "info",
         code: "PROJECT_ACTIVATION_ATTENTION_RELEASED",
@@ -8680,7 +8699,9 @@ export async function startSidecar(
         stage: "startupRecovery",
         projectId,
         operationId: `project-activation:${projectId}`,
+        durationMs: timing.elapsed(),
         counters: {
+          ...timing.counters,
           pendingAttention: released,
           pendingConsultantResponses: recoveredResponses,
           pendingConsultations: recoveredConsultations,
@@ -8700,7 +8721,9 @@ export async function startSidecar(
         correlationId: `correlation:project-roster-runtime:${projectId}`,
         reasonCode: safeReasonCode(error),
         retryable: true,
-        ...(retry === undefined ? {} : { counters: { activationAttempt: retry.attempts, retryAfterSeconds: retry.delayMs / 1000 } }),
+        durationMs: timing.elapsed(),
+        counters: { ...timing.counters, ...(retry === undefined ? {} :
+          { activationAttempt: retry.attempts, retryAfterSeconds: retry.delayMs / 1000 }) },
       });
     }).finally(async () => {
       if (projectActivationRuns.get(projectId) === activation) {
@@ -12547,6 +12570,7 @@ interface ProjectSnapshotFoldState {
   readonly latestAssignments: Map<string, CommittedDomainEvent>;
   readonly channelHistories: Map<string, CommittedDomainEvent[]>;
   activity: CommittedDomainEvent[];
+  activityCapacity: number;
   activityTruncated: boolean;
   workItemActivity: WorkItemActivityObservation[];
   workItemActivityTruncated: boolean;
@@ -12554,6 +12578,8 @@ interface ProjectSnapshotFoldState {
   readonly workItemStates: Map<string, { readonly lifecycle: string; readonly since: string }>;
   nextAfter?: string;
   activityAfter?: string;
+  /** Foreground adopted recovery's state cursor, but still needs the earlier room checkpoints. */
+  channelBackfill?: string;
   queue: Promise<void>;
 }
 
@@ -12565,12 +12591,27 @@ interface ProjectSnapshotReader {
   readHeads(tenantId: string, projectId: string, aggregateType: ManagerSnapshotType): Promise<CommittedDomainEvent[]>;
 }
 
+type SnapshotStore = Pick<EventStorePort, "readProjectFeed"> & Partial<Pick<EventStorePort, "readProjectFeedTail">>;
+type SnapshotStates = Map<string, ProjectSnapshotFoldState>;
+
+/** Reuse folded state between recovery and the UI without either ever queueing behind the other. */
+export function createActivationSnapshotReaders(input: { readonly events: SnapshotStore; readonly pageLimit?: number }) {
+  const foreground: SnapshotStates = new Map();
+  const recovery: SnapshotStates = new Map();
+  return {
+    readSnapshotEvents: createProjectSnapshotEventReader(input, foreground, recovery),
+    readRecoverySnapshotEvents: createProjectSnapshotEventReader({
+      ...input, activityCapacity: 1, retainChannelHistory: false, retainActivity: false,
+    }, recovery, foreground),
+  };
+}
+
 /**
  * Build a runtime-scoped snapshot reader that folds only events committed after its last
  * boundary. The event log remains authoritative; this is a disposable, rebuildable projection.
  */
 export function createProjectSnapshotEventReader(input: {
-  readonly events: Pick<EventStorePort, "readProjectFeed"> & Partial<Pick<EventStorePort, "readProjectFeedTail">>;
+  readonly events: SnapshotStore;
   readonly pageLimit?: number;
   readonly activityCapacity?: number;
   readonly retainActivity?: boolean;
@@ -12578,7 +12619,7 @@ export function createProjectSnapshotEventReader(input: {
   readonly yield?: () => Promise<void>;
   /** State-only recovery reads chat through its own channel authority and need no duplicate history. */
   readonly retainChannelHistory?: boolean;
-}): ProjectSnapshotReader {
+}, states: SnapshotStates = new Map(), peer?: SnapshotStates): ProjectSnapshotReader {
   // This is a hydration batch, not a history or work limit. Yield between small
   // batches instead of transiently parsing many megabytes of obsolete state.
   const pageLimit = input.pageLimit ?? 512;
@@ -12592,9 +12633,8 @@ export function createProjectSnapshotEventReader(input: {
   ) {
     throw new Error("PROJECT_SNAPSHOT_FEED_LIMIT_INVALID");
   }
-  const states = new Map<string, ProjectSnapshotFoldState>();
   const readHeads: ProjectSnapshotReader["readHeads"] = async (tenantId, projectId, aggregateType) => {
-    const state = tenantId === TENANT_ID ? states.get(projectId) : undefined;
+    const state = tenantId === TENANT_ID ? states.get(projectId) ?? peer?.get(projectId) : undefined;
     let after = state?.nextAfter;
     const heads = new Map<string, CommittedDomainEvent>();
     if (state && after !== undefined) {
@@ -12626,28 +12666,39 @@ export function createProjectSnapshotEventReader(input: {
     }
     let state = states.get(request.projectId);
     if (state === undefined) {
+      // The fold and cursor advance synchronously, one complete page at a time.
+      // Copy the indexes before awaiting anything. Never share mutable queues,
+      // activity buffers or channel histories, even for concurrent first opens.
+      const other = peer?.get(request.projectId);
+      const seed = other?.nextAfter !== undefined && input.events.readProjectFeedTail ? other : undefined;
       state = {
-        latest: new Map(),
-        iterationCreations: new Map(),
-        latestAssignments: new Map(),
+        latest: new Map(seed?.latest),
+        iterationCreations: new Map(seed?.iterationCreations),
+        latestAssignments: new Map(seed?.latestAssignments),
+        ...(seed?.nextAfter === undefined ? {} : { nextAfter: seed.nextAfter,
+          ...(input.retainChannelHistory === false ? {} : { channelBackfill: seed.nextAfter }) }),
         channelHistories: new Map(),
         activity: [],
+        activityCapacity: input.events.readProjectFeedTail ? activityLimit : activityCapacity,
         activityTruncated: false,
-        workItemActivity: [],
-        workItemActivityTruncated: false,
-        workItemStates: new Map(),
+        workItemActivity: seed?.workItemActivity.slice() ?? [],
+        workItemActivityTruncated: seed?.workItemActivityTruncated ?? false,
+        workItemStates: new Map(seed?.workItemStates),
         queue: Promise.resolve(),
       };
       states.set(request.projectId, state);
     }
     const selected = state;
     const result = selected.queue.then(async () => {
+      // Remember the largest requested window even when a young project has
+      // fewer events. Smaller state reads must not evict its growing history.
+      selected.activityCapacity = Math.max(selected.activityCapacity, activityLimit);
       await refreshProjectSnapshotState(
         selected,
         input.events,
         request.projectId,
         pageLimit,
-        activityCapacity,
+        selected.activityCapacity,
         input.retainChannelHistory !== false,
         input.retainActivity !== false,
         input.yield ?? yieldSnapshotPage,
@@ -12659,6 +12710,22 @@ export function createProjectSnapshotEventReader(input: {
   };
   readSnapshot.readHeads = readHeads;
   return readSnapshot;
+}
+
+/** Relative stage times only. Keep each record within the diagnostic limit of twelve counters. */
+function startupStageTimer() {
+  const start = performance.now();
+  let previous = start;
+  const counters: Record<string, number> = {};
+  return {
+    counters,
+    elapsed: () => Math.round(performance.now() - start),
+    mark(name: string) {
+      const end = performance.now();
+      counters[name] = Math.round(end - previous);
+      previous = end;
+    },
+  };
 }
 
 /** A composition-level macrotask checkpoint; unlike a resolved promise this admits I/O. */
@@ -12680,6 +12747,27 @@ async function refreshProjectSnapshotState(
   // Full stores provide filtered tail reads. Narrow legacy adaptor inputs without
   // a tail retain their original feed contract, never silently losing activity.
   const splitActivity = events.readProjectFeedTail !== undefined;
+  if (state.channelBackfill !== undefined) {
+    // Recovery deliberately discards chat. Rebuild only that stream through
+    // the copied cursor. The common forward read below owns later arrivals.
+    const boundary = Number(state.channelBackfill);
+    state.channelHistories.clear();
+    let cursor: string | undefined;
+    for (;;) {
+      const page = await events.readProjectFeed({ tenantId: TENANT_ID, projectId, aggregateType: "work_item_channel",
+        ...(cursor === undefined ? {} : { after: cursor }), limit: pageLimit });
+      for (const event of page.events) {
+        if (event.aggregate.type === "work_item_channel" && Number(event.projectFeed?.position) <= boundary) {
+          foldProjectSnapshotEvent(state, event);
+        }
+      }
+      await yieldPage();
+      if (page.events.length < pageLimit || Number(page.nextAfter) >= boundary) break;
+      if (!page.nextAfter || Number(page.nextAfter) <= Number(cursor ?? 0)) throw new Error("PROJECT_SNAPSHOT_FEED_CURSOR_INVALID");
+      cursor = page.nextAfter;
+    }
+    delete state.channelBackfill;
+  }
   let after = state.nextAfter;
   while (true) {
     const page = await events.readProjectFeed({
@@ -12706,17 +12794,20 @@ async function refreshProjectSnapshotState(
     }
     after = page.nextAfter;
   }
-  if (!retainActivity || !splitActivity || state.nextAfter === undefined || state.activityAfter === state.nextAfter) return;
+  if (!retainActivity || !splitActivity || state.nextAfter === undefined) return;
+  const widen = state.activityTruncated && state.activity.length < activityCapacity;
+  if (!widen && state.activityAfter === state.nextAfter) return;
   const boundary = state.nextAfter;
-  if (state.activityAfter === undefined) {
+  if (state.activityAfter === undefined || widen) {
     await refreshSnapshotActivityTail(state, events as Pick<EventStorePort, "readProjectFeedTail">,
       projectId, boundary, pageLimit, activityCapacity, yieldPage);
   } else {
     const added: CommittedDomainEvent[] = [];
     after = state.activityAfter;
     while (true) {
+      const limit = Math.min(pageLimit, activityCapacity + 1 - added.length);
       const page = await events.readProjectFeed({ tenantId: TENANT_ID, projectId,
-        aggregateType: AGENT_PUBLIC_ACTIVITY_AGGREGATE_TYPE, after, limit: pageLimit });
+        aggregateType: AGENT_PUBLIC_ACTIVITY_AGGREGATE_TYPE, after, limit });
       // This query can observe a later head. Never publish activity beyond the
       // canonical cursor; those rows are read again on the next snapshot.
       for (const event of page.events) {
@@ -12729,7 +12820,7 @@ async function refreshProjectSnapshotState(
         state.activityAfter = boundary;
         return;
       }
-      if (page.events.length < pageLimit || Number(page.nextAfter) >= Number(boundary)) break;
+      if (page.events.length < limit || Number(page.nextAfter) >= Number(boundary)) break;
       if (page.nextAfter === undefined || page.nextAfter === after) throw new Error("PROJECT_SNAPSHOT_FEED_CURSOR_INVALID");
       after = page.nextAfter;
     }
@@ -12763,7 +12854,7 @@ async function refreshSnapshotActivityTail(
     if (oldest === undefined || oldest === before) throw new Error("PROJECT_SNAPSHOT_FEED_CURSOR_INVALID");
     before = oldest;
   }
-  if (retained.length > activityCapacity) state.activityTruncated = true;
+  state.activityTruncated = retained.length > activityCapacity;
   state.activity = retained.slice(-activityCapacity);
 }
 
