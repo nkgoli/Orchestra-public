@@ -3,7 +3,7 @@
 Agents can use tools from three sources.
 
 1. **Their own tools.** Claude Code, Codex and the other agents come with their own tools for web search and reading, desktop control and Windows automation. They use these first.
-2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning and browser work. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
+2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning browser work and optional video creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
 3. **Your servers.** HTTP MCP servers you connect, such as Supabase or Render, give agents your own services.
 
 All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Manage them in **Settings → MCP** and **Settings → Own tools**.
@@ -29,12 +29,31 @@ flowchart LR
 | **Windows-MCP** | Control the Windows desktop, one agent at a time. |
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
+| **Video Creation MCP** | Create narrated explainers and animated math lessons. Off by default. |
 
 On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
 
 When a built-in server is selected under **Settings → MCP → Component providers**, you can switch it on or off. Its launch preference applies when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
 
 The desktop is shared: an agent takes it before using Windows-MCP and gives it back when it's done, and the hold ends with its turn at the latest. See [Bundled tools](../reference/bundled-tools.md) for versions and protections.
+
+## Create a video
+
+1. In **Settings → MCP → Component providers**, switch on **Video creation**. This applies across projects. Leave the built-in provider selected for local rendering.
+2. In Project Chat, try “Make a 30-second narrated SAT lesson showing why a 20% rise followed by a 20% drop leaves $100 at $96. Show each step and return the video, captions and storyboard.”
+3. After submission, open **video.mp4** in the Task result or Artifacts menu. Playback starts paused. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
+4. Ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json**. Each export gets a new folder.
+
+Enabling the server, listing tools and drafting scenes do not install video engines. First render needs internet access for verified downloads. Allow about 40 MB for silent title cards or up to 304 MB for a narrated lesson with math, plus space for installed tools, working files and exports. It uses Windows x64, the Windows archive utility, the Visual C++ runtime and Orchestra's Chromium. No system Python, HeyGen account or video API key is needed. Your chosen agent provider can still charge for its work.
+
+The built-in provider renders locally. The Agent and its configured provider still receive your request. **captions.vtt** is a separate file. Cue times follow scene audio with approximate phrase timing. The player does not automatically load captions.
+
+For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `video-creation` in `mcp_connections` and use the selected provider's tools. With the built-in server:
+
+- `video_create` takes a title and 1–16 scenes. Use `title` or `explain` for motion graphics and `math` for up to four lines of text or Unicode equations. Each scene accepts optional English narration and a duration of 3–60 seconds. Longer speech extends a scene up to 60 seconds.
+- `video_storyboard` reads drafts. `video_edit_scene` replaces one numbered scene. Keep the returned revision.
+- `video_preview` renders a single scene and `video_export` renders the full draft. Keep the same connection open and poll `video_status` with the job ID and a wait of up to ten seconds until finished. `video_cancel` stops a render before saving.
+- Check and submit the returned files from `output/videos/`. Drafts and unfinished renders end with the session. Completed exports stay in Task Output. Nothing is posted or deployed.
 
 ## Replace a built-in component
 

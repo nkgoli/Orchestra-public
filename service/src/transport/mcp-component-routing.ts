@@ -8,6 +8,9 @@ export function bundledComponentReplaced(configuration: McpConfiguration, id: st
 
 export function requireBuiltinComponent(configuration: McpConfiguration, id: string): void {
   if (bundledComponentReplaced(configuration, id)) throw mcpError("MCP_COMPONENT_PROVIDER_CHANGED", 409);
+  // A cached native descriptor cannot start a download or render after opt-out.
+  if (id === "bundled:video-creation" && !configuration.bundledServers?.some(server => server.id === id && server.enabled))
+    throw mcpError("MCP_COMPONENT_PROVIDER_UNAVAILABLE", 409);
 }
 
 /** Only a selected and enabled release-owned server may be addressed through its component. */

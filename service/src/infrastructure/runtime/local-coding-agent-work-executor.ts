@@ -1700,6 +1700,10 @@ export class LocalCodingAgentWorkExecutor
                 }),
           }, {
             workspaceRoot: lease.path,
+            ...(lease.outputBinding === "staging" && !lease.reviewSubject && !effectiveTaskContext.executionContract?.remoteExecution &&
+              !effectiveTaskContext.managerTask?.remoteExecution ? {
+              videoOutput: () => this.#options.workspace.writableOutputRoot(lease),
+            } : {}),
             ...(lease.gitAttempt && !effectiveTaskContext.executionContract?.remoteExecution ? {
               helperWorkspace: async () => ({
                 root: lease.path, scratch: await this.#options.workspace.scratchDirectory(lease, true),

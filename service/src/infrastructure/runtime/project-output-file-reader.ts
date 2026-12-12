@@ -7,7 +7,7 @@ import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type
 // ADR-488: WebP too, as image models often return it and designs show it.
 const MEDIA_TYPES = new Map([
   [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"], [".webp", "image/webp"], [".pdf", "application/pdf"],
+  [".gif", "image/gif"], [".webp", "image/webp"], [".pdf", "application/pdf"], [".mp4", "video/mp4"],
 ]);
 const ALLOWED_EXTENSIONS: ReadonlyMap<string, readonly [string, string]> =
   new Map([
@@ -25,6 +25,7 @@ const ALLOWED_EXTENSIONS: ReadonlyMap<string, readonly [string, string]> =
     [".ts", ["text/typescript", "typescript"]],
     [".tsx", ["text/tsx", "tsx"]],
     [".txt", ["text/plain", "text"]],
+    [".vtt", ["text/vtt", "text"]],
   ]);
 
 /** Expose stable preview refusal codes without including file contents. */
@@ -96,7 +97,8 @@ export class ProjectOutputFileReader {
   async readMedia(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference) {
     const { resolved, metadata: admitted } = await this.#resolve(projectId, relativePath, attemptId, output);
     const mediaType = MEDIA_TYPES.get(extname(resolved).toLowerCase());
-    if (mediaType === undefined) {
+    // Video decoding is reserved for a sealed Task submission, never a live attempt or legacy project root.
+    if (mediaType === undefined || (mediaType === "video/mp4" && output === undefined)) {
       throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
     }
     const handle = await open(resolved, "r");
@@ -134,8 +136,9 @@ export class ProjectOutputFileReader {
   /** Return a bounded text prefix with explicit truncation metadata; reject NUL-containing or unsupported formats. */
   async read(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference) {
     const { root, resolved, metadata } = await this.#resolve(projectId, relativePath, attemptId, output);
-    const format = ALLOWED_EXTENSIONS.get(extname(resolved).toLocaleLowerCase());
-    if (format === undefined) {
+    const extension = extname(resolved).toLowerCase();
+    const format = ALLOWED_EXTENSIONS.get(extension);
+    if (format === undefined || (extension === ".vtt" && output === undefined)) {
       throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
     }
     const previewBytes = limitAmount(this.#limits, "outputPreviewMegabytes");
@@ -173,12 +176,56 @@ function matchesMedia(bytes: Buffer, mediaType: string): boolean {
     case "image/gif": return bytes.length >= 10 && /^GIF8[79]a$/u.test(bytes.subarray(0, 6).toString("ascii"))
       && boundedDimensions(bytes.readUInt16LE(6), bytes.readUInt16LE(8));
     case "image/webp": return boundedWebp(bytes);
+    case "video/mp4": return boundedMp4(bytes);
     case "application/pdf": return /^%PDF-\d\.\d/u.test(bytes.subarray(0, 8).toString("ascii"));
     default: return false;
   }
 }
 
-/** Cap image width, height and total pixels before exposing a preview. */
+/**
+ * Screen MP4 container metadata before handing the file to the browser decoder. Inspect only the file type,
+ * movie and track headers. Skip encoded samples and bound the total number of box headers examined.
+ * Files fitting the media limit need only ordinary 32-bit box sizes.
+ */
+function boundedMp4(bytes: Buffer): boolean {
+  let remaining = 4_096;
+  function boxes(data: Buffer): { type: string; body: Buffer }[] | undefined {
+    const result = [];
+    for (let at = 0; at < data.length;) {
+      if (--remaining < 0 || at + 8 > data.length) return undefined;
+      const size = data.readUInt32BE(at);
+      if (size < 8 || size > data.length - at) return undefined;
+      result.push({ type: data.toString("latin1", at + 4, at + 8), body: data.subarray(at + 8, at + size) });
+      at += size;
+    }
+    return result;
+  }
+  const file = boxes(bytes), brand = file?.[0];
+  if (file === undefined || brand?.type !== "ftyp" || brand.body.length < 8 || brand.body.length % 4 !== 0 ||
+      !/^(?:isom|iso[2-9]|mp4[12]|avc1)$/u.test(brand.body.toString("latin1", 0, 4)) ||
+      !file.some(({ type, body }) => type === "mdat" && body.length > 0)) return false;
+  const movies = file.filter(({ type }) => type === "moov");
+  if (movies.length !== 1) return false;
+  const movie = boxes(movies[0]!.body);
+  if (movie === undefined) return false;
+  let video = false;
+  for (const track of movie) {
+    if (track.type !== "trak") continue;
+    const fields = boxes(track.body);
+    const media = fields?.find(({ type }) => type === "mdia");
+    const handler = media && boxes(media.body)?.find(({ type }) => type === "hdlr");
+    if (handler === undefined) return false;
+    if (handler.body.toString("latin1", 8, 12) !== "vide") continue;
+    const header = fields?.find(({ type }) => type === "tkhd")?.body;
+    if (header === undefined || !((header[0] === 0 && header.length === 84) || (header[0] === 1 && header.length === 96))) return false;
+    // Track width and height are the last two 16.16 fixed-point values of a v0/v1 track header.
+    if (!boundedDimensions(header.readUInt32BE(header.length - 8) / 65536, header.readUInt32BE(header.length - 4) / 65536)) return false;
+    video = true;
+  }
+  return video;
+}
+
+/** Cap frame width, height and total pixels before exposing a preview. */
 function boundedDimensions(width: number, height: number): boolean {
   return width > 0 && height > 0 && width <= 16_384 && height <= 16_384 && width * height <= 16_000_000;
 }

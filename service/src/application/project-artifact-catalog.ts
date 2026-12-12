@@ -418,8 +418,8 @@ export class ProjectArtifactCatalog<Authority> {
   }
 
   /**
-   * ADR-316 step 2: an Input's or one delivered file's image or PDF bytes, for a person to preview
-   * in place. Other media, other types and files over the human's media size are not served.
+   * Images and PDFs can come from Inputs or deliverables. Only a selected file from a submitted
+   * deliverable can supply MP4 bytes. All previews respect the human's media size.
    */
   async media(scope: ProjectArtifactScope<Authority>, id: string, options: { readonly path?: string } = {}): Promise<{ readonly content: Uint8Array; readonly mediaType: string }> {
     const match = ID.exec(id);
@@ -451,7 +451,8 @@ export class ProjectArtifactCatalog<Authority> {
       // A file that is missing, of another format or too large is simply not previewed.
       throw new ProjectArtifactError("ARTIFACT_MEDIA_UNAVAILABLE");
     }
-    if (!PREVIEW_MEDIA.has(file.mediaType) || file.content.byteLength > largest) throw new ProjectArtifactError("ARTIFACT_MEDIA_UNAVAILABLE");
+    const supported = /\.mp4$/iu.test(path) ? file.mediaType === "video/mp4" : PREVIEW_MEDIA.has(file.mediaType);
+    if (!supported || file.content.byteLength > largest) throw new ProjectArtifactError("ARTIFACT_MEDIA_UNAVAILABLE");
     return file;
   }
 }

@@ -33,7 +33,9 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
     const builtinComponents = MCP_COMPONENTS.flatMap(({ id: component, bundledId }) =>
       bundledId && configuration.componentProviders?.[component] === undefined &&
       configuration.bundledServers?.some(entry => entry.id === bundledId && entry.enabled)
-        ? [{ component, connectionId: bundledId }] : []);
+        ? [{ component, connectionId: bundledId, ...(component === "video-creation" ? {
+          guidance: "For a requested video use one local Task with artifactPolicy projectOutput. Draft scenes with video_create, call video_export and wait for video_status before checking and submitting the returned Output files.",
+        } : {}) }] : []);
     return { version: configuration.version, ...(builtinComponents.length ? { builtinComponents } : {}), connections: enabled.map(entry => ({
       id: entry.id, name: entry.discovery.name, revision: entry.revision, tools: entry.discovery.tools,
       skills: entry.discovery.capabilities.skills === true,

@@ -171,7 +171,7 @@
       "type": "object",
       "description": "User-selected saved connection IDs by component. An absent component uses its default.",
       "propertyNames": {
-        "enum": ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging"]
+        "enum": ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging", "video-creation"]
       },
       "additionalProperties": {
         "type": "string",
@@ -180,7 +180,7 @@
     },
     "bundledServers": {
       "type": "array",
-      "maxItems": 5,
+      "maxItems": 6,
       "items": {
         "type": "object",
         "required": [
@@ -196,7 +196,8 @@
               "bundled:serena",
               "bundled:semgrep",
               "bundled:playwright",
-              "bundled:chrome-devtools"
+              "bundled:chrome-devtools",
+              "bundled:video-creation"
             ]
           },
           "name": {

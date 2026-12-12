@@ -83,7 +83,7 @@ export interface ProjectWorkspaceFilesPort {
   readArtifact?(request: { readonly projectId: string; readonly id: string; readonly path?: string; readonly signal: AbortSignal }): Promise<ProjectArtifactRead>;
   /** One linked text file, resolved only through the current project's retained Task workspace custody. */
   readLinkedFile?(request: { readonly projectId: string; readonly reference: string; readonly signal: AbortSignal }): Promise<OutputFileContent>;
-  /** An Input's or a delivered file's image or PDF, as bytes to preview. */
+  /** Preview bytes for images and PDFs, plus MP4s from submitted deliverables. */
   readArtifactMedia?(request: { readonly projectId: string; readonly id: string; readonly path?: string; readonly signal: AbortSignal }): Promise<OutputMediaContent>;
   listFolderDirectory?(request: Parameters<ProjectWorkspaceFilesPort["listDirectory"]>[0]): Promise<ProjectWorkspaceDirectory>;
   searchFolder?(request: {

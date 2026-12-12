@@ -279,7 +279,8 @@ export function registerMcpAgentRoutes(
             displayName: connection.discovery.name,
           })),
         ...(configuration.bundledServers ?? [])
-          .filter((server) => server.enabled && !bundledComponentReplaced(settings, server.id))
+          .filter((server) => server.enabled && !bundledComponentReplaced(settings, server.id) &&
+            (server.id !== "bundled:video-creation" || settings.bundledServers?.some(current => current.id === server.id && current.enabled)))
           .map((server) => ({
             id: server.id,
             name: `mcp_${server.id.replaceAll(/[^A-Za-z0-9_]/gu, "_")}`,

@@ -258,6 +258,19 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
     await expect(client.read("project:one", "result.csv", undefined, "attempt:one", output)).rejects.toThrow();
     await expect(client.read("project:one", "result.csv", undefined, undefined, { ...output, outputRevision: "short" })).rejects.toThrow();
     expect(calls).toHaveLength(1);
+
+    const path = "videos/clip/video.MP4";
+    const videos = new ProjectOutputClient(bootstrap, async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe("/projects/output-file/media");
+      expect(Object.fromEntries(url.searchParams)).toEqual({ projectId: "project:one", relativePath: path, ...output });
+      expect(new Headers(init?.headers).get("Accept")).toBe("video/mp4");
+      expect(new Headers(init?.headers).get("X-Orchestra-Session")).toBe(bootstrap.sessionAuthorization);
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4", "content-length": "3" } });
+    });
+    await expect(videos.read("project:one", path, undefined, undefined, output)).resolves.toMatchObject({ kind: "media", mediaType: "video/mp4", relativePath: path });
+    await expect(videos.read("project:one", path)).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
+    await expect(videos.read("project:one", path, undefined, "attempt:current")).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
   }, { before: [], after: [] });
   await assertUICase("UI-159/160: Git changes client authenticates exact candidate reads and refuses mismatches, estimates and partial patches", async () => {
     const summary = gitChangesSummaryFixture(), change = gitChangeFixture(), signal = new AbortController().signal;

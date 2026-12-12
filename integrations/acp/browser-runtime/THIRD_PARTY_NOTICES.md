@@ -21,3 +21,16 @@ content.
 Chrome DevTools MCP needs no key either. Its launcher (ADR-475) always turns off its usage
 statistics, its CrUX lookups that send page URLs to Google, its npm update check and its
 config-file discovery, and runs it on the same Chrome for Testing build.
+
+## Optional Video Creation MCP
+
+The launcher retrieves the required components on demand. Their own licenses apply. The [Python and encoder lock](launchers/video/python.lock.json) records sources, licenses, sizes and hashes. The [HyperFrames loader](launchers/video/hyperframes.mjs) pins the browser runtime separately.
+
+| Component | Version | License and upstream |
+| --- | --- | --- |
+| HyperFrames Core | 0.10.39 | [Apache-2.0](https://github.com/heygen-com/hyperframes), [browser bundle](https://cdn.jsdelivr.net/npm/@hyperframes/core@0.10.39/dist/hyperframe.runtime.iife.js) |
+| CPython embeddable | 3.13.17 | [PSF-2.0](https://www.python.org/downloads/release/python-31317/) |
+| Manim Community | 0.22.1 | [MIT](https://github.com/ManimCommunity/manim) |
+| Kokoro ONNX and Kokoro-82M model | 0.6.1 and v1.0 | [MIT runtime](https://github.com/thewh1teagle/kokoro-onnx) and [Apache-2.0 weights](https://huggingface.co/hexgrad/Kokoro-82M) |
+| Phonemizer and eSpeak NG | 3.6.0 and espeakng-loader 0.2.4 | [Phonemizer](https://github.com/bootphon/phonemizer) and [eSpeak NG](https://github.com/espeak-ng/espeak-ng), GPL-3.0-or-later |
+| FFmpeg executable with libx264 | 9.0.2 | [FFmpeg](https://ffmpeg.org/legal.html), GPL-3.0-or-later build supplied by [imageio-ffmpeg 0.8.2](https://github.com/imageio/imageio-ffmpeg). Separate from the Playwright binary. |

@@ -1,8 +1,8 @@
 /**
  * ADR-316 step 2 (UI-173): the human's artifact catalog routes over loopback, for the Artifacts
  * menu's counts and lists (ADR-407). A list is one page of one type, with search and a media kind,
- * and the counts per type; a read is one artifact's content; a media read is an Input's or a
- * delivered file's image or PDF bytes, to preview in place. Reads grant no authority and change nothing.
+ * and the counts per type; a read is one artifact's content; a media read is a selection's image, PDF or
+ * delivered MP4 bytes, to preview in place. Reads grant no authority and change nothing.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
@@ -17,7 +17,7 @@ export interface ProjectArtifactRouteDependencies {
   list(query: ProjectArtifactRouteQuery & { readonly type?: string; readonly text?: string; readonly media?: string; readonly after?: string }): Promise<object>;
   /** One artifact's content, or one file a deliverable holds. */
   read(query: ProjectArtifactRouteQuery & { readonly id: string; readonly path?: string }): Promise<object>;
-  /** An Input's or a delivered file's image or PDF bytes. */
+  /** An image, PDF or submitted MP4 for in-place preview. */
   media(query: ProjectArtifactRouteQuery & { readonly id: string; readonly path?: string }): Promise<{ readonly content: Uint8Array; readonly mediaType: string }>;
 }
 

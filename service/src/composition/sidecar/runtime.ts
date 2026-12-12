@@ -2462,12 +2462,12 @@ export async function startSidecar(
     readOutputFile: async (projectId, reference, path) => {
       if (projectOutputs === undefined) throw new Error("PROJECT_OUTPUT_STORE_UNAVAILABLE");
       const stored = await projectOutputs.read(TENANT_ID, projectId, reference);
-      return new ProjectOutputFileReader(() => stored.root, limits).read(projectId, path);
+      return new ProjectOutputFileReader(() => stored.root, limits).read(projectId, path, undefined, reference);
     },
     readOutputMedia: async (projectId, reference, path) => {
       if (projectOutputs === undefined) throw new Error("PROJECT_OUTPUT_STORE_UNAVAILABLE");
       const stored = await projectOutputs.read(TENANT_ID, projectId, reference);
-      return new ProjectOutputFileReader(() => stored.root, limits).readMedia(projectId, path);
+      return new ProjectOutputFileReader(() => stored.root, limits).readMedia(projectId, path, undefined, reference);
     },
     limits,
   });
@@ -12228,7 +12228,12 @@ export async function startSidecar(
           if (packet) {
             const session = agentBridge.captureExecutionSession(subject.subjectId);
             await consultantTasks.validate(session.packet); session.assertCurrent();
-            return { projectId: packet.task.scope.projectId, workItemId: packet.task.workItemId, attemptId: packet.attemptId, correlationId: packet.attemptId, ...(agentBridge.workspaceRoot(subject.subjectId) ? { workspaceRoot: agentBridge.workspaceRoot(subject.subjectId)! } : {}) };
+            // Video can only publish under a local Task's assigned Output. Never infer a writable path
+            // from a project checkout, a read-only revision, a remote attempt or model arguments.
+            const workspaceRoot = _connectionId === "bundled:video-creation"
+              ? await session.videoOutput?.() : agentBridge.workspaceRoot(subject.subjectId);
+            session.assertCurrent();
+            return { projectId: packet.task.scope.projectId, workItemId: packet.task.workItemId, attemptId: packet.attemptId, correlationId: packet.attemptId, ...(workspaceRoot ? { workspaceRoot } : {}) };
           }
           // Catalog reads during preparation do not grant tool execution.
           const catalog = ["tools/list", "resources/list", "resources/templates/list", "prompts/list"].includes(method);

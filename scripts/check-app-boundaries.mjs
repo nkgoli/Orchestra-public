@@ -198,6 +198,7 @@ if (typeof csp !== "string") {
   for (const [directive, expected] of [
     ["connect-src", "http://ipc.localhost 'self'"],
     ["worker-src", "'self'"],
+    ["media-src", "blob:"],
     ["script-src", "'self'"],
     ["frame-src", "'none'"],
     ["object-src", "'none'"],
@@ -236,6 +237,11 @@ for (const forbidden of [
   if (rendererHtml.includes(forbidden)) {
     violations.push(`app/index.html: release HTML CSP contains ${forbidden}`);
   }
+}
+// Selected videos play only from a local blob. Keep the embedded policy as narrow as the shell's.
+const mediaSources = rendererHtml.match(/\bmedia-src\b[^;"]*/gu);
+if (mediaSources?.length !== 1 || mediaSources[0] !== "media-src blob:") {
+  violations.push("app/index.html: media previews must use blob URLs only");
 }
 if (!rendererHtml.includes("connect-src http://ipc.localhost")) {
   violations.push(
