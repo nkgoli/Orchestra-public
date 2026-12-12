@@ -1,0 +1,14 @@
+{
+  "id": "record-label",
+  "name": "Independent record label",
+  "summary": "Explore two illustrated sleeves and open each record for track credits, running times and the story behind the sessions.",
+  "fits": ["editorial", "marketing"],
+  "device": "desktop",
+  "theme": "soft-pop-dark",
+  "look": { "font": "inter", "headingFont": "space-grotesk", "radius": 4 },
+  "screens": [
+    { "id": "catalog", "title": "New releases" },
+    { "id": "phase", "title": "Phase Shift" },
+    { "id": "tidal", "title": "Tidal Memory" }
+  ]
+}

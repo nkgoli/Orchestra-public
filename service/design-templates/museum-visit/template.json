@@ -1,0 +1,14 @@
+{
+  "id": "museum-visit",
+  "name": "Museum exhibition",
+  "summary": "An illustrated print exhibition with a close look at one work, an artist’s note and a visitor guide with hours, access and a walking map.",
+  "fits": ["editorial", "marketing", "learning"],
+  "device": "desktop",
+  "theme": "starry-night",
+  "look": { "font": "instrument-sans", "headingFont": "newsreader" },
+  "screens": [
+    { "id": "exhibition", "title": "Tide Marks exhibition" },
+    { "id": "artwork", "title": "Low Water, No. 4" },
+    { "id": "visit", "title": "Plan your visit" }
+  ]
+}

@@ -1,0 +1,25 @@
+<main class="station">
+  {{> header active=ticket}}
+  <a class="back" href="screen:journey"><svg data-icon="arrow-left"></svg> Journey details</a>
+  <h1>Sample ticket</h1>
+  <article class="pass">
+    <div class="stripe"><strong>R2 · Alpine line</strong><span>Sat 14 Jun</span></div>
+    <div class="ticket-body">
+      <div class="ticket-route">
+        <div class="heading"><strong>RR 104</strong><span>Standard class · 1 adult</span></div>
+        {{> route}}
+        <div class="schedule">
+          <div><strong>08:35</strong><p>Oren Central</p></div>
+          <div><strong>10:05</strong><p>Valdi Nord</p></div>
+        </div>
+      </div>
+      <div class="stub">
+        {{> seat}}
+        <p>Window seat · Quiet coach</p>
+        <div class="bars" aria-hidden="true"></div>
+        <strong>Sample only · Not valid for travel</strong>
+      </div>
+    </div>
+  </article>
+  <a class="back" href="screen:timetable">Return to timetable <svg data-icon="arrow-right"></svg></a>
+</main>

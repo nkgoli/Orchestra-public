@@ -1,0 +1,66 @@
+.label { max-width: 1440px; margin: auto; padding: 0 clamp(18px, 6vw, 90px) 54px; }
+.mast, .mast nav, .logo, .imprint, .index, .action, .back, .next { display: flex; align-items: center; }
+.mast { justify-content: space-between; flex-wrap: wrap; gap: 14px; padding: 20px 0; border-bottom: 1px solid var(--line); }
+.logo { gap: 10px; font: 700 clamp(24px, 3vw, 37px)/1 var(--design-heading-font); letter-spacing: -0.065em; }
+.logo svg { width: 1.23em; color: var(--design-primary); }
+.mast nav { gap: clamp(12px, 3vw, 44px); font-size: 14px; font-weight: 600; }
+.tab { padding: 10px 0; }
+.on, .tab:hover, .back:hover, .other:hover h2, .next:hover { text-decoration: underline; text-underline-offset: 6px; }
+.feature, .release { display: grid; align-items: center; grid-template-columns: 1.12fr 1fr; gap: clamp(30px, 6vw, 94px); }
+.feature { padding: clamp(44px, 5vw, 80px) 0; }
+.pressing { position: relative; isolation: isolate; padding-right: 23%; }
+.pressing::before { content: ""; position: absolute; z-index: -1; width: 76%; aspect-ratio: 1; right: 0; top: 0.6%; border-radius: 50%; border: 1px solid var(--line);
+  background: radial-gradient(circle, var(--design-accent) 0 14%, transparent 14.5%),
+    conic-gradient(from 18deg, transparent, var(--line) 15%, transparent 27% 49%, var(--line) 63%, transparent 78%),
+    repeating-radial-gradient(circle, var(--design-background) 0 2px, color-mix(in srgb, var(--design-text) 14%, var(--design-background)) 2px 3px); }
+.sleeve { width: 100%; aspect-ratio: 1; display: grid; grid-template-rows: auto 1fr auto; position: relative; background: var(--design-primary); color: var(--design-on-primary); overflow: hidden; }
+.sleeve svg { position: absolute; inset: 7%; width: 86%; height: 86%; }
+.imprint { justify-content: space-between; margin: 4%; line-height: 1; font-size: clamp(11px, 1.15vw, 18px); }
+.imprint:last-child { grid-row: 3; }
+.spindle { fill: var(--design-accent); }
+.tidal { color: var(--design-on-accent); background: var(--design-accent); }
+.tidal .spindle { fill: var(--design-primary); }
+.index { font-size: 12px; line-height: 1.55; letter-spacing: 0.11em; text-transform: uppercase; font-weight: 650; }
+.index span { width: 10px; height: 10px; border-radius: 50%; background: var(--design-accent); margin-right: 10px; }
+.headline h1 { font-size: clamp(74px, 9.4vw, 146px); letter-spacing: -0.075em; line-height: 0.86; margin: 0.23em 0 0.18em; }
+.artist { font: 500 clamp(25px, 2.6vw, 38px)/1.2 var(--design-heading-font); letter-spacing: -0.04em; }
+.blurb, .notes p, .other h2 span { color: color-mix(in srgb, var(--design-text) 78%, var(--design-background)); }
+.blurb { max-width: 40ch; margin: 18px 0 26px; font-size: 16px; }
+.action, .back, .next { gap: 12px; font-weight: 650; min-height: 44px; width: fit-content; }
+.action { background: var(--design-accent); color: var(--design-on-accent); border-radius: var(--design-radius); padding: 14px 22px; }
+.action:hover { background: var(--design-primary); color: var(--design-on-primary); }
+.other { display: grid; align-items: center; grid-template-columns: 88px 1fr auto; gap: clamp(14px, 2.5vw, 40px); border-block: 1px solid var(--line); padding: 24px 0; }
+.other > svg { width: 26px; height: 26px; }
+.other .imprint { display: none; }
+.other h2 { margin-top: 6px; font-size: clamp(21px, 2.6vw, 38px); letter-spacing: -0.045em; }
+.other h2 span { font-weight: 400; }
+.back { margin: 16px 0 32px; }
+.release { grid-template-columns: 0.9fr 1fr; align-items: start; }
+.artwork .index { margin-top: 16px; }
+.release h1 { font-size: clamp(40px, 5.4vw, 84px); line-height: 1.02; letter-spacing: -0.065em; margin: 12px 0 30px; }
+.tracks { border-top: 1px solid; }
+.tracks li { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 17px; font-weight: 600; }
+.tracks span { font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 450; }
+.notes { margin: 34px 0 18px; max-width: 55ch; }
+.notes h2 { font-size: 24px; }
+.notes p { margin-top: 12px; font-size: 16px; line-height: 1.65; }
+.notes summary { margin-top: 12px; padding: 12px 0; font-weight: 600; cursor: pointer; }
+.next { border-top: 1px solid var(--line); justify-content: space-between; width: 100%; padding: 20px 0; }
+@media (max-width: 720px) {
+  .feature, .release { grid-template-columns: 1fr; gap: 32px; }
+  .feature { padding: 32px 0; }
+  .pressing, .artwork { width: min(100%, 410px); margin-inline: auto; }
+  .headline h1 { font-size: clamp(44px, 13.8vw, 78px); line-height: 1; }
+  .headline h1 br { display: none; }
+  .artist { font-size: 24px; }
+  .other { grid-template-columns: 64px 1fr auto; }
+  .other .index { font-size: 10px; }
+  .other h2 span { display: block; font-size: 17px; margin-top: 4px; }
+  .back { margin: 8px 0 17px; }
+  .mast { padding: 12px 0; }
+  .mast nav { font-size: 12px; }
+}
+@media (max-width: 380px) {
+  .mast nav { width: 100%; justify-content: space-between; }
+  .mast { gap: 4px; }
+}

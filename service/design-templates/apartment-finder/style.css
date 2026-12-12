@@ -1,0 +1,71 @@
+.estate {
+  --shade: color-mix(in srgb, var(--design-text) 62%, var(--design-primary));
+  --leaf: color-mix(in srgb, var(--design-text) 23%, var(--design-primary));
+  --sun: color-mix(in srgb, var(--design-accent) 50%, var(--design-surface));
+  --paper: var(--design-background);
+  --ink: var(--design-text);
+  --air: var(--design-surface);
+  --stone: var(--design-accent);
+  --sage: var(--design-primary);
+  --rule: color-mix(in srgb, var(--ink) 28%, transparent);
+  --rhythm: clamp(28px, 4vw, 60px);
+  width: min(1260px, 91%);
+  margin-inline: auto;
+  padding-bottom: var(--rhythm);
+  font-variant-numeric: tabular-nums;
+}
+.mast, .identity, nav, .section-link, .action, figcaption, .section-title, dl div, .listing b, .price { display: flex; align-items: center; }
+.mast, figcaption, .section-title, dl div { justify-content: space-between; }
+.mast { padding: var(--gap) 0; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--rule); }
+.identity, h1, h2, .price strong { font-family: var(--design-heading-font); line-height: 1.03; font-weight: 500; letter-spacing: -0.045em; }
+.identity { gap: 12px; font-size: 30px; }
+.identity svg { width: 34px; height: 34px; }
+nav { gap: clamp(15px, 3.2vw, 52px); }
+.section-link { min-height: 44px; font-size: 14px; font-weight: 550; border-bottom: 2px solid transparent; }
+.section-link.on, .section-link:hover { border-color: currentColor; }
+a:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.split { display: grid; grid-template-columns: 0.82fr 1.18fr; gap: var(--rhythm); align-items: center; padding-block: var(--rhythm); }
+.intro, figure, .facts section { min-width: 0; }
+.intro { display: grid; gap: clamp(18px, 2vw, 30px); justify-items: start; }
+.overline { font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; font-weight: 650; }
+h1 { font-size: clamp(52px, 6.6vw, 98px); text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-size: clamp(32px, 3vw, 46px); }
+p { font-size: clamp(16px, 1.35vw, 19px); line-height: 1.58; max-width: 39ch; }
+.action { gap: 18px; background: var(--ink); color: var(--paper); font-size: 15px; font-weight: 600; padding: 14px 20px; border-radius: var(--design-radius); }
+.action:hover, .available:hover { text-decoration: underline; text-underline-offset: 4px; }
+figure, dl, dd { margin: 0; }
+figure > svg, figure > img, figure > [data-picture] { display: block; width: 100%; height: auto; }
+figcaption { flex-wrap: wrap; gap: 3px 12px; padding-top: 10px; font-size: 13px; }
+.section-title { align-items: baseline; padding-bottom: 14px; }
+.listing { display: grid; align-items: center; grid-template-columns: 1.2fr 2.3fr 1fr 1fr; gap: 8px 16px; padding: 18px 14px; border-top: 1px solid var(--rule); }
+.listing > :last-child { justify-self: end; }
+.listing b { gap: 8px; }
+.available { background: var(--tint); }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--rhythm); }
+.facts section { border-top: 1px solid var(--rule); padding-top: 20px; }
+.facts h2 { margin-bottom: 12px; }
+.facts p { font-size: 16px; }
+.price { gap: 8px; flex-wrap: wrap; align-items: baseline; font-size: 14px; }
+.price strong { font-size: 32px; }
+dl { width: 100%; }
+dl div { gap: 8px; padding-block: 13px; border-bottom: 1px solid var(--rule); }
+dd { font-weight: 650; }
+.plan figure { width: min(100%, 620px); margin-inline: auto; }
+@media (max-width: 860px) {
+  .split, .facts { grid-template-columns: 1fr; }
+  .intro p, .facts p { max-width: 60ch; }
+  .listing { grid-template-columns: 1fr auto; padding: 14px 10px; }
+  .listing > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; font-size: 14px; }
+  .listing > :nth-child(3) { grid-row: 3; grid-column: 1 / -1; }
+  .plan figure { grid-row: 1; }
+}
+@media (max-width: 590px) {
+  nav { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 0 10px; }
+  .section-link, figcaption { font-size: 13px; }
+  .mast { padding-bottom: 0; }
+  .action { padding-inline: 16px; }
+  h1 { font-size: clamp(38px, 11vw, 58px); }
+  .intro { gap: 14px; }
+  .split { gap: 21px; }
+  .listing, dl { font-size: 14px; }
+}

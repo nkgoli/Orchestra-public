@@ -1,0 +1,13 @@
+{
+  "id": "rail-journey",
+  "name": "Rail journey",
+  "summary": "An illustrated mountain railway timetable, a stop-by-stop itinerary and a sample ticket with platform, coach and seat details.",
+  "fits": ["dashboards", "shops"],
+  "device": "desktop",
+  "theme": "tangerine",
+  "screens": [
+    { "id": "timetable", "title": "Train departures" },
+    { "id": "journey", "title": "Journey and fare" },
+    { "id": "ticket", "title": "Sample ticket" }
+  ]
+}

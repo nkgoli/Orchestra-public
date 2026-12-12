@@ -39,7 +39,9 @@ function paint(html) {
 }
 
 /** The template ids in the order Design mode lists them: Orchestra's own beside those adapted from open-source templates. */
-const IDS = ["dashboard", "analytics-admin", "support-inbox", "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page", "developer-tool", "app-launch", "agency",
+const IDS = ["dashboard", "analytics-admin", "support-inbox",
+  "rail-journey", "museum-visit", "apartment-finder", "record-label", "trail-guide",
+  "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page", "developer-tool", "app-launch", "agency",
   "portfolio", "auth", "shop", "storefront", "blog", "clean-blog", "resume", "assessment", "mobile-app", "food-order", "community-feed", "team-chat",
   "workout-tracker", "game-menus"];
 
@@ -95,6 +97,18 @@ export async function verifyContract() {
     for (const fit of PROJECT_DESIGN_THEME_FITS) {
       assert.deepEqual(projectDesignTemplates({ fits: fit }), PROJECT_DESIGN_TEMPLATES.filter(({ fits }) => fits.includes(fit)));
       assert.ok(projectDesignTemplates({ fits: fit }).length > 0, `some template suits ${fit}`);
+    }
+  });
+
+  await assertContractCase("UI-175: every new starter has a linked journey and a way back to its cover", () => {
+    for (const id of ["rail-journey", "museum-visit", "apartment-finder", "record-label", "trail-guide"]) {
+      const { screens } = projectDesignTemplateDocument(id);
+      const targets = screens.map(screen => [...screen.html.matchAll(/href="screen:([^"]+)"/gu)].map(match => match[1]));
+      for (const [index, screen] of screens.entries()) {
+        const next = screens[(index + 1) % screens.length];
+        assert.ok(targets[index].includes(next.id), `${id}/${screen.id} links to ${next.id}`);
+        if (index > 0) assert.ok(targets[index].includes(screens[0].id), `${id}/${screen.id} returns to the cover`);
+      }
     }
   });
 
@@ -212,7 +226,9 @@ export async function verifyContract() {
       counts[template.id] = total;
     }
     // ADR-489: drawn artwork that stands for a picture is a slot too; interface mocks, charts and maps in an app stay drawn.
-    assert.deepEqual(counts, { dashboard: 0, "analytics-admin": 5, "support-inbox": 3, landing: 0, "conference-program": 9, "restaurant-menu": 7,
+    assert.deepEqual(counts, { dashboard: 0, "analytics-admin": 5, "support-inbox": 3,
+      "rail-journey": 1, "museum-visit": 2, "apartment-finder": 2, "record-label": 4, "trail-guide": 2,
+      landing: 0, "conference-program": 9, "restaurant-menu": 7,
       "saas-landing": 1, "pricing-page": 0, "developer-tool": 0, "app-launch": 3, agency: 13, portfolio: 0, auth: 0, shop: 3, storefront: 5, blog: 2,
       "clean-blog": 0, resume: 1, assessment: 0, "mobile-app": 0, "food-order": 9, "community-feed": 8, "team-chat": 3,
       "workout-tracker": 2, "game-menus": 0 });

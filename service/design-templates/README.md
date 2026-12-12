@@ -1,9 +1,8 @@
 # Design templates
 
-Design mode and agents share 25 ready-made HTML designs. Orchestra's twelve originals cover a dashboard, landing page,
-sign-in and onboarding, shop, blog, learning assessment, game menus and five phone apps: a habit journal, food ordering, a
-community feed, team chat and a workout tracker. Thirteen are adapted from MIT-licensed templates. In New design,
-filter by project purpose and open a cover to browse the screens before choosing a template.
+Design mode and agents share 30 ready-made HTML designs. Seventeen are original to Orchestra and thirteen
+are adapted from MIT-licensed templates. In New design, filter by project purpose and open a cover to browse the
+screens before choosing a template.
 
 - `index.json` lists the templates in the order Design mode and `design_templates` show them.
 - Each folder holds `template.json` (id, name, summary, the kinds of project it `fits`, its
@@ -65,6 +64,11 @@ These starters draw on published sites. Their sample content and artwork were ma
 
 | Starter | What the reference informed |
 | --- | --- |
+| Ridge Rail (rail journey) | Keep the selected departure, stations and platform together through the timetable, journey and sample ticket. [SBB timetable](https://www.sbb.ch/en/help-and-contact/products-services/timetable.html) |
+| Morrow Museum (museum exhibition) | Pair a featured work with dates, admission and directions to its gallery. [Rijksmuseum visitor information](https://www.rijksmuseum.nl/en/visit) |
+| Alder Court (apartment finder) | Match a rental listing to a furnished plan with room labels, dimensions and orientation. [The Modern House floor plans](https://tmhmedia.themodernhouse.com/uploads/tmh/17098/mulberry_plans.pdf) |
+| Offset (independent record label) | Connect a sleeve to a sequenced tracklist, running times and credits. [Bandcamp album page](https://eoni.bandcamp.com/album/spectral-compositions) |
+| Waymark (trail guide) | State round-trip distance and elevation gain together, then show where the climb happens. [North Cascades day hikes](https://www.nps.gov/noca/planyourvisit/day-hiking.htm) |
 | The Margin (blog) | Lead with one reported story, a byline and a visual that helps explain the subject. The courtyard plan carries through from the cover to the article, with a separate page for field notes. [Places Journal](https://placesjournal.org/) and [Emergence Magazine](https://emergencemagazine.org/) |
 | Lumen (landing page) | Let a visitor read a dated release before signing up. The sample explains what changed and walks through using the feature. [Linear’s changelog](https://linear.app/changelog) |
 | Counterform Press (shop) | Put the prints next to the details a buyer needs: how large each sheet is, which frames fit and what arrives in the package. Both prints are drawn in their advertised proportions. [The Poster Club’s product and size guide](https://theposterclub.com/products/carla-llanos-flowers-on-blue-table) |
