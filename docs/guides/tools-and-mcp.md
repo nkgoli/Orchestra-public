@@ -30,7 +30,9 @@ flowchart LR
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
 
-They start only when an agent needs them. When a built-in server is selected under **Settings → MCP → Component providers**, you can switch it on or off. Its launch preference applies when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
+On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
+
+When a built-in server is selected under **Settings → MCP → Component providers**, you can switch it on or off. Its launch preference applies when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
 
 The desktop is shared: an agent takes it before using Windows-MCP and gives it back when it's done, and the hold ends with its turn at the latest. See [Bundled tools](../reference/bundled-tools.md) for versions and protections.
 

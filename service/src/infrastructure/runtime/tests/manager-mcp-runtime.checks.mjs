@@ -166,6 +166,77 @@ export async function verifyContract() {
     assert.equal(next.taskEvents, undefined, "consumed notices disappear at the next snapshot");
   });
 
+  await assertContractCase("PM-124/125: a grouped wake links its exact question and blocker to the current owner, ahead of unrelated pending Tasks", () => {
+    const team = { projectId: "p", manager: { id: "lead", name: "Lead" }, consultants: [] };
+    const task = id => ({ id, key: "TASK-" + id, level: "task", state: "IN_PROGRESS", version: 8,
+      title: "Task " + id, assignedTo: { kind: "agent", id: "current" }, waitKind: "NONE", attention: "NORMAL" });
+    const update = (workItemId, kind) => ({ workItemId, kind, authorId: "previous", summary: "do not duplicate message",
+      committedAt: "2026-12-01T10:00:00Z" });
+    const source = { sessionKind: "project", jira: { items: [task("a"), { ...task("z"), waitKind: "QUESTION",
+      waitReason: "Which setting?", takeover: { profileId: "lead", reason: "private detail" },
+      executionContract: { humanDirection: true }, submissions: [{ id: "stale", summary: "previous-attempt" }] }] },
+      materialUpdates: [update("a", "blocked"), update("z", "question"), update("z", "blocked")],
+      subagentTurns: { limit: 1, running: 1, queued: ["z"], progress: { z: { kind: "localModel", since: "12:00" } } } };
+    const notices = source.materialUpdates.slice(1).map((consultantUpdate, index) => ({
+      projectId: "p", status: "pending", sourceKind: "consultantUpdate", sourceId: "msg:" + index, consultantUpdate }));
+    const limits = adjustableLimits(() => ({ agentOverviewOpenTasks: 1 }));
+    const build = (causes, context = source) => managerContextOverview(context, team, "", limits, "", false, causes);
+    const overview = build(notices);
+    const [row] = overview.taskEvents.items;
+    assert.equal(overview.taskEvents.omitted, 1);
+    assert.deepEqual([row.id, row.wake, row.owner, row.version, row.state, row.waitReason, row.queued, row.slot.kind,
+      row.awaitingTakeover, row.humanDirected], ["z", true, "current", 8, "IN_PROGRESS", "Which setting?", true, "localModel", true, true]);
+    assert.deepEqual(row.messages, [{ messageId: "msg:0", kind: "question", authorId: "previous" },
+      { messageId: "msg:1", kind: "blocked", authorId: "previous" }]);
+    assert.doesNotMatch(JSON.stringify(overview), /do not duplicate message|previous-attempt|private detail/u);
+    for (const inactive of [{ projectId: "other" }, { status: "consumed" }]) {
+      assert.deepEqual(build(notices.map(item => ({ ...item, ...inactive }))), build([]));
+    }
+    const human = { ...source, sessionKind: "human" };
+    assert.deepEqual(build(notices, human), build([], human));
+    assert.equal(build(notices, { ...source, materialUpdates: [] }).taskEvents, undefined);
+    const oversized = { ...source, jira: { items: [{ ...source.jira.items[1], title: "界".repeat(1_000), waitReason: "界".repeat(2_000) }] } };
+    const tiny = managerContextOverview(oversized, team, "", adjustableLimits(() => ({
+      agentOverviewKib: 4, agentOverviewTitleCharacters: 1_000, agentOverviewWaitCharacters: 2_000 })), "", false, notices);
+    assert.ok(managerOverviewStateBytes(tiny) <= 4096);
+    assert.equal(tiny.taskEvents.items[0].id, "z");
+    assert.equal(tiny.taskEvents.items[0].titleTruncated, true);
+    assert.match(managerStandingInstructions("project"), /Skip repeat overview and get_work reads/u);
+    assert.doesNotMatch(managerStandingInstructions("human"), /reuse version as expectedVersion/u);
+    const prompt = managerMcpPrompt({ ...team, sessionKind: "project", trigger: "consultantUpdate", conversation: [],
+      projectContext: source, preparedMcpOverview: JSON.stringify(overview), previousMcpOverview: JSON.stringify(build([])) });
+    const delta = JSON.parse(prompt.split("CURRENT_CONTEXT_DELTA: ")[1]);
+    assert.deepEqual(Object.keys(delta.replace), ["taskEvents"], "unchanged work and team stay out of the delta");
+    assert.deepEqual(delta.replace.taskEvents.items[0].messages, row.messages);
+  });
+
+  await assertContractCase("PM-124/125: exact wake receipts and submission coordinates survive a tight overview without granting review", () => {
+    const team = { projectId: "p", manager: { id: "lead", name: "Lead" }, consultants: [] };
+    const tasks = Array.from({ length: 7 }, (_, i) => ({ id: "w" + i, title: "界".repeat(160), level: "task",
+      version: 8, state: "IN_PROGRESS", attention: "NORMAL", waitKind: "NONE", assignedTo: { kind: "agent", id: "builder" } }));
+    const closed = { ...tasks[6], state: "CLOSED", submissions: [{ id: "final", summary: "界".repeat(5000), submittedAt: "12:10" }] };
+    const join = { sourceMessageId: "request", completedWorkItemIds: ["w6"], cancelledWorkItemIds: [], otherWorkItemIds: [] };
+    const source = { sessionKind: "project", jira: { items: [...tasks.slice(0, -1), closed] },
+      materialUpdates: tasks.slice(0, -1).map(task => ({ workItemId: task.id, kind: "blocked" })),
+      commandReceipts: [{ receiptId: "r", action: "retry", workItemId: "w6", reason: "private detail", reasonCode: "STALE",
+        expectedVersion: 2, status: "rejected" }], settledRequests: [join] };
+    const limits = adjustableLimits(() => ({ agentOverviewKib: 4, replyExcerptCharacters: 4000 }));
+    const wake = data => managerContextOverview(source, team, "", limits, "", false, [{ projectId: "p", status: "pending", ...data }]);
+    const overview = wake({ sourceKind: "commandReceipt", sourceId: "r" });
+    const [row] = overview.taskEvents.items;
+    assert.deepEqual([row.id, row.wake, row.event, row.version, row.state, row.submission.id, row.submission.summaryTruncated],
+      ["w6", true, "commandReceipt", 8, "CLOSED", "final", true]);
+    assert.deepEqual(row.receipt, { receiptId: "r", action: "retry", status: "rejected", reasonCode: "STALE" });
+    assert.equal(row.awaitingReview, undefined);
+    assert.equal(overview.awaitingReview, undefined);
+    assert.doesNotMatch(JSON.stringify(overview), /private detail/u);
+    assert.ok(managerOverviewStateBytes(overview) <= 4096);
+    const settled = wake({ sourceKind: "requestSettled", sourceId: "join", requestSettlement: join });
+    assert.equal(settled.taskEvents.items[0].event, "settled");
+    assert.equal(settled.taskEvents.items[0].submission.id, "final");
+    assert.ok(managerOverviewStateBytes(settled) <= 4096);
+  });
+
   await assertContractCase("UI-163/ADR-420: each attachment in the Agent's conversation names its artifact path, and the guidance says to cite it in Tasks", () => {
     const digest = "a".repeat(64);
     const screenshot = { attachmentId: `attachment:${digest}`, versionId: `attachment:${digest}:v1`, safeName: "login.png", detectedMediaType: "image/png",

@@ -6,7 +6,29 @@ import type {
   CockpitProjectionPort,
 } from "../ports/index.js";
 import { httpErrorEnvelope } from "./error-envelope.js";
-import { COCKPIT_DETAIL_VIEWS, COCKPIT_HISTORY_VIEWS, parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
+import { createHash } from "node:crypto";
+import { COCKPIT_SECTIONS, COCKPIT_DETAIL_VIEWS, COCKPIT_HISTORY_VIEWS, parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
+
+/** Recompute from the fully authorized view. No server-side snapshots, client data or cursors are trusted. */
+function cockpitSections(request: FastifyRequest, view: object) {
+  const raw = request.headers["x-orchestra-cockpit-sections"];
+  const known = new Set(typeof raw === "string" && raw.length <= 512 ? raw.split(",") : []);
+  const projection = { ...view } as Record<string, unknown>;
+  const sectionTags: Record<string, string> = {};
+  const scope = projection["scope"];
+  if (!scope || typeof scope !== "object") return { projection };
+  const namespace = JSON.stringify([request.orchestraAuth.tenantId, request.orchestraAuth.subjectId, scope]);
+  for (const field of COCKPIT_SECTIONS) {
+    if (projection[field] === undefined) continue;
+    const encoded = JSON.stringify(projection[field]);
+    // Small values cost less to send than maintaining conditional section metadata.
+    if (encoded.length < 1024) continue;
+    const tag = createHash("sha256").update(namespace).update(field).update(encoded).digest("base64url");
+    sectionTags[field] = tag;
+    if (known.has(tag)) delete projection[field];
+  }
+  return { projection, ...(Object.keys(sectionTags).length ? { sectionTags } : {}) };
+}
 
 export interface CockpitRouteDependencies {
   readonly projections: CockpitProjectionPort;
@@ -120,7 +142,7 @@ export function registerCockpitRoutes(
       requestId: request.id,
       correlationId: request.orchestraCorrelationId,
       version: record.version,
-      projection: record.projection,
+      ...cockpitSections(request, record.projection),
       ...(record.feedCursor === undefined ? {} : { feedCursor: record.feedCursor }),
     });
   });

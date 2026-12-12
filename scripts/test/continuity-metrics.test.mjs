@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -34,6 +34,27 @@ test("start time requires the exact Task and attempt, regardless of log order", 
   assert.deepEqual(result.assignmentThroughFirstActivityMs, { count: 1, median: 280, p95: 280 });
   assert.equal(result.assignmentsWithoutPair, 2);
   assert.equal(result.activitiesWithoutPair, 3);
+});
+
+test("late activity, resumed execution and compact duplicates never inflate launch latency", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "continuity-resume-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await mkdir(join(folder, "task-timing"));
+  const event = { projectId: "p", workItemId: "A", attemptId: "a", observedAt: "2026-12-12T00:00:00Z",
+    code: "TASK_FIRST_RUNTIME_ACTIVITY", diagnosticId: "first", durationMs: 80 };
+  await writeFile(join(folder, "sidecar.jsonl"), JSON.stringify({ ...event, diagnosticId: "late", durationMs: 2200000 }));
+  await writeFile(join(folder, "task-timing", "sidecar.jsonl"), [
+    event, event, { ...event, diagnosticId: "assignment", code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", durationMs: 100 },
+    { ...event, diagnosticId: "resume", code: "TASK_RESUMED_RUNTIME_ACTIVITY", durationMs: 12 },
+    { ...event, diagnosticId: "bridge", code: "TASK_WORKSPACE_PREPARATION_STAGE", durationMs: 9, outcome: "succeeded",
+      stage: "workspacePreparation:provisionBridge" },
+  ].map(row => JSON.stringify(row)).join("\n"));
+  const result = await runtimeMetrics(projectRecords(folder, "p", 0));
+  assert.equal(result.assignmentThroughFirstActivityMs.p95, 180);
+  assert.equal(result.repeatedActivitySignals, 1);
+  assert.deepEqual(result.deliveredToFirstActivityMs, { count: 1, median: 80, p95: 80 });
+  assert.equal(result.resumeToActivityMs.median, 12);
+  assert.equal(result.workspaceStageMs["workspacePreparation:provisionBridge"].p95, 9);
 });
 
 test("read only matching project diagnostics and emit aggregate counts without private fields", async t => {

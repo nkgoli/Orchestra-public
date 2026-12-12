@@ -94,7 +94,7 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
 
   await assertUICase("ADR-300/343/344/UI-159: the Git changes client reads, reads check output and undoes a request; finished results merge in the service", async () => {
     const client = createProjectGitChangesClient(bootstrap, async () => Response.json({}));
-    expect(Object.keys(client).sort()).toEqual(["readChecks", "readDiff", "readHistory", "readHistoryDiff", "readSummary", "undoRequest", "undoTask"]);
+    expect(Object.keys(client).sort()).toEqual(["previewTaskUndo", "readChecks", "readDiff", "readHistory", "readHistoryDiff", "readSummary", "undoRequest", "undoTask"]);
   }, { before: [], after: [] });
   await assertUICase("P10CHECKS-01/ADR-344: a result's check output is read for that result only and parsed by the shared contract", async () => {
     const run = { candidateId: "candidate:work", status: "failed", startedAt: "2026-10-03T12:00:00.000Z", completedAt: "2026-10-03T12:01:00.000Z",
@@ -167,6 +167,18 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
     expect(JSON.parse(String(calls[1]!.init?.body)), "an undo of the whole Task names no result").toEqual({ idempotencyKey: "task-undo:2" });
     await expect(client.undoTask!("project:one", "task:one", "bad id", "task-undo:3")).rejects.toThrow("RESPONSE_INVALID");
     expect(calls).toHaveLength(2);
+    const preview = { workItemId: "task:one", previewKey: "b".repeat(64), targetCommit: "c".repeat(40),
+      files: ["a.ts"], fileCount: 1, tasks: [{ workItemId: "task:two", title: "Related" }], taskCount: 1 };
+    reply = preview;
+    await expect(client.previewTaskUndo!("project:one", "task:one", undefined, new AbortController().signal)).resolves.toEqual(preview);
+    expect(calls[2]!.url.pathname).toBe("/projects/project%3Aone/tasks/task%3Aone/undo-preview");
+    reply = { workItemId: "task:one", status: "undone", commitSha: "f".repeat(40) };
+    await client.undoTask!("project:one", "task:one", undefined, "task-undo:confirmed", preview.previewKey);
+    expect(JSON.parse(String(calls[3]!.init?.body)).previewKey).toBe(preview.previewKey);
+    for (const value of [{ files: ["../bad"] }, { previewKey: "bad" }, { fileCount: 2 }, { keepCandidateId: "other" }]) {
+      reply = { ...preview, ...value };
+      await expect(client.previewTaskUndo!("project:one", "task:one", undefined, new AbortController().signal)).rejects.toThrow("RESPONSE_INVALID");
+    }
     for (const value of [{ ...back, keepCandidateId: "candidate:two" }, { ...back, workItemId: "task:two" }, { ...back, extra: true },
       { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone" }]) {
       expect(() => validateTaskUndoResult(value, "task:one", "candidate:one")).toThrow("RESPONSE_INVALID");

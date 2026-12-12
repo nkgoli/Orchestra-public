@@ -1818,6 +1818,31 @@ it("UI-157/NFR-MNT-001: live-cockpit scenario", async () => {
         ).rejects.toThrow("COCKPIT_COMMAND_REFUSED");
       }, { before: [], after: [scenarioFixture0] });
 
+    await assertUICase("UI-120: conditional refresh preserves only matching sections for the same project and authorization", async () => {
+      const bootstrap = { serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: session,
+        contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "section-test" };
+      const tag = "a".repeat(43);
+      const header = "X-Orchestra-Cockpit-Sections";
+      const sent: (string | null)[] = [];
+      const client = new LiveCockpitClient(bootstrap, async (_url, request) => {
+        sent.push(new Headers(request?.headers).get(header));
+        const base = projection();
+        const index = sent.length;
+        return Response.json({ version: 1, projection: { ...base, selectedChannelVersion: index,
+          ...(index === 2 || index === 3 ? { committed: undefined } : {}),
+          ...(index === 3 ? { scope: { ...base.scope, authorizationGeneration: "new" } } : {}) },
+          sectionTags: { committed: tag } });
+      });
+      const first = await client.load("project-1");
+      const next = await client.load("project-1");
+      expect(next.committed).toEqual(first.committed);
+      expect(next.selectedChannelVersion).toBe(2);
+      await expect(client.load("project-1")).rejects.toThrow("COCKPIT_PROJECTION_INVALID");
+      await client.load("project-1");
+      await client.load("project-2");
+      expect(sent).toEqual([null, tag, tag, null, null]);
+    }, { before: [], after: [scenarioFixture0] });
+
     await assertUICase("ADR-301/UI-105/121: fresh snapshots skip historical replay without losing changes during the read", async () => {
       const bootstrap = { serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: session,
         contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "restarted-instance" };

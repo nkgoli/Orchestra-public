@@ -718,8 +718,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
         if (related.code !== 0) fail("PROJECT_GIT_UPSTREAM_HISTORY_UNRELATED");
         // Local Git refresh admits committed changes, not a fresh folder snapshot.
         // Existing binary evidence and the total tracked tree do not become an import budget.
-        const changedPaths = await this.#changedPaths(scratch, binding.initialCommit, source.commit);
-        const repairs = await this.#changedLinkRepairs(scratch, binding.initialCommit, source.commit);
+        const { changedPaths, repairs } = await this.#changeSummary(scratch, binding.initialCommit, source.commit);
         requireNoRepairs(repairs);
         await this.#verifyChanges(scratch, binding.initialCommit, source.commit, changedPaths, repairs);
         requireNoRepairs(repairs);
@@ -1374,17 +1373,18 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
         // Git objects are immutable: a private hard-linked view keeps source configuration,
         // hooks and index out of inspection without copying every history byte per report.
         await copyObjects(source.commonDirectory, scratch, false, this.#bounds(), true);
-        if (delivery?.commitSha !== undefined) {
-          const selected = await this.#command(scratch, ["rev-parse", "--verify", `${selectedCommit}^{commit}`]);
+        await pairedGitReads(async () => {
+          if (delivery?.commitSha === undefined) return this.#requireCommit(scratch, selectedCommit);
+          const selected = await this.#command(scratch, ["rev-parse", "--verify", selectedCommit + "^{commit}"]);
           if (selected.code !== 0 || utf8(selected.stdout).trim() !== selectedCommit) fail("PROJECT_GIT_COMMIT_INVALID");
-        } else await this.#requireCommit(scratch, selectedCommit);
-        if (delivery?.commitSha !== undefined && !await this.#ancestor(scratch, selectedCommit, source.commit)) {
-          fail("PROJECT_GIT_SUBMISSION_COMMIT_NOT_IN_BRANCH");
-        }
-        await this.#requireCommit(scratch, baseCommit);
+          // Equality proves membership only after validating the exact object and branch.
+          if (selectedCommit !== source.commit && !await this.#ancestor(scratch, selectedCommit, source.commit)) {
+            fail("PROJECT_GIT_SUBMISSION_COMMIT_NOT_IN_BRANCH");
+          }
+        }, () => this.#requireCommit(scratch, baseCommit));
         const rewrittenWork = !publishes && attempt.git.operation === "work" && attempt.git.historyPolicy === "rewrite";
         if (!rewrittenWork && !await this.#ancestor(scratch, baseCommit, selectedCommit)) fail("PROJECT_GIT_BASE_NOT_ANCESTOR");
-        const changedPaths = await this.#changedPaths(scratch, baseCommit, selectedCommit);
+        const { changedPaths, repairs: linkRepairs } = await this.#changeSummary(scratch, baseCommit, selectedCommit);
         if (delivery?.mode === "commit" && declaredPaths.some(path => !changedPaths.includes(path))) {
           fail("PROJECT_GIT_REPORTED_CHANGE_MISSING");
         }
@@ -1400,7 +1400,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
             repairs.push({ path, rule: "outputFolder" });
           }
         }
-        repairs.push(...await this.#changedLinkRepairs(scratch, baseCommit, selectedCommit));
+        repairs.push(...linkRepairs);
         requireNoRepairs(repairs);
         await this.#verifyChanges(scratch, baseCommit, selectedCommit, changedPaths, repairs);
         requireNoRepairs(repairs);
@@ -1463,6 +1463,16 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
         return candidate;
       } finally { await this.#removeScratch(scratch); }
     });
+  }
+
+  /** Only the corpus reader sees the internal repository path. */
+  async findingsRepository(projectId: string, source: import("../../ports/index.js").FindingsSource) {
+    const binding = await this.#requireBinding(projectId);
+    const candidate = await this.#requireCandidate(binding, source.candidateId);
+    if (candidate.workItemId !== source.workItemId || candidate.commitSha !== source.commitSha) {
+      fail("PROJECT_GIT_DEPENDENCY_SOURCE_CHANGED");
+    }
+    return { root: binding.repositoryPath, targetRef: candidate.commitSha };
   }
 
   /** Require candidate metadata, immutable ref and tree hash to agree within the bound repository. */
@@ -1628,6 +1638,51 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     });
   }
 
+  /** Preview and publication share the exact same ancestry and three-way reversal logic. */
+  async #undoSources(input: ProjectGitRevertOperation) {
+    identifier(input.operationId); timestamp(input.requestedAt);
+    const binding = await this.#requireBinding(input.projectId);
+    requireRepository(binding, input);
+    if (input.targetRef !== binding.integrationRef || !SHA.test(input.expectedTargetCommit) || !Array.isArray(input.candidates) ||
+      input.candidates.length === 0 || input.candidates.length > MAX_UNDO_RESULTS ||
+      typeof input.title !== "string" || input.title.length > 200) fail("PROJECT_GIT_UNDO_CONTRACT_CHANGED");
+    const results = new Map<string, ProjectGitCommitCandidate>();
+    for (const selected of input.candidates) {
+      const candidate = await this.#requireCandidate(binding, selected.candidateId);
+      if (candidate.commitSha !== selected.commitSha) fail("PROJECT_GIT_UNDO_CONTRACT_CHANGED");
+      results.set(candidate.commitSha, candidate);
+    }
+    return { binding, results };
+  }
+
+  async #undoTree(binding: StoredBinding, input: ProjectGitRevertOperation, results: ReadonlyMap<string, ProjectGitCommitCandidate>) {
+    const observed = input.expectedTargetCommit;
+    const applications = await this.#resultApplications(binding, observed, results);
+    if (applications.length === 0) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
+    let current = observed, treeSha = "";
+    for (const { before, after } of applications) {
+      // A commit from `after` back to the tree before it: its merge base with the branch is `after`, so the
+      // three-way merge takes out exactly what that merge brought in and keeps every later change.
+      const beforeTree = await this.#text(binding.repositoryPath, ["rev-parse", before + "^{tree}"]);
+      const reversal = await this.#commitTree(binding, beforeTree, [after], "Reverse " + after, input.requestedAt);
+      const merged = await this.#command(binding.repositoryPath, ["merge-tree", "--write-tree", current, reversal]);
+      if (merged.code === 1) fail("PROJECT_GIT_UNDO_CONFLICT");
+      if (merged.code !== 0) fail("PROJECT_GIT_UNDO_FAILED");
+      treeSha = utf8(merged.stdout).trim().split("\n")[0]!;
+      if (!SHA.test(treeSha)) fail("PROJECT_GIT_UNDO_FAILED");
+      current = await this.#commitTree(binding, treeSha, [current], "Undo step", input.requestedAt);
+    }
+    if (treeSha === await this.#text(binding.repositoryPath, ["rev-parse", observed + "^{tree}"])) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
+    return { treeSha, revertedCommits: applications.map(({ after }) => after) };
+  }
+
+  /** Writes only unreachable Git objects. No intent, undo receipt, ref, index or working file changes. */
+  async previewRevertMerges(input: ProjectGitRevertOperation) {
+    const { binding, results } = await this.#undoSources(input);
+    const { treeSha } = await this.#undoTree(binding, input, results);
+    return this.#changedPaths(binding.repositoryPath, input.expectedTargetCommit, treeSha);
+  }
+
   /**
    * ADR-343: reverse a request's merged results with one commit. Each result's merge is found on the branch's
    * first-parent history and reversed newest first as a three-way merge in private custody, so a conflict never
@@ -1635,18 +1690,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
    */
   revertMerges(input: ProjectGitRevertOperation, validate: () => Promise<void>): Promise<ProjectGitRevertReceipt> {
     return this.#exclusive("publish:" + input.projectId, async () => {
-      identifier(input.operationId); timestamp(input.requestedAt);
-      const binding = await this.#requireBinding(input.projectId);
-      requireRepository(binding, input);
-      if (input.targetRef !== binding.integrationRef || !SHA.test(input.expectedTargetCommit) || !Array.isArray(input.candidates) ||
-        input.candidates.length === 0 || input.candidates.length > MAX_UNDO_RESULTS ||
-        typeof input.title !== "string" || input.title.length > 200) fail("PROJECT_GIT_UNDO_CONTRACT_CHANGED");
-      const results = new Map<string, ProjectGitCommitCandidate>();
-      for (const selected of input.candidates) {
-        const candidate = await this.#requireCandidate(binding, selected.candidateId);
-        if (candidate.commitSha !== selected.commitSha) fail("PROJECT_GIT_UNDO_CONTRACT_CHANGED");
-        results.set(candidate.commitSha, candidate);
-      }
+      const { binding, results } = await this.#undoSources(input);
       await validate();
       const directory = join(this.#projectState(input.projectId), "request-undos");
       await ensureDirectory(this.#options.stateRoot, directory);
@@ -1657,23 +1701,9 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       let revertedCommits: readonly string[];
       if (saved === undefined) {
         if (observed !== input.expectedTargetCommit) return revertConflict(input, observed);
-        const applications = await this.#resultApplications(binding, observed, results);
-        if (applications.length === 0) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
-        let current = observed, treeSha = "";
-        for (const { before, after } of applications) {
-          // A commit from `after` back to the tree before it: its merge base with the branch is `after`, so the
-          // three-way merge takes out exactly what that merge brought in and keeps every later change.
-          const beforeTree = await this.#text(binding.repositoryPath, ["rev-parse", before + "^{tree}"]);
-          const reversal = await this.#commitTree(binding, beforeTree, [after], "Reverse " + after, input.requestedAt);
-          const merged = await this.#command(binding.repositoryPath, ["merge-tree", "--write-tree", current, reversal]);
-          if (merged.code === 1) fail("PROJECT_GIT_UNDO_CONFLICT");
-          if (merged.code !== 0) fail("PROJECT_GIT_UNDO_FAILED");
-          treeSha = utf8(merged.stdout).trim().split("\n")[0]!;
-          if (!SHA.test(treeSha)) fail("PROJECT_GIT_UNDO_FAILED");
-          current = await this.#commitTree(binding, treeSha, [current], "Undo step", input.requestedAt);
-        }
-        if (treeSha === await this.#text(binding.repositoryPath, ["rev-parse", observed + "^{tree}"])) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
-        revertedCommits = applications.map(({ after }) => after);
+        const plan = await this.#undoTree(binding, input, results);
+        const treeSha = plan.treeSha;
+        revertedCommits = plan.revertedCommits;
         const title = input.title.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim() || "request";
         commitSha = await this.#commitTree(binding, treeSha, [observed],
           `Undo request: ${title}\n\nReverts ${revertedCommits.join(", ")}\n\nOrchestra operation: ${input.operationId}\n`, input.requestedAt);
@@ -2427,7 +2457,8 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   async #verifyChanges(repository: string, base: string, head: string, changedPaths: readonly string[],
     repairs: ProjectGitChangeRepair[]): Promise<void> {
     const changed = new Set(changedPaths), bounds = this.#bounds();
-    const files = await this.#files(repository, head);
+    const [files, rawChanges] = await pairedGitReads(() => this.#files(repository, head),
+      () => this.#git(repository, ["diff", "--raw", "-z", "--no-abbrev", "-M", "--no-ext-diff", "--no-textconv", base, head, "--"]));
     const changedUnder = (prefix: string) => changedPaths.find((path) => path === prefix || path.startsWith(`${prefix}/`));
     const spelling = new Map<string, string>();
     for (const file of files) {
@@ -2450,7 +2481,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     // The base side of each changed regular file, from Git's raw change list. A renamed file's base side is its old
     // path's content, so the lines it already held stay as they were.
     const prior: { path: string; objectId: string; sizeBytes: number }[] = [];
-    const tokens = utf8(await this.#git(repository, ["diff", "--raw", "-z", "--no-abbrev", "-M", "--no-ext-diff", base, head, "--"])).split("\0");
+    const tokens = utf8(rawChanges).split("\0");
     const regular = (mode: string | undefined) => mode === "100644" || mode === "100755";
     for (let index = 0; index < tokens.length;) {
       const header = tokens[index]!;
@@ -2494,19 +2525,21 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     return sizes;
   }
 
-  /** ADR-336: name the symlinks and submodules the Task's commit adds or changes, read from Git's raw change list. */
-  async #changedLinkRepairs(repository: string, base: string, head: string): Promise<ProjectGitChangeRepair[]> {
-    const tokens = utf8(await this.#git(repository, ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", base, head, "--"]))
+  /** The same no-rename diff gives both paths (including deletions) and new modes. */
+  async #changeSummary(repository: string, base: string, head: string) {
+    const tokens = utf8(await this.#git(repository, ["diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, head, "--"]))
       .split("\0");
-    const repairs: ProjectGitChangeRepair[] = [];
-    for (let index = 0; index + 1 < tokens.length; index += 2) {
+    if (tokens.pop() !== "" || tokens.length % 2) fail("PROJECT_GIT_TREE_INVALID");
+    const paths = new Set<string>(), repairs: ProjectGitChangeRepair[] = [];
+    for (let index = 0; index < tokens.length; index += 2) {
       const header = tokens[index]!, path = tokens[index + 1]!;
-      if (!header.startsWith(":") || path.length === 0) continue;
-      const newMode = header.slice(1).split(" ")[1];
+      const newMode = /^:[0-7]{6} ([0-7]{6}) /u.exec(header)?.[1];
+      if (!newMode || !path) fail("PROJECT_GIT_TREE_INVALID");
+      paths.add(path);
       if (newMode === "120000") repairs.push({ path, rule: "link" });
       else if (newMode === "160000") repairs.push({ path, rule: "submodule" });
     }
-    return repairs;
+    return { changedPaths: [...paths].sort(), repairs };
   }
 
   /** Native committed metadata is not a snapshot; actual full-copy callers supply their capture bounds. */
@@ -2632,8 +2665,9 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   async #transfer(source: string, destination: string, commits: readonly string[], retainLocalObjects = false): Promise<void> {
     const requested = [...new Set(commits)];
     // Existing destination objects never excuse an invalid or unavailable declared source.
-    for (const commit of requested) await this.#requireCommit(source, commit);
-    const held = await this.#completeCommits(destination, requested);
+    const [, held] = await pairedGitReads(async () => {
+      for (const commit of requested) await this.#requireCommit(source, commit);
+    }, () => this.#completeCommits(destination, requested));
     if (requested.every(commit => held.has(commit))) return;
     const refs = utf8(await this.#git(destination, ["for-each-ref", "--format=%(objectname)"]))
       .split(/\r?\n/u).filter(Boolean);
@@ -4208,6 +4242,15 @@ function requireTaskWorkspacePath(value: string): void { if (resolve(value).leng
 
 /** Require non-null object-shaped custody metadata before field validation. */
 function object(value: unknown): Record<string, unknown> { if (typeof value !== "object" || value === null || Array.isArray(value)) fail("PROJECT_GIT_METADATA_INVALID"); return value as Record<string, unknown>; }
+
+/** Two independent read-only Git processes may share scratch. Wait for both to release it
+ * before cleanup and keep the original validation order when both fail. */
+async function pairedGitReads<L, R>(first: () => Promise<L>, second: () => Promise<R>): Promise<[L, R]> {
+  const [left, right] = await Promise.allSettled([first(), second()]);
+  if (left.status === "rejected") throw left.reason;
+  if (right.status === "rejected") throw right.reason;
+  return [left.value, right.value];
+}
 
 /** Throw a typed Git custody failure using a stable reason code. */
 function fail(code: string, repairs?: readonly ProjectGitChangeRepair[]): never { throw new ProjectGitWorkspaceError(code, repairs); }

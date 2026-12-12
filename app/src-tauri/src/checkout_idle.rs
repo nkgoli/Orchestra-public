@@ -28,6 +28,8 @@ struct Observation {
     schema_version: &'static str,
     idle: bool,
     unknown: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
 }
 
 impl Observation {
@@ -36,6 +38,15 @@ impl Observation {
             schema_version: OBSERVATION_SCHEMA,
             idle: false,
             unknown: true,
+            reason: None,
+        }
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    fn deferred(reason: &'static str) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::unknown()
         }
     }
 
@@ -44,6 +55,7 @@ impl Observation {
             schema_version: OBSERVATION_SCHEMA,
             idle: false,
             unknown: false,
+            reason: None,
         }
     }
 
@@ -52,6 +64,7 @@ impl Observation {
             schema_version: OBSERVATION_SCHEMA,
             idle: true,
             unknown: false,
+            reason: None,
         }
     }
 }
@@ -325,26 +338,34 @@ mod windows {
         }
     }
 
-    fn directory_tree_state(root: &Path) -> ProcessState {
+    fn directory_tree_state(root: &Path) -> Observation {
+        let unavailable = |state| match state {
+            ProcessState::Busy => Observation::busy(),
+            _ => Observation::deferred("DIRECTORY_OPEN"),
+        };
         let deadline = Instant::now() + DIRECTORY_DEADLINE;
         let first = match Directory::open(root.to_path_buf()) {
             Ok(directory) => directory,
-            Err(state) => return state,
+            Err(state) => return unavailable(state),
         };
         let mut stack = vec![first];
         while let Some(directory) = stack.last_mut() {
             match directory.next_directory(deadline) {
                 Ok(Some(path)) if stack.len() < 256 => match Directory::open(path) {
                     Ok(child) => stack.push(child),
-                    Err(state) => return state,
+                    Err(state) => return unavailable(state),
                 },
                 Ok(None) => {
                     stack.pop();
                 }
-                _ => return ProcessState::Unknown,
+                Ok(Some(_)) => return Observation::deferred("DIRECTORY_DEPTH"),
+                Err(_) if Instant::now() >= deadline => {
+                    return Observation::deferred("DIRECTORY_TIMEOUT")
+                }
+                Err(_) => return Observation::deferred("DIRECTORY_READ"),
             }
         }
-        ProcessState::Clear
+        Observation::idle()
     }
 
     struct Handle(HANDLE);
@@ -829,7 +850,9 @@ mod windows {
     }
 
     pub(super) fn observe(request: Request) -> Result<Observation> {
-        let root = target(&request)?;
+        let Ok(root) = target(&request) else {
+            return Ok(Observation::deferred("TARGET_UNCONFIRMED"));
+        };
         if let (Ok(sid), Ok(query), Ok(processes)) = (
             token_sid(unsafe { GetCurrentProcess() }),
             query_function(),
@@ -850,11 +873,7 @@ mod windows {
         // Protected processes may refuse VM reads. A complete sharing proof of
         // every relevant directory replaces that missing process observation;
         // it never treats an unreadable process as proof that the tree is idle.
-        Ok(match directory_tree_state(&root) {
-            ProcessState::Clear => Observation::idle(),
-            ProcessState::Busy => Observation::busy(),
-            ProcessState::Unknown => Observation::unknown(),
-        })
+        Ok(directory_tree_state(&root))
     }
 
     #[cfg(test)]
@@ -925,11 +944,11 @@ mod windows {
             fs::create_dir_all(&deep).unwrap();
             fs::write(deep.join("fixture.json"), b"saved test bytes").unwrap();
             let physical = candidate.parent().unwrap();
-            assert_eq!(directory_tree_state(physical), ProcessState::Clear);
+            assert_eq!(directory_tree_state(physical), Observation::idle());
             let held = Directory::open(deep.clone()).unwrap();
-            assert_eq!(directory_tree_state(physical), ProcessState::Busy);
+            assert_eq!(directory_tree_state(physical), Observation::busy());
             drop(held);
-            assert_eq!(directory_tree_state(physical), ProcessState::Clear);
+            assert_eq!(directory_tree_state(physical), Observation::idle());
             assert_eq!(
                 fs::read(deep.join("fixture.json")).unwrap(),
                 b"saved test bytes"
@@ -1067,7 +1086,7 @@ mod windows {
             let moved = physical.with_file_name("disposable-moved-checkout");
             assert!(exclusive(&candidate, true).is_ok());
             assert!(exclusive(&nested, true).is_ok());
-            assert_eq!(directory_tree_state(physical), ProcessState::Clear);
+            assert_eq!(directory_tree_state(physical), Observation::idle());
             assert_eq!(
                 observe(Request {
                     schema_version: super::super::REQUEST_SCHEMA.into(),
@@ -1104,16 +1123,16 @@ mod windows {
             assert_eq!(root_delete_error, Some(32));
             assert_eq!(nested_delete_error, Some(32));
             assert_eq!(ancestor_error, None);
-            assert_eq!(root_state, ProcessState::Busy);
-            assert_eq!(nested_state, ProcessState::Busy);
+            assert_eq!(root_state, Observation::busy());
+            assert_eq!(nested_state, Observation::busy());
             assert!(!rename_succeeded);
             assert_eq!(rename_error, Some(5));
             assert!(exclusive(&candidate, true).is_ok());
             assert!(exclusive(&nested, true).is_ok());
-            assert_eq!(directory_tree_state(physical), ProcessState::Clear);
+            assert_eq!(directory_tree_state(physical), Observation::idle());
             assert_eq!(
                 directory_tree_state(&physical.join("missing")),
-                ProcessState::Unknown
+                Observation::deferred("DIRECTORY_OPEN")
             );
             assert!(Directory::open(candidate.clone())
                 .unwrap()

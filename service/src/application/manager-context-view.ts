@@ -2,6 +2,7 @@
 import { activeTasksByProfile, canUseSubmittedDependency, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort,
   type ProjectJiraItem, type ProjectJiraWorkList, type ProjectJiraWorkListItem } from "../domain/index.js";
 import type { ManagerProjectContext } from "../ports/index.js";
+import type { ManagerAttentionState } from "./manager-attention-service.js";
 import { managerToolFailure, managerToolJson } from "./manager-mcp-commands.js";
 import { selectRelevantProjectMemory } from "./relevant-project-memory.js";
 import { MANAGER_PLAN_GUIDANCE, managerPlanOverview } from "./manager-plan-view.js";
@@ -164,10 +165,79 @@ function observedTurn(item: ProjectJiraItem, turns: ManagerProjectContext["subag
   return { turnPhase: attempt.state === "interruptRequested" ? "stopping" : attempt.phase ?? "running" };
 }
 
+interface TaskEvent {
+  event: string;
+  wake?: true;
+  messages?: { messageId: string; kind: "question" | "blocked"; authorId: string }[];
+  omittedMessages?: number;
+  receipt?: { receiptId: string; action: string; status: string; reasonCode?: string };
+  otherReceipts?: number;
+}
+
+/** Address the turn's own notices first. Join only facts still pending in this overview, never prior delivery history. */
+function wakeEvents(source: ManagerProjectContext, notices: readonly ManagerAttentionState[], limits: AdjustableLimitsPort) {
+  const events = new Map<string, TaskEvent>();
+  const add = (id: string, kind: string): TaskEvent => {
+    const event = events.get(id) ?? { event: kind, wake: true };
+    events.set(id, event);
+    return event;
+  };
+  if (!notices.length) return events;
+  const updateKey = (update: ManagerProjectContext["materialUpdates"][number]) =>
+    JSON.stringify([update.workItemId, update.authorId, update.kind, update.committedAt]);
+  const updates = new Set((source.materialUpdates ?? []).map(updateKey));
+  const receiptIds = new Set(notices.filter(notice => notice.sourceKind === "commandReceipt").map(notice => notice.sourceId));
+  const receipts = new Map<string, ManagerProjectContext["commandReceipts"][number]>();
+  if (receiptIds.size) {
+    for (const receipt of source.commandReceipts ?? []) {
+      if (receiptIds.has(receipt.receiptId)) receipts.set(receipt.receiptId, receipt);
+    }
+  }
+  const joins = new Map((source.settledRequests ?? []).map(join => [join.sourceMessageId, join]));
+  const finished = new Map((source.finishedTasks ?? []).map(group => [group.sourceMessageId, group]));
+  for (const notice of notices) {
+    const update = notice.consultantUpdate;
+    if (update && updates.has(updateKey(update))) {
+      if (update.kind === "question" || update.kind === "blocked") {
+        const event = add(update.workItemId, update.kind);
+        const messages = event.messages ??= [];
+        if (messages.length < limits.value("agentConversationMessages")) {
+          messages.push({ messageId: notice.sourceId, kind: update.kind, authorId: update.authorId });
+        } else event.omittedMessages = (event.omittedMessages ?? 0) + 1;
+      } else if (update.kind === "submission") add(update.workItemId, "submission");
+    } else if (notice.sourceKind === "commandReceipt") {
+      const receipt = receipts.get(notice.sourceId);
+      if (!receipt) continue;
+      const event = add(receipt.workItemId, "commandReceipt");
+      if (event.receipt) event.otherReceipts = (event.otherReceipts ?? 0) + 1;
+      else event.receipt = { receiptId: receipt.receiptId, action: receipt.action, status: receipt.status,
+        ...(receipt.reasonCode === undefined ? {} : { reasonCode: receipt.reasonCode }) };
+    } else if (notice.requestSettlement) {
+      const join = joins.get(notice.requestSettlement.sourceMessageId);
+      if (!join) continue;
+      for (const id of join.completedWorkItemIds) add(id, "settled");
+      for (const id of join.cancelledWorkItemIds) add(id, "settled");
+      for (const id of join.otherWorkItemIds) add(id, "settled");
+    } else if (notice.taskSettlement) {
+      const group = finished.get(notice.taskSettlement.sourceMessageId);
+      for (const id of group?.finishedWorkItemIds ?? []) add(id, "finished");
+    } else if (notice.workActivationFailure) {
+      const current = source.workActivationFailures?.find(failure => failure.attentionSourceId === notice.sourceId);
+      if (current) add(current.workItemId, "activationFailure");
+    } else if (notice.consultantResponseFailure) {
+      const failed = notice.consultantResponseFailure;
+      if (source.consultantResponseFailures?.some(current => current.sourceMessageId === failed.sourceMessageId &&
+          current.workItemId === failed.workItemId && current.clientRef === failed.clientRef)) add(failed.workItemId, "responseFailure");
+    }
+  }
+  return events;
+}
+
 /** Join each pending notification to the current ledger head, even outside the open Task window. No history or Git reads. */
-function managerTaskEvents(source: ManagerProjectContext, reviews: ReadonlySet<string>, limits: AdjustableLimitsPort) {
-  const events = new Map<string, string>();
-  const add = (id: string | null, kind: string) => { if (id && !events.has(id)) events.set(id, kind); };
+function managerTaskEvents(source: ManagerProjectContext, reviews: ReadonlySet<string>, limits: AdjustableLimitsPort,
+  notices: readonly ManagerAttentionState[]) {
+  const events = wakeEvents(source, notices, limits);
+  const add = (id: string | null, kind: string) => { if (id && !events.has(id)) events.set(id, { event: kind }); };
   for (const update of source.materialUpdates ?? []) {
     if (update.kind === "question" || update.kind === "blocked") add(update.workItemId, update.kind);
   }
@@ -197,7 +267,14 @@ function managerTaskEvents(source: ManagerProjectContext, reviews: ReadonlySet<s
     if (!item) continue;
     // A reopened Task can still have an older submission. Do not present it as this attempt's result.
     const latest = item.state === "CLOSED" || item.state === "VERIFYING" ? item.submissions?.at(-1) : undefined;
-    items.push({ ...managerWorkSummary(item, limits), key: item.key, event, ...observedTurn(item, source.subagentTurns),
+    const turns = source.subagentTurns;
+    const slot = turns?.progress && Object.hasOwn(turns.progress, id) ? turns.progress[id] : undefined;
+    items.push({ ...managerWorkSummary(item, limits), key: item.key, ...event,
+      ...(turns?.queued.includes(id) && active(item) ? { queued: true } : observedTurn(item, turns)),
+      ...(slot && active(item) ? { slot: { kind: slot.kind, since: slot.since } } : {}),
+      ...(reviews.has(id) ? { awaitingReview: true } : {}),
+      ...(item.takeover && active(item) ? { awaitingTakeover: true } : {}),
+      ...(item.executionContract?.humanDirection ? { humanDirected: true } : {}),
       ...(item.latestResolution && item.state === "CLOSED" ? { resolution: item.latestResolution.code } : {}),
       ...(latest && typeof latest.summary === "string" ? { submission: { id: latest.id, submittedAt: latest.submittedAt,
         summary: latest.summary.slice(0, excerpt), summaryTruncated: latest.summary.length > excerpt } } : {}) });
@@ -234,7 +311,8 @@ function recentManagerResults(source: ManagerProjectContext, limits: AdjustableL
 
 /** Counts include omitted entries; absence from this window never means absence from storage. */
 export function managerContextOverview(source: ManagerProjectContext, identity: ManagerOverviewIdentity, query = "",
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, taskQuery = query, designFocused = false) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, taskQuery = query, designFocused = false,
+  notices: readonly ManagerAttentionState[] = []) {
   const items = source.jira.items;
   const overviewBytes = limitAmount(limits, "agentOverviewKib");
   const profileLimit = limits.value("agentOverviewProfiles");
@@ -273,7 +351,8 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   const knowledge = selectRelevantProjectMemory(source.projectMemory ?? [], query, limits);
   const references = new Set(taskQuery.toLowerCase().match(/(?<![\w-])task[-:][\w-]+/gu));
   const mentionedTasks = mentionedTaskResults(items, references, limits);
-  const taskEvents = managerTaskEvents(source, reviews, limits);
+  const taskEvents = managerTaskEvents(source, reviews, limits, source.sessionKind === "human" ? [] :
+    notices.filter(notice => notice.projectId === identity.projectId && notice.status === "pending"));
   // A coordinator wake-up already has the relevant results. Avoid repeating reports or adding unrelated history.
   const recentResults = references.size || (taskEvents && source.sessionKind !== "human") ? [] : recentManagerResults(source, limits);
   // ADR-393: the instructions for acting on what this overview shows are the coordinator's; the human session reads the facts.
@@ -409,7 +488,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     result.knowledge.selection.omittedRecords++;
     result.knowledge.selection.deliveredBytes = bytes(result.knowledge.memory);
   }
-  while (taskEvents?.items.length && stateBytes(result) > overviewBytes) {
+  while (taskEvents?.items.length && !taskEvents.items.at(-1)?.wake && stateBytes(result) > overviewBytes) {
     taskEvents.items.pop(); taskEvents.omitted++;
   }
   while (result.work.items.length && stateBytes(result) > overviewBytes) {
@@ -417,6 +496,16 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   }
   while (mentionedTasks?.items.length && stateBytes(result) > overviewBytes) {
     mentionedTasks.items.pop(); mentionedTasks.omitted++;
+  }
+  // Preserve the turn's actionable coordinates before spending the remaining budget on report prose.
+  if (taskEvents?.items.length && stateBytes(result) > overviewBytes) {
+    for (const event of [...taskEvents.items].reverse()) {
+      if (event.submission) {
+        event.submission.summary = "";
+        event.submission.summaryTruncated = true;
+        if (stateBytes(result) <= overviewBytes) break;
+      }
+    }
   }
   while (result.team.subagentProfiles.length && stateBytes(result) > overviewBytes) {
     result.team.subagentProfiles.pop(); result.team.omitted++;
@@ -426,6 +515,24 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   }
   while ((result.responseFailures?.length ?? 0) > 1 && stateBytes(result) > overviewBytes) {
     result.responseFailures!.shift(); result.omittedResponseFailures!++;
+  }
+  while (taskEvents?.items.length && stateBytes(result) > overviewBytes) {
+    const event = taskEvents.items.at(-1)!;
+    // Large configured excerpts or a burst of messages must not displace the only triggering head.
+    if (event.wake && taskEvents.items.length === 1) {
+      if ((event.messages?.length ?? 0) > 1) {
+        event.omittedMessages = (event.omittedMessages ?? 0) + event.messages!.length - 1;
+        event.messages!.length = 1;
+        continue;
+      }
+      if (event.title || event.waitReason) {
+        event.title = "";
+        event.titleTruncated = true;
+        if (event.waitReason) event.waitReason = "…";
+        if (stateBytes(result) <= overviewBytes) break;
+      }
+    }
+    taskEvents.items.pop(); taskEvents.omitted++;
   }
   return result;
 }

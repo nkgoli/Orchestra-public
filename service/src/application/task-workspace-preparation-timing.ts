@@ -1,15 +1,19 @@
-import type { OperationalDiagnosticsPort, ProjectGitPreparationStage } from "../ports/index.js";
+import { PROJECT_GIT_PREPARATION_STAGES, type OperationalDiagnosticsPort } from "../ports/index.js";
 
-type WorkspacePreparationStage = ProjectGitPreparationStage | "reviewSubject" | "resolveExecutor" | "loadTeam"
-  | "waitForRuntime" | "recheckTeam" | "checkProvider" | "retireExecutor" | "allocateWorkspace"
-  | "checkRepositoryBinding" | "readRecovery" | "readWorkspaceWriter" | "readFollowupOutput" | "readReviewOutput"
-  | "createParent" | "validateGitContract" | "allocateGitWorkspace" | "readOutputRevision" | "prepareOutputStaging"
-  | "resolveCloneSource" | "cloneRepository" | "checkoutRevision" | "applyPatch" | "createWorkspace" | "materializeFiles"
-  | "verifyOutput" | "bindOutput" | "installInstructions" | "installSkills" | "restoreLease"
-  | "recoverGitWorkspace" | "copyWorkspace" | "copyOutput" | "makeOutputWritable"
-  | "validateExecutionAuthority" | "restoreExecution" | "readExecutionRecovery" | "prepareExecution"
-  | "readPredecessorOutcomes" | "materializeInputs" | "restoreWorkingSet" | "observeHandoffInputs"
-  | "resolveTaskContext" | "resolveReviewSubject" | "provisionBridge" | "refreshBridge";
+/** One closed vocabulary for producers and the retained timing projection. */
+export const WORKSPACE_PREPARATION_STAGES = [
+  "reviewSubject", "resolveExecutor", "loadTeam", "waitForRuntime", "recheckTeam",
+  "checkProvider", "retireExecutor", "allocateWorkspace", "checkRepositoryBinding", "readRecovery",
+  "readWorkspaceWriter", "readFollowupOutput", "readReviewOutput", "createParent", "validateGitContract",
+  "allocateGitWorkspace", "readOutputRevision", "prepareOutputStaging", "resolveCloneSource", "cloneRepository",
+  "checkoutRevision", "applyPatch", "createWorkspace", "materializeFiles", "verifyOutput",
+  "bindOutput", "installInstructions", "installSkills", "restoreLease", "recoverGitWorkspace",
+  "copyWorkspace", "copyOutput", "makeOutputWritable", "validateExecutionAuthority", "restoreExecution",
+  "readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "materializeInputs", "restoreWorkingSet",
+  "observeHandoffInputs", "resolveTaskContext", "resolveReviewSubject", "provisionBridge", "refreshBridge",
+  ...PROJECT_GIT_PREPARATION_STAGES,
+] as const;
+type WorkspacePreparationStage = typeof WORKSPACE_PREPARATION_STAGES[number];
 
 /** Trace only reached steps. Observers and clocks are best effort and never gate the underlying work. */
 export function taskWorkspacePreparationTiming(diagnostics: OperationalDiagnosticsPort | undefined, now: () => string,

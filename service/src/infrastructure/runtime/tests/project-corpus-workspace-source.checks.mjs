@@ -45,6 +45,28 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("FR-GIT-001: prerequisite reads stay on the admitted commits across search, citation and fetch", async () => {
+    const pins = ["a", "b"].map(name => ({ workItemId: name, candidateId: "candidate:" + name, commitSha: name.repeat(40) }));
+    const authority = { projectId: "p", repositoryScope: "project", findingsSources: [...pins, pins[0]] };
+    const reader = new ProjectCorpusWorkspaceSource({ now, digest,
+      projectRepository: async (_, pin) => ({ root: "private", targetRef: pin?.commitSha ?? "main" }),
+      repository: {
+        snapshot: async (root, revision) => ({ revision, createdAt: now(), files: [
+          { relativePath: "a.ts", blobHash: "d".repeat(40), body: revision }] }),
+        read: async ({ revision }) => revision,
+      },
+    });
+    const docs = await reader.list(authority, ["repository"]);
+    assert.deepEqual(docs.map(doc => doc.body).sort(), pins.map(pin => pin.commitSha));
+    for (const { reference, body } of docs) assert.equal((await reader.resolve(authority, reference)).body, body);
+    const old = { ...docs[0].reference, locator: { ...docs[0].reference.locator, revision: "f".repeat(40) } };
+    assert.equal(await reader.resolve(authority, old), undefined);
+    assert.equal(await reader.verifyRepositoryReference(authority, old.locator), undefined);
+    const missing = new ProjectCorpusWorkspaceSource({ now, digest, projectRepository: async () => ({ root: "live", targetRef: "main" }) });
+    assert.deepEqual((await missing.collect(authority, ["repository"])).unavailableSources,
+      [{ sourceKind: "repository", reasonCode: "PROJECT_CORPUS_REPOSITORY_UNAVAILABLE" }]);
+  });
+
   const attachments = [
     attachment("attachment:a", "notes.txt", "text/plain", "alpha attachment"),
     attachment("attachment:b", "browser-capture-research.txt", "text/plain", "sealed browser research"),

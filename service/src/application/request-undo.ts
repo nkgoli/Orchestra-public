@@ -15,6 +15,8 @@ export interface RequestUndoContext {
   readonly repositoryGeneration: number;
   readonly targetRef: string;
   readonly targetCommit: string;
+  /** Read on demand. Match actual reversal paths against other Tasks' reported work. */
+  readonly relatedTasks?: (files: ReadonlySet<string>) => readonly { workItemId: string; title: string }[];
 }
 
 export interface RequestUndoStatus {
@@ -88,6 +90,7 @@ export class RequestUndoService {
      * not yet reversed, or only those sealed after `keepCandidateId`. Absent, Task undo is unavailable.
      */
     readonly taskContext?: (projectId: string, workItemId: string, keepCandidateId: string | undefined) => Promise<RequestUndoContext>;
+    readonly preview?: (operation: ProjectGitRevertOperation) => Promise<readonly string[]>;
     readonly revert: (operation: ProjectGitRevertOperation, validate: () => Promise<void>) => Promise<ProjectGitRevertReceipt>;
     /** Post the human's message and record the plan decision, waking the Agent when asked; idempotent by the operation. */
     readonly announce: (record: RequestUndoRecord & { readonly commitSha: string }, wake: boolean) => Promise<void>;
@@ -169,19 +172,19 @@ export class RequestUndoService {
    * ADR-497: undo one Task's merged results, or with `keepCandidateId` only those it sealed after that result, once. A repeat
    * returns the same outcome and concurrent calls share one run.
    */
-  undoTask(projectId: string, workItemId: string, keepCandidateId?: string): Promise<TaskUndoStatus> {
+  undoTask(projectId: string, workItemId: string, keepCandidateId?: string, previewKey?: string): Promise<TaskUndoStatus> {
     if (this.dependencies.taskContext === undefined) return Promise.reject(failure("PROJECT_GIT_UNDO_UNAVAILABLE", 503));
     const base = { workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }) };
-    return this.start(projectId, taskScope(workItemId, keepCandidateId), (record) => taskStatus(base, record)) as Promise<TaskUndoStatus>;
+    return this.start(projectId, taskScope(workItemId, keepCandidateId), (record) => taskStatus(base, record), previewKey) as Promise<TaskUndoStatus>;
   }
 
   /** One run per scope at a time; every caller of a run receives the same answer promise. */
   private start(projectId: string, scope: UndoScope,
-    view: (record: RequestUndoRecord) => RequestUndoStatus | TaskUndoStatus): Promise<RequestUndoStatus | TaskUndoStatus> {
+    view: (record: RequestUndoRecord) => RequestUndoStatus | TaskUndoStatus, previewKey?: string): Promise<RequestUndoStatus | TaskUndoStatus> {
     const key = this.key(projectId, scope);
     const existing = this.runs.get(key);
     if (existing) return existing.view ??= existing.run.then(view);
-    const run = this.apply(projectId, scope, key).finally(() => this.runs.delete(key));
+    const run = this.apply(projectId, scope, key, previewKey).finally(() => this.runs.delete(key));
     const entry: { projectId: string; scope: UndoScope; run: Promise<RequestUndoRecord>; view?: Promise<RequestUndoStatus | TaskUndoStatus> } =
       { projectId, scope, run };
     entry.view = run.then(view);
@@ -217,25 +220,55 @@ export class RequestUndoService {
     return this.dependencies.taskContext(projectId, scope.workItemId, scope.keepCandidateId);
   }
 
+  private operation(projectId: string, scope: UndoScope, context: RequestUndoContext): ProjectGitRevertOperation {
+    return {
+      operationId: "request-undo:" + this.dependencies.createId(), projectId,
+      repositoryId: context.repositoryId, repositoryGeneration: context.repositoryGeneration,
+      candidates: context.candidates.map(({ candidateId, commitSha }) => ({ candidateId, commitSha })),
+      targetRef: context.targetRef, expectedTargetCommit: context.targetCommit,
+      // One line for the commit message: no control characters, at most 200 characters.
+      title: context.title.replace(/[\s\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 200) ||
+        (scope.kind === "request" ? "Untitled request" : "Untitled Task"),
+      requestedAt: this.dependencies.now(),
+    };
+  }
+
+  private previewKey(scope: UndoScope, operation: ProjectGitRevertOperation) {
+    const { projectId, repositoryId, repositoryGeneration, targetRef, expectedTargetCommit, candidates } = operation;
+    return this.dependencies.digest(JSON.stringify([projectId, scope, repositoryId, repositoryGeneration, targetRef, expectedTargetCommit, candidates]));
+  }
+
+  async previewTask(projectId: string, workItemId: string, keepCandidateId?: string) {
+    if (!this.dependencies.preview) throw failure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+    const scope = taskScope(workItemId, keepCandidateId);
+    const record = await this.load(this.key(projectId, scope));
+    const context = await this.context(projectId, scope);
+    if (context.activeTaskIds.length) throw failure("REQUEST_UNDO_TASKS_ACTIVE", 409);
+    if (!context.candidates.length || record?.phase === "completed") throw failure("REQUEST_UNDO_NOTHING_MERGED", 409);
+    // An interrupted operation is always reconciled against its original frozen intent.
+    const operation = record?.phase === "pending" ? record.operation : this.operation(projectId, scope, context);
+    const files = await this.dependencies.preview(operation);
+    const tasks = context.relatedTasks?.(new Set(files)) ?? [];
+    return { workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }),
+      targetCommit: operation.expectedTargetCommit, previewKey: this.previewKey(scope, operation),
+      fileCount: files.length, files: files.slice(0, 100), taskCount: tasks.length, tasks: tasks.slice(0, 50) };
+  }
+
   /** Persist intent before Git custody runs, keep a pending operation's identity and record the outcome Git observed. */
-  private async apply(projectId: string, scope: UndoScope, key: string): Promise<RequestUndoRecord> {
+  private async apply(projectId: string, scope: UndoScope, key: string, previewKey?: string): Promise<RequestUndoRecord> {
     let record = await this.load(key);
     if (record?.phase === "completed") return await this.announce(key, record, true);
     if (record === undefined || record.phase === "blocked") {
       const context = await this.context(projectId, scope);
       if (context.activeTaskIds.length > 0) throw failure("REQUEST_UNDO_TASKS_ACTIVE", 409);
       if (context.candidates.length === 0) throw failure("REQUEST_UNDO_NOTHING_MERGED", 409);
-      record = { version: (record?.version ?? 0) + 1, ...scopeFields(scope), phase: "pending", operation: {
-        operationId: "request-undo:" + this.dependencies.createId(), projectId,
-        repositoryId: context.repositoryId, repositoryGeneration: context.repositoryGeneration,
-        candidates: context.candidates.map(({ candidateId, commitSha }) => ({ candidateId, commitSha })),
-        targetRef: context.targetRef, expectedTargetCommit: context.targetCommit,
-        // One line for the commit message: no control characters, at most 200 characters.
-        title: context.title.replace(/[\s\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 200) ||
-          (scope.kind === "request" ? "Untitled request" : "Untitled Task"),
-        requestedAt: this.dependencies.now(),
-      } };
+      record = { version: (record?.version ?? 0) + 1, ...scopeFields(scope), phase: "pending", operation: this.operation(projectId, scope, context) };
+      if (previewKey !== undefined && previewKey !== this.previewKey(scope, record.operation)) {
+        throw failure("PROJECT_GIT_UNDO_TARGET_CHANGED", 409);
+      }
       await this.save(key, record);
+    } else if (previewKey !== undefined && previewKey !== this.previewKey(scope, record.operation)) {
+      throw failure("PROJECT_GIT_UNDO_TARGET_CHANGED", 409);
     }
     const operation = record.operation;
     // Recheck immediately before Git changes anything: no Task of the request (or the Task itself) may have started again.

@@ -6,7 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../../dist/domain/task-work-report.js";
-import { observeHandoffInputs, briefLinkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
+import { observeHandoffInputs, briefLinkedTaskHandoff, linkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
 import { captureSelectedWorkspaceEvidence } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import {
   compileConsultantProjectBaseline,
@@ -1035,6 +1035,62 @@ export async function verifyContract() {
       const foreign = baseline().linkedTaskHandoff;
       assert.equal(await observeHandoffInputs(foreign, root), foreign, "no observations for a different repository");
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  await assertContractCase("MEM-101/REQ-112: a late failure and open evidence survive a full handoff in either order", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const rows = Array.from({ length: 8 }, (_, index) => {
+      const prior = jiraItem("dep-" + index, "task", null, null, "C1", true);
+      prior.state = "CLOSED";
+      prior.latestResolution = { code: "COMPLETED", summary: "Delivered" };
+      prior.submissions[0].workReport = {
+        source: "taskOwner", taskId: prior.id, attemptId: "attempt", inputDigest: "input", workspaceDigest: "workspace",
+        checks: [{ name: "build-" + index, required: false, outcome: index === 7 ? "failed" : "passed",
+          details: "Exact report", referenceId: "build" }],
+        files: [{ path: "src/file-" + index + ".ts", digest: "sha256:" + "a".repeat(64), referenceId: "file" }],
+      };
+      return prior;
+    });
+    const limits = adjustableLimits(() => ({ memoryBriefKib: 4 }));
+    const build = (records, findings = []) => linkedTaskHandoff(task,
+      new Map(records.map(record => [record.id, "dependency"])), undefined, rows, findings, false, limits);
+    const check = records => {
+      const handoff = build(records);
+      const input = { ...task, projectBaseline: { linkedTaskHandoff: handoff } };
+      const brief = taskBootstrapContext(input, resolved).linkedTaskHandoff;
+      assert.ok(Buffer.byteLength(JSON.stringify(handoff)) <= 4096);
+      assert.equal(handoff.omittedTasks, 0);
+      assert.deepEqual(handoff.items.map(item => item.workItemId), records.map(row => row.id));
+      assert.deepEqual(taskReplyContinuity(input).linkedTaskHandoff, brief);
+      const failure = brief.items.find(row => row.workItemId === "dep-7");
+      assert.equal(failure.latestSubmission.id, rows[7].submissions[0].id);
+      assert.equal(failure.ownerReportedOutstanding[0].name, "build-7");
+      assert.equal(failure.ownerReportedOutstanding[0].outcome, "failed");
+      assert.equal(failure.ownerReportedOutstanding[0].required, false);
+      assert.equal(failure.ownerReportedPassed, undefined);
+    };
+    check(rows);
+    check(rows.toReversed());
+    const last = rows[7];
+    last.submissions[0].workReport.checks.push({ name: "unrun", outcome: "notRun", required: true,
+      details: "x".repeat(4096), referenceId: "check:unrun" });
+    last.submissions[0].risks = ["risk".repeat(4096)];
+    last.checks = [{ key: "approve", version: 9, state: "PENDING", required: true, verifierKind: "human" }];
+    const open = { findingId: "open", subjectWorkItemId: last.id, sourceReviewWorkItemId: last.id, generation: 3,
+      lifecycle: "stillOpen", subjectVersion: "subject", requestedDisposition: "Fix", severity: "high", fullArtifactRoute: "finding:open" };
+    const original = structuredClone(rows);
+    const handoff = build(rows, [open]);
+    const warning = briefLinkedTaskHandoff(handoff).items.at(-1);
+    assert.ok(Buffer.byteLength(JSON.stringify(handoff)) <= 4096);
+    assert.equal(warning.detailsOmitted, true);
+    assert.deepEqual(warning.ownerReportedOutstanding.map(check => check.outcome), ["failed", "notRun"]);
+    assert.equal(warning.recordedChecks[0].state, "PENDING");
+    assert.deepEqual(warning.reviewFindings, [{ findingId: "open", generation: 3, lifecycle: "stillOpen" }]);
+    assert.equal(warning.reportedRiskCount, 1);
+    assert.deepEqual(rows, original, "canonical evidence is unchanged");
+    assert.equal(handoff.detailsTool, "get_related_work");
+    last.detail = "summary";
+    assert.doesNotMatch(JSON.stringify(build(rows, [open])), /build-7|stillOpen|unrun/u);
   });
 
   await assertContractCase("MEM-101/REQ-112: optional scope annotations never displace a linked result", () => {

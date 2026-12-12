@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useRef,
   useEffect,
   useMemo,
@@ -14,7 +15,7 @@ import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
 import { useWorkspaceConversation } from "./use-workspace-conversation.js";
-import { CodeReviewContext, type ReviewScope } from "./code-review-context.js";
+import { CodeReviewContext, ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
 import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
 import type {
@@ -319,7 +320,9 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       projection.managerCommunication.state === "ready" ||
       projection.managerCommunication.state === "responding");
 
-  const reviewDrafts = useMemo<ReviewScope["drafts"]>(() => new Map(), [project, projection.scope.authorizationGeneration]);
+  const reviewCache = useContext(ReviewCacheContext);
+  const reviews = useMemo<ReviewCache>(() => reviewCache ?? { drafts: new Map() },
+    [reviewCache, project, projection.scope.authorizationGeneration]);
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
   const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
@@ -540,7 +543,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
           {sidebar.designActive && <DesignModePane talk={designTalk} cockpit={projection} commands={commands} onClose={openDesign} dock={sidebar.plan.dock}
             onAskAgent={setDraft} {...(designView === undefined ? {} : { designView })} obscured={dialogOpen} />}
         </>}
-        <CodeReviewContext.Provider value={{ projectId: project, changes: projection.gitChanges, drafts: reviewDrafts,
+        <CodeReviewContext.Provider value={{ projectId: project, changes: projection.gitChanges, ...reviews,
           send: manager && managerCommunicable && !projectControlsUnavailable && !sending && canSend ? commands.sendMessage : undefined,
           open: (change, path) => openDetailTab(gitChangesTab(change, path)) }}>
         <CanvasChat floating={sidebar.canvasMode} hidden={sidebar.chatHidden} dock={sidebar.plan.dock} cockpit={projection}

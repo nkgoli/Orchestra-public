@@ -1,6 +1,6 @@
 /** Present one immutable Git candidate and its service-recorded merge state. File counts require an explicit detail load; neither narrative text nor Output artifacts establish committed changes. ADR-343: a merged card can undo its whole request. ADR-497: or its Task, or go back to this result of its Task. */
 import { useEffect, useId, useState } from "react";
-import type { GitChangeReference, GitChangesSummary, ProjectCheckRun, ProjectGitChangesPort } from "../core/project-git-changes.js";
+import type { GitChangeReference, GitChangesSummary, ProjectCheckRun, ProjectGitChangesPort, TaskUndoPreview } from "../core/project-git-changes.js";
 import { validateGitChangesSummary } from "../client/project-git-changes.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import "./git-changes-card.css";
@@ -26,7 +26,7 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     readonly commitSha?: string; readonly reasonCode?: string }>();
   // ADR-497: the human's undo of this result's Task, or a go-back to this result, while it is asked for and answered.
   const [taskAction, setTaskAction] = useState<{ readonly key: string; readonly kind: "undoTask" | "goBack";
-    readonly phase: "confirming" | "undoing" | "done" | "failed"; readonly commitSha?: string; readonly reasonCode?: string }>();
+    readonly phase: "previewing" | "confirming" | "undoing" | "done" | "failed"; readonly preview?: TaskUndoPreview; readonly commitSha?: string; readonly reasonCode?: string }>();
   // ADR-344: the result's check output, loaded on request and fenced to this card's identity and recorded run.
   const [checkOutput, setCheckOutput] = useState<{ readonly key: string; readonly run?: ProjectCheckRun; readonly error?: string }>();
   const fileListId = useId();
@@ -98,13 +98,30 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     }
   };
 
+  const startTaskAction = (kind: "undoTask" | "goBack") =>
+    setTaskAction({ key, kind, phase: client?.previewTaskUndo ? "previewing" : "confirming" });
+  useEffect(() => {
+    if (task?.phase !== "previewing" || !client?.previewTaskUndo) return;
+    const abort = new AbortController();
+    const { kind } = task;
+    void client.previewTaskUndo(projectId, change.workItemId, kind === "goBack" ? change.candidateId : undefined, abort.signal)
+      .then(preview => {
+        if (!abort.signal.aborted) setTaskAction({ key, kind, phase: "confirming", preview });
+      }).catch((error: unknown) => {
+        if (!abort.signal.aborted) setTaskAction({ key, kind, phase: "failed",
+          reasonCode: error instanceof Error && /^[A-Z][A-Z0-9_]{0,127}$/u.test(error.message) ? error.message : "REQUEST_UNDO_UNAVAILABLE" });
+      });
+    return () => abort.abort();
+  }, [client, projectId, change.workItemId, change.candidateId, key, task]);
+  const choosingTaskAction = task?.phase === "previewing" || task?.phase === "confirming";
+
   /** ADR-497: undo this result's Task, or go back to this result, once the human confirmed. */
   const confirmTaskAction = async (kind: "undoTask" | "goBack") => {
-    if (client?.undoTask === undefined) return;
+    if (client?.undoTask === undefined || (client.previewTaskUndo && !task?.preview)) return;
     setTaskAction({ key, kind, phase: "undoing" });
     try {
       const result = await client.undoTask(projectId, change.workItemId, kind === "goBack" ? change.candidateId : undefined,
-        `task-undo:${crypto.randomUUID()}`);
+        `task-undo:${crypto.randomUUID()}`, task?.preview?.previewKey);
       setTaskAction(result.status === "undone" ? { key, kind, phase: "done", ...(result.commitSha === undefined ? {} : { commitSha: result.commitSha }) }
         : result.status === "blocked" ? { key, kind, phase: "failed", reasonCode: result.reasonCode ?? "PROJECT_GIT_UNDO_FAILED" }
           : { key, kind, phase: "undoing" });
@@ -177,16 +194,31 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
       reversed, and this result stays.
     </p>}
     {taskUndoing && undoneCommit === undefined && <p className="git-changes-card__undo" role="status">Undoing this Task's merges…</p>}
+    {task?.phase === "previewing" && <div className="git-changes-card__undo">
+      <p role="status">Checking which files would change…</p>
+      <button type="button" className="git-changes-card__undo-cancel" onClick={() => setTaskAction(undefined)}>Cancel</button>
+    </div>}
     {task?.phase === "confirming" && <div className="git-changes-card__undo" role="group"
       aria-label={task.kind === "undoTask" ? "Undo this Task" : "Go back to this result"}>
       <p>{task.kind === "undoTask"
         ? "Undo this Task? Orchestra adds one commit that reverses what this Task's merges brought into the project branch. History keeps the merges, the Task stays as it is, and the Agent hears about it."
         : `Go back to this result? Orchestra adds one commit that reverses this Task's ${laterMerges === 1 ? "later merge" : `${laterMerges} later merges`} and keeps this one. History keeps every merge, and the Agent hears about it.`}</p>
+      {task.preview && <div className="git-changes-card__impact">
+        <strong>{task.preview.fileCount} {task.preview.fileCount === 1 ? "file" : "files"} would change</strong> at <code>{task.preview.targetCommit.slice(0, 8)}</code>
+        <ul>{task.preview.files.map(file => <li key={file}><code>{file}</code></li>)}</ul>
+        {task.preview.fileCount > task.preview.files.length && <p>Showing the first {task.preview.files.length} files.</p>}
+        {task.preview.taskCount > 0 && <>
+          <strong>{task.preview.taskCount} other {task.preview.taskCount === 1 ? "Task may" : "Tasks may"} be affected</strong>
+          <p>These Tasks depend on this work or include some of the same files.</p>
+          <ul>{task.preview.tasks.map(item => <li key={item.workItemId}>{item.title} <code>{item.workItemId}</code></li>)}</ul>
+          {task.preview.taskCount > task.preview.tasks.length && <p>Showing the first {task.preview.tasks.length} Tasks.</p>}
+        </>}
+      </div>}
       <button type="button" className="git-changes-card__undo-confirm" onClick={() => void confirmTaskAction(task.kind)}>
         {task.kind === "undoTask" ? "Undo Task" : "Go back"}</button>
       <button type="button" className="git-changes-card__undo-cancel" onClick={() => setTaskAction(undefined)}>Cancel</button>
     </div>}
-    {taskReason !== undefined && task?.phase !== "confirming" && <div className="git-changes-card__undo git-changes-card__undo--blocked" role="alert">
+    {taskReason !== undefined && !choosingTaskAction && <div className="git-changes-card__undo git-changes-card__undo--blocked" role="alert">
       <p>{taskUndoExplanation(taskReason)}</p>
       <details><summary>Details</summary><code>{taskReason}</code></details>
     </div>}
@@ -231,15 +263,15 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     </div>
     <footer>
       <button type="button" className="git-changes-card__review" disabled={client === undefined || onReview === undefined} onClick={() => onReview?.(change)}><FactoryIcon name="code" size={15} />Review changes</button>
-      {canUndo && local?.phase !== "confirming" && change.requestId !== undefined && <button type="button" className="git-changes-card__undo-button"
+      {canUndo && !choosingTaskAction && local?.phase !== "confirming" && change.requestId !== undefined && <button type="button" className="git-changes-card__undo-button"
         title="Reverse every merge of this request with one new commit"
         onClick={() => setUndo({ key, requestId: change.requestId!, phase: "confirming" })}>{undoReason === undefined ? "Undo request" : "Try undo again"}</button>}
-      {canUndoTask && task?.phase !== "confirming" && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
+      {canUndoTask && !choosingTaskAction && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
         title="Reverse this Task's merges with one new commit"
-        onClick={() => setTaskAction({ key, kind: "undoTask", phase: "confirming" })}>Undo Task</button>}
-      {canGoBack && task?.phase !== "confirming" && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
+        onClick={() => startTaskAction("undoTask")}>Undo Task</button>}
+      {canGoBack && !choosingTaskAction && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
         title="Keep this result and reverse this Task's later merges with one new commit"
-        onClick={() => setTaskAction({ key, kind: "goBack", phase: "confirming" })}>Go back to this result</button>}
+        onClick={() => startTaskAction("goBack")}>Go back to this result</button>}
       <button type="button" className="git-changes-card__copy" title="Copy full candidate, commit and branch identifiers" onClick={() => void copyIdentifiers()}>{copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy identifiers"}</button>
     </footer>
     <time className="git-changes-card__asof" dateTime={change.statusRecordedAt}>Recorded {new Date(change.statusRecordedAt).toLocaleString()}</time>

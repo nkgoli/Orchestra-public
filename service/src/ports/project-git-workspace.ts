@@ -279,13 +279,14 @@ export interface AllocateProjectGitWorkspace {
 }
 
 /** Named steps in Task checkout preparation. Observations contain only durations and counts. */
-export type ProjectGitPreparationStage =
-  | "gitTaskLock" | "gitReadBinding" | "gitVerifyAttempt" | "gitValidateBase" | "gitRecoverAttempt"
-  | "gitSharedLock" | "gitJoinSharedCheckout" | "gitAdoptChainCheckout" | "gitReadWorkspace"
-  | "gitWaitForMaintenance" | "gitRestoreArchivedWorkspace"
-  | "gitVerifyRetainedCheckout" | "gitCreateIntent" | "gitTransferBase" | "gitRegisterWorktree"
-  | "gitListFiles" | "gitReadTree" | "gitPrepareDirectories" | "gitMaterializeFiles" | "gitInstallIndex"
-  | "gitCleanupScratch" | "gitSaveWorkspace" | "gitResolveSubmissionBase" | "gitSaveAttempt";
+export const PROJECT_GIT_PREPARATION_STAGES = [
+  "gitTaskLock", "gitReadBinding", "gitVerifyAttempt", "gitValidateBase", "gitRecoverAttempt",
+  "gitSharedLock", "gitJoinSharedCheckout", "gitAdoptChainCheckout", "gitReadWorkspace", "gitWaitForMaintenance",
+  "gitRestoreArchivedWorkspace", "gitVerifyRetainedCheckout", "gitCreateIntent", "gitTransferBase", "gitRegisterWorktree",
+  "gitListFiles", "gitReadTree", "gitPrepareDirectories", "gitMaterializeFiles", "gitInstallIndex",
+  "gitCleanupScratch", "gitSaveWorkspace", "gitResolveSubmissionBase", "gitSaveAttempt",
+] as const;
+export type ProjectGitPreparationStage = typeof PROJECT_GIT_PREPARATION_STAGES[number];
 
 export type ProjectGitPreparationObserver = (stage: ProjectGitPreparationStage, outcome: "started" | "succeeded" | "failed",
   durationMs?: number, counters?: Readonly<Record<string, number>>) => void | Promise<void>;
@@ -537,6 +538,8 @@ export interface ProjectGitWorkspacePort {
   mergeCandidate?(input: ProjectGitMergeOperation, validate: () => Promise<void>): Promise<ProjectGitPublishReceipt>;
   /** Compute the same merge as mergeCandidate, without moving a ref or touching a working tree. */
   previewCandidateMerge?(projectId: string, candidateId: string, targetRef: string, targetCommit: string): Promise<string>;
+  /** Derive the reversal paths against a frozen target without updating the branch. */
+  previewRevertMerges?(input: ProjectGitRevertOperation): Promise<readonly string[]>;
   /** ADR-343: reverse a request's merged results with one commit on the project branch; no Task, agent, network or push. */
   revertMerges?(input: ProjectGitRevertOperation, validate: () => Promise<void>): Promise<ProjectGitRevertReceipt>;
   /**
@@ -603,6 +606,9 @@ export interface ProjectGitWorkspacePort {
     /** Exact service-owned projectOutput directory mounted at workspace/output. */
     readonly allowedOutputRoot?: string;
   }): Promise<ProjectGitCommitCandidate>;
+  /** Internal Git object store for an exact, sealed prerequisite. Never a native tool grant. */
+  findingsRepository?(projectId: string, source: import("./managed-work.js").FindingsSource):
+    Promise<{ readonly root: string; readonly targetRef: string }>;
   readCandidate(projectId: string, candidateId: string): Promise<ProjectGitCommitCandidate | undefined>;
   listCandidates(projectId: string, selection?: {
     readonly workItemId?: string; readonly attemptId?: string; readonly fence?: number;

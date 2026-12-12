@@ -127,7 +127,7 @@ import {
   managerReviewFailureAttentionOwner,
   projectManagerAttention,
   restartRetiredNotices,
-  ManagerRuntimeReadinessTransitions,
+  ManagerRuntimeReadinessTransitions, type ReadyRuntimeRoute,
   CollaborationService,
   CollaborationServiceError,
   CommittedFeed,
@@ -273,7 +273,6 @@ import type {
   AgentBridgeProvisioningPort,
   ManagerContextBridgePort,
   ConsultationExecutorPort,
-  CodingAgentReadinessKind,
   CodingAgentReadinessPort,
   ManagerConsultantResponse,
   ManagerJiraAction,
@@ -355,7 +354,7 @@ import {
   projectTeamConversations,
   projectGitChangeMessages,
 } from "./project-room.js";
-import { gitCandidateResults, projectGitChangeProjection, requestGitCandidates } from "./project-git-changes.js";
+import { gitCandidateResults, projectGitChangeProjection, requestGitCandidates, taskUndoImpact } from "./project-git-changes.js";
 import {
   agentActivityProjection,
   activeAgentWorkProjection,
@@ -2784,7 +2783,8 @@ export async function startSidecar(
     projectCorpusCanonicalSources,
     new ProjectCorpusWorkspaceSource({
       attachments: projectInputAttachments,
-      projectRepository: async (projectId) => options.projectGit?.nativeRepository?.(projectId),
+      projectRepository: async (projectId, source) => source === undefined
+        ? options.projectGit?.nativeRepository?.(projectId) : options.projectGit?.findingsRepository?.(projectId, source),
       limits,
       now,
       digest: (value) =>
@@ -4082,7 +4082,7 @@ export async function startSidecar(
       findings: projectBaseline.jira.reviewFindings ?? [],
       digest: (preimage) => createHash("sha256").update(preimage, "utf8").digest("hex"),
     });
-    const { reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
+    const { findingsSources: _previousSources, reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
       visualDirection: _previousDirection, takenOver: _previousTakeover,
       projectChecks: _previousChecks, research: _previousResearch, ...current } = task;
     // ADR-280: read the profile's current human-set instructions on every activation and retry.
@@ -4116,7 +4116,30 @@ export async function startSidecar(
     const researchSpecification = task.executionContract?.research;
     const research = researchSpecification === undefined ? undefined : researchTaskContext(researchSpecification,
       await researchRunService.read({ tenantId: TENANT_ID, projectId: task.scope.projectId, taskId: task.workItemId }).catch(() => undefined), now());
+    // Only ordinary local readers use the sealed prerequisites. Resolve named records
+    // directly, and keep their immutable identities on this attempt's bridge packet.
+    const findingsSources: import("../../ports/index.js").FindingsSource[] = [];
+    if (task.executionContract?.action === "work" && task.executionContract.artifactPolicy === "evidenceOnly" &&
+        !task.executionContract.git && !task.executionContract.remoteExecution && !task.executionContract.reviewTask &&
+        !task.executionContract.deliberation && task.dependencyWorkItemIds.length) {
+      const items = new Map(projectContext.jira.items.map(item => [item.id, item]));
+      const prefix = "artifact:git-candidate:";
+      const selected = task.dependencyWorkItemIds.flatMap(workItemId => {
+        const submission = items.get(workItemId)?.submissions.at(-1);
+        const candidateId = submission?.artifactRefs.find(ref => ref.startsWith(prefix))?.slice(prefix.length);
+        return candidateId ? [{ workItemId, candidateId, attemptId: submission?.workReport?.attemptId }] : [];
+      });
+      const candidates = selected.length ? await projectWorkspaces?.candidates(task.scope.projectId, TENANT_ID,
+        { candidateIds: selected.map(entry => entry.candidateId) }) : [];
+      for (const { workItemId, candidateId, attemptId } of selected) {
+        const candidate = candidates?.find(entry => entry.candidateId === candidateId && entry.workItemId === workItemId &&
+          (attemptId === undefined || entry.attemptId === attemptId));
+        if (!candidate) throw new Error("PROJECT_GIT_CANDIDATE_UNAVAILABLE");
+        findingsSources.push({ workItemId, candidateId, commitSha: candidate.commitSha });
+      }
+    }
     return { ...current, projectBaseline,
+      ...(findingsSources.length ? { findingsSources } : {}),
       ...(citedInputs.length === 0 || current.managerTask === undefined ? {} : {
         managerTask: { ...current.managerTask, inputAttachments: [...assignedInputs, ...citedInputs] } }),
       ...(reviewDigests.length === 0 ? {} : { reviewDigests: reviewDigests.map(({ delivery }) => delivery) }),
@@ -6338,9 +6361,15 @@ export async function startSidecar(
       }
       const turnQuery = conversation.findLast(message => causativeMessageIds.has(message.messageId) && message.authorId !== manager.id)?.content;
       const memoryQuery = turnQuery ?? conversation.findLast(message => message.authorKind === "human")?.content ?? "";
+      // Give the actual trigger and its grouped notices priority over other pending work. Reuse this turn's typed snapshot.
+      const wakeSources = sessionKind === "human" ? [] : [...new Set([effectiveSource?.sourceId ?? input.sourceMessageId,
+        ...groupedAttentionSourceIds])].flatMap(id => {
+        const notice = attentionBySource.get(id);
+        return notice ? [notice] : [];
+      });
       const overview = managerContextOverview(projectContext, { projectId: project.id, name: project.name,
         revision: project.revision, manager, consultants: project.team.consultants }, memoryQuery, limits, turnQuery ?? "",
-        conversation.some(message => message.design !== undefined && causativeMessageIds.has(message.messageId)));
+        conversation.some(message => message.design !== undefined && causativeMessageIds.has(message.messageId)), wakeSources);
       // ADR-382/447: terminal ACK precedes settlement's attention append. A review may already show an exact sibling
       // result whose notification has not arrived. Reconcile only shown versions/latest submission IDs from committed
       // typed source messages, so its later delivery remains consumed instead of starting the same review again.
@@ -7764,15 +7793,14 @@ export async function startSidecar(
 
   /** Finish requested preparation and release eligible saved attention for newly ready runtimes, avoiding duplicate source/failure delivery. */
   const recoverManagerAttentionForReadyRuntimes = async (
-    runtimeKinds: readonly CodingAgentReadinessKind[],
+    routes: readonly ReadyRuntimeRoute[],
   ): Promise<void> => {
     const current = await projectRegistry.load(registryAuthority());
     if (current === undefined) throw new Error("PROJECT_REGISTRY_MISSING");
-    const readyKinds = new Set(runtimeKinds);
     for (const project of current.projects) {
       if (requestedProjectActivations.has(project.id) && activatedProjects.get(project.id) !== project.revision &&
           [project.team.manager, ...project.team.consultants].some((agent) =>
-            agent?.runtimeKind !== undefined && readyKinds.has(agent.runtimeKind))) {
+            agent !== undefined && ManagerRuntimeReadinessTransitions.matches(routes, agent))) {
         await activateProject(project.id, { managerFailureAfterTeamChange: true });
         continue;
       }
@@ -7787,14 +7815,14 @@ export async function startSidecar(
             agent.reasonCode === "PROJECT_RUNTIME_STARTING"))
         .map(agent => agent.agentId));
       const recoveredProfiles = project.team.consultants.filter(agent => waitingAgents.has(agent.id) &&
-        agent.runtimeKind !== undefined && readyKinds.has(agent.runtimeKind));
+        ManagerRuntimeReadinessTransitions.matches(routes, agent));
       if (recoveredProfiles.length > 0) {
         await managerTurns?.prepare?.(project.id, recoveredProfiles.map(agent => agent.id));
       }
       const manager = project.team.manager;
       if (
         manager?.runtimeKind === undefined ||
-        !readyKinds.has(manager.runtimeKind)
+        !ManagerRuntimeReadinessTransitions.matches(routes, manager)
       ) {
         continue;
       }
@@ -7846,7 +7874,7 @@ export async function startSidecar(
   // Bound after the Task-recovery functions are declared. Readiness can be
   // subscribed earlier without granting it a separate execution path.
   let recoverConsultantTasksForReadyRuntimes:
-    | ((runtimeKinds: readonly CodingAgentReadinessKind[]) => Promise<void>)
+    | ((routes: readonly ReadyRuntimeRoute[]) => Promise<void>)
     | undefined;
   // Serialize readiness transitions so preparation and attention release observe one ordered stream.
   let codingAgentReadinessChangeTail = Promise.resolve();
@@ -8412,14 +8440,13 @@ export async function startSidecar(
   });
 
   /** Resume exact retained Tasks when their selected ACP route becomes ready in an already active project. */
-  recoverConsultantTasksForReadyRuntimes = async runtimeKinds => {
+  recoverConsultantTasksForReadyRuntimes = async routes => {
     const current = await loadRegistry();
-    const readyKinds = new Set(runtimeKinds);
     for (const project of current.projects) {
       if (activatedProjects.get(project.id) !== project.revision) continue;
       const eligibleAgentIds = new Set([project.team.manager, ...project.team.consultants]
         .filter((agent): agent is NonNullable<typeof agent> => agent !== undefined &&
-          agent.runtimeKind !== undefined && readyKinds.has(agent.runtimeKind))
+          ManagerRuntimeReadinessTransitions.matches(routes, agent))
         .map(agent => agent.id));
       if (eligibleAgentIds.size === 0) continue;
       const channel = await collaboration.readChannel(projectRoomChannelId(TENANT_ID, project.id), {
@@ -9576,9 +9603,9 @@ export async function startSidecar(
       if (!(await loadRegistry()).projects.some(({ id }) => id === projectId)) throw requestUndoFailure("TASK_NOT_FOUND", 404);
       if (git?.revertMerges === undefined || git.observeCandidateMerge === undefined) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
       const page = await readSnapshotEvents({ projectId, activityLimit: 1 });
-      const task = projectJira(projectJiraSources(page.events).filter(({ state }) => state.projectId === projectId),
-        { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false })
-        .items.find((item) => item.level === "task" && item.id === workItemId);
+      const projection = projectJira(projectJiraSources(page.events).filter(({ state }) => state.projectId === projectId),
+        { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
+      const task = projection.items.find((item) => item.level === "task" && item.id === workItemId);
       if (task === undefined) throw requestUndoFailure("TASK_NOT_FOUND", 404);
       const binding = await git.readProject(projectId);
       if (binding === undefined) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
@@ -9592,9 +9619,18 @@ export async function startSidecar(
       const candidates = selected.map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
       // The live project branch, read only for this requested operation (ADR-224).
       const target = candidates[0] === undefined ? undefined : await git.observeCandidateMerge(projectId, candidates[0].candidateId);
-      return { title: task.title, activeTaskIds: ["CLOSED", "RESOLVED", "CANCELLED"].includes(task.state) ? [] : [workItemId],
+      return { title: task.title, relatedTasks: files => taskUndoImpact(page.events, projectId, TENANT_ID, projection.items, workItemId, files),
+        activeTaskIds: ["CLOSED", "RESOLVED", "CANCELLED"].includes(task.state) ? [] : [workItemId],
         candidates, repositoryId: binding.repositoryId, repositoryGeneration: binding.repositoryGeneration,
         targetRef: target?.targetRef ?? binding.integrationRef, targetCommit: target?.targetCommit ?? binding.currentCommit };
+    },
+    preview: async operation => {
+      if (!options.projectGit?.previewRevertMerges) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+      try { return await options.projectGit.previewRevertMerges(operation); }
+      catch (error) {
+        const code = (error as { reasonCode?: string })?.reasonCode;
+        throw requestUndoFailure(code && /^PROJECT_GIT_UNDO_[A-Z_]+$/u.test(code) ? code : "PROJECT_GIT_UNDO_FAILED", 409);
+      }
     },
     revert: (operation, validate) => options.projectGit!.revertMerges!(operation, validate),
     announce: async (record: RequestUndoRecord & { readonly commitSha: string }, wake: boolean) => {
@@ -9880,8 +9916,10 @@ export async function startSidecar(
       eligible: async () => (await eligibleTaskCheckouts(projectId, cutoffISO, signal)).some(group => group.workspaceId === workspaceId),
     }),
     archive: (projectId, workspaceId, validate, signal) => options.projectGit!.archiveTaskCheckout!({ projectId, workspaceId }, validate, signal),
-    warning: reasonCode => recordDiagnostic(options.diagnostics, { severity: "warning", subsystem: "runtime", stage: "taskCheckoutMaintenance",
-      code: "TASK_CHECKOUT_MAINTENANCE_DEFERRED", reasonCode }),
+    warning: (reasonCode, checkout) => recordDiagnostic(options.diagnostics, { severity: "warning", subsystem: "runtime", stage: "taskCheckoutMaintenance",
+      code: "TASK_CHECKOUT_MAINTENANCE_DEFERRED", reasonCode,
+      ...(checkout && { projectId: checkout.projectId,
+        operationId: "checkout:" + createHash("sha256").update(checkout.workspaceId).digest("hex").slice(0, 32) }) }),
   });
   /** Startup: apply phase approvals decided before their plan effect committed, then restore decision messages and attention. */
   const reconcileProjectPlanDecisions = async (project: RegisteredProject, readPage = readSnapshotEvents): Promise<void> => {
@@ -10941,8 +10979,9 @@ export async function startSidecar(
           finally { projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: input.projectId } }); }
         },
         /** ADR-497: the local human undoes one Task's results, or goes back to an earlier one of them. */
+        previewTask: input => requestUndos.previewTask(input.projectId, input.workItemId, input.keepCandidateId),
         async undoTask(input) {
-          try { return await requestUndos.undoTask(input.projectId, input.workItemId, input.keepCandidateId); }
+          try { return await requestUndos.undoTask(input.projectId, input.workItemId, input.keepCandidateId, input.previewKey); }
           finally { projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: input.projectId } }); }
         },
         async authorize(subject, projectId) {
@@ -10997,7 +11036,7 @@ export async function startSidecar(
       });
       registerTaskTokenBudgetRoutes(instance, {
         budget: taskTokenBudget,
-        taskExecution: (projectId, taskId) => readTaskExecution(diagnosticReader, projectId, taskId),
+        taskExecution: (projectId, taskId) => readTaskExecution(diagnosticReader, projectId, taskId, options.diagnostics?.taskTiming),
         continueTask: continueTaskTokenBudget,
         /** ADR-256: the Task's measured turns, totals and budget position, authored here. */
         async taskUsage(scope) {

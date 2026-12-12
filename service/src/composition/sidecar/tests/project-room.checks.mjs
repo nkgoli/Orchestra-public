@@ -17,7 +17,7 @@ import {
   projectGitChangeMessages,
 } from "../../../../dist/composition/sidecar/project-room.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
-import { projectGitChanges, projectGitChangeProjection, requestGitCandidates } from "../../../../dist/composition/sidecar/project-git-changes.js";
+import { projectGitChanges, projectGitChangeProjection, requestGitCandidates, taskUndoImpact } from "../../../../dist/composition/sidecar/project-git-changes.js";
 import { validateGitChangeReferences } from "../../../../../schemas/wire/records.mjs";
 import { agentActivityProjection } from "../../../../dist/composition/sidecar/project-registry-projection.js";
 import { boundCockpitProjection, cockpitProjectionBytes, lazyCockpitWork } from "../../../../dist/composition/sidecar/cockpit-lazy-load.js";
@@ -64,6 +64,10 @@ export async function verifyContract() {
         artifactRefs: ["artifact:git-candidate:candidate:work", "artifact:git-candidate:candidate:work"] } };
     const options = { tenantId: "tenant", projectId: "project", messages: [submission] };
     const events = [binding, sealed(candidate)];
+    const others = ["peer", "dependent", "unrelated"].map(id => ({ id, level: "task", title: id,
+      dependencyWorkItemIds: id === "dependent" ? ["task"] : [] }));
+    assert.deepEqual(taskUndoImpact([...events, sealed({ ...candidate, candidateId: "other", workItemId: "peer" })],
+      "project", "tenant", others, "task", new Set(["source.txt"])).map(row => row.workItemId), ["peer", "dependent"]);
     const submitted = projectGitChanges(events, options);
     const bounded = projectGitChangeProjection(events, { ...options, messages: Array.from({ length: 513 },
       (_, index) => ({ ...submission, messageId: `message:${index}` })) });

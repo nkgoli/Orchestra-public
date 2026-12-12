@@ -156,6 +156,24 @@ export async function verifyContract() {
     assert.equal(announcements.length, 1);
   });
 
+  await assertContractCase("FR-GIT-001: a Task undo preview is read-only and expires with its Git selection", async () => {
+    const { dependencies, events } = fixture();
+    let current = context;
+    const service = new RequestUndoService({ ...dependencies, taskContext: async () => current,
+      preview: async operation => { assert.equal(operation.expectedTargetCommit, context.targetCommit); return ["a.ts"]; } });
+    const preview = await service.previewTask("project", "task:one");
+    assert.deepEqual(preview.files, ["a.ts"]);
+    assert.deepEqual(await recorded(events), []);
+    for (const changed of [{ targetCommit: sha("e") }, { candidates: context.candidates.slice(1) }]) {
+      current = { ...context, ...changed };
+      await assert.rejects(service.undoTask("project", "task:one", undefined, preview.previewKey),
+        { orchestraReasonCode: "PROJECT_GIT_UNDO_TARGET_CHANGED" });
+      assert.deepEqual(await recorded(events), []);
+    }
+    current = context;
+    assert.equal((await service.undoTask("project", "task:one", undefined, preview.previewKey)).status, "undone");
+  });
+
   await assertContractCase("ADR-497/FR-GIT-001: a Task's undo and a go-back each run once, record their scope and leave the request's undo alone", async () => {
     const git = new FakeRequestUndoGit(context);
     git.taskSnapshot = { ...context, title: "Build the login form", candidates: [context.candidates[1]] };

@@ -112,7 +112,20 @@ export class HttpMcpClient implements McpConnectionPort {
         }
         throw mcpError("MCP_DISCOVERY_LIMIT");
       };
-      const toolDiscovery = await count("tools/list", "tools", !!capabilities.tools, true) as { total: number; names: string[] } | number;
+      // Methods are independent after initialization. Each owns its cursor sequence.
+      // Drain siblings before disposing the session, including on a failed page.
+      const requests = await Promise.allSettled([
+        count("tools/list", "tools", !!capabilities.tools, true),
+        count("resources/list", "resources", !!capabilities.resources),
+        count("resources/templates/list", "resourceTemplates", !!capabilities.resources),
+        count("prompts/list", "prompts", !!capabilities.prompts),
+      ] as const);
+      const [toolDiscovery, resources, resourceTemplates, prompts] = requests.map(result => {
+        if (result.status === "rejected") throw result.reason;
+        return result.value;
+      });
+      if (toolDiscovery === undefined || typeof resources !== "number" || typeof resourceTemplates !== "number" ||
+          typeof prompts !== "number") throw mcpError("MCP_DISCOVERY_INVALID");
       const discovery = {
         capabilities: {
           tools: !!capabilities.tools,
@@ -124,13 +137,7 @@ export class HttpMcpClient implements McpConnectionPort {
         version: boundedLabel(server?.version, "unknown"),
         tools: typeof toolDiscovery === "number" ? toolDiscovery : toolDiscovery.total,
         toolNames: typeof toolDiscovery === "number" ? [] : toolDiscovery.names,
-        resources: await count("resources/list", "resources", !!capabilities.resources) as number,
-        resourceTemplates: await count(
-          "resources/templates/list",
-          "resourceTemplates",
-          !!capabilities.resources,
-        ) as number,
-        prompts: await count("prompts/list", "prompts", !!capabilities.prompts) as number,
+        resources, resourceTemplates, prompts,
         observedAt: new Date(this.now()).toISOString(),
       };
       await this.trace(session, "MCP_DISCOVERY_FINISHED", "discovery", "succeeded", {

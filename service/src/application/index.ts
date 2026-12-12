@@ -1,6 +1,6 @@
 /** Application-layer exports: use cases, command services and projections consumed by adapters and composition. */
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";
-export { taskWorkspacePreparationTiming } from "./task-workspace-preparation-timing.js";
+export { taskWorkspacePreparationTiming, WORKSPACE_PREPARATION_STAGES } from "./task-workspace-preparation-timing.js";
 export { CandidateMergeService, CANDIDATE_MERGE_EVENT_SCHEMA, CANDIDATE_MERGE_AGGREGATE_TYPE } from "./candidate-merge.js";
 export { TaskResultMergeService, checkFailures, type TaskResultMergeOutcome } from "./task-result-merge.js";
 export {
@@ -420,7 +420,7 @@ export type {
   ManagerTaskSettlement,
   ManagerAgentMerge,
 } from "./manager-attention-service.js";
-export { ManagerRuntimeReadinessTransitions } from "./manager-readiness-recovery.js";
+export { ManagerRuntimeReadinessTransitions, type ReadyRuntimeRoute } from "./manager-readiness-recovery.js";
 export {
   AGENT_PUBLIC_ACTIVITY_AGGREGATE_TYPE,
   AGENT_PUBLIC_ACTIVITY_EVENT_SCHEMA,

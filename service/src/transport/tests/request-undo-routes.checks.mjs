@@ -74,6 +74,7 @@ export async function verifyContract() {
         registerRequestUndoRoutes(instance, {
           authorize: (subject, projectId) => subject.tenantId === "local" && subject.subjectId === "local-user" && projectId === "project:one",
           async undo() { throw new Error("unexpected request undo"); },
+          async previewTask(input) { return { ...input, files: ["first.ts"], targetCommit: "a".repeat(40), previewKey: "1".repeat(64) }; },
           ...(undoTask === undefined ? {} : { undoTask }),
         });
       },
@@ -88,7 +89,12 @@ export async function verifyContract() {
         { idempotencyKey: "undo:task", keepCandidateId: 7 }]) {
         assert.equal((await send({ "x-orchestra-session": "session" }, payload)).statusCode, 400, JSON.stringify(payload));
       }
-      assert.equal(calls.length, 0, "refused commands never reach the undo");
+      const preview = await send({ "x-orchestra-session": "session" }, undefined, url + "-preview");
+      assert.equal(preview.statusCode, 200);
+      assert.deepEqual(preview.json().files, ["first.ts"]);
+      assert.equal((await send({ "x-orchestra-session": "agent" }, undefined, url + "-preview")).statusCode, 404);
+      assert.equal((await send({ "x-orchestra-session": "session" }, { idempotencyKey: "undo:task", previewKey: "bad" })).statusCode, 400);
+      assert.equal(calls.length, 0, "refused commands and previews never reach the undo");
       const undone = await send({ "x-orchestra-session": "session" });
       assert.equal(undone.statusCode, 200, undone.body);
       assert.deepEqual(JSON.parse(undone.body), { workItemId: "task:one", status: "undone", commitSha: "f".repeat(40) });

@@ -1,6 +1,6 @@
 /** Materialize service-owned skill guidance in provider discovery directories. Skill text describes the workflow; execution authority still comes from the assigned turn. */
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
-import { join, relative, isAbsolute, sep } from "node:path";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { ORCHESTRA_GIT_WORKFLOW } from "./orchestra-git-workflow.js";
 import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktree.js";
 import { TASK_DESIGN_SKILL_NOTICES } from "./task-design-skill-notices.js";
@@ -388,41 +388,43 @@ export async function installOrchestraAgentSkills(workspace: string, includeMana
     : ORCHESTRA_AGENT_SKILLS;
   const skills = gitProject ? [...base, { name: "orchestra-git-workflow", contents:
     `---\nname: orchestra-git-workflow\ndescription: Branch selection, persistent workspaces, recovery, commits and integration for Orchestra Git projects.\n---\n\n${ORCHESTRA_GIT_WORKFLOW}` }] : base;
-  await Promise.all(
-    PROJECT_SKILL_ROOTS.flatMap((root) =>
-      skills.map(async (skill) => {
-        const directory = join(workspace, ...root, skill.name);
-        await safeSkillDirectory(workspace, directory);
-        await rejectSkillLink(join(directory, "SKILL.md"));
-        await writeFile(join(directory, "SKILL.md"), skill.contents, "utf8");
-        if (skill.name === "orchestra-design") {
-          const notices = join(directory, "THIRD-PARTY-NOTICES.txt");
-          await rejectSkillLink(notices);
-          await writeFile(notices, TASK_DESIGN_SKILL_NOTICES, "utf8");
-        }
-      })
-    ),
-  );
+  // Validate each shared prefix once per install, never across workspaces or turns.
+  const physical = await realpath(workspace);
+  await Promise.all(PROJECT_SKILL_ROOTS.map(async ([provider, folder]) => {
+    const parent = await skillDirectory(await skillDirectory(physical, provider), folder);
+    await Promise.all(skills.map(async skill => {
+      const directory = await skillDirectory(parent, skill.name);
+      await writeSkill(join(directory, "SKILL.md"), skill.contents);
+      if (skill.name === "orchestra-design") {
+        await writeSkill(join(directory, "THIRD-PARTY-NOTICES.txt"), TASK_DESIGN_SKILL_NOTICES);
+      }
+    }));
+  }));
   // ADR-350: Playwright saves browser-test screenshots under .playwright-mcp/; they are evidence, never commits.
   // ADR-475: audit reports an agent keeps go under .chrome-devtools/, beside Playwright's screenshots.
   await excludeWorktreePaths(workspace, [".orchestra/", ".playwright-mcp/", ".chrome-devtools/",
     ...PROJECT_SKILL_ROOTS.flatMap(root => skills.map(skill => `/${root.join("/")}/${skill.name}/`))], gitWorktree);
 }
 
-/** Reject symbolic links and multiply linked files before writing service-owned skill content. */
-async function rejectSkillLink(path: string): Promise<void> {
-  const info = await lstat(path).catch(error => { if (error.code === "ENOENT") return undefined; throw error; });
-  if (info?.isSymbolicLink() || info?.isFile() && info.nlink !== 1) throw new Error("AGENT_SKILL_WORKSPACE_INVALID");
+/** All components are fixed service-owned names, never agent-provided paths. */
+async function skillDirectory(parent: string, name: string): Promise<string> {
+  if (!/^[.a-z0-9-]+$/u.test(name) || name === "." || name === "..") throw new Error("AGENT_SKILL_WORKSPACE_INVALID");
+  const path = join(parent, name);
+  const info = await lstat(path).catch(async error => {
+    if (error.code !== "ENOENT") throw error;
+    await mkdir(path, { recursive: true });
+    return lstat(path);
+  });
+  if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("AGENT_SKILL_WORKSPACE_INVALID");
+  return path;
 }
-/** Create the requested skill directory beneath the resolved workspace, checking each path component for links. */
-async function safeSkillDirectory(workspace: string, path: string): Promise<void> {
-  const root = await realpath(workspace);
-  const distance = relative(workspace, path);
-  if (isAbsolute(distance) || distance.split(sep).includes("..")) throw new Error("AGENT_SKILL_WORKSPACE_INVALID");
-  let current = root;
-  for (const component of distance.split(sep)) {
-    current = join(current, component);
-    await rejectSkillLink(current);
-    await mkdir(current, { recursive: true });
+
+/** Keep warm workspaces quiet. Compare exact bytes so a changed file of the same size is still repaired. */
+async function writeSkill(path: string, contents: string): Promise<void> {
+  const info = await lstat(path).catch(error => { if (error.code === "ENOENT") return undefined; throw error; });
+  if (info) {
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw new Error("AGENT_SKILL_WORKSPACE_INVALID");
+    if (info.size === Buffer.byteLength(contents) && (await readFile(path)).equals(Buffer.from(contents))) return;
   }
+  await writeFile(path, contents, "utf8");
 }

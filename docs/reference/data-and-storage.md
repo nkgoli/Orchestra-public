@@ -40,8 +40,13 @@ Orchestra adds `.orchestra` to the repository's `.git/info/exclude` file, a loca
 A few things exist only while the app is open. Orchestra doesn't write them to the data folder or to a project file:
 
 - **Unsent drafts.** Each project keeps its own unsent message, its mentions and the Task it replies to while you switch views and projects, for this session.
-- **Line notes.** Notes you haven't sent stay in the open project window. Send or copy them before you switch projects or close Orchestra.
 - **Annotate pictures.** A captured Preview picture stays in the app until you send it, when it's kept like any other attachment. Closing the review discards it.
+
+### Line notes
+
+Notes you add to a review stay with the original project, access scope and file version or Task submission. The app keeps an encrypted recovery copy in its local WebView profile for 30 days after the last edit. The non-exportable encryption key lives in that profile too. Anyone with access to the running profile may be able to read the notes. The cache stores no selected source text and never sends notes automatically.
+
+The app clears the saved notes when you send the review, remove its last note, or lose access while the project is open. Opening the cache removes expired copies. Recovery holds up to 128 reviews of up to 128 KiB each. If recovery is unavailable, the app warns you to copy your notes before closing it. Text still in the **Add note** editor is unsaved.
 
 ## Credentials
 
@@ -49,7 +54,11 @@ Provider keys, MCP credentials and other secrets are stored in **Windows Credent
 
 ## Logs and diagnostics
 
-Logs in `logs\` are **content-free**: they record identifiers, outcomes and timings, never prompts, code, credentials, paths, URLs or model output. When something goes wrong, **Settings → Data & support** can save a support bundle of these records around one diagnostic ID. It's saved on your computer and leaves it only if you share it. See [Settings](settings.md#data--support) and [Troubleshooting](../troubleshooting.md#collect-diagnostics). A Task's **Timing and helpers** reads these records, so it shows only what the logs still hold.
+Logs in `logs\` are **content-free**: they record identifiers, outcomes and timings, never prompts, code, credentials, paths, URLs or model output. When something goes wrong, **Settings → Data & support** can save a support bundle of these records around one diagnostic ID. It's saved on your computer and leaves it only if you share it. See [Settings](settings.md#data--support) and [Troubleshooting](../troubleshooting.md#collect-diagnostics).
+
+**Timing and helpers** can still show a Task's measurements after busy service logs rotate. Orchestra keeps a compact copy of timing events under `logs\task-timing`, using up to 2 MiB of the existing service log budget by default. Both copies expire under the same retention policy. The view combines them on demand and counts each measurement once. If storage is unavailable, work continues and measurements may be incomplete.
+
+When checkout cleanup has to wait, the diagnostic includes the reason and a short fingerprint for the affected workspace. An unreadable directory, a timeout and an active checkout each have a distinct reason. Orchestra keeps the checkout whenever it cannot confirm that removal is safe.
 
 ## Backups
 

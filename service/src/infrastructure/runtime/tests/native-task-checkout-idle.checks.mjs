@@ -48,13 +48,25 @@ async function assertPending(pending) {
 
 export async function verifyContract() {
   await assertContractCase("FR-RUNTIME-004/NFR-REL-001: maintenance distinguishes an uncertain observation from positive native use after helper close", async () => {
-    for (const value of [{ ...OBSERVATION, idle: false, unknown: true }, {}, "malformed"]) {
+    const unknown = { ...OBSERVATION, idle: false, unknown: true };
+    for (const [value, code] of [
+      [unknown, "TASK_CHECKOUT_ARCHIVE_OBSERVATION_UNKNOWN"],
+      [{ ...unknown, reason: "DIRECTORY_TIMEOUT" }, "TASK_CHECKOUT_PROBE_DIRECTORY_TIMEOUT"],
+      [{ ...unknown, reason: "sensitive content" }, "TASK_CHECKOUT_PROBE_INVALID_RESPONSE"],
+      [{ ...OBSERVATION, reason: "DIRECTORY_OPEN" }, "TASK_CHECKOUT_PROBE_INVALID_RESPONSE"],
+      [{}, "TASK_CHECKOUT_PROBE_INVALID_RESPONSE"], ["malformed", "TASK_CHECKOUT_PROBE_INVALID_RESPONSE"],
+    ]) {
       const host = fixture();
       const pending = observeNativeTaskCheckoutIdle({ ...host.options, unknownIsError: true });
-      const rejected = assert.rejects(pending, { code: "TASK_CHECKOUT_ARCHIVE_OBSERVATION_UNKNOWN" });
+      const rejected = assert.rejects(pending, { code });
       host.finish(value); await rejected;
       assert.equal(host.kills, 0); assert.equal(host.timers.size, 0);
     }
+    const timeout = fixture();
+    const rejected = assert.rejects(observeNativeTaskCheckoutIdle({ ...timeout.options, unknownIsError: true }),
+      { code: "TASK_CHECKOUT_PROBE_TIMEOUT" });
+    timeout.timers.values().next().value.run(); timeout.finish(); await rejected;
+    assert.equal(timeout.kills, 1);
     const busy = fixture(), pending = observeNativeTaskCheckoutIdle({ ...busy.options, unknownIsError: true });
     busy.finish({ ...OBSERVATION, idle: false });
     assert.equal(await pending, false, "a known busy tree retains its ordinary in-use result");

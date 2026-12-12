@@ -74,11 +74,19 @@ export type ManagedWorkAssignment = Pick<
   readonly managerTask?: ManagerAuthoredTask;
 };
 
+/** Submission coordinates only. A findings reader receives no repository write grant. */
+export interface FindingsSource {
+  readonly workItemId: string;
+  readonly candidateId: string;
+  readonly commitSha: string;
+}
+
 /**
  * The self-contained Jira-like dispatch packet handed to an agent only after its
  * canonical Work Item is IN_PROGRESS (REQ-106/110/111).
  */
 export interface ManagedWorkTaskContext {
+  readonly findingsSources?: readonly FindingsSource[];
   readonly workItemId: string;
   readonly workItemKey: string;
   readonly lifecycle: "IN_PROGRESS";

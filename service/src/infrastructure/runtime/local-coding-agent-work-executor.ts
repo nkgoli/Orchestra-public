@@ -171,6 +171,8 @@ interface LocalWorkspaceLease {
 interface ProjectOutputRevision {
   readonly revision: string;
   readonly path: string;
+  /** An operation-local, already verified snapshot. Leases and receipts retain only the coordinates. */
+  readonly captured?: readonly CapturedWorkspaceFile[];
 }
 
 interface ProjectOutputSealOptions {
@@ -359,7 +361,16 @@ export class LocalCodingAgentWorkspacePool {
     if (input.followupArtifactRefs !== undefined && input.git === undefined &&
       (this.#repositoryBacked() || input.artifactPolicy === "workspaceChanges")) throw new Error("HUMAN_TASK_FOLLOWUP_RESULT_UNAVAILABLE");
     // A stopped or non-restorable predecessor still fences this Task after restart.
-    const predecessor = await timing.step("readRecovery", () => this.readRecovery(input.workItemId));
+    const git = input.git;
+    const custody = this.#options.projectGit;
+    // Independent read-only metadata. Settle both before any allocation and keep recovery errors first.
+    const [recovered, writer] = await Promise.allSettled([
+      timing.step("readRecovery", () => this.readRecovery(input.workItemId)),
+      git && custody?.readWorkspaceWriter
+        ? timing.step("readWorkspaceWriter", () => custody.readWorkspaceWriter!(input.projectId, input.workItemId)) : undefined,
+    ]);
+    if (recovered.status === "rejected") throw recovered.reason;
+    const predecessor = recovered.value;
     if (predecessor !== undefined && (predecessor.projectId !== input.projectId || predecessor.workItemId !== input.workItemId)) {
       throw new Error("PROJECT_GIT_RECOVERY_BINDING_CHANGED");
     }
@@ -369,10 +380,8 @@ export class LocalCodingAgentWorkspacePool {
       predecessor?.prepared?.task?.managerTask?.remoteExecution;
     const retryPredecessor = priorRemote === undefined || predecessor?.assignment.agentId === input.agentId ? predecessor : undefined;
     const retainsStaging = retryPredecessor?.workspace.outputBinding === "staging";
-    const git = input.git;
-    const custody = this.#options.projectGit;
-    const retainedWriter = git && custody?.readWorkspaceWriter
-      ? await timing.step("readWorkspaceWriter", () => custody.readWorkspaceWriter!(input.projectId, input.workItemId)) : undefined;
+    if (writer.status === "rejected") throw writer.reason;
+    const retainedWriter = writer.value;
     const retainedWorkspace = retainedWriter ?? predecessor?.workspace.gitAttempt;
     const fence = this.#fence = Math.max(this.#fence, predecessor?.assignment.fence ?? 0, retainedWriter?.fence ?? 0) + 1;
     let path = join(
@@ -414,7 +423,7 @@ export class LocalCodingAgentWorkspacePool {
     } else if (this.#repositoryBacked() && retryPredecessor === undefined) {
       const source = await timing.step("resolveCloneSource", () => normalizeHardenedGitCloneSource(this.#options.repository!));
       await timing.step("cloneRepository", async () => {
-        const clone = await runGit(["clone", "--quiet", "--no-hardlinks", "--", source.value, path], {
+        const clone = await runGit(["clone", "--quiet", "--no-checkout", "--no-hardlinks", "--", source.value, path], {
           timeoutMs: 120_000, transport: source.transport,
           ...(source.resolveOverride === undefined ? {} : { resolveOverride: source.resolveOverride }),
         });
@@ -655,7 +664,7 @@ export class LocalCodingAgentWorkspacePool {
   async outputFiles(): Promise<readonly string[]> {
     const current = await this.#currentOutputRevision();
     if (current === null) return [];
-    return (await this.#verifiedOutputFiles(current)).map(({ path }) =>
+    return (current.captured ?? await this.#verifiedOutputFiles(current)).map(({ path }) =>
       join(current.path, ...path.split("/"))
     );
   }
@@ -673,7 +682,7 @@ export class LocalCodingAgentWorkspacePool {
   /** Resolve and verify one submitted output reference, returning its revision root and relative file inventory. */
   async submittedOutput(revision: string): Promise<{ revision: string; root: string; files: readonly string[] }> {
     const output = requireProjectOutputRevision(await this.#reviewOutputRevision([`artifact:project-output-revision:${revision}`]));
-    return { revision: output.revision, root: output.path, files: (await this.#verifiedOutputFiles(output)).map(({ path }) => path) };
+    return { revision: output.revision, root: output.path, files: (output.captured ?? await this.#verifiedOutputFiles(output)).map(({ path }) => path) };
   }
 
   /** Read the saved output manifest by revision without recapturing file contents. */
@@ -1055,8 +1064,7 @@ export class LocalCodingAgentWorkspacePool {
     const path = await realpath(join(revisions, matches[0]!.name));
     if (relative(revisions, path) !== matches[0]!.name) throw new Error("PROJECT_OUTPUT_REVIEW_BINDING_INVALID");
     const output = { revision: matches[0]!.name, path };
-    await this.#verifiedOutputFiles(output);
-    return output;
+    return { ...output, captured: await this.#verifiedOutputFiles(output) };
   }
 
   /** Replace the attempt’s owned staging directory with a verified baseline or an empty output tree. */
@@ -1066,7 +1074,7 @@ export class LocalCodingAgentWorkspacePool {
   ): Promise<ProjectOutputRevision> {
     const staging = this.#stagingPath(attemptId);
     const baseline =
-      current === null ? [] : await this.#verifiedOutputFiles(current);
+      current === null ? [] : current.captured ?? await this.#verifiedOutputFiles(current);
     await materializeWorkspace(baseline, staging);
     return { revision: current?.revision ?? "unsealed", path: staging };
   }
@@ -1423,6 +1431,8 @@ export class LocalCodingAgentWorkExecutor
       throw new Error("LOCAL_CODING_EXECUTION_BINDING_MISSING");
     }
     validateBinding(input, assignment, taskContext, this.#options);
+    const continuation = input.managerResponse !== undefined || input.recovery !== undefined;
+    const activityOrigin = continuation ? Date.parse(this.#options.now()) : input.assignmentDeliveredAtMs;
     const { step } = taskWorkspacePreparationTiming(this.#options.diagnostics, this.#options.now, {
       projectId: input.projectId, workItemId: input.workItemId, journeyId: input.journeyId, attemptId: assignment.attemptId,
       ...(taskContext.assignmentGeneration === undefined ? {} : { assignmentGeneration: taskContext.assignmentGeneration }),
@@ -1648,10 +1658,16 @@ export class LocalCodingAgentWorkExecutor
     let resolvedContext = compiledContext;
     try {
       const taskContextService = this.#options.taskContext;
-      if (taskContextService !== undefined) {
-        resolvedContext = await step("resolveTaskContext", () => taskContextService.resolve(effectiveTaskContext, input.planVersion, compiledContext));
-      }
-      const reviewSubject = await step("resolveReviewSubject", () => this.#options.workspace.reviewSubject(lease));
+      // Neither read depends on the other. Never provision a bridge until both have succeeded.
+      const [context, review] = await Promise.allSettled([
+        taskContextService === undefined ? compiledContext
+          : step("resolveTaskContext", () => taskContextService.resolve(effectiveTaskContext, input.planVersion, compiledContext)),
+        lease.reviewSubject === undefined ? undefined : step("resolveReviewSubject", () => this.#options.workspace.reviewSubject(lease)),
+      ]);
+      if (context.status === "rejected") throw context.reason;
+      if (review.status === "rejected") throw review.reason;
+      resolvedContext = context.value;
+      const reviewSubject = review.value;
       if (reviewSubject !== undefined) resolvedContext = { ...resolvedContext, reviewSubject };
     } catch (error) {
       // Missing/revoked input must also invalidate opaque provider context.
@@ -1757,7 +1773,8 @@ export class LocalCodingAgentWorkExecutor
     }
     const writableOutputRoot = await this.#options.workspace.writableOutputRoot(lease);
     const taskContract = effectiveTaskContext.executionContract ?? effectiveTaskContext.managerTask;
-    const nativeRepository = taskContract?.remoteExecution === undefined
+    const findingsSources = effectiveTaskContext.findingsSources;
+    const nativeRepository = taskContract?.remoteExecution === undefined && !findingsSources?.length
       ? await this.#options.workspace.nativeRepository(lease) : undefined;
     // ADR-283: a findings-only Task without its own checkout reads the project repository
     // in place and never writes it; a Task that has a Git contract keeps its grants.
@@ -1851,7 +1868,10 @@ export class LocalCodingAgentWorkExecutor
     // from the ones the conversation holds.
     const repositoryDigest = repositoryRules.length === 0 ? undefined
       : createHash("sha256").update(repositoryRules.join("\n"), "utf8").digest("hex");
-    const repositoryBlock = (held: boolean) => nativeRepository === undefined ? [] : [
+    const repositoryBlock = (held: boolean) => findingsSources?.length ? [
+      "READ-ONLY PREREQUISITES | Use corpus_search with sourceKinds=[repository] and corpus_fetch. The repository sources are the exact submitted revisions below. Check sourceVersion and cite the revision inspected. For a known path and line range use corpus_verify_repository_reference with the exact revision. Do not infer these results from the live project or edit source. Report unavailable evidence explicitly.",
+      "PREREQUISITE_SOURCES_JSON=" + JSON.stringify(findingsSources),
+    ] : nativeRepository === undefined ? [] : [
       "",
       "PROJECT_REPOSITORY_JSON=" + JSON.stringify({ ...nativeRepository, taskWorkspace: lease.path,
         access: repositoryWritable ? "readWrite" : "referenceOnly" }),
@@ -2010,8 +2030,8 @@ export class LocalCodingAgentWorkExecutor
       phase: recovery === undefined ? "starting" : "recovering",
     };
     this.#options.onAttemptChanged?.(input.projectId);
-    const { recovery: _recovery, assignmentDeliveredAtMs, ...storedInput } = input;
-    let firstActivityPending = assignmentDeliveredAtMs !== undefined;
+    const { recovery: _recovery, assignmentDeliveredAtMs: _delivery, ...storedInput } = input;
+    let firstActivityPending = activityOrigin !== undefined && Number.isFinite(activityOrigin);
     const { assignment: _assignment, retryPredecessor: _retryPredecessor, retryPrepared: _retryPrepared, ...storedWorkspace } = lease;
     let recoveryRecord: TaskRuntimeRecoveryRecord = {
       schemaVersion: "orchestra.task-runtime-recovery.v1", projectId: input.projectId, workItemId: input.workItemId,
@@ -2097,15 +2117,15 @@ export class LocalCodingAgentWorkExecutor
           timeoutMs: wallClockMs,
           onFirstActivity: () => {
             observeActivity();
-            if (firstActivityPending && assignmentDeliveredAtMs !== undefined) {
+            if (firstActivityPending && activityOrigin !== undefined) {
               firstActivityPending = false;
               void this.#options.diagnostics?.record({
-                severity: "info", code: "TASK_FIRST_RUNTIME_ACTIVITY", subsystem: "runtime",
+                severity: "info", code: continuation ? "TASK_RESUMED_RUNTIME_ACTIVITY" : "TASK_FIRST_RUNTIME_ACTIVITY", subsystem: "runtime",
                 stage: "executionDispatch:firstActivity", outcome: "succeeded",
                 projectId: input.projectId, workItemId: input.workItemId, attemptId: assignment.attemptId,
                 operationId: input.workItemId, correlationId: input.journeyId,
                 ...(taskContext.assignmentGeneration === undefined ? {} : { assignmentGeneration: String(taskContext.assignmentGeneration) }),
-                durationMs: Math.max(0, Date.parse(this.#options.now()) - assignmentDeliveredAtMs),
+                durationMs: Math.max(0, Date.parse(this.#options.now()) - activityOrigin),
               }).catch(() => undefined);
             }
             this.#options.onRecovered?.(input.workItemId);

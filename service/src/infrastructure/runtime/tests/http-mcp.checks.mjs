@@ -200,9 +200,18 @@ export async function verifyContract() {
 
   await assertContractCase("FR-TOOL-001/NFR-SUP-001: SDK HTTP discovery, optional credentials, isolated sessions and redacted correlated failures", async () => {
     const records = [], requests = [], servers = []; let effects = 0, leases = 0, closed = 0;
+    const initialLists = new Set(); let sawConcurrentLists = false;
     const client = new HttpMcpClient({ now: () => 1000, nextId: () => "request:fixture", diagnostics: { record: async value => records.push(value) },
       credentials: { open: async () => { leases++; return { url: "http://127.0.0.1:9000/mcp", authorization: "Bearer lease-secret", close: async () => { closed++; } }; } },
       fetch: async (url, init) => {
+        const frame = typeof init.body === "string" ? JSON.parse(init.body) : {};
+        if (frame.method?.endsWith("/list") && !frame.params?.cursor) {
+          initialLists.add(frame.method);
+          if (frame.method === "tools/list") {
+            await new Promise(resolve => setImmediate(resolve));
+            sawConcurrentLists ||= initialLists.has("resources/list") && initialLists.has("resources/templates/list");
+          }
+        }
         requests.push({ url: String(url), headers: new Headers(init.headers), method: init.method });
         assert.equal(init.redirect, "error");
         const server = new Server({ name: "Fixture MCP", version: "1" }, { capabilities: { tools: {}, resources: {} } });
@@ -222,6 +231,7 @@ export async function verifyContract() {
     const binding = { id: "connection:one", url: "http://127.0.0.1:8080/private-endpoint" };
     try {
       const discovery = await client.discover(binding, context);
+      assert.ok(sawConcurrentLists, "independent discovery lists run before the first tools page completes");
       assert.equal(discovery.tools, 2); assert.equal(discovery.resources, 1); assert.equal(discovery.resourceTemplates, 0);
       assert.deepEqual(discovery.capabilities, { tools: true, resources: true, prompts: false });
       assert.equal(leases, 0); assert.ok(requests.every(request => !request.headers.has("Authorization")));

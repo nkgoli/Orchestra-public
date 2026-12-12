@@ -1,5 +1,5 @@
 /** UI-159/176. Collect human notes against immutable locations, send explicitly through Project Chat only. */
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { CodeReviewContext, type ReviewScope } from "./code-review-context.js";
 import { CopyTextButton } from "./CopyTextButton.js";
 import { SelectionSheet } from "./SelectionSheet.js";
@@ -11,9 +11,10 @@ export interface LineAnchor {
   readonly line: number;
   readonly end?: number;
 }
-interface Note extends LineAnchor { readonly text: string }
+export interface ReviewNote extends LineAnchor { readonly text: string }
 interface Snapshot {
-  readonly notes: readonly Note[];
+  readonly notes: readonly ReviewNote[];
+  readonly recovery?: "loading" | "saving" | "saved" | "unavailable";
   readonly sending?: boolean;
   readonly notice?: string;
 }
@@ -23,6 +24,32 @@ export class ReviewDraft {
   private snapshot: Snapshot = { notes: [] };
   private listeners = new Set<() => void>();
   private locations = new Set<string>();
+  private persist?: (notes: readonly ReviewNote[]) => void;
+
+  /** Keep the save callback through unmount so a confirmed in-flight send also clears the archived draft. */
+  connect({ drafts, archive }: ReviewScope, key: string) {
+    if (this.persist) return;
+    const keep = (notes: readonly ReviewNote[]) => {
+      if (notes.length) drafts.set(key, this);
+      else drafts.delete(key);
+    };
+    const status = (notes: readonly ReviewNote[], recovery: Snapshot["recovery"]) => {
+      if (this.read().notes === notes) this.publish({ ...this.read(), recovery });
+    };
+    this.persist = notes => {
+      keep(notes);
+      if (!archive) return;
+      void archive.save(key, notes).then(() => status(notes, "saved"), () => status(notes, "unavailable"));
+    };
+    if (!archive) return;
+    const initial = this.read().notes;
+    status(initial, "loading");
+    void archive.read(key).then(notes => {
+      if (this.read().notes !== initial) return;
+      keep(notes);
+      this.publish({ notes, recovery: "saved" });
+    }, () => status(initial, "unavailable"));
+  }
   marked = () => this.locations;
   read = () => this.snapshot;
   subscribe = (listener: () => void) => {
@@ -30,7 +57,12 @@ export class ReviewDraft {
     return () => { this.listeners.delete(listener); };
   };
   update(next: Snapshot) {
-    if (next.notes.length !== this.snapshot.notes.length) {
+    const changed = next.notes !== this.snapshot.notes;
+    this.publish({ ...next, recovery: changed && this.snapshot.recovery ? "saving" : this.snapshot.recovery });
+    if (changed) this.persist?.(next.notes);
+  }
+  private publish(next: Snapshot) {
+    if (next.notes !== this.snapshot.notes) {
       this.locations = new Set(next.notes.map(lineLabel));
     }
     this.snapshot = next;
@@ -38,7 +70,7 @@ export class ReviewDraft {
   }
   edit(anchor: LineAnchor, text: string) {
     const { notes, sending } = this.snapshot;
-    if (sending) return;
+    if (sending || this.snapshot.recovery === "loading") return;
     const index = notes.findIndex(note => sameAnchor(note, anchor));
     const note = { ...anchor, text };
     this.update({ notes: index < 0 ? [...notes, note] : notes.map((entry, i) => index === i ? note : entry) });
@@ -60,20 +92,15 @@ export function lineLabel({ path, side, line, end }: LineAnchor): string {
 export function useReviewDraft(scope: ReviewScope | undefined, key: string): ReviewDraft | undefined {
   const drafts = scope?.drafts;
   const draft = useMemo(() => drafts?.get(key) ?? new ReviewDraft(), [drafts, key]);
-  useEffect(() => {
-    if (!drafts) return;
-    // Only keep non-empty drafts after their tab closes.
-    return draft.subscribe(() => {
-      if (draft.read().notes.length) drafts.set(key, draft);
-      else drafts.delete(key);
-    });
-  }, [draft, drafts, key]);
+  useLayoutEffect(() => {
+    if (scope) draft.connect(scope, key);
+  }, [draft, scope, key]);
   return drafts ? draft : undefined;
 }
 
 /** Keep editor changes local until Add note. Editing one note never submits any others. */
 export function LineNote({ draft, anchor, onClose }: { draft: ReviewDraft; anchor: LineAnchor; onClose: () => void }) {
-  const { notes, sending } = useSyncExternalStore(draft.subscribe, draft.read);
+  const { notes, sending, recovery } = useSyncExternalStore(draft.subscribe, draft.read);
   const prior = notes.find(note => sameAnchor(note, anchor));
   const [value, setValue] = useState(prior?.text ?? "");
   return <div className="code-feedback__entry">
@@ -85,7 +112,7 @@ export function LineNote({ draft, anchor, onClose }: { draft: ReviewDraft; ancho
     </label>
     <div className="code-feedback__actions">
       <button type="button" onClick={onClose}>Cancel</button>
-      <button type="button" disabled={sending || !value.trim()} onClick={() => {
+      <button type="button" disabled={sending || recovery === "loading" || !value.trim()} onClick={() => {
         draft.edit(anchor, value.trim());
         onClose();
       }}>{prior ? "Update note" : "Add note"}</button>
@@ -101,14 +128,15 @@ export function ReviewNotes({ draft, title, reference, stale, verify }: {
   verify?: () => Promise<boolean>;
 }) {
   const scope = useContext(CodeReviewContext);
-  const { notes, sending, notice } = useSyncExternalStore(draft.subscribe, draft.read);
+  const { notes, sending, notice, recovery } = useSyncExternalStore(draft.subscribe, draft.read);
   const [open, setOpen] = useState(false);
   const latest = useRef({ scope, stale });
   useLayoutEffect(() => {
     latest.current = { scope, stale };
     return () => { latest.current = { scope: undefined, stale: undefined }; };
   }, [scope, stale]);
-  if (notes.length === 0) return notice ? <span role="status">{notice}</span> : null;
+  const warning = recovery === "unavailable" && (notes.length > 0 || notice) ? <span role="status">Couldn’t update local recovery. Copy any unsent notes before closing Orchestra.</span> : null;
+  if (notes.length === 0) return <>{notice && <span role="status">{notice}</span>}{warning}</>;
   const message = ["Please address this review together, checking the referenced version before making changes.", reference,
     ...notes.map((note, index) => (index + 1) + ". " + lineLabel({ ...note, path: JSON.stringify(note.path) }) + "\n" + note.text.trim())].join("\n\n");
   const send = async () => {
@@ -134,7 +162,11 @@ export function ReviewNotes({ draft, title, reference, stale, verify }: {
   };
   return <>
     <button type="button" onClick={() => setOpen(true)}>Review {notes.length} {notes.length === 1 ? "note" : "notes"}</button>
+    {!open && warning}
     {open && <SelectionSheet title="Review feedback" description={title} className="code-feedback" onClose={() => setOpen(false)} closeDisabled={sending === true}>
+      {warning}
+      {recovery === "saving" && <p role="status">Saving on this device…</p>}
+      {recovery === "saved" && <p role="status">Notes saved on this device for this version.</p>}
       {stale && <p role="alert">{stale}</p>}
       {!stale && !scope?.send && <p role="status">Return to Project Chat when the Agent is ready to send these notes.</p>}
       {notes.map(note => <div key={JSON.stringify([note.path, note.side, note.line, note.end])} className="code-feedback__entry">

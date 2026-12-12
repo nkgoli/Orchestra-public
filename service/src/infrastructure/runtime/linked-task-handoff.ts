@@ -142,9 +142,83 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
   const maxText = limits.value("replyExcerptCharacters");
   const byteLimit = limitAmount(limits, "memoryBriefKib");
   const annotations: { row: Record<string, JsonValue>; scope: string; omittedTotals?: Record<string, number> }[] = [];
+  const requested = review?.kind === "findingFix" || review?.kind === "focusedRecheck" ? review.findings : undefined;
+  const byTask = new Map<string, ProjectReviewFinding[]>();
+  for (const finding of findings) {
+    if (requested && !requested.some(ref => ref.findingId === finding.findingId)) continue;
+    for (const id of new Set([finding.subjectWorkItemId, finding.sourceReviewWorkItemId, finding.fix?.workItemId])) {
+      if (!id || !sources.has(id)) continue;
+      const rows = byTask.get(id) ?? [];
+      rows.push(finding);
+      byTask.set(id, rows);
+    }
+  }
+  const findingIdentity = (finding: ProjectReviewFinding) => ({
+    findingId: finding.findingId, generation: finding.generation, lifecycle: finding.lifecycle,
+    ...(requested ? { requestedGeneration: requested.find(ref => ref.findingId === finding.findingId)!.expectedGeneration } : {}),
+  });
+  // Reserve the identities of unresolved evidence before spending the shared byte budget
+  // on successful checks, paths and prose. Keep the original link order and retrieval grants.
+  const reserved = new Map<string, { row: LinkedTaskHandoffItem; size: number }>();
   let remainingBytes = byteLimit - bytes(result);
+  let considered = 0;
   for (const [workItemId, relation] of sources) {
-    if (result.items.length === maxRows) break;
+    if (++considered > maxRows || indexed) break;
+    const item = byId.get(workItemId);
+    if (!item || item.detail === "summary") continue;
+    const latest = item.submissions.at(-1);
+    const outstanding = latest?.workReport?.checks.filter(c => c.outcome !== "passed") ?? [];
+    const pending = item.checks.filter(c => c.state !== "PASSED" && c.state !== "WAIVED");
+    const open = byTask.get(workItemId)?.filter(f => f.lifecycle !== "resolved") ?? [];
+    const risks = latest?.risks ?? [];
+    if (!outstanding.length && !pending.length && !open.length && !risks.length && !item.reconciliationRequired &&
+        item.latestResolution?.code !== "FAILED" && !item.waitReason) continue;
+    const base = { workItemId, relation, version: item.version, state: item.state, detailsOmitted: true,
+      ...(review?.kind === "consolidatedReview" && relation === "reviewSubject" ? { requestedVersion: review.subjectVersion } : {}),
+      ...(latest ? { latestSubmission: { id: latest.id } } : {}),
+      ...(item.reconciliationRequired ? { reconciliationRequired: true } : {}),
+      ...(item.latestResolution?.code === "FAILED" ? { resolution: { code: "FAILED" } } : {}),
+    };
+    const compact: LinkedTaskHandoffItem = {
+      ...base,
+      ...(outstanding.length ? { reportedChecks: outstanding.slice(0, maxDetails).map(({ name, outcome, required }) =>
+        ({ name, outcome, required })) } : {}),
+      ...(pending.length ? { recordedChecks: pending.slice(0, maxDetails).map(({ key, version, state, required }) =>
+        ({ key, version, state, required })) } : {}),
+      ...(open.length ? { reviewFindings: open.slice(0, maxDetails).map(findingIdentity) } : {}),
+      ...(risks.length ? { reportedRiskCount: risks.length } : {}),
+      ...(item.waitReason ? { waitKind: item.waitKind } : {}),
+    };
+    const row = bytes(compact) + 1 <= remainingBytes ? compact : {
+      ...base, outstandingChecks: outstanding.length, failedChecks: outstanding.filter(c => c.outcome === "failed").length,
+      pendingRecordedChecks: pending.length, openFindings: open.length, reportedRiskCount: risks.length,
+    };
+    const size = bytes(row) + 1;
+    if (size > remainingBytes) continue;
+    reserved.set(workItemId, { row, size });
+    remainingBytes -= size;
+  }
+  // Allocate any remaining space to Task coordinates before adding optional detail.
+  const coordinates = new Map<string, { row: LinkedTaskHandoffItem; size: number }>();
+  considered = 0;
+  for (const [workItemId, relation] of sources) {
+    if (++considered > maxRows) break;
+    if (reserved.has(workItemId)) continue;
+    const item = byId.get(workItemId);
+    const row = { workItemId, relation, ...(item ? { version: item.version, state: item.state, detailsOmitted: true }
+      : { detailAvailability: "unavailable" }) };
+    const size = bytes(row) + Number(considered > 1);
+    if (size > remainingBytes) continue;
+    coordinates.set(workItemId, { row, size });
+    remainingBytes -= size;
+  }
+  considered = 0;
+  for (const [workItemId, relation] of sources) {
+    if (++considered > maxRows) break;
+    const reserve = reserved.get(workItemId);
+    const fallback = reserve ?? coordinates.get(workItemId);
+    if (!fallback) continue;
+    remainingBytes += fallback.size;
     const item = byId.get(workItemId);
     let detailsOmitted = false;
     const excerpt = (value: string) => {
@@ -168,6 +242,7 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
       row.title = excerpt(item.title);
       if (review?.kind === "consolidatedReview" && relation === "reviewSubject") row.requestedVersion = review.subjectVersion;
       if (item.waitReason) row.waitReason = excerpt(item.waitReason);
+      if (item.reconciliationRequired) row.reconciliationRequired = true;
     }
     if (item && row.detailAvailability === undefined) {
       const history = relation === "projectHistory";
@@ -213,14 +288,10 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
         Number(left.state === "PASSED" || left.state === "WAIVED") - Number(right.state === "PASSED" || right.state === "WAIVED"));
       add("recordedChecks", checks, check => ({ key: check.key, version: check.version,
         required: check.required, state: check.state, verifierKind: check.verifierKind }));
-      const requested = review?.kind === "findingFix" || review?.kind === "focusedRecheck" ? review.findings : undefined;
-      const scopedFindings = findings.filter(finding => (finding.subjectWorkItemId === workItemId ||
-        finding.sourceReviewWorkItemId === workItemId || finding.fix?.workItemId === workItemId) &&
-        (requested === undefined || requested.some(ref => ref.findingId === finding.findingId)));
+      const scopedFindings = byTask.get(workItemId) ?? [];
       if (scopedFindings.length > maxDetails) scopedFindings.sort((a, b) => Number(a.lifecycle === "resolved") - Number(b.lifecycle === "resolved"));
-      add("reviewFindings", scopedFindings, finding => ({ findingId: finding.findingId, generation: finding.generation,
-        ...(requested ? { requestedGeneration: requested.find(ref => ref.findingId === finding.findingId)!.expectedGeneration } : {}),
-        lifecycle: finding.lifecycle, subjectVersion: finding.subjectVersion, severity: finding.severity,
+      add("reviewFindings", scopedFindings, finding => ({ ...findingIdentity(finding),
+        subjectVersion: finding.subjectVersion, severity: finding.severity,
         requestedDisposition: excerpt(finding.requestedDisposition), fullArtifactRoute: finding.fullArtifactRoute }));
     }
     if (detailsOmitted) row.detailsOmitted = true;
@@ -230,7 +301,7 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
       row.detailsOmitted = true;
       size = bytes(row) + Number(result.items.length > 0);
     }
-    while (size > remainingBytes && groups.length) {
+    while (!reserve && size > remainingBytes && groups.length) {
       const largest = groups.reduce((a, b) => a.size >= b.size ? a : b);
       const last = largest.entries.pop();
       if (last === undefined) break;
@@ -240,10 +311,8 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
     }
     let delivered = row;
     if (size > remainingBytes) {
-      delivered = { workItemId, relation, detailsOmitted: true,
-        ...(item ? { version: item.version, state: item.state } : { detailAvailability: "unavailable" }) };
+      delivered = fallback.row;
       size = bytes(delivered) + Number(result.items.length > 0);
-      if (size > remainingBytes) break;
     }
     result.items.push(delivered);
     result.omittedTasks--;

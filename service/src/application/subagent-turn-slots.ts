@@ -6,7 +6,7 @@
  * owner, scope or order the Agent chose.
  *
  * ADR-293: a turn may name exclusive keys. A model server on this machine or the local
- * network is one, so its profiles run one turn at a time; a waiting turn blocked only by
+ * network is shared across projects, so its profiles run one turn at a time; a waiting turn blocked only by
  * its key does not hold up other queued turns. (ADR-356 retired the Conserve tokens
  * writer key: writers of one shared checkout run in parallel.)
  */
@@ -34,7 +34,10 @@ export type SubagentTurnProgress = {
   readonly since: string;
 };
 
+const isLocalModel = (key: string) => key.startsWith("local-model:");
+
 interface Waiter {
+  readonly order: number;
   readonly workItemId: string;
   readonly since: string;
   readonly lane: "resume" | "start";
@@ -53,12 +56,14 @@ interface RunningTurn {
 
 interface ProjectSlots {
   readonly running: Map<symbol, RunningTurn>;
-  readonly waiting: Waiter[];
+  waiting: Waiter[];
 }
 
 /** Per-project admission for subagent Task turns; one instance per sidecar. */
 export class SubagentTurnSlots {
   readonly #projects = new Map<string, ProjectSlots>();
+  readonly #localUsers = new Map<string, number>();
+  #arrival = 0;
   #closed = false;
 
   /** `changed` is told whenever a project's running or queued turns change; `limit` is read live, so a lowered limit lets running turns finish. */
@@ -122,7 +127,7 @@ export class SubagentTurnSlots {
     if (slots === undefined) return progress;
     const projectFull = slots.running.size >= this.#limit;
     for (const { workItemId, exclusiveKeys, since } of slots.waiting) {
-      const localBusy = !projectFull && exclusiveKeys.some(key => key.startsWith("local-model:") && this.#held(slots, [key]));
+      const localBusy = !projectFull && exclusiveKeys.some(key => isLocalModel(key) && this.#held(slots, [key]));
       progress.set(workItemId, { kind: projectFull ? "projectSlot" : localBusy ? "localModel" : "resource", since });
     }
     // Additional readers for the same Task must not reset its observed start time.
@@ -143,18 +148,37 @@ export class SubagentTurnSlots {
       .filter(({ workItemId }) => !endedWorkItemIds.has(workItemId));
     for (const waiter of slots.waiting) {
       if (this.#closed || taken.length >= this.#limit) break;
-      if (!endedWorkItemIds.has(waiter.workItemId) && !this.#heldBy(taken, waiter.exclusiveKeys)) taken.push(waiter);
+      if (!endedWorkItemIds.has(waiter.workItemId) && !this.#held(slots, waiter.exclusiveKeys, taken)) taken.push(waiter);
     }
     return taken.length >= this.#limit;
   }
 
   /** Admit queued turns a raised limit now has room for; the service calls it after the human changes the limit. */
   admitQueued(): void {
-    for (const [projectId, slots] of [...this.#projects]) {
-      const before = slots.waiting.length;
-      this.#admitWaiting(slots);
-      if (slots.waiting.length !== before) this.options.changed?.(projectId);
+    this.#admitAcrossProjects();
+  }
+
+  /** A local server can free capacity for a different project. Preserve resume priority
+   * and arrival order across queues, without exporting other projects' Task identities. */
+  #admitAcrossProjects(releasedProject?: string): void {
+    const changed = new Set<string>();
+    if (releasedProject !== undefined) changed.add(releasedProject);
+    const pending = [...this.#projects].flatMap(([projectId, slots]) =>
+      slots.waiting.map(waiter => ({ projectId, slots, waiter })));
+    pending.sort(({ waiter: a }, { waiter: b }) =>
+      Number(a.lane === "start") - Number(b.lane === "start") || a.order - b.order);
+    const admitted = new Set<Waiter>();
+    for (const { projectId, slots, waiter } of pending) {
+      if (this.#closed || slots.running.size >= this.#limit || this.#held(slots, waiter.exclusiveKeys)) continue;
+      admitted.add(waiter);
+      changed.add(projectId);
+      waiter.admit(this.#occupy(slots, waiter.workItemId, waiter.exclusiveKeys));
     }
+    for (const projectId of changed) {
+      const slots = this.#projects.get(projectId);
+      if (slots) slots.waiting = slots.waiting.filter(waiter => !admitted.has(waiter));
+    }
+    for (const projectId of changed) this.options.changed?.(projectId);
   }
 
   /** Stop only the named Tasks' helpers and remove their waiting turns. Retained owner sessions can stay open. */
@@ -196,7 +220,7 @@ export class SubagentTurnSlots {
       return Promise.resolve(slot);
     }
     return new Promise((admit) => {
-      const waiter: Waiter = { workItemId, lane, exclusiveKeys, admit, since: this.options.now?.() ?? new Date().toISOString() };
+      const waiter: Waiter = { order: ++this.#arrival, workItemId, lane, exclusiveKeys, admit, since: this.options.now?.() ?? new Date().toISOString() };
       const firstStart = lane === "resume" ? slots.waiting.findIndex((entry) => entry.lane === "start") : -1;
       if (firstStart === -1) slots.waiting.push(waiter);
       else slots.waiting.splice(firstStart, 0, waiter);
@@ -208,7 +232,19 @@ export class SubagentTurnSlots {
   /** Free a slot and hand free capacity to queued turns in order. */
   #release(projectId: string, slot: symbol): void {
     const slots = this.#projects.get(projectId);
-    if (slots === undefined || !slots.running.delete(slot)) return;
+    const turn = slots?.running.get(slot);
+    if (!slots || !turn) return;
+    slots.running.delete(slot);
+    if (turn.exclusiveKeys.some(isLocalModel)) {
+      for (const key of turn.exclusiveKeys.filter(isLocalModel)) {
+        const count = this.#localUsers.get(key)! - 1;
+        if (count) this.#localUsers.set(key, count);
+        else this.#localUsers.delete(key);
+      }
+      this.#forgetIdle(projectId, slots);
+      this.#admitAcrossProjects(projectId);
+      return;
+    }
     this.#admitWaiting(slots);
     this.#forgetIdle(projectId, slots);
     this.options.changed?.(projectId);
@@ -225,15 +261,18 @@ export class SubagentTurnSlots {
     }
   }
 
-  /** Whether any of these exclusive keys is already held by as many running turns as it admits. */
-  #held(slots: ProjectSlots, exclusiveKeys: readonly string[]): boolean {
-    return this.#heldBy([...slots.running.values()], exclusiveKeys);
-  }
-
-  /** Whether any of these exclusive keys is held by as many of these turns as it admits. */
-  #heldBy(turns: readonly { readonly exclusiveKeys: readonly string[] }[], exclusiveKeys: readonly string[]): boolean {
-    return exclusiveKeys.some((key) => {
-      const holders = turns.filter((turn) => turn.exclusiveKeys.includes(key)).length;
+  /** Only local servers have shared capacity. For a hypothetical release, replace
+   * this project's holders with its projected turns, leaving other projects intact. */
+  #held(slots: ProjectSlots, exclusiveKeys: readonly string[],
+    projected?: readonly { readonly exclusiveKeys: readonly string[] }[]): boolean {
+    return exclusiveKeys.some(key => {
+      const local = isLocalModel(key);
+      const holds = (turn: { readonly exclusiveKeys: readonly string[] }) => turn.exclusiveKeys.includes(key);
+      let holders = local ? this.#localUsers.get(key) ?? 0 : [...slots.running.values()].filter(holds).length;
+      if (projected) {
+        const others = local ? holders - [...slots.running.values()].filter(holds).length : 0;
+        holders = others + projected.filter(holds).length;
+      }
       const capacity = this.options.keyCapacity?.(key) ?? 1;
       return holders >= (Number.isSafeInteger(capacity) && capacity >= 1 ? capacity : 1);
     });
@@ -243,6 +282,9 @@ export class SubagentTurnSlots {
   #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = [], helper?: AbortController,
     helperProfile?: string): symbol {
     const slot = Symbol(workItemId);
+    for (const key of exclusiveKeys.filter(isLocalModel)) {
+      this.#localUsers.set(key, (this.#localUsers.get(key) ?? 0) + 1);
+    }
     slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString(),
       ...(helper ? { helper } : {}), ...(helperProfile ? { helperProfile } : {}) });
     return slot;
