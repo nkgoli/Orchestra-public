@@ -801,6 +801,7 @@ export async function verifyContract() {
     // P10AGENTFLOW-01: keep routine continuations within the prompt budget as the Agent’s instructions
     // evolve. The full startup packet is measured separately. ADR-499's profile roles raised it from 6250.
     assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 6650);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /standalone 3D or video artifacts delegate one local projectOutput Task directly/u);
     // ADR-499: the roles the human gives profiles.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Profile roles: a designer gets design Tasks \(look, screens, pictures\) and you write no designs; a reviewer does each request's review as its one fix Task \(fixes=requestId\)/u);
     // ADR-410: the Agent uses its own web, desktop and Windows tools first and takes turns at the desktop.
@@ -858,6 +859,7 @@ export async function verifyContract() {
       "delegate_work asks for a short goal with optional source hints (ADR-305/397)");
     assert.match(managerTools, /const bullet = z\.string\(\)\.min\(1\)\.max\(300\);/u);
     assert.match(managerTools, /acceptanceCriteria: z\.array\(bullet\)\.min\(1\)\.max\(64\)\.describe\("Done when: concise bullet points, each one checkable outcome\."\), evidenceRequirements: z\.array\(bullet\)/u);
+    assert.match(managerTools, /Let the owner choose the design and tools, inspect the result and deliver a usable file/u);
     assert.match(managerTools, /Delegate directly when the outcome, scope, owner and dependencies are clear\./u);
     const delegateWork = managerTools.slice(managerTools.indexOf("delegate_work: {"), managerTools.indexOf("diagram_list: {"));
     assert.doesNotMatch(`${delegateWork}\n${MANAGER_MCP_INSTRUCTIONS}`, /\b(?:at most|up to|no more than) \w+ (?:lines|bullets|bullet points)\b/u, "ADR-397: concise bullet points, never a line count");

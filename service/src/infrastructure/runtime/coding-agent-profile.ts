@@ -694,6 +694,10 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
           // ADR-305: the Agent's instructions carry its findings; confirm them rather than rediscover them.
           "The Agent's Task instructions carry what it already found. Start from the files and cause they name, confirm them, and search only for what they leave out.",
           "This `work` action authorizes only the assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Preview targets open only in bundled Playwright. If it was replaced, report that limitation; never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
+          // Creation tools require a local Output Task. Keep guidance out of unrelated Tasks and fetch it from the current provider.
+          ...(artifactPolicy === "projectOutput" ? [
+            "For 3D or video deliverables, first discover the selected creation component via mcp_connections, then mcp_tools(component, connectionId) for current guidance and schemas. Use mcp_call with that revision and binding, including when native tools are missing. Honor disabled or replaced providers. Never route around a denial, cancellation or uncertain result. Inspect the rendered output and test the final artifact before submitting.",
+          ] : []),
           artifactPolicy === "evidenceOnly"
             ? "This evidence-only Task may submit typed findings and references without manufacturing a workspace patch or project output."
             : artifactPolicy === "workspaceChanges"
