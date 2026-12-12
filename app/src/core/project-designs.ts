@@ -137,9 +137,11 @@ export interface DesignInView {
   readonly label: string;
   /** ADR-498: what it is when not a design, such as "the part of the app" pointed at in the Preview, for the message box's words. */
   readonly subject?: string;
+  /** Do not automatically re-include a private image after the human excluded it. */
+  readonly privateImage?: true;
   /**
    * Saves the human's unsaved edits so the Agent reads what they see, then names the design in view; or says why it could not.
    * ADR-498: the Preview names the running app's page and the element pointed at in it instead.
    */
-  prepare(): Promise<{ readonly focus: MessageDesignFocus } | { readonly preview: import("./pointing.js").MessagePreviewFocus } | { readonly refused: string }>;
+  prepare(): Promise<{ readonly frame: File; readonly sent: () => void } | { readonly focus: MessageDesignFocus } | { readonly preview: import("./pointing.js").MessagePreviewFocus } | { readonly refused: string }>;
 }

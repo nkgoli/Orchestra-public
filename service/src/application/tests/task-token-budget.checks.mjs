@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { buildHttpServer } from "../../../dist/transport/index.js";
 import { registerTaskTokenBudgetRoutes } from "../../../dist/transport/task-token-budget-routes.js";
 import { TaskTokenBudgetService, withTaskTokenBudget, buildTaskUsage, TASK_USAGE_TURN_LIMIT } from "../../../dist/application/index.js";
+import { parseTaskExecution } from "@orchestra/schemas/wire/task-execution";
+import { readTaskExecution } from "../../../dist/application/index.js";
 import { parseTaskUsage, parseTaskTokenBudgetSettings } from "@orchestra/schemas/wire/task-usage";
 import { managerTaskRetriesWithoutSubmission } from "../../../dist/application/manager-mcp-controller.js";
 import { executionFailureOf, executionFailureRetryable } from "../../../dist/ports/index.js";
@@ -271,6 +273,9 @@ export async function verifyRoutes() {
       registerRoutes(instance) {
         registerTaskTokenBudgetRoutes(instance, {
           budget: f.budget,
+          async taskExecution(projectId, taskId) {
+            return { projectId, taskId, partial: false, helpers: [] };
+          },
           async continueTask(input) {
             continued.push(input);
             await f.budget.grant({ tenantId: "local", projectId: input.projectId, taskId: input.workItemId },
@@ -328,6 +333,13 @@ export async function verifyRoutes() {
     const usage = await server.inject({ method: "GET", url: `/projects/${scope.projectId}/tasks/${scope.taskId}/usage` });
     assert.equal(parseTaskUsage(usage.json()).budget.reached, true);
     assert.equal((await server.inject({ method: "GET", url: `/projects/other/tasks/${scope.taskId}/usage` })).statusCode, 404);
+    const execution = `/projects/${scope.projectId}/tasks/${scope.taskId}/execution`;
+    const measured = await server.inject({ method: "GET", url: execution });
+    assert.equal(measured.statusCode, 200, measured.body);
+    assert.deepEqual(parseTaskExecution(measured.json(), scope.projectId, scope.taskId).helpers, []);
+    assert.equal((await server.inject({ method: "GET", url: execution, headers: { authorization: "Bearer agent" } })).statusCode, 404);
+    assert.equal((await server.inject({ method: "GET", url: execution + "?projectId=other" })).statusCode, 400);
+    assert.equal((await server.inject({ method: "GET", url: "/projects/other/tasks/task-1/execution" })).statusCode, 404);
     const agentContinue = await server.inject({ method: "POST", url: `${task}/continue`,
       headers: { authorization: "Bearer agent", "idempotency-key": "c1" }, payload: { idempotencyKey: "c1", tokens: 500_000 } });
     assert.ok([403, 404].includes(agentContinue.statusCode), "an agent credential never continues a Task");
@@ -439,6 +451,41 @@ export async function verifyAttemptLedger() {
 
 /** Run every budget contract. */
 export async function verifyContract() {
+  await assertContractCase("FR-COST-003: measured coverage excludes gaps and counts overlap once, even across helpers", async () => {
+    const { projectId, taskId } = scope;
+    const record = (code, end, fields) => ({ code, observedAt: new Date(end).toISOString(),
+      fields: { projectId, workItemId: taskId, outcome: "succeeded", ...fields } });
+    const helper = { operationId: "worker", runId: "helper:1", stage: "investigate", prompt: "never expose me" };
+    const turn = record("ACP_TURN_TIMING", 10000, { diagnosticId: "d", durationMs: 8000,
+      counters: { outputMs: 500, reasoningMs: 1000, toolWaitMs: 5000, permissionWaitMs: 500, quietMs: 1000 } });
+    turn.diagnosticId = "d";
+    const reader = records => ({ query: async query => {
+      assert.equal(query.projectId, projectId);
+      assert.equal(query.workItemId, taskId);
+      assert.equal(query.limit, 500);
+      return { status: "ok", scanned: records.length, records, truncatedScan: false };
+    } });
+    const result = await readTaskExecution(reader([
+      record("TASK_WORKSPACE_PREPARATION_STAGE", 1000, { durationMs: 1000 }),
+      record("TASK_WORKSPACE_PREPARATION_STAGE", 950, { durationMs: 300 }),
+      record("TASK_WORKSPACE_PREPARATION_STAGE", 1000, { durationMs: 1000, projectId: "other" }),
+      record("TASK_HELPER_TURN", 3000, { ...helper, outcome: "started" }),
+      record("TASK_HELPER_TURN", 8000, { ...helper, durationMs: 5000 }),
+      record("TASK_HELPER_TURN", 7000, { ...helper, runId: "helper:2", outcome: "started" }),
+      record("TASK_HELPER_TURN", 9000, { ...helper, runId: "wrong", workItemId: "other", durationMs: 4000 }),
+      turn, turn,
+    ]), projectId, taskId);
+    assert.deepEqual(parseTaskExecution(result, projectId, taskId), {
+      projectId, taskId, observedMs: 9000, preparationMs: 1000, partial: false,
+      turns: { count: 1, modelMs: 1500, toolWaitMs: 5000, permissionWaitMs: 500, quietMs: 1000 },
+      helpers: [{ profileId: "worker", mode: "investigate", durationMs: 5000, outcome: "succeeded" },
+        { profileId: "worker", mode: "investigate", outcome: "started" }],
+    });
+    assert.throws(() => parseTaskExecution(result, "foreign", taskId), /TASK_EXECUTION_INVALID/);
+    assert.throws(() => parseTaskExecution({ ...result, prompt: "untrusted" }, projectId, taskId), /TASK_EXECUTION_INVALID/);
+    const empty = await readTaskExecution(reader([record("ACP_TURN_TIMING", 700, { durationMs: 100, counters: {} })]), projectId, taskId);
+    assert.deepEqual(empty, { projectId, taskId, helpers: [], partial: true });
+  });
   await verifyBudgetService();
   await verifyExecutorGate();
   await verifyRoutes();

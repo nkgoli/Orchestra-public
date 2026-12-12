@@ -89,6 +89,36 @@ export async function verifyComposerDesignContract(): Promise<void> {
     expect(sendMessage).toHaveBeenLastCalledWith("Use the accent color", [],
       { design: focus, agentInput: { mode: "steer", agentId: "lead", agentAttemptId: "attempt-1", expectedVersion: 1 } });
 
+    // Images stay local until the user sends the message. Exclusion is respected, failed uploads
+    // never send the message without its image, and a retry reuses exactly the admitted attachment.
+    const frame = new File(["flattened"], "preview-review.png", { type: "image/png" });
+    const clearFrame = vi.fn();
+    const uploadAttachment = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue({ attachmentId: "frame-id" });
+    const preview = { key: "review", label: "Visible Preview", privateImage: true as const, prepare: async () => ({ frame, sent: clearFrame }) };
+    await render({ design: preview, activeAgentAttempt: undefined, commands: { sendMessage, uploadAttachment },
+      chatAttachments: { ...props.chatAttachments, canIncludeFrame: () => true } });
+    await type("Don't attach");
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    await toggle();
+    await send();
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith("Don't attach");
+    expect(composer.composerProps.designInView?.included).toBe(false);
+    await toggle();
+    await type("Check this");
+    await send();
+    expect(uploadAttachment).toHaveBeenCalledWith(frame);
+    expect(composer.draft).toBe("Check this");
+    expect(sendMessage).toHaveBeenLastCalledWith("Don't attach");
+    sendMessage.mockResolvedValueOnce(false);
+    await send();
+    expect(clearFrame).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith("Check this", ["frame-id"]);
+    await send();
+    expect(uploadAttachment).toHaveBeenCalledTimes(2);
+    expect(clearFrame).toHaveBeenCalledOnce();
+    expect(composer.draft).toBe("");
+
     // A reply to a Task goes to its subagent, so the message box offers no design.
     await act(async () => { composer.replyToTask({ agentId: "worker", workItemId: "task-1", messageId: "message-1", title: "Build the title screen" }); });
     expect(composer.composerProps.designInView).toBeUndefined();

@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/task-execution.v1",
+  "title": "TaskExecutionView",
+  "description": "Recent measurements for one Task, excluding prompts and tool data. Missing measurements are omitted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "taskId", "partial", "helpers"],
+  "definitions": {
+    "identifier": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" },
+    "ms": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+  },
+  "properties": {
+    "projectId": { "$ref": "#/definitions/identifier" },
+    "taskId": { "$ref": "#/definitions/identifier" },
+    "partial": { "type": "boolean" },
+    "observedMs": { "$ref": "#/definitions/ms" },
+    "preparationMs": { "$ref": "#/definitions/ms" },
+    "turns": {
+      "type": "object", "additionalProperties": false,
+      "required": ["count", "modelMs", "toolWaitMs", "permissionWaitMs", "quietMs"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "modelMs": { "$ref": "#/definitions/ms" },
+        "toolWaitMs": { "$ref": "#/definitions/ms" },
+        "permissionWaitMs": { "$ref": "#/definitions/ms" },
+        "quietMs": { "$ref": "#/definitions/ms" }
+      }
+    },
+    "helpers": {
+      "type": "array", "maxItems": 500,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["profileId", "mode", "outcome"],
+        "properties": {
+          "profileId": { "$ref": "#/definitions/identifier" },
+          "mode": { "enum": ["analyze", "implement", "investigate"] },
+          "outcome": { "enum": ["started", "succeeded", "failed", "cancelled"] },
+          "durationMs": { "$ref": "#/definitions/ms" }
+        }
+      }
+    }
+  }
+}

@@ -210,10 +210,14 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       const onOpenWorkItem = vi.fn();
       const readChecks = vi.fn(async () => ({ candidateId: "current", status: "failed" as const,
         checks: [{ name: "Recorded build", status: "failed" as const, output: "Build log for this commit" }] }));
+      const loadExecution = vi.fn().mockResolvedValueOnce({ projectId: "p", taskId: task.id, observedMs: 6000, partial: false,
+        turns: { count: 1, modelMs: 2000, toolWaitMs: 3000, permissionWaitMs: 1000, quietMs: 0 },
+        helpers: [{ profileId: "owner", mode: "implement", outcome: "succeeded", durationMs: 2000 }] })
+        .mockResolvedValueOnce({ projectId: "p", taskId: task.id, helpers: [], partial: true });
       const results: WorkResultContext = {
         agents: [{ id: "owner", name: "Mia" }, { id: "helper", name: "Sam" }],
         projectId: "p", truncated: false, onOpenFile, onOpenArtifact, onReview,
-        taskUsageClient: { loadTaskDetail } as unknown as TaskUsageClientPort,
+        taskUsageClient: { loadTaskDetail, loadExecution } as unknown as TaskUsageClientPort,
         client: { readSummary: vi.fn(), readDiff: vi.fn(), undoTask: vi.fn(), readChecks },
         changes: [{ ...change, commitSha: "d".repeat(40), candidateId: "older" }, change],
         deliveries: [
@@ -235,6 +239,19 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       };
       expect(container.textContent).toContain("Mia");
       expect(container.textContent).toContain("Requested helpers · Sam");
+      expect(loadExecution).not.toHaveBeenCalled();
+      await press("Timing and helpers");
+      expect(loadExecution).toHaveBeenCalledExactlyOnceWith("p", "task1", expect.any(AbortSignal));
+      const breakdown = () => container.querySelector(".task-execution")!.textContent;
+      expect(breakdown()).toContain("6 s measured");
+      expect(breakdown()).toContain("Mia · Implementation");
+      expect(breakdown()).not.toContain("Sam");
+      expect(breakdown()).toContain("Waiting for permission1 s");
+      expect(breakdown()).toContain("Workspace preparationUnmeasured");
+      await act(async () => { container.querySelector<HTMLButtonElement>(".task-execution__body button")!.click(); });
+      expect(breakdown()).toContain("No timing recorded");
+      expect(breakdown()).not.toContain("0 ms");
+      await press("Hide timing and helpers");
       expect(container.textContent).toContain("Checks reported by the owner");
       expect(container.textContent).toContain("Earlier checks are outdated");
       expect(container.textContent).not.toContain("stale build");

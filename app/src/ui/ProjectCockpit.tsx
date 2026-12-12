@@ -214,7 +214,9 @@ export function ProjectCockpit({
 }: ProjectCockpitProps) {
   return (
     // ADR-498: the running app's element pointed at in the Preview, for the message box.
-    <PreviewInViewProvider key={projection.loadedProjectId}>
+    <PreviewInViewProvider key={JSON.stringify([projection.loadedProjectId, projection.scope.authorizationGeneration])}
+      bootstrap={commands.b} projectId={projection.loadedProjectId}
+      designs={projection.workHierarchy?.designs} attach={commands.uploadAttachment !== undefined}>
     <AgentTeamWorkspace
       key={JSON.stringify([projection.loadedProjectId, projection.scope.authorizationGeneration])}
       projection={projection}

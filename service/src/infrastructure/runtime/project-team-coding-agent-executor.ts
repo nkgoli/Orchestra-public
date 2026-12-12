@@ -738,7 +738,7 @@ export class ProjectTeamCodingAgentExecutor
     });
     input.signal.throwIfAborted();
     input.assertCurrent();
-    return this.#runHelper(input, {
+    return this.#runHelper(input, "analyze", {
       ...runtime, cwd: workspace, role: "consultant", sandbox: "read-only", includeAttemptBridgeAuthority: false,
       env: persistentCodingAgentEnvironment(this.#options.parentEnvironment),
       ...(blockedMcpServers.length ? { blockedMcpServers } : {}),
@@ -783,7 +783,7 @@ export class ProjectTeamCodingAgentExecutor
       throw error;
     });
     await check();
-    const result = await this.#runHelper(input, {
+    const result = await this.#runHelper(input, mode, {
       ...helperRuntime(helper), cwd, role: "consultant", sandbox: mode === "implement" ? "workspace-write" : "read-only",
       includeAttemptBridgeAuthority: false,
       env: persistentCodingAgentEnvironment(this.#options.parentEnvironment),
@@ -804,7 +804,8 @@ export class ProjectTeamCodingAgentExecutor
   }
 
   /** A helper has a fresh provider conversation, a distinct permission queue and no access to the owner's bridge. */
-  async #runHelper(input: OwnerHelperTurn, config: PersistentCodingAgentSessionConfig, prompt: string): Promise<OwnerHelperResult> {
+  async #runHelper(input: OwnerHelperTurn, mode: "analyze" | "implement" | "investigate",
+    config: PersistentCodingAgentSessionConfig, prompt: string): Promise<OwnerHelperResult> {
     input.signal.throwIfAborted();
     input.assertCurrent();
     const session = this.#options.persistentSessionFactory.open(config);
@@ -815,14 +816,26 @@ export class ProjectTeamCodingAgentExecutor
       void session.interrupt().catch(() => undefined);
     };
     input.signal.addEventListener("abort", interrupt, { once: true });
+    const began = performance.now();
+    const observe = (outcome: "started" | "succeeded" | "failed" | "cancelled") => {
+      try {
+        void this.#options.diagnostics?.record({ severity: "info", subsystem: "runtime", code: "TASK_HELPER_TURN",
+          stage: mode, projectId: input.projectId, workItemId: input.workItemId, attemptId: input.attemptId,
+          operationId: subagentProfileId(config.authority!.logicalAgentId ?? input.ownerId), runId: config.authority!.attemptId, outcome,
+          ...(outcome === "started" ? {} : { durationMs: Math.max(0, Math.round(performance.now() - began)) }),
+        }).catch(() => undefined);
+      } catch { /* Measurements never gate the turn. */ }
+    };
     try {
       input.signal.throwIfAborted();
+      observe("started");
       const result = await Promise.race([stopped, session.runTurn({
         clientTurnId: config.authority!.attemptId, timeoutMs: input.timeoutMs, prompt,
       })]);
       input.signal.throwIfAborted();
       input.assertCurrent();
       if (!result.finalMessage?.trim()) throw new Error("TASK_HELPER_EMPTY_ANSWER");
+      observe("succeeded");
       const { inputTokens, outputTokens, totalCostMicros } = result.usage ?? {};
       return {
         answer: result.finalMessage.slice(0, 8192),
@@ -830,6 +843,9 @@ export class ProjectTeamCodingAgentExecutor
         ...(outputTokens === undefined ? {} : { outputTokens }),
         ...(totalCostMicros === undefined ? {} : { costMicros: totalCostMicros }),
       };
+    } catch (error) {
+      observe(input.signal.aborted ? "cancelled" : "failed");
+      throw error;
     } finally {
       input.signal.removeEventListener("abort", interrupt);
       await session.close().catch(() => undefined);

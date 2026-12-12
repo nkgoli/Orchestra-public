@@ -1,8 +1,10 @@
 /** Render authorized patch text as verified editor hunks or a verbatim fallback. Syntax coloring and context folding affect presentation only. */
-import { Fragment, useEffect, useMemo, useState } from "react";
-import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { Decoration, Diff, Hunk, parseDiff } from "react-diff-view";
-import type { ChangeData, FileData, HunkData, HunkTokens, RenderToken } from "react-diff-view";
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { CSSProperties, KeyboardEvent, ReactElement, ReactNode } from "react";
+import { Decoration, Diff, Hunk, getChangeKey, parseDiff } from "react-diff-view";
+import type { ChangeData, FileData, HunkData, HunkTokens, RenderGutter, RenderToken } from "react-diff-view";
+import { LineNote, lineLabel, type LineAnchor, type ReviewDraft } from "./CodeFeedback.js";
+import { gitChangePath } from "../core/project-git-changes.js";
 import { sourceLanguageForPath } from "../core/source-language-registry.js";
 import "react-diff-view/style/index.css";
 
@@ -11,11 +13,13 @@ const MAX_HIGHLIGHT_CHARACTERS = 200_000;
 const MAX_HIGHLIGHT_LINES = 3_000;
 
 /** UI-123/159/160, FR-GIT-004: library-rendered presentation of already-authorized bytes. */
-export function GitDiffContent({ lines, path, provenance, reviewContext }: {
+export function GitDiffContent({ lines, path, provenance, reviewContext, draft, requestedPath }: {
   readonly lines: readonly string[];
   readonly path?: string;
   readonly provenance?: string;
   readonly reviewContext?: ReactNode;
+  readonly draft?: ReviewDraft | undefined;
+  readonly requestedPath?: string | undefined;
 }) {
   const files = useMemo(() => parseReview(lines), [lines]);
   const [raw, setRaw] = useState(false);
@@ -40,9 +44,17 @@ export function GitDiffContent({ lines, path, provenance, reviewContext }: {
           className={`git-diff-view__line git-diff-view__line--${diffLineKind(line)}`}>{line}</span>)}</code>
       </pre>
     </> : <div className="git-diff-view__editor" tabIndex={0} role="region" aria-label="Read-only editor diff">
-      {files.map((file, index) => <EditorFile key={index} file={file} highlightBudget={highlightBudget} />)}
+      {files.map((file, index) => <EditorFile key={index} draft={draft && reviewablePath(file, requestedPath) ? draft : undefined} file={file} highlightBudget={highlightBudget} />)}
     </div>}
   </>;
+}
+
+/** Path labels come from the patch. Keep uncertain or mismatched paths out of feedback. */
+function reviewablePath(file: FileData, requested?: string): boolean {
+  try {
+    const paths = [file.oldPath, file.newPath].filter(path => path !== "/dev/null").map(gitChangePath);
+    return paths.length > 0 && (requested === undefined || paths.includes(requested));
+  } catch { return false; }
 }
 
 /** The parser is deliberately tolerant. Verify its projection before assigning gutters;
@@ -97,8 +109,39 @@ function parseReview(lines: readonly string[]): FileData[] | undefined {
   }
 }
 
+const noSubscription = () => () => undefined;
+const noNotes = () => undefined;
+
 /** Render one verified patch file with bounded optional coloring and reversible folding of supplied unchanged lines. */
-function EditorFile({ file, highlightBudget }: { readonly file: FileData; readonly highlightBudget: boolean }) {
+function EditorFile({ file, highlightBudget, draft }: { readonly draft: ReviewDraft | undefined; readonly file: FileData; readonly highlightBudget: boolean }) {
+  const [entry, setEntry] = useState<{ key: string; anchor: LineAnchor }>();
+  const marked = useSyncExternalStore(draft?.subscribe ?? noSubscription, draft?.marked ?? noNotes);
+  const widgets = entry && draft ? { [entry.key]: <LineNote key={lineLabel(entry.anchor)} draft={draft} anchor={entry.anchor}
+    onClose={() => setEntry(undefined)} /> } : {};
+  // One tab stop per file, even when a patch contains thousands of line numbers.
+  const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const file = event.currentTarget.closest(".git-diff-view__file");
+    if (!file) return;
+    const buttons = Array.from(file.querySelectorAll<HTMLButtonElement>(".git-diff-view__line-number"));
+    const index = buttons.indexOf(event.currentTarget);
+    const next = event.key === "Home" ? buttons[0] : event.key === "End" ? buttons.at(-1)
+      : buttons[index + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1)];
+    if (next) { event.preventDefault(); next.focus(); }
+  };
+  const gutter: RenderGutter = ({ change, side, renderDefault }) => {
+    const original = renderDefault();
+    const title = (side === "old" ? "Old" : "New") + " line · " + (change.type === "insert" ? "Added" : change.type === "delete" ? "Removed" : "Unchanged");
+    const path = side === "old" ? file.oldPath : file.newPath;
+    if (!draft || !path || path === "/dev/null" || (side === "old" ? change.type === "insert" : change.type === "delete"))
+      return <span title={title}>{original}</span>;
+    const anchor = { path, side, line: changeLineNumber(change, side) };
+    const hasNote = marked?.has(lineLabel(anchor));
+    const label = (hasNote ? "Edit note on " : "Add note on ") + lineLabel(anchor);
+    return <button type="button" title={label} aria-label={label} data-marked={hasNote} className="git-diff-view__line-number"
+      tabIndex={change === file.hunks[0].changes[0] && (side === "old" || change.type === "insert") ? 0 : -1} onKeyDown={move}
+      onClick={() => setEntry({ key: getChangeKey(change), anchor })}>{original}</button>;
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const gutterWidth = Math.max(6.5, ...file.hunks.map((hunk) =>
     Math.max(String(hunk.oldStart + hunk.oldLines).length, String(hunk.newStart + hunk.newLines).length) + 2));
@@ -169,7 +212,7 @@ function EditorFile({ file, highlightBudget }: { readonly file: FileData; readon
       ? "Syntax color" : "Plain source"} · Only patch context is available</p>
     <Diff viewType="unified" diffType={file.type} hunks={file.hunks}
       tokens={highlight.file === file ? highlight.tokens : undefined} renderToken={renderSyntaxToken}
-      renderGutter={({ change, side, renderDefault }) => <span title={`${side === "old" ? "Old" : "New"} line · ${change.type === "insert" ? "Added" : change.type === "delete" ? "Removed" : "Unchanged"}`}>{renderDefault()}</span>}>
+      widgets={widgets} renderGutter={gutter}>
       {renderHunks}
     </Diff>
     {(file.oldEndingNewLine === false || file.newEndingNewLine === false) && <p className="git-diff-view__editor-note">

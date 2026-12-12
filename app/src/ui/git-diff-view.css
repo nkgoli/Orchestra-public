@@ -223,3 +223,24 @@
   .git-diff-view__legend button,
   .git-diff-view__editor button { min-height: 44px; }
 }
+
+.git-diff-view__legend select,
+.git-diff-view__context select { min-width: 0; max-width: min(100%, 24rem); color: inherit; background: var(--o-surface); }
+.git-diff-view__editor .diff-gutter .git-diff-view__line-number {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: right;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.git-diff-view__editor .diff-gutter .git-diff-view__line-number:is(:hover, :focus-visible, [data-marked=true]) {
+  background: var(--o-accent-soft);
+  color: var(--o-accent-strong);
+  font-weight: 700;
+}
+.git-diff-view__editor .code-feedback__entry { max-width: 40rem; margin: 6px 12px; }

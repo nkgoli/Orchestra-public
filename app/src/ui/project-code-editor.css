@@ -139,3 +139,49 @@
 .project-code-editor[data-read-only] .project-code-editor__state { color: var(--o-ink-muted); }
 .project-code-editor__status button { padding: 1px 7px; }
 .project-code-editor__status button[aria-pressed="true"] { border-color: var(--o-focus); background: var(--o-accent-soft); }
+
+/* Keep both versions readable in narrow Code windows as well as on a wide canvas. */
+.factory-selection-sheet.code-compare { width: min(72rem, 96vw); }
+.code-compare .factory-selection-sheet__body { overflow: auto; display: grid; gap: 14px; color: var(--o-ink); }
+.code-compare__versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 12px; }
+.code-compare__version { min-width: 0; }
+.code-compare__version header,
+.code-compare footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.code-compare__version header { justify-content: space-between; margin-bottom: 6px; }
+.code-compare pre,
+.code-compare textarea {
+  position: relative;
+  overflow: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  background: var(--code-bg);
+  color: var(--code-ink);
+  font: 13px/1.6 var(--o-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-compare pre { height: clamp(8rem, 27vh, 22rem); }
+.code-compare mark { color: inherit; background: var(--code-selection, var(--o-accent-soft)); box-shadow: inset 0 -2px var(--o-accent); }
+.code-compare__version + .code-compare__version mark { background: color-mix(in srgb, var(--o-warning) 14%, transparent); box-shadow: inset 0 -2px var(--o-warning); }
+.code-compare mark span { font-style: italic; }
+.code-compare textarea { display: block; margin-top: 6px; resize: vertical; }
+.code-compare summary { cursor: pointer; }
+.code-compare p { margin: 0; color: var(--o-ink-muted); }
+.code-compare p[role=alert] { color: var(--o-ink); }
+.code-compare footer { justify-content: flex-end; }
+.code-compare footer button,
+.code-compare p button {
+  padding: 8px 12px;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 8px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.code-compare footer .code-compare__save { background: var(--o-ink); color: var(--o-surface); }
+.code-compare button:disabled { opacity: .65; cursor: wait; }

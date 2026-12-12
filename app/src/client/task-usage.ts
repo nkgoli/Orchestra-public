@@ -22,6 +22,11 @@ export class TaskUsageClient implements TaskUsageClientPort {
     this.#fetch = fetchImplementation;
   }
 
+  async loadExecution(projectId: string, taskId: string, signal?: AbortSignal) {
+    const { parseTaskExecution } = await import("@orchestra/schemas/wire/task-execution");
+    return parseTaskExecution(await this.#request("GET", taskPath(projectId, taskId, "execution"), undefined, signal), projectId, taskId);
+  }
+
   async loadTask(projectId: string, taskId: string, signal?: AbortSignal): Promise<TaskUsageProjection> {
     return parseTaskUsage(await this.#request("GET", taskPath(projectId, taskId, "usage"), undefined, signal));
   }

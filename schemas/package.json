@@ -53,6 +53,10 @@
       "types": "./wire/usage-dashboard.d.mts",
       "import": "./wire/usage-dashboard.mjs"
     },
+    "./wire/task-execution": {
+      "types": "./wire/task-execution.d.mts",
+      "import": "./wire/task-execution.mjs"
+    },
     "./wire/task-usage": {
       "types": "./wire/task-usage.d.mts",
       "import": "./wire/task-usage.mjs"

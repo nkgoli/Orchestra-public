@@ -100,6 +100,20 @@ async function verifyTaskUsageClient() {
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
   const NO_FIXTURES = { before: [], after: [] };
+  await assertUICase("FR-COST-003: Task measurements are local, cancellable and bound to both project and Task", async () => {
+    const body = { projectId: "p", taskId: "task:1", partial: false, helpers: [] };
+    const fetch = vi.fn(async (_url: URL, _init?: RequestInit) => json(body));
+    const client = new TaskUsageClient(bootstrap, fetch as unknown as typeof globalThis.fetch);
+    const signal = new AbortController().signal;
+    expect(await client.loadExecution("p", "task:1", signal)).toEqual(body);
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe("http://127.0.0.1:49152/projects/p/tasks/task%3A1/execution");
+    expect(init?.signal).toBe(signal);
+    expect((init?.headers as Record<string, string>)["X-Orchestra-Session"]).toBe("session-token");
+    await expect(client.loadExecution("p", "task:2")).rejects.toThrow("TASK_EXECUTION_INVALID");
+    await expect(client.loadExecution("other", "task:1")).rejects.toThrow("TASK_EXECUTION_INVALID");
+  }, NO_FIXTURES);
+
   await assertUICase("ADR-303: request settings use the authenticated versioned token-budget endpoint", async () => {
     const settings = { version: 2, taskTokenLimit: 1_000_000, defaultTaskTokenLimit: 1_000_000,
       minimumTaskTokenLimit: 10_000, maximumTaskTokenLimit: 10_000_000_000, cacheReadWeight: 0.1,

@@ -3,9 +3,8 @@
  * demand. A current file reads as it is now; a Git snapshot reads at its exact commit and stays read-only.
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { projectRelativePath, validateProjectWorkspaceDirectory, type ProjectWorkspaceFileLocation, type ProjectWorkspaceFilesPort,
-  type ProjectWorkspaceTextFile } from "../core/project-workspace-files.js";
-import type { CodeDefinitionOutcome, CodeDefinitionRequest, CodeEditorSessions } from "./code-editor-sessions.js";
+import { projectRelativePath, validateProjectWorkspaceDirectory, type ProjectWorkspaceFileLocation, type ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
+import { validCodeFile, type CodeDefinitionOutcome, type CodeDefinitionRequest, type CodeEditorSessions } from "./code-editor-sessions.js";
 import { workspaceReadFailure, type WorkspaceReadFailure } from "./workspace-read-failure.js";
 import { WorkspaceReadFailureIndicator } from "./WorkspaceReadFailureIndicator.js";
 
@@ -65,7 +64,7 @@ export function ProjectCodeFileView({ projectId, projectName, tabId, relativePat
       : workspaceFiles.readFile({ projectId, relativePath, workspaceRevision, signal: abort.signal });
     void Promise.resolve(read).then((file) => {
       if (abort.signal.aborted) return;
-      if (!validFile(file, relativePath)) throw new Error("PROJECT_WORKSPACE_RESPONSE_INVALID");
+      if (!validCodeFile(file, relativePath)) throw new Error("PROJECT_WORKSPACE_RESPONSE_INVALID");
       sessions.open({ key: tabId, relativePath, language: file.language, byteLength: file.byteLength, truncated: file.truncated,
         // A workspace that says nothing about editing keeps the file read-only.
         editing: file.editing ?? { editable: false, reason: "snapshot" },
@@ -94,20 +93,12 @@ export function ProjectCodeFileView({ projectId, projectName, tabId, relativePat
   return <section className="workspace-file project-code-file">
     <CodeBreadcrumb projectName={projectName} relativePath={relativePath} />
     <Suspense fallback={<div className="workspace-tabs__state" role="status">Opening the editor…</div>}>
-      <ProjectCodeEditor projectId={projectId} session={session} sessions={sessions} workspaceFiles={workspaceFiles}
+      <ProjectCodeEditor projectId={projectId} revision={workspaceRevision} session={session} sessions={sessions} workspaceFiles={workspaceFiles}
         {...(location === undefined ? {} : { location })}
         {...(onDefinition === undefined ? {} : { onDefinition: (site) => onDefinition({ ...site, relativePath, workspaceRevision }) })}
         {...(onReferences === undefined ? {} : { onReferences })} />
     </Suspense>
   </section>;
-}
-
-/** The reply's shape, bounded as the read path promises: exact path, at most 1 MiB of text, short type labels. */
-function validFile(file: ProjectWorkspaceTextFile, relativePath: string): boolean {
-  return file !== null && typeof file === "object" && file.relativePath === relativePath && typeof file.content === "string" &&
-    file.content.length <= 1_048_576 && typeof file.language === "string" && file.language.length <= 128 &&
-    typeof file.mediaType === "string" && file.mediaType.length <= 128 && Number.isSafeInteger(file.byteLength) && file.byteLength >= 0 &&
-    typeof file.truncated === "boolean" && (file.sha256 === undefined || /^[a-f0-9]{64}$/u.test(file.sha256));
 }
 
 /** UI-159/160: display-only location from an admitted relative path, never a host path or navigation grant. */

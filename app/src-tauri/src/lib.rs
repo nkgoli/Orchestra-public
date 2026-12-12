@@ -701,6 +701,7 @@ pub fn run() {
             delivery_preview::delivery_preview_webview_layout,
             delivery_preview::delivery_preview_webview_set_shell_obscured,
             delivery_preview::delivery_preview_webview_probe_readiness,
+            delivery_preview::delivery_preview_webview_capture,
             delivery_preview::delivery_preview_webview_close,
             design_view::design_view_webview_open,
             design_view::design_view_webview_layout,

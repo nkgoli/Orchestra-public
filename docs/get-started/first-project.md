@@ -8,7 +8,7 @@ In about ten minutes, you'll ask Orchestra for one small change and check the re
 
 Choose **File → Open folder…** and select the root folder of your app. To start without an app, choose **File → New project** to create an empty workspace.
 
-Either way, the new project opens on its **guided start**, which takes a product from an idea to a plan ([From idea to plan](idea-to-plan.md)). This walkthrough makes one small change, so you won't need it: once the Agent is connected in step 2, select **Leave the guide**.
+A folder with existing code opens in **Chat**. You can type immediately or select **Request a change** to focus the message box. This keeps any unfinished draft. Choose **Map this code** for an architecture and flow overview, or **Step by step** for the guided start. An empty project opens on the [guided start](idea-to-plan.md).
 
 A project you reopen opens paused, so nothing runs until you say so. If you see **Project paused**, select **Resume** beside the project name.
 
@@ -24,7 +24,7 @@ A project you reopen opens paused, so nothing runs until you say so. If you see 
 
 ## 3. Ask for the change
 
-Select **Leave the guide**, or open **View → Project Chat**. Paste this request and select **Send**:
+In Chat, paste the request below and select **Send**. If the guide is open, choose **Leave the guide** first.
 
 > Track this change as one Task. On the new-task form, show "Enter a title" if I submit an empty or spaces-only title. Keep the task list unchanged. Add a regression test for blank titles and run it. In your reply, name the files you changed and give me the test command and its result.
 

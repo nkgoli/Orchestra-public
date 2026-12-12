@@ -129,6 +129,8 @@ export interface DiagnosticQuery {
   readonly component?: "desktop" | "sidecar";
   readonly severity?: string;
   readonly code?: string;
+  /** Internal snapshot for one Task only. Prioritize recent measurements, without links or pagination. */
+  readonly recentTaskCodes?: readonly string[];
   readonly from?: string;
   readonly to?: string;
   readonly limit?: number;

@@ -184,9 +184,10 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
     this.#namespaces = options.namespaces ?? ["desktop", "sidecar"];
   }
 
-  /** Read oldest generations first, assigning sequence numbers for this scan. Retention or concurrent rotation can change those numbers between queries. */
+  /** Ordinary trace queries page forwards. A Task snapshot reads the newest records first to keep recent turns visible on busy projects. */
   async #readNamespace(
     namespace: SegmentWriterNamespace,
+    snapshot?: { projectId: string; workItemId: string; codes: readonly string[]; scanned: number },
   ): Promise<readonly NormalizedDiagnosticRecord[]> {
     const prefix = `${namespace}.jsonl`;
     const entries = await readdir(this.#directory).catch(() => []);
@@ -212,8 +213,7 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
         order: -generation,
       });
     }
-    // Oldest first: higher generation numbers are older, and the active file is newest.
-    generations.sort((a, b) => a.order - b.order);
+    generations.sort((a, b) => snapshot ? b.order - a.order : a.order - b.order);
 
     const records: NormalizedDiagnosticRecord[] = [];
     let sequence = 0;
@@ -221,7 +221,9 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
       const info = await stat(generation.path).catch(() => undefined);
       if (info === undefined || !info.isFile()) continue;
       const contents = await readFile(generation.path, "utf8").catch(() => "");
-      for (const line of parseSegment(contents).lines) {
+      const lines = parseSegment(contents).lines;
+      for (const line of snapshot ? lines.toReversed() : lines) {
+        if (sequence >= MAX_SCANNED_RECORDS) break;
         let raw: Record<string, unknown>;
         try {
           raw = JSON.parse(line) as Record<string, unknown>;
@@ -229,17 +231,17 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
           continue;
         }
         if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
-        const normalized = normalize(
-          raw,
-          namespace,
-          generation.sourceSegment,
-          (sequence += 1),
-        );
+        sequence++;
+        // No correlation expansion for timing. Keep unrelated records out of memory and the export-screening pass.
+        if (snapshot && (raw["projectId"] !== snapshot.projectId || raw["workItemId"] !== snapshot.workItemId ||
+          typeof raw["code"] !== "string" || !snapshot.codes.includes(raw["code"]))) continue;
+        const normalized = normalize(raw, namespace, generation.sourceSegment, snapshot ? MAX_SCANNED_RECORDS - sequence : sequence);
         if (normalized !== undefined) records.push(normalized);
         if (sequence >= MAX_SCANNED_RECORDS) break;
       }
       if (sequence >= MAX_SCANNED_RECORDS) break;
     }
+    if (snapshot) snapshot.scanned += sequence;
     return records;
   }
 
@@ -252,9 +254,11 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
     const namespaces =
       query.component === undefined ? this.#namespaces : [query.component];
 
+    const snapshot = query.recentTaskCodes && query.projectId && query.workItemId && !query.includeRelated && !query.cursor
+      ? { projectId: query.projectId, workItemId: query.workItemId, codes: query.recentTaskCodes, scanned: 0 } : undefined;
     const all: NormalizedDiagnosticRecord[] = [];
     for (const namespace of namespaces) {
-      all.push(...(await this.#readNamespace(namespace)));
+      all.push(...(await this.#readNamespace(namespace, snapshot)));
     }
     all.sort(compare);
     const scoped = query.projectId === undefined ? { records: all, omittedUnsafeRecords: 0 } : projectRecords(all, query.projectId);
@@ -289,16 +293,16 @@ export class DiagnosticTraceReader implements DiagnosticTraceQueryPort {
       return { status: "unavailable", reasonCode: "DIAGNOSTIC_RECORD_UNAVAILABLE" };
     }
 
-    const page = matched.slice(0, limit);
+    const page = snapshot ? matched.slice(-limit) : matched.slice(0, limit);
     const last = page[page.length - 1];
     return {
       status: "ok",
       records: page,
-      ...(matched.length > limit && last !== undefined
+      ...(!snapshot && matched.length > limit && last !== undefined
         ? { nextCursor: cursorOf(last) }
         : {}),
-      scanned: all.length,
-      truncatedScan: all.length >= MAX_SCANNED_RECORDS,
+      scanned: snapshot?.scanned ?? all.length,
+      truncatedScan: snapshot ? snapshot.scanned >= MAX_SCANNED_RECORDS || matched.length > limit : all.length >= MAX_SCANNED_RECORDS,
       ...(query.projectId === undefined ? {} : { omittedUnsafeRecords: scoped.omittedUnsafeRecords ?? 0 }),
     };
   }

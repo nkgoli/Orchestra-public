@@ -24,7 +24,8 @@ import type { OutputMediaContent } from "../../core/workspace-tabs.js";
 import { createProjectWorkspaceFilesClient } from "../../client/project-workspace-files.js";
 import { serviceRequestFailure } from "../../client/service-request-error.js";
 import { workspaceReadFailure } from "../workspace-read-failure.js";
-import type { GitDiff, ProjectGitChangesPort } from "../../core/project-git-changes.js";
+import { CodeReviewContext } from "../code-review-context.js";
+import type { GitChangeReference, GitDiff, ProjectGitChangesPort } from "../../core/project-git-changes.js";
 import { GitDiffView, type GitDiffViewProps } from "../GitDiffView.js";
 import diffStyles from "../git-diff-view.css?inline";
 
@@ -827,6 +828,71 @@ it("UI-157/NFR-MNT-001: workspace-tab-pane scenario", async () => {
       candidateId: next.candidateId, baseCommit: next.baseCommit, commitSha: next.commitSha, path: "pending/file.ts",
     })));
     expect(container.textContent).toBe("");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-159: send one human review across file tabs, preserving sides, the original Task and exact commits", async () => {
+    const change: GitChangeReference = { ...diffCoordinate, workItemId: "task:original", attemptId: "attempt:review",
+      agentId: "agent:one", sourceMessageId: "message:original", status: "candidateSubmitted", sealedAt: "2026-10-10T01:00:00Z",
+      statusRecordedAt: "2026-10-10T01:00:00Z", branch: "changes" };
+    const latest = { ...change, commitSha: "c".repeat(40), candidateId: "candidate:latest", sealedAt: "2026-10-11T01:00:00Z" };
+    const send = vi.fn(async (_text: string) => true);
+    const open = vi.fn();
+    const drafts = new Map();
+    const client: ProjectGitChangesPort = {
+      async readSummary() {
+        return { ...diffCoordinate, filesChanged: 2, additions: 2, deletions: 2, binaryFiles: 0,
+          files: ["a.txt", "b.txt"].map(path => ({ path, status: "modified", additions: 1, deletions: 1, binary: false })) };
+      },
+      async readDiff(_project, _candidate, _signal, path) {
+        return diffResult("diff --git a/" + path + " b/" + path + "\n--- a/" + path + "\n+++ b/" + path +
+          "\n@@ -4,1 +4,1 @@\n-secret old text\n+secret new text\n", { path });
+      },
+    };
+    const show = async (path: string, changes = [change]) => {
+      await act(async () => root.render(<CodeReviewContext.Provider value={{ projectId: diffCoordinate.projectId, changes, drafts, send, open }}>
+        <GitDiffView key={path} {...diffCoordinate} path={path} client={client} />
+      </CodeReviewContext.Provider>));
+    };
+    const button = (text: string) => {
+      const match = Array.from(container.querySelectorAll("button")).find(element => element.textContent === text || element.getAttribute("aria-label") === text);
+      if (!match) throw new Error("No button " + text);
+      return match;
+    };
+    const click = async (text: string) => { await act(async () => button(text).click()); };
+    const type = (area: HTMLTextAreaElement, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, value);
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const comment = async (location: string, text: string) => {
+      await click("Add note on " + location);
+      type(container.querySelector("textarea")!, text);
+      await click("Add note");
+    };
+    await show("a.txt");
+    await comment("a.txt · old line 4", "Keep the fallback");
+    await comment("a.txt · new line 4", "Check the defaults");
+    await click("Browse files");
+    const select = container.querySelector("select")!;
+    act(() => { select.value = "b.txt"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(open).toHaveBeenCalledWith(change, "b.txt");
+    await show("b.txt");
+    await comment("b.txt · new line 4", "More details");
+    await click("Review 3 notes");
+    type(container.querySelectorAll<HTMLTextAreaElement>("dialog textarea")[2], "Explain the units");
+    await show("b.txt", [change, latest]);
+    expect(container.querySelector("dialog [role=alert]")?.textContent).toContain("newer submission");
+    expect(button("Send review").disabled).toBe(true);
+    await click("Send review");
+    expect(send).not.toHaveBeenCalled();
+    await show("b.txt");
+    await click("Send review");
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = send.mock.calls[0][0];
+    for (const value of ["task:original", change.baseCommit, change.commitSha, change.candidateId, "old line 4", "new line 4",
+      "a.txt", "b.txt", "Keep the fallback", "Check the defaults", "Explain the units"]) expect(text).toContain(value);
+    expect(text).not.toMatch(/secret|More details/u);
+    await show("a.txt");
+    expect(container.textContent).not.toContain("Review 3 notes");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("P10DIFFVIEW-01/UI-123/159/160: library editor uses actual dual gutters, syntax tokens, full-row colors and local-only context folding", async () => {

@@ -13,7 +13,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
   readonly projectId: string;
   readonly openingDraft?: HumanChatDraftSource;
   readonly consultants?: readonly { readonly id: string; readonly name: string }[];
-  readonly commands: Pick<ProjectCockpitCommands, "sendMessage" | "humanProjectCommands">;
+  readonly commands: Pick<ProjectCockpitCommands, "sendMessage" | "humanProjectCommands" | "uploadAttachment">;
   readonly chatAttachments: ReturnType<typeof useChatAttachments>;
   readonly canSend: boolean;
   readonly projectSuspended: boolean;
@@ -25,6 +25,9 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
   // ADR-498: with no design in view, the element pointed at in the running app's Preview names the message instead.
   const previewInView = usePreviewInView();
   const design = designInCanvas ?? previewInView;
+  const currentReview = useRef(design);
+  currentReview.current = design;
+  const uploadedFrames = useRef(new WeakMap<File, string>());
   const [draftSource] = useState(() => openingDraft ?? createHumanChatDraft());
   /** Programmatic starters replace the local draft without rerendering the project tree. */
   const setDraft = (value: string) => draftSource.change(value);
@@ -45,10 +48,13 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
   current.current = { projectId, canSend, projectSuspended, consultants };
 
   /** Validate intent, resolve current follow-up authority and clear only the unchanged draft after accepted delivery. */
+  // Called only by the explicit human Send and Stop-and-redirect actions below.
   const submitMessage = async (mode: "steer" | "redirect" = "steer"): Promise<void> => {
     const snapshot = draftSource.getSnapshot();
     const { draft: content, draftMentions } = snapshot;
     const { attachments } = draftSource.getDelivery();
+    const attachmentIds = chatAttachments.pending.map(({ attachmentId }) => attachmentId);
+    let reviewed: { readonly frame: File; readonly sent: () => void } | undefined;
 
     /** Guard asynchronous completion against project, draft or reply-target changes made while the request was pending. */
     const sameDraft = () => current.current.projectId === projectId && draftSource.getSnapshot() === snapshot &&
@@ -80,10 +86,34 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
       if ("refused" in prepared) { if (sameDraft()) setComposerFailure(prepared.refused); return; }
       if (!mounted.current || !sameDraft() || !validMentions() || !current.current.canSend || current.current.projectSuspended) return;
       // ADR-498: the Preview names the running app's page and the element pointed at instead of a design.
-      metadata = "preview" in prepared ? { ...metadata, preview: prepared.preview } : { ...metadata, design: prepared.focus };
+      if ("preview" in prepared) metadata = { ...metadata, preview: prepared.preview };
+      if ("focus" in prepared) metadata = { ...metadata, design: prepared.focus };
+      if ("frame" in prepared) reviewed = prepared;
     }
     if (replyTo === undefined) {
-      const fingerprint = JSON.stringify([projectId, message, chatAttachments.pending.map(({ attachmentId }) => attachmentId), metadata]);
+      // A reviewed frame stays local through capture, annotation and staging. Only Send gets here.
+      // Refuse rather than silently dropping the picture on size, count or upload failure.
+      if (reviewed !== undefined) {
+        const { frame } = reviewed;
+        if (currentReview.current !== design || draftSource.getDelivery().designLeftOut === design?.key) return;
+        if (!commands.uploadAttachment || !chatAttachments.canIncludeFrame(frame)) {
+          setComposerFailure("Check the Preview image size and attachment limit, then retry.");
+          return;
+        }
+        let id = uploadedFrames.current.get(frame);
+        if (!id) {
+          busy.current = true; setSending(true);
+          try { id = (await commands.uploadAttachment(frame))?.attachmentId; }
+          catch { id = undefined; }
+          finally { busy.current = false; setSending(false); }
+          if (id) uploadedFrames.current.set(frame, id);
+          if (!mounted.current || !sameDraft() || currentReview.current !== design || !validMentions() ||
+              !current.current.canSend || current.current.projectSuspended || draftSource.getDelivery().designLeftOut === design?.key) return;
+          if (!id) { setComposerFailure("The Preview image could not be attached. Try sending again."); return; }
+        }
+        attachmentIds.push(id);
+      }
+      const fingerprint = JSON.stringify([projectId, message, attachmentIds, metadata]);
       // Retrying an uncertain send keeps the originally addressed attempt and action,
       // even if Stop changed the live projection before the response arrived.
       // Explicit Stop and redirect is a new human command when Send was only steering.
@@ -146,14 +176,13 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
         }
         return;
       }
-      const sent = await (Object.keys(metadata).length > 0 ? commands.sendMessage(message, chatAttachments.pending.map(({ attachmentId }) => attachmentId), metadata)
-          : chatAttachments.pending.length === 0
-          ? commands.sendMessage(message)
-          : commands.sendMessage(
-              message,
-              chatAttachments.pending.map(({ attachmentId }) => attachmentId),
-            ));
-      if (sent) { attempts.input = undefined; setDesignLeftOut(undefined); }
+      const sent = await (Object.keys(metadata).length > 0 ? commands.sendMessage(message, attachmentIds, metadata)
+          : attachmentIds.length === 0 ? commands.sendMessage(message) : commands.sendMessage(message, attachmentIds));
+      if (sent) {
+        attempts.input = undefined;
+        if (!design?.privateImage || reviewed) setDesignLeftOut(undefined);
+        reviewed?.sent();
+      }
       if (sent && sameDraft()) {
         setDraft("");
         chatAttachments.clear();
@@ -171,7 +200,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
     draftSource,
     composerFailure, sending, replyTo, onCancelReply: () => replyToTask(undefined),
     // ADR-360 step 2: a reply to a Task goes to its subagent, so it names no design.
-    designInView: design === undefined || replyTo !== undefined ? undefined : { label: design.label, included: designIncluded,
+    designInView: design === undefined || replyTo !== undefined ? undefined : { label: design.label, included: designIncluded, privateImage: design.privateImage,
       onToggle: () => setDesignLeftOut(designIncluded ? design.key : undefined), ...(design.subject === undefined ? {} : { subject: design.subject }) },
     onDraftChange: (value: string, mentions: readonly AgentMention[] = []) => { draftSource.change(value, mentions); setComposerFailure(undefined); },
     onSubmit: () => void submitMessage(),

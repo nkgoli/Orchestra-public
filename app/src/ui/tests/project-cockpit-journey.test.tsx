@@ -657,6 +657,77 @@ const workspacePresentation = {
 }
 
 it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
+  await assertUICase("UI-120/133/157/159: Ctrl+K searches this project's history, opens messages, Tasks and files, and never sends", async () => {
+    const files = new FakeProjectWorkspaceFiles(projectWorkspaceDirectoryFixture(projection().loadedProjectId));
+    const observe = vi.fn<NonNullable<ProjectCockpitCommands["observeReadViews"]>>();
+    const more = vi.fn(async () => true);
+    const api = commands({ observeReadViews: observe, loadEarlierMessages: more });
+    const closed = hierarchyItem({ id: "done", key: "TASK-42", title: "Landing page", level: "task", state: "CLOSED" });
+    const view: ProjectCockpitProjection = { ...projection([managerMessage], teamConversationMessages),
+      committedHistory: { hasEarlier: true, before: "older-1" },
+      workspaceTeam: { manager: workspaceManager, consultants: [workspaceConsultant] },
+      workHierarchy: { asOfPosition: "17", closedTaskCount: 1, truncated: false, items: [closed] } };
+    files.searchHandler = async ({ kind, query }) => ({
+      kind, query, workspaceRevision: "folder:" + "d".repeat(64), truncated: false,
+      results: [{ kind: "file", name: "index.ts", relativePath: "src/index.ts" }],
+      coverage: { semanticLanguages: ["typescript", "javascript"], textualFallback: true },
+    });
+    await act(async () => {
+      renderCockpit({ projection: view, commands: api, workspaceFiles: files, initialWorkspacePresentation: workspacePresentation });
+      await vi.dynamicImportSettled();
+    });
+    const open = async () => {
+      await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true })); await vi.dynamicImportSettled(); });
+      const input = document.querySelector<HTMLInputElement>(".project-search input")!;
+      expect(document.activeElement).toBe(input);
+      return input;
+    };
+    const key = async (input: HTMLInputElement, name: string) => {
+      await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })); await vi.dynamicImportSettled(); });
+    };
+    expect(observe.mock.lastCall?.[1]).not.toContain("workHistory");
+    let input = await open();
+    expect(observe.mock.lastCall?.[1]).toContain("workHistory");
+    expect(files.searchRequests).toHaveLength(0);
+    await key(input, "ArrowDown");
+    const list = document.querySelectorAll(".project-search [role=option]");
+    expect(list[1]?.getAttribute("aria-selected")).toBe("true");
+    await key(input, "ArrowUp");
+    expect(list[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(more).not.toHaveBeenCalled();
+    await act(async () => document.querySelector<HTMLButtonElement>(".project-search__history button")!.click());
+    expect(more).toHaveBeenCalledWith("channel-1", "older-1");
+    const messages = document.querySelectorAll<HTMLButtonElement>(".project-search__filters button")[1]!;
+    act(() => messages.click());
+    act(() => setInput(input, "split the outcome"));
+    await key(input, "Enter");
+    expect(document.querySelector(".project-search")).toBeNull();
+    expect(document.activeElement?.getAttribute("data-scroll-anchor")).toBe("event-manager");
+    input = await open();
+    act(() => setInput(input, "ITEM-1"));
+    await key(input, "Enter");
+    expect(container.querySelector('[aria-label="Task thread · ITEM-1 activity"]')).not.toBeNull();
+    input = await open();
+    act(() => setInput(input, "task-42"));
+    await key(input, "Enter");
+    expect(container.querySelector('[aria-label="Task TASK-42 detail"]')).not.toBeNull();
+    input = await open();
+    act(() => setInput(input, "index.ts"));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)); });
+    expect(document.querySelector(".project-search [role=option]")?.textContent).toContain("src/index.ts");
+    await key(input, "Enter");
+    expect(container.querySelector(".project-code-workspace")?.textContent).toContain("index.ts");
+    input = await open();
+    files.searchHandler = () => new Promise(() => {});
+    act(() => setInput(input, "pending"));
+    await vi.waitFor(() => expect(files.searchRequests.at(-1)?.query).toBe("pending"));
+    const pending = files.searchRequests.at(-1)!;
+    await key(input, "Escape");
+    expect(pending.signal.aborted).toBe(true);
+    expect(document.querySelector(".project-search")).toBeNull();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("UI-120/133/157: Work, Plan and agent activity request their histories when opened", async () => {
     const observe = vi.fn<NonNullable<ProjectCockpitCommands["observeReadViews"]>>();
     const api = commands({ observeReadViews: observe });
@@ -4249,10 +4320,15 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const starters = () => [...card()!.querySelectorAll<HTMLButtonElement>(".factory-chat__welcome-starter")];
         const planView = () => container.querySelector<HTMLElement>("[aria-label='Plan']");
         const pressed = (group: string) => planView()?.querySelector(`[aria-label='${group}'] button[aria-pressed='true']`)?.textContent;
-        // The folder already held code, so the card leads with mapping it instead of the idea starters; nothing starts by itself.
-        expect(card()?.querySelector("h2")?.textContent).toBe("This folder already has code");
-        expect(card()?.querySelector("p")?.textContent).toBe("Let the Agent map it first: its architecture and key flows as diagrams, then a first plan for you to review.");
-        expect(starters().map((starter) => starter.textContent)).toEqual(["Map this code"]);
+        // A direct change keeps the draft and the optional mapping path creates no work until chosen.
+        expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to change?");
+        expect(starters().map((starter) => starter.textContent)).toEqual(["Request a change", "Map this code"]);
+        const draft = container.querySelector<HTMLTextAreaElement>("#manager-message")!;
+        act(() => setTextArea(draft, "Change the login button"));
+        act(() => button("Request a change").click());
+        expect(document.activeElement).toBe(draft);
+        expect(draft.value).toBe("Change the login button");
+        expect(sendMessage).not.toHaveBeenCalled();
         expect(card()?.textContent).toContain("Open Plan mode");
         expect(decideProjectPlan).not.toHaveBeenCalled();
         // One click is one plan edit as the human, at the blank plan's version 0; a refusal leaves the card to try again.
@@ -4269,7 +4345,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(decideProjectPlan).toHaveBeenLastCalledWith(start);
         expect(pressed("Plan mode")).toBe("Phases");
         expect(pressed("Phase layout")).toBe("Flow");
-        expect(starters().map((starter) => [starter.textContent, starter.disabled])).toEqual([["Starting the map…", true]]);
+        expect(starters().map((starter) => [starter.textContent, starter.disabled])).toEqual([["Request a change", false], ["Starting the map…", true]]);
         expect(card()?.querySelector("[role='alert']")).toBeNull();
         // Orchestra posts the start as the human's message itself; the message box is never used.
         expect(sendMessage).not.toHaveBeenCalled();

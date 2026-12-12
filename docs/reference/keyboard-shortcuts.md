@@ -2,6 +2,10 @@
 
 Orchestra can be used entirely from the keyboard. **Help → Menu keyboard shortcuts** lists the menu shortcuts in the app.
 
+## Project search
+
+Press **Ctrl+K** anywhere in an open project to search conversations, Tasks and file names. Select a conversation and **Search earlier messages** to include an older page. Use the arrow keys and Enter to open a match, or Escape to return. In Code, **Ctrl+Shift+F** searches the code itself.
+
 ## Menus
 
 | Keys | Action |

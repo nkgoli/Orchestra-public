@@ -12,7 +12,9 @@ import {
 } from "react";
 import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
-import type { ProvisionalActivity } from "../core/chat-activity.js";
+import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
+import { useWorkspaceConversation } from "./use-workspace-conversation.js";
+import { CodeReviewContext, type ReviewScope } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
 import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
 import type {
@@ -57,13 +59,10 @@ import { DesktopControlNotice } from "./DesktopControlNotice.js";
 import { ProjectRecoveryNotice } from "./ProjectRecoveryNotice.js";
 import { ApplicationMenuBar, type ApplicationMenuActions } from "./ApplicationMenuBar.js";
 import { useArtifactsMenu } from "./ArtifactsMenu.js";
-import { managerSteerTarget, workspaceChannelView, workspaceChatTarget } from "./factory-chat-projection.js";
+import { managerSteerTarget } from "./factory-chat-projection.js";
 import { OpeningWorkspaceChat } from "./OpeningWorkspaceChat.js";
 import { AgentLiveOutput } from "./AgentLiveOutput.js";
 const FactoryWorkspaceChat = lazy(async () => ({ default: (await import("./FactoryWorkspaceChat.js")).FactoryWorkspaceChat }));
-import { chatHistoryTarget } from "./chat-history-target.js";
-import { useEmptyThreadLoad } from "./use-empty-thread-load.js";
-import { chatScrollKey } from "./chat-scroll-position.js";
 import { FactoryWorkspaceDialogs } from "./FactoryWorkspaceDialogs.js";
 import { ContextualWorkspacePane } from "./ContextualWorkspacePane.js";
 import { useDesignViewShellLifecycle, usePreviewShellLifecycle } from "./use-preview-shell-lifecycle.js";
@@ -93,6 +92,7 @@ const FactoryTeamSetup = lazy(async () => {
   const module = await import("./FactoryTeamSetup.js");
   return { default: module.FactoryTeamSetup };
 });
+const ProjectSearch = lazy(() => import("./ProjectSearch.js"));
 const ProjectCodeWorkspace = lazy(() => import("./ProjectCodeWorkspace.js"));
 const ChatroomWorkspace = lazy(() => import("./ChatroomWorkspace.js"));
 
@@ -205,11 +205,14 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     setLocalRecentsOpen(open);
     onRecentsOpenChange?.(open);
   }, [onRecentsOpenChange]);
-  const otherDialogOpen = recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined ||
+  const [searching, setSearching] = useState(false);
+  const [messageTarget, setMessageTarget] = useState<{ id: string }>();
+  const otherDialogOpen = searching || recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined ||
     projectImport.opened;
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const dialogOpen = menuOpen || viewMenuOpen || otherDialogOpen;
   const sidebar = useWorkspaceSidebar(project, initialPresentation, workspaceFiles);
+  useProjectSearchShortcut(!dialogOpen && workspaceLaunched && !!manager, setSearching);
   const contextual = useContextualWorkspace({
     projectId: project,
     ...(projection.canvases === undefined ? {} : { canvases: projection.canvases }),
@@ -226,7 +229,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   });
   const setupShown = screen === "setup" && !sidebar.codeActive;
   const { loadingClosedTasks, loadingAgentHistory } = useWorkspaceReadViews({
-    projection, observe: commands.observeReadViews, sidebar, workspaceTabs, channel: activeChannel.kind,
+    projection, observe: commands.observeReadViews, searching, sidebar, workspaceTabs, channel: activeChannel.kind,
     workspace: screen === "workspace", teamSetup: setupShown && agents.length > 0,
     detailAvailable: manager !== undefined && !contextual.collapsed, showProvisional,
   });
@@ -308,14 +311,15 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     );
   };
 
-  const { selectedAgent, canSend, usesProjectRoom } = workspaceChatTarget(activeChannel, manager, consultants);
-  const selectedWorkItemConversation = workCorrespondence.selectedConversation;
+  const { selectedAgent, canSend, conversation, visibleEntries, cardOnlyMessageIds, visibleProvisional, channelTitle, historyTarget, chatPositionKey } =
+    useWorkspaceConversation(projection, activeChannel, manager, consultants, showProvisional, workCorrespondence.selectedConversation, commands.loadEarlierMessages);
   const managerCommunicable =
     !projectSuspended &&
     (projection.managerCommunication === undefined ||
       projection.managerCommunication.state === "ready" ||
       projection.managerCommunication.state === "responding");
 
+  const reviewDrafts = useMemo<ReviewScope["drafts"]>(() => new Map(), [project, projection.scope.authorizationGeneration]);
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
   const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
@@ -325,29 +329,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const { draftSource, setDraft, sending, replyToTask, composerProps } = useHumanChatComposer({ projectId: project, commands, chatAttachments,
       canSend, projectSuspended, managerCommunicable, openingDraft: projectDraft, consultants,
       design: designTalk.inView, activeAgentAttempt: managerSteerTarget(projection, manager?.id) });
-
-  const conversation = useMemo(
-    () => workspaceChannelView(activeChannel, projection, manager, consultants, showProvisional),
-    [activeChannel, projection, manager, consultants, showProvisional],
-  );
-  const { entries: visibleEntries, cardOnlyMessageIds } = conversation;
-  const visibleProvisional: readonly ProvisionalActivity[] = canSend
-    ? projection.provisional.filter(
-        (entry) => entry.channelId === projection.selectedChannelId,
-      )
-    : [];
-  const channelTitle =
-    selectedWorkItemConversation !== undefined
-      ? `Task thread · ${selectedWorkItemConversation.workItemKey ?? selectedWorkItemConversation.workItemId}`
-      : (activeChannel.kind === "agent" || activeChannel.kind === "pair") && selectedAgent !== undefined
-      ? selectedAgent.name
-      : "Project Chat";
-  const historyTarget = chatHistoryTarget(selectedWorkItemConversation, usesProjectRoom, projection);
-  useEmptyThreadLoad(project, selectedWorkItemConversation, commands.loadEarlierMessages);
-  const chatPositionKey = chatScrollKey(project, projection.scope.authorizationGeneration,
-    activeChannel.kind === "pair" ? `pair:${activeChannel.consultantId}` :
-      activeChannel.kind === "workItemThread" ? `thread:${selectedWorkItemConversation?.conversationId ?? activeChannel.route}` :
-        `project:${projection.selectedChannelId}`, showProvisional);
 
   /** Show the chosen conversation and clear Task correspondence when leaving a Task thread. */
   const selectWorkspaceChannel = (channel: ChannelSelection): void => {
@@ -391,6 +372,22 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     } : {}),
   };
 
+  const searchDialog = searching && manager && project && <Suspense fallback={null}>
+    <ProjectSearch key={project + projection.scope.authorizationGeneration} projectId={project} projection={projection}
+      manager={manager} consultants={consultants} showProvisional={showProvisional} loadingClosedTasks={loadingClosedTasks}
+      files={workspaceFiles} revision={sidebar.searchScope.workspaceRevision} loadEarlier={commands.loadEarlierMessages}
+      onClose={() => setSearching(false)}
+      onTask={task => openDetailTab(workItemTab(task.id, task.key, task.title))}
+      onMessage={(id, route) => {
+        sidebar.showChat();
+        setScreen("workspace");
+        if (route) workCorrespondence.openThread(route);
+        else selectWorkspaceChannel({ kind: "command" });
+        setMessageTarget({ id });
+      }}
+      onRoom={roomId => { sidebar.showChat(); selectWorkspaceChannel({ kind: "chatroom", roomId }); }}
+      onFile={(path, revision) => { setScreen("workspace"); sidebar.openCode(path, revision); }} />
+  </Suspense>;
   const workspaceDialogs = (
     <FactoryWorkspaceDialogs
       editor={editor}
@@ -444,6 +441,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       onCreateProject={projectEntry.create}
       {...(commands.renameProject === undefined ? {} : { onRenameProject: commands.renameProject })}
       onImportProject={projectImport.open}
+      onSearchProject={() => setSearching(true)}
       onShowSetup={showTeamSetup}
       onShowSettings={() => openAppSettings()}
       onOpenWork={openWork}
@@ -509,7 +507,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
             </Suspense>
           </div>
         </main>
-        {workspaceDialogs}
+        {searchDialog}{workspaceDialogs}
         {projectImport.chooser}
         {settingsDialog}
         {phone.dialog}
@@ -542,6 +540,9 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
           {sidebar.designActive && <DesignModePane talk={designTalk} cockpit={projection} commands={commands} onClose={openDesign} dock={sidebar.plan.dock}
             onAskAgent={setDraft} {...(designView === undefined ? {} : { designView })} obscured={dialogOpen} />}
         </>}
+        <CodeReviewContext.Provider value={{ projectId: project, changes: projection.gitChanges, drafts: reviewDrafts,
+          send: manager && managerCommunicable && !projectControlsUnavailable && !sending && canSend ? commands.sendMessage : undefined,
+          open: (change, path) => openDetailTab(gitChangesTab(change, path)) }}>
         <CanvasChat floating={sidebar.canvasMode} hidden={sidebar.chatHidden} dock={sidebar.plan.dock} cockpit={projection}
           views={manager && { channel: activeChannel, lead: manager.id, onSelect: selectWorkspaceChannel, options: viewOptions }}>
           {activeChannel.kind === "chatroom" ? <Suspense fallback={<div role="status">Opening team room…</div>}>
@@ -565,6 +566,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         imagePreviewsDisabled={imagePreviewsDisabled}
         key={chatPositionKey}
         scrollRestoration={{ key: chatPositionKey, positions: chatScrollPositions.current }}
+        messageTarget={messageTarget} onMessageLocated={setMessageTarget}
         channelTitle={channelTitle}
         projectName={projectName}
         selectedAgent={selectedAgent}
@@ -713,9 +715,10 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
             {...(workspaceFiles === undefined ? {} : { workspaceFiles })}
             gitChangesClient={commands.gitChanges} historyOpen={panel.historyOpen} />
         </Suspense>}
+        </CodeReviewContext.Provider>
       </main>
 
-      {workspaceDialogs}
+      {searchDialog}{workspaceDialogs}
       {projectImport.chooser}
       {journey.launch}
       {settingsDialog}

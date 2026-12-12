@@ -67,6 +67,7 @@
 }
 
 /* ADR-498: the Preview's Point button and the picture it shows in the pane while the native view gives way. */
+.delivery-preview__review,
 .delivery-preview__point {
   height: 30px;
   flex: 0 0 auto;
@@ -80,6 +81,13 @@
   cursor: pointer;
 }
 
+.delivery-preview__fresh {
+  margin: 6px 12px;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-micro);
+}
+.delivery-preview__review:hover,
+.delivery-preview__review:focus-visible,
 .delivery-preview__point:hover,
 .delivery-preview__point:focus-visible {
   color: var(--o-ink);

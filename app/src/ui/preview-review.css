@@ -1,0 +1,76 @@
+/* The native child is hidden during review. Both panels use actual image proportions. */
+.frame-review {
+  container-type: inline-size;
+  padding: 14px;
+  color: var(--o-ink);
+  font-size: var(--o-type-micro);
+  line-height: 1.5;
+}
+.frame-review__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.frame-review header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--o-line);
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+}
+.frame-review header strong { font-size: 14px; }
+.frame-review :is(button, select, input) {
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  font: inherit;
+}
+.frame-review :is(button, select) {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--o-line);
+  border-radius: 7px;
+  background: var(--o-surface);
+  cursor: pointer;
+}
+.frame-review button:not(:disabled):hover,
+.frame-review button[aria-pressed="true"] {
+  color: var(--o-accent);
+  background: var(--o-accent-soft);
+  border-color: currentColor;
+}
+.frame-review button:disabled { opacity: .5; cursor: default; }
+.frame-review button.frame-review__action { font-weight: 650; }
+.frame-review label { display: grid; gap: 2px; min-width: 0; }
+.frame-review__pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.frame-review figure { display: grid; min-width: 0; align-content: start; gap: 8px; margin: 0; }
+.frame-review figcaption { align-self: end; font-weight: 600; overflow-wrap: anywhere; }
+.frame-review :is(img, canvas) {
+  display: block;
+  width: 100%;
+  height: auto;
+  box-shadow: 0 0 0 1px var(--o-line);
+}
+.frame-review__marking { position: relative; }
+.frame-review__marking svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.frame-review canvas { touch-action: none; cursor: crosshair; }
+.frame-review canvas:focus-visible { outline: 2px solid var(--o-accent); outline-offset: 2px; }
+.frame-review p { color: var(--o-ink-muted); margin: 6px 0; }
+@container (min-width: 460px) {
+  .frame-review__pair[data-compare="true"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto auto;
+  }
+  .frame-review__pair[data-compare="true"] figure {
+    grid-row: 1 / -1;
+    grid-template-rows: subgrid;
+  }
+  .frame-review__pair[data-compare="true"] figure:last-child > div:first-child { grid-row: 1 / 3; }
+  .frame-review__pair[data-compare="true"] figcaption { grid-row: 3; }
+}

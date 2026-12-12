@@ -7,13 +7,14 @@ import type { useWorkspaceTabs } from "./use-workspace-tabs.js";
 
 /** Request the optional projections displayed by the current workspace, including history on newer services. */
 export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceTabs, channel, workspace,
-  teamSetup, detailAvailable, showProvisional }: {
+  teamSetup, detailAvailable, showProvisional, searching }: {
   projection: ProjectCockpitProjection;
   observe: ProjectCockpitCommands["observeReadViews"];
   sidebar: ReturnType<typeof useWorkspaceSidebar>;
   workspaceTabs: ReturnType<typeof useWorkspaceTabs>;
   channel: ChannelSelection["kind"];
   workspace: boolean;
+  searching?: boolean;
   teamSetup: boolean;
   detailAvailable: boolean;
   showProvisional: boolean;
@@ -29,7 +30,7 @@ export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceT
   const closedCount = projection.workHierarchy?.closedTaskCount;
   // An older service returns both histories with every snapshot.
   const scoped = closedCount !== undefined;
-  const workHistory = scoped && (results || (workspace && sidebar.planActive));
+  const workHistory = scoped && (searching === true || results || (workspace && sidebar.planActive));
   const conversation = workspace && !sidebar.chatHidden && !(sidebar.canvasMode && sidebar.plan.dock.hidden);
   const activity = channel === "agent" || channel === "pair" || (showProvisional && (channel === "team" || channel === "command"));
   const agentHistory = scoped && (teamSetup || (conversation && activity));

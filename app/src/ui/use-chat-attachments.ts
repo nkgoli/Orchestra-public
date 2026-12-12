@@ -53,6 +53,7 @@ export function useChatAttachments(
     failure,
     invalid,
     uploadFiles,
+    canIncludeFrame: (frame: File) => pending.length < perMessage && (maxBytes === undefined || frame.size <= maxBytes),
     clear: () => draft.patchDelivery({ attachments: [], uploadFailure: undefined }),
     remove: (attachmentId: string) => draft.patchDelivery({
       attachments: draft.getDelivery().attachments.filter(item => item.attachmentId !== attachmentId),

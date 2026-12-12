@@ -80,7 +80,7 @@ To change one part of an HTML design, point at it instead of describing where it
 
 Select **Point** again, or press **Escape**, to return to the live design. The part you pointed at stays named in the message box. The Agent gets the part's place on the screen and its words with your message. The sent message says what it was about; select that line to open the screen again.
 
-The same **Point** works on the running app: see [Point at part of the app](review-and-ship.md#point-at-part-of-the-app).
+You can also [point at part of the app](review-and-ship.md#point-at-part-of-the-app) or [compare a saved design with the running app](review-and-ship.md#compare-a-design-with-the-running-app).
 
 ## Themes
 

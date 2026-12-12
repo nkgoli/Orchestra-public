@@ -51,6 +51,7 @@ pub struct LayoutPreviewRequest {
 #[derive(Debug, Clone)]
 /// Current Preview binding and its disposable WebView profile directory.
 struct PreviewSession {
+    instance: uuid::Uuid,
     project_id: String,
     session_generation: u64,
     url: String,
@@ -86,8 +87,14 @@ impl DeliveryPreviewWebviewHost {
     /// create a fresh child. Its deterministic cache may be reused immediately;
     /// do not race a new controller by deleting that cache asynchronously.
     pub(crate) fn parent_destroyed(&self) {
-        self.session.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.visibility.lock().unwrap_or_else(|e| e.into_inner()).requested_visible = false;
+        self.session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        self.visibility
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .requested_visible = false;
     }
 }
 
@@ -218,6 +225,7 @@ fn open_preview_webview(
         .session
         .lock()
         .map_err(|_| "DELIVERY_PREVIEW_STATE_POISONED")? = Some(PreviewSession {
+        instance: uuid::Uuid::new_v4(),
         project_id: request.project_id,
         session_generation: request.session_generation,
         url: request.url,
@@ -260,6 +268,124 @@ pub async fn delivery_preview_webview_probe_readiness(
         .map_err(|_| "DELIVERY_PREVIEW_READINESS_RESULT_INVALID".to_string())?;
     validate_readiness(&readiness)?;
     Ok(readiness)
+}
+
+/// Reject a stale generation, a hidden pane, or a close/reopen during an in-flight capture.
+fn visible_instance(
+    state: &DeliveryPreviewWebviewHost,
+    request: &PreviewReadinessRequest,
+) -> Result<uuid::Uuid, &'static str> {
+    let session = state
+        .session
+        .lock()
+        .map_err(|_| "DELIVERY_PREVIEW_STATE_POISONED")?;
+    let current = session.as_ref().ok_or("DELIVERY_PREVIEW_WEBVIEW_MISSING")?;
+    if current.project_id != request.project_id
+        || current.session_generation != request.session_generation
+    {
+        return Err("DELIVERY_PREVIEW_SESSION_STALE");
+    }
+    let visibility = state
+        .visibility
+        .lock()
+        .map_err(|_| "DELIVERY_PREVIEW_STATE_POISONED")?;
+    if !effective_visibility(&visibility) {
+        return Err("DELIVERY_PREVIEW_HIDDEN");
+    }
+    Ok(current.instance)
+}
+
+/// The main UI can request a PNG of its own visible Preview. No URL, script, path or label is accepted.
+#[tauri::command]
+pub async fn delivery_preview_webview_capture(
+    request: PreviewReadinessRequest,
+    webview: tauri::Webview,
+    state: State<'_, DeliveryPreviewWebviewHost>,
+) -> Result<tauri::ipc::Response, &'static str> {
+    if webview.label() != "main" {
+        return Err("DELIVERY_PREVIEW_CAPTURE_DENIED");
+    }
+    validate_project_id(&request.project_id)?;
+    validate_generation(request.session_generation)?;
+    let instance = visible_instance(&state, &request)?;
+    let child = webview
+        .app_handle()
+        .get_webview(PREVIEW_LABEL)
+        .ok_or("DELIVERY_PREVIEW_WEBVIEW_MISSING")?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || capture_visible_frame(child))
+        .await
+        .map_err(|_| "DELIVERY_PREVIEW_CAPTURE_FAILED")??;
+    if visible_instance(&state, &request)? != instance {
+        return Err("DELIVERY_PREVIEW_SESSION_STALE");
+    }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[cfg(not(windows))]
+fn capture_visible_frame(_: tauri::Webview) -> Result<Vec<u8>, &'static str> {
+    Err("DELIVERY_PREVIEW_CAPTURE_UNAVAILABLE")
+}
+
+#[cfg(windows)]
+fn capture_visible_frame(child: tauri::Webview) -> Result<Vec<u8>, &'static str> {
+    use webview2_com::{
+        CapturePreviewCompletedHandler,
+        Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+    };
+    use windows::Win32::System::Com::{
+        IStream, StructuredStorage::CreateStreamOnHGlobal, STREAM_SEEK_END, STREAM_SEEK_SET,
+    };
+
+    fn read_png(stream: &IStream) -> Option<Vec<u8>> {
+        let mut size = 0;
+        // SAFETY: only the completed WebView2 stream is read, on its original UI thread.
+        // The exact allocation below covers the bounded byte count passed to Read.
+        unsafe {
+            stream.Seek(0, STREAM_SEEK_END, Some(&mut size)).ok()?;
+            if !(8..=16 * 1024 * 1024).contains(&size) {
+                return None;
+            }
+            stream.Seek(0, STREAM_SEEK_SET, None).ok()?;
+            let mut bytes = vec![0; size as usize];
+            let mut read = 0;
+            stream
+                .Read(bytes.as_mut_ptr().cast(), size as u32, Some(&mut read))
+                .ok()
+                .ok()?;
+            (u64::from(read) == size).then_some(bytes)
+        }
+    }
+
+    let (send, receive) = mpsc::sync_channel(1);
+    child
+        .with_webview(move |platform| {
+            // SAFETY: WebView2 lives on this thread. COM owns and releases the in-memory buffer.
+            let capture = || -> windows::core::Result<()> {
+                let core = unsafe { platform.controller().CoreWebView2()? };
+                let stream = unsafe { CreateStreamOnHGlobal(Default::default(), true)? };
+                let result = stream.clone();
+                let completed = send.clone();
+                let handler = CapturePreviewCompletedHandler::create(Box::new(move |status| {
+                    let _ = completed.try_send(status.ok().and_then(|_| read_png(&result)));
+                    Ok(())
+                }));
+                unsafe {
+                    core.CapturePreview(
+                        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                        &stream,
+                        &handler,
+                    )
+                }
+            };
+            if capture().is_err() {
+                let _ = send.try_send(None);
+            }
+        })
+        .map_err(|_| "DELIVERY_PREVIEW_CAPTURE_FAILED")?;
+    receive
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "DELIVERY_PREVIEW_CAPTURE_TIMEOUT")?
+        .ok_or("DELIVERY_PREVIEW_CAPTURE_FAILED")
 }
 
 const PREVIEW_READINESS_SCRIPT: &str =
@@ -366,7 +492,11 @@ pub fn delivery_preview_webview_layout(
     let webview = app
         .get_webview(PREVIEW_LABEL)
         .ok_or("DELIVERY_PREVIEW_WEBVIEW_MISSING")?;
-    set_bounds(&webview, &request.bounds)?;
+    // A hidden review uses a placeholder rectangle. Do not resize the running page to 1x1
+    // and trigger responsive layout changes while the user is marking its captured state.
+    if request.visible {
+        set_bounds(&webview, &request.bounds)?;
+    }
     request_visibility(&state, request.visible)?;
     apply_visibility(&webview, &state)
 }
@@ -625,6 +755,35 @@ mod tests {
 
     #[test]
 
+    fn capture_requires_current_visible_preview() {
+        let state = super::DeliveryPreviewWebviewHost::default();
+        let mut request = PreviewReadinessRequest {
+            project_id: "one".into(),
+            session_generation: 7,
+        };
+        assert!(super::visible_instance(&state, &request).is_err());
+        let instance = uuid::Uuid::new_v4();
+        *state.session.lock().unwrap() = Some(super::PreviewSession {
+            instance,
+            project_id: "one".into(),
+            session_generation: 7,
+            url: String::new(),
+            data_directory: Default::default(),
+        });
+        assert!(super::visible_instance(&state, &request).is_err());
+        state.visibility.lock().unwrap().requested_visible = true;
+        assert_eq!(super::visible_instance(&state, &request), Ok(instance));
+        request.session_generation = 8;
+        assert!(super::visible_instance(&state, &request).is_err());
+        request.session_generation = 7;
+        request.project_id = "two".into();
+        assert!(super::visible_instance(&state, &request).is_err());
+        request.project_id = "one".into();
+        state.visibility.lock().unwrap().shell_obscured = true;
+        assert!(super::visible_instance(&state, &request).is_err());
+    }
+
+    #[test]
     /// Verify shell overlays hide Preview without replacing pane visibility intent.
     fn shell_obscuring_overrides_requested_preview_visibility() {
         assert!(effective_visibility(&PreviewVisibility {

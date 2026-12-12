@@ -4,6 +4,8 @@ import type { TaskAgentToolCallsView } from "@orchestra/schemas/wire/agent-tools
 import type { TaskDetailView } from "@orchestra/schemas/wire/task-detail";
 
 export interface TaskUsageClientPort {
+  /** Read retained timing only after the human opens the breakdown. */
+  loadExecution?(projectId: string, taskId: string, signal?: AbortSignal): Promise<import("@orchestra/schemas/wire/task-execution").TaskExecutionView>;
   /** Read one Task's turns, totals and budget position. */
   loadTask(projectId: string, taskId: string, signal?: AbortSignal): Promise<TaskUsageProjection>;
   /** ADR-346: one Task's calls to the agents' own MCP servers, by server and tool. */

@@ -9,6 +9,7 @@ import type { ConnectionBootstrap } from "../shell/ports.js";
 
 /** Reads one design at a revision, to draw its screens; ADR-389 stage B: and, when it can, one picture the design shows. */
 export type LoadDesign = ((name: string, revision: number, signal: AbortSignal) => Promise<ProjectDesignView>) & {
+  readonly screenImage?: (name: string, revision: number, screen: string, signal: AbortSignal) => Promise<Blob>;
   readonly picture?: (image: string, signal: AbortSignal) => Promise<Blob>;
 };
 
@@ -43,6 +44,11 @@ export function useDesignLoader(bootstrap: ConnectionBootstrap | undefined, proj
       (error: unknown) => { client = undefined; throw error; });
     const load = async (name: string, revision: number, signal: AbortSignal) => (await loaded()).read(projectId, name, signal, revision);
     return Object.assign(load, {
+      screenImage: async (name: string, revision: number, screen: string, signal: AbortSignal) => {
+        const port = await loaded();
+        if (port.screenImage === undefined) throw new Error("PROJECT_DESIGN_IMAGE_UNAVAILABLE");
+        return port.screenImage(projectId, name, { revision, screen }, signal);
+      },
       picture: async (image: string, signal: AbortSignal) => {
         const port = await loaded();
         if (port.image === undefined) throw new Error("PROJECT_DESIGN_IMAGE_UNAVAILABLE");

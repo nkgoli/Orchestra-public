@@ -162,6 +162,7 @@ export interface FactoryWorkspaceRailProps {
   /** ADR-328: rename the open project in place. */
   readonly onRenameProject?: (name: string) => Promise<boolean>;
   readonly onImportProject: () => void;
+  readonly onSearchProject?: () => void;
   readonly onShowSetup: () => void;
   readonly onShowSettings: () => void;
   readonly onRecentsOpenChange?: (open: boolean) => void;
@@ -208,6 +209,7 @@ export function FactoryWorkspaceRail({
   onCreateProject,
   onRenameProject,
   onImportProject,
+  onSearchProject,
   onShowSetup,
   onShowSettings,
   onRecentsOpenChange,
@@ -333,6 +335,11 @@ export function FactoryWorkspaceRail({
         <h2>Workspace</h2>
         {workspaceLaunched && manager !== undefined && (
           <>
+            {onSearchProject && <button type="button" aria-label="Search this project" aria-keyshortcuts="Control+K Meta+K"
+              data-tip="Search this project (Ctrl+K)" onClick={onSearchProject}>
+              <FactoryIcon name="search" />
+              <span className="factory-rail__label">Search</span>
+            </button>}
             <button
               type="button"
               aria-label="Project Chat"

@@ -43,6 +43,24 @@ export async function verifyContract() {
     };
   }
 
+  await assertContractCase("FR-COST-003: recent Task measurements include the newest exact turn across rotated segments", async () => {
+    const timing = (second, overrides = {}) => v1({ projectId: "p1", workItemId: "task:one", code: "ACP_TURN_TIMING",
+      diagnosticId: "d-" + second, observedAt: `2026-07-29T00:00:0${second}.000Z`, ...overrides });
+    const context = await fixture({
+      "sidecar.jsonl.1": [timing(1), timing(2)],
+      "sidecar.jsonl": [timing(3), timing(4, { code: "UNRELATED" }), timing(5, { workItemId: "task:other" }),
+        timing(6, { projectId: "p2" }), timing(7, { workItemId: undefined, operationId: "task:one" })],
+    });
+    try {
+      const result = await context.reader.query({ component: "sidecar", projectId: "p1", workItemId: "task:one",
+        recentTaskCodes: ["ACP_TURN_TIMING"], limit: 2 });
+      assert.deepEqual(result.records.map(r => r.diagnosticId), ["d-2", "d-3"]);
+      assert.equal(result.scanned, 7);
+      assert.equal(result.truncatedScan, true);
+      assert.equal(result.nextCursor, undefined);
+    } finally { await context.close(); }
+  });
+
   await assertContractCase("segment bookkeeping is excluded from query results", async () => {
     // A reader counting records should see diagnostics, not file management.
     const context = await fixture({

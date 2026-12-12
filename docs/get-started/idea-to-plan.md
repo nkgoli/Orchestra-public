@@ -47,7 +47,7 @@ While the Agent works, the screen draws a map taking shape beside the Agent's pr
 When the map is ready, a bar above it offers **Design the screens** or **Skip design**.
 
 > [!TIP]
-> Opened a folder that already has code? The first screen also offers **Map this code**. The Agent maps the code as it is into architecture and flow diagrams, then plans its first change, and the guide moves on to the feature tree.
+> Opened a folder that already has code? In Chat, select **Map this code**. The Agent creates architecture and flow diagrams and plans the first change. For a quick fix, you can simply type the request in Chat.
 
 > [!NOTE]
 > Left the guide? While the project has nothing made yet, Project Chat's **Start with a mind map** card offers starters that leave the start of a sentence in the message box, and **Step by step** turns the guide back on. Without the guide, the Agent asks you how to go on after the mind map and after the designs, with options in **Waiting on you**. If you don't answer within your wait time, 10 minutes by default, it goes on with the option it proposed.
