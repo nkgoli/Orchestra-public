@@ -114,6 +114,21 @@ async function verifyTaskUsageClient() {
     await expect(client.loadExecution("other", "task:1")).rejects.toThrow("TASK_EXECUTION_INVALID");
   }, NO_FIXTURES);
 
+  await assertUICase("FR-COST-003: project budget reads bind the project and edits carry a versioned replay key", async () => {
+    const summary = { projectId: "p:one", version: 3, tokenLimit: 10_000, costLimitCents: null, tokens: 500,
+      microUsd: 1_000, unpriced: 1, startedAt: "2026-11-15T00:00:00.000Z", reached: false };
+    const fetch = vi.fn(async (_url: URL, _init?: RequestInit) => json(summary));
+    const client = new TaskUsageClient(bootstrap, fetch as unknown as typeof globalThis.fetch);
+    expect(await client.loadProjectBudget("p:one")).toEqual(summary);
+    await expect(client.loadProjectBudget("p:other")).rejects.toThrow("PROJECT_BUDGET_INVALID");
+    await client.saveProjectBudget("p:one", 3, 50_000, 100, true);
+    const [url, init] = fetch.mock.calls[2]!;
+    const body = JSON.parse(String(init!.body));
+    expect(String(url)).toBe("http://127.0.0.1:49152/projects/p%3Aone/budget");
+    expect(body).toMatchObject({ expectedVersion: 3, tokenLimit: 50_000, costLimitCents: 100, reset: true });
+    expect((init!.headers as Record<string, string>)["Idempotency-Key"]).toBe(body.idempotencyKey);
+    expect((init!.headers as Record<string, string>)["X-Orchestra-Session"]).toBe("session-token");
+  }, NO_FIXTURES);
   await assertUICase("ADR-303: request settings use the authenticated versioned token-budget endpoint", async () => {
     const settings = { version: 2, taskTokenLimit: 1_000_000, defaultTaskTokenLimit: 1_000_000,
       minimumTaskTokenLimit: 10_000, maximumTaskTokenLimit: 10_000_000_000, cacheReadWeight: 0.1,

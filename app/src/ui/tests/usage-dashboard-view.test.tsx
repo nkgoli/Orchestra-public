@@ -8,6 +8,7 @@ import { assertUICase } from "../../tests/scenario-case.js";
 import type { TaskTokenBudgetSettingsView, TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
 import { parseTaskUsage } from "@orchestra/schemas/wire/task-usage";
 import { TaskUsagePanel } from "../TaskUsagePanel.js";
+import { SettingsProjectBudget } from "../SettingsProjectBudget.js";
 import { SettingsTokenBudget } from "../SettingsTokenBudget.js";
 import { verifyTaskAgentToolCallsPanel } from "./agent-tools.cases.js";
 
@@ -406,6 +407,43 @@ async function verifyTaskUsagePanel() {
     expect(container.textContent).toContain("Token usage could not be loaded.");
   }, { before: [mount], after: [unmount] });
 
+  await assertUICase("FR-COST-003: project controls use exact cents, guard a reset and explain unpriced usage", async () => {
+    const scope = { projectName: "Sample", projectId: "p", organization: "local", environment: "test",
+      dataClassification: "internal", authorizationGeneration: "one" };
+    const view = { projectId: "p", tokenLimit: 500, costLimitCents: 100, tokens: 500, microUsd: 2000, unpriced: 1,
+      reached: true, startedAt: "2026-11-15T00:00:00.000Z", version: 1 };
+    const client = {
+      loadProjectBudget: vi.fn(async () => view),
+      saveProjectBudget: vi.fn(async (_projectId: string, version: number, tokenLimit: number | null, costLimitCents: number | null, reset: boolean) =>
+        ({ ...view, version: version + 1, tokenLimit, costLimitCents, tokens: reset ? 0 : 500, reached: !reset })),
+    };
+    await act(async () => { root.render(<SettingsProjectBudget scope={scope} client={client} />); });
+    await settle();
+    expect(container.textContent).toContain("Shared budget · Sample");
+    expect(container.textContent).toContain("Project budget reached");
+    expect(container.textContent).toContain("1 usage report has no price");
+    const button = (label: string) => [...container.querySelectorAll("button")].find(item => item.textContent === label)!;
+    const input = container.querySelector<HTMLInputElement>("input[inputmode=decimal]")!;
+    const setValue = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await setValue("0.005");
+    expect(button("Save project budget").disabled).toBe(true);
+    await setValue("1.15");
+    expect(button("Reset period…").disabled).toBe(true);
+    await act(async () => button("Save project budget").click());
+    await settle();
+    expect(client.saveProjectBudget).toHaveBeenCalledWith("p", 1, 500, 115, false);
+    await act(async () => button("Reset period…").click());
+    expect(client.saveProjectBudget).toHaveBeenCalledTimes(1);
+    await act(async () => button("Start new period").click());
+    await settle();
+    expect(client.saveProjectBudget).toHaveBeenLastCalledWith("p", 2, 500, 115, true);
+    expect(container.textContent).toContain("New budget period started");
+    expect(container.textContent).not.toContain("Project budget reached");
+  }, { before: [mount], after: [unmount] });
+
   await assertUICase("ADR-256: the token limit is user-configurable, bounded and can be switched off", async () => {
     const view = (taskTokenLimit: number | null, version: number): TaskTokenBudgetSettingsView => ({ version, taskTokenLimit,
       defaultTaskTokenLimit: 1_000_000, minimumTaskTokenLimit: 10_000, maximumTaskTokenLimit: 10_000_000_000, cacheReadWeight: 0.1 });
@@ -433,7 +471,7 @@ async function verifyTaskUsagePanel() {
     await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     await settle();
     expect(client.saveSettings).toHaveBeenLastCalledWith(1, null);
-    expect(container.textContent).toContain("Tasks have no token limit");
+    expect(container.textContent).toContain("per-execution token limit is off");
   }, { before: [mount], after: [unmount] });
 
   await assertUICase("ADR-303: request settings load, validate, save and switch off alongside tokens", async () => {

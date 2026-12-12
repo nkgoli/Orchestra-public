@@ -13,6 +13,8 @@ import {
 import { buildUsageDashboard, usageAttributionTasks, usageRangeSince } from "../../../dist/application/usage-dashboard-projection.js";
 import { projectReviewSpend } from "../../../dist/application/phase-forecast.js";
 import { projectWorkPlan } from "../../../dist/application/work-plan-projection.js";
+import { ProjectBudgetService } from "../../../dist/application/project-budget.js";
+import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
 import { UsageTelemetryService } from "../../../dist/application/usage-telemetry-service.js";
 import { OpenRouterUsageClient, normalizeOpenRouterKeyUsage } from "../../../dist/infrastructure/runtime/index.js";
 import { readProviderAccounts, usageDashboardTaskTitles } from "../../../dist/composition/sidecar/runtime.js";
@@ -720,6 +722,42 @@ export async function verifySpendByPhaseAndProfile() {
 }
 
 export async function verifyContract() {
+  await assertContractCase("FR-COST-003: a local budget and usage position share the durable database across restart", async t => {
+    const directory = await mkdtemp(join(tmpdir(), "orchestra-project-budget-"));
+    const dbPath = join(directory, "orchestra.db");
+    let events = new SqliteEventStore({ dbPath });
+    let usage = new SqliteUsageTelemetryStore(dbPath);
+    t.after(async () => { usage.close(); events.close(); await rm(directory, { recursive: true, force: true }); });
+    let id = 0;
+    const nextId = () => `record-${++id}`;
+    const now = () => "2026-12-10T12:00:00.000Z";
+    const scope = { tenantId: "local", projectId: "project:one" };
+    assert.equal(normalizeOllamaUsage({ model: "model:cloud", eval_count: 4 }).costProvenance, "unknown");
+    assert.equal(normalizeOllamaUsage({ cost: 0.123 }, "model-cloud").costUsd, "0.123000");
+    const cloudEvent = { inputTokens: 12, outputTokens: 4, cacheReadTokens: null };
+    assert.equal(normalizeUsageEvent("ollama", cloudEvent, "model:cloud").costUsd, null);
+    assert.equal(normalizeUsageEvent("ollama", { ...cloudEvent, costUsd: "0.123000" }, "model-cloud").costUsd, "0.123000");
+    assert.equal(normalizeUsageEvent("ollama", cloudEvent, "model:latest").costUsd, "0.000000");
+    const settings = { subjectId: "local-user", idempotencyKey: "save", expectedVersion: 0,
+      tokenLimit: null, costLimitCents: 100, reset: false };
+    const charge = eventId => new UsageTelemetryService({ store: usage, clock: { now }, ids: { nextId } }).captureEvent({
+      ...scope, provider: "openrouter", model: "model", eventId,
+    }, { inputTokens: null, cacheReadTokens: null, outputTokens: null, costUsd: "0.550000" });
+    charge("pre-save");
+    await new ProjectBudgetService({ events, usage, nextId, now }).set(scope, settings);
+    charge("manager");
+    events.close();
+    usage.close();
+    events = new SqliteEventStore({ dbPath });
+    usage = new SqliteUsageTelemetryStore(dbPath);
+    const budget = new ProjectBudgetService({ events, usage, nextId, now });
+    charge("manager"); // same observation on recovery
+    assert.equal((await budget.set(scope, settings)).microUsd, 550_000);
+    charge("helper");
+    await assert.rejects(budget.assertAvailable({ ...scope, taskId: "next" }), /PROJECT_BUDGET_REACHED/);
+    assert.equal((await budget.set(scope, { ...settings, idempotencyKey: "reset", expectedVersion: 1, reset: true })).microUsd, 0);
+    assert.equal((await usage.read(scope)).length, 3);
+  });
   await assertContractCase("ADR-341/FR-COST-003: retained usage captures are idempotent across service and durable-store restart", async () => {
     const directory = await mkdtemp(join(tmpdir(), "orchestra-usage-replay-"));
     const path = join(directory, "orchestra.db");
@@ -744,6 +782,11 @@ export async function verifyContract() {
       const records = await store.readTask({ tenantId: context.tenantId, projectId: context.projectId, taskId: context.taskId });
       assert.equal(records.length, 5, "one replay is collapsed, a previously missed increment and independent requests remain");
       assert.equal(records.reduce((sum, record) => sum + weightedUsageTokens(record), 0), 1100);
+      assert.deepEqual(store.projectSpend(context.tenantId, context.projectId), { tokens: 1100, microUsd: 5000, unpriced: 0 });
+      const helperContext = { ...context, taskId: "helper", attemptId: "attempt:helper" };
+      recovered.captureEvent(helperContext, { inputTokens: 1, outputTokens: 2, cacheReadTokens: 11, cacheWriteTokens: 3 });
+      assert.deepEqual(store.projectSpend(context.tenantId, context.projectId), { tokens: 1108, microUsd: 5000, unpriced: 1 });
+      assert.deepEqual(store.projectSpend("other", context.projectId), { tokens: 0, microUsd: 0, unpriced: 0 });
       assert.equal(records.filter((record) => record.attemptId === "attempt:one").length, 4);
       assert.equal(records.filter((record) => record.attemptId === "attempt:two").length, 1);
       assert.equal(records.every((record) => record.turnId === context.turnId && record.provider === context.provider), true);

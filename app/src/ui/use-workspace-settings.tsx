@@ -14,7 +14,7 @@ export function useWorkspaceSettings({ projection, commands, onAppSettingsVisibi
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { observations: autonomousObservations, observe: observeReadiness } =
     useRuntimeReadiness(autonomousReadiness, settingsOpen, setConnectionStatus, connectionDiagnostics);
-  const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support" | "agents" | "phone">("personalization");
+  const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support" | "agents" | "phone" | "token-budget">("personalization");
   const settingsScope = useMemo(
     () => projection.scope,
     [
@@ -66,6 +66,10 @@ export function useWorkspaceSettings({ projection, commands, onAppSettingsVisibi
       <FactoryWorkspaceSettings
         initialTab={settingsLanding}
         scope={settingsScope}
+        {...(commands.projectArchive === undefined ? {} : { archiveControls: {
+          archive: commands.projectArchive, openProject: commands.selectProject,
+          knownProject: (projectId: string) => projection.projects.some(({ id }) => id === projectId),
+        } })}
         {...(remoteWorkers === undefined ? {} : { remoteWorkers })}
         {...(providerAccountBootstrap === undefined ? {} : { providerAccountBootstrap })}
         {...(keychain === undefined ? {} : { keychain })}

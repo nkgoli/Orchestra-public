@@ -208,6 +208,7 @@ export interface FactoryWorkspaceChatProps {
       | "decideTaskTakeover" | "answerAgentQuestion" | "cancelAgentInput" | "b" | "researchRuns" | "resetProject">
   >;
   readonly onShowProvisional: (show: boolean) => void;
+  readonly onWorkflows?: (() => void) | undefined;
   readonly onDraftChange: (draft: string, mentions?: readonly AgentMention[]) => void;
   readonly onSelectFiles?: (files: readonly File[]) => void;
   readonly onRemoveAttachment?: (attachmentId: string) => void;
@@ -288,6 +289,7 @@ export function FactoryWorkspaceChat({
   previewLaunch,
   commands,
   onShowProvisional,
+  onWorkflows,
   onDraftChange,
   onSelectFiles = () => undefined,
   onRemoveAttachment = () => undefined,
@@ -739,7 +741,7 @@ export function FactoryWorkspaceChat({
                 </Suspense> : undefined} />
             </Suspense>
           )}
-          <FactoryChatComposer
+          <FactoryChatComposer onWorkflows={onWorkflows}
             composerInput={composerInput} approvalSlotRef={setApprovalSlot} draft={draft} draftMentions={draftMentions} draftSource={draftSource}
             projectId={projectId} projects={projects} channelTitle={channelTitle} selectedAgent={selectedAgent}
             manager={manager} consultants={consultants} projectSuspended={projectSuspended}
@@ -785,14 +787,14 @@ type FactoryChatComposerProps = Pick<FactoryWorkspaceChatProps,
   "selectedAgent" | "manager" | "consultants" | "projectSuspended" | "managerCommunication" |
   "sending" | "pendingAttachments" | "uploadingAttachments" | "attachmentFailure" | "attachmentsInvalid" |
   "composerFailure" | "replyTo" | "onCancelReply" | "designInView" | "commands" | "onDraftChange" |
-  "onSelectFiles" | "onRemoveAttachment" | "onSubmit" | "onStopAndRedirect"> & {
+  "onWorkflows" | "onSelectFiles" | "onRemoveAttachment" | "onSubmit" | "onStopAndRedirect"> & {
     readonly composerInput: RefObject<HTMLTextAreaElement | null>;
     readonly approvalSlotRef: (slot: HTMLDivElement | null) => void;
     readonly children: ReactNode;
   };
 
 /** Only the input observes each character; service activity and history remain sibling surfaces. */
-function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlledMentions, draftSource,
+function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMentions: controlledMentions, draftSource,
   projectId, projects = [], channelTitle, selectedAgent, manager, consultants, projectSuspended = false,
   managerCommunication, sending, pendingAttachments = [], uploadingAttachments = false,
   attachmentFailure, attachmentsInvalid, composerFailure, replyTo, onCancelReply, designInView, commands, onDraftChange,
@@ -973,6 +975,9 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
               <FactoryIcon name="plus" size={22} />
             </button>
             <div className="factory-chat__tools">
+              {onWorkflows && !directCommand && !directRecipient && <button type="button" className="factory-chat__workflows"
+                aria-label="Saved workflows" title="Saved workflows" aria-haspopup="dialog" disabled={sending}
+                onClick={onWorkflows}><FactoryIcon name="mindmap" size={17} /></button>}
               <div className="factory-chat__approval-slot" ref={approvalSlotRef} />
               {projectId !== undefined && commands.openProjectFolder !== undefined && <Suspense fallback={null}>
                 <ProjectFolderSelector key={projectId} projectId={projectId} projects={projects} commands={commands} />

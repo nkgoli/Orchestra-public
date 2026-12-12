@@ -201,12 +201,17 @@ export class TaskCheckoutArchive {
   readonly #objects = new Map<string, Promise<void>>();
   constructor(private readonly options: TaskCheckoutArchiveOptions) {}
 
-  async has(id: string): Promise<boolean> {
+  /** Logical size from the same checked manifest receipt used for restoration. No object inflation. */
+  async savedBytes(id: string): Promise<number | undefined> {
     this.#id(id);
     this.#rootName(); await safePath(this.options.root, true);
-    if (!await exists(this.options.root)) return false;
+    if (!await exists(this.options.root)) return undefined;
     await this.#store(false);
-    return await this.#receipt(id) !== undefined;
+    return (await this.#receipt(id))?.bytes;
+  }
+
+  async has(id: string): Promise<boolean> {
+    return await this.savedBytes(id) !== undefined;
   }
 
   /** A private receipt/presence lookup, never a source-tree scan. */

@@ -37,7 +37,7 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
   const failure = (job: TaskHelperJob, error: unknown) => {
     finished.set(job.id, { id: job.id, profileId: job.profileId, status: "failed",
       reason: deadline.aborted ? "TASK_HELPER_TIMEOUT" : owner.revoked.aborted ? "TASK_HELPER_CANCELLED" :
-        error instanceof Error && /^TASK_HELPER_[A-Z_]+$/u.test(error.message) ? error.message : "TASK_HELPER_UNAVAILABLE" });
+        error instanceof Error && /^(?:TASK_HELPER_[A-Z_]+|PROJECT_BUDGET_(?:REACHED|UNAVAILABLE))$/u.test(error.message) ? error.message : "TASK_HELPER_UNAVAILABLE" });
   };
   const validate = async (job: TaskHelperJob) => {
     const available = await plan.validate(job.profileId);

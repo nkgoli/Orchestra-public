@@ -4,6 +4,8 @@ import type { UsageTelemetryRecord } from "../domain/index.js";
 /** Append one normalized measurement. Duplicate ids are idempotent no-ops. */
 export interface UsageTelemetryStorePort {
   append(record: UsageTelemetryRecord): void;
+  /** All measured turns for this project since local accounting was installed. No task/assignment filter. */
+  projectSpend(tenantId: string, projectId: string): { tokens: number; microUsd: number; unpriced: number };
   /** Read measurements for one project within an optional inclusive lower time bound. */
   read(request: {
     readonly tenantId: string;

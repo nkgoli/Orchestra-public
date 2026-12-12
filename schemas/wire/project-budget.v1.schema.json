@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://orchestra.local/schemas/wire/project-budget.v1",
+  "title": "ProjectBudgetView",
+  "description": "FR-COST-003. Locally configured project-wide limits and usage since the last human budget reset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["projectId", "version", "tokenLimit", "costLimitCents", "startedAt", "tokens", "microUsd", "unpriced", "reached"],
+  "properties": {
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "version": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "tokenLimit": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 9007199254740991 }, { "type": "null" }] },
+    "costLimitCents": { "oneOf": [{ "type": "integer", "minimum": 1, "maximum": 900719925474 }, { "type": "null" }] },
+    "startedAt": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }] },
+    "tokens": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "microUsd": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "unpriced": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "reached": { "type": "boolean" }
+  }
+}

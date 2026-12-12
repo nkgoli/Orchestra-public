@@ -1,7 +1,13 @@
 /** Authenticated Task token usage and budget operations supplied to presentation views. */
-import type { TaskTokenBudgetSettingsView, TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
+import type { ProjectBudgetView, TaskTokenBudgetSettingsView, TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
 import type { TaskAgentToolCallsView } from "@orchestra/schemas/wire/agent-tools";
 import type { TaskDetailView } from "@orchestra/schemas/wire/task-detail";
+
+export interface ProjectBudgetClientPort {
+  loadProjectBudget(projectId: string, signal?: AbortSignal): Promise<ProjectBudgetView>;
+  saveProjectBudget(projectId: string, expectedVersion: number, tokenLimit: number | null,
+    costLimitCents: number | null, reset: boolean): Promise<ProjectBudgetView>;
+}
 
 export interface TaskUsageClientPort {
   /** Read retained timing only after the human opens the breakdown. */

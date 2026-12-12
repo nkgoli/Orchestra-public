@@ -1,7 +1,11 @@
 /** ADR-344 route contracts: only the local human reads or changes a project's checks and reads a result's check output. */
 
 import assert from "node:assert/strict";
-import { buildHttpServer, registerProjectCheckRoutes } from "../../../dist/transport/index.js";
+import { createHash, randomUUID } from "node:crypto";
+import { FakeEventStore } from "../../../../testkit/src/index.mjs";
+import { parseLibraryItems } from "@orchestra/schemas/wire/project-library";
+import { ProjectLibrary } from "../../../dist/application/index.js";
+import { buildHttpServer, registerProjectLibraryRoutes, registerProjectCheckRoutes } from "../../../dist/transport/index.js";
 import { parseProjectCheckSettings } from "../../../dist/domain/index.js";
 import { parseProjectChecks, parseProjectCheckRun } from "../../../../schemas/wire/project-checks.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -100,5 +104,48 @@ export async function verifyContract() {
     } finally {
       await server.close();
     }
+  });
+  await assertContractCase("UI-157/FR-GIT-001: local project workflows and release evidence are scoped, versioned and inert", async () => {
+    const events = new FakeEventStore();
+    const library = () => new ProjectLibrary({ events, parseLibraryItems, tenantId: "local", createId: randomUUID, now: () => "2026-12-12T00:00:00.000Z",
+      digest: value => createHash("sha256").update(value).digest("hex") });
+    const server = await buildHttpServer({
+      authenticator: { async authenticate(request) {
+        return { status: "authenticated", subject: { tenantId: "local", subjectId: "local-user",
+          method: request.localSessionHeader === "user" ? "localSession" : "agentRead" } };
+      } },
+      requestIds: { nextId: randomUUID }, correlationIds: { nextId: randomUUID },
+      registerRoutes(app) { registerProjectLibraryRoutes(app, { library: library(), authorize: async (_, id) => ["p1", "p2"].includes(id) }); },
+    });
+    const call = (kind, items, version = 0, key = "save", project = "p1", user = "user") => server.inject({
+      url: "/projects/" + project + "/library/" + kind, method: items ? "PUT" : "GET",
+      headers: { "x-orchestra-session": user, ...(items && { "idempotency-key": key }) },
+      ...(items && { payload: { items, expectedVersion: version, idempotencyKey: key } }),
+    });
+    try {
+      const items = [{ id: "smoke", name: "Check build", instructions: "Review before publishing" }];
+      for (const body of [undefined, items]) {
+        assert.equal((await call("workflows", body, 0, "save", "p1", "agent")).statusCode, 404);
+        assert.equal((await call("workflows", body, 0, "save", "other")).statusCode, 404);
+      }
+      assert.equal((await call("workflows", [...items, ...items])).statusCode, 400);
+      assert.equal((await call("workflows", [{ ...items[0], run: true }])).statusCode, 400);
+      const result = await call("workflows", items);
+      assert.equal(result.statusCode, 200, result.body);
+      assert.equal(result.json().version, 1);
+      assert.deepEqual((await call("workflows", items)).json(), result.json());
+      assert.equal((await call("workflows", [], 0, "late")).statusCode, 409);
+      assert.deepEqual((await library().read("p1", "workflows")).items, items);
+      assert.deepEqual((await library().read("p2", "workflows")).items, []);
+      const record = { candidateId: "c1", commitSha: "a".repeat(40), releaseSha: "b".repeat(40), pushed: "main",
+        deployed: "", productionVerified: "access verified" };
+      assert.equal((await call("releases", [record])).statusCode, 400);
+      record.deployed = "production build 1";
+      assert.equal((await call("releases", [record])).statusCode, 200);
+      assert.deepEqual((await call("releases")).json().items, [record]);
+      assert.equal((await call("workflows", [], 1, "clear")).statusCode, 200);
+      assert.deepEqual((await call("workflows", items)).json().items, []);
+      assert.deepEqual((await library().read("p1", "releases")).items, [record]);
+    } finally { await server.close(); }
   });
 }

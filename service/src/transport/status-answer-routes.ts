@@ -1,11 +1,13 @@
 /** ADR-379, ADR-408: the project status the human's /status opens, written from the project view without waking the Agent. */
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { ProjectIntelligenceView } from "@orchestra/schemas/wire/project-intelligence";
 import type { StatusAnswerView } from "@orchestra/schemas/wire/status-answer";
 import type { AuthenticatedSubject } from "./auth.js";
 
 export interface StatusAnswerRouteDependencies {
   /** The quick status of a registered project, or undefined when there is no such project. */
   statusAnswer(scope: { readonly tenantId: string; readonly projectId: string; readonly question?: string }): Promise<StatusAnswerView | undefined>;
+  intelligence?(projectId: string): Promise<ProjectIntelligenceView | undefined>;
   /** Local human session only; the project must be registered. */
   authorize(subject: AuthenticatedSubject, projectId: string): boolean | Promise<boolean>;
 }
@@ -15,6 +17,14 @@ const MAX_QUESTION_CHARS = 500;
 
 /** Register the quick status read. An unknown project, or another reader, is not found; it reads and changes nothing else. */
 export function registerStatusAnswerRoutes(server: FastifyInstance, dependencies: StatusAnswerRouteDependencies): void {
+  server.get("/projects/:projectId/intelligence", async request => {
+    const projectId = projectParam(request);
+    if (Object.keys(object(request.query ?? {})).length) throw invalid();
+    if (request.orchestraAuth.method !== "localSession" || !await dependencies.authorize(request.orchestraAuth, projectId)) throw notFound();
+    const view = await dependencies.intelligence?.(projectId);
+    if (view?.projectId !== projectId) throw notFound();
+    return view;
+  });
   server.get("/projects/:projectId/status-answer", async (request): Promise<StatusAnswerView> => {
     const projectId = projectParam(request);
     const question = questionParam(request.query);

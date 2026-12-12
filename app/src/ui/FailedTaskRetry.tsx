@@ -80,6 +80,10 @@ export function FailedTaskRetry({ compact, task, capability, profileId, bootstra
 /** Explain known typed retry refusals with fixed copy; raw service prose and unknown codes stay private. */
 function taskRetryRefusalMessage(reason: string | undefined): string {
   switch (reason) {
+    case "PROJECT_BUDGET_REACHED":
+      return "The project reached its budget. Open Settings → Token budget to raise or reset it before retrying.";
+    case "PROJECT_BUDGET_UNAVAILABLE":
+      return "The project budget could not be checked. Refresh Settings → Token budget before retrying.";
     case "TASK_TOKEN_BUDGET_REACHED":
       return "The Task reached its token budget. Adjust Settings → Limits, then select Retry.";
     case "TASK_RETRY_NOT_CURRENT":

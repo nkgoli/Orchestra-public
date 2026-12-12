@@ -4,6 +4,8 @@ import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { SettingsDataOperations } from "../SettingsDataOperations.js";
+import { SettingsProjectBackup, SettingsProjectStorage } from "../SettingsProjectStorage.js";
+import type { ProjectStorageCategory } from "@orchestra/schemas/wire/project-archive";
 import type { BackupSummary } from "../../core/backup.js";
 import type { ScopeDescriptor } from "../../core/scope.js";
 import { assertUICase } from "../../tests/scenario-case.js";
@@ -79,6 +81,77 @@ function renderSettings(overrides: Partial<React.ComponentProps<typeof SettingsD
 
 it("UI-157/NFR-MNT-001: settings-data-operations scenario", async () => {
   {
+    await assertUICase("project storage is on demand, keeps shared archives separate and queues scoped cleanup", async () => {
+      const storage = vi.fn(async (projectId: string, category: ProjectStorageCategory) => ({
+        projectId, category, partial: false, entries: 2, bytes: category === "archives" ? 8192 : 1024, cleanupAfterHours: 24,
+      }));
+      const client = { storage, queueCleanup: vi.fn(async () => undefined) };
+      render(<SettingsProjectStorage scope={scope} client={client} />);
+      expect(storage).not.toHaveBeenCalled();
+      const button = (text: string) => [...container.querySelectorAll("button")].find(item => item.textContent === text)!;
+      await act(async () => button("Measure storage").click());
+      expect(storage).toHaveBeenCalledTimes(4);
+      expect(container.textContent).toContain("Project files3 KiB");
+      expect(container.textContent).toContain("8 KiB");
+      expect(container.textContent).not.toContain("Compressed archive store");
+      await act(async () => button("Measure shared archive store").click());
+      expect(container.textContent).toContain("Compressed archive store");
+      expect(container.textContent).toContain("Project files3 KiB");
+      expect(client.queueCleanup).not.toHaveBeenCalled();
+      await act(async () => button("Queue safe cleanup").click());
+      expect(client.queueCleanup).toHaveBeenCalledWith(scope.projectId);
+      expect(button("Queue safe cleanup").disabled).toBe(true);
+      expect(container.textContent).toContain("Cleanup queued");
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("leaving the data panel aborts measurement and keeps cleanup disabled with retention off", async () => {
+      const storage = vi.fn(async (projectId: string, category: ProjectStorageCategory, signal: AbortSignal) => {
+        if (category === "archiveStore") await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+        return { projectId, category, partial: true, entries: 0, bytes: 0, cleanupAfterHours: 0 };
+      });
+      const client = { storage, queueCleanup: vi.fn(async () => undefined) };
+      render(<SettingsProjectStorage scope={scope} client={client} />);
+      await act(async () => container.querySelector("button")!.click());
+      expect(container.textContent).toContain("Partial total");
+      expect(container.textContent).toContain("unavailable or turned off");
+      expect(container.textContent).not.toContain("Queue safe cleanup");
+      await act(async () => [...container.querySelectorAll("button")].find(item => item.textContent === "Measure shared archive store")!.click());
+      const signal = storage.mock.calls.at(-1)![2];
+      expect(signal.aborted).toBe(false);
+      await act(async () => root.render(null));
+      expect(signal.aborted).toBe(true);
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("Settings exports the active project and restores only after a preview and a selected Git clone", async () => {
+      const counts = { events: 120, tasks: 4, measurements: 9, files: 3, bytes: 4096 };
+      const repository = { branch: "main", commit: "a".repeat(40) };
+      const preview = { importId: "project-import:1", expiresAt: "2026-10-05T12:15:00.000Z", project: { id: "moving", name: "Moving day" },
+        exportedAt: "2026-10-04T09:00:00.000Z", counts, repository, arrival: { checksTurnedOff: ["Tests"], agentsNeedingSetup: [] } };
+      const folder = { selectionId: "workspace-selection:1", label: "Project files" };
+      const archive = {
+        readiness: vi.fn(async () => ({ ready: true, blockers: [], projectId: scope.projectId })),
+        exportProject: vi.fn(async () => ({ projectId: scope.projectId, counts, repository, bytes: 2048, fileLabel: "Ledger.orchestra-project" })),
+        stageImport: vi.fn(async () => preview), chooseCodeFolder: vi.fn(async () => folder),
+        commitImport: vi.fn(async () => undefined), discardImport: vi.fn(async () => undefined),
+      };
+      const controls = { archive, knownProject: vi.fn(() => false), openProject: vi.fn() };
+      const close = vi.fn();
+      render(<SettingsProjectBackup scope={scope} controls={controls} onClose={close} />);
+      const button = (text: string) => [...container.querySelectorAll("button")].find(item => item.textContent === text)!;
+      await act(async () => button("Create project backup…").click());
+      expect(archive.readiness).toHaveBeenCalledWith(scope.projectId);
+      expect(archive.exportProject).toHaveBeenCalledWith({ id: scope.projectId, name: scope.projectName });
+      expect(container.textContent).toContain("Ledger.orchestra-project");
+      await act(async () => button("Restore project backup…").click());
+      expect(container.textContent).toContain("Import Moving day?");
+      expect(button("Import").disabled).toBe(true);
+      await act(async () => button("Choose the code folder").click());
+      expect(archive.commitImport).not.toHaveBeenCalled();
+      await act(async () => button("Import").click());
+      expect(archive.commitImport).toHaveBeenCalledWith(preview, folder);
+      expect(close).toHaveBeenCalledOnce();
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("never labels a database-only backup as complete", () => {
         renderSettings();
         expect(container.querySelector("h2")).toBeNull();

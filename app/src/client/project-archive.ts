@@ -2,6 +2,7 @@
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import {
   parseProjectArchiveExportReceipt, parseProjectArchiveImportPreview, parseProjectArchiveImportReceipt, parseProjectArchiveReadiness,
+  parseProjectStorage, type ProjectStorageCategory, type ProjectStorageView,
   type ProjectArchiveExportReceiptView, type ProjectArchiveImportPreviewView, type ProjectArchiveReadinessView,
 } from "@orchestra/schemas/wire/project-archive";
 import type { ProjectRegistryProjection } from "../core/project-registry.js";
@@ -14,13 +15,29 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export class ProjectArchiveClient {
   readonly #base: URL;
   readonly #session: string;
+  readonly #instanceId: string;
   readonly #fetch: typeof fetch;
 
   /** Retain the service bootstrap and injected HTTP implementation. */
   constructor(bootstrap: ConnectionBootstrap, fetchImplementation: typeof fetch = globalThis.fetch.bind(globalThis)) {
     this.#base = new URL(bootstrap.serviceBaseUrl);
     this.#session = bootstrap.sessionAuthorization;
+    this.#instanceId = bootstrap.instanceId;
     this.#fetch = fetchImplementation;
+  }
+
+  /** Only totals for one known category leave the local service. */
+  async storage(projectId: string, category: ProjectStorageCategory, signal: AbortSignal): Promise<ProjectStorageView> {
+    const path = "/projects/" + encodeURIComponent(projectId) + "/storage?category=" + encodeURIComponent(category);
+    return parseProjectStorage(await this.#request(path, "GET", undefined, signal), projectId, category);
+  }
+
+  /** A queued pass always uses the service's retention and active-work guards. */
+  async queueCleanup(projectId: string, idempotencyKey: string = crypto.randomUUID()): Promise<void> {
+    const result = await this.#request("/projects/" + encodeURIComponent(projectId) + "/storage/cleanup", "POST",
+      { instanceId: this.#instanceId, idempotencyKey });
+    if (!result || typeof result !== "object" || !("projectId" in result) || result.projectId !== projectId ||
+        !("status" in result) || result.status !== "queued") throw new Error("PROJECT_STORAGE_RESPONSE_INVALID");
   }
 
   /** What still keeps the project from leaving. */

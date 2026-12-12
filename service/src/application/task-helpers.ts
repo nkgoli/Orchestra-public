@@ -18,7 +18,8 @@ interface Batch {
 export class TaskHelpers {
   readonly #batches = new WeakMap<AbortSignal, Batch>();
   constructor(private readonly slots: SubagentTurnSlots, private readonly analyze: Analyze,
-    private readonly implementation?: HelperImplementation) {}
+    private readonly implementation?: HelperImplementation,
+    private readonly assertBudget?: (projectId: string, taskId: string) => Promise<void>) {}
 
   get supportsProfiles(): boolean { return !!this.implementation; }
 
@@ -31,7 +32,23 @@ export class TaskHelpers {
   }) {
     input.assertCurrent();
     input.revoked.throwIfAborted();
-    const previous = this.#batches.get(input.revoked);
+    let previous = this.#batches.get(input.revoked);
+    if (!previous && input.start && !input.start.nativeFirst && this.assertBudget) {
+      // Keep a refused batch available after a reset. Completed and running batches remain readable.
+      try {
+        await this.assertBudget(input.projectId, input.workItemId);
+      } catch (error) {
+        if (error instanceof Error && /^PROJECT_BUDGET_(?:REACHED|UNAVAILABLE)$/u.test(error.message)) {
+          return { status: "refused", reason: error.message };
+        }
+        throw error;
+      }
+      input.assertCurrent();
+      input.revoked.throwIfAborted();
+      input.collectSignal.throwIfAborted();
+      // A concurrent caller may have admitted the batch while the budget read was in progress.
+      previous = this.#batches.get(input.revoked);
+    }
     // A refreshed packet can keep the same session token while changing the work it represents.
     previous?.assertOriginalOwner();
     if (previous && (previous.key !== input.key || (input.start && previous.digest !== input.start.digest))) {
@@ -67,7 +84,7 @@ export class TaskHelpers {
         admitted++;
         return job.then((value): Finding => ({ status: "done", ...value }), (error: unknown): Finding => ({
           status: "failed", reason: deadline.aborted ? "TASK_HELPER_TIMEOUT" :
-            error instanceof Error && /^TASK_HELPER_[A-Z_]+$/u.test(error.message) ? error.message : "TASK_HELPER_UNAVAILABLE",
+            error instanceof Error && /^(?:TASK_HELPER_[A-Z_]+|PROJECT_BUDGET_(?:REACHED|UNAVAILABLE))$/u.test(error.message) ? error.message : "TASK_HELPER_UNAVAILABLE",
         }));
       });
       if (!admitted) return { status: "skipped", reason: "TASK_HELPER_NO_SPARE_SLOT", admitted };

@@ -95,6 +95,8 @@ const FactoryTeamSetup = lazy(async () => {
 });
 const ProjectSearch = lazy(() => import("./ProjectSearch.js"));
 const ProjectCodeWorkspace = lazy(() => import("./ProjectCodeWorkspace.js"));
+import type { OverviewPage } from "./ProjectOverview.js";
+const ProjectOverview = lazy(() => import("./ProjectOverview.js"));
 const ChatroomWorkspace = lazy(() => import("./ChatroomWorkspace.js"));
 
 export interface AgentTeamWorkspaceProps {
@@ -206,9 +208,12 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     setLocalRecentsOpen(open);
     onRecentsOpenChange?.(open);
   }, [onRecentsOpenChange]);
+  const [overview, setOverview] = useState<OverviewPage>();
+  const overviewConnection = providerAccountBootstrap ?? commands.b;
+  const openOverview = () => setOverview("health");
   const [searching, setSearching] = useState(false);
   const [messageTarget, setMessageTarget] = useState<{ id: string }>();
-  const otherDialogOpen = searching || recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined ||
+  const otherDialogOpen = overview !== undefined || searching || recentsOpen || settingsOpen || phone.open || editor !== undefined || projectEditor !== undefined || connectingAgent !== undefined ||
     projectImport.opened;
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const dialogOpen = menuOpen || viewMenuOpen || otherDialogOpen;
@@ -230,7 +235,8 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   });
   const setupShown = screen === "setup" && !sidebar.codeActive;
   const { loadingClosedTasks, loadingAgentHistory } = useWorkspaceReadViews({
-    projection, observe: commands.observeReadViews, searching, sidebar, workspaceTabs, channel: activeChannel.kind,
+    projection, observe: commands.observeReadViews, searching: searching || overview === "releases",
+    overview: overview === "health" || overview === "releases", sidebar, workspaceTabs, channel: activeChannel.kind,
     workspace: screen === "workspace", teamSetup: setupShown && agents.length > 0,
     detailAvailable: manager !== undefined && !contextual.collapsed, showProvisional,
   });
@@ -371,6 +377,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     ...(workspaceLaunched ? {
       projectChat: () => selectWorkspaceChannel({ kind: "command" }),
       work: openWork,
+      ...(!setupShown && overviewConnection ? { overview: openOverview } : {}),
       memory: openMemory,
     } : {}),
   };
@@ -461,7 +468,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   };
   // ADR-409: views on every screen; setup has no actions or raised view.
   const toolbar = (
-    <WorkspaceToolbar projectName={projectName} actions={!setupShown} view={setupShown ? undefined : sidebar.views.view}
+    <WorkspaceToolbar projectName={projectName} {...(overviewConnection ? { onOverview: openOverview } : {})} actions={!setupShown} view={setupShown ? undefined : sidebar.views.view}
       onViewChange={(next) => setupShown && next === "chat" ? launchWorkspace() : sidebar.views.onViewChange(next)}
       available={manager !== undefined} panelOpen={panel.open}
       projectSuspended={projectSuspended} projectResuming={projectResuming}
@@ -566,6 +573,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         onResume={canSend && projectSuspended ? onResumeProject : undefined} resuming={projectResuming} outgoing={canSend ? outgoingMessages : undefined}
         conversation={conversation} manager={manager} consultants={consultants} />}><FactoryWorkspaceChat
         showHeader={false}
+        onWorkflows={overviewConnection && activeChannel.kind === "command" ? () => setOverview("workflows") : undefined}
         imagePreviewsDisabled={imagePreviewsDisabled}
         key={chatPositionKey}
         scrollRestoration={{ key: chatPositionKey, positions: chatScrollPositions.current }}
@@ -722,6 +730,18 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         </CodeReviewContext.Provider>
       </main>
 
+      {overview && overviewConnection && <Suspense fallback={<div role="status">Opening project overview…</div>}>
+        <ProjectOverview key={JSON.stringify([project, projection.scope.authorizationGeneration])}
+          page={overview} onPage={setOverview} projection={projection} projectName={projectName} connection={overviewConnection}
+          suspended={!!projectSuspended} stale={!!projectControlsUnavailable} readiness={autonomousObservations}
+          onClose={() => setOverview(undefined)} onSettings={openAppSettings} onTeam={showTeamSetup}
+          onWork={openWork} onUsage={openUsage} onChange={change => openDetailTab(gitChangesTab(change))}
+          onTask={task => openDetailTab(workItemTab(task.id, task.key, task.title))}
+          draftSource={draftSource} onCompose={() => {
+            selectWorkspaceChannel({ kind: "command" }); sidebar.showChat();
+            requestAnimationFrame(() => document.getElementById("manager-message")?.focus());
+          }} />
+      </Suspense>}
       {searchDialog}{workspaceDialogs}
       {projectImport.chooser}
       {journey.launch}

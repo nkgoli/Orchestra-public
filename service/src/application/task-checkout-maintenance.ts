@@ -44,6 +44,7 @@ export class TaskCheckoutMaintenance {
   #run: Promise<void> | undefined;
   #controller: AbortController | undefined;
   #nextProjectId: string | undefined;
+  readonly #requestedProjects = new Set<string>();
   readonly #lastWorkspace = new Map<string, string>();
   #warned = false;
 
@@ -57,8 +58,9 @@ export class TaskCheckoutMaintenance {
   }
 
   /** Ordinary hints keep cadence. An explicit human hint schedules one early pass, never a second worker. */
-  requestSweep(options: { readonly immediate?: boolean } = {}): void {
+  requestSweep(options: { readonly immediate?: boolean; readonly projectId?: string } = {}): void {
     if (this.#closed) return;
+    if (options.immediate && options.projectId !== undefined) this.#requestedProjects.add(options.projectId);
     this.#started = true;
     if (!options.immediate) { this.#arm(); return; }
     if (this.#run !== undefined) { this.#immediateAfterRun = true; return; }
@@ -114,7 +116,9 @@ export class TaskCheckoutMaintenance {
     this.#warned = false;
     const controller = new AbortController();
     this.#controller = controller;
-    const run: Promise<void> = Promise.resolve().then(() => this.#pass(controller.signal)).catch(error => {
+    const project = this.#requestedProjects.values().next().value;
+    if (project !== undefined) this.#requestedProjects.delete(project);
+    const run: Promise<void> = Promise.resolve().then(() => this.#pass(controller.signal, project)).catch(error => {
       if (!controller.signal.aborted) this.#warn(error);
     }).finally(() => {
       if (this.#run !== run) return;
@@ -122,7 +126,7 @@ export class TaskCheckoutMaintenance {
       this.#controller = undefined;
       const immediate = this.#immediateAfterRun;
       this.#immediateAfterRun = false;
-      this.#arm(immediate);
+      this.#arm(immediate || this.#requestedProjects.size > 0);
     });
     this.#run = run;
   }
@@ -149,22 +153,23 @@ export class TaskCheckoutMaintenance {
     if (after === undefined || Date.parse(after) < Date.parse(selected)) throw new Error("TASK_CHECKOUT_MAINTENANCE_POLICY_CHANGED");
   }
 
-  async #pass(signal: AbortSignal): Promise<void> {
+  async #pass(signal: AbortSignal, requestedProject?: string): Promise<void> {
     if (signal.aborted) return;
     const cutoff = this.#cutoff();
     if (cutoff === undefined) return;
     const budget = this.options.batchSize();
     if (!Number.isSafeInteger(budget) || budget < 1) throw new Error("TASK_CHECKOUT_MAINTENANCE_BATCH_INVALID");
-    const projects = [...new Set(await this.options.projectIds(signal))];
+    const registered = [...new Set(await this.options.projectIds(signal))];
+    const projects = requestedProject === undefined ? registered : registered.filter(id => id === requestedProject);
     if (signal.aborted || projects.length === 0) return;
-    for (const key of this.#lastWorkspace.keys()) if (!projects.includes(key)) this.#lastWorkspace.delete(key);
+    for (const key of this.#lastWorkspace.keys()) if (!registered.includes(key)) this.#lastWorkspace.delete(key);
     const first = Math.max(0, projects.indexOf(this.#nextProjectId ?? ""));
     let attempts = 0;
     for (let offset = 0; offset < projects.length && attempts < budget; offset++) {
       if (signal.aborted) return;
       const index = (first + offset) % projects.length;
       const projectId = projects[index]!;
-      this.#nextProjectId = projects[(index + 1) % projects.length];
+      if (requestedProject === undefined) this.#nextProjectId = projects[(index + 1) % projects.length];
       let workspaces: readonly { readonly workspaceId: string }[];
       try { workspaces = await this.options.eligible(projectId, cutoff, signal); }
       catch (error) { if (!signal.aborted) this.#warn(error); continue; }

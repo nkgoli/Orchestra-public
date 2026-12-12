@@ -16,6 +16,7 @@ export interface ApplicationMenuActions {
   readonly settings?: () => void;
   readonly projectChat?: () => void;
   readonly work?: () => void;
+  readonly overview?: () => void;
   readonly memory?: () => void;
   readonly appearance?: () => void;
   readonly support?: () => void;
@@ -38,7 +39,7 @@ export interface ApplicationMenuExtra {
 const MENUS = [
   { label: "File", items: [["newProject", "New project"], ["openFolder", "Open folder…"], ["importProject", "Import…"], ["recentProjects", "Recent projects"]] },
   { label: "Edit", items: [["teamSetup", "Team setup"], ["settings", "Settings…"]] },
-  { label: "View", items: [["projectChat", "Project Chat"], ["work", "Work"], ["memory", "Memory"], ["appearance", "Appearance…"]] },
+  { label: "View", items: [["projectChat", "Project Chat"], ["work", "Work"], ["overview", "Project overview…"], ["memory", "Memory"], ["appearance", "Appearance…"]] },
   { label: "Help", items: [["support", "Data & support…"], ["applicationInfo", "Application information"], ["shortcuts", "Menu keyboard shortcuts"]] },
 ] as const;
 

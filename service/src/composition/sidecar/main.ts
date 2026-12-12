@@ -144,6 +144,7 @@ async function startReadySidecar() {
   let customModelBinding: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["customModelBinding"];
   let publicActivity: AgentPublicActivityObserverPort | undefined;
   let captureUsage: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onUsage"];
+  let assertProjectBudget: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["assertProjectBudget"];
   let providerRequestLimit: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimit"];
   let providerRequestLimitScope: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimitScope"];
   let terminalSubmissions: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["terminalSubmissions"];
@@ -251,6 +252,10 @@ async function startReadySidecar() {
       providerAdapterLauncher, providerAdapterExecutable: process.execPath,
       captureUsage: observation => captureUsage?.(observation),
       capturePlanUsage: (runtimeKind, report) => planUsage.record(runtimeKind, report),
+      assertProjectBudget: async binding => {
+        if (!assertProjectBudget) throw new Error("PROJECT_BUDGET_UNAVAILABLE");
+        return assertProjectBudget(binding);
+      },
       providerRequestLimit: async () => {
         if (providerRequestLimit === undefined) throw new Error("PROVIDER_REQUEST_SETTINGS_UNAVAILABLE");
         return providerRequestLimit();
@@ -441,6 +446,7 @@ async function startReadySidecar() {
         providerCredentialBinding = context.providerCredentialBinding;
         customModelBinding = context.customModelBinding;
         captureUsage = context.captureUsage;
+        assertProjectBudget = context.assertProjectBudget;
         providerRequestLimit = context.providerRequestLimit;
         providerRequestLimitScope = context.providerRequestLimitScope;
         terminalSubmissions = context.terminalSubmissions;
@@ -466,6 +472,7 @@ async function startReadySidecar() {
         limits: context.limits,
         blockedMcpServers: context.blockedMcpServers,
         assertExecutionRunning: context.assertExecutionRunning,
+        assertHelperBudget: (projectId, taskId) => context.assertProjectBudget({ tenantId: "local", projectId, taskId }),
         now: context.now,
         diagnostics,
         agentBridge: context.agentBridge,
@@ -614,6 +621,7 @@ async function discoverInstalledAgentRuntime(input: {
   readonly captureUsage: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onUsage"];
   /** ADR-496: the plan usage windows agents' own accounts report during their turns. */
   readonly capturePlanUsage?: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onPlanUsage"];
+  readonly assertProjectBudget: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["assertProjectBudget"];
   readonly providerRequestLimit: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimit"];
   readonly providerRequestLimitScope: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimitScope"];
   readonly terminalSubmissions: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["terminalSubmissions"];
@@ -713,6 +721,7 @@ async function discoverInstalledAgentRuntime(input: {
       verifyPackage: input.verifyPackage,
       ...(input.captureUsage === undefined ? {} : { onUsage: input.captureUsage }),
       ...(input.capturePlanUsage === undefined ? {} : { onPlanUsage: input.capturePlanUsage }),
+      ...(input.assertProjectBudget === undefined ? {} : { assertProjectBudget: input.assertProjectBudget }),
       ...(input.providerRequestLimit === undefined ? {} : { providerRequestLimit: input.providerRequestLimit }),
       ...(input.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: input.providerRequestLimitScope }),
       limits: input.limits,

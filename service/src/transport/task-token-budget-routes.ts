@@ -21,6 +21,7 @@ export interface TaskTokenBudgetContinueResult {
 }
 
 export interface TaskTokenBudgetRouteDependencies {
+  readonly projectBudget?: Pick<import("../application/index.js").ProjectBudgetService, "read" | "set">;
   readonly budget: {
     settings(): Promise<TaskTokenBudgetSettings>;
     updateSettings(command: { readonly subjectId: string; readonly correlationId: string; readonly idempotencyKey: string;
@@ -56,6 +57,25 @@ export function registerTaskTokenBudgetRoutes(server: FastifyInstance, dependenc
     minimumExecutionRequestLimit: MIN_EXECUTION_REQUEST_LIMIT,
     maximumExecutionRequestLimit: MAX_EXECUTION_REQUEST_LIMIT,
   });
+  const projectBudget = dependencies.projectBudget;
+  if (projectBudget) {
+    const projectScope = async (request: FastifyRequest) => {
+      const { projectId } = object(request.params);
+      if (!identifier(projectId) || Object.keys(object(request.query ?? {})).length) throw invalid();
+      await authorize(request, projectId as string);
+      return { tenantId: request.orchestraAuth.tenantId, projectId: projectId as string };
+    };
+    server.get("/projects/:projectId/budget", async request => projectBudget.read(await projectScope(request)));
+    server.put("/projects/:projectId/budget", async request => {
+      const scope = await projectScope(request);
+      const body = object(request.body);
+      keys(body, ["expectedVersion", "idempotencyKey", "tokenLimit", "costLimitCents", "reset"]);
+      if (!Number.isSafeInteger(body.expectedVersion) || typeof body.reset !== "boolean") throw invalid();
+      return projectBudget.set(scope, { subjectId: request.orchestraAuth.subjectId, idempotencyKey: replayKey(request, body),
+        expectedVersion: body.expectedVersion as number, tokenLimit: body.tokenLimit,
+        costLimitCents: body.costLimitCents, reset: body.reset });
+    });
+  }
   server.get("/settings/token-budget", async (request) => {
     await authorize(request);
     return settingsView(await dependencies.budget.settings());

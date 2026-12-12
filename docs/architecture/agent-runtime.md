@@ -63,6 +63,19 @@ When a Task update wakes the Agent, the current owner, Task version and reason f
 
 On startup and reconnect, readiness is specific to the provider and the machine running it. Another machine becoming ready cannot resume a turn on this one. Local model capacity is shared across projects using the same server.
 
+## Knowledge and execution planning
+
+Open **Project overview → Knowledge & planning** to inspect the project's current observations. **Refresh** reads saved state on this computer. Opening this view never scans the repository, starts a model or changes work.
+
+- Architecture comes from current diagrams and their component references.
+- Decisions include accepted requirements and completed decision Tasks. Constraints and configured project checks describe conventions.
+- Open blockers, failed checks and evidence that no longer matches its check version appear under known issues.
+- With the built-in memory provider, short notes with keys starting with `architecture-`, `decision-`, `convention-` or `issue-` can supply additional context. Notes retain their source and verification status. A disputed note enters an Agent's brief only through an explicit citation or a query match. A resolved Task's issue note leaves the current brief. Files and reports remain available through their existing retrieval tools.
+
+The Agent gets a compact version made from the latest records on each coordination turn. Explicit citations and relevant matches take precedence over standing notes. The service omits optional suggestions first when space is tight.
+
+**Execution plan** proposes a batch of independent Tasks using priority, dependent counts and available slots. It checks prerequisites, current ownership, declared paths, local model waits and review boundaries. A paused owner, inactive project or known runtime problem also appears as a wait. Select a Task to open its details. A missing or conflicting source limits the suggestion. Suggestions reserve no resources. The Agent still decides what to start, and normal dispatch checks still apply.
+
 ## Tools by role
 
 Orchestra serves each role a different set of tools over MCP. A tool call is a typed command: it is validated, recorded and refused with a reason when it isn't allowed.
@@ -108,7 +121,7 @@ Agents can't grant themselves authority. A subagent can't create Tasks, and no a
 | Longest agent turn | 24 hours | **Settings → Limits** |
 | Shell command timeout | 120 seconds | **Settings → Limits** |
 | Subagent starting brief | 64 KiB | **Settings → Limits** |
-| Token budgets | Per model | **Settings → Token budget** |
+| Token budgets | Per execution and per project | **Settings → Token budget** |
 
 See [Limits](../reference/limits.md) for the complete list.
 

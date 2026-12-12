@@ -6,6 +6,18 @@ export class FakeUsageTelemetryStore {
     if (this.records.some((existing) => existing.id === record.id)) return;
     this.records.push(structuredClone(record));
   }
+  /** Same inclusive accounting as the local meter, scoped by tenant and project. */
+  projectSpend(tenantId, projectId) {
+    const result = { tokens: 0, microUsd: 0, unpriced: 0 };
+    for (const record of this.records) {
+      if (record.tenantId !== tenantId || record.projectId !== projectId) continue;
+      result.tokens += (record.inputTokens ?? 0) + (record.outputTokens ?? 0) +
+        (record.cacheWriteTokens ?? 0) + Math.ceil((record.cacheReadTokens ?? 0) / 10);
+      if (record.costUsd == null) result.unpriced++;
+      else result.microUsd += Math.max(0, Math.round(Number(record.costUsd) * 1_000_000));
+    }
+    return result;
+  }
   /** Read a project's records, optionally from a lower measured-at bound. */
   async read({ tenantId, projectId, since }) {
     return this.#sorted().filter((record) => record.tenantId === tenantId && record.projectId === projectId &&

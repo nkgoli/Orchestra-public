@@ -514,6 +514,9 @@ export interface ProjectGitTaskCheckout {
 }
 
 export interface ProjectGitWorkspacePort {
+  /** Private storage diagnostics only. No Git operations, Task hydration or path disclosure to clients. */
+  storageWorkspaceRoot?(projectId: string): Promise<string | undefined>;
+  archivedCheckoutUsage?(projectId: string, signal: AbortSignal): Promise<{ bytes: number; entries: number; partial: boolean }>;
   /** Metadata only: group retained receipts by physical custody, including shared members. */
   listTaskCheckouts?(projectId: string): Promise<readonly ProjectGitTaskCheckout[]>;
   /** Preserve complete files before detaching an unused checkout; uncertainty retains it. */

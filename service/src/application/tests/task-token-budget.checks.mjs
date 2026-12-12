@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { buildHttpServer } from "../../../dist/transport/index.js";
 import { registerTaskTokenBudgetRoutes } from "../../../dist/transport/task-token-budget-routes.js";
-import { TaskTokenBudgetService, withTaskTokenBudget, buildTaskUsage, TASK_USAGE_TURN_LIMIT } from "../../../dist/application/index.js";
+import { ProjectBudgetService, TaskTokenBudgetService, withTaskTokenBudget, buildTaskUsage, TASK_USAGE_TURN_LIMIT } from "../../../dist/application/index.js";
 import { parseTaskExecution } from "@orchestra/schemas/wire/task-execution";
 import { readTaskExecution } from "../../../dist/application/index.js";
 import { parseTaskUsage, parseTaskTokenBudgetSettings } from "@orchestra/schemas/wire/task-usage";
@@ -35,11 +35,56 @@ function fixture(executionStartedAt, defaultExecutionRequestLimit) {
     taskId: scope.taskId, attemptId: "attempt-1", provider: "claude", model: "m", measuredAt: `2026-09-23T00:00:${String(id).padStart(2, "0")}.000Z`,
     inputTokens: tokens, outputTokens: 0, cacheReadTokens: 0, totalTokens: tokens, costUsd: null, costProvenance: "unknown", ...extra });
   const command = (key) => ({ subjectId: "human", correlationId: `correlation-${key}`, idempotencyKey: key });
-  return { budget, events, usage, spend, command };
+  const projectBudget = new ProjectBudgetService({ events, usage,
+    now: () => "2026-09-23T00:00:00.000Z", nextId: () => `project-budget-${++id}` });
+  return { budget, projectBudget, events, usage, spend, command };
 }
 
 /** Verify defaults, weighting, limits, grants and the typed pause outcome. */
 export async function verifyBudgetService() {
+  await assertContractCase("FR-COST-003: shared project spend survives retries, edits and replay while other projects stay independent", async () => {
+    const f = fixture();
+    f.spend(800_000, { costUsd: "105.000000" }); // historical spend predates opt-in
+    const save = (key, expectedVersion, tokenLimit, costLimitCents, reset = false) =>
+      f.projectBudget.set(scope, { ...f.command(key), expectedVersion, tokenLimit, costLimitCents, reset });
+    const enabled = await save("enable", 0, 500, 125);
+    assert.equal(enabled.tokens, 0);
+    assert.equal(enabled.microUsd, 0);
+    f.spend(100, { taskId: "manager", cacheReadTokens: 11, costUsd: "0.300000" });
+    f.spend(150, { taskId: "task:other", attemptId: "helper", costUsd: "0.949999" });
+    f.spend(100, { attemptId: "retry" });
+    f.spend(900, { projectId: "project-2" });
+    f.spend(900, { tenantId: "other" });
+    const snapshot = await f.projectBudget.read(scope);
+    assert.equal(snapshot.tokens, 352);
+    assert.equal(snapshot.microUsd, 1249999);
+    assert.equal(snapshot.unpriced, 1);
+    assert.equal(snapshot.reached, false);
+    await f.projectBudget.assertAvailable(scope);
+    f.spend(1, { taskId: "task:other", costUsd: "0.000001" });
+    assert.equal((await f.projectBudget.read(scope)).reached, true);
+    const gated = withTaskTokenBudget({ async execute() { assert.fail("should not start"); },
+      async continue() { assert.fail("should not continue"); },
+      async prepareRetry() { assert.fail("should not prepare"); } }, f.budget, "local", f.projectBudget);
+    const input = { projectId: scope.projectId, workItemId: scope.taskId, workItem: { id: scope.taskId } };
+    await Promise.all([gated.execute(input), gated.continue(input), gated.prepareRetry(input)].map(call =>
+      assert.rejects(call, error => executionFailureOf(error)?.cause === "PROJECT_BUDGET_REACHED" &&
+        !executionFailureRetryable(executionFailureOf(error)))));
+    await f.projectBudget.assertAvailable({ ...scope, projectId: "project-2" });
+    assert.equal((await save("raise", 1, 354, null)).tokens, 353, "edits keep all prior usage");
+    f.spend(1);
+    assert.equal((await f.projectBudget.read(scope)).reached, true, "token limit works without USD");
+    const reset = await save("reset", 2, 354, null, true);
+    assert.equal(reset.tokens, 0);
+    f.spend(10);
+    assert.equal((await save("reset", 2, 354, null, true)).tokens, 10, "a duplicate reset cannot erase later usage");
+    await assert.rejects(save("other", 2, 354, null, true), /PROJECT_BUDGET_CHANGED/);
+    await assert.rejects(save("invalid", 3, 354, -1), /PROJECT_BUDGET_INVALID/);
+    const edits = await Promise.allSettled([save("edit-a", 3, 400, null), save("edit-b", 3, 500, null)]);
+    assert.equal(edits.filter(edit => edit.status === "fulfilled").length, 1, "one writer owns the version");
+    assert.equal((await f.usage.read(scope)).length, 7, "a reset keeps historical telemetry");
+  });
+
   await assertContractCase("P10LIMITGUIDANCETOKENS-01/FR-COST-003: a 10M default, weighted spend, a configurable limit and human grants", async () => {
     const f = fixture();
     assert.deepEqual(await f.budget.settings(), { version: 0, taskTokenLimit: DEFAULT_TASK_TOKEN_LIMIT, executionRequestLimit: 500,
@@ -272,7 +317,7 @@ export async function verifyRoutes() {
       requestIds: { nextId: () => "request:1" }, correlationIds: { nextId: () => "correlation:1" },
       registerRoutes(instance) {
         registerTaskTokenBudgetRoutes(instance, {
-          budget: f.budget,
+          budget: f.budget, projectBudget: f.projectBudget,
           async taskExecution(projectId, taskId) {
             return { projectId, taskId, partial: false, helpers: [] };
           },
@@ -291,6 +336,19 @@ export async function verifyRoutes() {
       },
     });
     t.after(() => server.close());
+    const url = "/projects/project-1/budget";
+    const edit = { tokenLimit: 5_000, costLimitCents: 600, reset: false, expectedVersion: 0, idempotencyKey: "budget-edit" };
+    const saveBudget = (payload = edit, headers = { "idempotency-key": edit.idempotencyKey }) =>
+      server.inject({ method: "PUT", url, payload, headers });
+    assert.equal((await server.inject({ method: "GET", url })).json().version, 0);
+    assert.equal((await server.inject({ method: "GET", url: "/projects/other/budget" })).statusCode, 404);
+    assert.ok([403, 404].includes((await saveBudget(edit, { authorization: "Bearer agent", "idempotency-key": edit.idempotencyKey })).statusCode));
+    assert.equal((await saveBudget(edit, { "idempotency-key": "unrelated" })).statusCode, 400);
+    assert.equal((await saveBudget({ ...edit, costLimitCents: 1.5 })).statusCode, 400);
+    assert.equal((await saveBudget({ ...edit, tokens: 0 })).statusCode, 400);
+    assert.equal((await saveBudget()).json().version, 1);
+    assert.equal((await saveBudget()).json().version, 1);
+    assert.equal((await server.inject({ method: "GET", url })).json().projectId, scope.projectId);
     const settings = await server.inject({ method: "GET", url: "/settings/token-budget" });
     assert.equal(settings.statusCode, 200, settings.body);
     assert.equal(settings.json().taskTokenLimit, 10_000_000);

@@ -190,6 +190,25 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       withMutation: (root, action) => this.#exclusive(`checkout:${root}`, action) });
   }
 
+  /** Use only the existing, service-owned binding. A storage read must not contact Git or restore an old checkout. */
+  async storageWorkspaceRoot(projectId: string): Promise<string | undefined> {
+    return (await this.#storedBinding(projectId))?.workspaceRoot;
+  }
+
+  /** Count each shared checkout once. An unreadable receipt can never be taken for a zero-byte archive. */
+  async archivedCheckoutUsage(projectId: string, signal: AbortSignal) {
+    const usage = { bytes: 0, entries: 0, partial: false };
+    if (!await this.#storedBinding(projectId)) return usage;
+    for (const id of (await this.#checkoutGroups(projectId, signal)).keys()) {
+      signal.throwIfAborted();
+      try {
+        const bytes = await this.#checkoutArchive.savedBytes(id);
+        if (bytes !== undefined) { usage.bytes += bytes; usage.entries++; }
+      } catch { usage.partial = true; }
+    }
+    return usage;
+  }
+
   /** Enumerate private membership receipts without walking, hashing or restoring project files. */
   async listTaskCheckouts(projectId: string): Promise<readonly ProjectGitTaskCheckout[]> {
     const groups = await this.#checkoutGroups(projectId);
@@ -300,11 +319,12 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   }
 
   /** Private metadata is the only authority for an archive's physical directory and memberships. */
-  async #checkoutGroups(projectId: string): Promise<Map<string, ProjectGitTaskCheckout & StoredTaskWorkspace>> {
+  async #checkoutGroups(projectId: string, signal?: AbortSignal): Promise<Map<string, ProjectGitTaskCheckout & StoredTaskWorkspace>> {
     const binding = await this.#requireBinding(projectId), groups = new Map<string, ProjectGitTaskCheckout & StoredTaskWorkspace>();
     const directory = join(this.#projectState(projectId), "tasks");
     const files = await readdir(directory).catch(error => { if (error.code === "ENOENT") return []; throw error; });
     for (const file of files) {
+      signal?.throwIfAborted();
       if (!/^[a-f0-9]{64}\.workspace\.json$/u.test(file)) continue;
       const raw = object(await readJsonIfPresent(join(directory, file)));
       if (typeof raw["workItemId"] !== "string" || file !== `${safeKey(raw["workItemId"])}.workspace.json`) fail("PROJECT_GIT_METADATA_INVALID");

@@ -248,7 +248,7 @@ export function compileConsultantProjectBaseline(
   const memorySelection = selectRelevantProjectMemory(
     project.projectMemory.filter(({ recordId, factKind, version }) => !covered.has(recordId) &&
       (factKind !== "plan" && factKind !== "requirementSet" || accepted.get(recordId) === version)),
-    query, limits, new Set([...task.decisionAndSourceRefs, ...(task.requirementRefs ?? []), ...accepted.keys()]));
+    query, limits, new Set([...task.decisionAndSourceRefs, ...(task.requirementRefs ?? []), ...accepted.keys()]), project.jira.items);
   const fullArtifactRoutes = [
     ...requirementSets.map(({ id }) => `requirement-set:${id}`),
     ...selectedPlanVersions.map(({ id }) => `plan-version:${id}`),

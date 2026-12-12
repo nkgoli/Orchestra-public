@@ -17,3 +17,16 @@ export function parseProjectArchiveExportReceipt(value: unknown, projectId?: str
 export function parseProjectArchiveImportPreview(value: unknown): ProjectArchiveImportPreviewView;
 /** Validate an import receipt for the previewed project. */
 export function parseProjectArchiveImportReceipt(value: unknown, projectId?: string): ProjectArchiveImportReceiptView;
+
+/** On-demand, content-free measurements. Shared storage is separate from a project's logical archive bytes. */
+export const projectStorageCategories: readonly ["artifacts", "git", "archives", "checkouts", "archiveStore"];
+export type ProjectStorageCategory = (typeof projectStorageCategories)[number];
+export interface ProjectStorageView {
+  readonly projectId: string;
+  readonly category: ProjectStorageCategory;
+  readonly bytes: number;
+  readonly entries: number;
+  readonly partial: boolean;
+  readonly cleanupAfterHours: number;
+}
+export function parseProjectStorage(value: unknown, projectId: string, category: ProjectStorageCategory): ProjectStorageView;

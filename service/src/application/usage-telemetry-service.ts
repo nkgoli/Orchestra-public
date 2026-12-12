@@ -38,7 +38,7 @@ export class UsageTelemetryService {
   /** Normalize and persist one provider response body; a capture failure is swallowed. */
   capture(context: UsageCaptureContext, raw: unknown): void {
     try {
-      const measurement = normalizeProviderUsage(context.provider, raw, context.pricing);
+      const measurement = normalizeProviderUsage(context.provider, raw, context.pricing, context.model);
       this.#persist(context, measurement);
     } catch {
       // Telemetry is evidence about the path, never part of the path's authority.
@@ -51,7 +51,7 @@ export class UsageTelemetryService {
     event: Parameters<typeof normalizeUsageEvent>[1],
   ): void {
     try {
-      this.#persist(context, normalizeUsageEvent(context.provider, event));
+      this.#persist(context, normalizeUsageEvent(context.provider, event, context.model));
     } catch {
       // Telemetry is evidence about the path, never part of the path's authority.
     }

@@ -13,6 +13,7 @@ export {
   PROJECT_AGENT_TOOL_SERVERS_AGGREGATE_TYPE,
   type ProjectAgentToolServer, type ProjectAgentToolsView, type TaskAgentToolCall, type TaskAgentToolCallsView,
 } from "./project-agent-tools.js";
+export { ProjectLibrary } from "./project-library.js";
 export { ProjectToolApproval } from "./project-tool-approval.js";
 export {
   RequestUndoService, REQUEST_UNDO_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE, recordScope,
@@ -474,6 +475,8 @@ export {
   TASK_CONTEXT_SECTIONS,
 } from "./consultant-task-context-view.js";
 export { taskPredecessors } from "./task-predecessors.js";
+export { taskPlanningHolds } from "./project-execution-plan.js";
+export { projectIntelligence } from "./project-intelligence.js";
 export { selectRelevantProjectMemory } from "./relevant-project-memory.js";
 export { managerMergeRepairGuidance } from "./manager-merge-repair-guidance.js";
 export { ManagedTaskLifecycleService, TaskResultMergeBlockedError, TaskDependencyEndedError } from "./managed-task-lifecycle-service.js";
@@ -522,6 +525,7 @@ export { projectReviewSpend } from "./phase-forecast.js";
 export type { WorkPlanPhaseForecast, WorkPlanReviewSpend } from "./phase-forecast.js";
 export { UsageTelemetryService } from "./usage-telemetry-service.js";
 export type { UsageCaptureContext } from "./usage-telemetry-service.js";
+export { ProjectBudgetService } from "./project-budget.js";
 export { TaskTokenBudgetService, budgetReached, TASK_TOKEN_GRANT_AGGREGATE_TYPE } from "./task-token-budget-service.js";
 export type { TaskTokenBudgetCommand, TaskTokenBudgetScope, TaskTokenTurnGuard } from "./task-token-budget-service.js";
 export { withTaskTokenBudget } from "./task-token-budget-executor.js";

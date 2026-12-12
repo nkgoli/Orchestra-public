@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseCockpitProjection } from "@orchestra/schemas/wire";
@@ -118,11 +118,61 @@ export async function verifyContract() {
     const checks = await a.call("PUT", "/projects/moving/checks", { expectedVersion: 0, idempotencyKey: "checks-1",
       settings: { commands: [{ name: "Unit tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 10 } }, { "idempotency-key": "checks-1" });
     assert.equal(checks.status, 200, JSON.stringify(checks.body));
+    const library = { workflows: [{ id: "review", name: "Review", instructions: "Report the checks." }],
+      releases: [{ candidateId: "candidate:1", commitSha: "a".repeat(40), releaseSha: "b".repeat(40),
+        pushed: "main", deployed: "test rollout", productionVerified: "" }] };
+    for (const [kind, items] of Object.entries(library)) {
+      const key = "library-" + kind;
+      const result = await a.call("PUT", "/projects/moving/library/" + kind, { items, expectedVersion: 0, idempotencyKey: key },
+        { "idempotency-key": key });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(result.body.items, items);
+    }
     const upload = await fetch(`${a.base}/projects/moving/chat-attachments`, { method: "POST", body: Buffer.from("level one\n"),
       headers: { "x-orchestra-session": a.runtime.sessionToken, "content-type": "application/octet-stream", "x-orchestra-file-name": "notes.txt",
         "x-orchestra-idempotency-key": "attachment-1" } });
     assert.equal(upload.status, 201, `upload: ${await upload.clone().text()}`);
     const folder = (await a.custody.readProject("moving")).workspaceRoot;
+    // A measurement asks only for a category. Unregistered projects, hidden paths, links and other
+    // projects' artifacts cannot be turned into a directory or file-size oracle.
+    const storage = "/projects/moving/storage";
+    const query = category => a.call("GET", storage + "?category=" + category);
+    assert.equal((await fetch(a.base + storage + "?category=git")).status, 401);
+    assert.equal((await a.call("GET", "/projects/unknown/storage?category=git")).status, 404);
+    assert.equal((await query("git&path=other")).status, 400);
+    assert.equal((await query("unknown")).status, 400);
+    const artifacts = await query("artifacts");
+    assert.equal(artifacts.status, 200, JSON.stringify(artifacts.body));
+    assert.equal(artifacts.body.partial, false);
+    assert.ok(artifacts.body.bytes > 0);
+    const installed = join(rootA, "workspaces", "autonomous", createHash("sha256").update("moving").digest("hex").slice(0, 24), "project-output");
+    assert.equal(existsSync(installed), false, "no new output store from a read");
+    await mkdir(installed, { recursive: true });
+    await writeFile(join(installed, "file"), "1234567");
+    const unrelated = join(rootA, "workspaces", "autonomous", "another-project", "project-output");
+    await mkdir(unrelated, { recursive: true });
+    await writeFile(join(unrelated, "file"), "unrelated");
+    assert.equal((await query("artifacts")).body.bytes, artifacts.body.bytes + 7);
+    assert.ok((await query("git")).body.bytes > 0);
+    assert.equal((await query("archives")).body.entries, 0);
+    const checkouts = join(folder, ".orchestra", "workspaces", "@storage");
+    await mkdir(checkouts, { recursive: true });
+    await writeFile(join(checkouts, "test.txt"), "abc");
+    await writeFile(join(carried, "outside.txt"), "forbidden");
+    const link = join(checkouts, "external");
+    await symlink(carried, link, "junction");
+    const usage = await query("checkouts");
+    assert.deepEqual(usage.body, { projectId: "moving", category: "checkouts", entries: 1, bytes: 3, partial: true,
+      cleanupAfterHours: artifacts.body.cleanupAfterHours });
+    await unlink(link);
+    await rm(checkouts, { recursive: true });
+    assert.equal((await query("checkouts")).body.partial, false);
+    const cleanup = instanceId => a.call("POST", storage + "/cleanup", { instanceId, idempotencyKey: "cleanup-once" }, { "idempotency-key": "cleanup-once" });
+    assert.equal((await cleanup("different-service")).status, 409);
+    const requested = await cleanup(a.runtime.instanceId);
+    assert.equal(requested.status, 202, JSON.stringify(requested.body));
+    assert.deepEqual(requested.body, { projectId: "moving", status: "queued" });
+    assert.deepEqual(await cleanup(a.runtime.instanceId), requested);
     await writeFile(join(folder, "draft.md"), "not yet\n");
     const blocked = await a.call("GET", "/projects/moving/archive/readiness");
     assert.deepEqual(parseProjectArchiveReadiness(blocked.body, "moving").blockers.map(({ code }) => code), ["PROJECT_ARCHIVE_UNCOMMITTED_CHANGES"],
@@ -196,6 +246,11 @@ export async function verifyContract() {
     // Everything arrived: the plan, the spend, the attachment and the code, with checks off and machine bindings gone.
     const planB = parseCockpitProjection((await b.call("GET", "/client/cockpit?projectId=moving")).body.projection).workHierarchy.plan;
     assert.deepEqual(planB, planA, "the plan arrives exactly as it left");
+    for (const [kind, items] of Object.entries(library)) {
+      const read = await b.call("GET", "/projects/moving/library/" + kind);
+      assert.equal(read.status, 200);
+      assert.deepEqual(read.body, { projectId: "moving", version: 1, collection: kind, items });
+    }
     const usageB = parseUsageDashboard((await b.call("GET", "/projects/moving/usage-dashboard?range=all")).body);
     assert.deepEqual(usageB.totals, usageA.totals, "the measured spend travels");
     assert.deepEqual((await b.call("GET", "/projects/moving/checks")).body.settings.commands, [], "checks arrive turned off");

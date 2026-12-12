@@ -239,6 +239,10 @@ Read those records when needed; do not rewrite them, routine progress or handoff
 another memory record. memory_write is optional, not a completion ritual. Only the agent can supply
 unsubmitted semantic working state through the existing checkpoint facility when useful.
 
+For a reusable project note use an architecture-, decision-, convention- or issue- key
+with a specific subject. Update that same key when the fact changes and cite its
+source revision. These labels help future turns find relevant notes. They grant no
+authority. Recheck evidence when its source or scope changes.
 Save knowledge a later agent would otherwise rediscover: an established interface decision and its
 reason, a reproducible environment constraint, a verified failure cause and workaround, or a durable
 research finding with its scope, limitations and evidence references. Distinguish observed facts

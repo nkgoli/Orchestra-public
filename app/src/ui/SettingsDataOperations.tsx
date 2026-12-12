@@ -1,6 +1,6 @@
 /** Present backup coverage, restore consequences and definition-transfer callbacks with the current destination scope. */
 
-import { memo, useState } from "react";
+import { memo, useState, type ReactNode } from "react";
 import {
   backupKindLabel,
   isCompleteBackup,
@@ -11,6 +11,8 @@ import {
 import type { ScopeDescriptor } from "../core/scope.js";
 
 export interface SettingsDataOperationsProps {
+  readonly projectBackup?: ReactNode;
+  readonly projectStorage?: ReactNode;
   readonly backups: readonly BackupSummary[];
   readonly serviceSchemaVersion: string;
   readonly compareSchema: (left: string, right: string) => number;
@@ -29,6 +31,8 @@ export interface SettingsDataOperationsProps {
  * the ADR-021 §3 shell ports, and the service writes and reads the bytes (§6).
  */
 function SettingsDataOperationsView({
+  projectBackup,
+  projectStorage,
   backups,
   serviceSchemaVersion,
   compareSchema,
@@ -44,7 +48,8 @@ function SettingsDataOperationsView({
 
   return (
     <section className="settings-data" aria-label="Data operations">
-      <section aria-label="Backups">
+      {projectStorage}
+      {projectBackup ?? <section aria-label="Backups">
         <h3>Backups</h3>
         {/* Say what protects the data today instead of showing controls that cannot work. */}
         {!backupAvailable ? (
@@ -160,7 +165,7 @@ function SettingsDataOperationsView({
             );
           })}
         </ul>
-      </section>
+      </section>}
 
       <section aria-label="Project definition">
         <h3>Project definition</h3>

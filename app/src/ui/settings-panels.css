@@ -841,3 +841,15 @@
   .factory-settings--refined .factory-settings__plan-usage-value { text-align: start; }
   .factory-settings--refined .factory-settings__plan-usage meter { grid-row: 3; }
 }
+
+/* Project storage uses the same compact, keyboard-accessible controls as the other data cards. */
+.factory-settings .settings-project-data { display: grid; gap: 12px; min-width: 0; }
+.factory-settings .settings-project-data .settings-data__actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.factory-settings .settings-project-data__usage { display: grid; width: 100%; min-width: 0; margin: 0; }
+.factory-settings .settings-project-data__usage > div {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 8px 0;
+  border-bottom: 1px solid var(--settings-line);
+}
+.factory-settings .settings-project-data__usage dd { margin: 0; font-variant-numeric: tabular-nums; }
+.factory-settings .settings-project-data .factory-recents__archive { min-width: 0; overflow-wrap: anywhere; }
+.factory-settings .settings-project-data .factory-recents__archive footer { flex-wrap: wrap; }

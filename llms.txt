@@ -25,6 +25,7 @@ Key facts:
 
 ## Guides
 
+- [Project overview](docs/guides/project-overview.md) covers project health, knowledge, execution planning, saved workflows and releases.
 - [Team and models](docs/guides/team-and-models.md): set up the Agent and subagent profiles, team roles, providers and Claude Code billing
 - [Working with the Agent](docs/guides/working-with-the-agent.md): requests, attachments, pointing, steering, decisions, Needs you, resuming work and Task timing
 - [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices, pointing and pictures

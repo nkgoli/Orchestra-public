@@ -7,6 +7,7 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 | I want to… | Read |
 | --- | --- |
 | Install Orchestra or build it from source | [Install](get-started/install.md) |
+| Check what needs attention or reuse a workflow | [Project overview](guides/project-overview.md) |
 | Make my first change with the agents | [Your first project](get-started/first-project.md) |
 | Turn an idea into screens, a plan and code | [From idea to plan](get-started/idea-to-plan.md) |
 | Understand who decides what | [How Orchestra works](concepts/how-orchestra-works.md) |
@@ -35,6 +36,8 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 - [Recovery](concepts/recovery.md): automatic retries, the recovery ladder and the controls you have.
 
 ## Guides
+
+- [Project overview](guides/project-overview.md) covers health, knowledge, execution planning, saved workflows and releases.
 
 - [Team and models](guides/team-and-models.md): set up the Agent and subagent profiles, give profiles roles, connect providers, and choose billing and models.
 - [Working with the Agent](guides/working-with-the-agent.md): write requests, attach files, point at what you mean, steer work, answer questions and see where time went.

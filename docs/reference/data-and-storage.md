@@ -14,7 +14,9 @@ The data folder is `%USERPROFILE%\.orchestra`. It sits outside `AppData`, so the
 ├── project-inputs\           Files you attached to messages, per project
 ├── project-reports\          Reports agents delivered, per project
 ├── project-evidence\         Check results and evidence, per project
-├── project-output\           Output revisions delivered by Tasks, per project
+├── workspaces\autonomous\    Agent workspaces and project-output revisions
+├── project-output\           Output revisions for projects without an execution workspace
+├── project-git\              Managed Git records and shared checkout recovery archives
 ├── generated-chat-images\    Images generated for chat, per project
 ├── design-images\            Pictures used in designs
 ├── project-archives\         Archived project data
@@ -60,11 +62,27 @@ Logs in `logs\` are **content-free**: they record identifiers, outcomes and timi
 
 When checkout cleanup has to wait, the diagnostic includes the reason and a short fingerprint for the affected workspace. An unreadable directory, a timeout and an active checkout each have a distinct reason. Orchestra keeps the checkout whenever it cannot confirm that removal is safe.
 
+## Project storage
+
+Open **Settings → Data & support** in the project and select **Measure storage**. Measuring runs only when requested. You can stop it or leave Settings while work continues.
+
+- **Task checkouts and checks** counts working copies managed under the project's `.orchestra` folder.
+- **Inputs and generated files** counts attachments, generated chat images, design renderings, reports, evidence and Task Output revisions.
+- **Managed Git data** counts the project's private repository and its records.
+
+The total estimates file sizes, excluding the project's own source, the shared database and recovery archives. A link, inaccessible folder or file that disappeared during measurement can cause a **Partial** reading. Compression and hard links can reduce actual space used on disk.
+
+**Recovery archives** shows this project's saved checkout sizes before compression. Use **Measure shared archive store** for the compressed files and metadata across all projects. Projects can share the same stored bytes, so those figures do not add to the project total.
+
+Select **Queue safe cleanup** for one background pass over old, unused checkouts in the current project. The worker checks active work, outstanding references and file use before removing a copy. It keeps the checkout when it cannot check, and verifies a restorable archive before removal. A queued pass might find nothing eligible. Measure again later to check the result. See [Limits](limits.md) to change how long closed checkouts stay on disk.
+
 ## Backups
 
-Orchestra saves a copy of its database before an update changes it, and puts the copy back if the update fails. You can't yet make or restore backups in **Settings → Data & support**.
+**Settings → Data & support → Create project backup…** saves a portable `.orchestra-project` file. Let open Tasks and agent turns finish first. Commit your source changes and keep a separate Git copy with the branch and commit shown after export. The backup contains the project's history, Tasks, plan, designs, saved workflows, release notes, recorded usage, inputs, generated chat images, reports, evidence and delivered files. It excludes source code, live checkouts and credentials. Treat it as private project data.
 
-To keep your own copy, quit Orchestra with **Quit Orchestra** from the tray, then copy the whole data folder. Project history lives in `orchestra.db` and the files beside it, so copy the folder rather than the single file. Back up your project folders as you normally would; Git holds their source.
+To recover the project on an installation where it is absent, choose **Restore project backup…** in the same Settings panel, even with no project open. Review the preview and select a clean Git clone containing the recorded branch and commit. Choose **Import** to confirm. The project opens paused. Reconnect providers and review disabled checks before resuming. The import cannot overwrite a registered project or reuse another project's folder. See [Moving a project](../concepts/workspaces-and-git.md).
+
+Orchestra also saves a copy of its database before an update changes it and puts that copy back if the update fails. For an offline copy of all local data, quit Orchestra with **Quit Orchestra** from the tray, then copy the whole data folder. Keep separate backups of your project folders.
 
 ## What leaves your computer
 

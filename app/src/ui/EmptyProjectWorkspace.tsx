@@ -241,6 +241,10 @@ export function EmptyProjectWorkspace({
         <Suspense fallback={<div role="status">Opening Settings…</div>}>
           <FactoryWorkspaceSettings
             initialTab={settingsLanding}
+            {...(projectArchive === undefined ? {} : { archiveControls: {
+              archive: projectArchive, openProject: onSelectProject,
+              knownProject: (projectId: string) => registry.projects.some(({ id }) => id === projectId),
+            } })}
             onChooseImportFile={undefined}
             onClose={closeSettings}
             {...(remoteWorkers === undefined ? {} : { remoteWorkers })}

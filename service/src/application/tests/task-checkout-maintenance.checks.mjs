@@ -44,6 +44,20 @@ function fixture(overrides = {}) {
 }
 
 export async function verifyContract() {
+  await assertContractCase("FR-GIT-001: a Settings cleanup pass stays on its requested project and still validates before archiving", async t => {
+    const f = fixture({ projectIds: async () => ["first", "second"] });
+    t.after(() => f.owner.close());
+    f.owner.start();
+    for (const projectId of ["second", "second", "missing"]) f.owner.requestSweep({ immediate: true, projectId });
+    await f.pass();
+    assert.deepEqual(f.archived, [["second", "one"]]);
+    assert.deepEqual(f.validations.map(([project]) => project), ["second", "second"]);
+    await f.pass();
+    assert.deepEqual(f.archived, [["second", "one"]], "a removed project cannot fall through to another project");
+    assert.equal(f.time.nextDelay(), 1_000);
+    await f.pass();
+    assert.equal(f.archived[1][0], "first", "the ordinary worker keeps its place");
+  });
   await assertContractCase("NFR-REL-001: deferred cleanup identifies the checked workspace without exposing the thrown message", async t => {
     const seen = [];
     const f = fixture({ archive: async () => { throw Object.assign(new Error("private path"), { code: "TASK_CHECKOUT_PROBE_TIMEOUT" }); },

@@ -18,7 +18,7 @@ import {
   requireAssignedProjectAgent,
 } from "../../../../dist/infrastructure/index.js";
 import { AgentExecutionPausedError } from "../../../../dist/application/index.js";
-import { ManagerSessionPreparationError } from "../../../../dist/ports/index.js";
+import { ExecutionFailureError, ManagerSessionPreparationError } from "../../../../dist/ports/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { WorkspaceSnapshotEvidenceBoundError } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import { LocalTaskRuntimeRecoveryStore } from "../../../../dist/infrastructure/runtime/local-task-runtime-recovery-store.js";
@@ -271,7 +271,9 @@ export async function verifyContract() {
       timeoutMs: 38000, signal: controller.signal, assertCurrent() {} };
     const reader = new FakeProjectReadContextBridge(), opened = [], turns = [], closed = [], interrupted = [];
     const entered = Promise.withResolvers(), finish = Promise.withResolvers();
+    let budgetReached = false;
     const create = () => new ProjectTeamCodingAgentExecutor({
+      assertHelperBudget: async () => { if (budgetReached) throw new Error("PROJECT_BUDGET_REACHED"); },
       executionRoot: root, now: () => registered.updatedAt, loadProject: async () => registered, profile,
       parentEnvironment: { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "private",
         ORCHESTRA_MANAGER_COMMANDS: "private", ORCHESTRA_TASK_SCRATCH_DIRECTORY: root, OPENAI_API_KEY: "private" },
@@ -311,6 +313,9 @@ export async function verifyContract() {
     registered.team.consultants = [owner];
     await assert.rejects(executor.analyzeForOwner({ ...input, assertCurrent() { throw new Error("OWNER_CHANGED"); } }), /OWNER_CHANGED/);
     assert.equal(opened.length, 0, "stale calls cannot start a session or consume the position");
+    budgetReached = true;
+    await assert.rejects(executor.analyzeForOwner(input), /PROJECT_BUDGET_REACHED/);
+    budgetReached = false;
     const running = executor.analyzeForOwner(input);
     try {
       await Promise.race([entered.promise, running]);
@@ -2385,7 +2390,7 @@ export async function verifyContract() {
     const turn = new Promise((_resolve, reject) => {
       rejectTurn = reject;
     });
-    let managerTurnCount = 0, held = false;
+    let managerTurnCount = 0, held = false, projectBudgetBlocked = false;
     const interruptStarted = Promise.withResolvers(), finishInterrupt = Promise.withResolvers();
     let interrupts = 0;
     const steeredPrompts = [];
@@ -2413,6 +2418,8 @@ export async function verifyContract() {
 
             // Runs the scripted provider turn and emits its terminal events.
             async runTurn() {
+              if (projectBudgetBlocked) throw new ExecutionFailureError({ version: 1, cause: "PROJECT_BUDGET_REACHED",
+                stage: "admission", effect: "notStarted", recovery: "none", identity: {} });
               managerTurnCount += 1;
               if (managerTurnCount > 1) {
                 throw new Error("CONCURRENT_MANAGER_TURN_REACHED");
@@ -2544,6 +2551,13 @@ export async function verifyContract() {
         "stopping a response opens a fresh ready Manager session",
       );
       assert.deepEqual(await executor.interrupt(command), receipt);
+      projectBudgetBlocked = true;
+      const priorClosed = closed.length;
+      await assert.rejects(executor.decide({ ...request, sourceMessageId: "message:budget-manager",
+        contextReceiptId: "context:budget-manager", contextReceiptHash: "sha256:budget-manager" }), /PROJECT_BUDGET_REACHED/u);
+      assert.equal(executor.observeReadiness(registered.id)?.state, "ready", "budget refusal keeps a healthy Manager ready");
+      assert.equal(closed.length, priorClosed, "admission-only refusals retain the Manager session");
+      projectBudgetBlocked = false;
       held = true;
       await assert.rejects(executor.decide({ ...request, sourceMessageId: "message:held-manager",
         contextReceiptId: "context:held-manager", contextReceiptHash: "sha256:held-manager" }), /AGENT_EXECUTION_PAUSED/u);

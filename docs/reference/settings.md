@@ -11,7 +11,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | Personal | [Personalization](#personalization) | Choose the app's theme on this device. |
 | Agents & tools | [Agents](#agents) | Connect AI providers, sign in to agent runtimes and choose models. |
 | | [MCP](#mcp) | Choose component providers and connect HTTP MCP servers. |
-| | [Token budget](#token-budget) | Cap the tokens and model requests one Task execution can use. |
+| | [Token budget](#token-budget) | Set shared project spending limits and per-execution allowances. |
 | | [Limits](#limits) | Adjust retries, timeouts, sizes and how much the agents see. |
 | | [Remote machines](#remote-machines) | Pair other computers so their agents can run Tasks. |
 | Project | [Own tools](#own-tools) | Choose which of the agents' own servers and connectors this project allows. |
@@ -20,7 +20,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | | [Project GitHub](#project-github) | Inspect the project's local Git source and connect it to GitHub. |
 | Application | [Phone access](#phone-access) | Use Project Chat from your phone through your own Orchestra server. |
 | | [General](#general) | See the installed components and install the agent tools. |
-| | [Data & support](#data--support) | Save a support bundle and import a project definition. |
+| | [Data & support](#data--support) | Measure storage, clean up old checkouts, save or restore a project, and export diagnostics. |
 
 ## Personalization
 
@@ -50,7 +50,9 @@ See [Tools and MCP](../guides/tools-and-mcp.md) and [Bundled tools](bundled-tool
 
 ## Token budget
 
-The token budget is a safety ceiling for each Task execution. It isn't an estimate.
+With a project open, set an optional **Shared budget** for all its Agent turns, Tasks, helpers and retries. You can limit weighted tokens, USD costs or both. New turns stop when recorded usage reaches either limit. Running turns can exceed it, and prices may be missing. See [Project budget](limits.md#project-budget) for coverage and how to reset it.
+
+The following per-execution controls apply across projects.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -60,7 +62,7 @@ The token budget is a safety ceiling for each Task execution. It isn't an estima
 | **Model requests per execution** | 500 | From 1 to 10,000. It counts only while the provider reports no token use, or every request when the token budget is off. |
 | **Use limits.json or default for model requests** | | Uses `executionRequestLimit` from [`limits.json`](limits.md#using-limitsjson) instead of the saved number. |
 
-When a Task pauses at its budget, its card says so. Raise the limit if the Task was making progress, then select **Retry**. A retry starts a fresh budget, and earlier usage stays in the Task's history. Saved changes apply to new executions without restarting the app.
+When a Task pauses at its budget, its card says so. Raise the limit if the Task was making progress, then select **Retry**. A retry renews the Task allowance while keeping earlier usage in the Task history and project budget. Saved changes apply to new executions without restarting the app.
 
 ## Limits
 
@@ -129,5 +131,6 @@ If the agent tools aren't installed, select **Install agent tools**, or **Use do
 
   Prompts, chat, credentials, paths, provider content and project data are always left out. The bundle is saved on your computer and never uploaded. Share it only if you choose to.
 - **Project data**
-  - **Backups.** Orchestra saves a copy of its database before an update changes it, and puts the copy back if the update fails. You can't make or restore your own backups here yet; see [Data and storage](data-and-storage.md#backups).
+  - **Project storage.** Measure managed files by category and queue a safe cleanup of unused Task checkouts in the current project. [What the totals include](data-and-storage.md#project-storage).
+  - **Project backups.** Save a settled project or restore a project file on an installation where it is absent. Back up the code separately with Git. [Backup coverage and restore steps](data-and-storage.md#backups).
   - **Project definition.** A definition holds configuration only: no runs, messages, Tasks or credentials. **Import definition…** creates a project from one, and so does **File → Import… → Definition…**. The new project gets a copy of your current team and opens ready on its guided start, like a new project.

@@ -30,7 +30,8 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 
 | Message or symptom | Fix |
 | --- | --- |
-| "Paused: this execution reached its token budget." | Raise **Tokens per execution** in **Settings → Token budget** if the Task was making progress, then select **Retry**. A retry starts a fresh budget. |
+| "Paused: this execution reached its token budget." | Raise **Tokens per execution** in **Settings → Token budget** if the Task was making progress, then select **Retry**. A retry renews the Task allowance only. |
+| `PROJECT_BUDGET_REACHED` | Open **Settings → Token budget**, raise the shared limit or choose **Reset period**, then retry the work. See [Project budget](reference/limits.md#project-budget). |
 | A Task on OpenRouter, Ollama, NVIDIA or a custom API stops after many model requests | Raise **Model requests per execution** in **Settings → Token budget**, then retry the Task. |
 | A Task shows **Stale** | It has made no recent progress. Check **Details**; select **Retry** if it's stuck. |
 | A Task keeps failing | Follow the [recovery ladder](concepts/recovery.md): retry the same subagent, hand it to a fresh subagent of another model, let the Agent take over, then **Reset and retry**. |

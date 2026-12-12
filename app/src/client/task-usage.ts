@@ -1,16 +1,16 @@
 /** ADR-256/P10TOKENS-01: authenticated client for a Task's token usage, the user's token budget and the human Continue. Responses are parsed by the shared wire contract; the client never derives counts. */
 import type { ConnectionBootstrap } from "../shell/ports.js";
-import { parseTaskTokenBudgetSettings, parseTaskUsage, type TaskTokenBudgetSettingsView, type TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
+import { parseProjectBudget, parseTaskTokenBudgetSettings, parseTaskUsage, type TaskTokenBudgetSettingsView, type TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
 import { parseTaskAgentToolCalls, type TaskAgentToolCallsView } from "@orchestra/schemas/wire/agent-tools";
 import { parseTaskDetail, type TaskDetailView } from "@orchestra/schemas/wire/task-detail";
-import type { TaskUsageClientPort } from "../core/task-usage-port.js";
+import type { ProjectBudgetClientPort, TaskUsageClientPort } from "../core/task-usage-port.js";
 export type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import { serviceRequestFailure } from "./service-request-error.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u;
 
 /** Loopback HTTP implementation of the usage and budget client. */
-export class TaskUsageClient implements TaskUsageClientPort {
+export class TaskUsageClient implements TaskUsageClientPort, ProjectBudgetClientPort {
   readonly #base: URL;
   readonly #session: string;
   readonly #fetch: typeof fetch;
@@ -46,6 +46,15 @@ export class TaskUsageClient implements TaskUsageClientPort {
       { idempotencyKey: crypto.randomUUID(), tokens }));
   }
 
+  async loadProjectBudget(projectId: string, signal?: AbortSignal) {
+    return parseProjectBudget(await this.#request("GET", budgetPath(projectId), undefined, signal), projectId);
+  }
+
+  async saveProjectBudget(projectId: string, expectedVersion: number, tokenLimit: number | null, costLimitCents: number | null, reset: boolean) {
+    return parseProjectBudget(await this.#request("PUT", budgetPath(projectId),
+      { expectedVersion, idempotencyKey: crypto.randomUUID(), tokenLimit, costLimitCents, reset }), projectId);
+  }
+
   async loadSettings(signal?: AbortSignal): Promise<TaskTokenBudgetSettingsView> {
     return parseTaskTokenBudgetSettings(await this.#request("GET", "/settings/token-budget", undefined, signal));
   }
@@ -76,6 +85,11 @@ export class TaskUsageClient implements TaskUsageClientPort {
     if (!response.ok) throw serviceRequestFailure(response, "TASK_USAGE_REFUSED");
     return response.json();
   }
+}
+
+function budgetPath(projectId: string): string {
+  if (!IDENTIFIER.test(projectId) || projectId === "." || projectId === "..") throw new Error("PROJECT_BUDGET_TARGET_INVALID");
+  return `/projects/${encodeURIComponent(projectId)}/budget`;
 }
 
 /** Build a validated project Task path. */
