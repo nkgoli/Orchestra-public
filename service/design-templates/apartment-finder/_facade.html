@@ -1,0 +1,53 @@
+<svg viewBox="0 0 640 480" data-picture="court" data-ratio="4:3" role="img" aria-label="Alder Court, a three-storey block of six homes with arched entrances, recessed balconies and silver birches lining a sunlit garden path">
+  <defs>
+    <g id="glazing">
+      <rect width="144" height="82" fill="var(--shade)"></rect>
+      <path fill="var(--leaf)" d="M4 4H140L4 80Z"></path>
+      <path fill="var(--stone)" d="M86 4H140V80H101L112 53Z"></path>
+      <path fill="none" stroke="var(--ink)" stroke-width="4" d="M48 0V82M96 0V82"></path>
+      <path fill="none" stroke="var(--paper)" stroke-width="2" d="M47 0V82M95 0V82"></path>
+    </g>
+    <g id="storey">
+      <rect x="-12" y="-8" width="390" height="97" fill="var(--sage)"></rect>
+      <use href="#glazing" x="7"></use><use href="#glazing" x="200"></use>
+      <path fill="var(--ink)" opacity=".44" d="M-10 -8H378V25H55L-10 76Z"></path>
+      <path fill="var(--air)" d="M164 -9H187V91H164Z"></path>
+      <path fill="var(--stone)" d="M187 -9H199V91H187Z"></path>
+      <path fill="url(#bars)" d="M-9 56H365V89H-9Z"></path>
+      <path stroke="var(--ink)" stroke-width="3" d="M-9 55H366"></path>
+      <path fill="var(--paper)" d="M-14 88H383V102H-14Z"></path>
+    </g>
+    <pattern id="bars" width="9" height="36" patternUnits="userSpaceOnUse">
+      <path stroke="var(--ink)" stroke-width="2" d="M2 0V36"></path>
+    </pattern>
+    <g id="birch">
+      <path fill="var(--leaf)" d="M-9 -84Q-58 -64 -49 -122Q-81 -144 -48 -172Q-68 -210 -39 -226Q-41 -264 -17 -254Q5 -299 20 -256Q55 -254 46 -223Q79 -207 48 -167Q79 -139 50 -117Q52 -64 -9 -84Z"></path>
+      <path fill="var(--sage)" d="M-55 -122Q-92 -145 -60 -172Q-70 -201 -47 -207Q-63 -248 -24 -243Q-23 -282 10 -274Q44 -277 32 -238Q70 -208 12 -206Q32 -177 -8 -164Q-9 -131 -55 -122Z"></path>
+      <path fill="var(--stone)" d="M-53 -169Q-81 -201 -52 -217Q-62 -239 -36 -235Q-48 -258 -15 -259Q-13 -286 15 -281Q40 -271 23 -258Q29 -233 -1 -237Q12 -202 -22 -212Q-23 -175 -53 -169Z"></path>
+      <path stroke="var(--shade)" stroke-width="7" fill="none" d="M0 3L5 -94L-4 -180"></path>
+      <path stroke="var(--paper)" stroke-width="3" fill="none" d="M-2 2L3 -94L-6 -190L12 -222M1 -130L35 -172M2 -103L-25 -146L-34 -202M-6 -190L-23 -239"></path>
+      <path stroke="var(--shade)" stroke-width="3" d="M-3 -27H3M-2 -35H5M-2 -72H3M-1 -85H3"></path>
+    </g>
+  </defs>
+  <rect width="640" height="480" fill="var(--sun)"></rect>
+  <circle cx="494" cy="105" r="74" fill="var(--air)"></circle>
+  <path fill="var(--stone)" d="M0 171Q165 240 334 171Q508 107 640 188V480H0Z"></path>
+  <path fill="var(--sage)" d="M0 278Q219 180 413 238Q581 254 640 199V480H0Z"></path>
+  <g transform="matrix(1 -.115 0 1 126 120)">
+    <rect width="376" height="294" fill="var(--paper)"></rect>
+    <path fill="var(--stone)" d="M-19 -18H371V-8H-19ZM0 190H377V211H0Z"></path>
+    <use href="#storey"></use><use href="#storey" y="103"></use>
+    <path fill="var(--shade)" d="M14 297V256A38 38 0 0 1 90 256V297ZM110 297V256A38 38 0 0 1 186 256V297ZM206 297V256A38 38 0 0 1 282 256V297ZM302 297V256A38 38 0 0 1 378 256V297Z"></path>
+    <path fill="var(--sage)" d="M31 297V264A29 29 0 0 1 89 264V297ZM127 297V264A29 29 0 0 1 185 264V297ZM319 297V264A29 29 0 0 1 377 264V297Z"></path>
+    <path stroke="var(--stone)" stroke-width="3" d="M247 235V298M221 297V251H273V297"></path>
+  </g>
+  <path fill="var(--stone)" d="M491 59L595 128V379L491 374Z"></path>
+  <path fill="var(--shade)" d="M518 119L539 131V198L518 189ZM554 137L571 148V208L554 202ZM518 223L539 231V290L518 284ZM554 238L571 244V297L554 294Z"></path>
+  <path fill="var(--leaf)" d="M0 416L369 372L640 381V480H0Z"></path>
+  <path fill="var(--paper)" d="M334 385L412 374L308 480H71Z"></path>
+  <path fill="var(--stone)" d="M45 480L332 385H351L114 480ZM236 433L360 419L348 429Z"></path>
+  <use href="#birch" transform="translate(562 394) scale(.8)"></use>
+  <use href="#birch" transform="translate(156 425) scale(.88)"></use>
+  <use href="#birch" transform="translate(52 451) scale(1.44)"></use>
+  <path fill="var(--shade)" d="M0 480V395Q19 367 57 398Q75 378 128 409Q171 384 207 425L60 480ZM393 480Q401 416 466 439Q480 387 518 412Q554 354 590 386Q598 348 640 352V480Z"></path>
+</svg>

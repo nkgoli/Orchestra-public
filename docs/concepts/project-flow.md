@@ -51,7 +51,7 @@ The mind map captures the idea before anything is designed: the people who use t
 
 ## 2 · Design
 
-**Design** holds the project's screens. The Agent writes designs in HTML and CSS, starting from a blank design or from one of 25 templates such as a dashboard, a shop, a sign-in flow or a support inbox. Each design has a theme you can change, and screens link to each other so you can click through them.
+**Design** holds the project's screens. The Agent writes designs in HTML and CSS, starting from a blank design or from one of 30 templates such as a dashboard, a museum exhibition, a rail journey or a support inbox. Each design has a theme you can change, and screens link to each other so you can click through them.
 
 - Designs open in **Click through**, so you can use the screens the way a person would. Turn **Click through** off to see the editing tools.
 - **Device** previews a screen at desktop, tablet or phone width without changing the design.

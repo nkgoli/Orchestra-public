@@ -1,0 +1,14 @@
+{
+  "id": "trail-guide",
+  "name": "Trail guide",
+  "summary": "Plan a day hike from an illustrated trail overview, inspect the elevation profile and follow a field guide with a checklist of things to spot.",
+  "fits": ["learning", "editorial"],
+  "device": "desktop",
+  "theme": "northern-lights",
+  "look": { "font": "manrope", "headingFont": "space-grotesk", "radius": 6 },
+  "screens": [
+    { "id": "overview", "title": "Juniper Lake" },
+    { "id": "route", "title": "Route and elevation" },
+    { "id": "field", "title": "Field notebook" }
+  ]
+}

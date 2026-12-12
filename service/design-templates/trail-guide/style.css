@@ -1,0 +1,70 @@
+.guide {
+  --fir: color-mix(in srgb, var(--design-primary) 42%, var(--design-text));
+  --quiet: color-mix(in srgb, var(--design-text) 75%, var(--design-background));
+  margin: auto; max-width: 1500px; padding: 0 clamp(20px, 5.5vw, 84px) 46px;
+}
+.ridge, .ridge nav, .wordmark, .route-link, .notebook { display: flex; align-items: center; }
+.ridge { flex-wrap: wrap; justify-content: space-between; padding: 22px 0; gap: 6px 20px; border-bottom: 1px solid var(--line); }
+.wordmark { font-size: 24px; letter-spacing: -0.06em; font-weight: 800; gap: 8px; }
+.wordmark svg { width: 42px; color: var(--fir); }
+.ridge nav { gap: clamp(20px, 3.4vw, 60px); font-size: 14px; font-weight: 650; }
+.item { padding: 12px 0; }
+.item:hover, .on, .notebook:hover { text-decoration: underline; text-underline-offset: 8px; text-decoration-thickness: 2px; }
+.opening { display: grid; grid-template-columns: 1.44fr 1fr; column-gap: clamp(32px, 5vw, 80px); align-items: center; margin-top: clamp(24px, 3vw, 46px); }
+.trail-title { grid-column: 1 / -1; }
+.trail-info { padding-block: 8px; }
+.trail-info .notebook { margin-top: 6px; }
+.folio, .stats dt { font-size: 12px; text-transform: uppercase; font-weight: 800; letter-spacing: 0.13em; color: var(--fir); }
+.guide h1 { font-weight: 700; font-size: clamp(58px, 7.4vw, 116px); line-height: 1; letter-spacing: -0.055em; margin: 0.1em 0 0.34em; }
+.lead { max-width: 33ch; color: var(--quiet); font-size: clamp(17px, 1.55vw, 23px); line-height: 1.55; }
+.route-link, .notebook { width: fit-content; min-height: 48px; gap: 14px; font-weight: 750; }
+.route-link { margin-top: 28px; padding: 15px 22px; border-radius: var(--design-radius); color: var(--design-on-text); background: var(--design-text); }
+.route-link:hover { color: var(--design-on-primary); background: var(--design-primary); }
+.notebook { margin-top: 24px; color: var(--fir); }
+.stats { margin: 24px 0; border-top: 1px solid var(--line); }
+.stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: clamp(11px, 1.1vw, 18px) 0; border-bottom: 1px solid var(--line); }
+.stats dd { margin: 0; font-size: clamp(19px, 1.8vw, 26px); line-height: 1.2; font-weight: 750; letter-spacing: -0.04em; }
+.vista { width: 100%; aspect-ratio: 4/3; overflow: hidden; border-radius: var(--design-radius); }
+.vista svg, .profile svg { display: block; width: 100%; height: auto; }
+.air { fill: color-mix(in srgb, var(--design-accent) 24%, var(--design-background)); }
+.light { fill: var(--design-background); }
+.haze { fill: color-mix(in srgb, var(--design-accent) 41%, var(--design-background)); }
+.stone { fill: color-mix(in srgb, var(--design-accent) 65%, var(--design-text)); }
+.forest { fill: var(--fir); }
+.hill { fill: color-mix(in srgb, var(--design-primary) 54%, var(--design-accent)); }
+.deep { fill: color-mix(in srgb, var(--design-text) 80%, var(--design-primary)); }
+.water { fill: color-mix(in srgb, var(--design-accent) 47%, var(--design-background)); }
+.reflection, .ink { fill: none; stroke: var(--design-background); stroke-width: 2; }
+.ink { stroke: var(--design-text); stroke-width: 3; stroke-linecap: round; }
+.columns { display: grid; gap: clamp(30px, 5vw, 80px); margin: clamp(36px, 4vw, 64px) 0; align-items: start; grid-template-columns: 1.1fr 1fr; }
+.guide figure { margin: 0; }
+.field-view figcaption, .profile p { color: var(--quiet); margin-top: 10px; }
+.section-title { margin: clamp(35px, 5vw, 78px) 0 22px; }
+.section-title h1 { font-size: clamp(39px, 6vw, 84px); line-height: 1.07; text-wrap: balance; }
+.columns h2 { font-size: clamp(28px, 2.85vw, 44px); letter-spacing: -0.04em; font-weight: 550; }
+.profile { padding: clamp(18px, 3vw, 48px); background: var(--tint); border-radius: var(--design-radius); }
+.profile svg { margin: 14px 0; }
+.rules { stroke: currentColor; opacity: .3; stroke-dasharray: 3 4; fill: none; }
+.area { fill: var(--design-primary); opacity: .23; }
+.ascent, .markers { stroke: var(--fir); stroke-width: 4; fill: none; }
+.markers { fill: var(--design-background); }
+.scale { fill: currentColor; font-size: 18px; }
+.stops ol, .sightings > p { margin: 12px 0 22px; color: var(--quiet); }
+.stops li, .sightings label { display: grid; grid-template-columns: 76px 1fr; border-bottom: 1px solid var(--line); padding: 16px 0; }
+.stops li span { font-size: 14px; font-weight: 750; color: var(--fir); margin-top: 2px; }
+.columns b { display: block; font-size: 17px; margin-bottom: 4px; color: var(--design-text); }
+.sightings label { grid-template-columns: 40px 1fr; cursor: pointer; color: var(--quiet); }
+.sightings input { margin: 2px 0; width: 21px; height: 21px; accent-color: var(--fir); }
+.sightings input:checked + span b { text-decoration: line-through; }
+@media (max-width: 760px) {
+  .opening, .columns { grid-template-columns: 1fr; margin: 24px 0; gap: 26px; }
+  .trail-title h1 { font-size: clamp(42px, 12vw, 72px); margin: 10px 0 0; }
+  .lead { max-width: 48ch; }
+  .route-link { margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin: 18px 0; }
+  .stats div { display: grid; gap: 4px; }
+  .stats dt { font-size: 11px; letter-spacing: 0.06em; }
+  .ridge { padding: 12px 0 6px; }
+  .ridge nav { justify-content: space-between; width: 100%; }
+  .notebook { gap: 9px; font-size: 14px; }
+}

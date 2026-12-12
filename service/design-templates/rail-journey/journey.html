@@ -1,0 +1,25 @@
+<main class="station">
+  {{> header active=journey}}
+  <a class="back" href="screen:timetable"><svg data-icon="arrow-left"></svg> All departures</a>
+  <h1>Your journey</h1>
+  <div class="split">
+    <section class="sheet">
+      <div class="heading"><h2>RR 104</h2><span>Sat 14 Jun · 1h 30m</span></div>
+      <ol class="stops" aria-label="Stops in order">
+        <li><strong>08:35</strong><div>Oren Central<p>Platform 4 · Departs</p></div></li>
+        <li><span>09:04</span><div>Lake Sola</div></li>
+        <li><span>09:33</span><div>Mont Eira</div></li>
+        <li><strong>10:05</strong><div>Valdi Nord<p>Platform 2 · Arrives</p></div></li>
+      </ol>
+      <p class="footnote">Direct service. Stay on board at both intermediate stops.</p>
+    </section>
+    <section class="sheet fare">
+      <h2>Standard class</h2>
+      <p>Window seat · Quiet coach</p>
+      {{> seat}}
+      <details><summary>Fare conditions</summary><p>Valid on RR 104 only. Exchange up to 30 minutes before departure. Any fare difference applies.</p></details>
+      <div class="total"><span>One way · 1 adult</span><strong>€38</strong></div>
+      <a class="action" href="screen:ticket">Preview ticket <svg data-icon="arrow-right"></svg></a>
+    </section>
+  </div>
+</main>

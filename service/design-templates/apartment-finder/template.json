@@ -1,0 +1,13 @@
+{
+  "id": "apartment-finder",
+  "name": "Apartment finder",
+  "summary": "Compare homes around a planted courtyard, tour the available flat and check room sizes on its furnished floor plan.",
+  "fits": ["shops", "marketing"],
+  "device": "desktop",
+  "theme": "sage-garden",
+  "screens": [
+    { "id": "residences", "title": "Homes to rent" },
+    { "id": "apartment", "title": "Apartment 04" },
+    { "id": "plan", "title": "Floor plan" }
+  ]
+}

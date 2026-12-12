@@ -13,7 +13,7 @@ import { generateImageToolResult } from "../../../../../integrations/acp/managed
 import { researchStepToolResult } from "../../../../../integrations/acp/managed-runtime/research-run.mjs";
 import { projectDesignReadToolResult, projectDesignScreenshotToolResult, projectDesignTargetToolResult } from "../../../../../integrations/acp/managed-runtime/project-designs.mjs";
 import { desktopControlToolResult } from "../../../../../integrations/acp/managed-runtime/desktop-control.mjs";
-import { parseProjectDesignDocument, parseProjectDiagramDocument, parseProjectGitUpstreamRefreshCommand, parseProjectGitUpstreamReceipt } from "../../../../dist/domain/index.js";
+import { PROJECT_DESIGN_TEMPLATES, parseProjectDesignDocument, parseProjectDiagramDocument, parseProjectGitUpstreamRefreshCommand, parseProjectGitUpstreamReceipt } from "../../../../dist/domain/index.js";
 import { MANAGER_TASK_OUTCOME_GUIDANCE } from "../../../../dist/application/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { fileURLToPath } from "node:url";
@@ -143,6 +143,11 @@ export async function verifyContract() {
         for (const name of ["design_themes", "design_theme_write"]) assert.equal(tools.some(tool => tool.name === name), role === "manager", `${role} ${name}`);
         // ADR-485: the Agent lists the design templates and starts a design from one; subagents and readers do neither.
         for (const name of ["design_templates", "design_from_template"]) assert.equal(tools.some(tool => tool.name === name), role === "manager", `${role} ${name}`);
+        if (role === "manager") {
+          const start = tools.find(tool => tool.name === "design_from_template");
+          assert.deepEqual(start.inputSchema.properties.template.enum, PROJECT_DESIGN_TEMPLATES.map(({ id }) => id),
+            "The Agent can start every template the design picker offers");
+        }
         for (const name of role === "reader" ? [] : ["design_write", "design_screen_write"]) {
           const writing = tools.find(tool => tool.name === name);
           const screen = name === "design_write" ? writing.inputSchema.properties.design.properties.screens.items : writing.inputSchema.properties.screen;

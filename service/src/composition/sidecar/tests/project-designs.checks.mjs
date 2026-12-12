@@ -704,7 +704,9 @@ async function verifyDesignTemplates() {
     const listed = await fetch(`${base}/projects/studio/design-templates`, { headers });
     assert.deepEqual([listed.status, listed.headers.get("cache-control")], [200, "no-store"]);
     const catalog = parseProjectDesignTemplatesView((await listed.json()).catalog);
-    assert.deepEqual(catalog.templates.map(({ id }) => id), ["dashboard", "analytics-admin", "support-inbox", "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page",
+    assert.deepEqual(catalog.templates.map(({ id }) => id), ["dashboard", "analytics-admin", "support-inbox",
+      "rail-journey", "museum-visit", "apartment-finder", "record-label", "trail-guide",
+      "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page",
       "developer-tool", "app-launch", "agency", "portfolio", "auth", "shop", "storefront", "blog", "clean-blog", "resume", "assessment", "mobile-app",
       "food-order", "community-feed", "team-chat", "workout-tracker", "game-menus"]);
     // ADR-486: an adapted template names where it came from and its licence; Orchestra's own carry no source.

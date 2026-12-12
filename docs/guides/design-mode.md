@@ -26,9 +26,19 @@ The quickest way is to ask in chat: "Design the main screens of this app." With 
 
 To start one yourself, select **New design**:
 
-1. Under **Start from**, choose **Blank** or one of 25 templates, such as a dashboard, a landing page, a sign-in flow, a shop, a blog, a phone app with tabs or game menus. Filter them with **All purposes**.
+1. Under **Start from**, choose **Blank** or one of 30 templates. Filter them with **All purposes**.
 2. **Preview** a template's screens at **Desktop**, **Tablet** or **Phone** size.
 3. Select **Use template**, enter a **Title** and select **Start**.
+
+Try one of these three-screen examples. The trains, apartments, events, records and trails are fictional.
+
+| Template | Purpose filter | What to try |
+| --- | --- | --- |
+| Rail journey | Dashboards or Shops | Choose the available train, check each stop and open the sample ticket. |
+| Museum exhibition | Editorial, Marketing or Learning | Inspect a print and find the gallery on the visitor map. |
+| Apartment finder | Shops or Marketing | Open Apartment 04 and compare the room dimensions with the furnished plan. |
+| Independent record label | Editorial or Marketing | Browse the two releases, open a tracklist and expand the recording credits. |
+| Trail guide | Learning or Editorial | Trace the climb on the elevation chart and tick off sightings in the field notes. |
 
 A design you start from a template is the project's own copy. Ask the Agent to make every screen your product's own.
 

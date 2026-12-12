@@ -25,7 +25,9 @@ export const DESIGN_THEME_MOODS = ["minimal", "calm", "bold", "playful", "elegan
 export const DESIGN_THEME_FITS = ["dashboards", "marketing", "editorial", "shops", "learning", "games"];
 export const DESIGN_THEME_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"];
 /** ADR-485: the design templates a new design starts from, in the domain's order; ADR-486 adds those adapted from open-source templates. */
-export const DESIGN_TEMPLATE_IDS = ["dashboard", "analytics-admin", "support-inbox", "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page", "developer-tool",
+export const DESIGN_TEMPLATE_IDS = ["dashboard", "analytics-admin", "support-inbox",
+  "rail-journey", "museum-visit", "apartment-finder", "record-label", "trail-guide",
+  "landing", "conference-program", "restaurant-menu", "saas-landing", "pricing-page", "developer-tool",
   "app-launch", "agency", "portfolio", "auth", "shop", "storefront", "blog", "clean-blog", "resume", "assessment", "mobile-app", "food-order",
   "community-feed", "team-chat", "workout-tracker", "game-menus"];
 const DESIGN_ICONS = ["home", "search", "settings", "user", "users", "bell", "mail", "chat", "phone", "heart", "star", "cart", "plus", "minus", "close",

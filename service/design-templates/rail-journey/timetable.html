@@ -1,0 +1,35 @@
+<main class="station">
+  {{> header active=timetable}}
+  <section class="poster">
+    <div class="destination">
+      <span class="line-id"><strong>R2</strong> Alpine line</span>
+      <h1>{{> route}}</h1>
+      <p>Oren Central to Valdi Nord</p>
+      <div class="meta"><span><svg data-icon="calendar"></svg> Sat 14 Jun</span><span><svg data-icon="user"></svg> 1 adult</span><span>One way</span></div>
+    </div>
+    {{> alpine}}
+  </section>
+  <section class="board">
+    <h2>Morning departures</h2>
+    <div class="row-head"><span>Train</span><span>Departs &amp; arrives</span><span>Journey</span><span>Fare</span><span>Availability</span></div>
+    <div class="departure">
+      <span class="train">RR 102</span>
+      <div class="times">07:10 <span class="track"></span> 08:42</div>
+      <span class="duration">1h 32m · Direct</span><strong>€34</strong>
+      <span class="state">Sold out</span>
+    </div>
+    <a class="departure selected" href="screen:journey">
+      <span class="train">RR 104</span>
+      <div class="times">08:35 <span class="track"></span> 10:05</div>
+      <span class="duration">1h 30m · Direct</span><strong>€38</strong>
+      <span class="action">View journey <svg data-icon="arrow-right"></svg></span>
+    </a>
+    <div class="departure">
+      <span class="train">RR 106</span>
+      <div class="times">10:10 <span class="track"></span> 11:48</div>
+      <span class="duration">1h 38m · Direct</span><strong>€42</strong>
+      <span class="state">Sold out</span>
+    </div>
+    <p class="footnote">Local time at each station. Fares include a reserved seat.</p>
+  </section>
+</main>
