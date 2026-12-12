@@ -11,6 +11,8 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 | Turn an idea into screens, a plan and code | [From idea to plan](get-started/idea-to-plan.md) |
 | Understand who decides what | [How Orchestra works](concepts/how-orchestra-works.md) |
 | Choose models for my team | [Team and models](guides/team-and-models.md) |
+| See what waits on me in every project | [Answer what waits on you](guides/working-with-the-agent.md#answer-what-waits-on-you) |
+| Show the Agent exactly what to change | [Line notes](guides/review-and-ship.md#send-one-review-across-files) and [Annotate](guides/review-and-ship.md#annotate-the-visible-preview) |
 | Get a stuck Task moving | [Recovery](concepts/recovery.md) and [Troubleshooting](troubleshooting.md) |
 | Know where my data lives | [Data and storage](reference/data-and-storage.md) |
 | Know what leaves my computer | [Security model](architecture/security-model.md#what-leaves-your-computer) |
@@ -35,10 +37,10 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 ## Guides
 
 - [Team and models](guides/team-and-models.md): set up the Agent and subagent profiles, give profiles roles, connect providers, and choose billing and models.
-- [Working with the Agent](guides/working-with-the-agent.md): write requests, attach files, point at what you mean, steer work and answer questions.
+- [Working with the Agent](guides/working-with-the-agent.md): write requests, attach files, point at what you mean, steer work, answer questions and see where time went.
 - [Design mode](guides/design-mode.md): templates, themes, Click through, devices, pointing and pictures.
 - [Plans and review](guides/plans-and-review.md): read, edit and approve plans; review each phase.
-- [Review and ship](guides/review-and-ship.md): checks and their order, changes and undo, Preview, deliverables and GitHub.
+- [Review and ship](guides/review-and-ship.md): checks and their order, line notes, changes and undo, Preview and Annotate, deliverables and GitHub.
 - [Tools and MCP](guides/tools-and-mcp.md): bundled tools, your own MCP servers and the agents' own tools.
 - [Phone access](guides/phone-access.md): use Project Chat from your phone.
 - [Remote machines](guides/remote-machines.md): let another computer's agents run Tasks.
@@ -48,7 +50,7 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 - [Settings](reference/settings.md): every Settings tab and what it controls.
 - [Limits](reference/limits.md): all 127 adjustable limits, their defaults and ranges.
 - [Command line](reference/cli.md): the `orchestra` command, its options and exit codes.
-- [Keyboard shortcuts](reference/keyboard-shortcuts.md): menus, chat, code and panels.
+- [Keyboard shortcuts](reference/keyboard-shortcuts.md): project search, menus, chat, code, review, panels and Settings.
 - [Bundled tools](reference/bundled-tools.md): the tool servers that ship with Orchestra, their versions and protections.
 - [Data and storage](reference/data-and-storage.md): the data folder, project folders, credentials, logs and backups.
 - [Glossary](reference/glossary.md): the terms used in the app and these docs.

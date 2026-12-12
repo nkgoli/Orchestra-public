@@ -33,7 +33,7 @@ flowchart LR
 
 The UI never reads events directly. It reads **projections**: views of the project built from the events by projectors. Each projection is a cache. If one is lost or its format changes, it is rebuilt from the event store.
 
-The main projection is the **project view**: the chat, the Tasks, the agents and the decisions waiting on you. It carries the working set. Open Tasks are included in full. Closed and cancelled Tasks travel as summaries, and their details load when you open them. A project's size never makes it unopenable. When the view would grow past its size budget, 8 MiB by default, the oldest entries are trimmed first and open work is always kept.
+The main projection is the **project view**: the chat, the Tasks, the agents and the decisions waiting on you. It carries the working set. Open Tasks are included in full. Closed and cancelled Tasks travel as summaries, and their details load when you open them. A project's size never makes it unopenable. When the view would grow past its size budget, 8 MiB by default, the oldest entries are trimmed first and open work is always kept. Some views are read only when you open them: a closed Task's details, a Task's **Timing and helpers**, and **Needs you**, which reads each project in turn.
 
 ## Fences
 

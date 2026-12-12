@@ -103,6 +103,8 @@ A Task returns to **Ready** when it is handed over to a new owner, and it can al
 | **At risk** | The Task has been flagged as at risk of not meeting its goal. |
 | **Stale** | The Task has shown no recent progress. |
 
+Beside its state, each Task shows a live status from its activity, the same in Chat, Plan and Work: **Queued**, **Starting**, **Running**, **Recovering**, **Paused**, **Waiting on you**, **Retry available**, **In review** and others. The state alone never shows a Task running: **In progress** can include queued or paused work. See [Check progress and resume work](../guides/working-with-the-agent.md#check-progress-and-resume-work).
+
 ## How results settle
 
 When a subagent submits, Orchestra checks the submission against the Task it was assigned, then:

@@ -17,6 +17,7 @@ Orchestra is a Windows desktop app. Describe what you want in chat. The **Agent*
 - **From idea to code.** Mind map › Design › Plan › Code: agree on the idea, the screens and the plan before anything is built. Or skip straight to a fix.
 - **A record that survives.** Every change is an event in a local SQLite store. Close the app or lose the connection, and the record is intact: resume the project and work continues from its last recorded state. Actions that might already have happened are never repeated blindly.
 - **Recovery you control.** A stalled Task is retried, handed to a fresh subagent of another model, or restarted as a clean copy. Orchestra names the next step; you or the Agent take it. Undo a request or a single Task, or go back to an earlier result, with one new commit.
+- **Everything that needs you, in one place.** **Needs you** lists what waits on you in every project, earliest deadline first. Leave notes on exact lines of a diff, or mark up a picture of the running app, and send them to the Agent in one message.
 - **Safe by default.** Tasks change files in their own Git checkout. Keys stay in Windows Credential Manager. Logs never contain prompts, code or paths. Orchestra sends no telemetry.
 - **Real tools for agents.** Browser automation, Lighthouse audits, Windows desktop control, code intelligence and Semgrep ship with Orchestra, for when the agents' own tools aren't enough.
 
@@ -47,7 +48,7 @@ npm.cmd run dev:refresh
 
 The first build downloads dependencies, builds the app and its local service, and opens **Orchestra Development**. Then:
 
-1. Choose **File → New project**, or **File → Open folder…** for an existing app. The project opens on its guided start.
+1. Choose **File → New project**, or **File → Open folder…** for an existing app. A new project opens on its guided start; a folder with code opens in **Project Chat**.
 2. If the Agent has no model yet, select **Connect** on the first screen and choose one.
 3. Describe what you're building and follow the steps, skipping any you don't need. For a quick change, select **Leave the guide** and ask in **Project Chat**.
 

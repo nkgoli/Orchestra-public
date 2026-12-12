@@ -77,7 +77,7 @@ A Task's owner can split independent parts of its Task among helpers, and stays 
 2. **Orchestra helpers when those can't start the work.** `task_helpers` starts up to three, of the owner's own profile: the same model, provider and account. The owner says why the runtime's own subagents can't do it. A question goes to a reader with non-secret excerpts and no checkout. An investigation or an edit runs in an isolated folder with selected files, and a job can wait for up to two earlier jobs and receive their findings and selected edits. If one fails, the jobs waiting for it are skipped.
 3. **Another profile only when needed.** That's a configured Designer or Code reviewer, or a profile you asked for on that Task, which the Agent records.
 
-Helpers can't share write paths, submit the Task or publish. The owner reviews their patches, applies the ones it accepts, checks the combined result and submits once. Orchestra helpers count against **Subagents at once**, queued Tasks go first, and an attempt starts one batch. Pausing the Task or ending its session stops them.
+Helpers can't share write paths, submit the Task or publish. The owner reviews their patches, applies the ones it accepts, checks the combined result and submits once. Orchestra helpers count against **Subagents at once**, queued Tasks go first, and an attempt starts one batch. Pausing the Task or ending its session stops them. Orchestra records each helper turn it starts, with its profile, mode, outcome and duration but no content, and the Task's **Timing and helpers** shows them. A runtime's own subagents don't appear there.
 
 ## Permissions
 

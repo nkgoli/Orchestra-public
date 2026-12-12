@@ -42,6 +42,7 @@ Thick arrows cross a boundary you control: data goes to a provider, server or co
 - **The local service.** It listens on the loopback interface only, and every request must come from a session established through the native shell's handshake. The `orchestra` command uses the same handshake. Its session never appears on a command line, in an environment variable, in output or in a file.
 - **Your work.** Orchestra never discards uncommitted or untracked files, never pushes unless you ask, and merges only results that pass the checks you chose. See [Workspaces and Git](../concepts/workspaces-and-git.md).
 - **The record.** Every command is authenticated, validated and recorded. Agents act only through typed tools, and each call is checked against the Task it belongs to. See [Events and state](events-and-state.md).
+- **What waits on you.** **Needs you** reads each project's requests through your local session only. An item names the request, its owner and its deadline, never commands, paths, file previews or answer choices. Opening one reads the project again and answers nothing, and reading the list never starts a tool request's decision window or its automatic approval.
 
 ## Who has authority
 
@@ -76,6 +77,8 @@ See [Bundled tools](../reference/bundled-tools.md).
 ## Designs and previews
 
 Designs are untrusted content: an agent wrote them. A strict scanner checks every saved HTML design and keeps a canonical copy. It allows no scripts, event handlers, web or `data:` addresses, frames, forms or remote styles. Links can only point to other screens, and pictures only to the project's own files. Designs are shown in an isolated window with scripts off and navigation locked, or as pictures. The main window's content policy never changes for them.
+
+**Annotate** captures only the visible Preview, and only when you ask. It never loads the page again or captures your desktop. The picture stays in the app while you highlight, redact and crop it, and only the flattened picture goes with a message you send. Line notes reach the Agent the same way, in a message you send. Each names the file, lines and version it points at, without copying the code.
 
 ## What leaves your computer
 

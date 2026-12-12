@@ -6,6 +6,7 @@ Terms used in the app and these docs, in alphabetical order.
 | --- | --- |
 | **ACP** | [Agent Client Protocol](https://agentclientprotocol.com). Orchestra drives every agent program, such as Claude Code or Codex, over ACP. See [Agent runtime](../architecture/agent-runtime.md). |
 | **Agent** | The project lead you talk to in Project Chat. It plans, files Tasks, assigns each one to a subagent profile and reviews the results. Each project has one. |
+| **Annotate** | Capturing the visible Preview to mark it up with **Highlight**, **Redact** and **Crop**, or to compare it with a saved design. Only the marked picture goes with a message you send. See [Annotate the visible Preview](../guides/review-and-ship.md#annotate-the-visible-preview). |
 | **Artifact** | Something the project keeps: inputs, deliverables, evidence, research, assets, mind maps, designs, plans and diagrams. The **Artifacts** menu (**Alt+A**) lists them at their latest version. |
 | **Artifact policy** | What a Task may produce: **Evidence only**, **Workspace changes** or **Project output**. |
 | **Billing** | Which account pays for a Claude Code agent's work: **Claude Code's sign-in** (the default), **Anthropic API**, **Amazon Bedrock** or **Google Vertex AI**. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code). |
@@ -27,8 +28,10 @@ Terms used in the app and these docs, in alphabetical order.
 | **Helper** | A worker that a Task's owner starts for an independent part of its Task: its runtime's own subagents first, then up to three Orchestra helpers of its own profile. Helpers can't submit or publish; the owner checks the combined result and submits it. See [Agents and Tasks](../concepts/agents-and-tasks.md#subagent-profiles). |
 | **Input** | A file you attached to a message. Open it from **Artifacts → Inputs**. A Task that cites an input gets a copy when it starts. |
 | **Limit** | An adjustable number such as a retry count, timeout or size. 28 are in **Settings → Limits** and 99 in `limits.json`. See [Limits](limits.md). |
+| **Line note** | A note on an exact line of a Task's diff, or on a selection in a saved file. A submission's notes go to the Agent together, in one message you send. See [Send one review across files](../guides/review-and-ship.md#send-one-review-across-files). |
 | **MCP** | [Model Context Protocol](https://modelcontextprotocol.io), the protocol for servers that give agents tools. See [Tools and MCP](../guides/tools-and-mcp.md). |
 | **Mind map** | The first step of the project flow: a map of the idea, its parts and open questions. |
+| **Needs you** | The list of what waits on you in every project, such as phase reviews, questions, takeovers and tool requests, earliest deadline first. Open it from the sidebar or **Recents**. See [Answer what waits on you](../guides/working-with-the-agent.md#answer-what-waits-on-you). |
 | **Own tools** | MCP servers and connectors that Claude Code and Codex bring from their own settings. Each project chooses which it allows. |
 | **Phase** | A stage of an approved plan. Phases run side by side unless one is set to wait for another. |
 | **Plan** | The phases and Tasks for a goal. The Agent proposes it, and you approve it before building starts. See [Plans and review](../guides/plans-and-review.md). |
@@ -36,10 +39,11 @@ Terms used in the app and these docs, in alphabetical order.
 | **Point** | Selecting one part of an HTML design's screen, or of the app running in Preview, so your next message names it for the Agent. See [Design mode](../guides/design-mode.md#point-at-part-of-a-screen). |
 | **Preview** | A managed run of the web app the team built, which you can open and try. A Task can also run its own Preview to test its work. |
 | **Profile** | A subagent profile: a name, runtime, model, an optional **Role** and optional **Profile instructions**. The Agent assigns each Task to a profile. |
-| **Project approval** | **Approve for this project**: your choice to approve eligible tool requests from every agent working on the project's Tasks, until you turn it off. Change it with **Approve for me** next to **+** in Project Chat, or in **Settings → Tool approvals**. It stays on this computer and never travels in a project file. See [Tool approvals](settings.md#tool-approvals). |
+| **Project approval** | Your choice to approve eligible tool requests from every agent working on the project's Tasks, until you turn it off. In Project Chat, select **Approve for me** next to **+** and use the **Approve for this project** switch. In **Settings → Tool approvals**, the switch is **Approve for me**. It stays on this computer and never travels in a project file. See [Tool approvals](settings.md#tool-approvals). |
 | **Project Chat** | Your conversation with the Agent: **View → Project Chat**. |
 | **Project flow** | Mind map › Design › Plan › Code: the four steps for building something new. Every step is optional. See [Project flow](../concepts/project-flow.md). |
 | **Project output** | Files a Task delivers as the project's product rather than as source changes, kept as revisions in the data folder. |
+| **Project search** | **Ctrl+K**: one search over a project's conversations, Tasks and file names. See [Keyboard shortcuts](keyboard-shortcuts.md#project-search). |
 | **Request** | The work one message started. The Tasks the Agent files for it share the request, and the Agent reviews them together when the last one ends. |
 | **Reset and retry** | Your command to restart stuck Tasks: each one is replaced by a fresh copy that starts over. See [Recovery](../concepts/recovery.md). |
 | **Role** | What a subagent profile is for: **Any work** (the default), **Designer** or **Code reviewer**. The Agent gives a Designer the design work and a Code reviewer each request's review and fixes. See [Team roles](../guides/team-and-models.md#team-roles). |
@@ -55,7 +59,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Turn** | One run of an agent, in reply to a message or a wake-up. The Agent's turns run one at a time, and yours come first. |
 | **Undo** | Reversing merged changes with one new commit: a whole request (**Undo request**), one Task (**Undo Task**), or a Task's later results (**Go back to this result**). See [Undo a change](../guides/review-and-ship.md#undo-a-change). |
 | **Wake-up** | Something that gives the Agent a turn: your message, a subagent's question or blocker, a finished Task or a finished request. |
-| **Work view** | **View → Work**: the project's Tasks, their state, owners and results. |
+| **Work view** | **View → Work**: the project's Tasks, their state, owners and results. A paused or failed Task offers **Resume** or **Retry** there, and **Timing and helpers** shows where its time went. |
 
 ## Names in the source code
 

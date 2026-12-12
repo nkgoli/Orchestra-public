@@ -69,6 +69,9 @@ For routine status questions the Agent starts with the saved overview, including
 | **Resume** beside the project name | Shown when the project is paused | A project you reopen, or import from a project file, opens paused. Nothing runs until you resume. |
 | **Stop** | The running turn's controls in the app; `orchestra stop` in a terminal | Stops a running turn of a Task or of the Agent. |
 | **Retry Agent** | The Agent's entry in the agent activity list, after its turn stopped | Runs the Agent's stopped turn again. |
+| **Resume** and **Resume profile** | A paused Task in **View → Work** | Continues that Task with its saved work. **Resume profile** clears the pause for every Task of that profile. |
+| **Retry** | A failed Task in **View → Work**, or its agent's activity | Retries the same subagent with the Task's saved work. |
+| **Recovery options** and **Review takeover** | A Task in **View → Work** whose recovery or takeover waits for you | Shows the same choices as its card above the message box. |
 | **Reset and retry** | The Agent's work list in chat; `orchestra reset` in a terminal | Restarts stuck work with fresh subagents: one Task, several Tasks (up to 32) or the whole project. |
 
 **Reset and retry** follows a fixed sequence, so it can safely resume if it is interrupted:
@@ -96,6 +99,8 @@ Some decisions belong to you: approving a plan or a phase, accepting a plan chan
 | A question from the Agent | Returned to the Agent, which continues on its own judgement |
 
 The wait time is **Settings → Limits → Decide by default after**, 10 minutes by default. The Agent never decides its own phase, plan change or takeover; the default is your decision, applied for you.
+
+**Needs you** shows how long each request has left, across every project, such as **Approves in 8 min**. A paused project's requests show **Project paused** and wait until you resume it.
 
 ## Next steps
 

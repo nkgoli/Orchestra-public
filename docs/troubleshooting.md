@@ -4,8 +4,8 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 
 **Start here when work stops:**
 
-1. Look at **Waiting on you** above the message box. A question, approval or recovery choice may be waiting for you.
-2. Open **All agents** in Project Chat and expand **Details** on the Task. It says why the Task is waiting.
+1. Look at **Waiting on you** above the message box. A question, approval or recovery choice may be waiting for you. **Needs you** in the sidebar lists what waits in every project.
+2. Open **All agents** in Project Chat and expand **Details** on the Task. It says why the Task is waiting. In **View → Work**, a paused Task offers **Resume** and a failed one **Retry**.
 3. If the project says **Project paused**, select **Resume** beside the project name.
 4. Still stuck? [Collect diagnostics](#collect-diagnostics).
 
@@ -38,6 +38,11 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | The Agent is busy and your message waits | Your messages run before any other queued work, but a running turn finishes first. Send your message anyway: it joins the running turn when the runtime allows. |
 | You want everything to stop | Select **Pause** on the Agent's progress line, or **Stop** on one agent's current step. From a terminal: `npm.cmd run orchestra -- stop <task or agent>`. |
 | "Project approval changed elsewhere. Check the latest setting before trying again." | The setting changed in Chat or Settings at the same time. Check **Settings → Tool approvals**, then try again. |
+| "Couldn’t check *project*. Refresh to try again." in **Needs you** | Orchestra couldn't read that project's requests. Select **Refresh**; the other projects' requests are still shown. |
+| "This request is no longer waiting for you." | It was answered, or its default applied, after **Needs you** was read. Select **Show all requests** to see what still waits. |
+| "The Task or its attempt changed. Refresh activity before retrying." | The Task moved on after **Retry** appeared, for example because another attempt started. Check it in **View → Work**, and retry if it's still offered. |
+| "Couldn’t confirm the resume. Try again to check the pause first." | Select **Resume** again. Orchestra checks the current pause first, so trying again can't pause the Task by mistake. |
+| "Some measurements are unavailable or outside the current results." | **Timing and helpers** shows only what the logs still hold. Select **Refresh**; older records may be gone. |
 
 ## Changes and merges
 
@@ -51,7 +56,10 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | "This Task is still working. Undo it once it has finished." | Wait for the Task to finish, then select **Undo Task** again. |
 | "Nothing of this Task is left to reverse on the project branch." | An earlier undo, such as **Undo request**, already reversed it. Nothing more is needed. |
 | "This result is no longer on the project branch, so Orchestra cannot go back to it." | An undo already reversed that result. Go back to a result that's still merged, or ask the Agent. |
-| "This diff exceeds the review limit (1 MiB or 20,000 lines)." | Inspect the change in Git, using **Copy identifiers** on the **Changes** card. |
+| "This diff exceeds the review limit (1 MiB or 20,000 lines)." | Select **Browse files** to review one file at a time, or inspect the change in Git using **Copy identifiers** on the **Changes** card. |
+| "Review the current version before sending." | A newer submission or an undo replaced the diff you added notes to. Open the current version and add your notes at the right lines. |
+| "The file version couldn’t be confirmed. Reopen the file and check the lines before sending." | The file changed after you selected the lines. Reopen it, check the lines, then send. |
+| "The file changed again. Review the new version before continuing. Nothing was saved." | Another editor or an agent saved the file while you compared. Compare again: your draft is kept. |
 | "Choose each prerequisite once, from earlier checks in the list." | A check can only wait for checks above it. Move it below its prerequisites in **Settings → Checks**, or select **Use list order**. |
 | A check shows **skipped**: "Not run, because an earlier check did not pass." | A check it waits for failed or timed out. Fix that check; checks that don't depend on it still finish. |
 
@@ -66,6 +74,7 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | A theme doesn't seem to apply | Save your own edits first: a theme applies to the saved design. A wireframe shows no theme until you turn off **Wireframe** under **Look**. |
 | **Point** isn't shown | **Point** appears on the latest revision of an HTML design, and in Preview while it's **Live**. In a block design, turn off **Click through** and select a block instead. |
 | "Couldn’t draw the page to point at." | Select **Retry**. If it keeps failing, select **Install agent tools** in **Settings → General**: Orchestra's browser draws the page. |
+| "The visible Preview could not be captured." | Choose a PNG or JPEG screenshot instead; Orchestra labels it **Manual screenshot**. Capturing the running app works on Windows, while the Preview is visible. |
 
 ## Settings, tools and phone
 
