@@ -1,12 +1,13 @@
 /** Build the Windows development sidecar SEA and stage separate release-owned Node and runner executables. */
 
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { execFileSync } from "node:child_process";
 
 import { build } from "esbuild";
 import postject from "postject";
+import { sidecarBundleOptions, stageSidecarNode } from "../../app/src-tauri/scripts/sidecar-packaging.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64") {
   throw new Error("The Phase 2 Development sidecar build requires Windows x64");
@@ -83,12 +84,7 @@ await build({
   // the shared dependency installation from another Git worktree.
   entryPoints: [join(serviceRoot, "src", "composition", "sidecar", "main.ts")],
   outfile: bundle,
-  bundle: true,
-  platform: "node",
-  target: "node22",
-  format: "cjs",
-  sourcemap: false,
-  minify: false,
+  ...sidecarBundleOptions,
 });
 // The optional archive worker is an embedded release-owned asset. Never resolve
 // executable cleanup code from a project checkout, PATH or the user's data folder.
@@ -113,7 +109,11 @@ await writeFile(
 execFileSync(process.execPath, ["--experimental-sea-config", config], {
   stdio: "inherit",
 });
-await copyFile(process.execPath, output);
+const staged = stageSidecarNode(buildRoot);
+await postject.inject(staged, "NODE_SEA_BLOB", await readFile(blob), {
+  sentinelFuse: "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
+});
+await rename(staged, output);
 // ADR-074/P5-32: generated Node applications never depend on PATH or a global
 // installation. Package the exact build-time Node runtime as a separate release-owned
 // binary; the sidecar SEA remains a different executable with an injected application.
@@ -122,9 +122,7 @@ await copyFile(process.execPath, privateNodeOutput);
 // managed host its own release-owned Node image so Preview and runtime-host
 // integrity/lifecycle receipts cannot be confused (FR-RUNTIME-005/008).
 await copyFile(process.execPath, agentNodeOutput);
-await postject.inject(output, "NODE_SEA_BLOB", await readFile(blob), {
-  sentinelFuse: "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
-});
+
 process.stdout.write(
   `${output}\n${privateNodeOutput}\n${runnerOutput}\n${agentNodeOutput}\n`,
 );

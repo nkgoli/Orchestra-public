@@ -109,6 +109,6 @@
     "test:http-mcp": "npm run build -w @orchestra/service && node --no-warnings --test service/src/scenarios/tests/runtime-admission.test.mjs",
     "generate:wire": "node scripts/generate-wire.mjs",
     "check:wire": "node scripts/generate-wire.mjs --check",
-    "test:release-and-setup": "node --test scripts/test/check-schema-compat.test.mjs scripts/test/release-invocation.test.mjs scripts/test/release-manifest.test.mjs scripts/test/release-metadata.test.mjs scripts/test/time-recovery-statement.test.mjs scripts/test/windows-store-signing-backend.test.mjs scripts/test/windows-release.test.mjs scripts/test/windows-msix.test.mjs scripts/test/managed-mcp-auth.test.mjs scripts/test/chrome-devtools-launcher.test.mjs scripts/test/managed-mcp-launch.test.mjs"
+    "test:release-and-setup": "node --test scripts/test/sidecar-packaging.test.mjs scripts/test/check-schema-compat.test.mjs scripts/test/release-invocation.test.mjs scripts/test/release-manifest.test.mjs scripts/test/release-metadata.test.mjs scripts/test/time-recovery-statement.test.mjs scripts/test/windows-store-signing-backend.test.mjs scripts/test/windows-release.test.mjs scripts/test/windows-msix.test.mjs scripts/test/managed-mcp-auth.test.mjs scripts/test/chrome-devtools-launcher.test.mjs scripts/test/managed-mcp-launch.test.mjs"
   }
 }

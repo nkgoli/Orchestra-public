@@ -175,12 +175,16 @@ test("P10PK-02 source digests are recursive, deterministic, and exclude generate
   };
   assert.equal((await refreshCachedStage(sidecar)).refreshed, true);
   assert.equal((await refreshCachedStage(sidecar)).refreshed, false);
-  for (const relative of ["schemas/wire/records.mjs", "schemas/package.json"]) {
+  const changes = [
+    "schemas/wire/records.mjs", "schemas/package.json",
+    "app/src-tauri/scripts/sidecar-packaging.mjs", "app/src-tauri/scripts/prepare-sidecar-node.ps1",
+  ];
+  for (const relative of changes) {
     await writeFile(path.join(fixture, relative), "changed", "utf8");
     assert.equal((await refreshCachedStage(sidecar)).refreshed, true, `${relative} must invalidate the bundled sidecar`);
     assert.equal((await refreshCachedStage(sidecar)).refreshed, false);
   }
-  assert.equal(builds, 3);
+  assert.equal(builds, 1 + changes.length);
 });
 
 test("P10PK-03 invokes npm through Node instead of spawning a Windows command shim", () => {
