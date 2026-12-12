@@ -1,0 +1,48 @@
+/* UI-157. Keep availability, account actions and optional diagnostics distinct. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel--agents .factory-settings__provider-header,
+.factory-settings--refined .factory-settings__account-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.factory-settings--refined .factory-settings__account-heading [role="status"] {
+  background: var(--settings-hover);
+  color: var(--o-reading-ink);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.factory-settings--refined .factory-settings__account-heading [data-state="ready"] {
+  background: color-mix(in srgb, var(--o-positive) 13%, transparent);
+  color: var(--o-positive);
+}
+.factory-settings--refined .factory-settings__account-heading :is([data-state="expired"], [data-state="verificationFailed"], [data-state="rejected"], [data-state="revoked"]) {
+  background: color-mix(in srgb, var(--o-warning) 14%, transparent);
+  color: var(--o-warning);
+}
+.factory-settings--refined .factory-settings__panel--agents .factory-settings__provider-form-intro {
+  flex: 1 1 100%;
+}
+/* Keep the metrics button aligned when the model name or badges need a second line. */
+.factory-settings--refined .factory-settings__provider-model-bubble {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+@container settings-provider (max-width: 320px) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel--agents .factory-settings__provider-card-heading {
+    grid-template-columns: minmax(0, 1fr) 14px;
+    padding: 10px 14px;
+    row-gap: 4px;
+  }
+  .factory-settings--refined .factory-settings__panel--agents .factory-settings__provider-card-heading > :is(strong, .factory-settings__provider-badges) {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel--agents .factory-settings__provider-chevron {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}

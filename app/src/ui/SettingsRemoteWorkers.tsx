@@ -132,9 +132,7 @@ function SettingsRemoteWorkersView({
   return (
     <section className="factory-settings__remote" aria-labelledby="remote-computers-title">
       <div>
-        <p className="eyebrow">Remote agents</p>
         <h3 id="remote-computers-title">Connected computers</h3>
-        <p>Use agents on another Orchestra computer as part of this team.</p>
       </div>
 
       {loadFailed && (

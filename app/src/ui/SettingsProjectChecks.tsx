@@ -2,6 +2,7 @@
  * ADR-344/P10CHECKS-01: the human's checks for the current project: commands run on every submitted result, and whether a failure holds the merge.
  * ADR-480: the service suggests checks the person can add in one step; they are added only when the person chooses one and saves.
  */
+import { useSettingsRead } from "./useSettingsRead.js";
 import { useEffect, useState } from "react";
 import type { ProjectCheckPresetView, ProjectChecksView, ProjectCheckSettingsView } from "@orchestra/schemas/wire/checks";
 import type { ProjectChecksClientPort } from "../core/project-checks-port.js";
@@ -65,12 +66,9 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
 
   useEffect(() => {
     setView(undefined); setDraft(undefined); setError(undefined); setStatus(undefined);
-    if (client === undefined) return;
-    const controller = new AbortController();
-    client.load(projectId, controller.signal).then((next) => accept(projectId, next))
-      .catch(() => { if (!controller.signal.aborted) setError("The checks could not be loaded."); });
-    return () => controller.abort();
   }, [client, projectId]);
+  const readError = useSettingsRead(client, (source, signal) => source.load(projectId, signal),
+    next => accept(projectId, next), "The checks could not be loaded.", projectId);
 
   if (client === undefined) {
     return <section className="factory-settings__unavailable"><h3>Checks</h3><p>Checks need a connected service.</p></section>;
@@ -135,7 +133,7 @@ export function SettingsProjectChecks({ scope, client }: { readonly scope: Scope
         <p>Checks run in order unless you choose otherwise. Independent checks can start as soon as their prerequisites pass. Only overlap commands that can safely share files and ports.</p>
       </div></header>
       {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
-      {current === undefined && !error && <p role="status">Loading checks…</p>}
+      {!current && (readError ?? <p role="status">Loading checks…</p>)}
       {current !== undefined && draft !== undefined && limits !== undefined && (
         <form className="settings-limits__form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <fieldset className="settings-limits__group">

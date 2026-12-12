@@ -1,5 +1,6 @@
 /** ADR-368: the gateway address and its key for phone access. The key is entered in the native Windows prompt; this page sees only its vault reference. */
-import { useEffect, useId, useState } from "react";
+import { useSettingsRead } from "./useSettingsRead.js";
+import { useId, useState } from "react";
 import type { RemoteChatAccessView } from "@orchestra/schemas/wire/remote-chat-access";
 import type { RemoteChatAccessClientPort } from "../core/remote-chat-access-port.js";
 import type { KeychainPort } from "../shell/ports.js";
@@ -33,11 +34,8 @@ export function SettingsPhoneAccess({ client, keychain }: {
     setAddress(next.gatewayOrigin ?? "");
   };
 
-  useEffect(() => {
-    const controller = new AbortController();
-    client.load(controller.signal).then(accept).catch(() => { if (!controller.signal.aborted) setError("Phone access settings could not be loaded."); });
-    return () => controller.abort();
-  }, [client]);
+  const readError = useSettingsRead(client, (source, signal) => source.load(signal),
+    accept, "Phone access settings could not be loaded.");
 
   /** Run one change; a refusal reloads the current record so the form shows what is saved. */
   const run = async (change: (current: RemoteChatAccessView) => Promise<string>): Promise<void> => {
@@ -91,10 +89,10 @@ export function SettingsPhoneAccess({ client, keychain }: {
   return (
     <section className="factory-settings__providers settings-phone-access" aria-label="Phone access">
       <header className="factory-settings__provider-header"><div>
-        <p>Use this computer&apos;s project chat from your phone, through an Orchestra server you deploy. Tasks, files and provider keys stay on this computer. Turn phone access on with the Phone button in the project&apos;s toolbar.</p>
+        <p>Tasks, files and provider keys stay on this computer. After setup, select <strong>Phone</strong> in the project toolbar to start pairing.</p>
       </div></header>
       {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
-      {!view && !error && <p role="status">Loading phone access…</p>}
+      {!view && (readError ?? <p role="status">Loading phone access…</p>)}
       {view && (
         <form className="factory-settings__provider-form settings-card" onSubmit={(event) => { event.preventDefault(); void saveAddress(); }}>
           <div className="settings-row">

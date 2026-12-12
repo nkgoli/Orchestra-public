@@ -79,6 +79,15 @@ export async function verifySettingsLimitsContract(): Promise<void> {
     const tokenBudget = { loadSettings: vi.fn(async () => settings), saveSettings: vi.fn(async () => settings) };
     await act(async () => { root.render(<SettingsLimits client={client} tokenBudget={tokenBudget} />); });
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const budget = container.querySelector<HTMLDetailsElement>(".settings-limits__budget")!;
+    expect(budget.open, "the separate budget form does not push the editable limits out of view").toBe(false);
+    expect(tokenBudget.loadSettings).not.toHaveBeenCalled();
+    await act(async () => {
+      budget.querySelector("summary")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(tokenBudget.loadSettings).toHaveBeenCalledTimes(1);
+    expect(budget.open).toBe(true);
     expect(container.textContent).toContain("Model requests per execution");
     // P10SETTINGSDESIGN-01: each on/off choice is a switch labelled by its own words.
     expect([...container.querySelectorAll<HTMLInputElement>('section[aria-label="Token budget"] input.settings-switch')]
@@ -130,11 +139,46 @@ export async function verifySettingsLimitsContract(): Promise<void> {
     // Back to the default clears the override (null); the other field is untouched.
     await click("Use default");
     expect(retries.value).toBe("2");
-    expect(container.querySelector(".settings-limits__actions")?.textContent).toBe("1 unsaved changeSave");
+    expect(container.querySelector(".settings-limits__actions [role=status]")?.textContent).toBe("1 unsaved change");
     await click("Save");
     expect(client.save).toHaveBeenCalledWith(3, { taskRetries: null });
     expect(container.textContent).toContain("Saved one limit.");
     expect(container.textContent, "the saved values are the form").not.toContain("unsaved change");
+  }, { before: [mount], after: [unmount] });
+
+  await assertUICase("UI-157: editable limit filtering keeps drafts visible in the save count and cannot bypass validation", async () => {
+    const client = { load: vi.fn(async () => view(3, 5)), save: vi.fn(async () => view(4, 4)) };
+    await act(async () => { root.render(<SettingsLimits client={client} />); });
+    const filter = container.querySelector<HTMLInputElement>('input[aria-label="Filter editable limits"]')!;
+    const retries = () => container.querySelector<HTMLInputElement>("#limit-taskRetries");
+    const hours = () => container.querySelector<HTMLInputElement>("#limit-turnHours");
+    const save = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await type(retries()!, "11");
+    await type(filter, "HOURS longest");
+    expect(retries()).toBeNull();
+    await type(hours()!, "40");
+    expect(save().disabled).toBe(true);
+    expect(container.textContent).toContain("1 of 2 limits");
+    await click("Show 1 hidden edit");
+    expect(document.activeElement).toBe(retries());
+    expect(retries()!.value).toBe("11");
+    expect(retries()!.getAttribute("aria-invalid")).toBe("true");
+    await click("Discard");
+    expect(retries()!.value).toBe("5");
+    expect(hours()!.value).toBe("24");
+    expect(client.save).not.toHaveBeenCalled();
+    await type(retries()!, "4");
+    await type(filter, "no matching limit");
+    expect(container.textContent).toContain("No editable limits match");
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => { filter.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(retries()!.value).toBe("4");
+    await type(filter, "turnHours");
+    await type(hours()!, "48");
+    await click("Save");
+    expect(client.save).toHaveBeenCalledWith(3, { taskRetries: 4, turnHours: 48 });
+    expect(client.load).toHaveBeenCalledTimes(1);
   }, { before: [mount], after: [unmount] });
 
   await assertUICase("ADR-327 copies the limits.json template the service authored", async () => {

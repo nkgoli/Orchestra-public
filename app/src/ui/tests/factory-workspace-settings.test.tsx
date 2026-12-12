@@ -71,6 +71,35 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
   await verifyPhoneAccessContract();
   await verifySettingsProjectChecksContract();
   await verifySettingsAgentToolsContract();
+  await assertUICase("UI-157: keyboard search finds settings and bundled versions without asking the service", async () => {
+    const fetchPort = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchPort);
+    await act(async () => root.render(<FactoryWorkspaceSettings onChooseImportFile={undefined}
+      onClose={vi.fn()} providerAccountBootstrap={bootstrap} />));
+    const search = container.querySelector<HTMLInputElement>(".factory-settings__search input")!;
+    const picker = container.querySelector<HTMLSelectElement>(".factory-settings__category-picker")!;
+    const current = () => container.querySelector('[role="tab"][aria-selected="true"]');
+    const key = (target: Element, key: string, ctrlKey = false) =>
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey, bubbles: true, cancelable: true }));
+    act(() => { key(document.activeElement!, "f", true); });
+    expect(document.activeElement).toBe(search);
+    await act(async () => setInput(search, "mode   dark"));
+    expect([...picker.options].map(option => option.value)).toEqual(["personalization"]);
+    await act(async () => setInput(search, "playwright MCP"));
+    expect(current()?.textContent).toBe("General");
+    expect(container.querySelector("details[open] dt")?.textContent).toBe("Playwright MCP");
+    act(() => { key(search, "Enter"); });
+    expect(document.activeElement).toBe(current());
+    await act(async () => setInput(search, ""));
+    expect(picker.value).toBe("general");
+    expect(container.querySelector("details[open]")).toBeNull();
+    act(() => {
+      picker.value = "personalization";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(current()?.textContent).toBe("Personalization");
+    expect(fetchPort).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("UI-157: project approval works without a Task, refreshes a stale version and never replays a choice", async () => {
     let grant = { enabled: false, version: 0 };
     const fetchPort = vi.fn<typeof fetch>(async (url, init) => {
@@ -94,6 +123,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
     const toggle = () => container.querySelector<HTMLInputElement>("#project-tool-approval")!;
     const posts = () => fetchPort.mock.calls.filter(([, init]) => init?.method === "POST");
     expect(toggle().checked).toBe(false);
+    expect(toggle().labels?.[0]?.textContent).toBe("Approve for me");
     expect(container.textContent).toContain("even after you restart Orchestra");
     expect(posts()).toHaveLength(0);
     await act(async () => toggle().click());
@@ -130,9 +160,28 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
     expect(tabs.map(tab => tab.textContent)).toEqual(["Token budget", "Limits"]);
     await act(async () => { tabs.find(tab => tab.textContent === "Limits")!.click(); });
     const panel = container.querySelector("#factory-settings-panel-limits")!;
+    const budgetReads = () => fetchPort.mock.calls.filter(([url]) => String(url).endsWith("/settings/token-budget")).length;
+    const beforeOpening = budgetReads();
+    await act(async () => {
+      panel.querySelector<HTMLElement>(".settings-limits__budget summary")!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(budgetReads()).toBe(beforeOpening + 1);
     expect(panel.textContent).toContain("Model requests per execution");
-    expect(panel.querySelector<HTMLInputElement>('fieldset input[inputmode="numeric"]')!.value).toBe("500");
-    expect(fetchPort.mock.calls.filter(([url]) => String(url).endsWith("/settings/token-budget")).length).toBeGreaterThan(0);
+    const draft = panel.querySelector<HTMLInputElement>('fieldset input[inputmode="numeric"]')!;
+    expect(draft.value).toBe("500");
+    act(() => panel.querySelector<HTMLInputElement>('input[id$="-requests-default"]')!.click());
+    expect(draft.disabled).toBe(false);
+    act(() => {
+      draft.focus();
+      setInput(draft, "700");
+      draft.dispatchEvent(new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    const filter = panel.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(document.activeElement).toBe(filter);
+    act(() => setInput(filter, "hours"));
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("700");
     for (const [, init] of fetchPort.mock.calls) {
       expect(init!.headers).toMatchObject({ "X-Orchestra-Session": bootstrap.sessionAuthorization });
     }

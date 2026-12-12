@@ -59,7 +59,11 @@ const scenarioFixture1 = async () => {
 
 /** Renders the API setup form with deterministic dependencies. */ async function renderApiSetup(client: ProviderAccountClientPort, keychain: ReturnType<typeof apiSetup>["keychain"]) {
   await act(async () => root.render(<SettingsProviderAccounts client={client} keychain={keychain} />));
-
+  const toggle = container.querySelector<HTMLButtonElement>('.factory-settings__provider-header button[aria-expanded]')!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelector(".factory-settings__provider-form")).toBeNull();
+  act(() => toggle.click());
+  expect(toggle.getAttribute("aria-controls")).toBe(container.querySelector(".factory-settings__provider-form")!.id);
 }
 
 /** Enters the provider account name through the rendered input. */ function enterAccountName(value: string) {
@@ -382,10 +386,35 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     await act(async () => { container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
     expect(client.save).toHaveBeenCalledWith({ expectedVersion: 0, url: "http://127.0.0.1:8080/mcp", enabled: true });
     expect(container.textContent).toContain("Fixture MCP"); expect(container.textContent).toContain("2 tools");
-    await click("Disable"); expect(configuration.connections[0]!.enabled).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Add MCP");
+    const toggle = container.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Enable Fixture MCP"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle.click());
+    expect(configuration.connections[0]!.enabled).toBe(false);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    const row = toggle.closest("li")!;
     await click("Test connection"); expect(client.test).toHaveBeenCalledWith("connection:one");
-    await click("Delete"); expect(container.textContent).toContain("No additional MCP connections");
-    expect(container.textContent).toContain("Active calls can finish; new calls cannot use this connection");
+    expect(row.querySelector('[role="status"]')?.textContent).toBe("Fixture MCP connected. 2 tools available.");
+    vi.mocked(client.test).mockRejectedValueOnce(new Error("MCP_REQUEST_TIMEOUT"));
+    await click("Test connection");
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain("did not respond in time");
+    expect(row.querySelector('[role="status"]')).toBeNull();
+    await click("Edit");
+    expect(document.activeElement).toBe(container.querySelector('input[type="url"]'));
+    await click("Cancel");
+    expect(document.activeElement?.textContent).toBe("Edit");
+    const changesBeforeDelete = vi.mocked(client.change).mock.calls.length;
+    await click("Delete");
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    expect(container.textContent).toContain("Delete Fixture MCP?");
+    await click("Cancel");
+    expect(document.activeElement?.textContent).toBe("Delete");
+    await click("Delete");
+    expect(client.change).toHaveBeenCalledTimes(changesBeforeDelete);
+    await click("Delete connection");
+    expect(client.change).toHaveBeenCalledTimes(changesBeforeDelete + 1);
+    expect(container.textContent).toContain("No additional MCP connections");
+    expect(container.textContent).toContain("Active calls can finish. New calls cannot use this connection");
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(configuration), { status: 200 }));
     const http = new McpConnectionClient({ serviceBaseUrl: "http://127.0.0.1:8000", sessionAuthorization: "human-session-token" } as import("../../shell/ports.js").ConnectionBootstrap, fetchImpl);
     await http.save({ expectedVersion: configuration.version, url: "http://127.0.0.1:8080/mcp", enabled: true });
@@ -442,7 +471,7 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     }] };
     vi.mocked(client.connectCustomModel).mockResolvedValue(connected);
     vi.mocked(client.refreshCustomModel).mockRejectedValue(new Error("CUSTOM_MODEL_HTTP_503"));
-    await renderApiSetup(client, keychain);
+    await act(async () => root.render(<SettingsProviderAccounts client={client} keychain={keychain} />));
     const local = () => container.querySelector<HTMLElement>('[data-provider="custom-api"]')!;
     const click = async (label: string) => act(async () => {
       [...local().querySelectorAll("button")].find(button => button.textContent === label)!.click();
@@ -763,7 +792,8 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     vi.mocked(client.startVerification).mockResolvedValue(checking);
     let complete!: (next: ProviderAccountProjection) => void;
     vi.mocked(client.completeVerification).mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-    await renderApiSetup(client, keychain);
+    await act(async () => root.render(<SettingsProviderAccounts client={client} keychain={keychain} />));
+    expect(container.querySelector(".factory-settings__provider-profiles [role=status]")!.textContent).toBe("Check failed");
     expect(container.textContent).toContain("The provider did not finish the test in time");
     const testKey = [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Test API key")!;
     await act(async () => testKey.click());
@@ -786,8 +816,14 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     expect(refresh.disabled).toBe(false);
     expect(container.textContent).toContain("Select Refresh to try again");
     expect(container.textContent).not.toContain("Loading saved providers");
-    vi.mocked(client.refresh).mockResolvedValueOnce(providerSettingsFixture());
+    const saved = providerSettingsFixture();
+    vi.mocked(client.refresh).mockResolvedValueOnce({ ...saved, runtimes: saved.runtimes!.map(runtime => ({
+      ...runtime, discoveryState: "notChecked" as const,
+    })) });
     await act(async () => refresh.click());
+    const indicator = container.querySelector('article[data-provider="codex-cli"] summary strong')!;
+    expect(indicator.getAttribute("data-state")).toBe("pending");
+    expect(indicator.textContent).toBe("Not checked yet");
     expect(client.refresh).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("Ollama");
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -1125,13 +1161,23 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
         expect(container.querySelectorAll("form input")).toHaveLength(1);
 
         enterAccountName("Personal account");
+        const toggle = panel.querySelector<HTMLButtonElement>('.factory-settings__provider-header button[aria-expanded]')!;
+        act(() => toggle.click());
+        expect(panel.querySelector("form")).toBeNull();
+        act(() => toggle.click());
+        expect(panel.querySelector<HTMLInputElement>("form input")!.value).toBe("Personal account");
         await act(async () => container.querySelector<HTMLButtonElement>('form button[type="submit"]')!.click());
         expect(client.create).toHaveBeenCalledExactlyOnceWith({ expectedVersion: 0, providerKind: "openrouter", runtimeKind: "openrouter-api",
           label: "Personal account", accountHint: null, authenticationMethod: "apiKey", driverId: "openrouter.api" });
         expect(keychain.beginSecureEntry).toHaveBeenCalledExactlyOnceWith({ provider: "openrouter", connectionLabel: "Personal account", confirmationId: expect.any(String) });
         expect(client.attachCredential).toHaveBeenCalledExactlyOnceWith(created.profiles[0], 1, "credential:opaque-new", 1);
         expect(client.completeVerification).toHaveBeenCalledExactlyOnceWith(attached.profiles[0], 2);
-        expect(container.textContent).toContain("ready — authenticated");
+        const account = container.querySelector(".factory-settings__provider-profiles li")!;
+        expect(account.querySelector('[role="status"]')?.textContent).toBe("Ready");
+        expect(account.querySelector('details')!.open).toBe(false);
+        expect(account.querySelector("details")!.textContent).toContain("ready — authenticated");
+        expect(account.textContent).toContain("OpenRouter · API key");
+        expect(account.querySelector('[aria-label="Actions for Personal account"]')).not.toBeNull();
         expect(client.refresh).not.toHaveBeenCalled();
         expect(client.setModelPreferences).not.toHaveBeenCalled();
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });

@@ -64,20 +64,24 @@ export function SettingsToolApprovals({ bootstrap, scope }: {
     {loadingError !== undefined ? <div role="alert">{loadingError} <button type="button"
       onClick={() => setRefresh(value => value + 1)}>Try again</button></div>
       : approval === undefined ? <p role="status">Loading tool approvals…</p>
-      : <div className="settings-card">
-        <div className="settings-row">
-          <div className="settings-row__text">
-            <label className="settings-row__label" htmlFor="project-tool-approval">Approve for this project</label>
-            <p id={descriptionId} className="settings-row__help">Automatically approve eligible tool requests from all agents
-              working on Tasks in <strong>{scope.projectName}</strong>. This includes pending requests and future Tasks,
-              even after you restart Orchestra. You can also change it with <strong>Approve for me</strong> next to <strong>+</strong> in Project Chat.</p>
-          </div>
+      : <div className="settings-card settings-approval" aria-busy={saving}>
+        <div className="settings-approval__heading">
+          <label htmlFor="project-tool-approval">Approve for me</label>
+          <span aria-hidden="true">{saving ? "Saving…" : approval.enabled ? "On" : "Off"}</span>
           <input type="checkbox" className="settings-switch" id="project-tool-approval" checked={approval.enabled}
             aria-describedby={descriptionId} disabled={saving} onChange={event => void save(event.target.checked)} />
         </div>
+        <p id={descriptionId}>Automatically approve eligible tool requests from all agents in <strong>{scope.projectName}</strong>.
+          This includes pending requests and future Tasks, even after you restart Orchestra.</p>
+        <p className="settings-approval__shortcut">You can also change this in Project Chat, next to the <strong>+</strong> button.</p>
       </div>}
     {notice && <p role="status">{notice}</p>}
-    <p className="settings-footnote">Off by default. Turning this off keeps existing turn approvals and the timer for
-      unanswered requests. Release approvals and regular Manager conversations stay separate.</p>
+    <div className="settings-approval__scope">
+      <h3>What stays separate</h3>
+      <ul>
+        <li>Release approvals and regular Manager conversations keep their own rules.</li>
+        <li>Turning this off keeps existing turn approvals and the timer for unanswered requests.</li>
+      </ul>
+    </div>
   </section>;
 }

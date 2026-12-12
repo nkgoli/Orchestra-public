@@ -1,12 +1,13 @@
 /** Manage explicit provider account actions and model preferences using service versions and native-only credential entry. */
 
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 
 import type { ProviderAccountClientPort } from "../client/provider-accounts.js";
 import { ServiceRequestError } from "../client/service-request-error.js";
 import { rebaseModelDraft, sameModelPreferences } from "../core/provider-model-draft.js";
 import type {
   ProviderAccountProjection,
+  ProviderLaunchability,
   ProviderProfile,
   ProviderRuntime,
   ProviderModelPreferences,
@@ -29,6 +30,28 @@ import {
   selectedOpenAiCompatibleApi,
 } from "../core/openai-compatible-apis.js";
 
+import "./settings-providers.css";
+
+const ACCOUNT_STATUS: Record<ProviderProfile["state"], string> = {
+  ready: "Ready",
+  signedOut: "Signed out",
+  starting: "Starting sign-in",
+  awaitingHuman: "Waiting for sign-in",
+  verifying: "Verifying",
+  notInstalled: "Not installed",
+  expired: "Sign-in expired",
+  cancelled: "Cancelled",
+  rejected: "Access rejected",
+  revoked: "Access revoked",
+  vaultUnavailable: "Key storage unavailable",
+  runtimeUnsupported: "Unsupported runtime",
+  verificationFailed: "Check failed",
+};
+
+const AUTH_METHOD: Record<ProviderProfile["authenticationMethod"], string> = {
+  apiKey: "API key", deviceCode: "Device code", local: "Local", oauth: "OAuth",
+};
+
 export interface SettingsProviderAccountsProps {
   readonly client: ProviderAccountClientPort;
   readonly keychain: KeychainPort;
@@ -41,6 +64,8 @@ function SettingsProviderAccountsView({
 }: SettingsProviderAccountsProps) {
   const [projection, setProjection] = useState<ProviderAccountProjection | undefined>(() => client.cachedProjection);
   const [loading, setLoading] = useState(() => client.cachedProjection === undefined);
+  const accountFormId = useId();
+  const [addingAccount, setAddingAccount] = useState(false);
   const [label, setLabel] = useState("");
   const [driverId, setDriverId] = useState("");
   const [busyProfileId, setBusyProfileId] = useState<string | undefined>();
@@ -339,16 +364,14 @@ function SettingsProviderAccountsView({
     }
   };
 
-  const accountForm = drivers.length === 0 && !apiAccountsAvailable ? null : (
-    <form className="factory-settings__provider-form" onSubmit={(event) => { event.preventDefault(); void createProfile(); }}>
-      <div className="factory-settings__provider-form-intro">
-        <h4>Add provider account</h4>
-        <p>{api !== undefined
-          ? "Name this account and check its base URL. Orchestra asks for your key in the native secure prompt, tests it against the API and adds the account with its models. No API key is entered in this form."
-          : usesApiKey
-          ? "Name this account, then enter your key in the native secure prompt. No API key is entered in this form."
-          : "Name this account, then sign in through the provider."}</p>
-      </div>
+  const canAddAccount = drivers.length > 0 || apiAccountsAvailable;
+  const accountForm = !canAddAccount || !addingAccount ? null : (
+    <form id={accountFormId} aria-label="Add provider account" className="factory-settings__provider-form" onSubmit={(event) => { event.preventDefault(); void createProfile(); }}>
+      <p className="factory-settings__provider-form-intro">{api !== undefined
+        ? "Check the base URL. You’ll enter your key in a secure prompt, then Orchestra will test it and list the models."
+        : usesApiKey
+        ? "You’ll enter your API key in a separate secure prompt."
+        : "Name this account, then sign in through the provider."}</p>
       <label>
         Provider
         {/* ADR-411: a key saved for an account not added yet stays with that API until Try again or Cancel. */}
@@ -390,11 +413,7 @@ function SettingsProviderAccountsView({
   return (
     <section className="factory-settings__providers" aria-labelledby="settings-provider-accounts-title">
       <header className="factory-settings__provider-header">
-        <div>
-          <p className="eyebrow">AI providers</p>
-          <h3 id="settings-provider-accounts-title">Available providers</h3>
-          <p>Connect your providers and discover their models. Choose a provider and model when connecting an agent.</p>
-        </div>
+        <h3 id="settings-provider-accounts-title">Available providers</h3>
         <button
           type="button"
           disabled={loading || refreshing || busyProfileId !== undefined}
@@ -427,9 +446,7 @@ function SettingsProviderAccountsView({
                 }}>
                   <summary className="factory-settings__provider-card-heading">
                     <h4>{provider.displayName}</h4>
-                    <strong data-state={provider.state}>{"discoveryState" in provider && provider.discoveryState === "checking" ? "Checking…"
-                      : "discoveryState" in provider && provider.discoveryState === "notChecked" ? (refreshing ? "Checking…" : "Not checked yet")
-                      : provider.runtimeKind === "ollama-local" && provider.state === "ready" ? "Connected" : launchabilityLabel(provider.state)}</strong>
+                    <ProviderAvailability provider={provider} refreshing={refreshing} />
                     <span className="factory-settings__provider-chevron" aria-hidden="true">›</span>
                   </summary>
                   <div className="factory-settings__provider-details">
@@ -491,32 +508,44 @@ function SettingsProviderAccountsView({
             ))}
           </div>
 
-          <details className="factory-settings__provider-optional">
-            <summary>Optional benchmarks</summary>
-            <p>Benchmark results are informational. Ollama models can be selected and run without a benchmark.</p>
-            <ModelBenchmarkNote />
-          </details>
-
+          {(canAddAccount || profiles.length > 0) && (
+            <header className="factory-settings__provider-header">
+              <h3>Provider accounts</h3>
+              {canAddAccount && <button type="button"
+                aria-expanded={addingAccount} aria-controls={addingAccount ? accountFormId : undefined}
+                disabled={busyProfileId === "new" || apiKey !== undefined}
+                onClick={() => setAddingAccount((open) => !open)}>
+                <FactoryIcon name={addingAccount ? "minus" : "plus"} size={15} />
+                {addingAccount ? "Hide form" : "Add account"}
+              </button>}
+            </header>
+          )}
           {accountForm}
-
-          {profiles.length === 0 ? (
-            <p className="factory-settings__provider-status">No API keys added yet. Subscriptions you’re signed in to may still show as ready above.</p>
-          ) : (
+          {canAddAccount && profiles.length === 0 && !addingAccount && (
+            <p className="factory-settings__provider-status">Add an API account here or open a provider above to sign in.</p>
+          )}
+          {profiles.length > 0 && (
             <ul className="factory-settings__provider-profiles" aria-label="Provider profiles">
               {profiles.map((profile) => {
                 const driver = projection.drivers.find(({ driverId: id }) => id === profile.driverId);
                 const busy = busyProfileId !== undefined;
                 return (
                   <li key={profile.id}>
-                    <h4>{profile.label}</h4>
-                    <p>{driver?.displayName ?? profile.providerKind} · {profile.authenticationMethod}</p>
-                    <p role="status">{profile.state} — {profile.reason}</p>
+                    <header className="factory-settings__account-heading">
+                      <h4>{profile.label}</h4>
+                      <span role="status" data-state={profile.state}>{ACCOUNT_STATUS[profile.state]}</span>
+                    </header>
+                    <p>{driver?.displayName ?? profile.providerKind} · {AUTH_METHOD[profile.authenticationMethod]} · {profile.referenceCount} agent configuration{profile.referenceCount === 1 ? "" : "s"}</p>
                     {profile.authenticationMethod === "apiKey" && profile.verificationCode !== undefined && (
-                      <p role="status">{PROVIDER_VERIFICATION_MESSAGES[profile.verificationCode]} <code>{profile.verificationCode}</code></p>
+                      <p role="status">{PROVIDER_VERIFICATION_MESSAGES[profile.verificationCode]}</p>
                     )}
-                    {profile.runtimeVersion !== undefined && <p>Runtime {profile.runtimeVersion}</p>}
-                    <p>{profile.referenceCount} agent configuration{profile.referenceCount === 1 ? "" : "s"}</p>
-                    <div>
+                    <details className="factory-settings__provider-connection">
+                      <summary>Account details</summary>
+                      <p>{profile.state} — {profile.reason}</p>
+                      {profile.runtimeVersion !== undefined && <p>Runtime {profile.runtimeVersion}</p>}
+                      {profile.verificationCode !== undefined && <code>{profile.verificationCode}</code>}
+                    </details>
+                    <div role="group" aria-label={`Actions for ${profile.label}`}>
                       {profile.availableActions.includes("verify") && (
                         <button disabled={busy} aria-busy={busyProfileId === profile.id}
                           onClick={() => void perform(profile.id, (current, exact) => completeVerification(client, current, exact))}>
@@ -524,8 +553,7 @@ function SettingsProviderAccountsView({
                         </button>
                       )}
                       {profile.authenticationMethod === "apiKey" && (
-                        <button className="factory-settings__provider-primary" disabled={busyProfileId !== undefined}
-                          onClick={() => void perform(profile.id, enrollApiKey)}>{profile.credentialRef === undefined ? "Add API key" : "Rotate API key"}</button>
+                        <button disabled={busy} onClick={() => void perform(profile.id, enrollApiKey)}>{profile.credentialRef === undefined ? "Add API key" : "Rotate API key"}</button>
                       )}
                       {profile.availableActions.includes("cancel") && (
                         // ADR-419: a sign-in session saved before the agents signed in through their connectors ends here.
@@ -556,6 +584,11 @@ function SettingsProviderAccountsView({
               })}
             </ul>
           )}
+          <details className="factory-settings__provider-optional">
+            <summary>Optional benchmarks</summary>
+            <p>Benchmark results are informational. Ollama models can be selected and run without a benchmark.</p>
+            <ModelBenchmarkNote />
+          </details>
         </>
       )}
     </section>
@@ -703,6 +736,16 @@ async function completeVerification(
   return client.completeVerification(exactProfile(verifying, profile.id), verifying.version);
 }
 
+/** A previous check's result must not color a pending check as ready or failed. */
+function ProviderAvailability({ provider, refreshing }: { provider: ProviderRuntime | ProviderLaunchability; refreshing: boolean }) {
+  const discovery = "discoveryState" in provider ? provider.discoveryState : undefined;
+  if (discovery === "checking" || discovery === "notChecked") {
+    return <strong data-state="pending">{refreshing || discovery === "checking" ? "Checking…" : "Not checked yet"}</strong>;
+  }
+  const label = provider.runtimeKind === "ollama-local" && provider.state === "ready" ? "Connected" : launchabilityLabel(provider.state);
+  return <strong data-state={provider.state}>{label}</strong>;
+}
+
 /** Render the service’s launchability state without promoting it to an active agent session. */
 function launchabilityLabel(
   state: ProviderAccountProjection["launchability"][number]["state"],
@@ -722,21 +765,21 @@ function launchabilityGuidance(
 ): string {
   switch (reason) {
     case "readyForAgents":
-      return "This route can launch an explicitly configured agent.";
+      return "This provider is ready to use in Team setup.";
     case "providerSignInRequired":
-      return "Sign in through the provider-owned flow, then refresh this observation.";
+      return "Sign in with this provider, then select Refresh.";
     case "apiKeyRequired":
-      return "Add an account and enroll its API key through the native secure prompt.";
+      return "Select Add account below and enter your API key in the secure prompt.";
     case "profileVerificationRequired":
-      return "Verify or reauthenticate an exact account before using this provider.";
+      return "Verify the account below or sign in again.";
     case "runtimeNotInstalled":
-      return "Install the release-owned runtime prerequisite, then refresh.";
+      return "Install the required agent tools, then select Refresh.";
     case "runtimeUnavailable":
       return "The installed runtime or managed backend is currently unavailable.";
     case "runtimeQualificationRequired":
       return "This installed runtime or model has not passed the required launch qualification.";
     case "authenticationExpired":
-      return "Authentication was rejected or expired. Reauthenticate or rotate the credential.";
+      return "Sign in again or update your API key.";
     case "providerRateLimited":
       return "The provider is rate limited or out of quota. Retry later or update the account.";
     case "providerUnavailable":
