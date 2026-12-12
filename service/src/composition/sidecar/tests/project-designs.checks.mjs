@@ -60,7 +60,7 @@ async function verifyDesignPath() {
             subagent.resolve({ listed: [listed.status, await listed.json()], read: [read.status, await read.json()], tokenFile: [tokenFile.status, await tokenFile.json()], write: write.status,
               screen: [screen.status, await screen.json()], refusedScreen: [refusedScreen.status, await refusedScreen.json()], agentId: assignment.agentId,
               edit: [edit.status, await edit.json()],
-              designs: taskContext.designs, visualDirection: taskContext.visualDirection,
+              designs: taskContext.designs, visualDirection: taskContext.visualDirection, engineering: taskContext.engineering,
               image: [image.status, await image.json()], target: [target.status, await target.json()] });
           } catch (error) { subagent.reject(error); throw error; }
           finally { input.agentBridge.revoke(assignment.attemptId); }
@@ -188,6 +188,15 @@ async function verifyDesignPath() {
     assert.deepEqual((await artifacts("read", { id: "design:emberfall" })).screens,
       [{ id: "title", title: "Title screen", device: "desktop" }, { id: "hud", title: "In-game HUD", device: "desktop" }]);
 
+    // File-writing Tasks inherit the project's engineering choices even with no configured check commands.
+    const engineering = { enabled: true, documentation: true, observability: false, regressionTests: true,
+      autoFormat: false, selfReview: true };
+    const preferences = await fetch(`${base}/projects/studio/checks`, { method: "PUT",
+      headers: { ...headers, "idempotency-key": "studio:engineering" },
+      body: JSON.stringify({ expectedVersion: 0, idempotencyKey: "studio:engineering",
+        settings: { commands: [], holdMerge: false, timeoutMinutes: 10, engineering } }) });
+    assert.equal(preferences.status, 200, await preferences.clone().text());
+
     // A Task citing the design: its subagent reads it through its own bridge session and designs a screen; the Agent's commands refuse it.
     const delegated = await tool("delegate_work", { title: "Title screen", objective: "Build the title screen of Designs/emberfall",
       assignments: [{ ref: "title", profileId: "worker", title: "Build the title screen", kind: "implementation", artifactPolicy: "workspaceChanges",
@@ -195,6 +204,7 @@ async function verifyDesignPath() {
         acceptanceCriteria: ["The screen matches Designs/emberfall"], evidenceRequirements: ["A browser check with a screenshot"] }] }, "request:delegate");
     assert.ok(delegated.body.requestId, JSON.stringify(delegated.body));
     const seen = await subagent.promise;
+    assert.deepEqual(seen.engineering, engineering);
     assert.deepEqual([seen.listed[0], seen.listed[1].designs.map(({ name, revision, savedBy }) => [name, revision, savedBy])], [200, [["emberfall", 2, "human"]]]);
     assert.deepEqual([seen.read[0], seen.read[1].cite, seen.read[1].design.revision], [200, "Designs/emberfall", 2]);
     assert.match(seen.read[1].outline, /^Designs\/emberfall, revision 2: "Emberfall screens", saved by the human\./u);

@@ -142,7 +142,8 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
       projectId: packet.task.scope.projectId, ownerId: packet.agentId, workItemId: packet.task.workItemId,
       attemptId: packet.attemptId, timeoutMs: dependencies.timeoutMs(),
       ...(start ? { start: { questions, nativeFirst, digest: createHash("sha256").update(JSON.stringify(jobs ?? questions)).digest("hex"),
-        ...(jobs && helperWorkspace ? { plan: { jobs, workspace: helperWorkspace, validate } } : {}) } } : {}),
+        ...(jobs && helperWorkspace ? { plan: { jobs, workspace: helperWorkspace, validate,
+          ...(packet.task.engineering ? { engineering: packet.task.engineering } : {}) } } : {}) } } : {}),
     });
     if (!start) await validate();
     return reply.send(result);

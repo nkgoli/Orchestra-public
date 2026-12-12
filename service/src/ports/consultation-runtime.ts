@@ -65,6 +65,8 @@ export interface ConsultationExecutorPort {
 
   /** The service supplies a private workspace, never a path chosen by the model. */
   implementForOwner?(input: OwnerHelperTurn & {
+    /** Inherit the owner's project preferences without exposing the owner's bridge. */
+    readonly engineering?: import("../domain/index.js").ProjectEngineeringStandards;
     readonly profileId: string;
     readonly cwd: string;
     readonly mode: "implement" | "investigate";

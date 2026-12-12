@@ -40,7 +40,7 @@ import { humanTaskRetryAction, humanTaskRetryCapability, parseHumanTaskRetry, ta
 import { operatorAuthorityDigest } from "../../infrastructure/index.js";
 import { ResearchRunService, researchRunCards, researchRunGate, researchTaskContext, withResearchRuns } from "../../application/index.js";
 import { projectCodeOrigin } from "../../application/index.js";
-import { latestResearchRuns } from "../../domain/index.js";
+import { DEFAULT_ENGINEERING_STANDARDS, latestResearchRuns } from "../../domain/index.js";
 import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type CockpitTrim } from "./cockpit-lazy-load.js";
 import { registerResearchRunRoutes } from "../../transport/index.js";
 import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
@@ -4103,7 +4103,7 @@ export async function startSidecar(
     });
     const { findingsSources: _previousSources, reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
       visualDirection: _previousDirection, takenOver: _previousTakeover,
-      projectChecks: _previousChecks, research: _previousResearch, ...current } = task;
+      projectChecks: _previousChecks, engineering: _previousEngineering, research: _previousResearch, ...current } = task;
     // ADR-280: read the profile's current human-set instructions on every activation and retry.
     const project = (await loadRegistry()).projects.find(({ id }) => id === task.scope.projectId);
     const profile = resolveTeamAgent(project?.team ?? { consultants: [] }, agentId);
@@ -4129,8 +4129,18 @@ export async function startSidecar(
     const projectInputs = citedInputIds.length === 0 ? [] : await projectInputsOf(task.scope.projectId);
     const citedInputs = citedInputIds.flatMap((id) => projectInputs.filter(({ attachmentId }) => attachmentId === id)
       .map(({ givenAt: _givenAt, ...reference }) => reference));
-    // ADR-344: a Task that changes files is told the human's checks, read at every activation.
-    const checks = contract?.git === undefined ? undefined : (await projectChecks.settings(task.scope.projectId).catch(() => undefined))?.settings;
+    // Snapshot project preferences with the owner's assignment so isolated helpers follow the same rules.
+    // Output writers also receive guidance. Only Git submissions run the human's project commands.
+    const mayWriteCode = (contract?.action ?? "work") === "work" && contract?.artifactPolicy !== "evidenceOnly";
+    const checks = !contract?.git && !mayWriteCode ? undefined
+      : (await projectChecks.settings(task.scope.projectId).catch(() => {
+          void options.diagnostics?.record({ severity: "warning", code: "PROJECT_CHECK_SETTINGS_READ_FAILED",
+            subsystem: "runtime", stage: "taskPreferences", projectId: task.scope.projectId,
+            workItemId: task.workItemId }).catch(() => undefined);
+          return undefined;
+        }))?.settings;
+    // Only a successful read of a legacy record implies defaults. Never infer permission to auto-format on read failure.
+    const engineering = checks === undefined ? { ...DEFAULT_ENGINEERING_STANDARDS, enabled: false } : checks.engineering;
     // ADR-354: a research Task carries where its run stands, read from its journal at every activation.
     const researchSpecification = task.executionContract?.research;
     const research = researchSpecification === undefined ? undefined : researchTaskContext(researchSpecification,
@@ -4165,7 +4175,8 @@ export async function startSidecar(
       ...(profileRole === undefined ? {} : { profileRole }),
       ...(diagrams.length === 0 ? {} : { diagrams }),
       ...designContext,
-      ...(checks === undefined || checks.commands.length === 0 ? {} : { projectChecks: {
+      ...(mayWriteCode && engineering ? { engineering } : {}),
+      ...(!contract?.git || checks === undefined || checks.commands.length === 0 ? {} : { projectChecks: {
         commands: checks.commands.map(({ name, command }) => ({ name, command })), holdMerge: checks.holdMerge } }),
       ...(research === undefined ? {} : { research }),
       ...(takenOver ? { takenOver } : {}) };

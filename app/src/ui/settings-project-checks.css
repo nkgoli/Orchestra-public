@@ -1,5 +1,15 @@
 /* File: app/src/ui/settings-project-checks.css. ADR-344: the Checks panel in Settings. */
 
+/* Group the individual standards under the project switch. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__engineering .settings-row + .settings-row {
+  padding-block: 9px;
+  padding-inline-start: 16px;
+}
+/* Keep the save confirmation in view without covering an extra row in narrow panels. */
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__content:has(.settings-checks) { padding-bottom: 16px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks .settings-limits__actions[data-pending="true"] { bottom: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks .settings-limits__actions > span { flex: 1 1 0; }
+
 /* P10SETTINGSDESIGN-01: numbered checks in run order, each a name, a command and small icon actions. */
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row {
@@ -64,6 +74,7 @@
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__parallel input[type="checkbox"] { width: auto; }
 
 /* ADR-480: suggested checks, each a name, what it finds and its command on request, with one Add action. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks .settings-limits__filter { margin-block: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__presets { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__preset {
   display: grid;
@@ -85,7 +96,8 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 720px) {
+/* The sidebar and the panel both shrink, so stack fields based on the space left for the form. */
+@container settings-provider (max-width: 540px) {
   .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row { grid-template-columns: 22px minmax(0, 1fr); align-items: start; }
   .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row > :not(.settings-checks__order) { grid-column: 2; }
   .factory-dialog.factory-settings.factory-settings--refined .settings-checks__row:not(:first-child) .settings-checks__label { position: static; width: auto; height: auto; clip-path: none; }

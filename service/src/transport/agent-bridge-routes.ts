@@ -37,6 +37,9 @@ import { PROJECT_GIT_CHANGES_NEED_REPAIR, projectGitChangeRepairs } from "../por
 import {
   canonicalize,
   decideDelivery,
+  engineeringSkillCatalog,
+  engineeringSkillInstructions,
+  isEngineeringSkill,
   parseReviewTaskReport,
   parseTaskSelfCheckReport,
   taskGitHasTarget,
@@ -712,6 +715,17 @@ export function registerAgentBridgeRoutes(
       await reply.send({ diagram: found.diagram, outline: found.outline, cite: `Diagrams/${name}` });
     });
   }
+  // All live roles may consult the same offline references. Validate the current
+  // grant without reading project files, invoking a provider or changing work.
+  server.post("/agent/v1/engineering/skill", async (request, reply) => {
+    requireRead(request.orchestraAuth.method);
+    await retrievalAuthority(request.orchestraAuth.subjectId);
+    const body = object(request.body, "ENGINEERING_SKILL_INVALID");
+    const skill = body["skill"];
+    exactKeys(body, skill === undefined ? [] : ["skill"], "ENGINEERING_SKILL_INVALID");
+    if (skill !== undefined && !isEngineeringSkill(skill)) throw invalid("ENGINEERING_SKILL_INVALID");
+    await reply.send(skill === undefined ? { skills: engineeringSkillCatalog() } : { id: skill, instructions: engineeringSkillInstructions(skill) });
+  });
   // ADR-360: a Task that cites Designs/<name> can open it; the Agent, subagents and readers read the same views.
   // ADR-366: they also see a screen as an image, or open the design in their own browser at a screen's width.
   for (const operation of ["list", "read", "image", "target", "skill"] as const) {

@@ -78,7 +78,7 @@ export interface ProjectCheckCandidate {
 export class ProjectCheckService {
   private readonly runs = new Map<string, { readonly projectId: string; readonly candidateId: string;
     readonly checkDigest: string; readonly done: Promise<void>;
-    advisory?: { readonly settingsVersion: number; readonly checkDigest: string; readonly merge: ProjectGitCheckTree | undefined } }>();
+    advisory?: { readonly checkDigest: string; readonly merge: ProjectGitCheckTree | undefined } }>();
 
   constructor(private readonly dependencies: {
     readonly tenantId: string;
@@ -126,15 +126,12 @@ export class ProjectCheckService {
     /** Lazily select the tree, so projects with no checks never pay for a preview. */
     readonly preview?: () => Promise<ProjectGitCheckTree | "candidate" | "skip">;
   }): Promise<ProjectCheckGate> {
-    const { settings, version } = await this.settings(projectId);
+    const { settings } = await this.settings(projectId);
     if (settings.commands.length === 0) return { status: "pass" };
     const preview = await options.preview?.();
     if (preview === "skip") return { status: "pass" };
     const merge = typeof preview === "object" ? preview : undefined;
-    // The candidate ID already binds the submitted commit. A different combined head must get its own run,
-    // even if its tree matches the previous combined tree. Changing only holdMerge reuses the same evidence.
-    const checkDigest = this.dependencies.digest(JSON.stringify([settings.commands, settings.timeoutMinutes,
-      merge?.targetRef, merge?.targetCommit, merge?.treeSha]));
+    const checkDigest = this.checkDigest(settings, merge);
     const key = this.runKey(projectId, candidateId);
     const record = await this.load(key);
     const running = this.runs.get(key);
@@ -142,7 +139,7 @@ export class ProjectCheckService {
       // Only held checks can delay settlement. If the target moves while advisory checks run,
       // keep the latest requested tree for a serial follow-up, even if the Task closes first.
       if (!settings.holdMerge && running.checkDigest !== checkDigest) {
-        running.advisory = { settingsVersion: version, checkDigest, merge };
+        running.advisory = { checkDigest, merge };
       } else delete running.advisory;
       return settings.holdMerge ? { status: "waiting" } : { status: "pass" };
     }
@@ -192,6 +189,15 @@ export class ProjectCheckService {
     return ended;
   }
 
+  /**
+   * The candidate ID binds the submitted commit. Each combined head needs its own check even if the tree repeats.
+   * Only execution inputs identify evidence. Merge policy and engineering preferences can change independently.
+   */
+  private checkDigest(settings: ProjectCheckSettings, merge: ProjectGitCheckTree | undefined): string {
+    return this.dependencies.digest(JSON.stringify([settings.commands, settings.timeoutMinutes,
+      merge?.targetRef, merge?.targetCommit, merge?.treeSha]));
+  }
+
   /** Record the intent, then run the checks in the background and record their outcome; concurrent starts share the run. */
   private async start(projectId: string, candidateId: string, settings: ProjectCheckSettings, previous: ProjectCheckRunRecord | undefined,
     checkDigest: string, merge: ProjectGitCheckTree | undefined): Promise<void> {
@@ -214,9 +220,10 @@ export class ProjectCheckService {
         if (!active.advisory) return;
         const [current, latest] = await Promise.all([this.settings(projectId), this.load(key)]);
         const next = active.advisory;
-        // Never issue a queued command after the human replaced or disabled it.
-        if (!next || next.settingsVersion !== current.version || current.settings.holdMerge ||
-            !current.settings.commands.length || latest?.phase !== "completed" || latest.runId !== record.runId) return;
+        // A preference edit advances the settings version too. Recheck the queued commands and their policy directly.
+        if (!next || current.settings.holdMerge || !current.settings.commands.length ||
+            next.checkDigest !== this.checkDigest(current.settings, next.merge) ||
+            latest?.phase !== "completed" || latest.runId !== record.runId) return;
         this.runs.delete(key);
         await this.start(projectId, candidateId, current.settings, latest, next.checkDigest, next.merge);
       } catch {

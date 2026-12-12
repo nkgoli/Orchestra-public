@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { CandidateMergeService, ProjectCheckService, TaskResultMergeService, PROJECT_CHECK_RUN_AGGREGATE_TYPE } from "../../../dist/application/index.js";
-import { parseProjectCheckSettings, projectChecksPassed, ProjectCheckError, EMPTY_PROJECT_CHECKS } from "../../../dist/domain/index.js";
+import { DEFAULT_ENGINEERING_STANDARDS, parseProjectCheckSettings, projectChecksPassed, ProjectCheckError, EMPTY_PROJECT_CHECKS } from "../../../dist/domain/index.js";
 import { FakeEventStore, FakeProjectCheckRunner, FakeProjectCheckCandidates } from "../../../../testkit/src/index.mjs";
 import { FakeCandidateMergeGit } from "../../../../testkit/src/fake-candidate-merge.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -80,6 +80,30 @@ export async function verifyContract() {
     assert.equal(projectChecksPassed([{ status: "failed" }, { status: "skipped" }]), false);
     assert.equal(projectChecksPassed([{ status: "error" }]), false);
     assert.equal(projectChecksPassed([]), true);
+  });
+
+  await assertContractCase("P10CHECKS-01: engineering standards persist per project and changes preserve valid checks", async () => {
+    const { service, runner, dependencies } = fixture();
+    assert.deepEqual(DEFAULT_ENGINEERING_STANDARDS, {
+      enabled: true, documentation: true, observability: true, regressionTests: true, autoFormat: true, selfReview: true,
+    });
+    const original = await save(service, { commands: [tests], holdMerge: true });
+    assert.equal("engineering" in original.settings, false);
+    assert.equal((await service.gate("project", "candidate:one", { rerun: false })).status, "waiting");
+    await service.idle();
+
+    const engineering = { ...DEFAULT_ENGINEERING_STANDARDS, enabled: false, autoFormat: false };
+    const settings = { ...original.settings, engineering };
+    assert.deepEqual(await save(service, settings, original.version), { version: 2, settings });
+    const replay = { ...settings, engineering: Object.fromEntries(Object.entries(engineering).reverse()) };
+    assert.deepEqual(await save(service, replay, original.version), { version: 2, settings });
+    await assert.rejects(save(service, { ...settings, engineering: DEFAULT_ENGINEERING_STANDARDS }, original.version),
+      error => error.orchestraReasonCode === "PROJECT_CHECKS_CHANGED");
+    const restarted = new ProjectCheckService(dependencies);
+    assert.deepEqual(await restarted.settings("project"), { version: 2, settings });
+    assert.deepEqual(await restarted.settings("other"), { version: 0, settings: EMPTY_PROJECT_CHECKS });
+    assert.equal((await restarted.gate("project", "candidate:one", { rerun: true })).status, "pass");
+    assert.equal(runner.calls.length, 1, "the same submitted source and commands retain the passing result");
   });
 
   await assertContractCase("P10CHECKS-01/ADR-344/NFR-SEC-001: only a fenced human change saves the checks; no checks means every result passes", async () => {
@@ -300,9 +324,16 @@ export async function verifyContract() {
   });
 
   await assertContractCase("P10CHECKS-01/FR-GIT-001: a moved target queues only the latest advisory check without holding the merge", async () => {
-    for (const disable of [false, true]) {
+    for (const [change, patch, followUp] of [
+      ["unchanged", undefined, true],
+      ["engineering only", { engineering: { ...DEFAULT_ENGINEERING_STANDARDS, enabled: false } }, true],
+      ["disabled", { commands: [] }, false],
+      ["replaced command", { commands: [{ ...tests, command: "npm run test:unit" }] }, false],
+      ["changed timeout", { timeoutMinutes: 15 }, false],
+      ["now holds the merge", { holdMerge: true }, false],
+    ]) {
       const { service, runner, git, prepare, apply } = settlement();
-      await save(service, { commands: [tests], holdMerge: false });
+      const saved = await save(service, { commands: [tests], holdMerge: false });
       const held = Promise.withResolvers();
       runner.beforeRun = () => held.promise;
       try {
@@ -313,18 +344,22 @@ export async function verifyContract() {
         assert.equal((await apply()).status, "merged");
         assert.equal(git.calls[0].expectedTargetCommit, sha("1"));
         assert.equal(runner.calls.length, 1, "only one command owns the check folder");
-        if (disable) await save(service, { commands: [], holdMerge: false }, 1);
+        if (patch) await save(service, { ...saved.settings, ...patch }, saved.version);
       } finally {
         held.resolve();
         await service.idle();
       }
-      assert.equal(runner.calls.length, disable ? 1 : 2);
-      if (!disable) {
+      assert.equal(runner.calls.length, followUp ? 2 : 1, change);
+      if (followUp) {
         assert.equal(runner.calls[1].merge.targetCommit, sha("1"));
         const latest = await service.read("project", "candidate:one");
         assert.equal(latest.merge.treeSha, git.calls[0].expectedTreeSha);
         assert.equal(latest.merge.targetCommit, sha("1"));
         assert.equal(latest.phase, "completed");
+        const gate = await service.gate("project", "candidate:one", { rerun: true, preview: async () => latest.merge });
+        assert.equal(gate.status, "pass");
+        await service.idle();
+        assert.equal(runner.calls.length, 2, "the queued result remains reusable");
       }
     }
   });

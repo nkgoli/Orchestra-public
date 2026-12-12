@@ -22,6 +22,7 @@ export const MANAGED_RUNTIME_ENTRY_FILES = Object.freeze([
   "image-generation.mjs",
   "project-diagrams.mjs",
   "project-designs.mjs",
+  "engineering-guide.mjs",
   "project-artifacts.mjs",
   "research-run.mjs",
   "desktop-control.mjs",
@@ -58,7 +59,7 @@ export function verifyStagedManagerCatalog(target) {
       await server.connect(upstream);
       await client.connect(downstream);
       const names = new Set((await client.listTools()).tools.map(tool => tool.name));
-      for (const name of ["get_work", "delegate_work", "repair_work", "retry_work"]) {
+      for (const name of ["get_work", "delegate_work", "repair_work", "retry_work", "engineering_guide"]) {
         if (!names.has(name)) throw new Error("MANAGER_CATALOG_TOOL_MISSING");
       }
     } finally { await client.close(); await server.close(); }

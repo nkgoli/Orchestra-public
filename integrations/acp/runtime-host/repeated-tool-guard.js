@@ -93,7 +93,7 @@ function digest(value) {
  * so identical repeated calls would otherwise reset the streak. Names arrive
  * bare or server-prefixed (`mcp__orchestra__get_work`, `orchestra_get_work`).
  */
-const ORCHESTRA_READ_TOOLS = /(?:^|[._/-]|__)(?:get_work|list_work|get_project_context|read_project_context|get_current_task_context|get_related_work|read_trace|investigate_failure|report_read|design_guide|corpus_search|corpus_fetch|corpus_verify_repository_reference|collaboration_inbox)$/iu;
+const ORCHESTRA_READ_TOOLS = /(?:^|[._/-]|__)(?:get_work|list_work|get_project_context|read_project_context|get_current_task_context|get_related_work|read_trace|investigate_failure|report_read|design_guide|engineering_guide|corpus_search|corpus_fetch|corpus_verify_repository_reference|collaboration_inbox)$/iu;
 
 /** Some ACP adapters classify built-in read tools as `other`; use their exact tool identity. */
 function categoryOf(event) {

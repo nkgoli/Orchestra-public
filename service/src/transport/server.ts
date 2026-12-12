@@ -202,7 +202,7 @@ export async function buildHttpServer(
         "/agent/v1/mcp/live/connections", "/agent/v1/mcp/live/:connectionId/tools"].includes(request.routeOptions.url ?? "") && (request.method !== "POST" || ![
         "/agent/v1/diagnostics/read_trace", "/agent/v1/diagnostics/investigate_failure", "/agent/v1/corpus/search", "/agent/v1/corpus/fetch",
         "/agent/v1/corpus/repository-reference", "/agent/v1/reports/read", "/agent/v1/diagrams/list", "/agent/v1/diagrams/read",
-        "/agent/v1/designs/list", "/agent/v1/designs/read", "/agent/v1/designs/skill",
+        "/agent/v1/designs/list", "/agent/v1/designs/read", "/agent/v1/designs/skill", "/agent/v1/engineering/skill",
         "/agent/v1/artifacts/list", "/agent/v1/artifacts/read",
       ].includes(request.url.split("?")[0]!)))
     ) {

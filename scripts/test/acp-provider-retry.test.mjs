@@ -777,7 +777,7 @@ test("P10MANAGERHOST-03/FR-RUNTIME-008: aborted MCP lifecycle and discovery cann
     assert.deepEqual(await effectReceipts(), retainedEffect, "query parameters do not turn an exact owned read into an effect");
   }
   for (const route of ["corpus/search", "corpus/fetch", "reports/read", "artifacts/list", "artifacts/read",
-    "diagrams/list", "diagrams/read", "designs/list", "designs/read", "designs/skill", "diagnostics/read_trace", "diagnostics/investigate_failure",
+    "diagrams/list", "diagrams/read", "designs/list", "designs/read", "designs/skill", "engineering/skill", "diagnostics/read_trace", "diagnostics/investigate_failure",
     "designs/image", "designs/target"]) {
     const path = `/agent/v1/${route}`;
     const response = await request(path);

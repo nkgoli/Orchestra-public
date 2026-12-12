@@ -49,6 +49,7 @@ export interface ProjectCheckSettingsView {
      * Each command is stopped after this many minutes.
      */
     readonly timeoutMinutes: number;
+    readonly engineering?: ProjectEngineeringStandardsView;
 }
 /**
  * This interface was referenced by `ProjectChecksView`'s JSON-Schema
@@ -65,6 +66,23 @@ export interface ProjectCheckCommandView {
      * Wait only for these earlier checks to pass. An empty list starts immediately.
      */
     readonly after?: readonly string[];
+}
+/**
+ * Project instructions for coding work. All switches default to on when this object is absent.
+ *
+ * This interface was referenced by `ProjectChecksView`'s JSON-Schema
+ * via the `definition` "ProjectEngineeringStandardsView".
+ */
+export interface ProjectEngineeringStandardsView {
+    /**
+     * Apply the selected standards. Turning this off preserves the selections.
+     */
+    readonly enabled: boolean;
+    readonly documentation: boolean;
+    readonly observability: boolean;
+    readonly regressionTests: boolean;
+    readonly autoFormat: boolean;
+    readonly selfReview: boolean;
 }
 /**
  * This interface was referenced by `ProjectChecksView`'s JSON-Schema

@@ -19,6 +19,7 @@ const cargoEnvironment = process.platform === "win32"
 
 /** One gate: the command, and whether it can be skipped when its toolchain is absent. */
 const steps = [
+  { name: "engineering check tests", command: ["node", "--test", "scripts/test/engineering-standards.test.mjs"] },
   { name: "release and setup tests", command: [npm, "run", "-s", "test:release-and-setup"] },
   { name: "production reachability", command: [npm, "run", "-s", "check:production-reachability"] },
   { name: "service boundaries", command: [npm, "run", "-s", "check:service-boundaries"] },

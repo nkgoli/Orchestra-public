@@ -15,7 +15,7 @@ import {
   buildHttpServer,
   registerAgentBridgeRoutes,
 } from "../../../dist/transport/index.js";
-import { ProjectDesignError, canonicalize, taskDesignSkillInstructions } from "../../../dist/domain/index.js";
+import { ProjectDesignError, canonicalize, engineeringSkillInstructions, taskDesignSkillInstructions } from "../../../dist/domain/index.js";
 import { AgentBridgeService, ManagerContextBridgeService, ProjectArtifactError, ProjectReadContextBridgeService } from "../../../dist/application/index.js";
 import { LocalProjectGitWorkspace, ProjectCorpusWorkspaceSource, captureSelectedWorkspaceEvidence } from "../../../dist/infrastructure/runtime/index.js";
 import { hardenedGitArguments, hardenedGitEnvironment } from "../../../dist/infrastructure/runtime/hardened-git.js";
@@ -138,6 +138,8 @@ export async function verifyContract() {
       assert.equal(guide.statusCode, 200, guide.body);
       assert.equal(guide.json().instructions, taskDesignSkillInstructions("frontend-design"));
       assert.equal((await server.inject({ method: "POST", url: "/agent/v1/designs/skill", payload: {} })).statusCode, 401);
+      assert.equal((await server.inject({ method: "POST", url: "/agent/v1/engineering/skill", payload: {} })).statusCode, 401);
+      assert.equal((await call("/agent/v1/engineering/skill", {}, "GET")).statusCode, 404);
       for (const [url, payload] of [
         ["/agent/v1/corpus/search", { idempotencyKey: "search:1", text: "failure", resultLimit: 5, maxTokens: 500, sourceKinds: ["projectMemory"] }],
         ["/agent/v1/corpus/fetch", { idempotencyKey: "fetch:1", searchOperationId: "search:1", resultId: "result:1" }],
@@ -180,6 +182,9 @@ export async function verifyContract() {
         runtimeMcp = await startRuntimeMcp({ runtimeRoot: fileURLToPath(new URL("../../../../integrations/acp/managed-runtime", import.meta.url)), environment: env, fetchImpl: async () => new Response(JSON.stringify({ version: 0, connections: [] })) });
         const endpoint = runtimeMcp.servers.find(server => server.name === "orchestra");
         await client.connect(new StreamableHTTPClientTransport(new URL(endpoint.url), { requestInit: { headers: Object.fromEntries(endpoint.headers.map(header => [header.name, header.value])) } }));
+        // The reader's actual MCP session reaches the authenticated service, without a Task or a workspace.
+        const engineering = await client.callTool({ name: "engineering_guide", arguments: { skill: "documentation" } });
+        assert.deepEqual(JSON.parse(engineering.content[0].text), { id: "documentation", instructions: engineeringSkillInstructions("documentation") });
         const evidence = await client.callTool({ name: "read_trace", arguments: { workItemId: "task:one" } });
         assert.equal(evidence.isError, undefined);
         assert.equal(JSON.parse(evidence.content[0].text).projectId, "project:one");
@@ -1026,6 +1031,8 @@ export async function verifyContract() {
       // ADR-360: the same session reads its own project's designs; malformed and missing reads keep their meaning.
       const guide = await server.inject({ method: "POST", url: "/agent/v1/designs/skill", headers, payload: { skill: "interface-design" } });
       assert.deepEqual([guide.statusCode, guide.json()], [200, { id: "interface-design", instructions: taskDesignSkillInstructions("interface-design") }]);
+      const engineering = await server.inject({ method: "POST", url: "/agent/v1/engineering/skill", headers, payload: { skill: "review" } });
+      assert.deepEqual([engineering.statusCode, engineering.json()], [200, { id: "review", instructions: engineeringSkillInstructions("review") }]);
       const designs = await server.inject({ method: "POST", url: "/agent/v1/designs/list", headers, payload: {} });
       assert.deepEqual([designs.statusCode, designs.json().designs.map(({ name, projectId }) => [name, projectId])], [200, [["sign-in", "project:1"]]]);
       const design = await server.inject({ method: "POST", url: "/agent/v1/designs/read", headers, payload: { name: "sign-in", revision: 1 } });
@@ -2781,6 +2788,42 @@ export async function verifyReadInPlaceSourceContract() {
         text: "source", sourceKinds: ["repository"], resultLimit: 5, maxTokens: 100 } }),
       reference: payload => server.inject({ method: "POST", url: "/agent/v1/corpus/repository-reference", payload }) };
   }
+
+  await assertContractCase("FR-TOOL-001: engineering guides are bounded, offline and available only to a live Task", async () => {
+    const f = await fixture(undefined);
+    const read = payload => f.server.inject({ method: "POST", url: "/agent/v1/engineering/skill", payload });
+    try {
+      const catalog = await read({});
+      assert.equal(catalog.statusCode, 200, catalog.body);
+      assert.ok(catalog.body.length < 1_500, "discovery stays compact");
+      const topics = {
+        "code-design": /invariant/u, review: /diff/u, documentation: /example/u, architecture: /rollback/u,
+        observability: /correlation ID.*monotonic clock.*credentials.*recovery/su, testing: /fails.*passes/su,
+        security: /authorization/u, performance: /baseline/u, formatting: /changed files/u,
+        "typescript-javascript": /tsconfig/u, python: /pytest/u, rust: /cargo clippy/u,
+        go: /go vet/u, java: /Gradle check/u, csharp: /dotnet test/u,
+      };
+      assert.deepEqual(catalog.json().skills.map(({ id }) => id), Object.keys(topics));
+      for (const entry of catalog.json().skills) {
+        assert.deepEqual(Object.keys(entry).sort(), ["description", "id"]);
+        assert.ok(entry.description);
+        const selected = await read({ skill: entry.id });
+        assert.equal(selected.statusCode, 200, selected.body);
+        const { instructions } = selected.json();
+        assert.deepEqual(selected.json(), { id: entry.id, instructions: engineeringSkillInstructions(entry.id) });
+        assert.ok(instructions.length < 1_200, entry.id);
+        assert.match(instructions, topics[entry.id]);
+        assert.match(instructions, /project preferences.*no permission to install/u);
+      }
+      for (const payload of [{ skill: "constructor" }, { skill: "__proto__" }, { skill: "../secret" }, { skill: null },
+        { skill: 42 }, { projectId: "other" }, { skill: "go", url: "external" }]) {
+        const denied = await read(payload);
+        assert.deepEqual([denied.statusCode, denied.json().code], [400, "ENGINEERING_SKILL_INVALID"]);
+      }
+      f.state.lifecycle = "CLOSED";
+      for (const payload of [{}, { skill: "python" }]) assert.equal((await read(payload)).statusCode, 409);
+    } finally { await f.server.close(); }
+  });
 
   await assertContractCase("UI-175/FR-TOOL-001: ordinary Tasks discover and read built-in UX guidance without a saved design or renderer", async () => {
     const f = await fixture(undefined);

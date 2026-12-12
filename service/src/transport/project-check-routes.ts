@@ -32,7 +32,8 @@ export function registerProjectCheckRoutes(server: FastifyInstance, dependencies
   const view = (saved: { readonly version: number; readonly settings: ProjectCheckSettings }): ProjectChecksView => ({
     version: saved.version,
     settings: { commands: saved.settings.commands.map(entry => ({ ...entry })), holdMerge: saved.settings.holdMerge,
-      timeoutMinutes: saved.settings.timeoutMinutes },
+      timeoutMinutes: saved.settings.timeoutMinutes,
+      ...(saved.settings.engineering ? { engineering: { ...saved.settings.engineering } } : {}) },
     limits: { commands: PROJECT_CHECK_LIMITS.commands, name: PROJECT_CHECK_LIMITS.name, command: PROJECT_CHECK_LIMITS.command,
       timeoutMinutes: { ...PROJECT_CHECK_LIMITS.timeoutMinutes } },
     // ADR-480: checks the human can add in one step; the editor lists them and adds none itself.

@@ -14,7 +14,7 @@ export const AGENT_READ_COMMANDS = Object.freeze([
 /** The human session reads project facts and forwards the human's intent; every other tool belongs to project coordination. */
 export const HUMAN_SESSION_TOOL_NAMES = Object.freeze([
   ...AGENT_READ_COMMANDS,
-  "read_trace", "investigate_failure", "design_guide", "design_screenshot", "design_target", "artifact_list", "artifact_read",
+  "read_trace", "investigate_failure", "engineering_guide", "design_guide", "design_screenshot", "design_target", "artifact_list", "artifact_read",
   "corpus_search", "corpus_fetch", "corpus_verify_repository_reference", "memory_search", "memory_fetch", "report_read",
   "forward_to_project",
   "mcp_connections", "mcp_tools",

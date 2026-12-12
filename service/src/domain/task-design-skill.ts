@@ -40,14 +40,14 @@ export function taskDesignSkillCatalog() {
 /** One addressed guide for both Task assignment and on-demand lookup. */
 export function taskDesignSkillInstructions(id: TaskDesignSkill): string {
   return `Design skill: ${id}
-Start with the Task brief and the project's saved visual direction. Reuse its current summary, tokens, stylesheet and components. The human's latest edits take precedence. If your Task has no design reference and needs one, use design_list. Read the applicable or sole design with design_read. If several could apply, use the Task brief to distinguish them. If there is no clear reference, start with the project's existing screens and shared styles. When authoring a design, record the choices later Tasks should reuse in its summary and shared styles.
+Follow the Task brief and latest human edits. Reuse the project's saved visual direction, summary, tokens, stylesheet and components. If needed, use design_list and choose by the brief. When unclear, follow existing screens and shared styles. Save reusable choices in the design summary and styles.
 
 ${TASK_DESIGN_GUIDES[id].instructions}
 
-When building from a saved design, use design_read with tokens: true for its token file and generated style names.
+Read saved designs via design_read with tokens: true for the token file and generated style names.
 
-For an implementation, use the selected browser-automation provider for the changed route. With bundled Playwright, use the READY Managed Preview and check its output revision and session generation. With an external browser, use a separately authorized URL it can reach. Private Preview and design links must stay in Orchestra's bundled browsers. If it is absent or stale, use the current Task's authorized local app or refresh the Preview when publication is in scope.
-Exercise the changed primary flow. Inspect its resulting state and screenshot at the intended viewport and a narrower width for responsive layouts. When a reference screen is cited, compare the same state and width using design_screenshot or design_target. If assigned to implement, fix material issues in scope, reopen the updated build and recheck. On a review-only Task, report deviations and the steps that showed them.
-For the implemented UI, use the selected browser-debugging provider to audit the same build. With bundled Chrome DevTools, run a Lighthouse audit and performance trace. Report the screen, action and observed outcome as a browser check with selected screenshots and audit findings. Identify any unavailable Preview, remaining discrepancy or unverified behavior. Keep private target URLs out of reports.
-For a design-only Task, inspect the saved screen with design_screenshot or design_target, fix issues and recheck the revised rendering. Report the design revision and screen as a mockup review.`;
+Test the changed route with the selected browser-automation provider. In bundled Playwright check the READY Managed Preview revision and session generation. If missing or stale, use the authorized local app or refresh Preview within publication scope. External browsers need a separately authorized URL. Keep private Preview and design links in bundled browsers and out of reports.
+Exercise the changed primary flow. Check state and screenshots at target and narrower responsive widths. Compare cited screens at matching state and width with design_screenshot or design_target. Fix in-scope issues, reopen the build and recheck. Reviewers report deviations and reproduction steps only.
+Audit that build with the selected browser-debugging provider. With bundled Chrome DevTools run Lighthouse and a performance trace. Report screen, action, result, selected screenshots, audit findings, any unavailable Preview, discrepancies and unverified behavior as a browser check.
+Design only: inspect via design_screenshot or design_target, fix and recheck. Report the design revision and screen as a mockup review.`;
 }

@@ -391,7 +391,7 @@ export async function verifyContract() {
     const controller = createPublicCommentaryController({ role: "manager", sessionKind: "human", mcpServers: [{ name: "mcp_bundled_playwright" }] });
     const permission = (name, server = "orchestra") => ({ inferredKind: "execute", sessionId: "human-provider",
       raw: { toolCall: { toolCallId: name, title: `mcp__${server}__${name}`, rawInput: { server, tool: name } } } });
-    for (const name of ["forward_to_project", "get_project_context", "memory_fetch", "design_read", "design_guide"]) {
+    for (const name of ["forward_to_project", "get_project_context", "memory_fetch", "design_read", "design_guide", "engineering_guide"]) {
       assert.deepEqual(await controller.decidePermission(permission(name)), { outcome: "allow_once" });
     }
     for (const name of ["delegate_work", "retry_work", "memory_write", "design_write", "refresh_git_upstream", "ask_human"]) {
@@ -529,8 +529,8 @@ export async function verifyContract() {
       assert.equal(await controller.decidePermission({ raw: { toolCall: { title: `mcp__unrelated__${name}`, rawInput: {} } } }), undefined);
       assert.equal(controller.observe({ type: "tool_call", toolCallId: "call", title: `mcp__orchestra__${name}`, rawInput: {} }, "session"), undefined);
     }
-    // ADR-366: the design views every role reads are admitted too, and only from Orchestra's own server.
-    for (const name of ["design_read", "design_screenshot", "design_target", "design_guide"]) {
+    // The shared design views and guides are admitted only from Orchestra's own server.
+    for (const name of ["design_read", "design_screenshot", "design_target", "design_guide", "engineering_guide"]) {
       assert.deepEqual(await controller.decidePermission({ raw: { toolCall: { title: `mcp__orchestra__${name}`, rawInput: {} } } }), { outcome: "allow_once" }, name);
       assert.equal(await controller.decidePermission({ raw: { toolCall: { title: `mcp__unrelated__${name}`, rawInput: {} } } }), undefined, name);
     }

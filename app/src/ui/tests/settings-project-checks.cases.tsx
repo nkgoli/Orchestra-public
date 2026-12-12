@@ -59,6 +59,14 @@ const click = async (name: string) => {
   await settle();
 };
 
+/** Resolve the control through its visible label, independently of other checkboxes in the panel. */
+function checkbox(name: string): HTMLInputElement {
+  const control = [...container.querySelectorAll("label")].find(label => label.textContent === name)?.control;
+  expect(control, name).toBeInstanceOf(HTMLInputElement);
+  expect(control?.getAttribute("type"), name).toBe("checkbox");
+  return control as HTMLInputElement;
+}
+
 /** The Name and Command inputs of each row, in order. */
 const rows = () => [...container.querySelectorAll<HTMLLIElement>(".settings-checks__row")].map((row) => {
   const [name, command] = [...row.querySelectorAll<HTMLInputElement>('input[type="text"]')];
@@ -73,7 +81,7 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     await act(async () => { root.render(<SettingsProjectChecks scope={scope} client={client} />); });
     await settle();
     expect(client.load).toHaveBeenCalledWith("project-1", expect.any(AbortSignal));
-    expect(container.querySelector("legend")?.textContent).toBe("Checks for Orchestra");
+    expect([...container.querySelectorAll("legend")].map(legend => legend.textContent)).toContain("Checks for Orchestra");
     expect(container.textContent).toContain("No checks yet. Results merge as soon as they are finished.");
     expect(container.textContent).toContain("Results merge as before; a failure only shows on the result's Changes card.");
     expect(button("Save")!.disabled, "nothing changed").toBe(true);
@@ -94,7 +102,7 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     expect(parallel().checked).toBe(false);
     expect(rows().map(({ name }) => name.value), "checks run in the order shown").toEqual(["Lint", "Tests"]);
     expect(button("Move Lint up")!.disabled).toBe(true);
-    await act(async () => { container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click(); });
+    await act(async () => { checkbox("Hold the merge when a check fails").click(); });
     await act(async () => { parallel().click(); });
     expect(container.textContent).toContain("A result whose checks fail does not merge.");
     await type(container.querySelector<HTMLInputElement>("#checks-timeout")!, "20");
@@ -110,6 +118,75 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     await click("Save");
     expect(client.save).toHaveBeenLastCalledWith("project-1", 2, { commands: [], holdMerge: true, timeoutMinutes: 20 });
     expect(container.textContent).toContain("Saved. Results now merge without checks.");
+  }, { before: [mount], after: [unmount] });
+
+  await assertUICase("UI-157: standards default on without dirtying old records and retain individual choices while disabled", async () => {
+    const commands = [{ name: "Tests", command: "npm test" }];
+    const client = { load: vi.fn(async () => view(4, { commands, holdMerge: true })),
+      save: vi.fn(async (_projectId: string, version: number, settings: ProjectCheckSettingsView) => view(version + 1, settings)) };
+    await act(async () => { root.render(<SettingsProjectChecks scope={scope} client={client} />); });
+    await settle();
+
+    const master = checkbox("Use engineering standards");
+    const options = ["Documentation", "Observability", "Regression tests", "Auto-format", "Self-review"].map(checkbox);
+    expect(master.closest("fieldset")?.querySelector("legend")?.textContent).toBe("Engineering standards");
+    for (const input of [master, ...options]) {
+      expect(input.checked).toBe(true);
+      expect(input.disabled).toBe(false);
+      expect(document.getElementById(input.getAttribute("aria-describedby")!)?.textContent).toBeTruthy();
+    }
+    expect(button("Save")!.disabled).toBe(true);
+    await act(async () => { master.click(); });
+    await act(async () => { master.click(); });
+    expect(button("Save")!.disabled, "returning to the implicit defaults is not a change").toBe(true);
+
+    await act(async () => { checkbox("Auto-format").click(); });
+    await act(async () => { master.click(); });
+    expect(options.every(input => input.disabled)).toBe(true);
+    expect(checkbox("Hold the merge when a check fails").disabled).toBe(false);
+    await click("Save");
+    const engineering = { enabled: false, documentation: true, observability: true, regressionTests: true, autoFormat: false, selfReview: true };
+    expect(client.save).toHaveBeenCalledWith("project-1", 4, { commands, holdMerge: true, timeoutMinutes: 10, engineering });
+    expect(button("Save")!.parentElement?.querySelector('[role="status"]')?.textContent).toBe("Engineering standards saved.");
+    expect(button("Save")!.disabled).toBe(true);
+
+    await act(async () => { master.click(); });
+    expect(options.every(input => !input.disabled)).toBe(true);
+    expect(options.map(input => input.checked)).toEqual([true, true, true, false, true]);
+    await type(container.querySelector<HTMLInputElement>("#checks-timeout")!, "15");
+    await click("Save");
+    expect(client.save).toHaveBeenLastCalledWith("project-1", 5,
+      { commands, holdMerge: true, timeoutMinutes: 15, engineering: { ...engineering, enabled: true } });
+    expect(button("Save")!.disabled).toBe(true);
+  }, { before: [mount], after: [unmount] });
+
+  await assertUICase("UI-157: a late save cannot overwrite another project's standards or draft", async () => {
+    let finish!: (value: ProjectChecksView) => void;
+    const pending = new Promise<ProjectChecksView>(resolve => { finish = resolve; });
+    const engineering = { enabled: true, documentation: false, observability: true, regressionTests: false, autoFormat: true, selfReview: true };
+    const client = {
+      load: vi.fn(async (id: string) => id === scope.projectId ? view(2) : view(9, { engineering })),
+      save: vi.fn(async (_projectId: string, version: number, settings: ProjectCheckSettingsView) => view(version + 1, settings))
+        .mockReturnValueOnce(pending),
+    };
+    await act(async () => { root.render(<SettingsProjectChecks scope={scope} client={client} />); });
+    await settle();
+    await act(async () => { checkbox("Observability").click(); });
+    await click("Save");
+    expect(checkbox("Use engineering standards").disabled).toBe(true);
+    const nextScope = { ...scope, projectId: "project-2", projectName: "Second" };
+    await act(async () => { root.render(<SettingsProjectChecks scope={nextScope} client={client} />); });
+    await settle();
+    expect(checkbox("Documentation").checked).toBe(false);
+    expect(checkbox("Observability").checked).toBe(true);
+    expect(button("Save")!.disabled).toBe(true);
+    await act(async () => { checkbox("Self-review").click(); });
+    await act(async () => { finish(view(3, client.save.mock.calls[0]![2])); });
+    expect(checkbox("Self-review").checked).toBe(false);
+    expect(container.textContent).not.toContain("Engineering standards saved.");
+    await click("Save");
+    expect(client.save).toHaveBeenLastCalledWith("project-2", 9, { commands: [], holdMerge: false, timeoutMinutes: 10,
+      engineering: { ...engineering, selfReview: false } });
   }, { before: [mount], after: [unmount] });
 
   await assertUICase("UI-175: prerequisites survive rename and reorder, removal restores sequential execution", async () => {
@@ -151,7 +228,15 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     expect(container.querySelector(".settings-checks__preset-command")?.textContent).toBe(presets[0]!.command);
     expect(rows(), "a suggestion is not a check until the person adds it").toHaveLength(0);
     expect(button("Save")!.disabled).toBe(true);
+    const filter = container.querySelector<HTMLInputElement>('input[aria-label="Filter suggested checks"]')!;
+    await type(filter, "STYLELINT  design");
+    expect(button("Add Playwright tests")).toBeUndefined();
+    expect(button("Save")!.disabled, "filtering does not change the saved settings").toBe(true);
     await click("Add Design tokens");
+    await type(filter, "no matching suggestion");
+    expect(container.textContent).toContain("No matches");
+    await act(async () => { filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(filter.value).toBe("");
     expect(rows().map(({ name, command }) => [name.value, command.value])).toEqual([["Design tokens", presets[0]!.command]]);
     expect(button("Design tokens added")!.disabled, "a suggestion already in the list is not added twice").toBe(true);
     expect(button("Add Playwright tests")!.disabled).toBe(false);
@@ -213,6 +298,8 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     });
     const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((candidate) => candidate.textContent === "Checks");
     expect(tab, "searching lint finds Checks").toBeDefined();
+    await type(container.querySelector<HTMLInputElement>('input[type="search"]')!, "engineering standards");
+    expect(button("Checks"), "searching for engineering standards finds Checks").toBeDefined();
     await act(async () => { tab!.click(); });
     expect(container.textContent).toContain("Select a project to set its checks.");
     expect(fetchPort).not.toHaveBeenCalled();

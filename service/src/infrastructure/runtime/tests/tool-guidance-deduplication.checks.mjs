@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { DEFAULT_ENGINEERING_STANDARDS } from "../../../../dist/domain/project-checks.js";
+import { retainedConversationTaskPrompt } from "../../../../dist/infrastructure/runtime/local-coding-agent-work-executor.js";
 import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 import { taskPrompt, taskManagerResponsePrompt, AGENT_BRIDGE_HELP,
   createCodexProfile, createClaudeCodeProfile, createGitHubCopilotProfile, createMuseCodeProfile,
@@ -37,6 +39,31 @@ export async function verifyContract() {
       assert.match(prompt, /command card grants no execution authority/u);
     });
   }
+
+  await assertContractCase("FR-RUNTIME-008: project standards travel once, and a retry refreshes changed preferences", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const original = taskPrompt("Codex", task, resolved);
+    const guidance = original.split("\n").find(line => line.startsWith("ENGINEERING |"));
+    assert.ok(guidance && Buffer.byteLength(guidance) <= 880);
+    assert.match(guidance, /Pass these rules to native helpers/u);
+    assert.match(guidance, /Exclude secrets, content, paths, URLs and raw errors/u);
+    const repeated = retainedConversationTaskPrompt(original, original, task, task);
+    assert.doesNotMatch(repeated, /ENGINEERING \|/u);
+    const disable = key => ({ ...task, engineering: { ...DEFAULT_ENGINEERING_STANDARDS, [key]: false } });
+    for (const [key, marker] of Object.entries({ documentation: "Document public APIs", observability: "Trace significant",
+      regressionTests: "regression test", autoFormat: "local formatter", selfReview: "Review your final diff" })) {
+      const changed = disable(key);
+      const refreshed = retainedConversationTaskPrompt(taskPrompt("Codex", changed, resolved), original, changed, task);
+      assert.ok(guidance.includes(marker));
+      assert.ok(!refreshed.includes(marker));
+      assert.match(refreshed, /ENGINEERING \|/u);
+    }
+    const off = { ...disable("enabled"), projectChecks: { commands: [{ name: "Build", command: "npm run build" }], holdMerge: true } };
+    const optedOut = retainedConversationTaskPrompt(taskPrompt("Codex", off, resolved), original, off, task);
+    assert.match(optedOut, /guidance is off/u);
+    assert.doesNotMatch(optedOut, /ENGINEERING \||engineering_guide/u);
+    assert.match(optedOut, /PROJECT CHECKS \|.*npm run build/u);
+  });
 
   await assertContractCase("P10CTX-05/FR-RUNTIME-003: unique checkpoint and Preview instructions remain explicit", () => {
     const { task, resolved } = taskInstructionFixture("work", "workspaceChanges");
@@ -161,6 +188,10 @@ export async function verifyContract() {
         const profile = make(options);
         const prompt = profile.buildTaskPrompt({ taskContext: task, resolvedContext: resolved });
         const standing = profile.standingInstructions(task);
+        const writing = operation === "work" && policy !== "evidenceOnly";
+        assert.equal(prompt.split("ENGINEERING |").length, writing ? 2 : 1);
+        assert.equal(prompt.includes("engineering_guide()"), writing);
+        assert.doesNotMatch(standing, /ENGINEERING \|/u);
         assert.ok(prompt.startsWith(`${standing}\nASSIGNED TASK | Work Item ${task.workItemKey}.`), `${make.name} ${operation}/${policy}`);
         assert.doesNotMatch(standing, /TASK-1|task:bounded-outcome|ASSIGNED TASK \|/u, "the standing block names no Task");
         // ADR-398: Tasks of one runtime, action and result policy share the block.
