@@ -98,6 +98,9 @@ export async function verifyContract() {
     const legacyContract = structuredClone(schema);
     delete legacyContract.definitions.WorkExecutionContractProjection.properties.designSkill;
     assert.deepEqual(diffSchema(legacyContract, schema), [], "Task design guidance is optional on existing contracts");
+    const beforeHelperChoices = structuredClone(schema);
+    delete beforeHelperChoices.definitions.WorkExecutionContractProjection.properties.helperProfileIds;
+    assert.deepEqual(diffSchema(beforeHelperChoices, schema), [], "explicit helper profiles are optional on existing Tasks");
     const previous = structuredClone(schema);
     delete previous.definitions.ManagerCommunicationProjection.properties.activity;
     assert.deepEqual(diffSchema(previous, schema), [], "the purpose is additive to the frozen cockpit contract");

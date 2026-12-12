@@ -1,5 +1,5 @@
 /** Validates native Manager tool arguments and translates authored assignments into the existing work-decision contract. Generated identifiers do not select new scope or owners. */
-import { WORK_ITEM_KINDS, agentAssignableProfileIds, isTaskDesignSkill, isAgentAssignableProfile, isSubagentId, isTeamAgent, spawnSubagentId, subagentProfileId, subagentsDoTheWork } from "../domain/index.js";
+import { WORK_ITEM_KINDS, agentAssignableProfileIds, isTaskDesignSkill, isAgentAssignableProfile, isSubagentId, isTeamAgent, spawnSubagentId, subagentProfileId, subagentsDoTheWork, validHelperProfileIds } from "../domain/index.js";
 import type { ProjectTeam, TaskRecoveryStep } from "../domain/index.js";
 import type { JsonObject } from "../domain/index.js";
 import type { ManagerTurnDecision } from "../ports/index.js";
@@ -83,6 +83,12 @@ export function managerDelegationDecision(value: unknown, team: ProjectTeam, sou
     if (task.git !== undefined) throw managerToolFailure("MANAGER_TOOL_ARGUMENTS_INVALID");
     const profileId = managerToolText(task.profileId, "profile", 512);
     if (isSubagentId(profileId) || !isTeamAgent(team, profileId)) throw managerToolFailure("MANAGER_JIRA_ACTION_AGENT_NOT_ROSTERED");
+    const helperProfileIds = task.helperProfileIds;
+    if (helperProfileIds !== undefined && (!validHelperProfileIds(helperProfileIds) ||
+      helperProfileIds.some(id => !team.consultants.some(profile => profile.id === id)))) {
+      throw managerToolFailure("MANAGER_TOOL_HELPER_PROFILES_INVALID", 400,
+        "Only list one to three distinct subagent profile IDs the human explicitly requested as helpers for this Task. Otherwise omit helperProfileIds.");
+    }
     const kind = task.kind;
     if (typeof kind !== "string" || kind === "epic" || kind === "feature" || !WORK_ITEM_KINDS.includes(kind as never)) throw managerToolFailure("MANAGER_TOOL_KIND_INVALID");
     const designSkill = task.designSkill;
@@ -105,6 +111,7 @@ export function managerDelegationDecision(value: unknown, team: ProjectTeam, sou
     }
     return {
       ...(designSkill === undefined ? {} : { designSkill }),
+      ...(helperProfileIds === undefined ? {} : { helperProfileIds: [...helperProfileIds] }),
       clientRef, agentId, kind: kind as Exclude<typeof WORK_ITEM_KINDS[number], "epic" | "feature">,
       action: action as "work" | "publishPreview" | "verifyPreview",
       artifactPolicy: artifactPolicy as "evidenceOnly" | "workspaceChanges" | "projectOutput",

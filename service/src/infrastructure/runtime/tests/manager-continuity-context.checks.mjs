@@ -588,6 +588,21 @@ export async function verifyContract() {
     }
     assert.ok(relevant.projectMemorySelection.deliveredBytes <= 4096);
     assert.equal(relevant.projectMemory[1].trust, "untrusted_data");
+    const cited = compileConsultantProjectBaseline(project, { ...task, outcomeRef: "Release fact",
+      decisionAndSourceRefs: ["message-release-0"] }, "C1");
+    assert.equal(cited.projectMemory[0].recordId, "memory-release-00", "a specific decision outranks newer incidental hits");
+    const observed = [
+      { ...project.projectMemory[1], recordId: "observed:requirement-set:requirements-1", factKind: "requirementSet",
+        version: project.requirementSets[0].version, content: "Applies to the assigned version" },
+      { ...project.projectMemory[1], recordId: "observed:plan:" + project.planVersions[0].id,
+        factKind: "plan", version: project.planVersions[0].version, content: "Accepted plan" },
+      { ...project.projectMemory[1], recordId: "observed:plan:other", factKind: "plan", content: "Unrelated plan" },
+    ];
+    const accepted = compileConsultantProjectBaseline({ ...project, projectMemory: observed }, task, "C1");
+    assert.deepEqual(accepted.projectMemory.map(record => record.content).sort(), ["Accepted plan", "Applies to the assigned version"]);
+    const replaced = compileConsultantProjectBaseline({ ...project, projectMemory: observed.map(record =>
+      ({ ...record, version: record.version - 1 })) }, { ...task, outcomeRef: "Release fact" }, "C1");
+    assert.deepEqual(replaced.projectMemory, []);
     // ADR-397: the Task's own observed record only restates the Task, so it never takes a memory slot.
     const own = { ...structuredClone(project.projectMemory[0]), recordId: "observed:jira:task-1", origin: "orchestraObserved",
       factKind: "jira", title: "TASK-1 Release fact Feature one", content: "Release fact: TASK-1 is in progress." };
@@ -842,6 +857,119 @@ export async function verifyContract() {
     assert.equal(scope(), "repositoryChanged");
     delete earlier.executionContract.git;
     assert.equal(scope(), "unconfirmed");
+  });
+
+  await assertContractCase("MEM-101/REQ-112: project history follows the files across unrelated Tasks and retires stale findings", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-knowledge-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { task, resolved } = taskInstructionFixture();
+    const project = compileManagerProjectContinuity(fixture());
+    const current = project.jira.items.find(item => item.id === "task-1");
+    const prior = project.jira.items.find(item => item.id === "task-2");
+    task.workItemId = current.id;
+    current.state = "IN_PROGRESS";
+    current.submissions = [];
+    current.dependencyWorkItemIds = [];
+    task.executionContract.git = { repositoryId: "project", repositoryGeneration: 2,
+      baseCommit: "b".repeat(40), ownedPaths: ["totals.ts"] };
+    prior.executionContract.git = { ...task.executionContract.git, ownedPaths: ["rules.ts"] };
+    prior.title = "Investigate the pricing engine";
+    prior.state = "CLOSED";
+    prior.latestResolution = { code: "COMPLETED", summary: "Resolved." };
+    const summary = "Pricing flows through the rounding adapter.";
+    const note = { recordId: "observed:jira:" + prior.id, title: prior.title, version: prior.version,
+      content: summary, origin: "orchestraObserved", factKind: "jira", trust: "authorized_data",
+      classification: "internal", governance: "accepted", epistemic: "verified", freshness: "2026-11-03" };
+    project.projectMemory = [note];
+    await writeFile(join(root, "totals.ts"), "source");
+    await writeFile(join(root, "rules.ts"), "rules");
+    const snapshot = await captureSelectedWorkspaceEvidence(root, ["totals.ts", "rules.ts"]);
+    const report = bindTaskWorkReport(parseTaskWorkReportInput({
+      files: ["totals.ts"], repositoryChanges: { mode: "commit", commitSha: "a".repeat(40) },
+      checks: [{ name: "Build", outcome: "passed", details: "Built" },
+        { name: "Rounding", outcome: "passed", details: "All cases", kind: "fileInputs", files: ["rules.ts"] }],
+    }), { taskId: prior.id, attemptId: "attempt", workspaceDigest: snapshot.digest,
+      files: snapshot.files, digest: text => createHash("sha256").update(text).digest("hex") });
+    const submitted = { ...jiraItem("previous", "task", null, null, "C1", true).submissions[0],
+      id: "latest", summary, workReport: report };
+    prior.submissions = [{ ...submitted, id: "older", summary: "OBSOLETE_SOLUTION",
+      workReport: { ...report, checks: [{ name: "Build", outcome: "failed", details: "Rounding used the wrong scale" }] } }, submitted];
+    const baseline = (limits, followup) => compileConsultantProjectBaseline(project, task, "C1", followup, limits);
+    const raw = baseline();
+    assert.equal(raw.linkedTaskHandoff.items[0].relation, "projectHistory");
+    assert.deepEqual(raw.projectMemory, [], "no stale duplicate summary can bypass input invalidation");
+    assert.ok(!raw.jira.items.some(item => item.id === prior.id));
+    assert.throws(() => consultantRelatedWork(project.jira, { task }, { workItemId: prior.id }), /RELATED_WORK_NOT_LINKED/);
+    const first = await observeHandoffInputs(raw.linkedTaskHandoff, root);
+    const brief = handoff => taskBootstrapContext({ ...task, projectBaseline: { ...raw, linkedTaskHandoff: handoff } }, resolved)
+      .linkedTaskHandoff.items[0];
+    assert.equal(brief(first).sourceStatus, "matched");
+    assert.equal(brief(first).latestSubmission.summary, summary);
+    assert.equal(brief(first).latestSubmission.currentTaskBase, "differentCommit");
+    assert.deepEqual(brief(first).ownerReportedPassed, ["Build"]);
+    assert.deepEqual(brief(first).previouslyFailed, [{ name: "Build", reason: "Rounding used the wrong scale" }]);
+    assert.doesNotMatch(JSON.stringify(brief(first)), /OBSOLETE_SOLUTION|sha256:|artifact:task/u);
+    await writeFile(join(root, "totals.ts"), "edited but not committed");
+    const edited = await observeHandoffInputs(first, root);
+    assert.equal(brief(edited).sourceStatus, "changed");
+    assert.deepEqual(brief(edited).changedPaths, ["totals.ts"]);
+    assert.equal(brief(edited).latestSubmission.summary, undefined);
+    assert.equal(brief(edited).ownerReportedPassed, undefined);
+    assert.equal(brief(edited).ownerFileChecks[0].status, "matched", "a separate unchanged file-only check can still be reused");
+    await rm(join(root, "rules.ts"));
+    const missing = await observeHandoffInputs(edited, root);
+    assert.deepEqual(brief(missing).unconfirmedPaths, ["rules.ts"]);
+    assert.equal(brief(missing).ownerFileChecks[0].status, "unconfirmed");
+    assert.equal(brief(first).sourceStatus, "matched", "a later turn never changes the original receipt");
+    await writeFile(join(root, "totals.ts"), "source");
+    assert.equal(brief(await observeHandoffInputs(baseline(adjustableLimits(() =>
+      ({ memoryBriefRecords: 1 }))).linkedTaskHandoff, root)).sourceStatus, "unconfirmed");
+    delete task.executionContract.git.ownedPaths;
+    assert.equal(baseline().linkedTaskHandoff, undefined, "unrelated Tasks do not inherit project history");
+    assert.equal(baseline(undefined, "Explain the pricing engine").linkedTaskHandoff.items[0].workItemId, prior.id);
+    task.executionContract.git.ownedPaths = ["totals.ts"];
+    prior.evidence.push({ quarantined: true });
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    prior.evidence = [];
+    prior.executionContract.git.repositoryGeneration++;
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    prior.executionContract.git.repositoryGeneration--;
+    project.projectMemory.push({ ...note, version: note.version + 1, trust: "quarantined" });
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    project.projectMemory.pop();
+    current.dependencyWorkItemIds = [prior.id];
+    assert.deepEqual(baseline().linkedTaskHandoff.items.map(row => row.relation), ["dependency"]);
+    current.dependencyWorkItemIds = [];
+    prior.state = "IN_PROGRESS";
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+
+    prior.submissions = [];
+    prior.executionContract.git.ownedPaths = ["totals.ts"];
+    prior.latestResolution = null;
+    const activation = { workItemId: prior.id, workItemVersion: prior.version, reasonCode: "PRIVATE_RUNTIME_MESSAGE",
+      executionFailure: { cause: "PERSISTENT_BACKEND_START_FAILED", stage: "admission", effect: "notStarted",
+        identity: { taskId: prior.id, sessionId: "PRIVATE_SESSION" }, recovery: "none" } };
+    project.workActivationFailures = [activation];
+    const warning = baseline().linkedTaskHandoff.items[0];
+    assert.deepEqual(warning.historicalFailure, { cause: "PERSISTENT_BACKEND_START_FAILED", stage: "admission", effect: "notStarted" });
+    assert.equal(warning.latestSubmission, undefined);
+    assert.doesNotMatch(JSON.stringify(warning), /PRIVATE_|Pricing|passed|matched/u);
+    activation.executionFailure.effect = "uncertain";
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    activation.executionFailure.effect = "notStarted";
+    prior.state = "CANCELLED";
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    prior.state = "CLOSED";
+    prior.latestResolution = { code: "FAILED", summary: "PRIVATE_RESOLUTION" };
+    project.workActivationFailures = [];
+    prior.checks = [{ key: "compile", version: 2, required: true, state: "FAILED", evidenceIds: ["failure"] }];
+    assert.equal(baseline().linkedTaskHandoff, undefined, "no unverified failed-check hint");
+    prior.evidence = [{ id: "failure", checkKey: "compile", checkVersion: 2, outcome: "failed", quarantined: false }];
+    assert.deepEqual(baseline().linkedTaskHandoff.items[0].historicalFailure,
+      { cause: "CHECK_FAILED", check: "compile", version: 2 });
+    prior.evidence[0].quarantined = true;
+    assert.equal(baseline().linkedTaskHandoff, undefined);
+    assert.deepEqual(baseline().projectMemory, []);
   });
 
   await assertContractCase("MEM-101/REQ-112: only complete, settled file checks match their inputs in the new checkout", async () => {

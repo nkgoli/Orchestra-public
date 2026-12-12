@@ -1674,6 +1674,11 @@ export class LocalCodingAgentWorkExecutor
                 }),
           }, {
             workspaceRoot: lease.path,
+            ...(lease.gitAttempt && !effectiveTaskContext.executionContract?.remoteExecution ? {
+              helperWorkspace: async () => ({
+                root: lease.path, scratch: await this.#options.workspace.scratchDirectory(lease, true),
+              }),
+            } : {}),
             runtimeBinding,
             continuity: {
               attemptVersion: 1,

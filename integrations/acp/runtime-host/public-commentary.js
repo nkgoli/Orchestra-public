@@ -93,7 +93,7 @@ const CORRELATION_DELAY_MS = 5;
 /** Route exact admitted MCP approvals before applying native file/shell access checks.
  * Codex labels MCP approval as execute; authority remains in the MCP server.
  */
-export function createAcpPermissionHandler({ publicCommentary, checkWorkspace, workspaceAccess, permissionDiagnostics, toolPermissions }) {
+export function createAcpPermissionHandler({ publicCommentary, checkWorkspace, workspaceAccess, permissionDiagnostics, toolPermissions, taskHelper = false }) {
   return async (request, context = {}) => {
     const refuse = (code, outcome = "reject_once", permission) => {
       permissionDiagnostics?.refuse(request, code, permission);
@@ -114,7 +114,13 @@ export function createAcpPermissionHandler({ publicCommentary, checkWorkspace, w
     };
     let permission;
     try {
-      const mcpDecision = shellTool === undefined && !hasAdditionalPermissions(call)
+      // A helper may ask about files in its private copy. No shell, network, MCP or additional permission grant.
+      if (taskHelper && (shellTool !== undefined || hasAdditionalPermissions(call) || call?.rawInput?.server !== undefined ||
+          !["read", "search", "edit", "move", "delete"].includes(request.inferredKind) ||
+          filePermissionPaths(call).length === 0 || (workspaceAccess === "readWrite" && !toolPermissions))) {
+        return refuse("ACP_PERMISSION_ROLE_POLICY");
+      }
+      const mcpDecision = !taskHelper && shellTool === undefined && !hasAdditionalPermissions(call)
         ? await publicCommentary.decidePermission(request, context) : undefined;
       if (context.signal?.aborted) return refuse("ACP_PERMISSION_REQUEST_CANCELLED", "cancel");
       if (mcpDecision?.outcome === "reject_once") return refuse("ACP_PERMISSION_ROLE_POLICY");

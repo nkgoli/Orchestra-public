@@ -225,6 +225,13 @@ export async function verifyContract() {
           const assignment = delegation.inputSchema.properties.assignments.items;
           assert.deepEqual(assignment.properties.designSkill.enum, ["interface-design", "frontend-design", "impeccable"]);
           assert.equal(assignment.required.includes("designSkill"), false);
+          assert.equal(assignment.required.includes("helperProfileIds"), false);
+          const helperProfiles = assignment.properties.helperProfileIds;
+          assert.equal(helperProfiles.items.type, "string");
+          assert.equal(helperProfiles.minItems, 1);
+          assert.equal(helperProfiles.maxItems, 3);
+          assert.match(helperProfiles.description, /human explicitly requests/u);
+          assert.match(helperProfiles.description, /native subagents.*owner's profile.*configured specialists/u);
           assert.equal(assignment.required.includes("profileId"), true);
           assert.equal(assignment.properties.agentId, undefined);
           assert.ok(delegation.inputSchema.properties.requestId);
@@ -357,7 +364,16 @@ export async function verifyContract() {
           assert.equal((await client.callTool({ name: "design_guide", arguments: { skill: "unknown" } })).isError, true);
           assert.deepEqual(lookups, [{}, { skill: "impeccable" }]);
         }
-        assert.equal(tools.some(({ name }) => name === "task_helpers"), label === "task", "analysis belongs only to Task owners");
+        const helpers = tools.find(({ name }) => name === "task_helpers");
+        assert.equal(!!helpers, label === "task", "analysis belongs only to Task owners");
+        if (helpers) {
+          assert.match(helpers.description, /native subagents first.*omit profileId.*specialist/u);
+          const fields = helpers.inputSchema.properties;
+          assert.deepEqual(fields.nativeFallback.enum, ["unavailable", "atCapacity", "unsupported"]);
+          assert.ok(!fields.jobs.items.required.includes("profileId"));
+          assert.equal(fields.jobs.items.properties.profileId.maxLength, 512);
+          assert.deepEqual(fields.jobs.items.properties.specialty.enum, ["designer", "reviewer"]);
+        }
         assert.deepEqual(tools.filter(({ _meta }) => _meta?.["anthropic/alwaysLoad"] === true).map(({ name }) => name).sort(), alwaysLoaded, label);
         assert.equal(tools.every(({ _meta }) => _meta === undefined || Object.keys(_meta).join() === "anthropic/alwaysLoad"), true, `${label}: no other metadata`);
         if (instructions === undefined) assert.equal(client.getInstructions(), undefined, label);

@@ -99,6 +99,7 @@ interface PlanTaskSpec {
   readonly agentId: string;
   readonly taskAction: "work" | "publishPreview" | "verifyPreview";
   readonly designSkill?: WorkItemExecutionContract["designSkill"];
+  readonly helperProfileIds?: readonly string[];
   readonly artifactPolicy?: WorkItemExecutionContract["artifactPolicy"];
   readonly previewOperationBudget?: number;
   readonly git?: TaskGitContract;
@@ -554,6 +555,7 @@ export class ManagerJiraCommandService {
             : spawnSubagentId(feature.assignedAgentId, "plan", plan.id, task.taskId),
           taskAction: task.action,
           ...(task.designSkill === undefined ? {} : { designSkill: task.designSkill }),
+          ...(task.helperProfileIds === undefined ? {} : { helperProfileIds: [...task.helperProfileIds] }),
           ...(task.artifactPolicy === undefined
             ? {}
             : { artifactPolicy: task.artifactPolicy }),
@@ -840,6 +842,7 @@ export class ManagerJiraCommandService {
           agentId: coordinate.feature.agentId,
           taskAction: coordinate.feature.action,
           ...(coordinate.feature.designSkill === undefined ? {} : { designSkill: coordinate.feature.designSkill }),
+          ...(coordinate.feature.helperProfileIds === undefined ? {} : { helperProfileIds: [...coordinate.feature.helperProfileIds] }),
           ...(coordinate.feature.artifactPolicy === undefined
             ? {}
             : { artifactPolicy: coordinate.feature.artifactPolicy }),
@@ -1011,6 +1014,7 @@ export class ManagerJiraCommandService {
       (planTask.assignedAgentId !== input.task.agentId && planTask.assignedAgentId !== subagentProfileId(input.task.agentId)) ||
       planTask.action !== input.task.taskAction ||
       planTask.designSkill !== input.task.designSkill ||
+      JSON.stringify(planTask.helperProfileIds) !== JSON.stringify(input.task.helperProfileIds) ||
       planTask.artifactPolicy !== input.task.artifactPolicy ||
       planTask.previewOperationBudget !== input.task.previewOperationBudget ||
       JSON.stringify(planTask.git) !== JSON.stringify(input.task.git) ||
@@ -1031,6 +1035,7 @@ export class ManagerJiraCommandService {
       action: input.task.taskAction,
       ...(input.humanDirection === undefined ? {} : { humanDirection: structuredClone(input.humanDirection) }),
       ...(input.task.designSkill === undefined ? {} : { designSkill: input.task.designSkill }),
+      ...(input.task.helperProfileIds === undefined ? {} : { helperProfileIds: [...input.task.helperProfileIds] }),
       ...(input.task.artifactPolicy === undefined ? {} : { artifactPolicy: input.task.artifactPolicy }),
       ...(input.task.previewOperationBudget === undefined ? {} : { previewOperationBudget: input.task.previewOperationBudget }),
       ...(input.task.git === undefined ? {} : { git: structuredClone(input.task.git) }),
@@ -1241,6 +1246,7 @@ export class ManagerJiraCommandService {
         action: input.action.taskAction,
         ...((input.humanDirection ?? input.state.executionContract?.humanDirection) === undefined ? {} : { humanDirection: input.humanDirection ?? input.state.executionContract!.humanDirection! }),
         ...(input.state.executionContract?.designSkill === undefined ? {} : { designSkill: input.state.executionContract.designSkill }),
+        ...(input.state.executionContract?.helperProfileIds === undefined ? {} : { helperProfileIds: [...input.state.executionContract.helperProfileIds] }),
         ...(input.action.artifactPolicy === undefined
           ? {}
           : { artifactPolicy: input.action.artifactPolicy }),
@@ -1597,6 +1603,7 @@ export class ManagerJiraCommandService {
       action: input.taskAction,
       ...(input.state.executionContract?.humanDirection === undefined ? {} : { humanDirection: structuredClone(input.state.executionContract.humanDirection) }),
       ...(input.state.executionContract?.designSkill === undefined ? {} : { designSkill: input.state.executionContract.designSkill }),
+      ...(input.state.executionContract?.helperProfileIds === undefined ? {} : { helperProfileIds: [...input.state.executionContract.helperProfileIds] }),
       ...(input.state.executionContract?.artifactPolicy === undefined
         ? {}
         : {
@@ -1709,6 +1716,7 @@ export class ManagerJiraCommandService {
           action: managerTask.action,
           ...(executionContract.humanDirection === undefined ? {} : { humanDirection: structuredClone(executionContract.humanDirection) }),
           ...(executionContract.designSkill === undefined ? {} : { designSkill: executionContract.designSkill }),
+          ...(executionContract.helperProfileIds === undefined ? {} : { helperProfileIds: [...executionContract.helperProfileIds] }),
           ...(executionContract.artifactPolicy === undefined
             ? {}
             : { artifactPolicy: executionContract.artifactPolicy }),
@@ -1778,6 +1786,7 @@ export class ManagerJiraCommandService {
         assignedAgentId: feature.agentId,
         action: feature.action,
         ...(feature.designSkill === undefined ? {} : { designSkill: feature.designSkill }),
+        ...(feature.helperProfileIds === undefined ? {} : { helperProfileIds: [...feature.helperProfileIds] }),
         ...(feature.artifactPolicy === undefined
           ? {}
           : { artifactPolicy: feature.artifactPolicy }),
@@ -1845,6 +1854,7 @@ export class ManagerJiraCommandService {
                 }),
               }),
           ...(feature.designSkill === undefined ? {} : { designSkill: feature.designSkill }),
+          ...(feature.helperProfileIds === undefined ? {} : { helperProfileIds: [...feature.helperProfileIds] }),
           ...(feature.artifactPolicy === undefined
             ? {}
             : { artifactPolicy: feature.artifactPolicy }),
@@ -2044,6 +2054,7 @@ function validateDelegatedContract(task: Partial<ManagerFeatureAssignment> & { r
   validateWorkItemExecutionContract({
     action: task.action,
     ...(task.designSkill === undefined ? {} : { designSkill: task.designSkill }),
+    ...(task.helperProfileIds === undefined ? {} : { helperProfileIds: task.helperProfileIds }),
     ...(task.artifactPolicy === undefined ? {} : { artifactPolicy: task.artifactPolicy }),
     ...(task.previewOperationBudget === undefined ? {} : { previewOperationBudget: task.previewOperationBudget }),
     ...(task.git === undefined ? {} : { git: task.git }),
@@ -2206,6 +2217,7 @@ function rehydrateBoundPlanVersion(
         requirementKeys: binding.requirementKeys,
         acceptanceCriterionKeys: binding.acceptanceCriterionKeys,
         ...(state.executionContract?.designSkill === undefined ? {} : { designSkill: state.executionContract.designSkill }),
+        ...(state.executionContract?.helperProfileIds === undefined ? {} : { helperProfileIds: [...state.executionContract.helperProfileIds] }),
         ...(state.executionContract?.git === undefined ? {} : { git: structuredClone(state.executionContract.git) }),
         ...(state.executionContract?.githubOperations === undefined ? {} : { githubOperations: structuredClone(state.executionContract.githubOperations) }),
         ...(state.executionContract?.gitUpstreamRefresh === undefined ? {} : { gitUpstreamRefresh: structuredClone(state.executionContract.gitUpstreamRefresh) }),

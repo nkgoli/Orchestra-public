@@ -112,6 +112,30 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     expect(container.textContent).toContain("Saved. Results now merge without checks.");
   }, { before: [mount], after: [unmount] });
 
+  await assertUICase("UI-175: prerequisites survive rename and reorder, removal restores sequential execution", async () => {
+    const commands = ["Build", "Audit", "Preview"].map(name => ({ name, command: "npm run " + name.toLowerCase() }));
+    const client = { load: vi.fn(async () => view(1, { commands })),
+      save: vi.fn(async (_projectId: string, version: number, settings: ProjectCheckSettingsView) => view(version + 1, settings)) };
+    await act(async () => { root.render(<SettingsProjectChecks scope={scope} client={client} />); });
+    await settle();
+    await click("Choose prerequisites");
+    const required = () => [...container.querySelectorAll<HTMLInputElement>('[aria-label="Start Preview"] input')];
+    expect(required().map(input => input.checked)).toEqual([true, true]);
+    await act(async () => { required()[1]!.click(); });
+    await type(rows()[0]!.name, "Build app");
+    await click("Move Build app down");
+    expect(required().map(input => input.checked)).toEqual([false, true]);
+    expect(button("Move Preview up")!.disabled).toBe(true);
+    await click("Save");
+    expect(client.save.mock.calls.at(-1)?.[2].commands[2]?.after).toEqual(["Build app"]);
+    await act(async () => { required()[1]!.click(); });
+    expect(container.textContent).toContain("No prerequisites. Starts immediately.");
+    await act(async () => { required()[1]!.click(); });
+    await click("Remove Build app");
+    await click("Save");
+    expect(client.save.mock.calls.at(-1)?.[2].commands[1]).toEqual(commands[2]);
+  }, { before: [mount], after: [unmount] });
+
   await assertUICase("ADR-480/UI-175: a suggested check joins the list as a row only when the person adds it, and saves like any other", async () => {
     const presets = [
       { id: "design-tokens", name: "Design tokens", command: "npx --yes stylelint@18.1.0 \"**/*.css\" --config design-tokens/stylelint.json",

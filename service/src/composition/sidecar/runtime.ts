@@ -94,7 +94,7 @@ import { ProjectToolApproval, TaskHelpers } from "../../application/index.js";
 import { registerManagerMcpRoutes } from "../../transport/index.js";
 import { ManagerMcpService, ManagerMcpController, isTaskRetryPreflightRejection, isTaskRepairPreflightRejection, managerToolFailure, managerToolText, managerFailureSection, type ManagerContextSection, ManagedTaskLifecycleService, ManagedTaskActivationService, dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "../../application/index.js";
 import { localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
-import { OLLAMA_DEFAULT_BASE_URL } from "../../infrastructure/index.js";
+import { ACP_RUNTIME_BACKEND_ID, LocalTaskHelperWorkspace, OLLAMA_DEFAULT_BASE_URL } from "../../infrastructure/index.js";
 import { ProjectWorkspaceService, createTaskGitUpstreamAuthority } from "../../application/index.js";
 import { LocalProjectWorkspaceSelections } from "../../infrastructure/index.js";
 import { registerProjectWorkspaceRoutes } from "../../transport/index.js";
@@ -4418,6 +4418,7 @@ export async function startSidecar(
                     ...((humanDirection ?? current.executionContract?.humanDirection) === undefined ? {} : { humanDirection: humanDirection ?? current.executionContract!.humanDirection! }),
                             action: action.taskAction,
                             ...(current.executionContract?.designSkill === undefined ? {} : { designSkill: current.executionContract.designSkill }),
+                            ...(current.executionContract?.helperProfileIds ? { helperProfileIds: [...current.executionContract.helperProfileIds] } : {}),
                             ...(action.artifactPolicy === undefined
                               ? {}
                               : { artifactPolicy: action.artifactPolicy }),
@@ -4484,6 +4485,7 @@ export async function startSidecar(
                     }),
                     action: action.taskAction,
                     ...(current.executionContract?.designSkill === undefined ? {} : { designSkill: current.executionContract.designSkill }),
+                    ...(current.executionContract?.helperProfileIds ? { helperProfileIds: [...current.executionContract.helperProfileIds] } : {}),
                     ...(action.artifactPolicy === undefined
                       ? {}
                       : { artifactPolicy: action.artifactPolicy }),
@@ -8345,7 +8347,7 @@ export async function startSidecar(
       const owned = states.filter(state => { const owner = state.assignments.findLast(value => value.active)?.owner;
         return owner?.kind === "agent" && matches(owner.id) && state.lifecycle === "IN_PROGRESS"; });
       if (paused) {
-        subagentTurnSlots.pause(projectId, new Set(owned.map(state => state.id)));
+        subagentTurnSlots.pause(projectId, new Set(owned.map(state => state.id)), agentId);
         const stops = await Promise.allSettled((agentAttemptControls?.observeActiveAttempts(projectId).filter(control => matches(control.agentId)) ?? [])
           .map(control => agentAttemptControls!.interrupt({ tenantId: TENANT_ID, projectId, agentId: control.agentId,
             agentAttemptId: control.agentAttemptId, expectedVersion: 1, idempotencyKey: `pause:${agentId}:${control.agentAttemptId}` })));
@@ -12116,20 +12118,41 @@ export async function startSidecar(
         executionTask: (subjectId) => agentBridge.executionTask(subjectId),
       });
       if (consultationExecutor?.analyzeForOwner) registerTaskHelperRoutes(instance, {
-        helpers: new TaskHelpers(subagentTurnSlots, consultationExecutor.analyzeForOwner.bind(consultationExecutor)),
+        helpers: new TaskHelpers(subagentTurnSlots, consultationExecutor.analyzeForOwner.bind(consultationExecutor),
+          consultationExecutor.implementForOwner ? {
+            execute: consultationExecutor.implementForOwner.bind(consultationExecutor),
+            timeoutMs: () => limitAmount(limits, "turnHours"),
+            workspaces: new LocalTaskHelperWorkspace(join(options.dataRoot, "helper-workspaces"), () => ({
+              file: limitAmount(limits, "checkoutFileMegabytes"), total: limitAmount(limits, "checkoutTreeMegabytes"),
+              gitMs: limitAmount(limits, "gitOperationSeconds"),
+            })),
+          } : undefined),
         bridge: agentBridge, tasks: consultantTasks,
         timeoutMs: () => limitAmount(limits, "toolCallSeconds") - 5_000,
-        active: async packet => {
+        active: async (packet, selected) => {
           const { projectId } = packet.task.scope;
           const project = (await loadRegistry()).projects.find(entry => entry.id === projectId);
           const profile = subagentProfileId(packet.agentId);
-          if (!project || !project.team.consultants.some(agent => agent.id === profile) ||
+          if (!project || !resolveSubagent(project.team, packet.agentId) ||
             packet.task.managerTask?.remoteExecution || await executionControl.paused(projectId, packet.agentId)) return undefined;
-          const endpoint = await localModelEndpoint(project, packet.agentId);
+          // A solo team's Task may be spawned from the Manager profile. Never offer the Manager to other owners.
+          const members = project.team.manager?.id === profile
+            ? [project.team.manager, ...project.team.consultants] : project.team.consultants;
+          const available = members.filter(agent => agent.runtimeKind &&
+            (!agent.executionBackendId || agent.executionBackendId === ACP_RUNTIME_BACKEND_ID));
+          if (selected && (!available.some(agent => agent.id === selected) ||
+            await executionControl.paused(projectId, selected))) return undefined;
+          const endpoint = await localModelEndpoint(project, selected ?? packet.agentId);
           // Both pause checks cover the owner and its profile. A pause can arrive while resolving a custom model.
           if (closing || activatedProjects.get(projectId) !== project.revision ||
-            executionControl.cachedPaused(projectId, packet.agentId)) return undefined;
-          return { projectRevision: project.revision, ...(endpoint ? { endpoint } : {}) };
+            executionControl.cachedPaused(projectId, packet.agentId) ||
+            (selected && executionControl.cachedPaused(projectId, selected))) return undefined;
+          const profiles = available.filter(agent => !executionControl.cachedPaused(projectId, agent.id))
+            .map(agent => ({ id: agent.id, name: agent.name,
+              ...(agent.teamRole ? { specialty: agent.teamRole } : {}),
+              ...(agent.runtimeKind ? { runtime: agent.runtimeKind } : {}),
+              ...(agent.configuredModel ? { model: agent.configuredModel } : {}) }));
+          return { projectRevision: project.revision, profiles, ...(endpoint ? { endpoint } : {}) };
         },
       });
       registerTaskCollaborationRoutes(instance, {

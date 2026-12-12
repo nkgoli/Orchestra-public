@@ -57,6 +57,7 @@ export function isMcpReadOrLifecycleRequest(path, method, body) {
   if (path === "/agent/v1/task/helpers" && method === "POST" && body !== undefined) {
     try {
       const request = JSON.parse(body.toString("utf8"));
+      if (request?.action === "profiles" && Object.keys(request).length === 1) return true;
       return request?.action === "collect" && typeof request.key === "string" && request.key.length > 0 &&
         Object.keys(request).every(key => key === "action" || key === "key");
     } catch { return false; }

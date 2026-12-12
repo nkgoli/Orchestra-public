@@ -78,6 +78,14 @@ export async function verifyContract() {
       assert.equal(changed.statusCode, 200, changed.body);
       assert.deepEqual(parseProjectChecks(JSON.parse(changed.body)).settings, { commands: [{ name: "Tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 20 });
       assert.equal(updates.at(-1).subjectId, "local-user");
+      const commands = [{ name: "Build", command: "npm run build" }, { name: "Lint", command: "npm run lint", after: [] },
+        { name: "Preview", command: "npm run preview", after: ["Build"] }];
+      const scheduled = await put({ expectedVersion: 1, idempotencyKey: "checks:1", settings: { commands, holdMerge: true } });
+      assert.equal(scheduled.statusCode, 200);
+      assert.deepEqual(parseProjectChecks(JSON.parse(scheduled.body)).settings.commands, commands);
+      const invalid = JSON.parse(scheduled.body);
+      invalid.settings.commands[1].after = ["Preview"];
+      assert.throws(() => parseProjectChecks(invalid), /PROJECT_CHECKS_INVALID/u);
       assert.equal((await put({ expectedVersion: 0, idempotencyKey: "checks:1", settings: { commands: [], holdMerge: false } })).statusCode, 409);
       const run = await server.inject({ method: "GET", url: "/projects/project:one/workspace/candidates/candidate:one/checks",
         headers: { "x-orchestra-session": "session" } });

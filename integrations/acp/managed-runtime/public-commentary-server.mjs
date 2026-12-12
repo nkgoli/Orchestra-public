@@ -210,11 +210,25 @@ if (bridgeSession && !readSession && !humanManagerSession) registerDesktopTools(
 
 if (terminalSession) {
   registerTool("task_helpers", {
-    description: "Start a single batch of one to three independent analyses using your own model and spare project slots. Each reader gets only its question. Include relevant non-secret excerpts. Keep working, then collect by the same key without questions. Use answers as suggestions, verify them and submit the Task yourself. If skipped or unavailable, continue independently.",
+    description: "Use your runtime's native subagents first. For independent work they cannot start, set nativeFallback and omit profileId to spawn more instances of your exact profile. Never repeat dispatched, denied or uncertain work. Use profiles only for a needed specialist (name its matching specialty) or a profile the user explicitly requested for this Task. Honor all provider restrictions. Start one batch per attempt with a key and either questions (own-model excerpt analysis) or jobs (isolated local Git files). Share only authorized non-secret inputs. Jobs take exact repository-relative text files. Implement edits paths, investigate reads paths, context is read-only. Existing inputs must be tracked. Use after with earlier job IDs to consume findings and selected files. No overlapping writers. Keep working and collect by key alone. Review each patch in TASK_SCRATCH_DIRECTORY_JSON, verify its SHA-256 and run git apply --check before git apply from your checkout. Resolve drift yourself. Verify and submit one combined result. If skipped continue independently.",
     inputSchema: {
-      action: z.enum(["start", "collect"]),
-      key: z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/u),
+      action: z.enum(["profiles", "start", "collect"]),
+      nativeFallback: z.enum(["unavailable", "atCapacity", "unsupported"]).optional()
+        .describe("Required to start same-profile work when native tools are absent, full or cannot handle the work."),
+      key: z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/u).optional(),
       questions: z.array(z.string().trim().min(1).max(8192)).min(1).max(3).optional(),
+      jobs: z.array(z.object({
+        id: z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/u),
+        profileId: z.string().min(1).max(512).optional()
+          .describe("Defaults to your profile. Only name a requested profile or a needed specialist from profiles."),
+        specialty: z.enum(["designer", "reviewer"]).optional()
+          .describe("For a specialist, specify the needed team role and explain the work in instructions."),
+        mode: z.enum(["implement", "investigate"]),
+        instructions: z.string().trim().min(1).max(8192),
+        paths: z.array(z.string().min(1).max(512)).min(1).max(64),
+        context: z.array(z.string().min(1).max(512)).max(64).optional(),
+        after: z.array(z.string().min(1).max(48)).max(2).optional(),
+      }).strict()).min(1).max(3).optional(),
     },
   }, (input, extra) => technicalCollaborationToolResult("helpers", input, { signal: extra.signal }));
   if (offers("image")) registerTool("generate_image", {

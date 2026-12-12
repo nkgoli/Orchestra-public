@@ -4,13 +4,31 @@ import { isToolPermissionId, parseNativeToolPermission, type ProjectToolAutoAppr
 import type { AgentTaskBinding } from "../../domain/index.js";
 import type { AcpRuntimeHostClientPort } from "./acp-runtime-host-client.js";
 
+/** A helper can ask for permission while its original owner is still active. No runtime authority crosses this link. */
+export interface HelperPermissionOwner {
+  readonly agentId: string;
+  readonly taskId: string;
+  readonly attemptId: string;
+  readonly current: () => Promise<boolean>;
+}
+
 export interface NativeToolPermissionSource {
   readonly binding: AgentTaskBinding;
   readonly agentId: string;
+  readonly helperOwner?: HelperPermissionOwner;
   readonly client: Pick<AcpRuntimeHostClientPort, "request">;
 }
 
 type CheckAuthority = (binding: AgentTaskBinding, agentId: string, permissionId: string) => Promise<boolean>;
+
+/** Display the helper's identity but validate the owning assignment and the helper's live turn independently. */
+async function checkCurrent(source: NativeToolPermissionSource, check: CheckAuthority, permissionId: string): Promise<boolean> {
+  const owner = source.helperOwner;
+  if (!owner) return check(source.binding, source.agentId, permissionId);
+  return await check({ ...source.binding, taskId: owner.taskId, attemptId: owner.attemptId }, owner.agentId, permissionId)
+    && await owner.current();
+}
+
 type Discovery = { active: (projectId: string) => ReadonlySet<string>; current: CheckAuthority };
 interface AutoApproval {
   readonly permissionId: string;
@@ -134,9 +152,10 @@ export class NativeToolPermissionDirectory {
     const now = this.now();
     const due = new Set<string>();
     for (const source of sources.values()) {
-      if (attempts.has(source.binding.attemptId) && source.autoApproval === undefined && source.snapshot === undefined &&
+      const attemptId = source.helperOwner?.attemptId ?? source.binding.attemptId;
+      if (attempts.has(attemptId) && source.autoApproval === undefined && source.snapshot === undefined &&
           (source.lastListAt === undefined || source.lastListAt > now || now - source.lastListAt >= cadence)) {
-        due.add(source.binding.attemptId);
+        due.add(attemptId);
       }
     }
     if (due.size > 0) void this.list(tenantId, projectId, due, background.current).catch(() => undefined);
@@ -194,7 +213,7 @@ export class NativeToolPermissionDirectory {
     const sources = this.#projects.get(project);
     if (sources === undefined) return [];
     const entries = [...sources.entries()].filter(([, source]) =>
-      activeAttempts === undefined || activeAttempts.has(source.binding.attemptId));
+      activeAttempts === undefined || activeAttempts.has(source.helperOwner?.attemptId ?? source.binding.attemptId));
     const snapshots = await Promise.all(entries.map(([, source]) => {
       source.snapshot ??= this.#listFrom(source).finally(() => { delete source.snapshot; });
       return source.snapshot;
@@ -245,7 +264,7 @@ export class NativeToolPermissionDirectory {
     const sources = this.#projects.get(projectKey(tenantId, projectId));
     if (sources === undefined) return [];
     return [...sources.values()].flatMap(source => source.autoApproval === undefined ? [] : [{
-      permissionId: source.autoApproval.permissionId, agentId: source.agentId, workItemId: source.binding.taskId,
+      permissionId: source.autoApproval.permissionId, agentId: source.agentId, workItemId: source.helperOwner?.taskId ?? source.binding.taskId,
     }]).slice(0, MAX_PROJECT_REQUESTS);
   }
 
@@ -298,7 +317,7 @@ export class NativeToolPermissionDirectory {
       (routed.defaultDecision === automatic && source.stoppedTurnId !== turnId && source.autoApproval?.turnId !== turnId &&
         (!automatic.project || this.#approvalPolicies.get(projectKey(source.binding.tenantId, source.binding.projectId)) === automatic.project)));
     if (!stillPending()) return "expired";
-    if (decision !== "deny" && !await current(source.binding, source.agentId, id)) return "stale";
+    if (decision !== "deny" && !await checkCurrent(source, current, id)) return "stale";
     if (automatic?.project?.verify && (!stillPending() || await automatic.project.verify() !== true)) return "stale";
     if (!stillPending()) return "expired";
     if (automatic) this.#cancelDefault(routed);
@@ -335,7 +354,7 @@ export class NativeToolPermissionDirectory {
         return;
       }
       for (const permissionId of result) {
-        const current = await grant.current(source.binding, source.agentId, permissionId);
+        const current = await checkCurrent(source, grant.current, permissionId);
         if (source.autoApproval !== grant) return;
         if (!current) {
           this.#stop(source);
@@ -358,7 +377,7 @@ export class NativeToolPermissionDirectory {
       if (!Array.isArray(result) || result.length > 12) return [];
       return result.map(value => {
         const turnId = isToolPermissionId(value?.turnId) ? value.turnId : undefined;
-        const item = { ...parseNativeToolPermission(value), agentId: source.agentId, workItemId: source.binding.taskId };
+        const item = { ...parseNativeToolPermission(value), agentId: source.agentId, workItemId: source.helperOwner?.taskId ?? source.binding.taskId };
         return turnId === undefined ? { item } : { item: { ...item, approveForTurn: true }, turnId };
       });
     } catch {

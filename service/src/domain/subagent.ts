@@ -236,3 +236,11 @@ export function teamAgentName(team: ProjectTeam, agentId: string): string | unde
 export function isValidSubagentProfileId(profileId: string): boolean {
   return !SUBAGENT_ID.test(profileId);
 }
+
+/** Explicit helper choices name profiles, never spawned instances. The issuing command checks team membership. */
+export function validHelperProfileIds(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= 3 &&
+    new Set(value).size === value.length && value.every((id: unknown) =>
+      typeof id === "string" && id.length > 0 && id.length <= 512 && id.trim() === id &&
+      !id.includes("\0") && isValidSubagentProfileId(id));
+}

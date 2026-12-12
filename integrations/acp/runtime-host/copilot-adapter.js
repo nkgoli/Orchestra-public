@@ -26,6 +26,7 @@ export function copilotAdapterArguments(
   runtimeServerNames = [],
 ) {
   const analysisOnly = environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1";
+  const helper = environment.ORCHESTRA_ACP_TASK_HELPER === "1";
   const allowedTools = [
     ...new Set(["orchestra", ...runtimeServerNames]),
   ].sort();
@@ -38,9 +39,13 @@ export function copilotAdapterArguments(
     "--no-color",
     // Copilot treats an empty --available-tools as no filter. Its sole allowed name is disabled by --no-ask-user.
     ...(analysisOnly ? ["--disable-builtin-mcps", "--no-custom-instructions", "--available-tools=ask_user",
-      "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url"] : allowedTools.map((name) => `--allow-tool=${name}`)),
+      "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url"] : helper ?
+      ["--disable-builtin-mcps", "--no-custom-instructions", "--deny-tool=shell", "--deny-tool=url",
+        environment.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readWrite"
+          ? "--available-tools=view,glob,grep,edit,create" : "--available-tools=view,glob,grep"]
+      : allowedTools.map((name) => `--allow-tool=${name}`)),
     ...disabled.map((name) => `--disable-mcp-server=${name}`),
-    ...(analysisOnly || optionalText(mcpConfigPath) === undefined
+    ...(analysisOnly || helper || optionalText(mcpConfigPath) === undefined
       ? []
       : [`--additional-mcp-config=@${mcpConfigPath}`]),
     ...optionalFlag("--model", environment.ORCHESTRA_ACP_MODEL),

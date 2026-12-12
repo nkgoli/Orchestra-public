@@ -821,6 +821,7 @@ export * from "./agent-sessions.js";
 export { TASK_DESIGN_SKILLS, isTaskDesignSkill, resolveTaskDesignSkill, taskDesignSkillCatalog, taskDesignSkillInstructions, type TaskDesignSkill } from "./task-design-skill.js";
 export { validPreviewArtifactPolicy } from "./task-artifact-policy.js";
 export { validateWorkItemExecutionContract } from "./work-item.js";
+export { validHelperProfileIds } from "./subagent.js";
 export { projectReportReference } from "./project-report.js";
 
 export { taskReportNeedsWork } from "./task-self-check.js";

@@ -1,7 +1,7 @@
 /** Compile restart-safe project and Task context from canonical projections. Keep active decisions and exact retrieval coordinates, with omission counts and hashes distinguishing bounded context from absent history. */
 import { createHash } from "node:crypto";
 import { compileProjectRepositoryWorkingIndex } from "./manager-working-context.js";
-import { linkedTaskHandoff } from "./linked-task-handoff.js";
+import { linkedTaskHandoff, withRelevantTaskHistory } from "./linked-task-handoff.js";
 import { selectRelevantProjectMemory, managerVisibleTurnFailures, taskPredecessors } from "../../application/index.js";
 import { DEFAULT_ADJUSTABLE_LIMITS, type AdjustableLimitsPort, type ProjectJiraItem } from "../../domain/index.js";
 
@@ -215,19 +215,40 @@ export function compileConsultantProjectBaseline(
     authorId === agentId ||
     (workItemId !== null && includedIds.has(workItemId))
   );
-  const handoff = linkedTaskHandoff(task, links, reviewTask, project.jira.items, project.jira.reviewFindings ?? [],
+  const linked = linkedTaskHandoff(task, links, reviewTask, project.jira.items, project.jira.reviewFindings ?? [],
     project.jira.contextForm === "index", limits, current);
+  const query = [followup, task.executionContract?.humanDirection?.followup?.instructions ??
+      task.managerTask?.humanDirection?.followup?.instructions,
+    current?.title, task.managerTask?.summary, ...(task.executionContract?.git?.ownedPaths ?? []),
+    ...task.decisionAndSourceRefs, ...(task.requirementRefs ?? []), current?.description, task.outcomeRef,
+    ...(task.executionContract?.acceptanceCriteria ?? [])].filter(Boolean).join("\n");
+  const handoff = withRelevantTaskHistory(linked, links, project, task, query, limits);
   const covered = new Set([`observed:jira:${task.workItemId}`]);
   for (const result of handoff?.items ?? []) {
     if (result.latestSubmission !== undefined) covered.add(`observed:jira:${result.workItemId}`);
   }
+  // The plain observed Jira text has no source hashes. Never let an older, unqualified
+  // copy of a submitted result bypass the handoff's repository and evidence checks.
+  for (const item of project.jira.items) {
+    if (item.level === "task" && (item.submissions.length || item.state === "CANCELLED" || item.state === "CLOSED" ||
+        item.reconciliationRequired || item.evidence.some(entry => entry.quarantined) || item.checks.some(check => check.state === "FAILED")))
+      covered.add(`observed:jira:${item.id}`);
+  }
+  for (const failure of project.workActivationFailures ?? []) covered.add(`observed:jira:${failure.workItemId}`);
+  // Drafts and replaced plan heads can still be retrieved deliberately. Only
+  // accepted heads matching the Task's binding belong in the automatic brief.
+  const accepted = new Map<string, number>();
+  for (const set of requirementSets) {
+    if (set.acceptedHead && requirementVersionIds.has(set.acceptedHead.versionId))
+      accepted.set(`observed:requirement-set:${set.id}`, set.version);
+  }
+  for (const plan of selectedPlanVersions) {
+    if (plan.acceptedHead?.versionId === task.scope.planVersionId) accepted.set(`observed:plan:${plan.id}`, plan.version);
+  }
   const memorySelection = selectRelevantProjectMemory(
-    project.projectMemory.filter(({ recordId }) => !covered.has(recordId)),
-    [followup, task.executionContract?.humanDirection?.followup?.instructions ??
-      task.managerTask?.humanDirection?.followup?.instructions,
-      current?.title, current?.description, task.managerTask?.summary, task.outcomeRef,
-      ...(task.executionContract?.acceptanceCriteria ?? []),
-      ...task.decisionAndSourceRefs].filter(Boolean).join("\n"), limits);
+    project.projectMemory.filter(({ recordId, factKind, version }) => !covered.has(recordId) &&
+      (factKind !== "plan" && factKind !== "requirementSet" || accepted.get(recordId) === version)),
+    query, limits, new Set([...task.decisionAndSourceRefs, ...(task.requirementRefs ?? []), ...accepted.keys()]));
   const fullArtifactRoutes = [
     ...requirementSets.map(({ id }) => `requirement-set:${id}`),
     ...selectedPlanVersions.map(({ id }) => `plan-version:${id}`),

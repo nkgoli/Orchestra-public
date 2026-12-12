@@ -24,9 +24,17 @@ The Agent spreads independent Tasks across the profiles that fit, giving work to
 
 If your team has no subagent profiles, the Agent does the Tasks with its own profile.
 
-For substantial independent questions, a Task owner can start up to three parallel analyses on its own configured model while it continues working. Each reader receives a question and relevant excerpts. The owner checks the answers, edits files and submits the result. Readers get no Task checkout or reporting authority. These extra model calls can use tokens and count against provider limits.
+For independent parts of a Task, the owner uses the runtime’s native subagents first. These work within the owner’s permissions. The owner coordinates their edits and remains responsible for the whole Task.
 
-The **Subagents at once** limit includes these readers. Queued Tasks take priority. If there are no spare slots or the model server is busy, the owner continues alone. An attempt can start one batch. Pausing the attempt or ending its session stops pending readers.
+If native subagents are unavailable, at capacity or unable to do the work, the owner can start up to three separate instances of its own profile. These use the same model, provider and account settings. The owner tells Orchestra why it needs them before they start. A refusal or an uncertain result is never a reason to repeat the work through another helper.
+
+Other profiles are available only when the work needs a configured designer or reviewer, or when you explicitly ask for a particular helper. The Agent records requested profiles on that Task. Orchestra never switches providers just because a worker is busy. Each helper can use tokens and incur charges on its profile’s account.
+
+For analysis, the owner can share a question with non-secret excerpts. Those readers have no checkout access. For local Git work, each Orchestra helper receives selected text files in an isolated folder for investigation or implementation. Existing files must be tracked. A writer can also create named files in the Task’s scope. Helpers cannot share write paths, submit the Task or publish. Only share source the selected provider may receive.
+
+Independent jobs start together when capacity allows. A job can name earlier jobs it depends on and receive their findings and selected edits. If a prerequisite fails, its dependent jobs are skipped. Other jobs continue. The owner reviews the patches in Task scratch, applies the changes it accepts with the normal Git permissions, checks the combined result and submits once.
+
+The **Subagents at once** limit includes helpers started by Orchestra. Queued Tasks take priority. If there are no spare slots or the model server is busy, the owner continues alone. An attempt can start one Orchestra batch. Pausing the Task or ending its session stops those helpers. The provider manages its own native subagents.
 
 ## What a Task contains
 
@@ -38,6 +46,14 @@ The Agent writes each Task as a one-sentence goal and short bullet points. A Tas
 - **Paths:** for parallel writers, the files each Task may change, so the Tasks never edit the same file.
 - **Dependencies:** the Tasks that must finish first. A dependent Task starts from its dependency's committed result.
 - **Artifacts:** what the Task delivers. **Evidence only** means findings and check results. **Workspace changes** means edits to the project's files. **Project output** means files delivered as the project's Output.
+
+## How the next Task uses earlier work
+
+At the start of a Task, Orchestra gives its owner the latest assignment, relevant saved notes, and results from dependencies and reviews. If space remains, it also looks for completed work on the same files or subject. For example, a new owner fixing checkout totals can see which calculation the previous owner investigated, which build passed, and why an earlier check failed. The earlier Task doesn't need to be a dependency.
+
+Orchestra compares the fingerprints of cited files in the prepared checkout. It shows which files changed and which it couldn't confirm. It withholds findings from the automatic brief if those files changed or went missing. Reports without comparable files provide historical leads only. A matching file check is reusable only if its owner declared all inputs and they still match. Builds that depend on tools, services or the environment need separate confirmation.
+
+Your current instructions and the accepted plan still govern the work. History gives the owner no extra permissions and leaves mandatory checks and independent reviews in place.
 
 ## Task statuses
 

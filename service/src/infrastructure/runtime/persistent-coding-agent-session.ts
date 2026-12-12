@@ -86,6 +86,8 @@ export interface PersistentCodingAgentSessionConfig {
    * explicitly disables it because that session cannot publish Task updates.
    */
   readonly includeAttemptBridgeAuthority?: boolean;
+  /** Service-local link to the active Task for permission decisions only. Never forwarded to the provider. */
+  readonly helperOwner?: import("./native-tool-permissions.js").HelperPermissionOwner;
   readonly sandbox: "read-only" | "workspace-write";
   readonly additionalWritableDirectories?: readonly string[];
   readonly additionalReadableDirectories?: readonly string[];

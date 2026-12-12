@@ -96,6 +96,7 @@ export function withClaudeSessionOptions(line, environment = process.env) {
   const options = isRecord(claudeCode.options) ? claudeCode.options : {};
   const readOnly = environment.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readOnly";
   const analysisOnly = environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1";
+  const helper = environment.ORCHESTRA_ACP_TASK_HELPER === "1";
   // ADR-346: a rule naming only the server removes all of its tools, from the session and its subagents.
   const blocked = blockedMcpServers(environment).map((name) => `mcp__${name}`);
   const disallowedTools = [...new Set([...(Array.isArray(options.disallowedTools) ? options.disallowedTools : []),
@@ -104,7 +105,7 @@ export function withClaudeSessionOptions(line, environment = process.env) {
     ...message,
     params: {
       ...params,
-      ...(analysisOnly ? { mcpServers: [] } : {}),
+      ...(analysisOnly || helper ? { mcpServers: [] } : {}),
       _meta: {
         ...meta,
         ...(standing === undefined ? {} : { systemPrompt: { append: standing, excludeDynamicSections: true } }),
@@ -113,8 +114,11 @@ export function withClaudeSessionOptions(line, environment = process.env) {
           options: {
             ...options,
             // The catalog passed through ACP joins Claude's own MCP servers (ADR-342).
-            settingSources: analysisOnly ? [] : [...CLAUDE_SETTING_SOURCES],
-            ...(analysisOnly ? { tools: [], mcpServers: {}, strictMcpConfig: true, plugins: [] } : {}),
+            settingSources: analysisOnly || helper ? [] : [...CLAUDE_SETTING_SOURCES],
+            ...(analysisOnly || helper ? {
+              tools: analysisOnly ? [] : ["Read", "Glob", "Grep", ...(readOnly ? [] : ["Edit", "Write"])],
+              mcpServers: {}, strictMcpConfig: true, plugins: [], allowDangerouslySkipPermissions: false,
+            } : {}),
             // Claude's remote MCP requests otherwise stop at 60 seconds, before the service's tool deadline.
             env: { ...(isRecord(options.env) ? options.env : {}), MCP_TOOL_TIMEOUT: String(mcpNativeDeadlineMs(runtimeLimits(environment).toolCallMs)) },
             // Read-only sessions lose the editing and shell tools. Subagents draw their tools from the
@@ -145,7 +149,12 @@ export const ACP_ADAPTER_PROFILES = Object.freeze({
     mcpScope: "adapterDefined",
     usageSource: "sessionCumulative",
     environment: Object.freeze({}),
-    stream: createMuseUsageStream,
+    stream: () => {
+      const stream = createMuseUsageStream();
+      return process.env.ORCHESTRA_ACP_TASK_HELPER === "1"
+        ? { ...stream, toAdapter: line => stream.toAdapter(helperCapabilities(line, parse(line))) }
+        : stream;
+    },
   }),
   claude: Object.freeze({
     mcpScope: "adapterDefined",
@@ -392,6 +401,24 @@ export function withCodexDeveloperInstructions(line, environment = process.env) 
 /** The adapter's mode named read-only actually uses workspaceWrite. Pin native
  * thread and turn policies to Orchestra's access instead of trusting the label. */
 export function withCodexWorkspaceAccess(line, environment = process.env) {
+  const helper = environment.ORCHESTRA_ACP_TASK_HELPER === "1";
+  if (helper && environment.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readWrite") {
+    const message = parse(line);
+    if (!message || !isRecord(message.params)) return line;
+    if (CODEX_THREAD_METHODS.has(message.method)) {
+      const config = { ...(isRecord(message.params.config) ? message.params.config : {}),
+        sandbox_mode: "workspace-write", sandbox_workspace_write: { network_access: false, writable_roots: [],
+          exclude_tmpdir_env_var: true, exclude_slash_tmp: true }, mcp_servers: {}, web_search: "disabled",
+        features: { apps: false, plugins: false, hooks: false, multi_agent: false, computer_use: false, code_mode: false } };
+      return JSON.stringify({ ...message, params: { ...message.params, sandbox: "workspace-write", config,
+        approvalPolicy: "on-request", approvalsReviewer: "user" } });
+    }
+    if (["turn/start", "thread/settings/update"].includes(message.method)) return JSON.stringify({ ...message,
+      params: { ...message.params, approvalPolicy: "on-request", approvalsReviewer: "user",
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [], networkAccess: false,
+          excludeTmpdirEnvVar: true, excludeSlashTmp: true } } });
+    return line;
+  }
   if (environment.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readWrite" && environment.ORCHESTRA_ACP_COMMAND_PERMISSIONS === "1") {
     const message = parse(line);
     // Keep the adapter's permission policy and sandbox. Send its on-request decisions to the desktop.
@@ -405,6 +432,11 @@ export function withCodexWorkspaceAccess(line, environment = process.env) {
   if (!message || !isRecord(message.params)) return line;
   if (CODEX_THREAD_METHODS.has(message.method)) {
     const config = { ...(isRecord(message.params.config) ? message.params.config : {}), sandbox_mode: "read-only" };
+    if (helper) {
+      config.mcp_servers = {};
+      config.web_search = "disabled";
+      config.features = { apps: false, plugins: false, hooks: false, multi_agent: false, computer_use: false, code_mode: false };
+    }
     if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
       config.mcp_servers = {};
       config.web_search = "disabled";
@@ -517,6 +549,7 @@ function usageStream({ toAdapter, requestUsage, promptUsage, planUsage, adapterC
     toAdapter(line) {
       if (typedSessionFailures) line = withCodexTypedSessionFailures(line);
       const message = parse(line);
+      if (process.env.ORCHESTRA_ACP_TASK_HELPER === "1") line = helperCapabilities(line, message);
       if (message?.method === "session/prompt" && message.id !== undefined && isRecord(message.params)) {
         prompts.set(JSON.stringify(message.id), message.params.sessionId);
       }
@@ -619,6 +652,15 @@ function planUsageLine(sessionId, report, sequence) {
   return JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: {
     sessionUpdate: "tool_call", toolCallId: `orchestra-plan-usage:${sequence}`, kind: "other", title: "Plan usage", status: "completed",
     rawInput: { orchestraRuntimePhase: "planUsage", planUsage: report } } } });
+}
+
+/** Helpers use the adapter's native file tools. The isolated client refuses direct filesystem writes and terminals. */
+function helperCapabilities(line, message) {
+  if (message?.method !== "initialize" || !isRecord(message.params?.clientCapabilities)) return line;
+  const caps = message.params.clientCapabilities;
+  caps.terminal = false;
+  if (isRecord(caps.fs)) caps.fs.writeTextFile = false;
+  return JSON.stringify(message);
 }
 
 /** Negotiate only the pinned Codex adapter's supported typed-failure extension, preserving other capabilities. */

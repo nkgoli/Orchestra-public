@@ -15,9 +15,11 @@ export interface ProjectCheckCommand {
   readonly command: string;
   /** The human has confirmed this command is independent of the preceding group. */
   readonly parallelWithPrevious?: true;
+  /** Only these named earlier checks must pass. An explicit empty list allows immediate start. */
+  readonly after?: readonly string[];
 }
 
-/** The human's checks: run in order on every submitted result with changes. */
+/** The human's checks, in display order on every submitted result with changes. */
 export interface ProjectCheckSettings {
   readonly commands: readonly ProjectCheckCommand[];
   /** A failing check keeps the result from merging. */
@@ -64,10 +66,13 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
   if (!Number.isSafeInteger(timeout) || Number(timeout) < PROJECT_CHECK_LIMITS.timeoutMinutes.minimum ||
     Number(timeout) > PROJECT_CHECK_LIMITS.timeoutMinutes.maximum) throw new ProjectCheckError("PROJECT_CHECKS_TIMEOUT_INVALID");
   const names = new Set<string>();
-  const commands = input["commands"].map((entry, index): ProjectCheckCommand => {
+  const commands = input["commands"].map((entry): ProjectCheckCommand => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
-      Object.keys(entry).some(key => key !== "name" && key !== "command" && key !== "parallelWithPrevious")) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
-    if ("parallelWithPrevious" in entry && (index === 0 || entry.parallelWithPrevious !== true)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+      Object.keys(entry).some(key => !["name", "command", "parallelWithPrevious", "after"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    if ("parallelWithPrevious" in entry && entry.parallelWithPrevious !== true) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    if ("after" in entry && (!Array.isArray(entry.after) || entry.after.length > PROJECT_CHECK_LIMITS.commands)) {
+      throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+    }
     const { name: rawName, command: rawCommand } = entry as Record<string, unknown>;
     if (typeof rawName !== "string" || typeof rawCommand !== "string") throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
     const name = rawName.replace(/\s+/gu, " ").trim(), command = rawCommand.trim();
@@ -75,9 +80,40 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
     if (!command || command.length > PROJECT_CHECK_LIMITS.command || command.includes("\0")) throw new ProjectCheckError("PROJECT_CHECKS_COMMAND_INVALID");
     if (names.has(name.toLowerCase())) throw new ProjectCheckError("PROJECT_CHECKS_NAME_REPEATED");
     names.add(name.toLowerCase());
-    return { name, command, ...(entry.parallelWithPrevious === true ? { parallelWithPrevious: true } : {}) };
+    return { name, command, ...(entry.parallelWithPrevious === true ? { parallelWithPrevious: true } : {}),
+      ...(entry.after === undefined ? {} : { after: [...entry.after] }) };
   });
+  projectCheckPrerequisites(commands);
   return { commands, holdMerge: input["holdMerge"], timeoutMinutes: Number(timeout) };
+}
+
+/**
+ * Resolve the entire plan before launching a command. References only point backward, so cycles,
+ * misspellings and self-references cannot loosen a schedule. A plain row remains a barrier across
+ * all earlier work. A linked row has exactly the prerequisites of the group it joins.
+ */
+export function projectCheckPrerequisites(commands: readonly ProjectCheckCommand[]): readonly (readonly number[])[] {
+  if (commands.length > PROJECT_CHECK_LIMITS.commands) throw new ProjectCheckError("PROJECT_CHECKS_TOO_MANY");
+  const earlier = new Map<string, number>();
+  const plan: (readonly number[])[] = [];
+  for (const [index, row] of commands.entries()) {
+    if (row.parallelWithPrevious) {
+      if (!index || row.after !== undefined) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+      plan.push(plan[index - 1]!);
+    } else if (row.after !== undefined) {
+      if (row.after.length > index || new Set(row.after).size !== row.after.length) throw new ProjectCheckError("PROJECT_CHECKS_DEPENDENCY_INVALID");
+      plan.push(row.after.map(name => {
+        const position = earlier.get(name);
+        if (position === undefined) throw new ProjectCheckError("PROJECT_CHECKS_DEPENDENCY_INVALID");
+        return position;
+      }));
+    } else {
+      plan.push([...earlier.values()]);
+    }
+    if (earlier.has(row.name)) throw new ProjectCheckError("PROJECT_CHECKS_NAME_REPEATED");
+    earlier.set(row.name, index);
+  }
+  return plan;
 }
 
 /** A run fails when any check failed, timed out or could not run. */

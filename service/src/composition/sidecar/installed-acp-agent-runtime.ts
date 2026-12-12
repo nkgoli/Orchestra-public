@@ -2124,6 +2124,7 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
         includeAttemptBridgeAuthority:
           this.#config.includeAttemptBridgeAuthority ??
           this.#config.role === "consultant",
+        ...(this.#config.helperOwner === undefined ? {} : { helperOwner: this.#config.helperOwner }),
         workspaceAccess:
           this.#config.sandbox === "workspace-write" ? "readWrite" : "readOnly",
         ...(this.#config.additionalReadableDirectories === undefined ? {} : {

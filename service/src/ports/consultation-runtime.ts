@@ -37,22 +37,40 @@ export type ConsultationTurnResult = Omit<
   "responseId" | "participantId" | "round" | "completedAt"
 >;
 
-/** Executes only the exact participant turn authored by the Project Lead. */
+/** A single owner-selected helper turn. The owner always retains the Task and submission rights. */
+export interface OwnerHelperTurn {
+  readonly projectId: string;
+  readonly projectRevision: number;
+  readonly ownerId: string;
+  readonly bindingDigest: string;
+  readonly workItemId: string;
+  readonly attemptId: string;
+  readonly position: number;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
+  readonly assertCurrent: () => void;
+}
+
+export interface OwnerHelperResult {
+  readonly answer: string;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly costMicros?: number;
+}
+
+/** Executes only explicitly addressed turns. */
 export interface ConsultationExecutorPort {
   /** An isolated, one-turn analysis using the assigned owner's exact binding and no Task tools. */
-  analyzeForOwner?(input: {
-    readonly projectId: string;
-    readonly projectRevision: number;
-    readonly ownerId: string;
-    readonly bindingDigest: string;
-    readonly workItemId: string;
-    readonly attemptId: string;
-    readonly position: number;
-    readonly question: string;
-    readonly timeoutMs: number;
-    readonly signal: AbortSignal;
-    readonly assertCurrent: () => void;
-  }): Promise<{ readonly answer: string; readonly inputTokens?: number; readonly outputTokens?: number; readonly costMicros?: number }>;
+  analyzeForOwner?(input: OwnerHelperTurn & { readonly question: string }): Promise<OwnerHelperResult>;
+
+  /** The service supplies a private workspace, never a path chosen by the model. */
+  implementForOwner?(input: OwnerHelperTurn & {
+    readonly profileId: string;
+    readonly cwd: string;
+    readonly mode: "implement" | "investigate";
+    readonly paths: readonly string[];
+    readonly instructions: string;
+  }): Promise<OwnerHelperResult>;
 
   /** Runs only the addressed consultation turn and returns its structured response. */
   consult(input: ConsultationTurnInput): Promise<ConsultationTurnResult>;

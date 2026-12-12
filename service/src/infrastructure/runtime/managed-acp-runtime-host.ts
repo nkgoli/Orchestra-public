@@ -29,7 +29,7 @@ import { NativeAgentProcessOwnership } from "./native-agent-process-ownership.js
 import { ORCHESTRA_AGENT_SKILLS, ORCHESTRA_MANAGER_DECISION_SKILL } from "./orchestra-agent-skills.js";
 import { executableMatchesFingerprint } from "./executable-fingerprint.js";
 import { McpCallTraceReceiver } from "./mcp-call-trace.js";
-import type { NativeToolPermissionDirectory } from "./native-tool-permissions.js";
+import type { HelperPermissionOwner, NativeToolPermissionDirectory } from "./native-tool-permissions.js";
 
 const DEFAULT_START_TIMEOUT_MS = 90_000;
 
@@ -103,6 +103,7 @@ export interface ManagedAcpRuntimeHostOptions {
   readonly executionBinding?: AgentTaskBinding;
   readonly nativeToolPermissions?: NativeToolPermissionDirectory;
   readonly nativePermissionAgentId?: string;
+  readonly helperOwner?: HelperPermissionOwner;
   readonly parentEnvironment: Readonly<Record<string, string | undefined>>;
   readonly agent: AcpRuntimeHostAgent;
   readonly cwd: string;
@@ -410,6 +411,18 @@ export class ManagedAcpRuntimeHostSupervisor {
     ));
     // Only an isolated owner helper has this service-issued binding. Ordinary readers and discovery retain their tools.
     const binding = this.#options.executionBinding;
+    const helper = this.#options.helperOwner;
+    if (binding?.taskId.startsWith("helper:") || helper !== undefined) {
+      if (!helper || !binding || !/^helper:[a-f0-9]{64}$/u.test(binding.taskId) ||
+          binding.taskId !== binding.attemptId || binding.taskId !== binding.workReceiptId ||
+          binding.attemptId === helper.attemptId || binding.taskId === helper.taskId ||
+          !this.#options.nativePermissionAgentId || this.#options.includeAttemptBridgeAuthority !== false ||
+          this.#options.additionalReadableDirectories?.length || additionalWritableDirectories.length ||
+          (this.#options.workspaceAccess === "readWrite" && !this.#options.nativeToolPermissions)) {
+        throw new Error("ACP_RUNTIME_HELPER_BINDING_INVALID");
+      }
+      environment.ORCHESTRA_ACP_TASK_HELPER = "1";
+    }
     const analysisOnly = binding?.taskId.startsWith("analysis:") === true;
     if (analysisOnly) {
       if (binding.taskId !== binding.attemptId || binding.taskId !== binding.workReceiptId ||
@@ -435,6 +448,7 @@ export class ManagedAcpRuntimeHostSupervisor {
       // subagent definitions. Trust does not disable native sandboxing; read-only
       // hosts still prohibit native writes and every native shell invocation.
       environment.MUSE_SERVE_ARGS = analysisOnly ? "--disable-write --disable-shell --disable-request-user-input"
+        : helper ? (this.#options.workspaceAccess === "readOnly" ? "--disable-write " : "") + "--disable-shell --disable-request-user-input"
         : this.#options.workspaceAccess === "readOnly"
         ? "--trust-workspace --disable-write --disable-shell"
         : "--trust-workspace";
@@ -455,7 +469,7 @@ export class ManagedAcpRuntimeHostSupervisor {
     environment.ORCHESTRA_ACP_ADDITIONAL_READABLE_DIRECTORIES = JSON.stringify(
       await preflight("ACP_RUNTIME_READABLE_DIRECTORIES", () => Promise.all((this.#options.additionalReadableDirectories ?? []).map(directory => realpath(directory)))));
     // Explicit service-owned skills remain available while ambient discovery is disabled.
-    environment.ORCHESTRA_ACP_SKILL_PATHS = analysisOnly ? "[]" : JSON.stringify([
+    environment.ORCHESTRA_ACP_SKILL_PATHS = analysisOnly || helper ? "[]" : JSON.stringify([
       ...ORCHESTRA_AGENT_SKILLS.map(skill => skill.name),
       ORCHESTRA_MANAGER_DECISION_SKILL.name, "orchestra-git-workflow",
     ].map(name => join(this.#options.cwd, ".agents", "skills", name)));
@@ -498,7 +512,7 @@ export class ManagedAcpRuntimeHostSupervisor {
       environment.ORCHESTRA_ACP_MODEL = route.modelId;
       // ADR-410: the host reads the MCP servers the person's own OpenCode configuration names; nothing else in it.
       const ownConfig = openCodeOwnConfigDirectory(this.#options.parentEnvironment);
-      if (!analysisOnly && ownConfig !== undefined) environment.ORCHESTRA_OPENCODE_OWN_CONFIG_DIR = ownConfig;
+      if (!analysisOnly && !helper && ownConfig !== undefined) environment.ORCHESTRA_OPENCODE_OWN_CONFIG_DIR = ownConfig;
       const root = join(this.#options.conversationDataRoot ?? this.#options.dataRoot, "opencode");
       environment.OPENCODE_CONFIG_DIR = join(root, "config", "opencode");
       environment.XDG_CONFIG_HOME = join(root, "config");
@@ -513,7 +527,8 @@ export class ManagedAcpRuntimeHostSupervisor {
     if (this.#options.speed !== undefined) {
       environment.ORCHESTRA_ACP_SPEED = this.#options.speed;
     }
-    if (this.#options.agent === "muse" && this.#options.workspaceAccess === "readWrite") {
+    // Helpers never run Muse shells or acquire its managed command server.
+    if (this.#options.agent === "muse" && this.#options.workspaceAccess === "readWrite" && !helper) {
       await preflight("ACP_RUNTIME_MUSE_SANDBOX", async () => {
         const probe = this.#options.prepareMuseSandbox ??
           (await import(pathToFileURL(join(this.#options.runtimeRoot, "orchestra-runtime-host", "prepare-muse-sandbox.mjs")).href)).prepareMuseSandbox;
@@ -652,7 +667,8 @@ export class ManagedAcpRuntimeHostSupervisor {
       throw error;
     }
     if (client === undefined) throw new Error("ACP_RUNTIME_HOST_START_FAILED");
-    const untrackPermissions = permissionDirectory?.track({ binding: permissionBinding!, agentId: permissionAgentId!, client });
+    const untrackPermissions = permissionDirectory?.track({ binding: permissionBinding!, agentId: permissionAgentId!, client,
+      ...(helper ? { helperOwner: helper } : {}) });
     return {
       client,
       ...(systemInstructionsDigest === undefined ? {} : { systemInstructionsDigest }),

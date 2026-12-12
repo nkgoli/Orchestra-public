@@ -16,7 +16,7 @@ export interface ProjectCheckRunRequest {
   readonly timeoutMs: number;
 }
 
-/** Runs the commands in order in the project's check folder and stops at the first that does not pass. */
+/** Runs commands in the project's check folder as their declared prerequisites pass. */
 export interface ProjectCheckRunnerPort {
   /** One result per command, in order; a refusal to prepare the folder throws a typed reason code. */
   run(request: ProjectCheckRunRequest): Promise<readonly ProjectCheckResult[]>;

@@ -15,7 +15,7 @@ export type AgentTaskUpdateKind =
 
 /** Binds the canonical Task and resolved execution context to one agent, attempt and executor. */
 export interface AgentBridgeTaskPacket {
-  /** Internal comparison only. A helper can never select a different runtime account or model. */
+  /** Internal comparison only. Recruited profiles never replace the owner's binding. */
   readonly helperBindingDigest?: string;
   readonly task: ManagedWorkTaskContext;
   readonly resolved: CodingAgentResolvedTaskContext;
@@ -44,6 +44,8 @@ export interface AgentBridgeRuntimeContinuity {
 
 /** Supplies the service-selected workspace and optional qualified continuity fence. */
 export interface AgentBridgeProvisioningContext {
+  /** Server-only lease check. Never accept a checkout or scratch path from a tool caller. */
+  readonly helperWorkspace?: () => Promise<{ readonly root: string; readonly scratch: string }>;
   readonly workspaceRoot: string;
   /** Server-owned retained provider conversation coordinate; a child header never selects it. */
   readonly runtimeBinding?: import("../domain/index.js").AgentTaskBinding;

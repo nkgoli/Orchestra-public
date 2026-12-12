@@ -1,5 +1,5 @@
 /** Historical Task results selected from the same Jira snapshot as the assigned Task. */
-import { limitAmount, type AdjustableLimitsPort, type JsonObject, type JsonValue,
+import { limitAmount, ownedPathsOverlap, type AdjustableLimitsPort, type JsonObject, type JsonValue,
   type ProjectJiraItem, type ProjectReviewFinding, type ReviewTaskContract } from "../../domain/index.js";
 import type { LinkedTaskHandoffItem, ManagedWorkTaskContext, ManagerProjectContinuityContext, TaskPredecessorRelation } from "../../ports/index.js";
 import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
@@ -7,6 +7,109 @@ import { captureSelectedWorkspaceEvidence } from "./workspace-snapshot-evidence.
 
 type Handoff = NonNullable<ManagerProjectContinuityContext["linkedTaskHandoff"]>;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+// Require a real subject match. Common Task instructions and file extensions alone
+// would otherwise select the same latest build for almost every new assignment.
+const generic = new Set(("about after agent also analysis build changes check checks code complete completed current done " +
+  "existing files from have implementation into latest must only project report results review should source " +
+  "submit submitted task test tests that their this update using verify what when which with work your").split(" "));
+function subjects(value: string): Set<string> {
+  return new Set((value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter(word => word.length >= 4 && !generic.has(word) && !/^\d+$/u.test(word)));
+}
+
+/** A failure is a caution, never a solution. Admit typed causes or exact failed
+ * check identities, without a runtime message, private diagnostics or a retry hint. */
+function recordedFailure(item: ProjectJiraItem, failures: ManagerProjectContinuityContext["workActivationFailures"]): JsonObject | undefined {
+  const attempt = failures.findLast(f => f.workItemId === item.id && f.workItemVersion === item.version);
+  if (attempt) {
+    const failure = attempt.executionFailure;
+    if (!failure || !["notStarted", "completed"].includes(failure.effect) || failure.recovery === "reconcile" ||
+        failure.identity.taskId !== undefined && failure.identity.taskId !== item.id ||
+        !/^[A-Z][A-Z0-9_]{2,127}$/u.test(failure.cause) ||
+        /(?:CANCEL|WITHDRAW|UNKNOWN|UNCERTAIN|ABORT)/u.test(failure.cause)) return undefined;
+    return { stage: failure.stage, cause: failure.cause, effect: failure.effect };
+  }
+  const failed = item.checks.find(check => check.state === "FAILED" && /^[\w.:-]{1,96}$/u.test(check.key) &&
+    item.evidence.some(entry => entry.outcome === "failed" && entry.checkKey === check.key &&
+      entry.checkVersion === check.version && check.evidenceIds.includes(entry.id)));
+  return failed ? { cause: "CHECK_FAILED", check: failed.key, version: failed.version } : undefined;
+}
+
+/** Reuse only owner evidence from the current, authorized project projection. This is
+ * context, never a new Jira relationship, scope, completion grant or access to a thread. */
+export function withRelevantTaskHistory(
+  linked: Handoff | undefined, links: ReadonlyMap<string, TaskPredecessorRelation>,
+  project: ManagerProjectContinuityContext, task: ManagedWorkTaskContext, query: string, limits: AdjustableLimitsPort,
+): Handoff | undefined {
+  const room = Math.min(limits.value("memoryBriefRecords"), limits.value("subagentRelatedTasks") - (linked?.items.length ?? 0));
+  if (room <= 0 || project.jira.contextForm === "index" || linked?.omittedTasks || !project.projectMemory.length) return linked;
+  const git = task.executionContract?.git;
+  const paths = git?.ownedPaths ?? [];
+  const terms = subjects(query.slice(0, 8192));
+  if (!terms.size && !paths.length) return linked;
+  const heads = new Map<string, ManagerProjectContinuityContext["projectMemory"][number]>();
+  for (const note of project.projectMemory) {
+    if (note.factKind !== "jira") continue;
+    const prior = heads.get(note.recordId);
+    if (!prior || prior.version < note.version) heads.set(note.recordId, note);
+  }
+  const candidates = project.jira.items.flatMap(item => {
+    if (item.id === task.workItemId || item.level !== "task" || item.detail === "summary" ||
+        item.reconciliationRequired || item.evidence.some(e => e.quarantined)) return [];
+    const completed = item.state === "CLOSED" && item.latestResolution?.code === "COMPLETED";
+    if (completed ? links.has(item.id) || item.checks.some(c => c.required && c.state !== "PASSED") :
+      !(item.state === "IN_PROGRESS" || item.state === "CLOSED" && item.latestResolution?.code === "FAILED")) return [];
+    const note = heads.get(`observed:jira:${item.id}`);
+    if (!note || note.version !== item.version || note.origin !== "orchestraObserved" || note.trust !== "authorized_data" ||
+        note.classification !== "internal" || note.epistemic !== "verified" || note.governance !== "accepted") return [];
+    const prior = item.executionContract?.git;
+    if (prior && (prior.repositoryId !== git?.repositoryId || prior.repositoryGeneration !== git.repositoryGeneration)) return [];
+    const failure = completed ? undefined : recordedFailure(item, project.workActivationFailures ?? []);
+    if (!completed && !failure) return [];
+    const submitted = item.submissions.at(-1);
+    const report = submitted?.workReport;
+    if (completed && (!submitted || report && (report.taskId !== item.id || report.source !== "taskOwner" ||
+        report.checks.some(check => check.required && check.outcome !== "passed")))) return [];
+    const files = [...(prior?.ownedPaths ?? []), ...(report?.repositoryChanges?.paths ?? []).slice(0, 64),
+      ...(report?.files ?? []).slice(0, 64).map(file => file.path)];
+    const overlap = paths.length && files.some(file => paths.some(path => ownedPathsOverlap(file, path)));
+    const title = subjects(item.title);
+    const label = subjects(`${completed ? submitted?.summary.slice(0, 1024) : ""} ${files.join(" ").slice(0, 1024)}`);
+    let score = links.has(item.id) ? 200 : overlap ? 100 : 0;
+    for (const word of title) if (terms.has(word)) score += 3;
+    for (const word of label) if (terms.has(word)) score++;
+    return score >= 2 ? [{ item, score, at: submitted?.submittedAt ?? note.freshness, failure }] : [];
+  }).sort((a, b) => b.score - a.score || b.at.localeCompare(a.at) || a.item.id.localeCompare(b.item.id));
+  if (!candidates.length) return linked;
+
+  // Allocate only the bytes left by explicitly linked results, including their file
+  // check annotations. An automatic memory can never crowd out a declared dependency.
+  const result = { items: [...(linked?.items ?? [])], omittedTasks: 0, detailsTool: "get_current_task_context" as const };
+  let remaining = limitAmount(limits, "memoryBriefKib") - bytes(result);
+  for (const { item, failure } of candidates.slice(0, room)) {
+    const existing = result.items.findIndex(row => row.workItemId === item.id);
+    if (failure && existing >= 0) {
+      const prior = result.items[existing]!;
+      const updated = { ...prior, historicalFailure: failure };
+      const size = bytes(updated) - bytes(prior);
+      if (size <= remaining) {
+        result.items[existing] = updated;
+        remaining -= size;
+      }
+      continue;
+    }
+    const row: LinkedTaskHandoffItem | undefined = failure
+      ? { workItemId: item.id, version: item.version, relation: "projectHistory", historicalFailure: failure }
+      : linkedTaskHandoff(task, new Map([[item.id, "projectHistory"]]), undefined, [item], [], false, limits)?.items[0];
+    if (!row || !failure && !row.latestSubmission) continue;
+    const size = bytes(row) + Number(result.items.length > 0);
+    if (size > remaining) continue;
+    result.items.push(row);
+    remaining -= size;
+  }
+  return result.items.some((row, index) => linked?.items[index] !== row) ? result : linked;
+}
 
 function checkScope(item: ProjectJiraItem, task: ManagedWorkTaskContext, commit: string | undefined,
   row: LinkedTaskHandoffItem) {
@@ -22,7 +125,7 @@ function checkScope(item: ProjectJiraItem, task: ManagedWorkTaskContext, commit:
 }
 
 /** Bound each list before projecting it, then fit the combined result to the brief's UTF-8 budget. */
-export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyMap<string, TaskPredecessorRelation>, review: ReviewTaskContract | undefined,
+export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyMap<string, TaskPredecessorRelation | "projectHistory">, review: ReviewTaskContract | undefined,
   items: readonly ProjectJiraItem[], findings: readonly ProjectReviewFinding[], indexed: boolean,
   limits: AdjustableLimitsPort, current?: ProjectJiraItem): Handoff | undefined {
   const reopened = !indexed && current?.id === task.workItemId && current.state === "IN_PROGRESS" &&
@@ -67,7 +170,8 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
       if (item.waitReason) row.waitReason = excerpt(item.waitReason);
     }
     if (item && row.detailAvailability === undefined) {
-      row.resolution = item.latestResolution ? { code: item.latestResolution.code, summary: excerpt(item.latestResolution.summary) } : null;
+      const history = relation === "projectHistory";
+      if (!history) row.resolution = item.latestResolution ? { code: item.latestResolution.code, summary: excerpt(item.latestResolution.summary) } : null;
       const submission = item.submissions.at(-1);
       row.latestSubmission = null;
       if (submission) {
@@ -75,7 +179,7 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
         const commit = report?.repositoryChanges?.commitSha;
         const base = task.executionContract?.git?.baseCommit;
         row.latestSubmission = { id: submission.id, submittedAt: submission.submittedAt, summary: excerpt(submission.summary),
-          ...(report ? { attemptId: report.attemptId, inputDigest: report.inputDigest, workspaceDigest: report.workspaceDigest } : {}),
+          ...(report && !history ? { attemptId: report.attemptId, inputDigest: report.inputDigest, workspaceDigest: report.workspaceDigest } : {}),
           ...(commit ? { commitSha: commit } : {}),
           currentTaskBase: !commit || !base ? "unconfirmed" : commit === base ? "sameCommit" : "differentCommit" };
         const checks = report?.checks ?? [];
@@ -84,14 +188,26 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
         add("reportedChecks", ordered, c => ({ name: c.name, outcome: c.outcome, required: c.required,
           details: excerpt(c.details), referenceId: c.referenceId }));
         add("reportedRisks", submission.risks, excerpt);
-        add("artifactRefs", submission.artifactRefs, ref => ref);
+        if (!history) add("artifactRefs", submission.artifactRefs, ref => ref);
         const inputs = new Set(ordered.slice(0, maxDetails).flatMap(check =>
           check.kind === "fileInputs" && check.outcome === "passed" ? check.files : []));
         const files = report?.files ?? [];
         add("reportedFiles", inputs.size ? [...files].sort((a, b) => Number(inputs.has(b.path)) - Number(inputs.has(a.path))) : files,
           file => ({ path: file.path, digest: file.digest, referenceId: file.referenceId }));
-        add("evidenceRefs", submission.evidenceRefs, ref => ref);
-        add("checkRefs", submission.checkRefs, ref => ref);
+        if (history) {
+          const paths = report?.repositoryChanges?.paths ?? item.executionContract?.git?.ownedPaths ?? [];
+          if (!files.length) add("priorScope", paths, path => path);
+          // Earlier failure reasons can save the next owner from repeating a failed approach.
+          // Do not carry the superseded solution or its successes forward.
+          const prior = item.submissions.at(-2)?.workReport;
+          if (prior?.source === "taskOwner" && prior.taskId === item.id) {
+            add("previouslyFailed", prior.checks.filter(check => check.outcome === "failed"),
+              check => ({ name: check.name, reason: excerpt(check.details) }));
+          }
+        } else {
+          add("evidenceRefs", submission.evidenceRefs, ref => ref);
+          add("checkRefs", submission.checkRefs, ref => ref);
+        }
       }
       const checks = item.checks.length <= maxDetails ? item.checks : [...item.checks].sort((left, right) =>
         Number(left.state === "PASSED" || left.state === "WAIVED") - Number(right.state === "PASSED" || right.state === "WAIVED"));
@@ -133,7 +249,7 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
     result.omittedTasks--;
     remainingBytes -= size;
     const report = item?.submissions.at(-1)?.workReport;
-    if (item && delivered === row && isRecord(row.latestSubmission) && report?.checks.length) {
+    if (item && delivered === row && isRecord(row.latestSubmission) && report && (report.checks.length || report.files.length)) {
       const scope = checkScope(item, task, report.repositoryChanges?.commitSha, row);
       if (Array.isArray(row.reportedChecks) && row.reportedChecks.length < report.checks.length) {
         const omittedTotals: Record<string, number> = {};
@@ -179,6 +295,28 @@ export function linkedTaskHandoff(task: ManagedWorkTaskContext, links: ReadonlyM
       remainingBytes -= size;
     }
   }
+  // The report's cited file set also binds historical findings, independent of whether
+  // the owner declared a reusable check. Never certify a partial set of citations.
+  for (const { row } of annotations) {
+    const item = byId.get(String(row.workItemId));
+    const prior = item?.executionContract?.git;
+    const git = task.executionContract?.git;
+    // An investigation can cite files without making a commit. Compare those file
+    // hashes too, but keep its checks historical unless they met the stricter gate above.
+    if (row.reportedCheckScope !== "sameBaseConfirmInputs" && row.reportedCheckScope !== "baseChanged" &&
+        !(row.relation === "projectHistory" && prior && git && prior.repositoryId === git.repositoryId &&
+          prior.repositoryGeneration === git.repositoryGeneration)) continue;
+    const report = item?.submissions.at(-1)?.workReport;
+    if (!report || report.source !== "taskOwner" || report.taskId !== row.workItemId ||
+        !Array.isArray(row.reportedFiles) || !row.reportedFiles.length ||
+        new Set(report.files.map(file => file.path)).size !== report.files.length) continue;
+    const sourceInputs = row.reportedFiles.map(() => "unconfirmed");
+    const annotation = { sourceInputs, ...(report.files.length > sourceInputs.length ? { partialSources: true } : {}) };
+    const size = bytes(annotation) - 1;
+    if (size > remainingBytes) continue;
+    Object.assign(row, annotation);
+    remainingBytes -= size;
+  }
   return result;
 }
 
@@ -189,32 +327,40 @@ function isRecord(value: JsonValue | undefined): value is JsonObject {
 /** Reobserve only expressly declared inputs, once per path, in this turn's prepared checkout.
  * Never walk the workspace or carry a previous turn's positive observation through a read failure. */
 export async function observeHandoffInputs(handoff: Handoff, root: string): Promise<Handoff> {
-  if (!handoff.items.some(item => Array.isArray(item.reportedChecks) &&
+  if (!handoff.items.some(item => Array.isArray(item.sourceInputs) || Array.isArray(item.reportedChecks) &&
       item.reportedChecks.some(check => isRecord(check) && isRecord(check.fileInputs)))) return handoff;
   const result = structuredClone(handoff);
   const budget = { remainingBytes: MAX_MANAGED_WORKSPACE_BYTES, signal: AbortSignal.timeout(1_000) };
   const seen = new Map<string, string | undefined>();
+  const observe = async (file: JsonValue | undefined) => {
+    if (!isRecord(file) || typeof file.path !== "string" || typeof file.digest !== "string" ||
+        !/^sha256:[0-9a-f]{64}$/u.test(file.digest)) return "unconfirmed";
+    const path = file.path;
+    if (!seen.has(path)) {
+      if (seen.size >= 64 || budget.signal.aborted || path.split(/[\\/]/u).some(part =>
+        part.startsWith(".") || /^(?:node_modules|__pycache__|venv)$/iu.test(part))) return "unconfirmed";
+      // Missing, linked, unstable or oversized inputs cannot establish a match.
+      const snapshot = await captureSelectedWorkspaceEvidence(root, [path], undefined, budget).catch(() => undefined);
+      seen.set(path, snapshot?.files[0]?.digest);
+    }
+    const digest = seen.get(path);
+    return !digest ? "unconfirmed" : digest === file.digest ? "matched" : "changed";
+  };
+  // Prioritize the owner's explicit deterministic check inputs before historical hints.
   for (const row of result.items) {
     if (!Array.isArray(row.reportedChecks) || !Array.isArray(row.reportedFiles)) continue;
     for (const check of row.reportedChecks) {
       if (!isRecord(check) || !isRecord(check.fileInputs)) continue;
       const inputs = check.fileInputs as Record<string, JsonValue>;
       for (const key of Object.keys(inputs)) {
-        inputs[key] = "unconfirmed";
-        const file = row.reportedFiles[Number(key)];
-        if (!isRecord(file) || typeof file.path !== "string" || typeof file.digest !== "string" ||
-            !/^sha256:[0-9a-f]{64}$/u.test(file.digest)) continue;
-        const path = file.path;
-        if (!seen.has(path)) {
-          if (seen.size >= 64 || budget.signal.aborted || path.split(/[\\/]/u).some(part =>
-            part.startsWith(".") || /^(?:node_modules|__pycache__|venv)$/iu.test(part))) continue;
-          // Missing, linked, unstable or oversized inputs cannot establish a match.
-          const snapshot = await captureSelectedWorkspaceEvidence(root, [path], undefined, budget).catch(() => undefined);
-          seen.set(path, snapshot?.files[0]?.digest);
-        }
-        const digest = seen.get(path);
-        if (digest) inputs[key] = digest === file.digest ? "matched" : "changed";
+        inputs[key] = await observe(row.reportedFiles[Number(key)]);
       }
+    }
+  }
+  for (const row of result.items) {
+    if (!Array.isArray(row.sourceInputs) || !Array.isArray(row.reportedFiles)) continue;
+    for (let index = 0; index < row.sourceInputs.length; index++) {
+      row.sourceInputs[index] = await observe(row.reportedFiles[index]);
     }
   }
   return result;
@@ -224,12 +370,21 @@ export async function observeHandoffInputs(handoff: Handoff, root: string): Prom
 export function briefLinkedTaskHandoff(handoff: Handoff): Handoff {
   const items = handoff.items.map(item => {
     if (!isRecord(item.latestSubmission)) return item;
-    const { reportedChecks, reportedFiles, evidenceRefs: _evidence, checkRefs: _checks, resolution, ...summary } = item;
+    const { reportedChecks, reportedFiles, sourceInputs, evidenceRefs: _evidence, checkRefs: _checks, resolution, ...summary } = item;
     const { attemptId: _attempt, inputDigest: _input, workspaceDigest: _workspace, ...latestSubmission } = item.latestSubmission;
     const checks: readonly JsonObject[] = Array.isArray(reportedChecks) ? reportedChecks.filter(isRecord) : [];
     const passed = checks.flatMap(check => check.outcome === "passed" && !check.fileInputs && typeof check.name === "string" ? [check.name] : []);
     const outstanding = checks.filter(check => check.outcome !== "passed").map(({ referenceId: _reference, ...check }) => check);
     const files = Array.isArray(reportedFiles) ? reportedFiles.flatMap(file => isRecord(file) && typeof file.path === "string" ? [file.path] : []) : [];
+    const changes = Array.isArray(sourceInputs) ? {
+      changed: files.filter((_, index) => sourceInputs[index] === "changed"),
+      unconfirmed: files.filter((_, index) => sourceInputs[index] === "unconfirmed"),
+    } : undefined;
+    const sourceStatus = changes?.changed.length ? "changed" :
+      Array.isArray(sourceInputs) && files.length && sourceInputs.length === files.length &&
+      !item.partialSources && sourceInputs.every(status => status === "matched") ? "matched" : "unconfirmed";
+    const stale = item.relation === "projectHistory" && changes !== undefined && sourceStatus !== "matched";
+    const { summary: _staleSummary, ...submissionCoordinates } = latestSubmission;
     const ownerFileChecks = checks.flatMap(check => {
       if (!isRecord(check.fileInputs) || check.outcome !== "passed") return [];
       const entries = Object.entries(check.fileInputs);
@@ -240,11 +395,14 @@ export function briefLinkedTaskHandoff(handoff: Handoff): Handoff {
         ...(changed.length ? { changed } : {}), ...(unknown.length ? { unknown } : {}) }];
     });
     return {
-      ...summary, latestSubmission,
+      ...summary, latestSubmission: stale ? submissionCoordinates : latestSubmission,
+      ...(changes || item.relation === "projectHistory" ? { sourceStatus } : {}),
+      ...(changes?.changed.length ? { changedPaths: changes.changed } : {}),
+      ...(changes?.unconfirmed.length ? { unconfirmedPaths: changes.unconfirmed } : {}),
       ...(resolution === undefined ? {} : { resolution: isRecord(resolution) && resolution.summary === latestSubmission.summary
         ? { code: resolution.code ?? null } : resolution }),
       ...(checks.length && !item.reportedCheckScope ? { reportedCheckScope: "historical" } : {}),
-      ...(passed.length ? { ownerReportedPassed: passed } : {}),
+      ...(passed.length && !stale ? { ownerReportedPassed: passed } : {}),
       ...(ownerFileChecks.length ? { ownerFileChecks } : {}),
       ...(outstanding.length ? { ownerReportedOutstanding: outstanding } : {}),
       ...(files.length ? { reportedPaths: files } : {}),

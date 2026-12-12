@@ -1,4 +1,5 @@
 /** Public application dependency contracts. Re-exports keep transport and domain consumers independent of concrete infrastructure adapters. */
+export type * from "./task-helper-workspace.js";
 export type {
   AggregateHistoryResult,
   AggregateVersionPrecondition,
@@ -183,6 +184,8 @@ export {
 } from "./manager-turn.js";
 export type {
   ConsultationExecutorPort,
+  OwnerHelperTurn,
+  OwnerHelperResult,
   ConsultationTurnInput,
   ConsultationTurnResult,
 } from "./consultation-runtime.js";
