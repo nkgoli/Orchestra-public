@@ -48,6 +48,7 @@ interface RunningTurn {
   readonly exclusiveKeys: readonly string[];
   /** The owner has separate attempt controls. Only a borrowed slot owns a helper signal. */
   readonly helper?: AbortController;
+  readonly helperProfile?: string;
 }
 
 interface ProjectSlots {
@@ -91,13 +92,13 @@ export class SubagentTurnSlots {
 
   /** Helpers borrow spare capacity only. A parent holding the last slot must never queue behind itself. */
   tryHelper<T>(projectId: string, workItemId: string, key: string | undefined,
-    work: (shutdown: AbortSignal) => Promise<T>): Promise<T> | undefined {
+    work: (shutdown: AbortSignal) => Promise<T>, helperProfile?: string): Promise<T> | undefined {
     if (this.#closed) return undefined;
     const slots = this.#slots(projectId);
     const keys = key === undefined ? [] : [key];
     if (slots.waiting.length || slots.running.size >= this.#limit || this.#held(slots, keys)) return undefined;
     const helper = new AbortController();
-    const slot = this.#occupy(slots, workItemId, keys, helper);
+    const slot = this.#occupy(slots, workItemId, keys, helper, helperProfile);
     this.options.changed?.(projectId);
     return Promise.resolve().then(() => {
       helper.signal.throwIfAborted();
@@ -157,11 +158,11 @@ export class SubagentTurnSlots {
   }
 
   /** Stop only the named Tasks' helpers and remove their waiting turns. Retained owner sessions can stay open. */
-  pause(projectId: string, workItemIds: ReadonlySet<string>): void {
+  pause(projectId: string, workItemIds: ReadonlySet<string>, profileId?: string): void {
     const slots = this.#projects.get(projectId);
     if (slots === undefined) return;
     for (const turn of slots.running.values()) {
-      if (workItemIds.has(turn.workItemId)) turn.helper?.abort();
+      if (workItemIds.has(turn.workItemId) || (profileId !== undefined && profileId === turn.helperProfile)) turn.helper?.abort();
     }
     for (let index = slots.waiting.length - 1; index >= 0; index--) {
       const waiter = slots.waiting[index]!;
@@ -239,10 +240,11 @@ export class SubagentTurnSlots {
   }
 
   /** Record one running turn for the Task. */
-  #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = [], helper?: AbortController): symbol {
+  #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = [], helper?: AbortController,
+    helperProfile?: string): symbol {
     const slot = Symbol(workItemId);
     slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString(),
-      ...(helper ? { helper } : {}) });
+      ...(helper ? { helper } : {}), ...(helperProfile ? { helperProfile } : {}) });
     return slot;
   }
 

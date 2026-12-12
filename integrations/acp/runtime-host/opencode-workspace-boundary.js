@@ -109,6 +109,21 @@ export default {
       ),
       process.env.ORCHESTRA_ACP_WORKSPACE_ACCESS ?? "readOnly",
     );
+    if (process.env.ORCHESTRA_ACP_TASK_HELPER === "1") {
+      const allowed = new Set(["read", "glob", "grep", "list", ...(process.env.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readWrite"
+        ? ["write", "edit", "apply_patch", "multiedit"] : [])]);
+      const deny = () => { throw new Error("ACP_RUNTIME_HELPER_OUTSIDE_SCOPE"); };
+      await context.tool.hook("execute.before", async event => {
+        if (!allowed.has(event.tool)) deny();
+        await check(event.tool, event.input);
+      });
+      await context.shell.hook("create.before", deny);
+      for (const kind of ["context", "generate", "compaction"])
+        await context.session.hook(kind, event => {
+          for (const name of Object.keys(event.tools ?? {})) if (!allowed.has(name)) delete event.tools[name];
+        });
+      return;
+    }
     // V2 defaults MCP to Code Mode. Keep tools directly exposed as in V1;
     // arbitrary JavaScript execution remains denied by the managed configuration.
     // Transforms replay for servers added later through session/new as well.

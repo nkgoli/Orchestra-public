@@ -25,6 +25,7 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     // ADR-300: the direct merge lands finished results; a merge Task only spends a subagent turn.
     "Results merge locally before closure (no push); no merge-only Task. Conflicts: request_changes to same subagent/checkout; merge current target, resolve, check, commit, resubmit. Human only for intent/authority decisions.",
     MANAGER_TASK_OUTCOME_GUIDANCE,
+    "Owners use native helpers, then their own profile. Others by specialty or user request only.",
     // ADR-357: distribute already scoped Tasks across the fitting profiles.
     `Once scoped, file independent Tasks in parallel. ${parallelSubagents} subagents run at once, others wait. Spread them across all fitting subagent profiles (fewest activeTasks first) before any gets a second; keep a model the human chose.`,
     // ADR-499: the human gives profiles the Designer and Code reviewer roles the Agent otherwise takes on itself.

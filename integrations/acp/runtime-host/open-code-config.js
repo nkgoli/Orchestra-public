@@ -27,15 +27,20 @@ export function configureIsolatedOpenCode(environment, cwd, catalogNames = new S
   environment.OPENCODE_DISABLE_EXTERNAL_SKILLS = "true";
   environment.OPENCODE_DISABLE_CLAUDE_CODE = "true";
   const config = JSON.parse(environment.OPENCODE_CONFIG_CONTENT);
-  if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
+  if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1" || environment.ORCHESTRA_ACP_TASK_HELPER === "1") {
     // Keep provider routing and its authentication. Do not even read personal/project MCP configuration.
     delete environment.OPENCODE_ENABLE_EXA;
     delete config.mcp.servers;
     config.skills = [];
     config.instructions = [];
-    config.permissions = [{ action: "*", resource: "*", effect: "deny" }];
-    for (const provider of Object.values(config.providers)) {
-      for (const model of Object.values(provider.models)) model.capabilities.tools = false;
+    if (environment.ORCHESTRA_ACP_ANALYSIS_ONLY === "1") {
+      config.permissions = [{ action: "*", resource: "*", effect: "deny" }];
+      for (const provider of Object.values(config.providers)) {
+        for (const model of Object.values(provider.models)) model.capabilities.tools = false;
+      }
+    } else {
+      config.permissions = ["websearch", "webfetch", "execute", "shell", "bash", "task"]
+        .map(action => ({ action, resource: "*", effect: "deny" }));
     }
     environment.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
     return [];

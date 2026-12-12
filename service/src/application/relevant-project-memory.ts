@@ -22,7 +22,7 @@ function matchingWords(text: string, terms: readonly string[]): ReadonlySet<stri
 
 /** Select complete records so content hashes and signed delivery remain exact. */
 export function selectRelevantProjectMemory(source: readonly ManagerProjectMemoryItem[], query: string,
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, cited: ReadonlySet<string> = new Set()) {
   const briefBytes = limitAmount(limits, "memoryBriefKib");
   const briefRecords = limits.value("memoryBriefRecords");
   const terms = [...words(query.slice(0, 8192))].slice(0, 64);
@@ -32,14 +32,17 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
     const prior = heads.get(item.recordId);
     if (!prior || item.version > prior.version) heads.set(item.recordId, item);
   }
-  const ranked = (terms.length === 0 ? [] : [...heads.values()]).flatMap(item => {
+  const ranked = (terms.length === 0 && !cited.size ? [] : [...heads.values()]).flatMap(item => {
     if (item.governance !== "accepted" || item.trust === "quarantined" || item.classification !== "internal" ||
         !["verified", "unverified", "disputed"].includes(item.epistemic) ||
         item.factKind === "communication" || typeof item.content !== "string" ||
         item.content.length > briefBytes) return [];
     const label = matchingWords(`${item.title} ${item.agentKey ?? ""} ${item.recordId}`, terms);
     const body = matchingWords(item.content, terms);
-    const score = terms.reduce((total, term) => total + (label?.has(term) ? 4 : body?.has(term) ? 1 : 0), 0);
+    // An exact Task citation outranks any number of incidental word matches. It
+    // still has to be a current, authorized head and fit the delivery budget.
+    const direct = cited.has(item.recordId) || (item.provenance && cited.has(item.provenance.sourceRef));
+    const score = terms.reduce((total, term) => total + (label?.has(term) ? 4 : body?.has(term) ? 1 : 0), direct ? 512 : 0);
     return score === 0 ? [] : [{ item, score }];
   }).sort((a, b) => b.score - a.score || b.item.freshness.localeCompare(a.item.freshness) ||
     a.item.recordId.localeCompare(b.item.recordId));

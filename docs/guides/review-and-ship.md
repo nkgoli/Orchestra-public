@@ -22,13 +22,20 @@ Checks are commands that run on every submitted result: tests, lint, a type chec
 2. Choose **When a check fails**. With **Hold the merge when a check fails** on, a failing result isn't merged and its owner repairs it. With it off, results merge anyway and the failure shows on the result's **Changes** card.
 3. Set **Stop a check after** to a time limit in minutes, and select **Save**.
 
-Checks run in order by default. Select **Run alongside** for independent checks, such as lint and a type check that writes no files. Adjacent linked checks start together in the same folder. Keep installation, builds and anything that uses their output in separate steps. If one check fails, Orchestra waits for the rest of its group to finish and skips later groups.
+Checks run in list order by default. Each waits for all earlier checks to pass. To overlap independent commands, choose how they start in **Settings → Checks**. All commands share one folder, so keep commands that might overwrite the same files or use the same port in order.
+
+- **Run alongside** starts a check with the same prerequisites as the preceding check.
+- **Choose prerequisites** appears from the third check onward. Leave checked only the earlier commands that must pass first. Clear every box to start immediately. **Use list order** restores the default.
+
+For example, put **Install** first, **Build** second, **Lint** third and **Preview tests** fourth. If Lint can safely share the build folder, set it to run alongside Build. Set Preview tests to wait only for Build. As soon as Build passes, Preview tests start even if Lint is still running.
+
+When a check fails or times out, Orchestra skips the checks that depend on it. Independent branches still finish. The Changes card lists results in the order you set. Removing a selected prerequisite returns its dependents to list order.
 
 Checks run in a separate checkout at `<project>\.orchestra\checks\repository`. If the target branch has moved, Orchestra prepares the combined files there. Two changes that passed individually can fail when combined. A conflict is reported before applying the changes to your branch.
 
 Orchestra reuses a passing candidate check when the combined files are identical. Otherwise it binds the result to the target commit and combined tree. A new target or changed check commands can require a new run. With **Hold the merge when a check fails** enabled, the exact result must pass before integration. With the setting off, checks remain advisory.
 
-Commands run in order. After the first failure, the remaining commands show as skipped. A subagent’s own observations cannot replace required project checks.
+A subagent’s own observations cannot replace required project checks.
 
 ## The Changes card
 

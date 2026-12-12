@@ -9,10 +9,42 @@ import { assertContractCase } from "../../../../testkit/scenarios/contract-case.
 
 export async function verifyContract() {
   await verifyPermissionRoutes();
+  await verifyHelperPermissions();
   await verifyDefaultApproval();
   await verifyBackgroundApproval();
   await verifyProjectApproval();
 }
+
+const verifyHelperPermissions = () => assertContractCase("UI-125: a helper's own approval is visible under the exact active owner attempt", async t => {
+  const directory = new NativeToolPermissionDirectory();
+  const permissions = createNativeToolPermissions({ timeoutMs: 60_000 });
+  const end = permissions.begin("session", new AbortController().signal);
+  t.after(() => { end(); directory.close(); });
+  const pending = permissions.request({ sessionId: "session", raw: {
+    toolCall: { kind: "edit", locations: [{ path: "lib/example.js" }] }, options: [{ kind: "allow_once" }],
+  } });
+  const binding = { tenantId: "local", projectId: "pid", taskId: "helper:id", workReceiptId: "helper:id", attemptId: "helper:id" };
+  let current = false;
+  const helperOwner = { agentId: "owner.sub-abcd", taskId: "task:original", attemptId: "owner-attempt", current: async () => current };
+  directory.track({ binding, agentId: "profile", helperOwner, client: {
+    request: async (method, input) => method === "permissions.list" ? permissions.list(input) : permissions.decide(input),
+  } });
+  assert.deepEqual(await directory.list("local", "pid", new Set(["stale"])), []);
+  const [visible] = await directory.list("local", "pid", new Set([helperOwner.attemptId]));
+  assert.equal(visible.agentId, "profile");
+  assert.equal(visible.workItemId, helperOwner.taskId);
+  const allow = (active) => directory.decide("local", "pid", visible.permissionId, "allow", async (address, agent) => {
+    assert.equal(address.taskId, helperOwner.taskId);
+    assert.equal(address.attemptId, helperOwner.attemptId);
+    assert.equal(agent, helperOwner.agentId);
+    return active;
+  });
+  assert.equal(await allow(true), "stale");
+  current = true;
+  assert.equal(await allow(false), "stale");
+  assert.equal(await allow(true), "recorded");
+  assert.equal((await pending).decision, "allow");
+});
 
 const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the owning local session may decide the original native request once", { timeout: 10_000 }, async t => {
   const permissions = createNativeToolPermissions({ timeoutMs: 60_000 });

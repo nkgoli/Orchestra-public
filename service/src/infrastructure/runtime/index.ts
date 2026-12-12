@@ -1,5 +1,6 @@
 /** Expose runtime discovery, invocation, persistent sessions, workspace evidence and Preview adapters through the infrastructure boundary. */
 export { NativeToolPermissionDirectory } from "./native-tool-permissions.js";
+export { LocalTaskHelperWorkspace } from "./local-task-helper-workspace.js";
 export {
   CodingAgentProtocolError,
   createClaudeCodeProfile,

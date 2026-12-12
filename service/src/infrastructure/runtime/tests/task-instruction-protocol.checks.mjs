@@ -326,7 +326,7 @@ export async function verifyContract() {
       const helpers = prompt.split("\n").filter((line) => line.startsWith("HELPERS |"));
       assert.equal(helpers.length, 1, "one standing helper-agents instruction, not Task-specific duplication");
       assert.ok(Buffer.byteLength(helpers[0]) <= 400, "helper guidance remains bounded independently of the historical reduction");
-      assert.match(helpers[0], /own helper agents are part of this Task, not other subagents\..*Only you ask, report or submit\.$/u);
+      assert.match(helpers[0], /native subagents first.*task_helpers with your own profile.*Only you ask, report or submit\.$/u);
       assert.equal(countedTaskPromptBytes(prompt),
         Buffer.byteLength(prompt) - Buffer.byteLength(`${ownToolsFirst}\n${stopGuidance[0]}\n${helpers[0]}\n`));
       assert.ok(countedTaskPromptBytes(prompt) <= budgetBytes, `${operation}/${policy} exceeds budget`);

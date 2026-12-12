@@ -41,7 +41,7 @@
       "additionalProperties": false,
       "required": ["commands", "holdMerge", "timeoutMinutes"],
       "properties": {
-        "commands": { "type": "array", "items": { "$ref": "#/definitions/ProjectCheckCommandView" }, "description": "Run in ordered groups on every submitted result with changes." },
+        "commands": { "type": "array", "items": { "$ref": "#/definitions/ProjectCheckCommandView" }, "description": "Project checks in display order, sequential unless explicitly scheduled otherwise." },
         "holdMerge": { "type": "boolean", "description": "A failing check keeps the result from merging." },
         "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Each command is stopped after this many minutes." }
       }
@@ -53,7 +53,13 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
         "command": { "type": "string", "minLength": 1, "maxLength": 2000 },
-        "parallelWithPrevious": { "const": true, "description": "Join the preceding group of independent commands in the same check folder." }
+        "parallelWithPrevious": { "const": true, "description": "Join the preceding group of independent commands in the same check folder." },
+        "after": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "uniqueItems": true,
+          "description": "Wait only for these earlier checks to pass. An empty list starts immediately."
+        }
       }
     },
     "ProjectCheckPresetView": {

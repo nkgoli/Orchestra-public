@@ -29,7 +29,7 @@ const SECTION_DESCRIPTIONS: Readonly<Record<Exclude<TaskContextSection, "index">
   reviews: "Signed review digests and the review findings linked to this Task.",
   checkpoint: "The complete saved working-set checkpoint, including evidence.",
   attachments: "Input attachments materialized into the workspace.",
-  handoff: "Recorded results and checks from the related Tasks cited in this assignment.",
+  handoff: "Results and checks from linked Tasks and relevant project history, including observed input changes.",
   project: "Project repository, output files, Preview state, visual direction, memory selection and requirement/plan coordinates.",
   full: "The complete Task packet. Prefer a narrower section.",
 };

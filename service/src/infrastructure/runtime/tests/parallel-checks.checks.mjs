@@ -17,6 +17,81 @@ export async function verifyContract() {
     assert.deepEqual(parse(commands).commands, commands);
     assert.throws(() => parse(commands.slice(2)));
     assert.throws(() => parse([commands[0], { ...commands[1], parallelWithPrevious: "true" }]));
+    for (const after of [["lint"], ["build"], ["missing"], ["setup", "setup"], [0], "setup", null]) {
+      assert.throws(() => parse([commands[0], { ...commands[1], after }, commands[3]]));
+    }
+    assert.throws(() => parse([commands[0], { ...commands[2], after: [] }]));
+    assert.deepEqual(parse([commands[0], { ...commands[1], after: [] }, { ...commands[3], after: ["lint"] }])
+      .commands[2].after, ["lint"]);
+  });
+
+  for (const fail of [false, true]) await assertContractCase("only declared predecessors gate a branch, failure = " + fail, async t => {
+    const root = await mkdtemp(join(tmpdir(), "scheduled-checks-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const events = [];
+    const graph = [
+      { name: "install" }, { name: "audit", after: [] },
+      { name: "build", after: ["install"] }, { name: "lint", parallelWithPrevious: true },
+      { name: "preview", after: ["build"] }, { name: "report", after: ["preview", "audit"] },
+      { name: "independent", after: ["audit"] }, { name: "all" },
+    ].map(row => ({ ...row, command: row.name }));
+    const releaseAudit = Promise.withResolvers();
+    const runner = new LocalProjectCheckRunner({
+      folders: { withCheckFolder: async (_, run) => run(root) },
+      launcher: async () => ({ command }) => {
+        const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null });
+        events.push("start " + command);
+        const finish = () => {
+          events.push("end " + command);
+          child.emit("exit", command === "build" && fail ? 1 : 0);
+        };
+        if (command === "audit") releaseAudit.promise.then(finish);
+        else setImmediate(() => {
+          finish();
+          if (command === (fail ? "build" : "preview")) releaseAudit.resolve();
+        });
+        return { child, stop: async () => {} };
+      },
+      parentEnvironment: {}, receiptRoot: root,
+    });
+    const results = await runner.run({ runId: "check", timeoutMs: 2000, commands: graph });
+    const before = (first, second) => assert.ok(events.includes(first) && events.indexOf(first) < events.indexOf(second), events.join(", "));
+    assert.deepEqual(results.map(row => row.name), graph.map(row => row.name));
+    assert.deepEqual(results.map(row => row.status), fail
+      ? ["passed", "passed", "failed", "passed", "skipped", "skipped", "passed", "skipped"]
+      : graph.map(() => "passed"));
+    before("end install", "start build");
+    before("end install", "start lint");
+    before("end build", "end audit");
+    before("end audit", "start independent");
+    if (!fail) {
+      before("end build", "start preview");
+      before("end preview", "end audit");
+      before("end audit", "start report");
+      before("end report", "start all");
+      before("end independent", "start all");
+    }
+  });
+
+  await assertContractCase("a failed first check does not block an independent branch or cause a failed step to repeat", async t => {
+    const root = await mkdtemp(join(tmpdir(), "scheduled-checks-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const started = [];
+    const runner = new LocalProjectCheckRunner({
+      folders: { withCheckFolder: async (_, run) => run(root) },
+      launcher: async () => ({ command }) => {
+        started.push(command);
+        const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null });
+        setImmediate(() => child.emit("exit", command === "broken" ? 1 : 0));
+        return { child, stop: async () => {} };
+      },
+      parentEnvironment: {}, receiptRoot: root,
+    });
+    const graph = [{ name: "broken" }, { name: "stop" }, { name: "inspect", after: [] },
+      { name: "report", after: ["inspect"] }, { name: "barrier" }].map(row => ({ ...row, command: row.name }));
+    const results = await runner.run({ runId: "check", timeoutMs: 2000, commands: graph });
+    assert.deepEqual(results.map(row => row.status), ["failed", "skipped", "passed", "passed", "skipped"]);
+    assert.deepEqual(started.sort(), ["broken", "inspect", "report"]);
   });
 
   for (const fail of [false, true]) await assertContractCase("check group drains before next step or folder release, failure = " + fail, async t => {

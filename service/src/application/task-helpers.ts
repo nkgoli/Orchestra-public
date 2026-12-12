@@ -1,5 +1,5 @@
-/** A Task owner can overlap its work with one bounded batch of same-model analyses.
- * No independent assignment, submission, checkout, transfer to a different provider or polling loop. */
+/** One batch per owner attempt. Excerpt readers and explicitly recruited project profiles share this fence. */
+import { runHelperPlan, type HelperImplementation, type HelperPlan } from "./task-helper-plan.js";
 import type { ConsultationExecutorPort } from "../ports/index.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
@@ -10,20 +10,23 @@ interface Batch {
   readonly key: string;
   readonly assertOriginalOwner: () => void;
   readonly digest: string;
-  readonly admitted: number;
-  readonly results: Promise<readonly Finding[]>;
+  readonly receipt: { status: "started"; admitted: number } | { status: "scheduled"; scheduled: number };
+  readonly results: Promise<readonly Finding[] | Awaited<ReturnType<typeof runHelperPlan>>>;
 }
 
 /** Only an exact live attempt can collect results. Revocation interrupts work and drops the cached answers. */
 export class TaskHelpers {
   readonly #batches = new WeakMap<AbortSignal, Batch>();
-  constructor(private readonly slots: SubagentTurnSlots, private readonly analyze: Analyze) {}
+  constructor(private readonly slots: SubagentTurnSlots, private readonly analyze: Analyze,
+    private readonly implementation?: HelperImplementation) {}
+
+  get supportsProfiles(): boolean { return !!this.implementation; }
 
   async request(input: Omit<Parameters<Analyze>[0], "position" | "question" | "signal"> & {
     readonly revoked: AbortSignal;
     readonly endpoint?: string;
     readonly key: string;
-    readonly start?: { readonly questions: readonly string[]; readonly digest: string };
+    readonly start?: { readonly questions: readonly string[]; readonly digest: string; readonly nativeFirst: boolean; readonly plan?: HelperPlan };
     readonly collectSignal: AbortSignal;
   }) {
     input.assertCurrent();
@@ -35,7 +38,20 @@ export class TaskHelpers {
       return { status: "refused", reason: "TASK_HELPER_BATCH_ALREADY_STARTED" };
     }
     if (input.start) {
-      if (previous) return { status: "started", admitted: previous.admitted };
+      if (previous) return previous.receipt;
+      // Only the owner can see its runtime's native spawn tools. Remind it before reserving slots or a batch.
+      if (input.start.nativeFirst) return { status: "nativeFirst", started: false,
+        guidance: "Use native subagents first. For work they cannot start, set nativeFallback to unavailable, atCapacity or unsupported. Never repeat denied, dispatched or uncertain work." };
+      if (input.start.plan) {
+        if (!this.implementation) return { status: "unavailable", reason: "TASK_HELPER_UNAVAILABLE" };
+        const { plan, digest } = input.start;
+        // Cache the batch before any asynchronous validation or workspace preparation.
+        const results = Promise.resolve().then(() => runHelperPlan(this.slots, this.implementation!, input, plan));
+        const receipt = { status: "scheduled" as const, scheduled: plan.jobs.length };
+        this.#batches.set(input.revoked, { key: input.key, assertOriginalOwner: input.assertCurrent, digest, receipt, results });
+        input.revoked.addEventListener("abort", () => this.#batches.delete(input.revoked), { once: true });
+        return receipt;
+      }
       const { projectId, projectRevision, ownerId, bindingDigest, workItemId, attemptId, timeoutMs, assertCurrent } = input;
       let admitted = 0;
       const deadline = AbortSignal.timeout(timeoutMs);
@@ -56,7 +72,7 @@ export class TaskHelpers {
       });
       if (!admitted) return { status: "skipped", reason: "TASK_HELPER_NO_SPARE_SLOT", admitted };
       this.#batches.set(input.revoked, { key: input.key, assertOriginalOwner: assertCurrent,
-        digest: input.start.digest, admitted, results: Promise.all(work) });
+        digest: input.start.digest, receipt: { status: "started", admitted }, results: Promise.all(work) });
       input.revoked.addEventListener("abort", () => this.#batches.delete(input.revoked), { once: true });
       return { status: "started", admitted };
     }

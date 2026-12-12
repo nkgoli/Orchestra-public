@@ -408,6 +408,121 @@ export async function verifyContract() {
     }
   });
 
+  for (const base of [developer, manager]) await assertContractCase(
+    `FR-RUNTIME-008/PM-125: two isolated helpers inherit the verified ${base.id} Task owner's profile`, { timeout: 10000 }, async t => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-owner-helpers-")));
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const copies = [join(root, "first"), join(root, "second")];
+      await Promise.all(copies.map(path => mkdir(path)));
+      const owner = { ...base, executionBackendId: "acp-runtime", providerProfileId: "provider-profile:owner",
+        configuredModel: "owner-model", configuredReasoningEffort: "high", configuredSpeed: "fast",
+        experimentalContextManagement: true, roleInstructions: "Check edge conditions.",
+        ...(base === developer ? { billing: { kind: "bedrock", region: "us-east-1", awsProfile: "test-account" } } : {}) };
+      const registered = project(base === manager ? { manager: owner, consultants: [] } : { manager, consultants: [owner, quality] });
+      const binding = { ...owner, profile: profile(owner.runtimeKind, owner.configuredModel) };
+      const request = { projectId: registered.id, projectRevision: registered.revision, ownerId: owner.id + ".sub-0123456789ab",
+        bindingDigest: providerProfileDigest(binding), profileId: owner.id, workItemId: "task:owner", attemptId: "attempt:owner",
+        mode: "implement", instructions: "Fix the lookup.", timeoutMs: 30000, signal: t.signal, assertCurrent() {} };
+      const opened = [], probes = [];
+      const executor = new ProjectTeamCodingAgentExecutor({
+        executionRoot: root, now: () => registered.updatedAt, loadProject: async () => registered, profile, parentEnvironment: {},
+        executionBackendAvailable: () => true,
+        providerBindingAvailable: async id => { probes.push(id); return id === owner.providerProfileId; },
+        persistentSessionFactory: { open(config) {
+          opened.push(config);
+          return { async runTurn(turn) {
+            assert.match(turn.prompt, /Check edge conditions/u);
+            assert.equal(turn.clientTurnId, config.authority.attemptId);
+            return { finalMessage: "Done." };
+          }, async close() {} };
+        } },
+      });
+      const jobs = copies.map((cwd, position) => ({ ...request, cwd, position, paths: [`lib/${position}.ts`] }));
+      const stale = providerProfileDigest({ ...binding, providerProfileId: "provider-profile:other" });
+      await assert.rejects(executor.implementForOwner({ ...jobs[0], bindingDigest: stale }), /TASK_HELPER_BINDING_CHANGED/);
+      if (base === manager)
+        await assert.rejects(executor.implementForOwner({ ...jobs[0], ownerId: manager.id }), /TASK_HELPER_BINDING_CHANGED/);
+      assert.equal(opened.length, 0);
+      probes.length = 0;
+      await Promise.all(jobs.map(job => executor.implementForOwner(job)));
+      assert.deepEqual(probes, [owner.providerProfileId, owner.providerProfileId], "each helper resolves the owner only once");
+      assert.deepEqual(new Set(opened.map(config => config.cwd)), new Set(copies));
+      assert.notEqual(opened[0].authority.attemptId, opened[1].authority.attemptId);
+      for (const config of opened) {
+        assert.equal(providerProfileDigest(config), request.bindingDigest);
+        assert.equal(config.reasoningEffort, owner.configuredReasoningEffort);
+        assert.equal(config.speed, owner.configuredSpeed);
+        assert.equal(config.role, "consultant");
+        assert.equal(config.authority.logicalAgentId, owner.id);
+        assert.equal(config.helperOwner.agentId, request.ownerId);
+        assert.equal(config.includeAttemptBridgeAuthority, false);
+        assert.equal(config.providerConversation, undefined);
+      }
+    });
+
+  await assertContractCase("FR-RUNTIME-008/PM-125: a recruited consultant uses its own account and a private source copy", async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-recruited-")));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const cwd = join(root, "private");
+    await mkdir(cwd);
+    const helper = { ...quality, providerProfileId: "provider-profile:chosen", configuredModel: "chosen-model",
+      configuredReasoningEffort: "high", configuredSpeed: "fast", roleInstructions: "Check edge conditions." };
+    const registered = project({ manager, consultants: [developer, helper] });
+    const input = { projectId: registered.id, projectRevision: registered.revision, ownerId: developer.id + ".sub-0123456789ab",
+      bindingDigest: providerProfileDigest({ profile: profile(developer.runtimeKind) }),
+      profileId: helper.id, cwd, mode: "implement", paths: ["lib/test.ts"], instructions: "Fix the lookup.",
+      workItemId: "task:owner", attemptId: "attempt:owner", position: 0, timeoutMs: 30000, signal: new AbortController().signal,
+      assertCurrent() {} };
+    const opened = [], turns = [], closed = [];
+    const executor = new ProjectTeamCodingAgentExecutor({ executionRoot: root, now: () => registered.updatedAt,
+      profile, loadProject: async () => registered, parentEnvironment: { ORCHESTRA_AGENT_BRIDGE_TOKEN: "private",
+        ORCHESTRA_TASK_SCRATCH_DIRECTORY: root, ANTHROPIC_API_KEY: "private" },
+      agentBridge: { provision() { assert.fail("A helper cannot submit or report to the Agent"); } },
+      providerBindingAvailable: async () => true,
+      persistentSessionFactory: { open(config) {
+        opened.push(config);
+        return { async runTurn(turn) { turns.push(turn); return { finalMessage: "Done." }; },
+          async close() { closed.push(config.cwd); } };
+      } },
+    });
+    for (const changed of [{ profileId: manager.id }, { profileId: helper.id + ".sub-aaaa" },
+      { bindingDigest: "incorrect" }, { projectRevision: 0 }])
+      await assert.rejects(executor.implementForOwner({ ...input, ...changed }), /TASK_HELPER_BINDING_CHANGED/);
+    await assert.rejects(executor.implementForOwner({ ...input, paths: [] }), /TASK_HELPER_WORKSPACE_INVALID/);
+    assert.equal(opened.length, 0);
+    assert.deepEqual(await executor.implementForOwner(input), { answer: "Done." });
+    const config = opened[0];
+    assert.equal(config.role, "consultant");
+    assert.equal(config.cwd, cwd);
+    assert.equal(config.sandbox, "workspace-write");
+    assert.equal(config.profile.runtimeKind, helper.runtimeKind);
+    assert.equal(config.profile.target.configuredModel, helper.configuredModel);
+    assert.equal(config.providerProfileId, helper.providerProfileId);
+    assert.equal(config.reasoningEffort, helper.configuredReasoningEffort);
+    assert.equal(config.speed, helper.configuredSpeed);
+    assert.equal(config.includeAttemptBridgeAuthority, false);
+    assert.equal(config.authority.logicalAgentId, helper.id);
+    assert.match(config.authority.taskId, /^helper:[a-f0-9]{64}$/u);
+    assert.equal(config.authority.attemptId, config.authority.taskId);
+    assert.equal(config.authority.workReceiptId, config.authority.taskId);
+    assert.equal(config.helperOwner.attemptId, input.attemptId);
+    assert.equal(config.helperOwner.agentId, input.ownerId);
+    assert.equal(config.helperOwner.taskId, input.workItemId);
+    for (const key of ["additionalWritableDirectories", "additionalReadableDirectories", "providerConversation", "gitWorkspace"])
+      assert.equal(config[key], undefined);
+    assert.deepEqual(config.env, {});
+    assert.match(turns[0].prompt, /lib\/test\.ts/u);
+    assert.match(turns[0].prompt, /Check edge conditions/u);
+    assert.ok(turns[0].prompt.endsWith(input.instructions));
+    await assert.rejects(executor.implementForOwner(input), /TASK_HELPER_ALREADY_ATTEMPTED/);
+    await executor.implementForOwner({ ...input, mode: "investigate", position: 1 });
+    assert.equal(opened[1].sandbox, "read-only");
+    assert.notEqual(opened[1].authority.taskId, config.authority.taskId);
+    assert.deepEqual(closed, [cwd, cwd]);
+    registered.revision++;
+    assert.equal(await config.helperOwner.current(), false);
+  });
+
   for (const failure of [undefined, "open", "run"]) await assertContractCase(`ADR-234/PM-125: consultation read capability is revoked after ${failure ?? "success"}`, async () => {
     const workspace = await mkdtemp(join(tmpdir(), "orchestra-consultation-reader-"));
     const bridge = new FakeProjectReadContextBridge();

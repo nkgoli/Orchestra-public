@@ -3,9 +3,91 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AgentBridgeService, ConsultantTaskService } from "../application/index.js";
 import { TaskCollaborationService, sameEndpoint,
   type CollaborationScope, type CollaborationEndpoint } from "../application/index.js";
-import type { AgentBridgeTaskPacket } from "../ports/index.js";
+import type { AgentBridgeTaskPacket, TaskHelperJob } from "../ports/index.js";
+import { isOwnedPath, ownedPathsOverlap, MAX_OWNED_PATHS, subagentProfileId, type ProjectTeamRole } from "../domain/index.js";
 import type { TaskHelpers } from "../application/index.js";
 import { createHash } from "node:crypto";
+
+/** Only exact source files can cross a provider boundary. Never grant a tree, credential file or Git metadata. */
+function sourceFiles(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_OWNED_PATHS) fail("COMMAND_INVALID");
+  return value.map(path => {
+    if (!isOwnedPath(path) || path.endsWith("/") || /[\x00-\x1f<>|"?*]/u.test(path) ||
+      path.split("/").some(part => part.startsWith(".") || /[ .]$/u.test(part) ||
+        /^(?:node_modules|output|con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu.test(part)) ||
+      /(?:^|\/)(?:credentials|id_rsa|id_ed25519|secrets?)(?:\.|$)|\.(?:pem|key|pfx|p12)$/iu.test(path)) fail("HELPER_PATH_INVALID");
+    return path;
+  });
+}
+
+interface HelperProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly runtime?: string;
+  readonly model?: string;
+  readonly specialty?: ProjectTeamRole;
+}
+
+/** Both discovery and dispatch consult the issued Task and the team's current roles. */
+function helperChoices(packet: AgentBridgeTaskPacket, available: readonly HelperProfile[]) {
+  const owner = subagentProfileId(packet.agentId);
+  const requested = packet.task.executionContract?.helperProfileIds;
+  const profiles = available.flatMap<HelperProfile & { selection: "owner" | "requested" | "specialist" }>(profile => {
+    if (profile.id === owner) return [{ ...profile, selection: "owner" }];
+    if (requested?.includes(profile.id)) return [{ ...profile, selection: "requested" }];
+    return profile.specialty ? [{ ...profile, selection: "specialist" }] : [];
+  });
+  return { owner, profiles: profiles.sort((a, b) => Number(b.id === owner) - Number(a.id === owner)) };
+}
+
+/** Earlier IDs form a DAG. Siblings cannot write overlapping paths or consume unfinished siblings' files. */
+function helperJobs(list: unknown, packet: AgentBridgeTaskPacket, choices: ReturnType<typeof helperChoices>): TaskHelperJob[] {
+  const contract = packet.task.executionContract;
+  if (!contract?.git || contract.remoteExecution || packet.task.managerTask?.remoteExecution ||
+      contract.action !== "work" || contract.reviewTask || contract.deliberation || contract.research ||
+      contract.artifactPolicy === "evidenceOnly") fail("HELPER_SCOPE_REQUIRED");
+  if (!Array.isArray(list) || !list.length || list.length > 3) fail("COMMAND_INVALID");
+  const prerequisites = new Map<string, Set<string>>();
+  const writers = new Map<string, string>();
+  const jobs = list.map(raw => {
+    const job = object(raw);
+    const fields = ["id", "mode", "instructions", "paths"];
+    keys(job, [...fields, ...["profileId", "specialty", "context", "after"].filter(key => Object.hasOwn(job, key))]);
+    const id = text(job["id"], 48);
+    const profileId = Object.hasOwn(job, "profileId") ? text(job["profileId"], 512) : choices.owner;
+    const profile = choices.profiles.find(choice => choice.id === profileId);
+    if (!profile) fail("HELPER_PROFILE_UNAVAILABLE");
+    if (Object.hasOwn(job, "specialty")) {
+      if (profileId === choices.owner || !profile.specialty || profile.specialty !== job["specialty"])
+        fail("HELPER_SPECIALTY_MISMATCH");
+    } else if (profile.selection === "specialist") fail("HELPER_SPECIALTY_REQUIRED");
+    const mode = job["mode"];
+    if (!/^[a-zA-Z0-9_-]+$/u.test(id) || prerequisites.has(id) ||
+      (mode !== "implement" && mode !== "investigate")) fail("COMMAND_INVALID");
+    const after = Object.hasOwn(job, "after") ? job["after"] : [];
+    if (!Array.isArray(after) || after.length > 2 || new Set(after).size !== after.length ||
+      after.some(key => !prerequisites.has(key))) fail("HELPER_PREREQUISITE_INVALID");
+    prerequisites.set(id, new Set(after.flatMap(key => [key, ...prerequisites.get(key)!])));
+    const paths = sourceFiles(job["paths"]), context = sourceFiles(Object.hasOwn(job, "context") ? job["context"] : []);
+    const files = [...paths, ...context].map(file => file.toLowerCase());
+    if (!paths.length || files.length > MAX_OWNED_PATHS ||
+      files.some((path, i) => files.slice(i + 1).some(other => ownedPathsOverlap(path, other)))) fail("HELPER_PATH_INVALID");
+    if (mode === "implement") for (const path of paths) {
+      if (contract.git!.ownedPaths && !contract.git!.ownedPaths.some(base => path === base || path.startsWith(base.replace(/\/$/u, "") + "/")))
+        fail("HELPER_PATH_OUTSIDE_TASK");
+      if ([...writers.keys()].some(other => ownedPathsOverlap(path.toLowerCase(), other.toLowerCase()))) fail("HELPER_PATH_OVERLAP");
+      writers.set(path, id);
+    }
+    return { id, profileId, mode, instructions: text(job["instructions"], 8192), paths, context, after } as TaskHelperJob;
+  });
+  for (const job of jobs) for (const path of job.mode === "implement" ? job.context : [...job.context, ...job.paths]) {
+    for (const [file, writer] of writers) {
+      if (ownedPathsOverlap(path.toLowerCase(), file.toLowerCase()) &&
+          (path !== file || !prerequisites.get(job.id)?.has(writer))) fail("HELPER_PREREQUISITE_INVALID");
+    }
+  }
+  return jobs;
+}
 
 /** A distinct route so a slow analysis never holds a project's submission queue. */
 export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: {
@@ -13,40 +95,54 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
   readonly bridge: Pick<AgentBridgeService, "captureExecutionSession">;
   readonly tasks: Pick<ConsultantTaskService, "validate">;
   readonly timeoutMs: () => number;
-  readonly active: (packet: AgentBridgeTaskPacket) => Promise<{ projectRevision: number; endpoint?: string } | undefined>;
+  readonly active: (packet: AgentBridgeTaskPacket, profileId?: string) => Promise<{ projectRevision: number; endpoint?: string;
+    profiles?: readonly HelperProfile[] } | undefined>;
 }): void {
   server.post("/agent/v1/task/helpers", async (request, reply) => {
     if (request.orchestraAuth.method !== "agentAttempt") fail("ATTEMPT_REQUIRED");
     const body = object(request.body);
-    const start = body["action"] === "start";
-    if (!start && body["action"] !== "collect") fail("COMMAND_INVALID");
-    keys(body, start ? ["action", "key", "questions"] : ["action", "key"]);
-    const key = text(body["key"], 80);
-    if (!/^[a-zA-Z0-9._-]+$/u.test(key)) fail("COMMAND_INVALID");
-    const list = body["questions"];
-    if (start && (!Array.isArray(list) || list.length < 1 || list.length > 3)) fail("COMMAND_INVALID");
-    const questions = Array.isArray(list) ? list.map(q => text(q, 8192)) : [];
-    if (new Set(questions.map(q => q.trim())).size !== questions.length) fail("COMMAND_INVALID");
-    const { packet, revoked, assertCurrent } = dependencies.bridge.captureExecutionSession(request.orchestraAuth.subjectId);
+    const { packet, revoked, assertCurrent, helperWorkspace } = dependencies.bridge.captureExecutionSession(request.orchestraAuth.subjectId);
     const bindingDigest = packet.helperBindingDigest;
     if (!bindingDigest) fail("OWNER_BINDING_REQUIRED");
-    const validate = async () => {
+    const validate = async (profileId?: string) => {
       const state = await dependencies.tasks.validate(packet).catch(() => fail("TASK_STALE"));
       if (state.lifecycle !== "IN_PROGRESS") fail("TASK_STALE");
-      const active = await dependencies.active(packet);
+      const active = await dependencies.active(packet, profileId);
       if (!active) fail("OWNER_UNAVAILABLE");
       assertCurrent();
       return active;
     };
     const current = await validate();
+    const choices = helperChoices(packet, dependencies.helpers.supportsProfiles && helperWorkspace ? current.profiles ?? [] : []);
+    if (body["action"] === "profiles") {
+      keys(body, ["action"]);
+      return reply.send({ nativeFirst: true, defaultProfileId: choices.owner, profiles: choices.profiles });
+    }
+    const start = body["action"] === "start";
+    if (!start && body["action"] !== "collect") fail("COMMAND_INVALID");
+    const recruited = start && Object.hasOwn(body, "jobs");
+    const hasFallback = Object.hasOwn(body, "nativeFallback");
+    keys(body, start ? ["action", "key", recruited ? "jobs" : "questions", ...(hasFallback ? ["nativeFallback"] : [])] : ["action", "key"]);
+    if (hasFallback && !["unavailable", "atCapacity", "unsupported"].includes(text(body["nativeFallback"], 20)))
+      fail("HELPER_FALLBACK_INVALID");
+    const key = text(body["key"], 80);
+    if (!/^[a-zA-Z0-9._-]+$/u.test(key)) fail("COMMAND_INVALID");
+    const list = body["questions"];
+    if (start && !recruited && (!Array.isArray(list) || list.length < 1 || list.length > 3)) fail("COMMAND_INVALID");
+    const questions = Array.isArray(list) ? list.map(q => text(q, 8192)) : [];
+    if (new Set(questions.map(q => q.trim())).size !== questions.length) fail("COMMAND_INVALID");
+    const jobs = recruited ? helperJobs(body["jobs"], packet, choices) : undefined;
+    const nativeFirst = !hasFallback && (!jobs || jobs.some(job => job.profileId === choices.owner));
     const closed = new AbortController();
     reply.raw.once("close", () => closed.abort());
     if (reply.raw.destroyed) fail("REQUEST_CLOSED");
     const result = await dependencies.helpers.request({
-      ...current, key, bindingDigest, revoked, assertCurrent, collectSignal: closed.signal,
+      projectRevision: current.projectRevision, ...(current.endpoint ? { endpoint: current.endpoint } : {}),
+      key, bindingDigest, revoked, assertCurrent, collectSignal: closed.signal,
       projectId: packet.task.scope.projectId, ownerId: packet.agentId, workItemId: packet.task.workItemId,
       attemptId: packet.attemptId, timeoutMs: dependencies.timeoutMs(),
-      ...(start ? { start: { questions, digest: createHash("sha256").update(JSON.stringify(questions)).digest("hex") } } : {}),
+      ...(start ? { start: { questions, nativeFirst, digest: createHash("sha256").update(JSON.stringify(jobs ?? questions)).digest("hex"),
+        ...(jobs && helperWorkspace ? { plan: { jobs, workspace: helperWorkspace, validate } } : {}) } } : {}),
     });
     if (!start) await validate();
     return reply.send(result);

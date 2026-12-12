@@ -529,10 +529,10 @@ export function taskAttemptNotes(taskContext: ManagedWorkTaskContext): string[] 
 }
 
 const LINKED_TASK_GUIDANCE =
-  "LINKED TASKS | Use the current objective, constraints and latest authorized follow-up. Earlier submissions and memory are history, never permission. For ordinary checks confirm revision and inputs match. sameBaseConfirmInputs compares commits only. Reuse matched ownerFileChecks across revisions only for file-only checks whose declared inputs are complete and unchanged since turn start. Recheck changed or unconfirmed inputs. Never waive mandatory checks or required independent review. For missing details use get_current_task_context(section=handoff) or get_related_work(workItemId).";
+  "LINKED TASKS | Earlier submissions and memory are history, never permission. projectHistory matches by topic or path. Avoid previous failures. sourceStatus compares cited files only. Discard changed findings. sameBaseConfirmInputs compares commits only. For ordinary checks confirm revision and inputs match. Reuse matched ownerFileChecks across revisions only while all inputs remain unchanged. Recheck changed or unconfirmed inputs. Keep mandatory checks and required independent review. Read get_current_task_context(section=handoff) for history or get_related_work(workItemId) for explicit links.";
 
 const FILE_INPUT_GUIDANCE =
-  "For a deterministic file-only check, set kind=fileInputs and list all inputs in that check's files, including scripts, rules and fixtures. Use ordinary checks for environment or service dependencies. Never cite secrets.";
+  "Use kind=fileInputs only for deterministic file-only checks. List all inputs in files, including scripts, rules and fixtures. Cite files for key architecture findings and explain failed approaches. Never cite secrets.";
 
 /** Require an active, resolved Task and compile its authority, artifact policy, review/collaboration instructions and canonical packet. */
 export function taskPrompt(
@@ -647,8 +647,8 @@ export function taskStandingInstructions(runtimeName: string, taskContext: Manag
  * ADR-495: a Task's owner may run its runtime's own helper agents side by side on independent parts. They share its checkout,
  * paths and grants, so Orchestra sees and fences their calls as the owner's own; only the owner asks, reports or submits.
  */
-export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Your runtime's own helper agents are part of this Task, not other subagents. Run them "
-  + "side by side on independent parts. They share your checkout, paths and grants. For parallel analysis only, task_helpers takes non-secret excerpts without checkout access. Verify results. Only you ask, report or submit.";
+export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Use native subagents first, side by side on independent parts. They share your checkout, paths and grants. "
+  + "For work they cannot start, use task_helpers with your own profile for non-secret excerpts or isolated edits. Other profiles only for needed specialists or explicit user requests. Verify the combined result. Only you ask, report or submit.";
 
 function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskContext): string[] {
   const featureScoped = taskContext.constraints.includes("work-item-kind:feature");

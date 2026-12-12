@@ -1,6 +1,7 @@
 /** Work Item lifecycle, assignment generations, evidence checks and policy-specific settlement. Domain transitions validate supplied decisions and retain history; callers authenticate authority and persist the version-fenced events. */
 import { isTaskDesignSkill, type TaskDesignSkill } from "./task-design-skill.js";
 import { validPreviewArtifactPolicy } from "./task-artifact-policy.js";
+import { validHelperProfileIds } from "./subagent.js";
 
 import type { ActorRef } from "./platform-event.js";
 import { parseTaskWorkReport, requireReportedChecks } from "./task-work-report.js";
@@ -121,6 +122,8 @@ export interface WorkItemExecutionContract {
   readonly artifactPolicy?: WorkArtifactPolicy;
   /** The design guidance chosen for this Task. This field confers no tool authority. */
   readonly designSkill?: TaskDesignSkill;
+  /** Additional helper profiles the human explicitly requested for this Task. Does not change the owner. */
+  readonly helperProfileIds?: readonly string[];
   /** Manager/consultant-authored browser-operation budget, subject to the surfaced platform ceiling. */
   readonly previewOperationBudget?: number;
   /** Exact external effects granted by the Lead for this Task; omission is read-only. */
@@ -1644,6 +1647,9 @@ export function validateWorkItemExecutionContract(
   }
   if (contract.designSkill !== undefined && !isTaskDesignSkill(contract.designSkill)) {
     throw new WorkItemInvariantError("execution contract design skill is invalid");
+  }
+  if (contract.helperProfileIds !== undefined && !validHelperProfileIds(contract.helperProfileIds)) {
+    throw new WorkItemInvariantError("execution contract helper profiles are invalid");
   }
   parseGitHubWriteOperations(contract.githubOperations);
   try { parseTaskGitUpstreamRefresh(contract.gitUpstreamRefresh, contract.action, contract.git, contract.remoteExecution); } catch {

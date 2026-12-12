@@ -133,6 +133,12 @@ await mkdir(stateDir, { recursive: true });
 const systemInstructionsDigest = await adoptSystemInstructions({ agent, stateDir });
 const workspaceAccess = process.env.ORCHESTRA_ACP_WORKSPACE_ACCESS ?? "readOnly";
 const analysisOnly = process.env.ORCHESTRA_ACP_ANALYSIS_ONLY === "1";
+const taskHelper = process.env.ORCHESTRA_ACP_TASK_HELPER === "1";
+const noMcp = taskHelper || analysisOnly;
+if (taskHelper && (analysisOnly || process.env.ORCHESTRA_AGENT_BRIDGE_URL || process.env.ORCHESTRA_AGENT_BRIDGE_TOKEN ||
+    (workspaceAccess === "readWrite" && process.env.ORCHESTRA_ACP_COMMAND_PERMISSIONS !== "1"))) {
+  throw new Error("ACP_RUNTIME_HELPER_BINDING_INVALID");
+}
 if (analysisOnly && (workspaceAccess !== "readOnly" || process.env.ORCHESTRA_AGENT_BRIDGE_URL ||
     process.env.ORCHESTRA_AGENT_BRIDGE_TOKEN)) throw new Error("ACP_RUNTIME_ANALYSIS_BINDING_INVALID");
 const checkWorkspace = createWorkspaceBoundary(defaultCwd, optionalWritableDirectoriesEnvironment(),
@@ -149,7 +155,7 @@ const toolPermissions = workspaceAccess === "readWrite" &&
     diagnostics: permissionDiagnostics,
   }) : undefined;
 let mcpStartupFailure;
-const httpMcp = analysisOnly ? undefined : await startRuntimeMcp({ runtimeRoot: managedRuntimeRoot, onTrace,
+const httpMcp = noMcp ? undefined : await startRuntimeMcp({ runtimeRoot: managedRuntimeRoot, onTrace,
   gitInspector: createGitInspector({ cwd: defaultCwd, checkWorkspace }) }).catch(error => {
   // MCP servers are tools, never a gate on ACP (ADR-254). A host whose owned MCP
   // endpoint could not start runs without MCP tools and reports why.
@@ -269,13 +275,13 @@ const runtime = createAcpRuntime({
     writable: optionalWritableDirectoriesEnvironment(),
     readable: JSON.parse(process.env.ORCHESTRA_ACP_ADDITIONAL_READABLE_DIRECTORIES ?? "[]"),
   } } : {}),
-  permissionMode: analysisOnly ? "deny-all" :
+  permissionMode: analysisOnly || (taskHelper && workspaceAccess === "readWrite") ? "deny-all" :
     process.env.ORCHESTRA_ACP_WORKSPACE_ACCESS === "readWrite"
       ? "approve-all"
       : "approve-reads",
   nonInteractivePermissions: "fail",
   onPermissionRequest: analysisOnly ? () => ({ outcome: "cancel" }) :
-    createAcpPermissionHandler({ publicCommentary, checkWorkspace, workspaceAccess, permissionDiagnostics, toolPermissions }),
+    createAcpPermissionHandler({ publicCommentary, taskHelper, checkWorkspace, workspaceAccess, permissionDiagnostics, toolPermissions }),
   timeoutMs: positiveInteger(
     process.env.ORCHESTRA_ACP_TURN_TIMEOUT_MS,
     180_000,
@@ -359,12 +365,12 @@ async function dispatch(method, rawParams) {
         transport: "acp-jsonrpc-stdio",
         protocolVersion: PROTOCOL_VERSION,
         features: { nativeSteering: [...sessions.values()].some(session => session.features?.nativeSteering === true) },
-        orchestraToolSurface: analysisOnly ? "none" :
+        orchestraToolSurface: noMcp ? "none" :
           !process.env.ORCHESTRA_AGENT_BRIDGE_URL ? "progress" :
             process.env.ORCHESTRA_AGENT_BRIDGE_ROLE === "reader" ? "read" :
             process.env.ORCHESTRA_AGENT_BRIDGE_ROLE === "manager" ? "knowledge" : "terminal",
         runtimeTools: runtimeOwnedToolSummary,
-        mcpConfiguration: analysisOnly ? { state: "notConfigured" }
+        mcpConfiguration: noMcp ? { state: "notConfigured" }
           : httpMcp?.configuration ?? { state: "unavailable", reasonCode: mcpStartupFailure?.code ?? "MCP_INITIALIZATION_FAILED" },
         mcpExposure: runtimeOwnedToolSummary.map(({ name, state, reasonCode, discoveredToolCount, discoveredToolNames, exposedToolCount, exposedToolNames }) => ({
           name,

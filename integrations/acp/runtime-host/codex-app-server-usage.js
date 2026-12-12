@@ -39,7 +39,7 @@ const models = codexSessionModels(selectedModel(), (catalog) => {
 });
 const recordUsage = appServer && typeof usageFile === "string" && usageFile.length > 0;
 const blocks = codexServerBlocks({ blocked: appServer ? blockedMcpServers(process.env) : [],
-  analysisOnly: process.env.ORCHESTRA_ACP_ANALYSIS_ONLY === "1",
+  analysisOnly: process.env.ORCHESTRA_ACP_ANALYSIS_ONLY === "1" || process.env.ORCHESTRA_ACP_TASK_HELPER === "1",
   send: (line) => child.stdin.write(`${line}\n`) });
 const observe = appServer;
 const child = spawn(codexExecutable, args, {

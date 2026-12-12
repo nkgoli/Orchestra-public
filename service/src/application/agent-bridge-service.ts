@@ -51,6 +51,7 @@ export interface AgentBridgeServiceOptions {
 }
 
 interface Session {
+  readonly helperWorkspace?: NonNullable<AgentBridgeProvisioningContext["helperWorkspace"]>;
   packet: AgentBridgeTaskPacket;
   readonly subjectId: string;
   readonly tokenDigest: string;
@@ -170,6 +171,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
       packet: structuredClone(packet),
       subjectId,
       tokenDigest: capability.tokenDigest,
+      ...(context?.helperWorkspace ? { helperWorkspace: context.helperWorkspace } : {}),
       ...(runtimeBinding === undefined ? {} : { runtimeBinding: structuredClone(runtimeBinding) }),
       ...(context === undefined
         ? {}
@@ -273,6 +275,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
 
   /** A synchronous identity fence; revocation or even same-attempt replacement invalidates it. */
   captureExecutionSession(subjectId: string): {
+    readonly helperWorkspace?: NonNullable<AgentBridgeProvisioningContext["helperWorkspace"]>;
     readonly packet: AgentBridgeTaskPacket;
     readonly revoked: AbortSignal;
     readonly assertCurrent: () => void;
@@ -284,6 +287,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
     return {
       packet: structuredClone(packet),
       revoked: session.revocation.signal,
+      ...(session.helperWorkspace ? { helperWorkspace: session.helperWorkspace } : {}),
       assertCurrent: () => {
         if (session.revoked || this.#bySubject.get(subjectId) !== session ||
             this.#byAttempt.get(packet.attemptId) !== session || session.packet !== packet) throw notFound();

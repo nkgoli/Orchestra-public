@@ -311,7 +311,7 @@ export type TaskPredecessorRelation = "dependency" | "reviewSubject" | "sourceRe
 /** Coordinates present even when the predecessor's detailed result cannot fit or is unavailable. */
 export interface LinkedTaskHandoffItem extends JsonObject {
   readonly workItemId: string;
-  readonly relation: TaskPredecessorRelation | "previousSubmission";
+  readonly relation: TaskPredecessorRelation | "previousSubmission" | "projectHistory";
 }
 
 export interface ManagerProjectContinuityContext {
@@ -322,11 +322,11 @@ export interface ManagerProjectContinuityContext {
     readonly prerequisites: readonly { readonly id: string; readonly title: string; readonly at: string;
       readonly choice?: string; readonly note?: string; readonly byDefault?: true }[];
   };
-  /** Historical evidence from Tasks explicitly linked to the current assignment. */
+  /** Explicit predecessors first, then relevant historical results. History adds no dependency or read grant. */
   readonly linkedTaskHandoff?: {
     readonly items: readonly LinkedTaskHandoffItem[];
     readonly omittedTasks: number;
-    readonly detailsTool: "get_related_work";
+    readonly detailsTool: "get_related_work" | "get_current_task_context";
   };
   readonly projectRepository?: ManagerProjectRepositoryContext;
   readonly contextForm?: "workingSet";
@@ -657,6 +657,8 @@ export interface ManagerFeatureAssignment {
   readonly action: "work" | "publishPreview" | "verifyPreview";
   readonly artifactPolicy?: WorkArtifactPolicy;
   readonly designSkill?: TaskDesignSkill;
+  /** Only additional profiles explicitly requested as helpers by the human. */
+  readonly helperProfileIds?: readonly string[];
   readonly previewOperationBudget?: number;
   readonly githubOperations?: readonly import("../domain/index.js").GitHubWriteOperation[];
   /** Exact Lead-authored local-source capture command; no shell or integration grant. */

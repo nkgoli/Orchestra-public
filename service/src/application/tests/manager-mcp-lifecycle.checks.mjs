@@ -1,5 +1,5 @@
 // Verifies Manager MCP commands and automatic Task lifecycle settlement end to end.
-import { AGENT_REVIEW_FINDING_PREFIX, DEFAULT_ADJUSTABLE_LIMITS, adjustableLimits, dependencySatisfied, limitAmount, projectJira, waitsForReview, spawnSubagentId, subagentProfileId, taskTakeoverReasonRef, taskTakeoverRequest } from "../../../dist/domain/index.js";
+import { AGENT_REVIEW_FINDING_PREFIX, DEFAULT_ADJUSTABLE_LIMITS, adjustableLimits, dependencySatisfied, limitAmount, projectJira, waitsForReview, spawnSubagentId, subagentProfileId, taskTakeoverReasonRef, taskTakeoverRequest, validateWorkItemExecutionContract } from "../../../dist/domain/index.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { request as httpRequest } from "node:http";
@@ -145,6 +145,40 @@ function fixture(contextOverride = {}, retryFailure, { execution, checkout } = {
 
 /** Run delegation, recovery, settlement, pagination, and context-view contracts. */
 export async function verifyContract() {
+  await assertContractCase("Explicit helper grants follow only the intended Task through dispatch and restart", async () => {
+    const f = fixture();
+    const result = await f.delegate([assignment("improve-search", "worker-a", { helperProfileIds: ["worker-b"] })]);
+    assert.equal(result.status, "committed", JSON.stringify(result));
+    const [taskId] = result.taskIds;
+    const state = await f.workItems.read(taskId, workAuthority);
+    assert.deepEqual(state.executionContract.helperProfileIds, ["worker-b"]);
+    assert.equal(f.activations.length, 1, "naming a helper does not create or launch another Task");
+    const first = f.activations[0].activation;
+    assert.deepEqual(first.taskContext.executionContract.helperProfileIds, ["worker-b"]);
+    assert.deepEqual(first.dispatch.managerTask.helperProfileIds, ["worker-b"]);
+    const copy = await f.service().command(authority, turn, "restart_work", { requestId: "restart-helpers", arguments: {
+      workItemId: taskId, expectedVersion: state.version, profileId: "worker-a", reason: "Continue the same work." } });
+    assert.equal(copy.status, "restarted", JSON.stringify(copy));
+    assert.deepEqual((await f.workItems.read(copy.replacementId, workAuthority)).executionContract.helperProfileIds, ["worker-b"]);
+    assert.deepEqual(f.activations.at(-1).activation.taskContext.executionContract.helperProfileIds, ["worker-b"]);
+    const ordinary = await f.delegate([assignment("another", "worker-b")], "no-helper-choice");
+    assert.equal((await f.workItems.read(ordinary.taskIds[0], workAuthority)).executionContract.helperProfileIds, undefined);
+  });
+  await assertContractCase("Only distinct, configured helper profiles can be granted at Task issuance", async () => {
+    const f = fixture();
+    const malformed = [null, "worker-b", [], [1], [" "], ["worker-b", "worker-b"], [spawnSubagentId("worker-b", "test")],
+      ["a", "b", "c", "d"], ["worker-b\0"], ["worker-b "], ["x".repeat(513)]];
+    const base = { action: "work", acceptanceCriteria: ["Works"], evidenceRequirements: ["Pass"], stopCondition: "Done" };
+    assert.doesNotThrow(() => validateWorkItemExecutionContract({ ...base, helperProfileIds: ["a", "b", "c"] }));
+    for (const helperProfileIds of malformed) {
+      assert.throws(() => validateWorkItemExecutionContract({ ...base, helperProfileIds }), /helper profiles are invalid/u);
+    }
+    for (const [i, helperProfileIds] of [...malformed, ["lead"], ["missing"], ["worker-b", "missing"]].entries()) {
+      const result = await f.delegate([assignment("invalid", "worker-a", { helperProfileIds })], `bad-helper-${i}`);
+      assert.equal(result.code, "MANAGER_TOOL_HELPER_PROFILES_INVALID", JSON.stringify(result));
+    }
+    assert.deepEqual(await f.allWork(), [], "invalid helper choices never file work");
+  });
   await assertContractCase("ADR-474: the selected UI method follows a delegated Task through restart", async () => {
     const f = fixture();
     const [taskId] = (await f.delegate([assignment("improve-search", "worker-a", { designSkill: "impeccable" })])).taskIds;

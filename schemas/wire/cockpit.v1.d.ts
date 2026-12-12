@@ -1856,6 +1856,20 @@ export interface WorkHierarchyProgress {
 export interface WorkExecutionContractProjection {
     readonly action: "work" | "publishPreview" | "verifyPreview";
     readonly designSkill?: "interface-design" | "frontend-design" | "impeccable";
+    /**
+     * @minItems 1
+     * @maxItems 3
+     */
+    readonly helperProfileIds?: [
+        string
+    ] | [
+        string,
+        string
+    ] | [
+        string,
+        string,
+        string
+    ];
     readonly artifactPolicy?: "evidenceOnly" | "workspaceChanges" | "projectOutput";
     readonly previewOperationBudget?: number;
     readonly acceptanceCriteria: readonly string[];
