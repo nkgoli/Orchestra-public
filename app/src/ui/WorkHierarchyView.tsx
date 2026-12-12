@@ -15,12 +15,19 @@ import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import type { ProjectPlanDecision } from "../core/project-plan.js";
 import { TaskUsagePanel } from "./TaskUsagePanel.js";
 import { TaskAgentToolCallsPanel } from "./TaskAgentToolCallsPanel.js";
+import { ReportBody, RequestResults, TaskEvidence, type WorkResultContext } from "./WorkResult.js";
+import { useTaskDetail, withTaskDetail } from "./work-task-detail.js";
+import { WorkRecovery, type WorkRecoveryContext } from "./WorkRecovery.js";
+import { EXECUTION_LABELS, EXECUTION_STATES, workExecution, type ExecutionState } from "./plan-execution.js";
+import "./work-execution.css";
 import { PlanningBoard } from "./PlanningBoard.js";
 import type { PlanLayout, PlanView } from "./plan-tabs.js";
 
 export interface WorkHierarchyViewProps {
   readonly projection: WorkHierarchyProjection;
+  readonly results?: WorkResultContext | undefined;
   readonly agentActivity?: AgentActivityProjection | undefined;
+  readonly recovery?: WorkRecoveryContext | undefined;
   readonly agents: readonly WorkspaceAgent[];
   readonly activeWorkItemRoute?: string;
   /** UI-133: open this item's detail in its own workspace tab. */
@@ -72,9 +79,13 @@ function useTaskActivity(position: string, activity: AgentActivityProjection | u
 
 function WorkStatus({ item, activity }: { readonly item: WorkHierarchyItem; readonly activity: AgentActivityTask | undefined }) {
   const stage = LIFECYCLE_LABELS[item.state];
+  const state = workExecution(item, activity);
+  const fallback = state === "failed" || state === "blocked" || state === "waitingOnYou" ||
+    state === "waiting" || (state === "stopped" && item.state === "CLOSED");
+  const tone = activity ? taskTone(activity) : state === "failed" || state === "blocked" ? "blocked" : fallback ? "waiting" : undefined;
   return <span className="work-tree__state" data-state={item.state}
-    data-tone={activity && taskTone(activity)} title={`Task stage · ${stage}`}>
-    {activity === undefined ? stage : taskStatus(activity)}
+    data-tone={tone} title={`Task stage · ${stage}`}>
+    {activity ? taskStatus(activity) : fallback ? EXECUTION_LABELS[state] : stage}
   </span>;
 }
 
@@ -149,7 +160,7 @@ function WorkStatusFilter({ selected, onChange }: {
     ? LIFECYCLES.filter((state) => selected.includes(state)).map((state) => LIFECYCLE_LABELS[state]).join(", ")
     : `${selected.length} of ${LIFECYCLES.length}`;
   return <details ref={disclosure} className="work-status-filter">
-    <summary title="Filter by saved Task stage">Status: {summary}</summary>
+    <summary title="Filter by saved Task stage">Stage: {summary}</summary>
     <fieldset>
       <legend>Task stage</legend>
       <div className="work-status-filter__actions">
@@ -191,7 +202,9 @@ const OVERLAY_LABELS = {
 /** Display projected Tasks grouped by request (ADR-268/270), or in Plan mode the planning board (ADR-312), opening detail tabs through the supplied callback. */
 export function WorkHierarchyView({
   projection,
+  results,
   agentActivity,
+  recovery,
   agents,
   activeWorkItemRoute,
   onOpenWorkItem,
@@ -234,11 +247,24 @@ export function WorkHierarchyView({
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
   // Filtering is never reset by a projection refresh, and the project's choice is remembered across tabs and restarts.
   const [selectedStatuses, setStatuses] = useState<readonly WorkHierarchyLifecycle[]>(() => readStatusFilter(projectId));
+  // Activity is a transient filter within the selected stages. Never silently hide new work on the next visit.
+  const [execution, setExecution] = useState<ExecutionState>();
   const setSelectedStatuses = (states: readonly WorkHierarchyLifecycle[]): void => {
     setStatuses(states);
+    setExecution(undefined);
     saveStatusFilter(projectId, states);
   };
-  const matches = (item: WorkHierarchyItem): boolean => selectedStatuses.includes(item.state);
+  const groups = new Map<string, ExecutionState>();
+  const counts = new Map<ExecutionState, number>();
+  if (!byPhase) {
+    for (const item of projection.items) {
+      if (!selectedStatuses.includes(item.state)) continue;
+      const state = workExecution(item, activityFor(item));
+      groups.set(item.id, state);
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+    }
+  }
+  const matches = (item: WorkHierarchyItem): boolean => execution === undefined ? groups.has(item.id) : groups.get(item.id) === execution;
   // Group before filtering so a hidden first Task cannot reorder requests or change their totals.
   const visibleRoots = roots.filter((root) => root.kind === "request" ? root.items.some(matches) : matches(root.item));
 
@@ -292,6 +318,7 @@ export function WorkHierarchyView({
               {activity !== undefined && <WorkExecution activity={activity} />}
             </span>
           </button>
+          <WorkRecovery context={recovery} activity={activity} item={item} agents={agents} />
         </div>
       </div>
     );
@@ -326,6 +353,10 @@ export function WorkHierarchyView({
         </div>
         {expanded && (
           <div className="work-tree__children" role="group">
+            {results !== undefined && group.items.some(item => item.submissions.length > 0 || item.detail === "summary" ||
+              item.latestResolution != null) && (
+              <RequestResults title={title} items={group.items} results={results} onOpenWorkItem={onOpenWorkItem} />
+            )}
             {visibleItems.map((item) => renderNode(item, 1))}
           </div>
         )}
@@ -339,7 +370,7 @@ export function WorkHierarchyView({
         <header className="work-hierarchy__header" data-as-of={projection.asOfPosition}>
           <div>
             {/* The service's as-of coordinate is support detail, so it moves to the tooltip. */}
-            <h1 title={`Up to date through project event ${projection.asOfPosition}`}>Work</h1>
+            <h1 title={`Snapshot through project event ${projection.asOfPosition}`}>Work</h1>
             <p className="sr-only">
               The Tasks the Agent filed, who works on each, what each must deliver, and the results.
             </p>
@@ -350,6 +381,7 @@ export function WorkHierarchyView({
       {byPhase ? (
         // Plan mode shows only the plan; Tasks filed outside it stay in the Work tab.
         <PlanningBoard plan={plan} items={projection.items} agents={agents}
+          activityFor={agentActivity === undefined ? undefined : activityFor}
           {...(projection.playbooks === undefined ? {} : { playbooks: projection.playbooks })}
           {...(onOpenWorkItem === undefined ? {} : { onOpenWorkItem })}
           {...(onPlanDecision === undefined ? {} : { onPlanDecision })}
@@ -357,11 +389,23 @@ export function WorkHierarchyView({
           {...(planView === undefined ? {} : { view: planView })}
           {...(onPlanView === undefined ? {} : { onView: onPlanView })} />
       ) : (<>
-      <WorkStatusFilter selected={selectedStatuses} onChange={setSelectedStatuses} />
+      <div className="work-filters">
+        <WorkStatusFilter selected={selectedStatuses} onChange={setSelectedStatuses} />
+        {(counts.size > 1 || execution !== undefined) && <div className="work-filters__live" role="group" aria-label="Filter Tasks by current activity">
+          <button type="button" aria-pressed={execution === undefined} onClick={() => setExecution(undefined)}>
+            All <span>{groups.size}</span>
+          </button>
+          {EXECUTION_STATES.filter(state => counts.has(state) || execution === state).map(state => (
+            <button type="button" key={state} aria-pressed={execution === state} onClick={() => setExecution(state === execution ? undefined : state)}>
+              {state === "done" ? "Closed" : EXECUTION_LABELS[state]} <span>{counts.get(state) ?? 0}</span>
+            </button>
+          ))}
+        </div>}
+      </div>
 
       {projection.truncated && (
         <p className="work-hierarchy__notice" role="status">
-          Older Tasks aren&apos;t shown here. Everything shown is up to date.
+          Older Tasks aren&apos;t shown here.
         </p>
       )}
 
@@ -369,6 +413,11 @@ export function WorkHierarchyView({
         <section className="work-hierarchy__empty">
           <strong>No work has been filed yet</strong>
           <p>Tasks the Agent or you assign will appear here.</p>
+        </section>
+      ) : visibleRoots.length === 0 && execution !== undefined ? (
+        <section className="work-hierarchy__empty" role="status">
+          <strong>No Tasks match this activity now</strong>
+          <button type="button" onClick={() => setExecution(undefined)}>Show all activity</button>
         </section>
       ) : visibleRoots.length === 0 ? (
         <section className="work-hierarchy__empty" role="status">
@@ -393,7 +442,9 @@ export function WorkHierarchyView({
  */
 export function WorkItemDetailView({
   projection,
+  results,
   agentActivity,
+  recovery,
   workItemId,
   agents,
   loadTaskWorkingSetAudit,
@@ -401,7 +452,9 @@ export function WorkItemDetailView({
   taskUsage,
 }: {
   readonly projection: WorkHierarchyProjection;
+  readonly results?: WorkResultContext | undefined;
   readonly agentActivity?: AgentActivityProjection | undefined;
+  readonly recovery?: WorkRecoveryContext | undefined;
   readonly workItemId: string;
   readonly agents: readonly WorkspaceAgent[];
   /** ADR-256: the project-bound usage client for this Task's token view. */
@@ -450,6 +503,7 @@ export function WorkItemDetailView({
           <span>{ownerLabel(item)}</span>
         </p>
         {activity !== undefined && <WorkExecution activity={activity} />}
+        {listed !== undefined && <WorkRecovery context={recovery} activity={activity} item={listed} agents={agents} />}
       </header>
 
       {item.detail === "summary" && detail.status === "loading" && (
@@ -463,6 +517,7 @@ export function WorkItemDetailView({
       )}
       <TaskDetails
         task={item}
+        results={results}
         owner={ownerLabel(item)}
         active={false}
         {...(onOpenThread === undefined ? {} : { onOpenThread })}
@@ -471,40 +526,6 @@ export function WorkItemDetailView({
       />
     </section>
   );
-}
-
-/** ADR-375: a Task's summary with the details read for it, which the cockpit leaves out of a summary. */
-function withTaskDetail(summary: WorkHierarchyItem, detail: WorkHierarchyItem): WorkHierarchyItem {
-  const { detail: _summary, ...rest } = summary;
-  return { ...rest, description: detail.description, executionContract: detail.executionContract, checks: detail.checks,
-    evidence: detail.evidence, submissions: detail.submissions, resolutionProposal: detail.resolutionProposal,
-    latestResolution: detail.latestResolution };
-}
-
-/**
- * ADR-375: read a Task's complete item when its tab opens and the cockpit has only its summary, again when its version changes. A
- * failed read can be tried again; without a client the summary is shown as it is.
- */
-function useTaskDetail(taskUsage: { readonly projectId: string; readonly client: TaskUsageClientPort } | undefined, workItemId: string,
-  version: number | undefined, needed: boolean): {
-  readonly status: "idle" | "loading" | "failed" | "loaded"; readonly item?: WorkHierarchyItem; readonly retry: () => void } {
-  const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<{ readonly key: string; readonly status: "loading" | "failed" | "loaded"; readonly item?: WorkHierarchyItem }>();
-  const client = needed ? taskUsage?.client : undefined;
-  const projectId = taskUsage?.projectId;
-  const key = `${projectId ?? ""}\0${workItemId}\0${version ?? ""}\0${attempt}`;
-  useEffect(() => {
-    if (client?.loadTaskDetail === undefined || projectId === undefined) return;
-    const controller = new AbortController();
-    setState({ key, status: "loading" });
-    client.loadTaskDetail(projectId, workItemId, controller.signal)
-      .then(({ item }) => { if (!controller.signal.aborted) setState({ key, status: "loaded", item }); })
-      .catch(() => { if (!controller.signal.aborted) setState({ key, status: "failed" }); });
-    return () => controller.abort();
-  }, [client, projectId, workItemId, key]);
-  const current = state?.key === key ? state : undefined;
-  return { status: current?.status ?? (client?.loadTaskDetail === undefined ? "idle" : "loading"),
-    ...(current?.item === undefined ? {} : { item: current.item }), retry: () => setAttempt((value) => value + 1) };
 }
 
 /** Show supplied ownership, lifecycle and progress figures without recalculating task completion. */
@@ -682,7 +703,7 @@ function formatProjectedInstant(value: string): string {
  * P10UXFIX-01: a Task opens on what it produced. Its owner's latest report and the Agent's decision come
  * before the brief, so a finished Task never hides its result under "Task details".
  */
-function TaskResult({ task }: { readonly task: WorkHierarchyItem }) {
+function TaskResult({ task, results }: { readonly task: WorkHierarchyItem; readonly results?: WorkResultContext | undefined }) {
   const submission = task.submissions.at(-1);
   if (submission === undefined && task.latestResolution === null) return null;
   const settled = task.state === "CLOSED" || task.state === "RESOLVED";
@@ -691,13 +712,15 @@ function TaskResult({ task }: { readonly task: WorkHierarchyItem }) {
       {submission !== undefined && (
         <div className="work-hierarchy__brief-part">
           <h3>{settled ? "Result" : "Latest report"}</h3>
-          <BriefText text={submission.summary} />
+          {results === undefined ? <BriefText text={submission.summary} /> : <ReportBody source={submission.summary} results={results} />}
           <p className="work-hierarchy__result-time">
             Reported <time dateTime={submission.submittedAt}>{formatProjectedInstant(submission.submittedAt)}</time>
           </p>
-          <DetailList title="Artifacts" values={submission.artifactRefs} />
-          <DetailList title="Check references" values={submission.checkRefs} />
-          <DetailList title="Evidence references" values={submission.evidenceRefs} />
+          {results === undefined ? <>
+            <DetailList title="Artifacts" values={submission.artifactRefs} />
+            <DetailList title="Check references" values={submission.checkRefs} />
+            <DetailList title="Evidence references" values={submission.evidenceRefs} />
+          </> : <TaskEvidence task={task} results={results} />}
           <DetailList title="Reported risks" values={submission.risks} />
         </div>
       )}
@@ -713,6 +736,7 @@ function TaskResult({ task }: { readonly task: WorkHierarchyItem }) {
 
 /** Present the Task's result, brief, contract and checks, keeping continuity audit loading explicit. */
 function TaskDetails({
+  results,
   task,
   owner,
   loadTaskWorkingSetAudit,
@@ -721,6 +745,7 @@ function TaskDetails({
   taskUsage,
 }: {
   readonly task: WorkHierarchyItem;
+  readonly results?: WorkResultContext | undefined;
   readonly owner: string;
   readonly active: boolean;
   readonly taskUsage?: { readonly projectId: string; readonly client: TaskUsageClientPort };
@@ -737,7 +762,7 @@ function TaskDetails({
       data-correspondence-active={active ? "true" : undefined}
     >
       {/* The Task view's header already names the Task, so the body starts with its result, then its instructions. */}
-      <TaskResult task={task} />
+      <TaskResult task={task} results={results} />
       <WorkItemBrief item={task} />
       <details className="work-hierarchy__details">
         <summary aria-label={`Task details: ${task.title}`}>Task details</summary>

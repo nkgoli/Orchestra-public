@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
 import { ApplicationMenuBar } from "./ApplicationMenuBar.js";
 import { ProjectOpeningShell } from "./ProjectOpeningShell.js";
-import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { createHumanChatDraft, needsFullComposer, type HumanChatDraftSource } from "./human-chat-draft.js";
 import { copyTeam, createDefaultTeam } from "../core/project-team.js";
 import {
   LiveCockpitClient,
@@ -58,6 +58,7 @@ import { useConnectionRecoveryDelay } from "./use-connection-recovery-delay.js";
 import { EmptyProjectWorkspace } from "./EmptyProjectWorkspace.js";
 import type { ProjectSummary } from "../core/project-summary.js";
 import type { RequirementReviewProjection } from "../core/requirement-review.js";
+import { DecisionNavigation, type DecisionTarget } from "./decision-navigation.js";
 import type { PlanReviewProjection } from "../core/plan-review.js";
 import { beginJourney } from "./project-journey.js";
 import type {
@@ -146,6 +147,7 @@ type LoadState =
     }
   | {
       readonly status: "ready";
+      readonly confirmedAt: number;
       readonly client: LiveCockpitPort;
       readonly projection: ProjectCockpitProjection;
       readonly readFailure?: { readonly diagnosticId?: string; readonly retrying?: boolean };
@@ -361,15 +363,18 @@ export function LiveProjectCockpit({
     [projectResumeStore],
   );
   const initialRestorePending = useRef(true);
+  // Session-only. Project resume storage must never contain unsent text or attachment references.
+  const projectDrafts = useRef(new Map<string, HumanChatDraftSource>());
   const [{ projectId, source: openingSource }, setOpeningProject] = useState<{
     projectId?: string; source?: HumanChatDraftSource;
   }>(() => restoredProjectId === undefined ? {} : {
     projectId: restoredProjectId,
     source: openingDraft?.projectId === restoredProjectId ? openingDraft.source : createHumanChatDraft(),
   });
-  const setProjectId = (id: string | undefined): void => setOpeningProject(current =>
-    current.projectId === id ? current : id === undefined ? {} : { projectId: id, source: createHumanChatDraft() },
-  );
+  const setProjectId = (id: string | undefined): void => {
+    const source = id === undefined ? undefined : projectDrafts.current.get(id) ?? createHumanChatDraft();
+    setOpeningProject(current => current.projectId === id ? current : id && source ? { projectId: id, source } : {});
+  };
   const [resumeRequiredProjectId, setResumeRequiredProjectId] = useState<
     string | undefined
   >(() =>
@@ -383,6 +388,8 @@ export function LiveProjectCockpit({
   );
   const [resumingProject, setResumingProject] = useState(false);
   // UI-106/157: keep the picker visible across deletion of its loaded workspace.
+  const [decisionTarget, setDecisionTarget] = useState<DecisionTarget>();
+  const pendingDecision = useRef<DecisionTarget | undefined>(undefined);
   const [recentsOpen, setRecentsOpen] = useState(false);
   const [failurePickerOpen, setFailurePickerOpen] = useState(false);
   const resumeInFlight = useRef(0);
@@ -494,7 +501,7 @@ export function LiveProjectCockpit({
     projectResumeStore,
     serviceRecovering,
   ]);
-  const pendingMessage = useRef<{
+  type PendingRoomMessage = {
     readonly metadata?: import("../core/human-chat-command.js").HumanChatMetadata;
     readonly generation: string;
     readonly serviceInstanceId: string;
@@ -504,8 +511,8 @@ export function LiveProjectCockpit({
     readonly attachmentIds: readonly string[];
     readonly idempotencyKey: string;
     readonly expectedVersion: number;
-  } | undefined>(undefined);
-  const sendingRoomMessage = useRef<string | undefined>(undefined);
+  };
+  const roomAttempts = useRef(new Map<string, { pending: PendingRoomMessage | undefined; sending: string | undefined }>());
   const pendingRequirementReview = useRef<{
     readonly key: string;
     readonly idempotencyKey: string;
@@ -561,8 +568,6 @@ export function LiveProjectCockpit({
 
   /** A different project or grant cannot reuse a pending draft's command identity. */
   const clearPendingProjectCommands = (): void => {
-    pendingMessage.current = undefined;
-    sendingRoomMessage.current = undefined;
     setOutgoingMessages([]);
     pendingRequirementReview.current = undefined;
     pendingPlanReview.current = undefined;
@@ -578,7 +583,12 @@ export function LiveProjectCockpit({
 
   /** Purge presentation caches before mounting a newly authorized snapshot. */
   const discardProjectPresentation = (id: string): void => {
-    if (projectId === id) openingSource?.change("");
+    if (pendingDecision.current?.projectId === id) pendingDecision.current = undefined;
+    setDecisionTarget(current => current?.projectId === id ? undefined : current);
+    const draft = projectDrafts.current.get(id) ?? (projectId === id ? openingSource : undefined);
+    draft?.reset();
+    projectDrafts.current.delete(id);
+    roomAttempts.current.delete(id);
     setOpeningProject(current => current.projectId === id ? { projectId: id } : current);
     workspacePresentations.current.delete(id);
     presentationGenerations.current.delete(id);
@@ -587,19 +597,37 @@ export function LiveProjectCockpit({
     }
   };
 
+  const discardLostAccess = (id: string | undefined, error: unknown): void => {
+    if (id !== undefined) discardProjectPresentation(id);
+    if (error instanceof ServiceRequestError && error.status === 401) {
+      for (const otherId of projectDrafts.current.keys()) discardProjectPresentation(otherId);
+    }
+  };
+
   const discardPriorGeneration = (projection: ProjectCockpitProjection): void => {
     const prior = activeProjectScope.current;
     const generation = presentationGenerations.current.get(projection.loadedProjectId) ??
       (prior?.projectId === projection.loadedProjectId ? prior.generation : undefined);
-    if (generation !== undefined && generation !== projection.scope.authorizationGeneration) {
+    const changed = generation !== undefined && generation !== projection.scope.authorizationGeneration;
+    if (changed) {
       discardProjectPresentation(projection.loadedProjectId);
       clearPendingProjectCommands();
     }
+    if (!projectDrafts.current.has(projection.loadedProjectId)) {
+      const opening = !changed && projectId === projection.loadedProjectId ? openingSource : undefined;
+      projectDrafts.current.set(projection.loadedProjectId, opening ?? createHumanChatDraft());
+    }
     presentationGenerations.current.set(projection.loadedProjectId, projection.scope.authorizationGeneration);
+    if (pendingDecision.current?.projectId === projection.loadedProjectId) {
+      setDecisionTarget(pendingDecision.current);
+      pendingDecision.current = undefined;
+    }
   };
 
   /** Record project navigation and derive its resume requirement without activating the project. */
   const selectProjectForInspection = (targetProjectId: string, name?: string): void => {
+    pendingDecision.current = undefined;
+    setDecisionTarget(undefined);
     projectNavigation.current += 1;
     activeProjectReadOnly.current = true;
     if (targetProjectId !== chatScope.current?.projectId) chatScope.current = undefined;
@@ -624,6 +652,18 @@ export function LiveProjectCockpit({
     setProjectId(targetProjectId);
   };
 
+  const decisionNavigation = {
+    bootstrap,
+    target: decisionTarget,
+    clear: () => setDecisionTarget(undefined),
+    open: (target: DecisionTarget) => {
+      // Read the selected project again even when we are already there. Never answer from an index row.
+      if (target.projectId !== loadedProjectId.current || state.status !== "ready") selectProjectForInspection(target.projectId);
+      else setReload(value => value + 1);
+      pendingDecision.current = target;
+    },
+  };
+
   useEffect(() => {
     if (serviceRecovering) return;
     const abort = new AbortController();
@@ -645,13 +685,17 @@ export function LiveProjectCockpit({
         const registry = await projectRegistryClient.load(abort.signal);
         if (abort.signal.aborted || readSequence !== projectionReadSequence.current) return undefined;
         registryForFailure = registry;
+        const available = new Set(registry.projects.map(project => project.id));
+        for (const id of projectDrafts.current.keys()) {
+          if (id !== projectId && !available.has(id)) discardProjectPresentation(id);
+        }
         const selected =
           projectId === undefined
             ? undefined
             : registry.projects.find(({ id }) => id === projectId);
         if (selected === undefined) {
           if (projectId !== undefined) {
-            openingSource?.change("");
+            discardProjectPresentation(projectId);
             if (loadedProjectId.current === projectId) loadedProjectId.current = undefined;
           }
           let recent = initialRestorePending.current ? projectResumeStore.projectCandidates().find(id =>
@@ -683,6 +727,10 @@ export function LiveProjectCockpit({
           const signal = openingChat.signal;
           void client.loadOpeningChat(selected.id, signal).then(({ messages, controls }) => {
             if (signal.aborted || abort.signal.aborted || readSequence !== projectionReadSequence.current) return;
+            if (controls && openingSource && !projectDrafts.current.has(selected.id)) {
+              projectDrafts.current.set(selected.id, openingSource);
+              presentationGenerations.current.set(selected.id, controls.authorizationGeneration);
+            }
             setState(current => current.status === "loading"
               ? { ...current, conversation: { client, projectId: selected.id, messages, controls } } : current);
           }).catch(() => { /* The full cockpit read owns recovery. */ });
@@ -749,6 +797,7 @@ export function LiveProjectCockpit({
 
           setState((current) => ({
             status: "ready",
+            confirmedAt: Date.now(),
             client,
             projection: current.status === "ready"
               ? preserveLoadedHistory(
@@ -765,8 +814,7 @@ export function LiveProjectCockpit({
         const accessLost = isProjectAccessLost(error);
         activeProjectReadOnly.current = true;
         if (accessLost) {
-          const lostProject = projectId ?? loadedProjectId.current;
-          if (lostProject !== undefined) discardProjectPresentation(lostProject);
+          discardLostAccess(projectId ?? loadedProjectId.current, error);
           loadedProjectId.current = undefined;
           clearPendingProjectCommands();
           setState({ status: "failed", reason: "The project view is no longer available.",
@@ -864,6 +912,7 @@ export function LiveProjectCockpit({
                 discardPriorGeneration(projection);
                 setState((current) => ({
                   status: "ready",
+                  confirmedAt: Date.now(),
                   client,
                   projection: current.status === "ready"
                     ? preserveLoadedHistory(current.projection, projection, extendedHistoryChannels.current)
@@ -891,7 +940,7 @@ export function LiveProjectCockpit({
         if (abort.signal.aborted) return;
         activeProjectReadOnly.current = true;
         if (isProjectAccessLost(error)) {
-          discardProjectPresentation(currentProjectId);
+          discardLostAccess(currentProjectId, error);
           loadedProjectId.current = undefined;
           clearPendingProjectCommands();
           setState({ status: "failed", reason: "The project view is no longer available." });
@@ -1075,8 +1124,10 @@ export function LiveProjectCockpit({
       chatScope.current.generation !== room.generation) return false;
     setRecoverableCommand(undefined);
     setCommandFailure(undefined);
-    if (sendingRoomMessage.current !== undefined) return false;
-    const pending = pendingMessage.current;
+    const roomAttempt = roomAttempts.current.get(room.projectId) ?? { pending: undefined, sending: undefined };
+    if (roomAttempt.sending !== undefined) return false;
+    roomAttempts.current.set(room.projectId, roomAttempt);
+    const pending = roomAttempt.pending;
     // The opening composer cannot see the active attempt. A normal Send after hydration can acquire
     // automatic steering, but retrying a lost receipt must send the original command byte for byte.
     const automaticSteerOnly = metadata?.agentInput?.mode === "steer" && Object.keys(metadata).length === 1;
@@ -1100,8 +1151,8 @@ export function LiveProjectCockpit({
       idempotencyKey: crypto.randomUUID(),
     };
     const { idempotencyKey, expectedVersion } = attempt;
-    pendingMessage.current = attempt;
-    sendingRoomMessage.current = idempotencyKey;
+    roomAttempt.pending = attempt;
+    roomAttempt.sending = idempotencyKey;
     const currentSendScope = () => !activeServiceRecovering.current && activeInstanceId.current === bootstrap.instanceId &&
       activeSessionAuthorization.current === bootstrap.sessionAuthorization &&
       chatScope.current?.projectId === room.projectId &&
@@ -1124,7 +1175,7 @@ export function LiveProjectCockpit({
       const receipt = client.postMessageReceipt === undefined
         ? { version: await client.postMessage(command) }
         : await client.postMessageReceipt(command);
-      if (pendingMessage.current?.idempotencyKey === idempotencyKey) pendingMessage.current = undefined;
+      if (roomAttempt.pending?.idempotencyKey === idempotencyKey) roomAttempt.pending = undefined;
       if (!currentSendScope()) {
         setOutgoingMessages(current => current.filter(message => message.idempotencyKey !== idempotencyKey));
         return true;
@@ -1141,8 +1192,8 @@ export function LiveProjectCockpit({
       setOutgoingMessages(current => current.filter(message => message.idempotencyKey !== idempotencyKey));
       if (!currentSendScope()) return false;
       // A definite version refusal needs a fresh room version; a lost acknowledgement keeps its original request.
-      if (error instanceof ServiceRequestError && error.status === 409 && pendingMessage.current?.idempotencyKey === idempotencyKey) {
-        pendingMessage.current = undefined;
+      if (error instanceof ServiceRequestError && error.status === 409 && roomAttempt.pending?.idempotencyKey === idempotencyKey) {
+        roomAttempt.pending = undefined;
         setReload(value => value + 1);
       }
       const diagnosticId = await recordFailure(diagnostics, "APP_MESSAGE_SEND_FAILED", error);
@@ -1157,26 +1208,32 @@ export function LiveProjectCockpit({
       );
       return false;
     } finally {
-      if (sendingRoomMessage.current === idempotencyKey) sendingRoomMessage.current = undefined;
+      if (roomAttempt.sending === idempotencyKey) roomAttempt.sending = undefined;
     }
   };
 
   if (state.status === "loading") {
+    const prior = projectId === undefined ? undefined : presentationGenerations.current.get(projectId);
+    // The quick opening surface only knows how to send plain project messages.
+    const verifiedDraft = prior === undefined || prior === openingControls?.authorizationGeneration ? openingSource : undefined;
+    const plainDraft = verifiedDraft && !needsFullComposer(verifiedDraft) &&
+      (!projectId || !roomAttempts.current.get(projectId)?.pending?.metadata);
     const resumeNeeded = projectId !== undefined && (openingControls?.state === "resume" || resumeRequiredProjectId === projectId ||
       projectResumeStore.requiresExplicitResume(projectId, bootstrap.instanceId));
     return (
       <ProjectOpeningShell
         projectName={state.registry?.projects.find(({ id }) => id === projectId)?.name ??
           (projectId === undefined ? undefined : projectResumeStore.projectName(projectId))}
-        draftSource={openingSource}
+        draftSource={verifiedDraft}
         messages={openingPage?.messages}
         onResume={projectId && openingControls && resumeNeeded && projectRegistryClient.activate !== undefined
           ? () => void resumeProject(projectId) : undefined} resuming={resumingProject}
-        onSend={openingControls?.state === "ready" && !resumeNeeded && projectId !== undefined && !resumingProject
+        onSend={plainDraft && openingControls?.state === "ready" && !resumeNeeded && projectId !== undefined && !resumingProject
           ? async content => {
+            const snapshot = verifiedDraft.getSnapshot();
             const sent = await sendRoomMessage({ projectId, channelId: openingControls.channelId, version: openingControls.channelVersion,
               generation: openingControls.authorizationGeneration }, content);
-            if (sent && openingSource?.getSnapshot().draft === content) openingSource.change("");
+            if (sent && verifiedDraft.getSnapshot() === snapshot) verifiedDraft.change("");
           } : undefined}
         outgoing={outgoingMessages.filter(message => openingControls && message.projectId === projectId && message.channelId === openingControls.channelId &&
           message.serviceInstanceId === bootstrap.instanceId && message.authorizationGeneration === openingControls.authorizationGeneration &&
@@ -1224,7 +1281,8 @@ export function LiveProjectCockpit({
       </section>
     );
     return openingSource && projectId
-      ? <ProjectOpeningShell projectName={projectResumeStore.projectName(projectId)} draftSource={openingSource}>{feedback}</ProjectOpeningShell>
+      ? <ProjectOpeningShell projectName={projectResumeStore.projectName(projectId)}
+          draftSource={presentationGenerations.current.has(projectId) || needsFullComposer(openingSource) ? undefined : openingSource}>{feedback}</ProjectOpeningShell>
       : <ApplicationMenuBar><main className="foundation">{feedback}</main></ApplicationMenuBar>;
   }
 
@@ -1397,6 +1455,7 @@ export function LiveProjectCockpit({
         aria-busy={serviceRecovering}
         inert={serviceRecovering}
       >
+        <DecisionNavigation.Provider value={decisionNavigation}>
         <EmptyProjectWorkspace
           registry={state.registry}
           recentsOpen={recentsOpen}
@@ -1416,11 +1475,13 @@ export function LiveProjectCockpit({
           {...(mcpBrowser === undefined ? {} : { mcpBrowser })}
           {...(diagnostics === undefined ? {} : { diagnostics })}
         />
+        </DecisionNavigation.Provider>
       </div>
     );
   }
 
   const projection = state.projection;
+  const lastConfirmed = projectReadOnly && <small>Last confirmed {new Date(state.confirmedAt).toLocaleString()}.</small>;
   const projectResumeRequired =
     resumeRequiredProjectId === projection.loadedProjectId ||
     projectResumeStore.requiresExplicitResume(
@@ -1573,6 +1634,8 @@ export function LiveProjectCockpit({
       async submit(projectId, projectRevision, decision, idempotencyKey, replyToMessageId) {
         const { HumanProjectCommandsClient } = await import("../client/human-project-commands.js");
         if (activeProjectReadOnly.current || activeServiceRecovering.current || activeInstanceId.current !== bootstrap.instanceId) throw new Error("ORCHESTRA_SERVICE_RECONNECTING");
+        if (activeProjectScope.current?.projectId !== projectId || activeProjectScope.current.generation !== projection.scope.authorizationGeneration ||
+          activeSessionAuthorization.current !== bootstrap.sessionAuthorization) throw new Error("COCKPIT_VIEW_STALE");
         return new HumanProjectCommandsClient(bootstrap).submit(projectId, projectRevision, decision, idempotencyKey, replyToMessageId);
       },
     },
@@ -1673,13 +1736,11 @@ export function LiveProjectCockpit({
           projection.attachmentMaxBytes,
         );
       } catch (error: unknown) {
-        setCommandDiagnosticId(
-          await recordFailure(
-            diagnostics,
-            "APP_ATTACHMENT_UPLOAD_FAILED",
-            error,
-          ),
-        );
+        const diagnosticId = await recordFailure(diagnostics, "APP_ATTACHMENT_UPLOAD_FAILED", error);
+        if (activeProjectScope.current?.projectId !== projection.loadedProjectId ||
+          activeProjectScope.current.generation !== projection.scope.authorizationGeneration ||
+          activeInstanceId.current !== bootstrap.instanceId || activeSessionAuthorization.current !== bootstrap.sessionAuthorization) return undefined;
+        setCommandDiagnosticId(diagnosticId);
         setCommandFailure(
           "That file could not be attached. It was not shared with the project team.",
         );
@@ -1944,6 +2005,7 @@ export function LiveProjectCockpit({
         <div><p>{state.readFailure?.retrying
           ? projectionRecoveryTimedOut ? "Updating the project is taking longer than usual. Retrying automatically." : "Updating project…"
           : "Project view could not refresh. Your draft and messages remain available; refresh for current work controls."}</p>
+          {(!projectionRetrying || projectionRecoveryTimedOut) && lastConfirmed}
           {!projectionRetrying && state.readFailure?.diagnosticId !== undefined && <small>Diagnostic ID: <code>{state.readFailure.diagnosticId}</code></small>}
         </div>
         {(!projectionRetrying || projectionRecoveryTimedOut) && <div className="cockpit__command-failure-actions">
@@ -1955,7 +2017,7 @@ export function LiveProjectCockpit({
         </div>}
       </div>}
       {feedFailureVisible && !serviceRecovering && <div className="cockpit__command-failure" role="alert">
-        <div><p>{LIVE_UPDATES_DISCONNECTED_MESSAGE}</p>
+        <div><p>{LIVE_UPDATES_DISCONNECTED_MESSAGE}</p>{lastConfirmed}
           {feedDiagnosticId !== undefined && <small>Diagnostic ID: <code>{feedDiagnosticId}</code></small>}
         </div>
         <div className="cockpit__command-failure-actions">
@@ -2027,9 +2089,10 @@ export function LiveProjectCockpit({
         aria-busy={serviceRecovering}
         inert={serviceRecovering}
       >
+        <DecisionNavigation.Provider value={decisionNavigation}>
         <ProjectCockpit
           projection={projection}
-          openingDraft={projectId === projection.loadedProjectId ? openingSource : undefined}
+          openingDraft={projectDrafts.current.get(projection.loadedProjectId)}
           outgoingMessages={outgoingMessages.filter(message => outgoingMessageVisible(message, projection, bootstrap.instanceId))}
           projectControlsUnavailable={projectReadOnly}
           imagePreviewsDisabled={serviceRecovering || feedDisconnected}
@@ -2097,6 +2160,7 @@ export function LiveProjectCockpit({
                 },
               })}
         />
+        </DecisionNavigation.Provider>
       </div>
     </>
   );

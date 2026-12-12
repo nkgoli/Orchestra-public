@@ -4,6 +4,7 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -25,6 +26,8 @@ import {
   clampWorkspaceRailWidth,
 } from "./workspace-rail-layout.js";
 import "./workspace-sidebar-tabs.css";
+import { DecisionNavigation } from "./decision-navigation.js";
+const DecisionInbox = lazy(() => import("./DecisionInbox.js"));
 
 const RECENT_PROJECTS_STORAGE_KEY = "orchestra.rail.recentProjectIds";
 type RailTab = "chat" | "map" | "design" | "plan" | "code";
@@ -218,6 +221,8 @@ export function FactoryWorkspaceRail({
   const [renaming, setRenaming] = useState(false);
 
   useEffect(() => { if (sidebarTab === "code") setCodeVisited(true); }, [sidebarTab]);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const decisions = useContext(DecisionNavigation);
   const effectiveProjects = projection?.projects ?? projects ?? [];
   const effectiveLoadedProjectId =
     projection?.loadedProjectId ?? loadedProjectId;
@@ -422,12 +427,23 @@ export function FactoryWorkspaceRail({
           </Suspense>
         )}
       </div>
+      {inboxOpen && decisions && <Suspense fallback={<span role="status">Opening requests…</span>}>
+        <DecisionInbox bootstrap={decisions.bootstrap} projects={effectiveProjects} onClose={() => setInboxOpen(false)} onOpen={decisions.open} />
+      </Suspense>}
       <div className="factory-rail__utility">
+        {decisions && effectiveProjects.length > 0 && <button type="button" aria-label="Needs you" aria-haspopup="dialog"
+          aria-expanded={inboxOpen} data-tip="Needs you · All projects" onClick={() => setInboxOpen(true)}>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+            <path d="M2 13 6 4h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zM2 13h6l2 3h4l2-3h6" />
+          </svg>
+          <span className="factory-rail__label">Needs you</span>
+        </button>}
         <button type="button" onClick={onImportProject} aria-label="Import a project" data-tip="Import a project file or definition">
           <FactoryIcon name="import" />
           <span className="factory-rail__label">Import</span>
         </button>
         <Suspense fallback={<button type="button" disabled><FactoryIcon name="clock" /><span className="factory-rail__label">Recents</span></button>}><RecentProjects
+          {...(decisions ? { onNeedsYou: () => setInboxOpen(true) } : {})}
           projects={recentProjects}
           loadedProjectId={effectiveLoadedProjectId}
           projectSuspended={projectSuspended}

@@ -8,6 +8,9 @@ import {
   displayOutputPath,
 } from "../DeliveredFilesCard.js";
 import type { ProjectDeliverySummaryProjection } from "../../core/delivery-summary.js";
+import type { WorkHierarchyItem, WorkHierarchySubmission } from "../../core/work-hierarchy.js";
+import type { TaskUsageClientPort } from "../../core/task-usage-port.js";
+import { RequestResults, type WorkResultContext } from "../WorkResult.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 
 let container: HTMLDivElement;
@@ -176,6 +179,97 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
         act(() => container.querySelector<HTMLButtonElement>('[aria-label="Open Preview"]')!.click());
         expect(onOpenPreview).toHaveBeenCalledTimes(1);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-133: opening a request reads only its exact Task versions, links their files, and separates checks from release status", async () => {
+      const commit = "e".repeat(40);
+      const output = { workItemId: "task1", submissionId: "new", outputRevision: "a".repeat(64) };
+      const at = "2026-11-10T12:03:00Z";
+      const submission: WorkHierarchySubmission = {
+        id: "new", summary: "Deployed according to the owner.", submittedAt: at, risks: [],
+        artifactRefs: ["artifact:git-candidate:current", "report:design", "artifact:project-output-revision:" + output.outputRevision],
+        evidenceRefs: ["evidence:stale"], checkRefs: [],
+        workReport: { taskId: "task1", attemptId: "attempt1", source: "taskOwner", inputDigest: "in", workspaceDigest: "out",
+          repositoryChanges: { mode: "commit", commitSha: commit },
+          files: [{ path: "output/current.md", digest: "sha256:" + "1".repeat(64), referenceId: "file:one" }],
+          checks: [{ name: "Smoke test", outcome: "passed", details: "Local run", files: [], referenceId: "own", required: true }] },
+      };
+      const task = { id: "task1", version: 3, title: "Fix layout", key: "TASK-1", assignedTo: { id: "owner" },
+        executionContract: { helperProfileIds: ["helper"] }, latestResolution: null,
+        evidence: [{ id: "evidence:stale", checkKey: "stale build", checkVersion: 1, outcome: "passed", quarantined: false }],
+        checks: [{ key: "stale build", state: "PASSED", version: 2, evidenceIds: ["evidence:stale"], verifierKind: "human" }],
+        submissions: [{ ...submission, id: "old", artifactRefs: ["artifact:git-candidate:older"] }, submission],
+      } as unknown as WorkHierarchyItem;
+      const change = { workItemId: task.id, agentId: "owner", candidateId: "current", attemptId: "attempt1", commitSha: commit,
+        status: "integrated" as const, branch: "branch", baseCommit: "b".repeat(40), sourceMessageId: "message",
+        integrationRef: "refs/heads/main", sealedAt: at, statusRecordedAt: at,
+        checks: { status: "failed" as const, recordedAt: at, results: [{ name: "Recorded build", status: "failed" as const }] } };
+      const loadTaskDetail = vi.fn(async () => ({ item: task }));
+      const onOpenFile = vi.fn();
+      const onReview = vi.fn();
+      const onOpenArtifact = vi.fn();
+      const onOpenWorkItem = vi.fn();
+      const readChecks = vi.fn(async () => ({ candidateId: "current", status: "failed" as const,
+        checks: [{ name: "Recorded build", status: "failed" as const, output: "Build log for this commit" }] }));
+      const results: WorkResultContext = {
+        agents: [{ id: "owner", name: "Mia" }, { id: "helper", name: "Sam" }],
+        projectId: "p", truncated: false, onOpenFile, onOpenArtifact, onReview,
+        taskUsageClient: { loadTaskDetail } as unknown as TaskUsageClientPort,
+        client: { readSummary: vi.fn(), readDiff: vi.fn(), undoTask: vi.fn(), readChecks },
+        changes: [{ ...change, commitSha: "d".repeat(40), candidateId: "older" }, change],
+        deliveries: [
+          { ...delivery(["output/old.md"]), output: { ...output, submissionId: "old" } },
+          { ...delivery(["output/wrong.md"]), output: { ...output, outputRevision: "f".repeat(64) } },
+          { ...delivery(["output/current.md"]), output },
+        ],
+      };
+      const summary = { ...task, detail: "summary" as const, submissions: [] };
+      await act(async () => root.render(<RequestResults title="Refresh" items={[summary]} results={results} onOpenWorkItem={onOpenWorkItem} />));
+      expect(loadTaskDetail).not.toHaveBeenCalled();
+      await act(async () => { container.querySelector<HTMLButtonElement>(".request-results__toggle")!.click(); });
+      expect(loadTaskDetail).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(container.textContent).toContain("Recorded build"));
+      const press = async (label: string) => {
+        const button = [...container.querySelectorAll("button")].find(b => b.textContent === label || b.getAttribute("aria-label") === label);
+        expect(button, label).toBeDefined();
+        await act(async () => { button!.click(); });
+      };
+      expect(container.textContent).toContain("Mia");
+      expect(container.textContent).toContain("Requested helpers · Sam");
+      expect(container.textContent).toContain("Checks reported by the owner");
+      expect(container.textContent).toContain("Earlier checks are outdated");
+      expect(container.textContent).not.toContain("stale build");
+      expect(container.textContent).toContain("Merged into main");
+      expect(container.textContent).toContain("Push · unconfirmed");
+      expect(container.textContent).toContain("Deployment · unconfirmed");
+      expect(container.textContent).not.toContain("Undo Task");
+      expect(container.textContent).not.toContain("old.md");
+      expect(container.textContent).not.toContain("wrong.md");
+      expect(container.textContent).not.toContain("dddddddd");
+      await press("report:design");
+      expect(onOpenArtifact).toHaveBeenCalledWith({ id: "report:design" });
+      await press("Open current.md");
+      expect(onOpenFile).toHaveBeenCalledWith("output/current.md", undefined, output);
+      await press("output/current.md");
+      expect(onOpenFile).toHaveBeenCalledTimes(2);
+      expect(onOpenFile).toHaveBeenLastCalledWith("output/current.md", undefined, output);
+      await press("Show check output");
+      expect(readChecks).toHaveBeenCalledWith("p", "current", expect.any(AbortSignal));
+      expect(container.textContent).toContain("Build log for this commit");
+      await press("Review changes");
+      expect(onReview).toHaveBeenCalledWith(change);
+      await press("Fix layout");
+      expect(onOpenWorkItem).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }));
+      const changed = { ...results, changes: [{ ...change, attemptId: "other" }], deliveries: results.deliveries.slice(0, 2) };
+      await act(async () => root.render(<RequestResults title="Refresh" items={[summary]} results={changed} />));
+      expect(container.textContent).toContain("Local merge unconfirmed");
+      expect(container.textContent).toContain("Orchestra has no separate check record for this submission.");
+      expect(container.textContent).not.toContain("Merged into main");
+      expect(container.querySelector(".delivered-files-card")).toBeNull();
+      expect(container.querySelector(".git-changes-card")).toBeNull();
+      await act(async () => root.render(<RequestResults title="Refresh" items={[{ ...summary, version: 4 }]} results={results} />));
+      expect(container.textContent).toContain("Couldn’t load this result");
+      expect(container.textContent).not.toContain("Recorded build");
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("derives a compact display label without changing the canonical path", () => {
         expect(displayOutputPath("output/docs/résumé.md")).toBe("docs/résumé.md");

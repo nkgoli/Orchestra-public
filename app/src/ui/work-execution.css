@@ -1,0 +1,100 @@
+/* Status filters count only the Tasks in the current stages. Keep actions outside the row's Open button. */
+.work-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--factory-line);
+}
+
+.work-filters .work-status-filter { margin: 0; }
+.work-filters .work-status-filter[open] { flex: 1 0 100%; min-width: 0; }
+.work-filters .work-status-filter summary { padding-block: 6px; }
+.work-filters__live, .work-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--factory-muted);
+  font-size: var(--o-type-caption);
+  overflow-wrap: anywhere;
+}
+
+.work-filters__live button, .work-recovery > button, .work-recovery > summary {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--factory-line);
+  border-radius: 8px;
+  background: var(--factory-panel);
+  color: var(--o-ink);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+.work-filters__live button { border-radius: 999px; }
+.work-filters__live button span { margin-inline-start: 3px; font-variant-numeric: tabular-nums; }
+.work-filters__live button:hover, .work-recovery > button:hover:enabled, .work-recovery > summary:hover {
+  background: var(--factory-soft);
+}
+
+.work-filters__live button[aria-pressed="true"] {
+  background: var(--factory-accent-soft);
+  border-color: var(--factory-accent);
+  color: var(--factory-accent-dark);
+}
+
+.work-tree .work-tree__row[data-level="task"] {
+  --work-tree-level-soft: var(--factory-soft);
+  --work-tree-level: var(--factory-muted);
+}
+
+.work-tree .work-tree__row[data-level="task"]:not([data-attention]) { border-left-color: transparent; }
+.work-tree .work-tree__row[data-level="task"] .work-tree__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.work-tree .work-tree__row[data-level="task"] .work-tree__meta { flex-wrap: wrap; row-gap: 0; }
+.work-tree__state[data-state="RESOLVED"]:not([data-tone]) { color: var(--factory-muted); border-color: var(--factory-line); }
+.work-recovery { grid-column: 1 / -1; gap: 6px 10px; }
+.work-tree__row > .work-recovery { padding: 0 2px 10px 32px; }
+.work-tree__node[data-depth="1"] > .work-tree__row > .work-recovery { padding-inline-start: 52px; }
+.work-recovery > button:disabled { color: var(--factory-muted); cursor: default; }
+.work-recovery > [role="alert"] { color: var(--o-danger); }
+.work-recovery > p { margin: 0; }
+.work-recovery--decision { display: block; }
+.work-recovery--decision > summary { width: fit-content; box-sizing: border-box; }
+.work-recovery--decision[open] > summary { margin-bottom: 6px; }
+.work-recovery.work-recovery--decision .action-flyout {
+  margin: 0;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--factory-line);
+  border-radius: 10px;
+  box-shadow: none;
+  animation: none;
+}
+
+.work-hierarchy .planning-columns {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+}
+.planning-node:is([data-status="blocked"], [data-status="retry"]) .planning-node__icon,
+.planning-flow__pip:is([data-status="blocked"], [data-status="retry"]) {
+  border-color: var(--o-danger);
+  background: var(--o-danger);
+}
+.planning-node:is([data-status="paused"], [data-status="waiting"], [data-status="recovering"]) .planning-node__icon,
+.planning-flow__pip:is([data-status="paused"], [data-status="waiting"], [data-status="recovering"]) {
+  border-color: var(--o-warning);
+  background: var(--o-warning);
+}
+
+@media (pointer: coarse) {
+  .work-filters__live button, .work-recovery > button, .work-recovery > summary { min-height: 44px; }
+}

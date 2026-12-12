@@ -4,15 +4,17 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useRef,
   useEffect,
   useMemo,
   useState,
   type CSSProperties,
 } from "react";
+import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import type { ProvisionalActivity } from "../core/chat-activity.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
-import type { HumanChatDraftSource } from "./human-chat-draft.js";
+import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
 import type {
   AutonomousCodingAgentReadiness,
   AutonomousCodingAgentReadinessPort,
@@ -75,8 +77,7 @@ import type { WorkspacePresentationSnapshot } from "./workspace-presentation.js"
 export type { WorkspacePresentationSnapshot };
 import { useContextualWorkspace } from "./use-contextual-workspace.js";
 import { useChatAttachments } from "./use-chat-attachments.js";
-import { useCodingAgentDiagnostics } from "./useCodingAgentDiagnostics.js";
-import { useRuntimeReadiness } from "./use-runtime-readiness.js";
+import { useWorkspaceSettings } from "./use-workspace-settings.js";
 import { useWorkCorrespondence } from "./use-work-correspondence.js";
 import type { AgentRuntimeConnectionOptions } from "./create-agent-runtime-connectors.js";
 import type { RemoteWorkerClientPort } from "../client/remote-workers.js";
@@ -92,7 +93,6 @@ const FactoryTeamSetup = lazy(async () => {
   const module = await import("./FactoryTeamSetup.js");
   return { default: module.FactoryTeamSetup };
 });
-const FactoryWorkspaceSettings = lazy(() => import("./FactoryWorkspaceSettings.js"));
 const ProjectCodeWorkspace = lazy(() => import("./ProjectCodeWorkspace.js"));
 const ChatroomWorkspace = lazy(() => import("./ChatroomWorkspace.js"));
 
@@ -131,34 +131,28 @@ export interface AgentTeamWorkspaceProps {
 }
 
 /** Restore presentation and compose panes. */
-export function AgentTeamWorkspace({
-  openingDraft,
-  outgoingMessages,
-  projection,
-  commands,
-  projectSuspended = false,
-  projectControlsUnavailable = false,
-  imagePreviewsDisabled = false,
-  projectResuming = false,
-  onResumeProject,
-  recentsOpen: controlledRecentsOpen,
-  onRecentsOpenChange,
-  autonomousReadiness,
-  diagnostics,
-  deliveryPreview,
-  outputFiles,
-  workspaceFiles,
-  browserTabs,
-  designView,
-  remoteWorkers,
-  providerAccountBootstrap,
-  keychain,
-  mcpBrowser,
-  runtimeDependencies,
-  initialPresentation,
-  onPresentationChange,
-  onAppSettingsVisibilityChange,
-}: AgentTeamWorkspaceProps) {
+export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
+  const {
+    openingDraft,
+    outgoingMessages,
+    projection,
+    commands,
+    projectSuspended = false,
+    projectControlsUnavailable = false,
+    imagePreviewsDisabled = false,
+    projectResuming = false,
+    onResumeProject,
+    recentsOpen: controlledRecentsOpen,
+    onRecentsOpenChange,
+    deliveryPreview,
+    outputFiles,
+    workspaceFiles,
+    browserTabs,
+    designView,
+    providerAccountBootstrap,
+    initialPresentation,
+    onPresentationChange,
+  } = props;
   const [screen, setScreen] = useState<"setup" | "workspace">(
     initialPresentation?.screen ??
       (projection.workspaceTeam?.manager === undefined ? "setup" : "workspace"),
@@ -182,16 +176,14 @@ export function AgentTeamWorkspace({
   // ADR-415: also read while an agent runs on a user-added endpoint, so its card names the model.
   const providerAccountState = useProviderAccountState(providerAccountBootstrap, connectingAgentId,
     [manager, ...consultants].some((agent) => agent?.runtimeKind === "custom-api"));
-  const connectionDiagnostics = useCodingAgentDiagnostics(diagnostics);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const { observations: autonomousObservations, observe: observeReadiness } =
-    useRuntimeReadiness(autonomousReadiness, settingsOpen, setConnectionStatus, connectionDiagnostics);
-  const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support" | "agents" | "phone">("personalization");
+  const { openAppSettings, settingsOpen, settingsDialog, connectionDiagnostics, autonomousObservations } =
+    useWorkspaceSettings(props, setProjectEditor, setConnectionStatus);
   const [menuOpen, setMenuOpen] = useState(false);
   const [showProvisional, setShowProvisional] = useState(
     initialPresentation?.activeViewFilter === "allActivity",
   );
-  const chatAttachments = useChatAttachments(commands.uploadAttachment, projection.attachmentsPerMessage);
+  const [projectDraft] = useState(() => openingDraft ?? createHumanChatDraft());
+  const chatAttachments = useChatAttachments(projectDraft, commands.uploadAttachment, projection.attachmentsPerMessage, projection.attachmentMaxBytes);
   const project = projection.loadedProjectId;
   const projectName =
     projection.projects.find(({ id }) => id === project)?.name ?? "Project";
@@ -199,7 +191,7 @@ export function AgentTeamWorkspace({
   const phone = usePhoneAccessSheet(providerAccountBootstrap, project, projectName, () => openAppSettings("phone"));
   const workspaceTabs = useWorkspaceTabs(project);
   const taskUsageClient = useTaskUsageClient(commands.b,
-    workspaceTabs.tabs.some((tab) => tab.kind === "workItem"));
+    workspaceTabs.tabs.some((tab) => tab.kind === "workItem" || tab.kind === "work"));
   const agents = useMemo(
     () => (manager === undefined ? consultants : [manager, ...consultants]),
     [consultants, manager],
@@ -316,48 +308,6 @@ export function AgentTeamWorkspace({
     );
   };
 
-  const settingsScope = useMemo(
-    () => projection.scope,
-    [
-      projection.scope.authorizationGeneration,
-      projection.scope.dataClassification,
-      projection.scope.environment,
-      projection.scope.organization,
-      projection.scope.projectId,
-      projection.scope.projectName,
-    ],
-  );
-  /** Keep local settings visibility and the parent’s modal visibility observation in sync. */
-  const setAppSettingsVisible = useCallback(
-    (visible: boolean) => {
-      onAppSettingsVisibilityChange?.(visible);
-      setSettingsOpen(visible);
-    },
-    [onAppSettingsVisibilityChange],
-  );
-  /** Dismiss settings through the shared visibility callback. */
-  const closeSettings = useCallback(
-    () => setAppSettingsVisible(false),
-    [setAppSettingsVisible],
-  );
-  /** Dismiss settings and open an empty project-definition import draft. */
-  const chooseSettingsImportFile = useCallback(() => {
-    setAppSettingsVisible(false);
-    setProjectEditor({ mode: "import", name: "", definition: "", status: "" });
-  }, [setAppSettingsVisible]);
-  useEffect(
-    () => () => onAppSettingsVisibilityChange?.(false),
-    [onAppSettingsVisibilityChange],
-  );
-  const settingsImportFile = commands.importProjectDefinition === undefined
-    ? undefined
-    : chooseSettingsImportFile;
-  /** Refresh observed runtime choices after remote-worker settings report a change. */
-  const handleRemoteWorkersChanged = useCallback(
-    () => void observeReadiness(),
-    [observeReadiness],
-  );
-
   const { selectedAgent, canSend, usesProjectRoom } = workspaceChatTarget(activeChannel, manager, consultants);
   const selectedWorkItemConversation = workCorrespondence.selectedConversation;
   const managerCommunicable =
@@ -373,7 +323,7 @@ export function AgentTeamWorkspace({
     manager && { startPlan, openDesign: designTalk.open, phases: sidebar.phasesLayout }, openBrowserLink,
     (target) => openDetailTab(linkedDocumentTab(target)));
   const { draftSource, setDraft, sending, replyToTask, composerProps } = useHumanChatComposer({ projectId: project, commands, chatAttachments,
-      canSend, projectSuspended, managerCommunicable, openingDraft,
+      canSend, projectSuspended, managerCommunicable, openingDraft: projectDraft, consultants,
       design: designTalk.inView, activeAgentAttempt: managerSteerTarget(projection, manager?.id) });
 
   const conversation = useMemo(
@@ -407,17 +357,23 @@ export function AgentTeamWorkspace({
     setScreen("workspace");
   };
 
+  const target = useDecisionNavigation(projection.loadedProjectId)?.target;
+  const opened = useRef<typeof target>(undefined);
+  useEffect(() => {
+    if (target && opened.current !== target) {
+      setWorkspaceLaunched(true);
+      selectWorkspaceChannel({ kind: "command" });
+      sidebar.showChat();
+    }
+    opened.current = target;
+  }, [target]);
+
   /** Open roster setup in the chat-side workspace presentation. */
   const showTeamSetup = (): void => {
     sidebar.showChat();
     setScreen("setup");
   };
 
-  /** Select the requested settings landing page and open the settings surface. */
-  const openAppSettings = (landing: typeof settingsLanding = "personalization"): void => {
-    setSettingsLanding(landing);
-    setAppSettingsVisible(true);
-  };
   const menuActions: ApplicationMenuActions = {
     ...(commands.createProject === undefined ? {} : { newProject: projectEntry.create }),
     ...(commands.openProjectFolder === undefined ? {} : { openFolder: projectEntry.openFolder }),
@@ -434,25 +390,6 @@ export function AgentTeamWorkspace({
       memory: openMemory,
     } : {}),
   };
-
-  const settingsDialog = settingsOpen && (
-    <Suspense fallback={<div role="status">Opening Settings…</div>}>
-      <FactoryWorkspaceSettings
-        initialTab={settingsLanding}
-        scope={settingsScope}
-        {...(remoteWorkers === undefined ? {} : { remoteWorkers })}
-        {...(providerAccountBootstrap === undefined ? {} : { providerAccountBootstrap })}
-        {...(keychain === undefined ? {} : { keychain })}
-        {...(mcpBrowser === undefined ? {} : { mcpBrowser })}
-        {...(diagnostics === undefined ? {} : { diagnostics })}
-        {...(runtimeDependencies === undefined ? {} : { runtimeDependencies })}
-        onSelectProjectWorkspace={commands.selectProjectWorkspace}
-        onRemoteWorkersChanged={handleRemoteWorkersChanged}
-        onChooseImportFile={settingsImportFile}
-        onClose={closeSettings}
-      />
-    </Suspense>
-  );
 
   const workspaceDialogs = (
     <FactoryWorkspaceDialogs
@@ -667,6 +604,7 @@ export function AgentTeamWorkspace({
         {...composerProps}
         onReplyToTask={(target) => { replyToTask(target); selectWorkspaceChannel({ kind: "command" }); }}
         pendingAttachments={chatAttachments.pending}
+        attachmentsInvalid={chatAttachments.invalid}
         uploadingAttachments={chatAttachments.uploading}
         {...(chatAttachments.failure === undefined
           ? {}
@@ -718,6 +656,26 @@ export function AgentTeamWorkspace({
             commands={commands}
             loadingClosedTasks={loadingClosedTasks}
             agentActivity={projection.agentActivity}
+            results={{
+              projectId: project,
+              agents,
+              taskUsageClient,
+              changes: projection.gitChanges,
+              deliveries: projection.taskOutputSummaries ?? (projection.deliverySummary?.output === undefined ? [] : [projection.deliverySummary]),
+              truncated: projection.gitChangesTruncated === true || projection.taskOutputSummariesTruncated === true,
+              onOpenFile: openOutputFile,
+              onOpenLink: openBrowserLink,
+              loadScreenshot: commands.loadEvidenceImage,
+              onReview: (change, path) => openDetailTab(gitChangesTab(change, path)),
+              client: commands.gitChanges,
+              ...(artifacts.openArtifact === undefined ? {} : { onOpenArtifact: artifacts.openArtifact }),
+              ...(artifacts.openSavedFile === undefined ? {} : { onOpenSavedFile: artifacts.openSavedFile }),
+            }}
+            recovery={projectSuspended || projectControlsUnavailable || commands.b === undefined ? undefined : {
+              bootstrap: commands.b, projectId: project, projectRevision: projection.projectRevision,
+              agentId: manager?.id, defaults: projection.humanWaitDefaults,
+              onReset: commands.resetProject, onTakeoverDecision: commands.decideTaskTakeover,
+            }}
             workHierarchy={projection.workHierarchy}
             {...(projection.memoryInspector === undefined
               ? {}

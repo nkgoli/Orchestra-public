@@ -3,6 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { FactoryWorkspaceRail, type FactoryWorkspaceRailProps } from "../FactoryWorkspaceRail.js";
+import { DecisionNavigation } from "../decision-navigation.js";
+import { ChatActionFlyout } from "../ChatActionFlyout.js";
+import type { ConnectionBootstrap } from "../../shell/ports.js";
 import { RecentProjects } from "../RecentProjects.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import workspaceStyles from "../orchestra.css?inline";
@@ -492,4 +495,45 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         expect(container.querySelectorAll(".factory-recents__resume")).toHaveLength(3);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   }
+  await assertUICase("UI-157: across projects the next decision comes first and only the original request opens", async () => {
+    const bootstrap = { serviceBaseUrl: "http://127.0.0.1:12000", sessionAuthorization: "session" } as ConnectionBootstrap;
+    const projects = Array.from({ length: 12 }, (_, i) => ({ id: "p" + i, name: "Project " + i, attentionCount: 0 }));
+    const onOpen = vi.fn();
+    const onResumeProject = vi.fn();
+    const mock = vi.fn(async (url: URL, init: RequestInit) => {
+      expect(init.method ?? "GET").toBe("GET");
+      expect(init.cache).toBe("no-store");
+      const projectId = url.pathname.split("/")[2];
+      if (projectId === "p3") return new Response(null, { status: 503 });
+      if (projectId === "p4") return Response.json({ projectId: "p5", paused: false, items: [] });
+      return Response.json({ projectId, paused: projectId === "p1", items: projectId === "p1"
+        ? [{ kind: "recovery", title: "Restore saved work", id: "task:a" }]
+        : projectId === "p11" ? [{ kind: "question", id: "q2", title: "Ready to review?", deadline: new Date(Date.now() + 100_000).toISOString() }] : [] });
+    });
+    vi.stubGlobal("fetch", mock);
+    await act(async () => root.render(<DecisionNavigation.Provider value={{ bootstrap, open: onOpen, target: undefined, clear: vi.fn() }}>
+      <FactoryWorkspaceRail projects={projects} loadedProjectId="p0" screen="setup" workspaceLaunched={false} manager={undefined}
+        onSelectProject={vi.fn()} onCreateProject={vi.fn()} onImportProject={vi.fn()} onShowSetup={vi.fn()}
+        onShowSettings={vi.fn()} onSelectChannel={vi.fn()} onRecentsOpenChange={vi.fn()} onResumeProject={onResumeProject} />
+    </DecisionNavigation.Provider>));
+    expect(mock).not.toHaveBeenCalled();
+    await act(async () => { button("Needs you").click(); await import("../DecisionInbox.js"); });
+    const sheet = document.querySelector(".decision-inbox")!;
+    expect(mock).toHaveBeenCalledTimes(12);
+    expect(sheet.textContent).toContain("Couldn’t check Project 3, Project 4");
+    expect(sheet.textContent).toContain("Project paused");
+    const choices = sheet.querySelectorAll<HTMLButtonElement>("li button");
+    expect(choices).toHaveLength(2);
+    expect(choices[0]?.textContent).toContain("Ready to review?");
+    act(() => choices[0]!.click());
+    const focus = { projectId: "p11", kind: "question", id: "q2" } as const;
+    expect(onOpen).toHaveBeenCalledWith(focus);
+    expect(onResumeProject).not.toHaveBeenCalled();
+    const questions = ["q1", "q2"].map(questionId => ({ questionId, messageId: questionId, question: "Question " + questionId, askedAt: new Date().toISOString() }));
+    act(() => root.render(<ChatActionFlyout agents={[]} questions={questions} focusRequest={focus} />));
+    expect(container.textContent).toContain("Question q2");
+    act(() => root.render(<ChatActionFlyout agents={[]} questions={questions.slice(0, 1)} focusRequest={focus} />));
+    expect(container.textContent).toContain("no longer waiting");
+    expect(container.textContent).not.toContain("Question q1");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 }, 120_000);

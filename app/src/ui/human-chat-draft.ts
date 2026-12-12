@@ -1,14 +1,47 @@
 /** Local unsent text is observed by the input, never by the whole project workspace. */
 import { useLayoutEffect, useSyncExternalStore, type RefObject } from "react";
-import type { AgentMention } from "../core/human-chat-command.js";
+import type { ChatAttachmentReference } from "../core/chat-activity.js";
+import type { AgentMention, HumanChatCommand, HumanChatMetadata, HumanTaskReply } from "../core/human-chat-command.js";
 
 export interface HumanChatDraftSnapshot {
   readonly draft: string;
   readonly draftMentions: readonly AgentMention[];
 }
 
+/** Only retained for this project and authorization generation. File bytes never enter the draft. */
+interface DraftDelivery {
+  readonly replyTo: HumanTaskReply | undefined;
+  readonly attachments: readonly ChatAttachmentReference[];
+  readonly uploading: boolean;
+  readonly uploadFailure: string | undefined;
+  readonly sending: boolean;
+  readonly designLeftOut: string | undefined;
+}
+
+function emptyDelivery(): DraftDelivery {
+  return { replyTo: undefined, attachments: [], sending: false, uploading: false, uploadFailure: undefined, designLeftOut: undefined };
+}
+
+/** Preserve the original request after an uncertain response, including across navigation. */
+interface DeliveryAttempts {
+  pending: {
+    fingerprint: string;
+    projectRevision: number;
+    decision: Readonly<Record<string, unknown>>;
+    idempotencyKey: string;
+    question?: HumanChatCommand;
+    replyToMessageId?: string;
+  } | undefined;
+  input: { fingerprint: string; metadata: HumanChatMetadata } | undefined;
+}
+
 /** Stable per-workspace input ownership; this is transient human intent, not service history. */
 export interface HumanChatDraftSource {
+  readonly attempts: DeliveryAttempts;
+  readonly reset: () => void;
+  readonly getDelivery: () => DraftDelivery;
+  readonly subscribeDelivery: (listener: () => void) => () => void;
+  readonly patchDelivery: (patch: Partial<DraftDelivery>) => void;
   readonly getSnapshot: () => HumanChatDraftSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly change: (draft: string, mentions?: readonly AgentMention[]) => void;
@@ -42,7 +75,26 @@ export function useOpeningDraftFocus(source: HumanChatDraftSource | undefined, i
 export function createHumanChatDraft(): HumanChatDraftSource {
   let snapshot: HumanChatDraftSnapshot = { draft: "", draftMentions: NO_MENTIONS };
   const listeners = new Set<() => void>();
+  // Keep keystrokes off the workspace subscription.
+  let delivery = emptyDelivery();
+  const attempts: DeliveryAttempts = { pending: undefined, input: undefined };
+  const deliveryListeners = new Set<() => void>();
   return {
+    attempts,
+    reset: () => {
+      snapshot = { draft: "", draftMentions: NO_MENTIONS };
+      delivery = emptyDelivery();
+      attempts.pending = undefined;
+      attempts.input = undefined;
+      for (const listener of listeners) listener();
+      for (const listener of deliveryListeners) listener();
+    },
+    getDelivery: () => delivery,
+    subscribeDelivery: (listener) => { deliveryListeners.add(listener); return () => { deliveryListeners.delete(listener); }; },
+    patchDelivery: (patch) => {
+      delivery = { ...delivery, ...patch };
+      for (const listener of deliveryListeners) listener();
+    },
     getSnapshot: () => snapshot,
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     change: (draft, draftMentions = NO_MENTIONS) => {
@@ -51,6 +103,12 @@ export function createHumanChatDraft(): HumanChatDraftSource {
       for (const listener of listeners) listener();
     },
   };
+}
+
+/** Plain opening chat must never reroute a Task reply or strip selected mentions and files. */
+export function needsFullComposer(source: HumanChatDraftSource): boolean {
+  const { replyTo, attachments, uploading, sending, uploadFailure } = source.getDelivery();
+  return !!replyTo || attachments.length > 0 || uploading || sending || !!uploadFailure || source.getSnapshot().draftMentions.length > 0;
 }
 
 /** Only the small input surface subscribes to text; controlled component callers remain supported. */

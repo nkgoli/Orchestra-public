@@ -25,7 +25,7 @@ const ProjectDiagrams = lazy(() => import("./ProjectDiagrams.js"));
 const opening = <p className="workspace-tabs__state" role="status">Opening the plan…</p>;
 
 export interface PlanWorkspaceProps {
-  readonly cockpit: Pick<ProjectCockpitProjection, "loadedProjectId" | "workHierarchy">;
+  readonly cockpit: Pick<ProjectCockpitProjection, "loadedProjectId" | "workHierarchy" | "agentActivity">;
   readonly loadingClosedTasks?: boolean;
   readonly agents: readonly WorkspaceAgent[];
   readonly commands: Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "b">;
@@ -153,7 +153,7 @@ function ProjectPlanWorkspace({ cockpit, loadingClosedTasks, agents, commands, s
         <><div className="plan-workspace__bar">{tabs}{close}</div><p className="workspace-tabs__state" role="status">Loading Task history…</p></>
       ) : (
         <Suspense fallback={opening}>
-          <WorkHierarchyView projection={projection.plan === undefined ? { ...projection, plan } : projection} agents={agents} mode="plan" planView={view}
+          <WorkHierarchyView agentActivity={cockpit.agentActivity} projection={projection.plan === undefined ? { ...projection, plan } : projection} agents={agents} mode="plan" planView={view}
             onPlanView={show}
             {...(onClose === undefined ? {} : { onClosePlan: onClose })}
             onOpenWorkItem={(item) => onOpenTab(workItemTab(item.id, item.key, item.title))}

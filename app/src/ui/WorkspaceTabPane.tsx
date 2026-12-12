@@ -90,6 +90,8 @@ export interface WorkspaceTabPaneProps {
   };
   readonly workHierarchy?: WorkHierarchyProjection;
   readonly agentActivity?: AgentActivityProjection | undefined;
+  readonly results?: import("./WorkResult.js").WorkResultContext | undefined;
+  readonly recovery?: import("./WorkRecovery.js").WorkRecoveryContext | undefined;
   readonly loadingClosedTasks?: boolean;
   readonly usageBootstrap?: import("../shell/ports.js").ConnectionBootstrap;
   readonly taskUsageClient?: TaskUsageClientPort;
@@ -150,6 +152,8 @@ export function WorkspaceTabPane({
   deliveryPreview,
   workHierarchy,
   agentActivity,
+  results,
+  recovery,
   loadingClosedTasks,
   usageBootstrap,
   taskUsageClient,
@@ -328,6 +332,8 @@ export function WorkspaceTabPane({
               {...(onOpenThreadRoute === undefined ? {} : { onOpenThreadRoute })}
               {...(workHierarchy === undefined ? {} : { projection: workHierarchy })}
               agentActivity={agentActivity}
+              results={results}
+              recovery={recovery}
               openWorkItemIds={tabs.flatMap((tab) =>
                 tab.kind === "workItem" ? [tab.workItemId] : [],
               )}
@@ -375,6 +381,8 @@ export function WorkspaceTabPane({
               {...(onOpenThreadRoute === undefined ? {} : { onOpenThreadRoute })}
               {...(workHierarchy === undefined ? {} : { projection: workHierarchy })}
               agentActivity={agentActivity}
+              results={results}
+              recovery={recovery}
               {...(onOpenWorkItem === undefined
                 ? {}
                 : { onOpenWorkItem: (item: { id: string; key: string; title?: string }) => onOpenWorkItem(item.id, item.key, item.title) })}

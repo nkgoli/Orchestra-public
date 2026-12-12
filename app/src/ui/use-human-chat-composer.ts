@@ -1,17 +1,18 @@
 /** Route human drafts to project chat or exact-owner Task follow-ups, retaining mutation identity across uncertain continuation responses. */
 
-import { useRef, useState } from "react";
-import { type AgentMention, type HumanTaskReply, type HumanChatCommand, type HumanChatMetadata } from "../core/human-chat-command.js";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type AgentMention, type HumanTaskReply, type HumanChatMetadata } from "../core/human-chat-command.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import type { useChatAttachments } from "./use-chat-attachments.js";
 import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
 import { usePreviewInView } from "./point-context.js";
 
 /** Keep draft, mentions and reply targets local while submitting typed human commands against current service context. */
-export function useHumanChatComposer({ projectId, commands, chatAttachments, canSend, projectSuspended, managerCommunicable, activeAgentAttempt, openingDraft,
+export function useHumanChatComposer({ projectId, commands, chatAttachments, canSend, projectSuspended, managerCommunicable, activeAgentAttempt, openingDraft, consultants,
   design: designInCanvas }: {
   readonly projectId: string;
   readonly openingDraft?: HumanChatDraftSource;
+  readonly consultants?: readonly { readonly id: string; readonly name: string }[];
   readonly commands: Pick<ProjectCockpitCommands, "sendMessage" | "humanProjectCommands">;
   readonly chatAttachments: ReturnType<typeof useChatAttachments>;
   readonly canSend: boolean;
@@ -28,30 +29,38 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
   /** Programmatic starters replace the local draft without rerendering the project tree. */
   const setDraft = (value: string) => draftSource.change(value);
   const [composerFailure, setComposerFailure] = useState<string>();
-  const [sending, setSending] = useState(false);
-  const [replyTarget, setReplyTarget] = useState<{ projectId: string; target: HumanTaskReply }>();
-  const replyTo = replyTarget?.projectId === projectId ? replyTarget.target : undefined;
+  const { sending, replyTo, designLeftOut } = useSyncExternalStore(draftSource.subscribeDelivery, draftSource.getDelivery);
+  const setSending = (value: boolean) => draftSource.patchDelivery({ sending: value });
+  const { attempts } = draftSource;
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // The design and screen the human left out of their next message; another screen comes back included.
-  const [designLeftOut, setDesignLeftOut] = useState<string>();
+  const setDesignLeftOut = (key: string | undefined) => draftSource.patchDelivery({ designLeftOut: key });
   const designIncluded = design !== undefined && designLeftOut !== design.key;
 
   /** Bind a reply target to the current project and clear prior composer feedback. */
-  const replyToTask = (target: HumanTaskReply | undefined) => { setReplyTarget(target === undefined ? undefined : { projectId, target }); setComposerFailure(undefined); };
+  const replyToTask = (target: HumanTaskReply | undefined) => { draftSource.patchDelivery({ replyTo: target }); setComposerFailure(undefined); };
   const busy = useRef(false);
-  const current = useRef({ projectId, canSend, projectSuspended, replyId: replyTo?.messageId }); current.current = { projectId, canSend, projectSuspended, replyId: replyTo?.messageId };
-  const pending = useRef<{ fingerprint: string; projectRevision: number; decision: Readonly<Record<string, unknown>>; idempotencyKey: string; question?: HumanChatCommand; replyToMessageId?: string } | undefined>(undefined);
-  const pendingInput = useRef<{ fingerprint: string; metadata: HumanChatMetadata } | undefined>(undefined);
+  const current = useRef({ projectId, canSend, projectSuspended, consultants });
+  current.current = { projectId, canSend, projectSuspended, consultants };
 
   /** Validate intent, resolve current follow-up authority and clear only the unchanged draft after accepted delivery. */
   const submitMessage = async (mode: "steer" | "redirect" = "steer"): Promise<void> => {
-    const { draft: content, draftMentions } = draftSource.getSnapshot();
+    const snapshot = draftSource.getSnapshot();
+    const { draft: content, draftMentions } = snapshot;
+    const { attachments } = draftSource.getDelivery();
 
     /** Guard asynchronous completion against project, draft or reply-target changes made while the request was pending. */
-    const sameDraft = () => current.current.projectId === projectId && draftSource.getSnapshot().draft === content && current.current.replyId === replyTo?.messageId;
+    const sameDraft = () => current.current.projectId === projectId && draftSource.getSnapshot() === snapshot &&
+      draftSource.getDelivery().replyTo === replyTo && draftSource.getDelivery().attachments === attachments;
     setComposerFailure(undefined);
     // Slash-prefixed text is ordinary chat. Only Reply carries an existing Task's typed context.
     const message = content;
     const mentions = draftMentions.filter((mention) => message.slice(mention.start, mention.end) === `@${mention.label}`);
+    const validMentions = () => replyTo !== undefined || mentions.every(mention => !current.current.consultants ||
+      current.current.consultants.some(agent => agent.id === mention.agentId && agent.name === mention.label));
+    if (!validMentions()) { setComposerFailure("The team changed. Remove or reselect the outdated mentions."); return; }
+    if (chatAttachments.invalid || (replyTo && chatAttachments.pending.length > 0)) return;
     let metadata: HumanChatMetadata = replyTo !== undefined || mentions.length === 0 ? {} : { mentions };
     if (
       !canSend ||
@@ -60,7 +69,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
       sending || busy.current ||
       chatAttachments.uploading
     ) return;
-    if (!sameDraft() || !current.current.canSend || current.current.projectSuspended) return;
+    if (!mounted.current || !sameDraft() || !validMentions() || !current.current.canSend || current.current.projectSuspended) return;
     // ADR-360 step 2: a message about the design in view saves the human's edits first, so the Agent reads what they see.
     if (replyTo === undefined && designIncluded) {
       busy.current = true; setSending(true);
@@ -69,7 +78,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
       catch { prepared = { refused: "Your design edits could not be saved. Try again." }; }
       finally { busy.current = false; setSending(false); }
       if ("refused" in prepared) { if (sameDraft()) setComposerFailure(prepared.refused); return; }
-      if (!sameDraft() || !current.current.canSend || current.current.projectSuspended) return;
+      if (!mounted.current || !sameDraft() || !validMentions() || !current.current.canSend || current.current.projectSuspended) return;
       // ADR-498: the Preview names the running app's page and the element pointed at instead of a design.
       metadata = "preview" in prepared ? { ...metadata, preview: prepared.preview } : { ...metadata, design: prepared.focus };
     }
@@ -78,13 +87,13 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
       // Retrying an uncertain send keeps the originally addressed attempt and action,
       // even if Stop changed the live projection before the response arrived.
       // Explicit Stop and redirect is a new human command when Send was only steering.
-      if (pendingInput.current?.fingerprint === fingerprint && (mode === "steer" || pendingInput.current.metadata.agentInput?.mode === mode)) metadata = pendingInput.current.metadata;
+      if (attempts.input?.fingerprint === fingerprint && (mode === "steer" || attempts.input.metadata.agentInput?.mode === mode)) metadata = attempts.input.metadata;
       else {
         if (mode === "redirect" && activeAgentAttempt === undefined) return;
         if (activeAgentAttempt !== undefined) metadata = { ...metadata, agentInput: { mode,
           agentId: activeAgentAttempt.agentId, agentAttemptId: activeAgentAttempt.agentAttemptId,
           expectedVersion: activeAgentAttempt.version } };
-        pendingInput.current = { fingerprint, metadata };
+        attempts.input = { fingerprint, metadata };
       }
     } else if (mode === "redirect") return;
     busy.current = true; setSending(true);
@@ -95,8 +104,10 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
         const { agentId, workItemId: selectedId } = replyTo;
         const description = content.trim();
         const fingerprint = JSON.stringify([projectId, agentId, description, selectedId, replyTo?.messageId]);
-        if (pending.current?.fingerprint !== fingerprint) {
+        if (attempts.pending?.fingerprint !== fingerprint) {
           const context = await port.load(projectId);
+          if (!mounted.current || !sameDraft()) return;
+          if (context.projectId !== projectId) throw new Error("Reopen the project to check this Task before replying.");
           if (!context.active) throw new Error("Resume the project before sending a follow-up.");
           if (context.followupTargets === undefined) throw new Error("Task follow-ups are unavailable in this connection.");
           const targets = context.followupTargets.find((entry) => entry.agentId === agentId);
@@ -104,7 +115,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
           if (task === undefined) {
             throw new Error("This Task is no longer available for a reply to its original owner. Review its current state in Work.");
           }
-          pending.current = { fingerprint, projectRevision: context.projectRevision, idempotencyKey: `human-followup:${crypto.randomUUID()}`,
+          attempts.pending = { fingerprint, projectRevision: context.projectRevision, idempotencyKey: `human-followup:${crypto.randomUUID()}`,
             replyToMessageId: replyTo.messageId,
             decision: { kind: "conversation", reply: description, consultantResponses: [{ clientRef: "followup", agentId,
               workItemId: task.workItemId, expectedVersion: task.expectedVersion }] },
@@ -112,28 +123,26 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
               taskReference: { workItemId: task.workItemId, expectedVersion: task.expectedVersion,
                 sourceMessageId: replyTo.messageId } } }) };
         }
-        if (!sameDraft() || !current.current.canSend || current.current.projectSuspended) return;
-        const attempt = pending.current;
-        if (attempt.question?.kind === "followup" && chatAttachments.pending.length > 0) throw new Error("Task replies currently take text instructions. Remove the attached files before sending.");
+        if (!mounted.current || !sameDraft() || !validMentions() || !current.current.canSend || current.current.projectSuspended) return;
+        const attempt = attempts.pending;
         if (attempt.question !== undefined) {
           const sent = await commands.sendMessage(description, chatAttachments.pending.map(({ attachmentId }) => attachmentId), { humanCommand: attempt.question });
           if (!sent) return;
-          pending.current = undefined;
+          attempts.pending = undefined;
           if (sameDraft()) {
-            setDraft(""); setReplyTarget(undefined); chatAttachments.clear();
+            setDraft(""); draftSource.patchDelivery({ replyTo: undefined }); chatAttachments.clear();
           }
           return;
         }
-        if (chatAttachments.pending.length > 0) throw new Error("Task continuation takes text instructions. Remove the attached files before sending.");
         const result = await port.submit(projectId, attempt.projectRevision, attempt.decision, attempt.idempotencyKey,
           ...(attempt.replyToMessageId === undefined ? [] : [attempt.replyToMessageId]));
-        pending.current = undefined;
+        attempts.pending = undefined;
         const refused = result.receipts.find((receipt) => receipt.status === "rejected");
         if (refused !== undefined || !result.receipts.some((receipt) => receipt.action === "consultantResponse" && receipt.status === "committed")) {
           throw new Error(`Follow-up was not applied${refused?.reasonCode ? ` (${refused.reasonCode})` : ""}. Review the Task's current state before sending again.`);
         }
         if (sameDraft()) {
-          setDraft(""); setReplyTarget(undefined);
+          setDraft(""); draftSource.patchDelivery({ replyTo: undefined });
         }
         return;
       }
@@ -144,7 +153,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
               message,
               chatAttachments.pending.map(({ attachmentId }) => attachmentId),
             ));
-      if (sent) { pendingInput.current = undefined; setDesignLeftOut(undefined); }
+      if (sent) { attempts.input = undefined; setDesignLeftOut(undefined); }
       if (sent && sameDraft()) {
         setDraft("");
         chatAttachments.clear();

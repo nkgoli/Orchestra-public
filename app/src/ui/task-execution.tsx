@@ -68,18 +68,19 @@ export function TaskAge({ timing, className }: { readonly timing: TaskTiming; re
   </time>;
 }
 
-const PHASES: Record<NonNullable<AgentActivityTask["executionPhase"]>, readonly [string, string]> = {
-  localModel: ["Queued", "Local model busy. The turn starts when it’s free."],
-  resource: ["Queued", "Waiting for another turn to release a shared resource."],
-  preparing: ["Preparing", "Orchestra is preparing the Task for the subagent."],
-  starting: ["Starting", "Waiting for the subagent’s runtime to start."],
-  recovering: ["Recovering", "Orchestra is recovering this turn automatically."],
-  stopping: ["Stopping", "Waiting for the current turn to stop."],
-  paused: ["Paused", "In chat, open All agents and resume this subagent in Details."],
-  profilePaused: ["Paused", "Resume the profile from the agent’s activity to continue."],
-  managerReview: ["Awaiting review", "The Agent needs to accept the result or request changes."],
-  needsYou: ["Needs input", "Automatic recovery is exhausted. Choose how to continue in chat."],
-};
+/** Chat label, description, and the matching live filter / board column. */
+const PHASES = {
+  localModel: ["Queued", "Local model busy. The turn starts when it’s free.", "queued"],
+  resource: ["Queued", "Waiting for another turn to release a shared resource.", "queued"],
+  preparing: ["Preparing", "Orchestra is preparing the Task for the subagent.", "starting"],
+  starting: ["Starting", "Waiting for the subagent’s runtime to start.", "starting"],
+  recovering: ["Recovering", "Orchestra is recovering this turn automatically.", "recovering"],
+  stopping: ["Stopping", "Waiting for the current turn to stop.", "stopping"],
+  paused: ["Paused", "This subagent is paused. Resume to continue with its saved work.", "paused"],
+  profilePaused: ["Paused", "Resume the profile to continue all its Tasks.", "paused"],
+  managerReview: ["Awaiting review", "The Agent needs to accept the result or request changes.", "inReview"],
+  needsYou: ["Needs input", "Automatic recovery has stopped. Choose how to continue.", "waitingOnYou"],
+} as const satisfies Record<NonNullable<AgentActivityTask["executionPhase"]>, readonly [string, string, string]>;
 
 /**
  * Labels describe projected execution, a recorded wait, an open report or prerequisites, and lifecycle separately: an assigned
@@ -98,6 +99,19 @@ export function taskStatus(task: AgentActivityTask): string {
     : task.retry !== undefined ? "Retry available"
     : "Assigned";
   return task.attention === "NORMAL" || ATTENTION[task.attention] === execution ? execution : `${execution} · ${ATTENTION[task.attention]}`;
+}
+
+/** Plan and Work group the same activity Chat displays. A held slot is not a running turn. */
+export function taskExecutionGroup(task: AgentActivityTask) {
+  if (task.executionPhase !== undefined) return PHASES[task.executionPhase][2];
+  if (task.execution !== undefined) return task.execution;
+  if (task.wait?.kind === "USER_INPUT" || task.wait?.kind === "APPROVAL") return "waitingOnYou";
+  if ((task.wait === undefined && task.report?.kind === "blocked") || task.attention === "BLOCKED") return "blocked";
+  if (task.wait !== undefined || task.report !== undefined) return "waiting";
+  if (task.state === "VERIFYING" || task.state === "RESOLVED") return "inReview";
+  if (task.waitingFor !== undefined) return "waiting";
+  if (task.retry !== undefined) return "retry";
+  return "assigned";
 }
 
 /** The status's tone: a running Task spins; a blocker is urgent, a question asks, everything else waits. */
@@ -128,6 +142,6 @@ export function taskLine(task: AgentActivityTask): string | undefined {
   if (task.state === "RESOLVED") return "The result is ready for review.";
   const [first, ...rest] = task.waitingFor ?? [];
   if (first !== undefined) return `Starts after ${prerequisiteText(first)}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
-  if (task.retry !== undefined) return "Open this agent’s activity to retry with the saved work.";
+  if (task.retry !== undefined) return "Retry with the same subagent and its saved work.";
   return undefined;
 }

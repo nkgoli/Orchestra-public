@@ -12,7 +12,7 @@ import { agentRoleLabel } from "../core/project-team.js";
 /** UI-106/155/157: local navigation over bounded, service-projected team portraits; ADR-353 export and import of whole projects. */
 export function RecentProjects({ projects, loadedProjectId, projectSuspended, projectResuming,
   onSelectProject, onResumeProject, onDeleteProject, onOpenChange, projectArchive,
-  open: controlledOpen,
+  open: controlledOpen, onNeedsYou,
 }: {
   readonly projects: readonly ProjectSummary[];
   readonly loadedProjectId: string | undefined;
@@ -23,6 +23,7 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
   readonly onDeleteProject: ((project: ProjectSummary) => Promise<boolean>) | undefined;
   readonly onOpenChange: ((open: boolean) => void) | undefined;
   readonly open?: boolean;
+  readonly onNeedsYou?: () => void;
   /** ADR-353: present when this shell has native file dialogs. */
   readonly projectArchive?: ProjectArchiveControls;
 }) {
@@ -61,6 +62,8 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
       <div className="factory-recents__head">
         <div className="factory-recents__toolbar">
           <span className="factory-recents__eyebrow">Recent projects</span>
+          {onNeedsYou && <button type="button" disabled={busy} className="factory-recents__import"
+            onClick={() => choose(onNeedsYou)}>Needs you</button>}
           {projectArchive !== undefined && <button type="button" className="factory-recents__import" disabled={busy}
             onClick={archive.startImport}><FactoryIcon name="import" />Import a project file</button>}
         </div>

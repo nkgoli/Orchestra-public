@@ -108,7 +108,9 @@ The picture shows the page as it loads at that address, not what you did to it. 
 
 ## Deliverables and evidence
 
-Not every result is code.
+Open **View → Work**, expand a request and select **View results**. Choose a Task to open its details, or expand **Owner’s report** to read the summary. Open a check to inspect its evidence. Files and screenshots are linked to the submission when available.
+
+The view separates checks reported by the owner from checks Orchestra recorded. Earlier evidence can be outdated when the source changes. A local merge alone leaves push and deployment unconfirmed.
 
 - A report, an image or an exported file appears as a delivery card in Project Chat. Find it later under **Artifacts → Deliverables**.
 - Check results and other proof appear under **Artifacts → Evidence**.

@@ -15,6 +15,9 @@ interface ProjectToolPermissionOwner {
 export type ProjectToolPermission = NativeToolPermission & ProjectToolPermissionOwner & {
   readonly approveForTurn?: true;
 };
+/** Minimal pending permission metadata. Commands, paths and file previews stay on the original card. */
+export type ProjectToolPermissionSummary = Pick<ProjectToolPermission,
+  "permissionId" | "tool" | "expiresAt" | "autoApproveAt" | "agentId" | "workItemId">;
 export interface ProjectToolAutoApproval extends ProjectToolPermissionOwner {
   readonly permissionId: string;
 }
@@ -36,3 +39,19 @@ export function isToolPermissionDecision(value: unknown): value is ToolPermissio
 export function parseNativeToolPermission(value: unknown): NativeToolPermission;
 export function parseProjectToolPermissions(value: unknown): readonly ProjectToolPermission[];
 export function parseProjectToolPermissionState(value: unknown): ProjectToolPermissionState;
+
+/** Address only. Opening an inbox item never carries a decision or permission payload. */
+export interface ProjectDecision {
+  readonly kind: "review" | "proposal" | "question" | "takeover" | "task" | "recovery" | "permission";
+  readonly id: string;
+  readonly title: string;
+  readonly owner?: string;
+  readonly deadline?: string;
+  readonly expires?: true;
+}
+export interface ProjectDecisionInbox {
+  readonly projectId: string;
+  readonly paused: boolean;
+  readonly items: readonly ProjectDecision[];
+}
+export function parseProjectDecisionInbox(value: unknown, projectId: string): ProjectDecisionInbox;

@@ -24,10 +24,12 @@ export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceT
   const detail = panel && detailAvailable;
   const memory = detail && (tab === "memory" || tab === "memoryRecord");
   const cards = panel && channel !== "team" && channel !== "chatroom";
+  // Work can stay open alongside a team conversation. Its results still need the exact Output references.
+  const results = detail && (tab === "work" || tab === "workItem");
   const closedCount = projection.workHierarchy?.closedTaskCount;
   // An older service returns both histories with every snapshot.
   const scoped = closedCount !== undefined;
-  const workHistory = scoped && ((detail && (tab === "work" || tab === "workItem")) || (workspace && sidebar.planActive));
+  const workHistory = scoped && (results || (workspace && sidebar.planActive));
   const conversation = workspace && !sidebar.chatHidden && !(sidebar.canvasMode && sidebar.plan.dock.hidden);
   const activity = channel === "agent" || channel === "pair" || (showProvisional && (channel === "team" || channel === "command"));
   const agentHistory = scoped && (teamSetup || (conversation && activity));
@@ -35,11 +37,12 @@ export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceT
   useEffect(() => {
     observe?.(project, [
       ...(memory ? ["memory" as const] : []),
-      ...(cards ? ["review" as const, "output" as const] : []),
+      ...(cards ? ["review" as const] : []),
+      ...(cards || results ? ["output" as const] : []),
       ...(workHistory ? ["workHistory" as const] : []),
       ...(agentHistory ? ["agentHistory" as const] : []),
     ]);
-  }, [project, memory, cards, workHistory, agentHistory, observe]);
+  }, [project, memory, cards, results, workHistory, agentHistory, observe]);
 
   return {
     loadingClosedTasks: (closedCount ?? 0) > 0 && !projection.loadedViews?.some(view => view === "workHistory"),

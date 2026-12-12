@@ -4,7 +4,7 @@ import type { ChatHistoryPage } from "../core/chat-activity.js";
 import { ApplicationMenuBar } from "./ApplicationMenuBar.js";
 import { ExpandableText } from "./ExpandableText.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
-import { useHumanChatDraft, useOpeningDraftFocus, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { needsFullComposer, useHumanChatDraft, useOpeningDraftFocus, type HumanChatDraftSource } from "./human-chat-draft.js";
 import { WorkspaceViewTabs } from "./WorkspaceViewTabs.js";
 import "./project-opening.css";
 
@@ -54,11 +54,13 @@ export function ProjectOpeningChat({ draftSource, messages, children, onSend, on
 
 /** Subscribe only the input to keystrokes while the initial conversation remains on screen. */
 function OpeningComposer({ draftSource, statusId, onSend, sending }: Pick<OpeningChatProps, "draftSource" | "onSend"> & { statusId: string; sending: boolean }) {
-  const { draft } = useHumanChatDraft(draftSource, "");
+  const restoring = draftSource && needsFullComposer(draftSource);
+  const available = restoring ? undefined : draftSource;
+  const { draft } = useHumanChatDraft(available, "");
   const input = useRef<HTMLTextAreaElement>(null);
-  useOpeningDraftFocus(draftSource, input, true);
+  useOpeningDraftFocus(available, input, true);
   const submit = () => {
-    const text = draftSource?.getSnapshot().draft;
+    const text = available?.getSnapshot().draft;
     if (!onSend || !text?.trim() || sending) return;
     onSend(text);
   };
@@ -66,10 +68,10 @@ function OpeningComposer({ draftSource, statusId, onSend, sending }: Pick<Openin
     <div className="factory-chat__composer-row">
       <button type="button" className="factory-chat__attach-button" disabled aria-label="Attach files"><FactoryIcon name="plus" size={22} /></button>
       <textarea ref={input} aria-label="Message Project Chat" aria-describedby={statusId} rows={1}
-        placeholder="Message #Project Chat" disabled={draftSource === undefined} value={draft}
+        placeholder={restoring ? "Restoring your draft…" : "Message #Project Chat"} disabled={!available} value={draft}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); }
-        }} onChange={event => draftSource?.change(event.currentTarget.value)} />
+        }} onChange={event => available?.change(event.currentTarget.value)} />
       <button type="button" className="factory-chat__send-button" disabled={!onSend || sending || !draft.trim()} onClick={() => void submit()} aria-label="Send"><FactoryIcon name="send" /></button>
     </div>
   </div>;
