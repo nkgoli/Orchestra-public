@@ -44,8 +44,7 @@ export function PlanUsageMeters({ name, usage }: { readonly name: string; readon
         </p>
       )}
       <p className="factory-settings__plan-usage-note">
-        As {name} last reported, <time dateTime={usage.observedAt}>{resetText(usage.observedAt)}</time>. Orchestra only shows
-        these numbers.
+        Last reported by {name} at <time dateTime={usage.observedAt}>{resetText(usage.observedAt)}</time>.
       </p>
     </section>
   );

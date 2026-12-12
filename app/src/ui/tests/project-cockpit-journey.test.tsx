@@ -806,7 +806,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     await act(async () => { renderCockpit({ commands: api, projection: active, initialWorkspacePresentation: workspacePresentation }); await vi.dynamicImportSettled(); });
     await act(async () => { await vi.dynamicImportSettled(); });
     const input = container.querySelector<HTMLTextAreaElement>("#manager-message")!;
-    expect(button("Stop and redirect").disabled).toBe(true);
+    expect(container.querySelector(".factory-chat__redirect")).toBeNull();
     act(() => setTextArea(input, "Keep the edits and fix the failing test."));
     await act(async () => button("Stop and redirect").click());
     const expected = ["Keep the edits and fix the failing test.", [], { agentInput: {

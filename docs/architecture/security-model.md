@@ -56,7 +56,7 @@ Thick arrows cross a boundary you control: data goes to a provider, server or co
 
 Agents run as your Windows user, inside the project's checkouts. Treat them like a collaborator with access to your account: connect providers and tools you trust, and keep secrets out of project files.
 
-- **Permission requests.** When a runtime asks for permission to use a tool, Orchestra shows you the tool, plus the command and working folder when provided. You choose **Allow once**, **Deny** or, when offered, **Approve for me**, which covers the rest of that agent's Task turn.
+- **Permission requests.** When a runtime asks for permission to use a tool, Orchestra shows you the tool, plus the command and working folder when provided. You choose **Allow once**, **Deny** or, when offered, **Allow this turn**, which covers the rest of that agent's Task turn. [Project approval](../guides/working-with-the-agent.md#tool-permissions) applies to eligible tool requests across Tasks and stays on until you turn it off.
 - **Process supervision.** Agent processes run in Windows job objects. Stopping a Task or closing Orchestra ends every process it started.
 - **Credential scrubbing.** The launchers of the bundled tools remove provider and Orchestra credentials from the environment before the tool's own code loads.
 - **Workspace scope.** The bundled Semgrep scans only inside the Task's workspace and refuses paths outside it.

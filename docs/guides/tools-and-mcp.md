@@ -79,7 +79,7 @@ Claude Code and Codex bring MCP servers and connectors from their own settings. 
 
 - **The Agent and subagents** get the tools their role and Task need. A subagent sees design, research and image tools only when its Task needs them.
 - **Desktop control** is for the Agent's project work and subagents; the human-facing conversation gets none.
-- **Permissions.** When a tool call needs your approval, you choose **Allow once**, **Deny** or, when offered, **Approve for me**.
+- **Permissions.** When a tool call needs your approval, you choose **Allow once**, **Deny** or, when offered, **Allow this turn**. To [approve eligible requests across Tasks](working-with-the-agent.md#tool-permissions), open **Approve for me** in Project Chat.
 
 ## Related
 

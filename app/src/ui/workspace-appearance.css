@@ -233,6 +233,7 @@
 .workspace-toolbar__actions > button:disabled { opacity: .45; cursor: default; }
 .workspace-toolbar .factory-chat__view-menu > div,
 .plan-dock__views .factory-chat__view-menu > div { right: 0; left: auto; }
+.factory-workspace .factory-chat { min-height: 0; }
 .factory-workspace .factory-chat__timeline {
   padding: 24px max(var(--factory-chat-content-inline-gutter), calc((100% - var(--factory-chat-content-max-width)) / 2)) 28px;
 }
@@ -269,26 +270,68 @@
  */
 .factory-workspace .factory-chat__composer {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  container: composer / inline-size;
+  grid-template-columns: 32px minmax(0, 1fr) auto 32px;
   align-items: end;
   width: min(var(--factory-chat-content-max-width), calc(100% - var(--factory-chat-content-inline-gutter) - var(--factory-chat-content-inline-gutter)));
   margin: 6px auto 14px;
-  padding: 6px 10px 8px;
+  padding: 10px 10px 8px;
   border: 1px solid var(--o-reading-line);
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--o-surface);
   box-shadow: 0 2px 5px rgb(0 0 0 / 4%);
 }
 .factory-workspace .factory-chat__composer:focus-within { border-color: var(--o-line-strong); box-shadow: 0 0 0 2px color-mix(in srgb, var(--o-focus) 12%, transparent); }
-.factory-workspace .factory-chat__composer-row { display: contents; }
+.factory-workspace .factory-chat__composer-row, .factory-chat__approval-slot { display: contents; }
+.factory-workspace .factory-chat__composer .factory-chat__context {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+  max-height: min(26vh, 192px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.factory-workspace .factory-chat__context:empty { display: none; }
+/* Keep filenames and Remove in reach even with a tall image, a reply and a design reference. */
+.factory-chat__context .chat-attachment-preview {
+  padding: 5px 6px;
+  gap: 8px;
+  border-radius: 10px;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+}
+.factory-chat__context .chat-attachment-preview__icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  color: var(--o-accent);
+}
+.factory-chat__context .chat-attachment-preview.is-preview-ready {
+  grid-template-areas: "media details remove";
+  min-width: min(210px, 100%);
+  width: fit-content;
+}
+.factory-chat__context .chat-attachment-preview__media {
+  width: 34px;
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 6px;
+}
+.factory-chat__context .chat-attachment-preview.is-preview-ready .chat-attachment-preview__details { padding: 0; }
+.factory-chat__context .chat-attachment-preview.is-preview-ready .chat-attachment-preview__remove { margin-right: 0; }
 .factory-workspace .factory-chat__composer .agent-mention-composer { grid-column: 1 / -1; grid-row: 3; }
 .factory-workspace .factory-chat__composer .agent-mention-composer textarea,
-.factory-workspace .factory-chat__composer .agent-mention-composer__overlay { min-height: 30px; padding: 5px 2px 4px; font-family: var(--o-font-text); font-size: 14px; }
+.factory-workspace .factory-chat__composer .agent-mention-composer__overlay { min-height: 44px; padding: 3px 5px 8px; font-family: var(--o-font-text); font-size: 15px; }
 .factory-workspace .factory-chat__composer .human-command-error { grid-column: 1 / -1; grid-row: 6; }
-.factory-workspace .factory-chat__redirect { grid-column: 1 / -1; grid-row: 5; justify-self: end; }
+.factory-workspace .factory-chat__redirect { grid-column: 3; grid-row: 4; align-self: center; margin-inline: 6px 10px; }
+.factory-workspace .factory-chat__composer .factory-chat__redirect button { font-weight: 500; border-radius: 16px; }
+.factory-workspace .factory-chat__redirect button:hover:not(:disabled) { background: var(--o-hover-surface); }
+@container composer (max-width: 465px) {
+  .factory-workspace .factory-chat__redirect { grid-column: 1 / -1; grid-row: 5; justify-self: end; margin: 6px 0 0; }
+}
 .factory-workspace .factory-chat__redirect button, .factory-workspace .agent-input-delivery button { padding: 4px 8px; min-height: 28px; border: 1px solid var(--o-reading-line); border-radius: 6px; background: var(--o-surface); color: var(--o-reading-ink); font-size: 12px; }
 .agent-input-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 8px; color: var(--o-reading-muted); }
-.factory-workspace .factory-chat__composer .human-task-reply { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 6px; font-size: 12px; color: var(--o-reading-muted); overflow-wrap: anywhere; }
+.factory-workspace .factory-chat__composer .human-task-reply { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 6px; font-size: 12px; color: var(--o-reading-muted); overflow-wrap: anywhere; }
 .human-task-reply > span { flex: 1 1 260px; min-width: 0; }
 .chat-reply-preview { display: flex; gap: 10px; min-width: 0; margin: 0 0 10px; padding: 9px 12px; border-left: 3px solid var(--o-focus); border-radius: 4px 8px 8px 4px; background: color-mix(in srgb, var(--o-surface) 75%, transparent); color: var(--o-reading-ink); font-family: var(--o-font-text); text-align: left; }
 .chat-reply-preview__body { flex: 1; min-width: 0; }
@@ -303,7 +346,7 @@
 .chat-reply-preview__attachment .chat-attachment-preview__details { display: none; }
 .factory-workspace .human-task-reply button, .factory-workspace .task-update__reply { flex: none; padding: 4px 8px; min-height: 28px; border: 1px solid var(--o-reading-line); border-radius: 6px; background: var(--o-surface); color: var(--o-reading-ink); font-size: 12px; }
 /* ADR-360 step 2: the design in view, which the next message names for the Agent, and the design a message named. */
-.factory-workspace .factory-chat__composer .design-in-view { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 12px; color: var(--o-reading-muted); overflow-wrap: anywhere; }
+.factory-workspace .factory-chat__composer .design-in-view { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; font-size: 12px; color: var(--o-reading-muted); overflow-wrap: anywhere; }
 .design-in-view > span { flex: 1 1 auto; min-width: 0; }
 .design-in-view strong { color: var(--o-reading-ink); font-weight: 600; }
 .factory-workspace .design-in-view button { flex: none; padding: 2px 8px; min-height: 24px; border: 1px solid var(--o-reading-line); border-radius: 6px; background: var(--o-surface); color: var(--o-reading-ink); font-size: 12px; }
@@ -313,14 +356,15 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
 .factory-workspace .factory-chat__readonly { flex-wrap: wrap; align-items: center; gap: 10px; }
 .factory-workspace .factory-chat__readonly button { flex: none; }
 .factory-workspace .factory-chat__composer .factory-chat__attach-button,
-.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-row: 4; min-width: 28px; width: 28px; height: 28px; min-height: 28px; border-radius: 50%; }
+.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-row: 4; min-width: 32px; width: 32px; height: 32px; min-height: 32px; border-radius: 50%; align-self: center; }
 .factory-workspace .factory-chat__composer .factory-chat__attach-button { grid-column: 1; color: var(--o-reading-muted); }
-.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-column: 3; background: var(--o-reading-ink); color: var(--o-reading-bg); }
-.factory-workspace .factory-chat__send-button > svg { transform: rotate(-90deg); }
+.factory-workspace .factory-chat__composer .factory-chat__attach-button:hover:not(:disabled) { background: var(--o-hover-surface); color: var(--o-reading-ink); }
+.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-column: 4; background: var(--o-reading-ink); color: var(--o-reading-bg); }
+.factory-workspace .factory-chat__send-button:not([aria-busy="true"]) > svg { transform: rotate(-90deg); }
 .factory-workspace .factory-chat__composer .factory-chat__send-button:disabled { background: var(--o-surface-soft); color: var(--o-ink-muted); }
-/* P10COMPOSER-01: the toolbar holds the project folder; its menu opens above the box. */
-.factory-workspace .factory-chat__composer .factory-chat__tools { grid-column: 2; grid-row: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 0 2px; min-width: 0; align-self: center; }
-.factory-workspace .factory-chat__composer .factory-chat__pending-attachments { grid-column: 1 / -1; grid-row: 2; }
+/* Keep the approval control and folder picker beside Attach, independent of the message draft. */
+.factory-workspace .factory-chat__composer .factory-chat__tools { grid-column: 2; grid-row: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 0 3px; min-width: 0; align-self: center; }
+.factory-workspace .factory-chat__composer :is(button, summary):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
 .factory-workspace :is(.factory-chat__communication-status, .chat-progress) { color: var(--o-reading-muted); }
 .factory-workspace .factory-chat__communication-status--ready { color: var(--o-positive); }
 .factory-workspace .factory-chat__communication-status--failed { color: var(--o-danger); }

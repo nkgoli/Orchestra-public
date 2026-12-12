@@ -53,7 +53,7 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     expect(step.textContent).not.toContain("Approve for me");
     secondPromptWaiting = true;
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-    const approve = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Approve for me");
+    const approve = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Allow this turn");
     expect(approve?.classList.contains("action-flyout__primary")).toBe(true);
     expect(step.textContent).not.toContain("Approve for this project");
     expect(step.querySelector("time")?.dateTime).toBe(autoApproveAt);
@@ -92,7 +92,7 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     eligible = true;
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
     expect(button("Deny")).toBeDefined();
-    expect(button("Approve for me")).toBeDefined();
+    expect(button("Allow this turn")).toBeDefined();
     expect(step.textContent).toContain("even after a restart");
     expect(fetch.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
     // A poll may still have the old request and version when a project-wide approval takes effect.

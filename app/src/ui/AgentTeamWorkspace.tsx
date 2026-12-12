@@ -629,6 +629,7 @@ export function AgentTeamWorkspace({
         key={chatPositionKey}
         scrollRestoration={{ key: chatPositionKey, positions: chatScrollPositions.current }}
         channelTitle={channelTitle}
+        projectName={projectName}
         selectedAgent={selectedAgent}
         manager={manager}
         consultants={consultants}

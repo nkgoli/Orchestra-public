@@ -1,5 +1,7 @@
 /** Display native requests as inert text and expose turn and project approval controls. */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import type { ProjectToolApproval, ProjectToolAutoApproval, ProjectToolPermission, ToolPermissionDecision } from "@orchestra/schemas/wire/tool-permissions";
 import { ToolPermissionsClient } from "../client/tool-permissions.js";
 import { teamAgentLabel } from "../core/subagent.js";
@@ -11,7 +13,9 @@ import "./native-tool-permission.css";
 const EMPTY: readonly ProjectToolPermission[] = [];
 const NO_AUTO_APPROVALS: readonly ProjectToolAutoApproval[] = [];
 
-export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks }: {
+export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks, approvalSlot, projectName }: {
+  readonly approvalSlot?: HTMLDivElement | null;
+  readonly projectName?: string | undefined;
   readonly bootstrap: ConnectionBootstrap;
   readonly projectId: string;
   readonly agents: readonly { readonly id: string; readonly name: string }[];
@@ -23,9 +27,11 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   const [requests, setRequests] = useState(EMPTY);
   const [autoApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
   const [projectApproval, setProjectApproval] = useState<ProjectToolApproval>();
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [sending, setSending] = useState<string>();
   const [error, setError] = useState<string>();
+  const [projectError, setProjectError] = useState<string>();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const answered = useRef(new Set<string>());
   const reload = useRef<(() => Promise<void>) | undefined>(undefined);
@@ -48,6 +54,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
         const next = await client.list(AbortSignal.any([controller.signal, AbortSignal.timeout(6_000)]));
         if (controller.signal.aborted || refreshRequested) return;
         unavailable = next === undefined;
+        setRefreshFailed(false);
         const grant = next?.projectApproval;
         setProjectApproval(previous => previous && grant && previous.version >= grant.version ? previous : grant);
         const visible = (next?.requests ?? EMPTY).filter(request => !answered.current.has(request.permissionId));
@@ -59,7 +66,10 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
             request.autoApproveAt === visible[index]?.autoApproveAt &&
             request.approveForTurn === visible[index]?.approveForTurn) ? previous : visible);
       } catch {
-        if (!controller.signal.aborted && !refreshRequested) setRequests(EMPTY);
+        if (!controller.signal.aborted && !refreshRequested) {
+          setRequests(EMPTY);
+          setRefreshFailed(true);
+        }
       } finally {
         running = false;
         if (!unavailable && !controller.signal.aborted && visiblePage()) {
@@ -125,16 +135,17 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   async function changeProjectApproval(grant: ProjectToolApproval): Promise<void> {
     const controller = lifetime.current;
     if (controller === undefined || controller.signal.aborted || sending !== undefined) return;
+    if (refreshFailed) return;
     setSending("project");
-    setError(undefined);
+    setProjectError(undefined);
     try {
       const result = await client.setProjectApproval(!grant.enabled, grant.version,
         AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
       if (controller.signal.aborted) return;
-      if (result === "conflict") setError("Project approval changed elsewhere. Check the latest setting before trying again.");
+      if (result === "conflict") setProjectError("Project approval changed elsewhere. Check the latest setting before trying again.");
       else setProjectApproval(previous => previous !== undefined && previous.version > result.version ? previous : result);
     } catch {
-      if (!controller.signal.aborted) setError("Orchestra couldn’t confirm project approval. Check Settings → Tool approvals.");
+      if (!controller.signal.aborted) setProjectError("Orchestra couldn’t confirm project approval. Check Settings → Tool approvals.");
     } finally {
       if (!controller.signal.aborted) {
         setSending(undefined);
@@ -144,13 +155,22 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     }
   }
 
-  if (current === undefined && autoApprovals.length === 0 && !projectApproval?.enabled && error === undefined) return null;
+  // Share the existing permission subscription with the composer, even between requests.
+  // In history views without a composer, keep the ordinary project controls in the prompt.
+  const hasToolbar = approvalSlot != null && projectApproval !== undefined;
+  const promptError = error ?? (hasToolbar ? undefined : projectError);
+  const showPrompt = current !== undefined || autoApprovals.length > 0 || promptError !== undefined ||
+    (!hasToolbar && projectApproval?.enabled);
   const task = tasks?.find(item => item.id === current?.workItemId);
-  return (
-    <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
-      {projectApproval?.enabled && <div className="native-tool-permission__auto">
+  return <>
+    {hasToolbar && createPortal(<ProjectApprovalControl grant={projectApproval} projectName={projectName}
+      busy={sending !== undefined} saving={sending === "project"} unavailable={refreshFailed}
+      error={projectError} onDismiss={() => setProjectError(undefined)}
+      onChange={() => void changeProjectApproval(projectApproval)} />, approvalSlot)}
+    {showPrompt && <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
+      {!hasToolbar && projectApproval?.enabled && <div className="native-tool-permission__auto">
         <strong>Task tool auto-approval is on for this project</strong>
-        <button type="button" className="action-flyout__link" disabled={sending !== undefined}
+        <button type="button" className="action-flyout__link" disabled={sending !== undefined || refreshFailed}
           onClick={() => void changeProjectApproval(projectApproval)}>Stop project approval</button>
       </div>}
       {autoApprovals.map(approval => {
@@ -166,9 +186,9 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
             onClick={() => void decide(approval.permissionId, "stopAutoApproval")}>Stop auto-approval</button>
         </div>;
       })}
-      {current === undefined ? error !== undefined && <div role="status">
-        <span>{error}</span>
-        <button type="button" className="action-flyout__link" onClick={() => setError(undefined)}>Dismiss</button>
+      {current === undefined ? promptError !== undefined && <div role="status">
+        <span>{promptError}</span>
+        <button type="button" className="action-flyout__link" onClick={() => { setError(undefined); setProjectError(undefined); }}>Dismiss</button>
       </div> : <div role="group" aria-label="Tool permission request">
         <div className="action-flyout__bar">
           <strong className="action-flyout__peek">{teamAgentLabel(agents, current.agentId) ?? "Agent"} requests permission</strong>
@@ -185,7 +205,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
           <span className="native-tool-permission__detail">Working folder <code dir="ltr">{current.directory}</code></span>}
         {"command" in current && current.command !== undefined &&
           <pre className="native-tool-permission__command" dir="ltr" tabIndex={0}><code>{current.command}</code></pre>}
-        {error !== undefined && <p role="status">{error}</p>}
+        {promptError !== undefined && <p role="status">{promptError}</p>}
         <div className="action-flyout__actions">
           <time className="native-tool-permission__detail native-tool-permission__expiry"
             dateTime={current.autoApproveAt ?? current.expiresAt}>
@@ -197,20 +217,84 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
             disabled={sending !== undefined} onClick={() => void decide(current.permissionId, "allow")}>Allow once</button>
           {current.approveForTurn === true && <button type="button" className="action-flyout__primary" disabled={sending !== undefined}
             aria-describedby={autoScopeId}
-            onClick={() => void decide(current.permissionId, "allowTurn")}>Approve for me</button>}
+            onClick={() => void decide(current.permissionId, "allowTurn")}>Allow this turn</button>}
         </div>
         {current.approveForTurn === true && <span id={autoScopeId} className="native-tool-permission__detail">
-          Approve for me allows tool requests from this agent for the rest of this Task turn.
+          <strong>Allow this turn</strong> covers this agent’s tool requests for the rest of this Task turn.
         </span>}
-        {current.approveForTurn === true && projectApproval?.enabled === false &&
+        {!hasToolbar && current.approveForTurn === true && projectApproval?.enabled === false &&
           <div className="native-tool-permission__project">
             <span id={projectScopeId} className="native-tool-permission__detail">
               Automatically approve eligible tool requests for all agents across Tasks, even after a restart, until you turn it off.
             </span>
             <button type="button" className="action-flyout__link" aria-describedby={projectScopeId}
-              disabled={sending !== undefined} onClick={() => void changeProjectApproval(projectApproval)}>Approve for this project</button>
+              disabled={sending !== undefined || refreshFailed} onClick={() => void changeProjectApproval(projectApproval)}>Approve for this project</button>
           </div>}
       </div>}
-    </section>
-  );
+    </section>}
+  </>;
+}
+
+/** Only the switch changes permission. Opening the disclosure never grants access. */
+function ProjectApprovalControl({ grant, projectName, busy, saving, unavailable, error, onChange, onDismiss }: {
+  readonly onDismiss: () => void;
+  readonly unavailable: boolean;
+  readonly error: string | undefined;
+  readonly grant: ProjectToolApproval;
+  readonly projectName: string | undefined;
+  readonly busy: boolean;
+  readonly saving: boolean;
+  readonly onChange: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
+
+  const state = saving ? "Saving…" : unavailable ? "Checking…" : grant.enabled ? "On" : "Off";
+  return <div className="chat-approval" ref={root}
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+    }}
+    onKeyDown={event => {
+      if (open && event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    }}>
+    <button ref={trigger} className="chat-approval__trigger" type="button" data-enabled={!unavailable && grant.enabled}
+      aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-label={`Approve for me, project approval ${state.toLowerCase()}`}
+      title={error ?? `Project tool approval · ${state}`} onClick={() => setOpen(value => !value)}>
+      {saving || unavailable ? <FactoryIcon name="clock" size={16} />
+        : grant.enabled && <FactoryIcon name="check" size={16} />}
+      <span>Approve for me</span><FactoryIcon name="chevronDown" size={16} />
+    </button>
+    {open && <div className="chat-approval__panel" id={id} role="group" aria-label="Project tool approvals" tabIndex={-1}>
+      <button type="button" role="switch" aria-checked={grant.enabled} aria-disabled={busy || unavailable}
+        aria-describedby={id + "-scope"} className="chat-approval__switch"
+        onClick={() => { if (!busy && !unavailable) onChange(); }}>
+        Approve for this project
+        <span aria-hidden="true">{state}</span>
+      </button>
+      <p id={id + "-scope"}>Automatically approve eligible tool requests from every Task agent in <strong>{projectName ?? "this project"}</strong>,
+        including pending requests. This stays on across restarts.</p>
+      <p>Release approvals stay with you.</p>
+      {unavailable ? <p role="status">Reconnecting to check the latest setting…</p> : error && <p role="status">{error}</p>}
+    </div>}
+    {!open && error && <div className="chat-approval__notice" role="status">
+      <span>{error}</span>
+      <button type="button" onClick={() => { onDismiss(); trigger.current?.focus(); }}
+        aria-label="Dismiss project approval notice"><FactoryIcon name="x" size={16} /></button>
+    </div>}
+  </div>;
 }
