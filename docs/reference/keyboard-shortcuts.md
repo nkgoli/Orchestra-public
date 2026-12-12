@@ -34,15 +34,27 @@ Press **Ctrl+K** anywhere in an open project to search conversations, Tasks and 
 | --- | --- |
 | `Ctrl+P` | Quick open: type a file name. Start with `#` to find a declaration, or `:` to go to a line. |
 | `Ctrl+Shift+F` | Search the project |
-| `Ctrl+S` | Save the current file |
+| `Ctrl+S` | Save the current file. If it changed on disk, **Compare versions** opens instead. |
+| `Ctrl+Z` | Undo, including a **Reload from disk** |
 | `F12` | Go to a definition |
 | `Tab` | Indent |
 | `Escape`, then `Tab` | Leave the editor and move focus on |
+
+## Review
+
+| Keys | Action |
+| --- | --- |
+| `Tab`, then arrow keys | In a diff, reach the line numbers and move between them |
+| `Enter` | Add a note on the selected line |
+| Arrow keys | In **Annotate**, move the cursor. Hold `Shift` to move one pixel. |
+| `Enter` | In **Annotate**, mark a corner. Two corners make a mark. |
 
 ## Panels and Settings
 
 | Keys | Action |
 | --- | --- |
 | `Delete` | Close the focused tab in the right panel |
-| `Escape` | Leave **Settings** and go back to the app |
+| `Ctrl+F` | Search Settings. While you edit a limit, it focuses the limits filter. |
+| `Enter` | In the Settings search, move to the selected category |
+| `Escape` | Leave **Settings** and go back to the app. In the Settings search, the first press clears the search. |
 | Arrow keys, `Home`, `End` | Move between tabs in a tab list |

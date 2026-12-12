@@ -71,8 +71,14 @@ No. They help with a new product or a large goal. A folder with existing code op
 **What happens if I don't answer the Agent?**
 After your wait time, 10 minutes by default, things go ahead under your standing default: a phase review is approved, a plan change accepted, a takeover allowed, and a question goes back to the Agent to decide. See [Recovery](concepts/recovery.md#when-you-dont-answer).
 
+**How do I see everything that's waiting on me?**
+Select **Needs you** in the sidebar or **Recents**. It lists what waits on you in every project, such as phase reviews, questions, takeovers and tool requests, earliest deadline first. Opening one shows its card in the project and doesn't answer it. See [Answer what waits on you](guides/working-with-the-agent.md#answer-what-waits-on-you).
+
 **What if a Task gets stuck?**
 Orchestra retries what it safely can, then names the next recovery step: retry, a fresh subagent of another model, the Agent's takeover with your permission, or a restart. See [Recovery](concepts/recovery.md).
+
+**Why did a Task take so long?**
+Open the Task in **View → Work** and select **Timing and helpers**. It splits the measured time into workspace preparation, model activity, waits for tools and permission, and helper turns. See [See where time went](guides/working-with-the-agent.md#see-where-time-went).
 
 **What happens when I close the window?**
 Orchestra hides in the tray and agents keep working. Use **Quit Orchestra** from the tray icon to exit. When you open a project again, it starts paused until you select **Resume**.
@@ -82,6 +88,9 @@ Yes, through a small gateway server you run. See [Phone access](guides/phone-acc
 
 **Do I have to approve every tool request?**
 No. **Allow this turn** covers one agent's current Task turn. For a project you trust, open **Approve for me** next to **+** in Project Chat and turn on **Approve for this project**: it approves eligible requests from every agent working on its Tasks until you turn it off. Release approvals stay with you. See [Tool permissions](guides/working-with-the-agent.md#tool-permissions).
+
+**How do I show the Agent exactly what to change?**
+In a Task's diff, add notes to the lines and select **Send review**: the Agent gets every note in one message. In Preview, select **Annotate** to mark up what's on screen and attach the picture to your message. See [Send one review across files](guides/review-and-ship.md#send-one-review-across-files) and [Annotate the visible Preview](guides/review-and-ship.md#annotate-the-visible-preview).
 
 **Can I script it?**
 The `orchestra` command shows status, chats with the Agent and runs your recovery commands. Add `--json` for scripts. See [Command line](reference/cli.md).
