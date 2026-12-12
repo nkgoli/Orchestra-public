@@ -496,6 +496,61 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
         expect(connectManaged.mock.lastCall![2]).not.toHaveProperty("experimentalContextManagement");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("ADR-496/UI-157: a Claude Code profile chooses its billing; clouds need their names and the API account its sign-in", async () => {
+        const accounts = (apiState: "signedIn" | "signedOut"): ProviderAccountProjection => ({ ...enabledModelAccounts,
+          runtimes: enabledModelAccounts.runtimes!.map((runtime) => runtime.runtimeKind === "claude-code-cli"
+            ? { ...runtime, apiAccount: { state: apiState, signIn: { state: "idle", actions: [apiState === "signedIn" ? "signOut" : "signIn"] } } }
+            : runtime) });
+        const typeInto = (label: string, value: string) => {
+          const input = [...container.querySelectorAll<HTMLLabelElement>(".factory-runtime-billing__fields label")]
+            .find((entry) => entry.textContent?.startsWith(label))!.querySelector("input")!;
+          act(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+        };
+        const connect = () => container.querySelector<HTMLButtonElement>(".factory-runtime-use-model")!;
+        const { connectManaged } = renderDialog([hosted("claude-code-cli", "ACP · Claude")], vi.fn(), accounts("signedOut"), "ready",
+          { runtimeKind: "claude-code-cli", configuredModel: "claude-sonnet-4-6" });
+        await act(async () => Promise.resolve());
+        expect(chosenValue("Claude Code billing"), "Claude Code's own sign-in is the default").toBe("subscription");
+
+        act(() => tapChoice("Claude Code billing", "anthropicApi"));
+        expect(connect().disabled, "API billing waits for its sign-in").toBe(true);
+        expect(container.querySelector(".factory-runtime-billing")!.textContent).toContain("Sign in for API billing in Settings → Agents → Claude Code first.");
+
+        act(() => tapChoice("Claude Code billing", "bedrock"));
+        expect(connect().disabled, "Bedrock needs its region").toBe(true);
+        typeInto("AWS region", "us-east-1");
+        typeInto("AWS profile", "work");
+        expect(connect().disabled).toBe(false);
+        act(() => connect().click());
+        expect(connectManaged.mock.lastCall![2]).toEqual(expect.objectContaining({ billing: { kind: "bedrock", region: "us-east-1", awsProfile: "work" } }));
+
+        act(() => tapChoice("Claude Code billing", "vertex"));
+        expect(connect().disabled, "Vertex needs its project").toBe(true);
+        typeInto("Google Cloud project ID", "Not A Project");
+        expect(connect().disabled).toBe(true);
+        typeInto("Google Cloud project ID", "acme-ai-prod");
+        act(() => connect().click());
+        expect(connectManaged.mock.lastCall![2]).toEqual(expect.objectContaining({ billing: { kind: "vertex", region: "us-east-1", projectId: "acme-ai-prod" } }));
+        expect(container.querySelector('input[type="password"]'), "no key is ever typed here").toBeNull();
+
+        renderDialog([hosted("claude-code-cli", "ACP · Claude")], connectManaged, accounts("signedIn"), "ready",
+          { runtimeKind: "claude-code-cli", configuredModel: "claude-sonnet-4-6", billing: { kind: "anthropicApi" } });
+        await act(async () => Promise.resolve());
+        expect(chosenValue("Claude Code billing"), "a saved choice is restored").toBe("anthropicApi");
+        act(() => connect().click());
+        expect(connectManaged.mock.lastCall![2]).toEqual(expect.objectContaining({ billing: { kind: "anthropicApi" } }));
+        act(() => tapChoice("Claude Code billing", "subscription"));
+        act(() => connect().click());
+        expect(connectManaged.mock.lastCall![2]).toEqual(expect.objectContaining({ billing: { kind: "subscription" } }));
+
+        renderDialog([hosted("codex-cli", "ACP · Codex")], connectManaged, enabledModelAccounts, "ready", { runtimeKind: "codex-cli" });
+        await act(async () => Promise.resolve());
+        expect(choiceGroup("Claude Code billing"), "only Claude Code bills another account").toBeNull();
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("ADR-119 binds a qualified exact provider profile without secret or login controls", async () => {
         const connectManaged = vi.fn();
         renderDialog(

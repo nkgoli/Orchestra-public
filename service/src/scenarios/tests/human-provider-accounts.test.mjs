@@ -13,6 +13,8 @@ import { verifyContract as verify5 } from "../../infrastructure/runtime/tests/pr
 import { verifyContract as verify6 } from "../../transport/tests/provider-account-routes.checks.mjs";
 import { verifyContract as verifyAgentSignIn } from "../../application/tests/agent-sign-in-service.checks.mjs";
 import { verifyContract as verifyAcpAgentSignIn } from "../../infrastructure/runtime/tests/acp-agent-sign-in.checks.mjs";
+import { verifyContract as verifyAgentBilling } from "../../domain/tests/agent-billing.checks.mjs";
+import { verifyContract as verifyTeamRoles } from "../../domain/tests/team-roles.checks.mjs";
 
 test("STAFF-101/FR-RUNTIME-002/005: human provider accounts and credentials", async (t) => {
   // Each checks module is its own subtest so one failure never hides the rest.
@@ -28,4 +30,6 @@ test("STAFF-101/FR-RUNTIME-002/005: human provider accounts and credentials", as
   await t.test("provider-account-routes", () => runContractModule(() => verify6()));
   await t.test("agent-sign-in-service", () => runContractModule(() => verifyAgentSignIn()));
   await t.test("acp-agent-sign-in", () => runContractModule(() => verifyAcpAgentSignIn()));
+  await t.test("agent-billing", () => runContractModule(() => verifyAgentBilling()));
+  await t.test("team-roles", () => runContractModule(() => verifyTeamRoles()));
 });

@@ -23,12 +23,27 @@ export const SIGN_IN_METHODS = Object.freeze({
 });
 
 /**
+ * ADR-496: the one method for each separate account. Claude Code's Anthropic Console sign-in bills the API; it runs with
+ * the account's own CLAUDE_CONFIG_DIR, so the usual sign-in is untouched.
+ */
+export const ACCOUNT_SIGN_IN_METHODS = Object.freeze({
+  claude: Object.freeze({ anthropicApi: Object.freeze({ id: "console-login", type: "terminal" }) }),
+});
+
+/** The method for this agent, or for one of its separate accounts; undefined when there is none. */
+export function expectedSignInMethod(agent, account) {
+  if (account === undefined) return SIGN_IN_METHODS[agent];
+  const methods = Object.hasOwn(ACCOUNT_SIGN_IN_METHODS, agent) ? ACCOUNT_SIGN_IN_METHODS[agent] : undefined;
+  return methods !== undefined && Object.hasOwn(methods, account) ? methods[account] : undefined;
+}
+
+/**
  * Find this agent's sign-in method among the connector's advertised `authMethods`. An agent method runs through
  * `authenticate`; a terminal method runs the connector again with exactly its advertised arguments. A terminal method
  * that sets environment variables, or whose arguments are not plain words, is not used.
  */
-export function signInMethod(agent, authMethods) {
-  const expected = SIGN_IN_METHODS[agent];
+export function signInMethod(agent, authMethods, account) {
+  const expected = expectedSignInMethod(agent, account);
   if (expected === undefined || !Array.isArray(authMethods)) return undefined;
   const method = authMethods.find((entry) => isRecord(entry) && entry.id === expected.id);
   if (method === undefined) return undefined;
@@ -166,11 +181,12 @@ export class Operation {
 }
 
 /** Run one sign-in through the connector. Resolves `{ state: "signedIn" }`; rejects with a bounded code. */
-export async function signIn({ agent, adapterEntry, environment, operation = new Operation(), spawnProcess = spawn }) {
+export async function signIn({ agent, account, adapterEntry, environment, operation = new Operation(), spawnProcess = spawn }) {
+  if (expectedSignInMethod(agent, account) === undefined) throw coded("AGENT_SIGN_IN_UNAVAILABLE");
   const connection = new ConnectorConnection(operation.track(startConnector(adapterEntry, environment, [], spawnProcess)));
   let method;
   try {
-    method = signInMethod(agent, (await initialize(connection))?.authMethods);
+    method = signInMethod(agent, (await initialize(connection))?.authMethods, account);
     if (method === undefined) throw coded("AGENT_SIGN_IN_UNAVAILABLE");
     if (method.kind === "agent") {
       await connection.request("authenticate", { methodId: method.methodId }).catch((error) => {
@@ -195,8 +211,8 @@ export async function signIn({ agent, adapterEntry, environment, operation = new
 }
 
 /** Sign out through the connector's ACP `logout`. Resolves `{ state: "signedOut" }`; rejects with a bounded code. */
-export async function signOut({ agent, adapterEntry, environment, operation = new Operation(), spawnProcess = spawn }) {
-  if (SIGN_IN_METHODS[agent] === undefined) throw coded("AGENT_SIGN_OUT_UNAVAILABLE");
+export async function signOut({ agent, account, adapterEntry, environment, operation = new Operation(), spawnProcess = spawn }) {
+  if (expectedSignInMethod(agent, account) === undefined) throw coded("AGENT_SIGN_OUT_UNAVAILABLE");
   const connection = new ConnectorConnection(operation.track(startConnector(adapterEntry, environment, [], spawnProcess)));
   try {
     const initialized = await initialize(connection);

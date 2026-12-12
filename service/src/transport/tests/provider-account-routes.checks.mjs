@@ -86,22 +86,22 @@ export async function verifyContract() {
             async remove() { throw new Error("unexpected remove"); },
 
             /** ADR-419: record a sign-in start, or report one already running for the agent. */
-            beginAgentSignIn(runtimeKind) {
-              if (received.some((entry) => entry.signIn === runtimeKind)) {
+            beginAgentSignIn(runtimeKind, _authority, account) {
+              if (received.some((entry) => entry.signIn === runtimeKind && entry.account === account)) {
                 throw Object.assign(new Error("running"), { name: "AgentSignInConflictError" });
               }
-              received.push({ signIn: runtimeKind });
+              received.push({ signIn: runtimeKind, ...(account === undefined ? {} : { account }) });
             },
 
             /** ADR-419: record a cancelled sign-in. */
-            cancelAgentSignIn(runtimeKind) { received.push({ cancel: runtimeKind }); },
+            cancelAgentSignIn(runtimeKind, account) { received.push({ cancel: runtimeKind, ...(account === undefined ? {} : { account }) }); },
 
             /** ADR-419: record a sign-out, or report a service without connector sign-in. */
-            async signOutAgent(runtimeKind) {
+            async signOutAgent(runtimeKind, _authority, account) {
               if (runtimeKind === "claude-code-cli" && received.some((entry) => entry.unavailable)) {
                 throw Object.assign(new Error("AGENT_SIGN_IN_UNAVAILABLE"), { name: "ProviderAccountDriverError" });
               }
-              received.push({ signOut: runtimeKind });
+              received.push({ signOut: runtimeKind, ...(account === undefined ? {} : { account }) });
             },
           },
           fingerprint: (value) => createHash("sha256").update(value).digest("hex"),
@@ -303,12 +303,25 @@ export async function verifyContract() {
         { method: "POST", url: "/settings/provider-accounts/agents/codex-cli/sign-in", payload: { command: "codex login" } },
         { method: "POST", url: "/settings/provider-accounts/agents/codex-cli/sign-out", payload: { methodId: "chat-gpt" } },
         { method: "DELETE", url: "/settings/provider-accounts/agents/codex-cli/sign-in", payload: { sessionId: "x" } },
+        // ADR-496: the one separate account is named exactly; nothing else, and never a key, rides along.
+        { method: "POST", url: "/settings/provider-accounts/agents/claude-code-cli/sign-in", payload: { account: "bedrock" } },
+        { method: "POST", url: "/settings/provider-accounts/agents/claude-code-cli/sign-in", payload: { account: "anthropicApi", apiKey: "sk-ant-x" } },
+        { method: "POST", url: "/settings/provider-accounts/agents/claude-code-cli/sign-out", payload: { account: null } },
       ]) {
         const rejected = await server.inject(request);
         assert.equal(rejected.statusCode, 400, `${request.url}: ${rejected.body}`);
         assert.equal(rejected.json().code, "PROVIDER_ACCOUNT_REQUEST_INVALID");
       }
       assert.equal(received.length, before, "a refused request reaches no connector");
+      const api = await server.inject({ method: "POST", url: "/settings/provider-accounts/agents/claude-code-cli/sign-in",
+        payload: { account: "anthropicApi" } });
+      assert.equal(api.statusCode, 202, api.body);
+      const apiCancelled = await server.inject({ method: "DELETE", url: "/settings/provider-accounts/agents/claude-code-cli/sign-in",
+        payload: { account: "anthropicApi" } });
+      assert.equal(apiCancelled.statusCode, 200, apiCancelled.body);
+      assert.deepEqual(received.filter((entry) => entry.account !== undefined), [
+        { signIn: "claude-code-cli", account: "anthropicApi" }, { cancel: "claude-code-cli", account: "anthropicApi" },
+      ], "the separate account reaches the service by name");
     } finally { await server.close(); }
     for (const [method, permitted, status] of [["agentAttempt", true, 404], ["localSession", false, 403]]) {
       const calls = [];

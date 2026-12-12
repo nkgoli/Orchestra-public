@@ -964,6 +964,43 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     expect(client.setModelPreferences).toHaveBeenCalledWith({ expectedVersion: 0, runtimeKind: "claude-code-cli",
       enabledModelIds: models, defaultModelId: "claude-opus-4-6" });
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("ADR-496/UI-157: the Claude Code card shows its plan windows and signs its API account in apart from the usual sign-in", async () => {
+    const observedAt = "2026-12-11T10:00:00.000Z";
+    const claude = { runtimeKind: "claude-code-cli", displayName: "Claude Code", category: "acp" as const,
+      state: "ready" as const, reason: "readyForAgents" as const, observedAt,
+      modelCatalog: { state: "current" as const, observedAt },
+      models: [{ id: "opus", label: "Opus", enabled: true, isDefault: true, available: true }],
+      preferences: { runtimeKind: "claude-code-cli", enabledModelIds: ["opus"], defaultModelId: "opus" },
+      signIn: { state: "idle" as const, actions: ["signOut" as const] },
+      planUsage: { observedAt, extraUsageInUse: true, windows: [
+        { kind: "fiveHour" as const, usedPercent: 82, state: "warning" as const, resetsAt: "2026-12-11T15:00:00.000Z" },
+        { kind: "weekly" as const, usedPercent: 100, state: "limited" as const }] },
+      apiAccount: { state: "signedOut" as const, signIn: { state: "idle" as const, actions: ["signIn" as const] } } };
+    const signedOut = { ...providerSettingsFixture(), runtimes: [claude] };
+    const waiting = { ...signedOut, runtimes: [{ ...claude, apiAccount: { state: "signedOut" as const,
+      signIn: { state: "inProgress" as const, operation: "signIn" as const, actions: ["cancel" as const] } } }] };
+    const keychain = { beginSecureEntry: vi.fn(), rotateSecureEntry: vi.fn(), delete: vi.fn(), metadata: vi.fn() };
+    const client: ProviderAccountClientPort = { ...modelClient(), load: vi.fn(async () => signedOut),
+      beginAgentSignIn: vi.fn(async () => waiting), cancelAgentSignIn: vi.fn(async () => signedOut), signOutAgent: vi.fn(async () => signedOut) };
+    await act(async () => root.render(<SettingsProviderAccounts client={client} keychain={keychain} />));
+    const card = container.querySelector<HTMLElement>('[data-provider="claude-code-cli"]')!;
+    const meters = card.querySelector('[aria-label="Claude Code plan usage"]')!;
+    expect([...meters.querySelectorAll("meter")].map((meter) => meter.getAttribute("aria-label"))).toEqual(
+      ["5-hour window: 82% used", "Weekly: 100% used"]);
+    expect(meters.textContent).toContain("Limit reached");
+    expect(meters.querySelector('[role="status"]')?.textContent).toContain("Extra usage is in use");
+    const account = card.querySelector<HTMLElement>('[aria-label="Anthropic API account"]')!;
+    expect(account.textContent).toContain("Not signed in.");
+    const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === label);
+    await act(async () => button(account, "Sign in for API billing")!.click());
+    expect(client.beginAgentSignIn).toHaveBeenCalledWith("claude-code-cli", "anthropicApi");
+    const accountNow = container.querySelector<HTMLElement>('[aria-label="Anthropic API account"]')!;
+    expect(accountNow.querySelector('[role="status"]')?.textContent).toContain("Finish signing in to the Anthropic API account in your browser.");
+    expect(button(container.querySelector('[aria-label="Claude Code sign-in"]')!, "Sign out"), "the usual sign-in keeps its own action").toBeDefined();
+    await act(async () => button(accountNow, "Cancel sign-in")!.click());
+    expect(client.cancelAgentSignIn).toHaveBeenCalledWith("claude-code-cli", "anthropicApi");
+    expect(container.querySelector('input[type="password"]'), "nothing secret is typed into the app").toBeNull();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("P10MODELS-01/UI-157: global refresh preserves model drafts, marks unavailable selections and exposes failures", async () => {
     const client = modelClient();
     const fixture = providerSettingsFixture();

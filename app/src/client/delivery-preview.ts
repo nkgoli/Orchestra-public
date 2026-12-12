@@ -5,6 +5,8 @@ import type {
   DeliveryPreviewProjection,
 } from "../core/delivery-preview.js";
 import { serviceRequestFailure } from "./service-request-error.js";
+import { parsePreviewSnapshot } from "./pointing.js";
+import type { PreviewSnapshot } from "../core/pointing.js";
 
 type FetchPort = (
   input: string | URL | Request,
@@ -59,6 +61,23 @@ export class DeliveryPreviewClient implements DeliveryPreviewClientPort {
   /** Request an explicit managed stop and return the resulting lifecycle projection. */
   stop(projectId: string): Promise<DeliveryPreviewProjection> {
     return this.#command("stop", projectId);
+  }
+
+  /** ADR-498: the running page drawn at the pane's size, at the path the WebView shows, read strictly. */
+  async snapshot(projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }, signal?: AbortSignal):
+    Promise<PreviewSnapshot> {
+    const size = (value: number) => {
+      const whole = Math.round(value);
+      if (!Number.isFinite(value) || whole < 200 || whole > 4096) throw new Error("DELIVERY_PREVIEW_SNAPSHOT_INVALID");
+      return String(whole);
+    };
+    const url = new URL("/phase5/delivery-preview/snapshot", this.#base);
+    url.searchParams.set("projectId", identifier(projectId));
+    url.searchParams.set("width", size(request.width));
+    url.searchParams.set("height", size(request.height));
+    if (request.path !== undefined) url.searchParams.set("path", request.path);
+    const body = await this.#request(url, { method: "GET", ...(signal === undefined ? {} : { signal }) }) as { readonly snapshot?: unknown } | null;
+    return parsePreviewSnapshot(body?.snapshot);
   }
 
   /** Post the bounded project identifier to the selected lifecycle operation and validate its response. */

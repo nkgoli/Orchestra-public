@@ -1,5 +1,6 @@
 /** Render committed conversation, separately labeled provisional activity and message-bound delivery cards around the human composer. */
 
+import { pointedElementLabel } from "../core/pointing.js";
 import { findTeamAgent } from "../core/subagent.js";
 import { latestUnansweredHumanMessageId, isConversationContinuation, workspaceAgentForMessage, conversationalProjectBody } from "./factory-chat-projection.js";
 export { latestUnansweredHumanMessageId, isConversationContinuation, entriesForWorkspaceChannel, projectNarrativeBody, projectNarrativeConsultant } from "./factory-chat-projection.js";
@@ -178,7 +179,9 @@ export interface FactoryWorkspaceChatProps {
   readonly onReplyToTask?: (target: HumanTaskReply) => void;
   readonly onCancelReply?: () => void;
   /** ADR-360 step 2: the design in view in Design mode, which the next message names unless the human leaves it out. */
-  readonly designInView?: { readonly label: string; readonly included: boolean; readonly onToggle: () => void } | undefined;
+  readonly designInView?: { readonly label: string; readonly included: boolean; readonly onToggle: () => void;
+    /** ADR-498: what the message is about when it is not a design, such as the part of the app pointed at in the Preview. */
+    readonly subject?: string } | undefined;
   /** ADR-360 step 2: the project's designs, to name a message's design and open Designs/<name> in Design mode. */
   readonly designs?: readonly import("@orchestra/schemas/wire").ProjectDesignSummary[] | undefined;
   readonly onOpenDesign?: (name: string, screenId?: string) => void;
@@ -894,11 +897,11 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
           {designInView !== undefined && (designInView.included
             ? <div className="design-in-view" role="status">
               <span>About <strong>{designInView.label}</strong></span>
-              <button type="button" disabled={sending} aria-label="Leave the design out of this message" title="Leave the design out of this message"
-                onClick={designInView.onToggle}>×</button>
+              <button type="button" disabled={sending} aria-label={`Leave ${designInView.subject ?? "the design"} out of this message`}
+                title={`Leave ${designInView.subject ?? "the design"} out of this message`} onClick={designInView.onToggle}>×</button>
             </div>
             : <div className="design-in-view design-in-view--off" role="status">
-              <span>The design is left out of this message.</span>
+              <span>{designInView.subject === undefined ? "The design is" : "The part of the app you pointed at is"} left out of this message.</span>
               <button type="button" disabled={sending} onClick={designInView.onToggle}>Include it</button>
             </div>)}
           {composerFailure && <p className="human-command-error" role="alert">{composerFailure}</p>}
@@ -1189,11 +1192,16 @@ function WorkspaceMessage({
         {entry.replyPreview && <ChatReplyPreview preview={entry.replyPreview} loadAttachmentPreview={loadAttachmentPreview} />}
         {entry.design !== undefined && (() => {
           // ADR-360 step 2: the design the human had in view; it opens Design mode on that screen.
-          const label = `${designs?.find(({ name: design }) => design === entry.design!.name)?.title ?? `Designs/${entry.design.name}`} › ${entry.design.screenId}`;
+          const label = `${designs?.find(({ name: design }) => design === entry.design!.name)?.title ?? `Designs/${entry.design.name}`} › ${entry.design.screenId}${
+            entry.design.element === undefined ? "" : ` › ${pointedElementLabel(entry.design.element)}`}`;
           return onOpenDesign === undefined ? <small className="factory-message__design">About {label}</small>
             : <button type="button" className="factory-message__design" title="Open it in Design mode"
               onClick={() => onOpenDesign(entry.design!.name, entry.design!.screenId)}>About {label}</button>;
         })()}
+        {/* ADR-498: the running app's page and the element the human pointed at in the Preview. */}
+        {entry.preview !== undefined && (
+          <small className="factory-message__design">About the app › {entry.preview.path} › {pointedElementLabel(entry.preview.element)}</small>
+        )}
         {entry.author.kind === "agent" && entry.taskUpdate !== undefined ? (
           <Suspense fallback={<ConversationMarkdown source={entry.taskUpdate.summary} />}>
             <TaskUpdateMessage key={entry.messageId} entry={entry} onOpenLink={onOpenLink}

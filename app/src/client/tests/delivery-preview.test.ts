@@ -147,3 +147,32 @@ it("UI-157/NFR-MNT-001: delivery-preview scenario", async () => {
       }, { before: [], after: [] });
   }
 }, 120_000);
+
+it("ADR-498/UI-175: the Preview snapshot asks for the pane's size and path and reads the page strictly", async () => {
+  await assertUICase("sends whole-pixel sizes and the WebView path, reads a valid snapshot, and refuses any other shape", async () => {
+    const elements = [{ path: "main > form > button", tag: "button", text: "Save", box: { x: 24, y: 300, width: 120, height: 40 } }];
+    let reply: unknown = { snapshot: { path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements } };
+    const fetchPort = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } }));
+    const client = new DeliveryPreviewClient(bootstrap, fetchPort);
+    await expect(client.snapshot("project:one", { width: 600.4, height: 479.6, path: "/orchestra-preview/x/settings" }))
+      .resolves.toEqual({ path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements });
+    const [url, init] = fetchPort.mock.calls[0]!;
+    expect([String(url), init?.method, init?.credentials, init?.redirect]).toEqual([
+      "http://127.0.0.1:4317/phase5/delivery-preview/snapshot?projectId=project%3Aone&width=600&height=480&path=%2Forchestra-preview%2Fx%2Fsettings",
+      "GET", "omit", "error"]);
+    // A pane too small or too large to draw is refused before any request.
+    await expect(client.snapshot("project:one", { width: 120, height: 480 })).rejects.toThrow("DELIVERY_PREVIEW_SNAPSHOT_INVALID");
+    expect(fetchPort).toHaveBeenCalledTimes(1);
+    for (const shape of [
+      { snapshot: { path: "settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements } },
+      { snapshot: { path: "/settings", width: 600, height: 480, image: "not base64!", elements } },
+      { snapshot: { path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements: [{ ...elements[0], path: "main > a" }] } },
+      { snapshot: { path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements: [{ ...elements[0], box: { x: 0, y: 0, width: 2, height: 40 } }] } },
+      { snapshot: { path: "/settings", width: 600, height: 480, image: "iVBORw0KGgo=", elements, url: "http://127.0.0.1/" } },
+      {}]) {
+      reply = shape;
+      await expect(client.snapshot("project:one", { width: 600, height: 480 })).rejects.toThrow("POINTING_RESPONSE_INVALID");
+    }
+  }, { before: [], after: [] });
+});

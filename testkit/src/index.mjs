@@ -110,7 +110,8 @@ export { FakeProjectDiagramFactory } from "./fake-project-diagram.mjs";
 export { FakeProjectDesignFactory } from "./fake-project-design.mjs";
 export { FakeResearchRunFactory } from "./fake-research-run.mjs";
 export { FakeProjectEvidenceStore } from "./fake-project-evidence-store.mjs";
-export { FakeDesignScreenRenderer, FakeDesignViewGrants, FakeProjectDesignImageSource, FakeProjectDesignImageStore, fakeDesignScreenPng } from "./fake-design-render.mjs";
+export { FakeDesignScreenRenderer, FakeDesignViewGrants, FakeProjectDesignImageSource, FakeProjectDesignImageStore, fakeDesignScreenPng, fakePointableElements }
+  from "./fake-design-render.mjs";
 export { FakeProjectCorpusCapability } from "./fake-project-corpus.mjs";
 export { FakeManagerContextBridge } from "./fake-manager-context-bridge.mjs";
 export { FakeCodingAgentTaskContext } from "./fake-coding-agent-task-context.mjs";

@@ -1,6 +1,6 @@
 /** UI Git read fixtures require explicit handlers and preserve AbortSignal identity for cancellation assertions. */
 
-import type { GitChangeReference, GitChangesSummary, GitDiff, GitCommitHistory, GitCommitHistoryDiff, ProjectCheckRun, ProjectGitChangesPort, RequestUndoResult } from "../../app/src/core/project-git-changes.js";
+import type { GitChangeReference, GitChangesSummary, GitDiff, GitCommitHistory, GitCommitHistoryDiff, ProjectCheckRun, ProjectGitChangesPort, RequestUndoResult, TaskUndoResult } from "../../app/src/core/project-git-changes.js";
 
 type SummaryRead = { projectId: string; candidateId: string; signal: AbortSignal };
 type DiffRead = SummaryRead & { path?: string };
@@ -53,6 +53,15 @@ export class FakeProjectGitChanges implements ProjectGitChangesPort {
     signal.throwIfAborted();
     if (this.checksHandler === undefined) throw new Error("PROJECT_GIT_FAKE_CHECKS_NOT_SCRIPTED");
     return this.checksHandler(request);
+  }
+  readonly taskUndoRequests: { projectId: string; workItemId: string; keepCandidateId?: string; idempotencyKey: string }[] = [];
+  taskUndoHandler?: (request: FakeProjectGitChanges["taskUndoRequests"][number]) => Promise<TaskUndoResult>;
+  /** ADR-497: record a Task's undo or go-back and require an explicitly scripted outcome or refusal. */
+  async undoTask(projectId: string, workItemId: string, keepCandidateId: string | undefined, idempotencyKey: string): Promise<TaskUndoResult> {
+    const request = { projectId, workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }), idempotencyKey };
+    this.taskUndoRequests.push(request);
+    if (this.taskUndoHandler === undefined) throw new Error("PROJECT_GIT_FAKE_TASK_UNDO_NOT_SCRIPTED");
+    return this.taskUndoHandler(request);
   }
   readonly undoRequests: { projectId: string; requestId: string; idempotencyKey: string }[] = [];
   undoHandler?: (request: FakeProjectGitChanges["undoRequests"][number]) => Promise<RequestUndoResult>;

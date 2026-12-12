@@ -584,8 +584,10 @@ export async function verifyContract() {
     assert.match(observed.prompt, /delegate_work/);
     assert.doesNotMatch(observed.prompt, /Return.*JSON|projectWork.*kind/);
     // P10AGENTFLOW-01: keep routine continuations within the prompt budget as the Agent’s instructions
-    // evolve. The full startup packet is measured separately.
-    assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 6250);
+    // evolve. The full startup packet is measured separately. ADR-499's profile roles raised it from 6250.
+    assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 6650);
+    // ADR-499: the roles the human gives profiles.
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Profile roles: a designer gets design Tasks \(look, screens, pictures\) and you write no designs; a reviewer does each request's review as its one fix Task \(fixes=requestId\)/u);
     // ADR-410: the Agent uses its own web, desktop and Windows tools first and takes turns at the desktop.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Own tools first for web and desktop\. For MCP use the selected component in mcp_connections\. take_desktop before driving the desktop yourself, release_desktop after\./u);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Default to one Task per outcome\. One subagent implements, verifies and submits it\. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task\./u);

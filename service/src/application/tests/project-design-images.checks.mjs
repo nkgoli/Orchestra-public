@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { DESIGN_DEVICE_WIDTHS, DESIGN_RENDER_VERSION, ProjectDesignImageError, ProjectDesignImageService } from "../../../dist/application/index.js";
 import { DEFAULT_ADJUSTABLE_LIMITS, PROJECT_DESIGN_TEMPLATES, parseProjectDesignDocument, projectDesignTemplateDocument, projectDesignTheme } from "../../../dist/domain/index.js";
 import { FakeAdjustableLimits, FakeDesignScreenRenderer, FakeDesignViewGrants, FakeProjectDesignFactory, FakeProjectDesignImageSource,
-  FakeProjectDesignImageStore, fakeDesignScreenPng } from "../../../../testkit/src/index.mjs";
+  FakeProjectDesignImageStore, fakeDesignScreenPng, fakePointableElements } from "../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 /** Asserts a typed image refusal and its HTTP meaning. */
@@ -181,6 +181,43 @@ export async function verifyContract() {
     assert.deepEqual(grants.grants.at(-1).images.map(({ ref }) => ref).sort(), [designs.heroImage, designs.photoImage].sort());
     const cart = await service.target(scope, { name: "bakery", screen: "Cart" });
     assert.deepEqual([cart.screen.id, new URL(cart.url).search], ["cart", "?screen=cart"]);
+  });
+
+  await assertContractCase("ADR-498/UI-175: an HTML screen's elements are mapped as its picture is drawn, kept per revision, shared while in flight, and refused for block designs", async () => {
+    const source = new FakeProjectDesignImageSource();
+    source.pictures.set(designs.heroImage, { content: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]), mediaType: "image/png" });
+    const { service, renderer } = fixture({ images: source });
+    // The screen named by title, at its device's width and height, with the pictures it shows; the map sits on that screen's picture.
+    let release;
+    renderer.hold = new Promise((resolve) => { release = resolve; });
+    const [first, second] = [service.elements(scope, { name: "bakery", screen: "Cart" }), service.elements(scope, { name: "bakery", screen: "cart" })];
+    await new Promise((resolve) => setImmediate(resolve));
+    release();
+    renderer.hold = undefined;
+    const cart = await first;
+    assert.deepEqual(await second, cart, "concurrent readers share one map");
+    assert.deepEqual(cart, { name: "bakery", revision: 1, screenId: "cart", width: 390, height: 844, elements: fakePointableElements("cart", 390) });
+    assert.equal(renderer.elementRuns.length, 1);
+    assert.deepEqual(renderer.elementRuns[0].shots, [{ screenId: "cart", width: 390, height: 844 }]);
+    assert.equal(renderer.renders.length, 0, "mapping draws no picture");
+    // A kept map is read back without the renderer; the first screen is the default.
+    assert.deepEqual(await service.elements(scope, { name: "bakery", screen: "cart" }), cart);
+    assert.equal(renderer.elementRuns.length, 1);
+    assert.equal((await service.elements(scope, { name: "bakery" })).screenId, "home");
+    assert.equal(renderer.elementRuns.length, 2);
+    // A block design has no element places; a failed map, a missing renderer method and an unavailable renderer are typed refusals.
+    await rejects(service.elements(scope, { name: "emberfall" }), "DESIGN_ELEMENTS_UNSUPPORTED", 409);
+    await rejects(service.elements(scope, { name: "bakery", screen: "menu" }), "DESIGN_SCREEN_UNKNOWN", 404);
+    const failing = fixture();
+    failing.renderer.failElements = true;
+    await rejects(failing.service.elements(scope, { name: "bakery" }), "DESIGN_RENDER_FAILED", 503);
+    failing.renderer.failElements = false;
+    assert.equal((await failing.service.elements(scope, { name: "bakery" })).screenId, "home", "a failed map is drawn again next time");
+    const unavailable = fixture();
+    unavailable.renderer.unavailableReason = "DESIGN_RENDER_UNAVAILABLE";
+    await rejects(unavailable.service.elements(scope, { name: "bakery" }), "DESIGN_RENDER_UNAVAILABLE", 503);
+    const older = fixture({ renderer: Object.assign(new FakeDesignScreenRenderer(), { elements: undefined }) });
+    await rejects(older.service.elements(scope, { name: "bakery" }), "DESIGN_RENDER_UNAVAILABLE", 503);
   });
 
   await assertContractCase("ADR-389 stage B/UI-175: screens are drawn with the project's own images and drawn again when one changes; links carry them; an unreadable image draws as its placeholder", async () => {

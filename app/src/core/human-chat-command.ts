@@ -15,6 +15,8 @@ export interface HumanChatMetadata {
   readonly agentInput?: import("@orchestra/schemas/wire").AgentInputIntent;
   /** ADR-360 step 2: the design in view in Design mode, for the Agent. */
   readonly design?: import("@orchestra/schemas/wire").MessageDesignFocus;
+  /** ADR-498: the running app's page in the Preview and the element pointed at in it, for the Agent. */
+  readonly preview?: import("@orchestra/schemas/wire").MessagePreviewFocus;
 }
 
 /** Preserve only intact selected tokens across a single text edit. */

@@ -12,9 +12,27 @@ export function fakeDesignScreenPng(screenId, width) {
   return new Uint8Array([...PNG_SIGNATURE, ...new TextEncoder().encode(`${screenId}@${width}`)]);
 }
 
-/** Records every render; `unavailableReason`, `failRenders`, `failScreens` and `hold` script outcomes. */
+/**
+ * ADR-498: a fake element map for a screen or page: one heading and one button whose words name the screen, inside the picture's width.
+ */
+export function fakePointableElements(screenId, width) {
+  return [
+    { path: "main > h1", tag: "h1", text: `Welcome to ${screenId}`, box: { x: 24, y: 24, width: Math.max(4, width - 48), height: 40 } },
+    { path: "main > button", tag: "button", text: "Sign up", label: `Sign up on ${screenId}`, box: { x: 24, y: 88, width: 120, height: 44 } },
+  ];
+}
+
+/**
+ * Records every render; `unavailableReason`, `failRenders`, `failScreens` and `hold` script outcomes. ADR-498: `elements` and `snapshot`
+ * record their calls too; `failElements` and `failSnapshots` script a failed map or page, and `pagePath` the page a snapshot lands on.
+ */
 export class FakeDesignScreenRenderer {
   renders = [];
+  elementRuns = [];
+  snapshots = [];
+  failElements = false;
+  failSnapshots = false;
+  pagePath = undefined;
   /** A reason such as "DESIGN_RENDER_UNAVAILABLE" makes rendering unavailable. */
   unavailableReason = undefined;
   /** An error code the next renders throw, such as "DESIGN_RENDER_TIMED_OUT". */
@@ -37,6 +55,26 @@ export class FakeDesignScreenRenderer {
     if (this.failRenders !== undefined) throw new Error(this.failRenders);
     return new Map(shots.filter(({ screenId }) => !this.failScreens.has(screenId))
       .map(({ screenId, width }) => [screenId, fakeDesignScreenPng(screenId, width)]));
+  }
+
+  /** ADR-498: maps each shot with the fake elements, leaving out the scripted failures. */
+  async elements({ view, shots, timeoutMs, images }) {
+    this.elementRuns.push({ name: view.name, revision: view.revision, shots: shots.map((shot) => ({ ...shot })), timeoutMs, images: imageRecords(images) });
+    if (this.hold !== undefined) await this.hold;
+    if (this.failRenders !== undefined) throw new Error(this.failRenders);
+    if (this.failElements) return new Map();
+    return new Map(shots.filter(({ screenId }) => !this.failScreens.has(screenId))
+      .map(({ screenId, width, height }) => [screenId, { width, height: height ?? 800, elements: fakePointableElements(screenId, width) }]));
+  }
+
+  /** ADR-498: draws the page at its URL's path, or `pagePath`, with the fake elements; undefined when scripted to fail. */
+  async snapshot({ url, width, height, timeoutMs, maxBytes }) {
+    this.snapshots.push({ url, width, height, timeoutMs, maxBytes });
+    if (this.hold !== undefined) await this.hold;
+    if (this.failRenders !== undefined) throw new Error(this.failRenders);
+    if (this.failSnapshots) return undefined;
+    const path = this.pagePath ?? new URL(url).pathname;
+    return { path, width, height, png: fakeDesignScreenPng("page", width), elements: fakePointableElements("page", width) };
   }
 }
 

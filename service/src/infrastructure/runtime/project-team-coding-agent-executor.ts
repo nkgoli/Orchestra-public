@@ -14,11 +14,12 @@ import {
   type ProjectGitWorkspacePort,
 } from "../../ports/index.js";
 
-import type {
-  ProjectAgentBinding,
-  RegisteredProject,
-  RemoteTaskExecutionPlacement,
-  WorkItemState,
+import {
+  projectAgentBillingIdentity,
+  type ProjectAgentBinding,
+  type RegisteredProject,
+  type RemoteTaskExecutionPlacement,
+  type WorkItemState,
 } from "../../domain/index.js";
 import { agentSessionIdentity, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, resolveSubagent, resolveTeamAgent, subagentProfileId, type AdjustableLimitsPort } from "../../domain/index.js";
 import type {
@@ -762,6 +763,8 @@ export class ProjectTeamCodingAgentExecutor
         ...(binding.agent.configuredSpeed === undefined
           ? {}
           : { speed: binding.agent.configuredSpeed }),
+        // ADR-496: a Claude Code profile's billing reaches its runtime's environment and nothing else.
+        ...(binding.agent.billing === undefined ? {} : { billing: binding.agent.billing }),
         experimentalContextManagement: binding.agent.experimentalContextManagement === true,
         authority: {
           tenantId: "local",
@@ -2142,6 +2145,7 @@ export class ProjectTeamCodingAgentExecutor
       binding.agent.configuredReasoningEffort ?? "provider-default",
       binding.agent.configuredSpeed ?? "provider-default",
       binding.agent.experimentalContextManagement === true ? "context:experimental" : "context:standard",
+      projectAgentBillingIdentity(binding.agent.billing),
       ...installedCliCacheIdentity(binding.profile),
     ].join("\0");
     for (const [key, stale] of this.#executors) {
@@ -2182,6 +2186,8 @@ export class ProjectTeamCodingAgentExecutor
       ...(binding.agent.configuredSpeed === undefined
         ? {}
         : { speed: binding.agent.configuredSpeed }),
+      // ADR-496: a Claude Code profile's billing reaches its runtime's environment and nothing else.
+      ...(binding.agent.billing === undefined ? {} : { billing: binding.agent.billing }),
       experimentalContextManagement: binding.agent.experimentalContextManagement === true,
       lineageId: `lineage:project-agent:${binding.agent.id}`,
       executorId:
@@ -2250,6 +2256,7 @@ export class ProjectTeamCodingAgentExecutor
         binding.agent.configuredReasoningEffort ?? "provider-default",
         binding.agent.configuredSpeed ?? "provider-default",
         binding.agent.experimentalContextManagement === true ? "context:experimental" : "context:standard",
+        projectAgentBillingIdentity(binding.agent.billing),
         "manager:mcp-v1",
         ...(sessionKind === "human" ? ["human"] : []),
         ...installedCliCacheIdentity(binding.profile),
@@ -2292,6 +2299,7 @@ export class ProjectTeamCodingAgentExecutor
         binding.agent.configuredReasoningEffort ?? "provider-default",
         binding.agent.configuredSpeed ?? "provider-default",
         binding.agent.experimentalContextManagement === true ? "context:experimental" : "context:standard",
+        projectAgentBillingIdentity(binding.agent.billing),
         ...installedCliCacheIdentity(binding.profile),
       ].join("\0"),
       workspace: join(
@@ -2433,6 +2441,8 @@ export class ProjectTeamCodingAgentExecutor
         ...(binding.agent.configuredSpeed === undefined
           ? {}
           : { speed: binding.agent.configuredSpeed }),
+        // ADR-496: a Claude Code profile's billing reaches its runtime's environment and nothing else.
+        ...(binding.agent.billing === undefined ? {} : { billing: binding.agent.billing }),
         experimentalContextManagement: binding.agent.experimentalContextManagement === true,
         authority: {
           tenantId: "local",
@@ -2505,6 +2515,8 @@ export class ProjectTeamCodingAgentExecutor
       ...(binding.agent.configuredSpeed === undefined
         ? {}
         : { speed: binding.agent.configuredSpeed }),
+      // ADR-496: a Claude Code profile's billing reaches its runtime's environment and nothing else.
+      ...(binding.agent.billing === undefined ? {} : { billing: binding.agent.billing }),
       experimentalContextManagement: binding.agent.experimentalContextManagement === true,
       authority: {
         tenantId: "local",

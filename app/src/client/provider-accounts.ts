@@ -10,6 +10,10 @@ import type {
 } from "../core/provider-account.js";
 import { serviceRequestFailure } from "./service-request-error.js";
 import {
+  PLAN_USAGE_WINDOW_KINDS,
+  type AgentApiAccount,
+  type PlanUsage,
+  type PlanUsageWindow,
   AGENT_SIGN_IN_FAILURE_CODES,
   PROVIDER_VERIFICATION_MESSAGES,
   type AgentSignIn,
@@ -97,13 +101,19 @@ export interface ProviderAccountClientPort {
     profile: ProviderProfile,
     expectedVersion: number,
   ): Promise<ProviderAccountProjection>;
-  /** ADR-419: start Codex's or Claude Code's own sign-in; the person finishes it in the browser on this computer. */
-  beginAgentSignIn?(runtimeKind: string): Promise<ProviderAccountProjection>;
+  /**
+   * ADR-419: start Codex's or Claude Code's own sign-in; the person finishes it in the browser on this computer.
+   * ADR-496: `account: "anthropicApi"` signs Claude Code in to its separate Anthropic API account instead.
+   */
+  beginAgentSignIn?(runtimeKind: string, account?: AgentSignInAccount): Promise<ProviderAccountProjection>;
   /** ADR-419: stop a sign-in that is still waiting for the browser. */
-  cancelAgentSignIn?(runtimeKind: string): Promise<ProviderAccountProjection>;
+  cancelAgentSignIn?(runtimeKind: string, account?: AgentSignInAccount): Promise<ProviderAccountProjection>;
   /** ADR-419: sign the agent out on this computer through its own connector. */
-  signOutAgent?(runtimeKind: string): Promise<ProviderAccountProjection>;
+  signOutAgent?(runtimeKind: string, account?: AgentSignInAccount): Promise<ProviderAccountProjection>;
 }
+
+/** ADR-496: the separate accounts an agent signs in to beside its usual sign-in. */
+export type AgentSignInAccount = "anthropicApi";
 
 // UI-157: Settings can close without discarding the connected session's observation.
 // Weak identity keys keep separate service sessions isolated and collectible.
@@ -342,19 +352,22 @@ export class ProviderAccountClient implements ProviderAccountClientPort {
     );
   }
 
-  /** ADR-419: the service starts the agent's connector; nothing but the agent's name crosses. */
-  beginAgentSignIn(runtimeKind: string) {
-    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-in`, "POST", {});
+  /** ADR-419: the service starts the agent's connector; nothing but the agent's name (and ADR-496 account) crosses. */
+  beginAgentSignIn(runtimeKind: string, account?: AgentSignInAccount) {
+    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-in`, "POST",
+      account === undefined ? {} : { account });
   }
 
   /** ADR-419: stop a waiting sign-in; the card's state changes once the connector has stopped. */
-  cancelAgentSignIn(runtimeKind: string) {
-    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-in`, "DELETE", {});
+  cancelAgentSignIn(runtimeKind: string, account?: AgentSignInAccount) {
+    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-in`, "DELETE",
+      account === undefined ? {} : { account });
   }
 
   /** ADR-419: sign out through the agent's connector and return the refreshed saved projection. */
-  signOutAgent(runtimeKind: string) {
-    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-out`, "POST", {});
+  signOutAgent(runtimeKind: string, account?: AgentSignInAccount) {
+    return this.#request(`/settings/provider-accounts/agents/${encodeURIComponent(runtimeKind)}/sign-out`, "POST",
+      account === undefined ? {} : { account });
   }
 
   /** Share the profile-command envelope while retaining the caller-selected operation and additional fields. */
@@ -618,6 +631,8 @@ function runtime(value: unknown): ProviderRuntime {
       "modelCatalog",
       "statusDetail",
       "signIn",
+      "apiAccount",
+      "planUsage",
     ],
     [
       "runtimeKind",
@@ -766,6 +781,51 @@ function runtime(value: unknown): ProviderRuntime {
     ...(item["signIn"] === undefined
       ? {}
       : { signIn: agentSignIn(item["signIn"], item["runtimeKind"]) }),
+    ...(item["apiAccount"] === undefined
+      ? {}
+      : { apiAccount: agentApiAccount(item["apiAccount"], item["runtimeKind"]) }),
+    ...(item["planUsage"] === undefined ? {} : { planUsage: planUsage(item["planUsage"]) }),
+  };
+}
+
+/** ADR-496: only Claude Code carries the separate API account; its state and sign-in come from closed lists. */
+function agentApiAccount(value: unknown, runtimeKind: unknown): AgentApiAccount {
+  const item = record(value);
+  allowedKeys(item, ["state", "signIn"], ["state", "signIn"]);
+  const state = item["state"];
+  if (runtimeKind !== "claude-code-cli" || (state !== "signedIn" && state !== "signedOut" && state !== "unknown")) throw invalid();
+  return { state, signIn: agentSignIn(item["signIn"], runtimeKind) };
+}
+
+/** ADR-496: a plan's windows: known kinds, whole percents, reset times and the extra-usage flag only. */
+function planUsage(value: unknown): PlanUsage {
+  const item = record(value);
+  allowedKeys(item, ["observedAt", "windows", "extraUsageInUse"], ["observedAt", "windows"]);
+  const extra = item["extraUsageInUse"];
+  if (extra !== undefined && typeof extra !== "boolean") throw invalid();
+  const windows = array(item["windows"], 12).map((entry): PlanUsageWindow => {
+    const window = record(entry);
+    allowedKeys(window, ["kind", "usedPercent", "resetsAt", "state", "minutes"], ["kind"]);
+    const { kind, usedPercent, state, minutes } = window;
+    if (
+      !(PLAN_USAGE_WINDOW_KINDS as readonly unknown[]).includes(kind) ||
+      (usedPercent !== undefined && (!Number.isInteger(usedPercent) || (usedPercent as number) < 0 || (usedPercent as number) > 100)) ||
+      (state !== undefined && state !== "allowed" && state !== "warning" && state !== "limited") ||
+      (minutes !== undefined && (!Number.isInteger(minutes) || (minutes as number) <= 0 || (minutes as number) > 89_280)) ||
+      (usedPercent === undefined && state === undefined)
+    ) throw invalid();
+    return {
+      kind: kind as PlanUsageWindow["kind"],
+      ...(usedPercent === undefined ? {} : { usedPercent: usedPercent as number }),
+      ...(window["resetsAt"] === undefined ? {} : { resetsAt: instant(window["resetsAt"]) }),
+      ...(state === undefined ? {} : { state }),
+      ...(minutes === undefined ? {} : { minutes: minutes as number }),
+    };
+  });
+  return {
+    observedAt: instant(item["observedAt"]),
+    windows,
+    ...(extra === undefined ? {} : { extraUsageInUse: extra }),
   };
 }
 

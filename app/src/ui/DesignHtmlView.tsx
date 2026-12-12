@@ -8,6 +8,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { ProjectDesignViewLink } from "../core/project-designs.js";
+import type { DesignScreenElements, PointableElement } from "../core/pointing.js";
+import { PointPicker } from "./PointPicker.js";
 import type { DeliveryPreviewWebviewBounds, DesignViewWebviewPort } from "../shell/ports.js";
 import { DESIGN_DEVICE_WIDTHS, type DesignPreviewDevice } from "./design-catalog.js";
 import { CHAT_MOVED_EVENT } from "./CanvasChat.js";
@@ -36,6 +38,14 @@ export interface DesignHtmlViewProps {
   readonly dockHidden?: boolean;
   /** The screen the human reached by following a link in the view; undefined for the design's first. */
   readonly onFollow?: (screenId: string | undefined) => void;
+  /** ADR-498: the screen's elements, placed on its picture; with `pointing`, the picture and its elements show instead of the live view. */
+  readonly elements?: (request: { readonly revision: number; readonly screen: string }, signal: AbortSignal) => Promise<DesignScreenElements>;
+  readonly pointing?: boolean;
+  /** The path of the element pointed at on this screen, if any. */
+  readonly pointed?: string | undefined;
+  readonly onPoint?: (element: PointableElement | undefined) => void;
+  /** Escape in the picture: back to the live view. */
+  readonly onPointDone?: () => void;
 }
 
 /** The grant a link carries: the capability address without its screen, for one project's design revision, until it expires. */
@@ -58,7 +68,10 @@ function usable(grant: Grant | undefined, key: string): grant is Grant {
 }
 
 /** Docks the isolated design view, or shows the screen's picture where there is none. */
-export function DesignHtmlView({ projectId, name, revision, screen, device, link, image, webview, obscured = false, dockHidden, onFollow }: DesignHtmlViewProps) {
+export function DesignHtmlView({ projectId, name, revision, screen, device, link, image, webview, obscured = false, dockHidden, onFollow, elements,
+  pointing: pointingAsked = false, pointed, onPoint, onPointDone }: DesignHtmlViewProps) {
+  // ADR-498: pointing needs the screen's picture and its elements; the native view gives way to them while it lasts.
+  const pointing = pointingAsked && image !== undefined && elements !== undefined && onPoint !== undefined;
   const [session] = useState(() => (viewSessions += 1));
   const host = useRef<HTMLDivElement>(null);
   const key = `${projectId}\n${name}:${revision}`;
@@ -141,7 +154,7 @@ export function DesignHtmlView({ projectId, name, revision, screen, device, link
         frame = undefined;
         const placed = host.current === null ? undefined : placement(host.current, device);
         void webview.layout({ projectId, sessionGeneration: session, ...(placed ?? { bounds: { x: 0, y: 0, width: 1, height: 1 }, zoom: 1 }),
-          visible: placed !== undefined && !obscured && problem === undefined }).catch(() => undefined);
+          visible: placed !== undefined && !obscured && problem === undefined && !pointing }).catch(() => undefined);
       });
     };
     layout();
@@ -162,7 +175,7 @@ export function DesignHtmlView({ projectId, name, revision, screen, device, link
       window.removeEventListener("scroll", layout, true);
       window.removeEventListener(CHAT_MOVED_EVENT, layout);
     };
-  }, [opened, openings, webview, projectId, session, device, obscured, dockHidden, problem]);
+  }, [opened, openings, webview, projectId, session, device, obscured, dockHidden, problem, pointing]);
 
   // The view closes with Design mode, another design, another project, or when it shows the picture instead.
   useEffect(() => {
@@ -170,14 +183,51 @@ export function DesignHtmlView({ projectId, name, revision, screen, device, link
     return () => { void webview.close(projectId).catch(() => undefined); };
   }, [webview, projectId, nativeFailed]);
 
-  if (!live) return <DesignScreenPicture name={name} revision={revision} screen={screen} device={device} image={image} />;
+  const pointer = pointing ? <DesignScreenPointer revision={revision} screen={screen} image={image} elements={elements} pointed={pointed} onPoint={onPoint}
+    {...(onPointDone === undefined ? {} : { onPointDone })} /> : undefined;
+  if (!live) return pointer === undefined ? <DesignScreenPicture name={name} revision={revision} screen={screen} device={device} image={image} />
+    : <div className="design-html-view design-html-view--picture">{pointer}</div>;
   return (
     <div ref={host} className="design-html-view" aria-label={`${screen.title}, the live design`}>
-      {problem === "unavailable" ? <p className="design-html-view__state" role="status">Showing HTML designs needs Orchestra’s browser, which isn’t set up on this computer.</p>
+      {pointer !== undefined ? pointer : problem === "unavailable" ? <p className="design-html-view__state" role="status">Showing HTML designs needs Orchestra’s browser, which isn’t set up on this computer.</p>
         : problem === "failed" ? <p className="design-html-view__state" role="alert">Couldn’t open this design. <button type="button" onClick={() => { setProblem(undefined); setRenewal((value) => value + 1); }}>Retry</button></p>
         : <p className="design-html-view__state" role="status">Opening the design…</p>}
     </div>
   );
+}
+
+/** ADR-498: the screen's picture and the elements on it to point at, read together so every box sits on what was drawn. */
+function DesignScreenPointer({ revision, screen, image, elements, pointed, onPoint, onPointDone }: {
+  readonly revision: number;
+  readonly screen: { readonly id: string; readonly title: string };
+  readonly image: NonNullable<DesignHtmlViewProps["image"]>;
+  readonly elements: NonNullable<DesignHtmlViewProps["elements"]>;
+  readonly pointed: string | undefined;
+  readonly onPoint: NonNullable<DesignHtmlViewProps["onPoint"]>;
+  readonly onPointDone?: () => void;
+}) {
+  const [drawn, setDrawn] = useState<{ readonly url: string; readonly map: DesignScreenElements } | null>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setDrawn(undefined);
+    const abort = new AbortController();
+    let made: string | undefined;
+    Promise.all([image({ revision, screen: screen.id }, abort.signal), elements({ revision, screen: screen.id }, abort.signal)]).then(([picture, map]) => {
+      if (abort.signal.aborted) return;
+      made = URL.createObjectURL(picture);
+      setDrawn({ url: made, map });
+    }, () => { if (!abort.signal.aborted) setDrawn(null); });
+    return () => {
+      abort.abort();
+      if (made !== undefined) URL.revokeObjectURL(made);
+    };
+  }, [image, elements, revision, screen.id, attempt]);
+  if (drawn === undefined) return <p className="design-html-view__state" role="status">Finding what you can point at on {screen.title}…</p>;
+  if (drawn === null) {
+    return <p className="design-html-view__state" role="alert">Couldn’t draw this screen to point at. <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button></p>;
+  }
+  return <PointPicker imageUrl={drawn.url} width={drawn.map.width} height={drawn.map.height} elements={drawn.map.elements} title={screen.title}
+    selected={pointed} onPick={onPoint} {...(onPointDone === undefined ? {} : { onDone: onPointDone })} />;
 }
 
 /** ADR-404: the screen as Orchestra draws it, where the isolated view is not available, such as outside the desktop app. */

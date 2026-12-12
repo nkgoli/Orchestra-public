@@ -1,5 +1,6 @@
 /** Define the presentation command boundary and mount an isolated team workspace for the selected project. */
 
+import { PreviewInViewProvider } from "./point-context.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import type { ProjectCockpitProjection } from '@orchestra/schemas/wire';
 import type { CanvasAction } from "../core/canvas.js";
@@ -212,6 +213,8 @@ export function ProjectCockpit({
   onAppSettingsVisibilityChange,
 }: ProjectCockpitProps) {
   return (
+    // ADR-498: the running app's element pointed at in the Preview, for the message box.
+    <PreviewInViewProvider key={projection.loadedProjectId}>
     <AgentTeamWorkspace
       key={JSON.stringify([projection.loadedProjectId, projection.scope.authorizationGeneration])}
       projection={projection}
@@ -248,5 +251,6 @@ export function ProjectCockpit({
       {...(mcpBrowser === undefined ? {} : { mcpBrowser })}
       {...(runtimeDependencies === undefined ? {} : { runtimeDependencies })}
     />
+    </PreviewInViewProvider>
   );
 }

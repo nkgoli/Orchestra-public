@@ -768,6 +768,7 @@ export interface MessageEntry {
     };
     readonly mentions?: readonly AgentMention[];
     readonly design?: MessageDesignFocus;
+    readonly preview?: MessagePreviewFocus;
     readonly addressedAgentIds?: readonly string[];
     readonly humanCommandReceipt?: {
         readonly status: "committed" | "rejected";
@@ -815,7 +816,7 @@ export interface AgentMention {
     readonly end: number;
 }
 /**
- * ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any.
+ * ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any. ADR-498: or, on an HTML design's screen, the element they pointed at (never with a block).
  */
 export interface MessageDesignFocus {
     /**
@@ -825,6 +826,23 @@ export interface MessageDesignFocus {
     readonly revision: number;
     readonly screenId: string;
     readonly blockId?: string;
+    readonly element?: PointedElement;
+}
+/**
+ * ADR-498: an element the human pointed at in a design's screen or the running app's Preview: its place in the page as a path of tags from the body (a tag repeated among its siblings carries its position), its tag, and the words and label it shows. Context for the Agent, never authority.
+ */
+export interface PointedElement {
+    readonly path: string;
+    readonly tag: string;
+    readonly text?: string;
+    readonly label?: string;
+}
+/**
+ * ADR-498: the running app's page the human had in view in the Preview, as a path inside the Preview (never its session capability), and the element they pointed at in it.
+ */
+export interface MessagePreviewFocus {
+    readonly path: string;
+    readonly element: PointedElement;
 }
 export interface AgentAttributionProjection {
     readonly logicalAgentId?: string;

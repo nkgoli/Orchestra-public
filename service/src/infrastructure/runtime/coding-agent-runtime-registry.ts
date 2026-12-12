@@ -37,6 +37,8 @@ export interface ObservedCodingAgentRuntime {
     | "statusUnreadable"
     | "acpUnsupported";
   readonly configuredModel?: string;
+  /** ADR-496: the plan usage windows the agent's own account reported when its sign-in was read. */
+  readonly planUsage?: import("../../domain/index.js").PlanUsageObservation;
 }
 
 export type RuntimeAdmissionRefusal = {

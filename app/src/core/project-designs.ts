@@ -57,6 +57,9 @@ export interface ProjectDesignsPort {
   viewLink?(projectId: string, name: string, request: { readonly revision: number; readonly screen: string }, signal: AbortSignal): Promise<ProjectDesignViewLink>;
   /** ADR-404: one screen as Orchestra draws it, for when the isolated design view is not available. */
   screenImage?(projectId: string, name: string, request: { readonly revision: number; readonly screen: string }, signal: AbortSignal): Promise<Blob>;
+  /** ADR-498: an HTML screen's elements, placed on that screen's picture, so the human can point at one. */
+  screenElements?(projectId: string, name: string, request: { readonly revision: number; readonly screen: string }, signal: AbortSignal):
+    Promise<import("./pointing.js").DesignScreenElements>;
   /** ADR-484: the theme catalog for a design at its latest revision: its suggested themes with why, and the catalog filtered as asked. */
   themes?(projectId: string, name: string, filter: DesignThemeFilter, signal: AbortSignal): Promise<ProjectDesignThemesView>;
   /** ADR-484: applies a catalog theme to the design at the revision shown, as its next revision; resolves with the design as stored. */
@@ -132,6 +135,11 @@ export interface DesignInView {
   readonly key: string;
   /** What the message box shows: the design, the screen and the selected block. */
   readonly label: string;
-  /** Saves the human's unsaved edits so the Agent reads what they see, then names the design in view; or says why it could not. */
-  prepare(): Promise<{ readonly focus: MessageDesignFocus } | { readonly refused: string }>;
+  /** ADR-498: what it is when not a design, such as "the part of the app" pointed at in the Preview, for the message box's words. */
+  readonly subject?: string;
+  /**
+   * Saves the human's unsaved edits so the Agent reads what they see, then names the design in view; or says why it could not.
+   * ADR-498: the Preview names the running app's page and the element pointed at in it instead.
+   */
+  prepare(): Promise<{ readonly focus: MessageDesignFocus } | { readonly preview: import("./pointing.js").MessagePreviewFocus } | { readonly refused: string }>;
 }

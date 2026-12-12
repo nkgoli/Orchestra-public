@@ -25,6 +25,7 @@ import type {
 } from "./coding-agent-runtime-registry.js";
 import { CODEX_SUBSCRIPTION_CONFIGURATION_DIGEST } from "./local-coding-agent-work-executor.js";
 import { executableMatchesFingerprint } from "./executable-fingerprint.js";
+import { codexPlanUsageReport, mergePlanUsage } from "../../domain/index.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_CONFIGURATION_BYTES = 1024 * 1024;
@@ -327,7 +328,7 @@ function configuredCliCandidate(
 
 type RuntimeAuthentication = Pick<
   ObservedCodingAgentRuntime,
-  "authenticationState" | "authenticationReason"
+  "authenticationState" | "authenticationReason" | "planUsage"
 >;
 
 const RUNTIMES: readonly {
@@ -683,6 +684,7 @@ export function interpretCodexAccount(answer: unknown): RuntimeAuthentication {
 export async function probeCodexAuthentication(
   candidate: { readonly program: string; readonly programArguments?: readonly string[] },
   timeoutMs = 30_000,
+  now: () => string = () => new Date().toISOString(),
 ): Promise<RuntimeAuthentication> {
   return await new Promise((resolve) => {
     const child = spawn(candidate.program, [...(candidate.programArguments ?? []), "app-server"], {
@@ -692,25 +694,30 @@ export async function probeCodexAuthentication(
     let settled = false;
     let received = 0;
     let pending = "";
-    const finish = (answer: unknown): void => {
+    // The account answer, kept while the plan's windows are read; a missing windows answer never loses it.
+    let account: unknown;
+    const finish = (answer: unknown, rateLimits?: unknown): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       child.kill();
-      resolve(interpretCodexAccount(answer));
+      const authentication = interpretCodexAccount(answer);
+      // ADR-496: a ChatGPT plan's windows, as Codex reports them; Orchestra only shows them.
+      const report = authentication.authenticationState === "authenticated" ? codexPlanUsageReport(rateLimits) : undefined;
+      resolve(report === undefined ? authentication : { ...authentication, planUsage: mergePlanUsage(undefined, report, now(), true) });
     };
-    const timer = setTimeout(() => finish(undefined), timeoutMs);
+    const timer = setTimeout(() => finish(account), timeoutMs);
     const send = (message: Record<string, unknown>): void => {
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
     };
-    child.once("error", () => finish(undefined));
-    child.once("close", () => finish(undefined));
+    child.once("error", () => finish(account));
+    child.once("close", () => finish(account));
     child.stdin.on("error", () => undefined);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       received += Buffer.byteLength(chunk, "utf8");
       if (received > MAX_STATUS_OUTPUT_BYTES) {
-        finish(undefined);
+        finish(account);
         return;
       }
       pending += chunk;
@@ -726,7 +733,14 @@ export async function probeCodexAuthentication(
               send({ id: CODEX_ACCOUNT_ID, method: "account/read", params: { refreshToken: false } });
             }
           } else if (message["id"] === CODEX_ACCOUNT_ID) {
-            finish(message);
+            const result = isRecord(message["result"]) ? message["result"] : undefined;
+            // ADR-496: only a signed-in ChatGPT account has plan windows; read them before finishing.
+            if (result !== undefined && isRecord(result["account"])) {
+              account = message;
+              send({ id: CODEX_RATE_LIMITS_ID, method: "account/rateLimits/read" });
+            } else finish(message);
+          } else if (message["id"] === CODEX_RATE_LIMITS_ID) {
+            finish(account, message);
           }
         }
         newline = pending.indexOf("\n");
@@ -738,6 +752,7 @@ export async function probeCodexAuthentication(
 
 const CODEX_INITIALIZE_ID = "orchestra:initialize";
 const CODEX_ACCOUNT_ID = "orchestra:account/read";
+const CODEX_RATE_LIMITS_ID = "orchestra:account/rateLimits/read";
 const MAX_STATUS_OUTPUT_BYTES = 1024 * 1024;
 
 /** Parse one JSON-RPC line; anything else is no message. */

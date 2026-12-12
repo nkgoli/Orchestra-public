@@ -444,6 +444,36 @@ export async function verifyContract() {
     } finally { await context.server.close(); }
   });
 
+  await assertContractCase("ADR-499/STAFF-101: a subagent profile's role saves even while work is active; other values and a role on the Agent are refused", async () => {
+    let guardCalls = 0;
+    const context = await fixture({ assertTeamEditable: async () => {
+      guardCalls += 1;
+      throw Object.assign(new Error("open work"), { statusCode: 409, orchestraReasonCode: "PROJECT_TEAM_WORK_ACTIVE" });
+    } });
+    const factory = new FakeProjectRegistryFactory();
+    const team = factory.teamOfSize(2);
+    try {
+      await context.server.inject({ method: "POST", url: "/projects", headers: { "x-orchestra-session": TOKEN },
+        payload: { project: { ...project(), team }, expectedVersion: 0, idempotencyKey: "create-roles" } });
+      const save = (next, key, expectedVersion = 1) => context.server.inject({ method: "PUT", url: "/projects/project-one/team",
+        headers: { "x-orchestra-session": TOKEN }, payload: { team: next, expectedVersion, expectedProjectRevision: 1, idempotencyKey: key } });
+      const roled = { ...team, consultants: team.consultants.map((agent) => ({ ...agent, teamRole: "designer" })) };
+      const saved = await save(roled, "role-designer");
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.deepEqual(saved.json().registry.projects[0].team.consultants.map(({ teamRole }) => teamRole), team.consultants.map(() => "designer"));
+      assert.equal(guardCalls, 0, "a role changes no membership, so active work never fences it");
+      for (const [index, changed] of [
+        { ...team, consultants: team.consultants.map((agent) => ({ ...agent, teamRole: "manager" })) },
+        { ...team, consultants: team.consultants.map((agent) => ({ ...agent, teamRole: "Designer" })) },
+        { ...team, manager: { ...team.manager, teamRole: "reviewer" } },
+      ].entries()) {
+        const refused = await save(changed, `role-refused-${index}`, 2);
+        assert.equal(refused.statusCode >= 400 && refused.statusCode < 500, true, refused.body);
+      }
+      assert.equal(context.events.events.length, 2, "only the valid role was saved");
+    } finally { await context.server.close(); }
+  });
+
   await assertContractCase("UI-101/103/STAFF-120: project catalog and team mutations cross authenticated version-fenced routes", async () => {
     const context = await fixture();
     try {

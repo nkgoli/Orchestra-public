@@ -256,6 +256,8 @@ export class CollaborationService {
       readonly agentInput?: import("@orchestra/schemas/wire").AgentInputIntent;
       /** ADR-360 step 2: the design the human had in view in Design mode. */
       readonly design?: import("../domain/index.js").ProjectDesignFocus;
+      /** ADR-498: the running app's page the human had in view in the Preview, and the element they pointed at in it. */
+      readonly preview?: import("../domain/index.js").ProjectPreviewFocus;
       readonly consultantUpdate?: ChannelConsultantUpdate;
       readonly managerConsultantResponses?: readonly ChannelManagerConsultantResponse[];
       readonly managerReplyDraft?: ManagerReplyReconciliation;
@@ -352,6 +354,7 @@ export class CollaborationService {
       humanCommand: command.humanCommand,
       agentInput: command.agentInput,
       design: command.design,
+      preview: command.preview,
       humanDecisionRef: command.humanDecisionRef,
       replyToMessageId: command.replyToMessageId,
       channelId: command.channelId,
@@ -391,6 +394,7 @@ export class CollaborationService {
         ...(command.humanCommand === undefined ? {} : { humanCommand: structuredClone(command.humanCommand) }),
         ...(command.agentInput === undefined ? {} : { agentInput: structuredClone(command.agentInput) }),
         ...(command.design === undefined ? {} : { design: structuredClone(command.design) }),
+        ...(command.preview === undefined ? {} : { preview: structuredClone(command.preview) }),
         ...(command.humanDecisionRef === undefined ? {} : { humanDecisionRef: command.humanDecisionRef }),
         ...(command.replyToMessageId === undefined ? {} : { replyToMessageId: command.replyToMessageId }),
         ...(command.content === undefined || command.content.length === 0

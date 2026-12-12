@@ -109,6 +109,7 @@ export class CodingAgentRuntimeCatalog implements CodingAgentReadinessPort {
         ...(observed.configuredModel === undefined
           ? {}
           : { configuredModel: observed.configuredModel }),
+        ...(observed.planUsage === undefined ? {} : { planUsage: observed.planUsage }),
       };
     });
     return this.snapshot();

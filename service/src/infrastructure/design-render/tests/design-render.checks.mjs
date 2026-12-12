@@ -310,6 +310,45 @@ export async function verifyContract() {
       [{ screenId: "title", width: 390, height: 844, url: "http://127.0.0.1:43210/d/design-view-0001/?screen=title" }]);
   });
 
+  await assertContractCase("ADR-498/NFR-SEC-001: the worker maps HTML screens in its elements mode and draws one loopback page in its page mode; a map out of shape is left out", async () => {
+    const elements = [{ path: "main > section:nth-of-type(2) > button", tag: "button", text: "Sign up", label: "Create an account",
+      box: { x: 24, y: 610, width: 120, height: 44 } }];
+    const mapped = rendererFixture((worker) => worker.answer([
+      { screenId: "title", ok: true, width: 1280, height: 900, elements },
+      // A path that does not end at its own tag, words over two lines and a box too small to point at each leave their map out.
+      { screenId: "hud", ok: true, width: 1280, height: 900, elements: [{ ...elements[0], path: "main > a" }] },
+      { screenId: "menu", ok: true, width: 390, height: 844, elements: [{ ...elements[0], text: "Sign\nup" }] },
+      { screenId: "extra", ok: true, width: 1280, height: 900, elements },
+      "not json",
+    ]));
+    const maps = await mapped.renderer.elements({ view, shots, timeoutMs: 20_000 });
+    assert.deepEqual([...maps.entries()], [["title", { width: 1280, height: 900, elements }]]);
+    assert.deepEqual(JSON.parse(mapped.spawned[0].worker.input), { mode: "elements", timeoutMs: 20_000, maxBytes: 1024, shots: [
+      { screenId: "title", width: 1280, url: "http://127.0.0.1:43210/d/design-view-0001/?screen=title" },
+      { screenId: "hud", width: 1280, url: "http://127.0.0.1:43210/d/design-view-0001/?screen=hud" },
+      { screenId: "menu", width: 390, url: "http://127.0.0.1:43210/d/design-view-0001/?screen=menu" }] });
+    assert.deepEqual(mapped.grants.grants.map(({ revoked }) => revoked), [true], "the design grant ends with the map");
+    const tiny = rendererFixture((worker) => worker.answer([{ screenId: "title", ok: true, width: 1280, height: 900,
+      elements: [{ ...elements[0], box: { x: 0, y: 0, width: 3, height: 40 } }] }]));
+    assert.equal((await tiny.renderer.elements({ view, shots: shots.slice(0, 1), timeoutMs: 20_000 })).size, 0);
+
+    // Page mode: one loopback page, no design grant, its picture a PNG within bounds and its path without a query.
+    const png = fakeDesignScreenPng("page", 1024);
+    const page = { screenId: "page", ok: true, png: base64(png), path: "/preview/cap/settings", width: 1024, height: 700, elements };
+    const paged = rendererFixture((worker) => worker.answer([page]));
+    const drawn = await paged.renderer.snapshot({ url: "http://127.0.0.1:5173/preview/cap/settings", width: 1024, height: 700, timeoutMs: 20_000, maxBytes: 1_024 });
+    assert.deepEqual(drawn, { width: 1024, height: 700, elements, path: "/preview/cap/settings", png });
+    assert.deepEqual(JSON.parse(paged.spawned[0].worker.input), { mode: "page", timeoutMs: 20_000, maxBytes: 1_024,
+      shots: [{ screenId: "page", width: 1024, height: 700, url: "http://127.0.0.1:5173/preview/cap/settings" }] });
+    assert.equal(paged.grants.grants.length, 0);
+    for (const changed of [{ png: base64(new Uint8Array([1, 2, 3])) }, { png: base64(new Uint8Array([...png, ...new Uint8Array(2_048)])) },
+      { path: "/settings?tab=1" }, { path: "https://example.com/" }, { elements: [{ ...elements[0], tag: "a" }] }, { ok: false, code: "DESIGN_RENDER_CAPTURE_FAILED" }]) {
+      const refused = rendererFixture((worker) => worker.answer([{ ...page, ...changed }]));
+      assert.equal(await refused.renderer.snapshot({ url: "http://127.0.0.1:5173/", width: 1024, height: 700, timeoutMs: 20_000, maxBytes: 1_024 }), undefined,
+        JSON.stringify(changed).slice(0, 60));
+    }
+  });
+
   await assertContractCase("ADR-366: renders run one at a time; a worker past its time or its output size is stopped, and a missing runtime says so", async () => {
     const held = [];
     const queued = rendererFixture((worker) => held.push(worker));

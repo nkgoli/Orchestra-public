@@ -9,7 +9,8 @@
 import type { ProjectDesignView } from "@orchestra/schemas/wire";
 import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, projectDesignImages, projectDesignScreenImages, projectDesignTemplate, projectDesignTemplateDocument, projectDesignTheme,
   type AdjustableLimitsPort, type ProjectDesignDocument, type ProjectDesignState } from "../domain/index.js";
-import type { DesignRenderImage, DesignRenderView, DesignScreenRendererPort, DesignViewGrantsPort, ProjectDesignImageStorePort } from "../ports/index.js";
+import type { DesignRenderImage, DesignRenderView, DesignScreenRendererPort, DesignViewGrantsPort, PointableElementMap, ProjectDesignImageStorePort }
+  from "../ports/index.js";
 import { isPngImage } from "../ports/index.js";
 import { projectDesignView } from "./project-design-view.js";
 
@@ -35,6 +36,9 @@ const DESIGN_RENDER_IMAGES = 24;
 
 /** ADR-390: the render worker draws at most this many screens a run (its MAX_SHOTS), so a design of up to forty screens draws in runs. */
 const DESIGN_RENDER_SHOTS = 12;
+
+/** ADR-498: at most this many screens' element maps are kept in memory; the least recently read goes first. */
+const DESIGN_ELEMENT_MAPS = 64;
 
 /** ADR-389 stage B: reads the images a design shows, as the project's artifact catalog holds them. */
 export interface ProjectDesignImageSource {
@@ -80,16 +84,23 @@ export interface ProjectDesignTarget {
   readonly width: number;
 }
 
+/** ADR-498: one HTML screen's elements at a revision, placed on its picture. */
+export interface ProjectDesignScreenElements extends PointableElementMap {
+  readonly name: string;
+  readonly revision: number;
+  readonly screenId: string;
+}
+
 export type ProjectDesignImageErrorCode =
   | "DESIGN_NOT_FOUND" | "DESIGN_SCREEN_UNKNOWN" | "DESIGN_IMAGE_REQUEST_INVALID" | "DESIGN_RENDER_UNAVAILABLE" | "DESIGN_RENDER_FAILED"
-  | "DESIGN_TEMPLATE_UNKNOWN";
+  | "DESIGN_TEMPLATE_UNKNOWN" | "DESIGN_ELEMENTS_UNSUPPORTED";
 
 /** Typed refusals with the HTTP meaning the routes give them. */
 export class ProjectDesignImageError extends Error {
   /** Carry the stable reason code. */
   constructor(readonly code: ProjectDesignImageErrorCode,
     readonly statusCode = code === "DESIGN_NOT_FOUND" || code === "DESIGN_SCREEN_UNKNOWN" || code === "DESIGN_TEMPLATE_UNKNOWN" ? 404
-      : code === "DESIGN_IMAGE_REQUEST_INVALID" ? 400 : 503) {
+      : code === "DESIGN_IMAGE_REQUEST_INVALID" ? 400 : code === "DESIGN_ELEMENTS_UNSUPPORTED" ? 409 : 503) {
     super(code);
     this.name = "ProjectDesignImageError";
   }
@@ -120,6 +131,9 @@ export class ProjectDesignImageService {
   readonly #dependencies: ProjectDesignImageServiceDependencies;
   /** Renders in flight per project and revision, so concurrent readers share one. */
   readonly #drawing = new Map<string, Promise<ReadonlyMap<string, Uint8Array>>>();
+  /** ADR-498: element maps by project and screen key, newest read last, and maps in flight, so concurrent readers share one. */
+  readonly #maps = new Map<string, PointableElementMap>();
+  readonly #mapping = new Map<string, Promise<PointableElementMap>>();
 
   /** Injects the design reader, the renderer, the view listener, the image cache and the limits. */
   constructor(dependencies: ProjectDesignImageServiceDependencies) {
@@ -141,6 +155,54 @@ export class ProjectDesignImageService {
     const bytes = drawn.get(screen.id) ?? await this.#kept(scope.projectId, key);
     if (bytes === undefined) throw new ProjectDesignImageError("DESIGN_RENDER_FAILED");
     return image(view, screen, screens, bytes);
+  }
+
+  /**
+   * ADR-498: the elements of one HTML screen at its revision, drawn as its picture is (the same width, height and pictures), so each
+   * element's box sits on the picture. Kept in memory under the picture's own key; a block design's screen has none to point at.
+   */
+  async elements(scope: { readonly tenantId: string; readonly projectId: string }, request: ProjectDesignImageRequest): Promise<ProjectDesignScreenElements> {
+    const { view, screens, document } = await this.#design(scope, request);
+    if (document.format !== "html") throw new ProjectDesignImageError("DESIGN_ELEMENTS_UNSUPPORTED");
+    const screen = pickScreen(screens, request.screen) ?? screens[0]!;
+    const key = `${scope.projectId}\n${(await this.#keys(scope, view, document)).get(screen.id)!}`;
+    const result = (map: PointableElementMap): ProjectDesignScreenElements => ({ name: view.name, revision: view.revision, screenId: screen.id, ...map });
+    const kept = this.#maps.get(key);
+    if (kept !== undefined) {
+      this.#maps.delete(key);
+      this.#maps.set(key, kept);
+      return result(kept);
+    }
+    let mapping = this.#mapping.get(key);
+    if (mapping === undefined) {
+      mapping = this.#map(scope, view, document, screen).finally(() => this.#mapping.delete(key));
+      this.#mapping.set(key, mapping);
+    }
+    const map = await mapping;
+    this.#maps.delete(key);
+    this.#maps.set(key, map);
+    while (this.#maps.size > DESIGN_ELEMENT_MAPS) this.#maps.delete(this.#maps.keys().next().value!);
+    return result(map);
+  }
+
+  /** One screen's element map from the renderer, with the pictures it shows. */
+  async #map(scope: { readonly tenantId: string; readonly projectId: string }, view: DesignRenderView, document: ProjectDesignDocument,
+    screen: ProjectDesignScreenRef): Promise<PointableElementMap> {
+    const { renderer } = this.#dependencies;
+    if (renderer.elements === undefined || await renderer.unavailable() !== undefined) throw new ProjectDesignImageError("DESIGN_RENDER_UNAVAILABLE");
+    const limits = this.#dependencies.limits ?? DEFAULT_ADJUSTABLE_LIMITS;
+    const shown = document.screens.find(({ id }) => id === screen.id);
+    const pictures = await this.#read(scope, shown === undefined ? [] : projectDesignScreenImages(document, shown));
+    let maps: ReadonlyMap<string, PointableElementMap>;
+    try {
+      maps = await renderer.elements({ view, shots: [{ screenId: screen.id, width: screen.width, height: DESIGN_DEVICE_HEIGHTS[screen.device] }],
+        timeoutMs: limitAmount(limits, "designRenderSeconds"), ...(pictures.size === 0 ? {} : { images: pictures }) });
+    } catch (error) {
+      throw new ProjectDesignImageError(error instanceof Error && error.message === "DESIGN_RENDER_UNAVAILABLE" ? "DESIGN_RENDER_UNAVAILABLE" : "DESIGN_RENDER_FAILED");
+    }
+    const map = maps.get(screen.id);
+    if (map === undefined) throw new ProjectDesignImageError("DESIGN_RENDER_FAILED");
+    return map;
   }
 
   /**

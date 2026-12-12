@@ -337,6 +337,20 @@
         "undo": {
           "$ref": "#/definitions/GitChangeUndo"
         },
+        "taskUndo": {
+          "$ref": "#/definitions/GitChangeTaskUndo"
+        },
+        "revertedBy": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+          "description": "ADR-497: the commit of the undo that reversed this result's merge, whichever undo it was."
+        },
+        "laterMerges": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512,
+          "description": "ADR-497: later results of the same Task that are merged and not reversed; going back to this result reverses them."
+        },
         "checks": {
           "$ref": "#/definitions/GitChangeChecks"
         }
@@ -418,6 +432,42 @@
       "required": [
         "name",
         "status"
+      ],
+      "additionalProperties": false
+    },
+    "GitChangeTaskUndo": {
+      "type": "object",
+      "description": "ADR-497: where the human's undo of a result's Task, or its go-back to an earlier result, stands.",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "undoing",
+            "undone",
+            "blocked"
+          ]
+        },
+        "recordedAt": {
+          "type": "string"
+        },
+        "commitSha": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$",
+          "description": "The commit that reversed the Task's merges."
+        },
+        "reasonCode": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,127}$"
+        },
+        "keepCandidateId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$",
+          "description": "The result a go-back kept; only the Task's results after it were reversed."
+        }
+      },
+      "required": [
+        "status",
+        "recordedAt"
       ],
       "additionalProperties": false
     },
@@ -892,6 +942,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000
+        },
+        "billing": {
+          "$ref": "#/definitions/WorkspaceAgentBilling"
+        },
+        "teamRole": {
+          "enum": ["designer", "reviewer"],
+          "description": "ADR-499: the work the human gives this subagent profile: the team's designs (designer) or each request's review (reviewer). Absent, any work. Only subagent profiles carry one."
         }
       },
       "required": [
@@ -901,6 +958,37 @@
         "color"
       ],
       "additionalProperties": false
+    },
+    "WorkspaceAgentBilling": {
+      "description": "ADR-496: how a Claude Code profile is billed. subscription is the person's usual Claude Code sign-in; anthropicApi a separate Claude Code sign-in to an Anthropic Console account; Bedrock and Vertex name only where to run, and their credentials stay in the person's own cloud configuration.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": { "kind": { "enum": ["subscription", "anthropicApi"] } },
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "bedrock" },
+            "region": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+            "awsProfile": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._+=,@-]{0,63}$" }
+          },
+          "required": ["kind", "region"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "vertex" },
+            "region": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+            "projectId": { "type": "string", "pattern": "^[a-z][a-z0-9.:-]{4,62}[a-z0-9]$" }
+          },
+          "required": ["kind", "region", "projectId"],
+          "additionalProperties": false
+        }
+      ]
     },
     "CodingAgentRuntimeKind": {
       "type": "string",
@@ -1060,6 +1148,9 @@
         },
         "design": {
           "$ref": "#/definitions/MessageDesignFocus"
+        },
+        "preview": {
+          "$ref": "#/definitions/MessagePreviewFocus"
         },
         "addressedAgentIds": {
           "type": "array",
@@ -8423,7 +8514,7 @@
     },
     "MessageDesignFocus": {
       "type": "object",
-      "description": "ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any.",
+      "description": "ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any. ADR-498: or, on an HTML design's screen, the element they pointed at (never with a block).",
       "properties": {
         "name": {
           "type": "string",
@@ -8441,9 +8532,214 @@
         "blockId": {
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,79}$"
+        },
+        "element": {
+          "$ref": "#/definitions/PointedElement"
         }
       },
       "required": ["name", "revision", "screenId"],
+      "additionalProperties": false
+    },
+    "PointedElement": {
+      "type": "object",
+      "description": "ADR-498: an element the human pointed at in a design's screen or the running app's Preview: its place in the page as a path of tags from the body (a tag repeated among its siblings carries its position), its tag, and the words and label it shows. Context for the Agent, never authority.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "^[a-z][a-z0-9-]{0,31}(?::nth-of-type\\([1-9][0-9]{0,3}\\))?(?: > [a-z][a-z0-9-]{0,31}(?::nth-of-type\\([1-9][0-9]{0,3}\\))?){0,63}$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "path",
+        "tag"
+      ],
+      "additionalProperties": false
+    },
+    "MessagePreviewFocus": {
+      "type": "object",
+      "description": "ADR-498: the running app's page the human had in view in the Preview, as a path inside the Preview (never its session capability), and the element they pointed at in it.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,199}$"
+        },
+        "element": {
+          "$ref": "#/definitions/PointedElement"
+        }
+      },
+      "required": [
+        "path",
+        "element"
+      ],
+      "additionalProperties": false
+    },
+    "PointableBox": {
+      "type": "object",
+      "description": "ADR-498: where an element sits in its picture, in the picture's own pixels.",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 8192
+        },
+        "y": {
+          "type": "integer",
+          "minimum": -4096,
+          "maximum": 8192
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 8192
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "PointableElement": {
+      "type": "object",
+      "description": "ADR-498: one element of a picture a person can point at, with its box in the picture.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "^[a-z][a-z0-9-]{0,31}(?::nth-of-type\\([1-9][0-9]{0,3}\\))?(?: > [a-z][a-z0-9-]{0,31}(?::nth-of-type\\([1-9][0-9]{0,3}\\))?){0,63}$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "box": {
+          "$ref": "#/definitions/PointableBox"
+        }
+      },
+      "required": [
+        "path",
+        "tag",
+        "box"
+      ],
+      "additionalProperties": false
+    },
+    "DesignScreenElements": {
+      "type": "object",
+      "description": "ADR-498: the elements of one HTML design screen at a revision, placed on the screen's picture (the same drawing at the same width), in page order, at most 400.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "screenId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "elements": {
+          "type": "array",
+          "maxItems": 400,
+          "items": {
+            "$ref": "#/definitions/PointableElement"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "revision",
+        "screenId",
+        "width",
+        "height",
+        "elements"
+      ],
+      "additionalProperties": false
+    },
+    "PreviewSnapshot": {
+      "type": "object",
+      "description": "ADR-498: the running app's page drawn once in the packaged browser at the Preview's width: its path inside the Preview, the picture, and the elements a person can point at in it. It is the page as it loads at that address, not the live state of the person's view.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,199}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8192
+        },
+        "image": {
+          "type": "string",
+          "description": "The picture as a PNG in base64.",
+          "maxLength": 67108864,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        },
+        "elements": {
+          "type": "array",
+          "maxItems": 400,
+          "items": {
+            "$ref": "#/definitions/PointableElement"
+          }
+        }
+      },
+      "required": [
+        "path",
+        "width",
+        "height",
+        "image",
+        "elements"
+      ],
       "additionalProperties": false
     },
     "ProjectDesignSummary": {

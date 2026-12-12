@@ -9,8 +9,9 @@ import { createInterface } from "node:readline";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { ACP_ADAPTER_PROFILES, adapterCommandLine, adapterProcess, adoptSystemInstructions, blockedMcpServers, codexServerBlocks, withClaudeSessionOptions,
-  withCodexBlockedMcpServers, withCodexDeveloperInstructions, withCodexWorkspaceAccess } from "../../integrations/acp/runtime-host/acp-adapter-profiles.js";
+import { ACP_ADAPTER_PROFILES, adapterCommandLine, adapterProcess, adoptSystemInstructions, blockedMcpServers, claudePlanUsageReport, codexServerBlocks,
+  withClaudeSessionOptions, withCodexBlockedMcpServers, withCodexDeveloperInstructions, withCodexWorkspaceAccess }
+  from "../../integrations/acp/runtime-host/acp-adapter-profiles.js";
 import { mcpServerOf, projectRuntimeActivityEvent } from "../../integrations/acp/runtime-host/activity-event.js";
 import { codexUsageIncrement, copilotPromptUsage, hasTokens, providerResponseUsage, recordTokenUsage } from "../../integrations/acp/runtime-host/adapter-usage.js";
 
@@ -102,6 +103,40 @@ createInterface({ input: process.stdin }).on("line", line => {
       assert.deepEqual(closed.messages, []);
       assert.deepEqual(await store.load("readiness"), before, "old retained state is untouched");
     }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("ADR-496: Claude's plan report reaches the host through the pinned ACPX parser as a finished private carrier", async () => {
+  const { createAcpRuntime, createRuntimeStore, createAgentRegistry } = await import("../../integrations/acp/managed-runtime/node_modules/acpx/dist/runtime.js");
+  const root = await mkdtemp(join(tmpdir(), "orchestra-plan-usage-"));
+  const adapter = join(root, "fixture.mjs");
+  await writeFile(adapter, `import { createInterface } from "node:readline";
+const send = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+createInterface({ input: process.stdin }).on("line", line => {
+  const request = JSON.parse(line);
+  if (request.method === "initialize") send({ id: request.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {} } }, agentInfo: { name: "fixture", version: "1" } } });
+  else if (request.method === "session/new") send({ id: request.id, result: { sessionId: "retained" } });
+  else if (request.method === "session/prompt") {
+    send({ method: "session/update", params: { sessionId: "retained", update: { sessionUpdate: "usage_update", used: 9000, size: 200000,
+      _meta: { "_claude/rateLimit": { status: "allowed", rateLimitType: "seven_day", utilization: 0.31, resetsAt: 1765900000, organizationId: "org-secret" } } } } });
+    send({ id: request.id, result: { stopReason: "end_turn" } });
+  } else if (request.id !== undefined) send({ id: request.id, result: {} });
+});`);
+  try {
+    const runtime = createAcpRuntime({ cwd: root, sessionStore: createRuntimeStore({ stateDir: join(root, "claude") }),
+      agentRegistry: createAgentRegistry({ overrides: { claude: [process.execPath, shim, "claude", adapter, "claude"] } }),
+      permissionMode: "approve-reads", nonInteractivePermissions: "fail", timeoutMs: 5000, probeAgent: "claude" });
+    const handle = await runtime.ensureSession({ sessionKey: "claude", agent: "claude", mode: "persistent", cwd: root });
+    try {
+      const turn = runtime.startTurn({ handle, text: "fixture", mode: "prompt", requestId: "one", timeoutMs: 5000 });
+      const events = []; for await (const event of turn.events) events.push(event);
+      assert.equal((await turn.result).status, "completed");
+      const carriers = events.filter(event => event.type === "tool_call" && event.rawInput?.orchestraRuntimePhase === "planUsage");
+      assert.equal(carriers.length, 1);
+      assert.equal(carriers[0].status, "completed", "a finished carrier never holds the turn open");
+      assert.deepEqual(carriers[0].rawInput.planUsage, { windows: [{ kind: "weekly", usedPercent: 31, resetsAt: "2025-12-16T15:46:40.000Z", state: "allowed" }] });
+      assert.equal(JSON.stringify(events).includes("org-secret"), false, "nothing but the window crosses");
+    } finally { await runtime.close({ handle, reason: "fixture", discardPersistentState: true }); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -533,6 +568,39 @@ test("P10ACPREVIEW-01/ADR-256: Claude's turn usage includes its Task subagents",
   const [plain] = stream.fromAdapter(rpc({ id: 9, result: { stopReason: "end_turn", usage: { inputTokens: 7, outputTokens: 3 },
     _meta: { quota: { model_usage: [] } } } }));
   assert.deepEqual(JSON.parse(plain).params.update._meta.usage, { inputTokens: 7, outputTokens: 3 });
+});
+
+test("ADR-496: a Claude plan's window rides after its usage update as one finished private line; nothing else is kept", () => {
+  const info = { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.82, resetsAt: 1_765_500_000,
+    isUsingOverage: false, overageStatus: "allowed", surpassedThreshold: 0.8, organizationId: "org-secret" };
+  assert.deepEqual(claudePlanUsageReport({ "_claude/rateLimit": info }), { windows: [
+    { kind: "fiveHour", usedPercent: 82, resetsAt: "2025-12-12T00:40:00.000Z", state: "warning" }], extraUsageInUse: false });
+  assert.deepEqual(claudePlanUsageReport({ "_claude/rateLimit": { status: "rejected", rateLimitType: "seven_day_opus", utilization: 100 } }),
+    { windows: [{ kind: "weeklyOpus", usedPercent: 100, state: "limited" }] }, "a percent reads as a percent");
+  assert.deepEqual(claudePlanUsageReport({ "_claude/rateLimit": { status: "allowed", overageInUse: true } }),
+    { windows: [], extraUsageInUse: true }, "a report naming no window still says extra usage is in use");
+  for (const meta of [{}, { usage: { inputTokens: 1 } }, { "_claude/rateLimit": "x" },
+    { "_claude/rateLimit": { rateLimitType: "five_hour", utilization: 7 } }].map((value) => value)) {
+    assert.equal(JSON.stringify(claudePlanUsageReport(meta) ?? null).includes("org-secret"), false);
+  }
+  assert.equal(claudePlanUsageReport({ "_claude/rateLimit": { status: "allowed" } }), undefined, "nothing to show, nothing sent");
+  assert.equal(claudePlanUsageReport({ "_claude/rateLimit": { rateLimitType: "five_hour", utilization: 101 } }), undefined);
+
+  const stream = ACP_ADAPTER_PROFILES.claude.stream();
+  const update = rpc({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "usage_update", used: 9_000, size: 200_000,
+    _meta: { "_claude/rateLimit": info } } } });
+  const [forwarded, plan] = stream.fromAdapter(update);
+  assert.equal(forwarded, update, "the usage update itself passes unchanged");
+  const carrier = JSON.parse(plan).params;
+  assert.equal(carrier.sessionId, "s");
+  assert.deepEqual(carrier.update, { sessionUpdate: "tool_call", toolCallId: "orchestra-plan-usage:1", kind: "other", title: "Plan usage",
+    status: "completed", rawInput: { orchestraRuntimePhase: "planUsage", planUsage: claudePlanUsageReport({ "_claude/rateLimit": info }) } });
+  assert.equal(plan.includes("org-secret"), false, "only the window, its share, its reset and the flag cross");
+  assert.equal(JSON.parse(stream.fromAdapter(update)[1]).params.update.toolCallId, "orchestra-plan-usage:2", "each report has its own carrier");
+  const plain = rpc({ method: "session/update", params: { sessionId: "s", update: { sessionUpdate: "usage_update", used: 9_000, size: 200_000 } } });
+  assert.deepEqual(stream.fromAdapter(plain), [plain], "no plan, no extra line");
+  const copilot = ACP_ADAPTER_PROFILES.copilot.stream();
+  assert.equal(copilot.fromAdapter(update).length, 1, "only Claude's profile reads Claude's plan");
 });
 
 test("P10COPILOTUSAGE-01/ADR-384: Copilot's uncached input is its input less cache reads; no report is not usage", () => {

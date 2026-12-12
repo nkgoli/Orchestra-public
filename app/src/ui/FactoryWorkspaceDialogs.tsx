@@ -1,5 +1,6 @@
 /** Present project and agent drafts, native folder selection and explicit runtime connection controls. */
 
+import { TEAM_ROLE_LABELS } from "../core/project-team.js";
 import { lazy, Suspense, useState } from "react";
 import { MAX_DEFINITION_BYTES } from "../core/project-definition-limits.js";
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
@@ -294,6 +295,22 @@ export function FactoryWorkspaceDialogs({
                 )}
               </div>
             </fieldset>
+            {/* ADR-499: the human gives a subagent profile the Designer or Code reviewer role; the Agent remains the Manager. */}
+            {(editor.mode === "addConsultant" || editor.mode === "editConsultant") && (
+              <fieldset className="factory-agent-editor__role factory-agent-editor__team-role">
+                <legend>Role</legend>
+                <select aria-label="Role" value={editor.teamRole ?? ""}
+                  onChange={(event) => onEditorChange({ ...editor, teamRole: event.target.value === "designer" || event.target.value === "reviewer"
+                    ? event.target.value : undefined })}>
+                  <option value="">Any work</option>
+                  <option value="designer">{TEAM_ROLE_LABELS.designer}</option>
+                  <option value="reviewer">{TEAM_ROLE_LABELS.reviewer}</option>
+                </select>
+                <small className="factory-team-hint">
+                  The Agent gives a Designer the design work and a Code reviewer each request's review and fixes, instead of doing them itself.
+                </small>
+              </fieldset>
+            )}
             <fieldset className="factory-agent-editor__role">
               <legend>Profile instructions</legend>
               <textarea

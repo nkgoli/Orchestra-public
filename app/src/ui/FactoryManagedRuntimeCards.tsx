@@ -15,6 +15,7 @@ import { ChoiceChips } from "./SelectionSheet.js";
 import { runtimeCannotRun, runtimeDisplayName, runtimeReadinessReason, runtimeReadinessStatus } from "./runtime-readiness-labels.js";
 import type {
   CodingAgentRuntimeKind,
+  WorkspaceAgentBilling,
   WorkspaceAgentReasoningEffort,
   WorkspaceAgentSpeed,
 } from "../core/project-registry.js";
@@ -135,6 +136,20 @@ function ManagedRuntimePicker({
   const [experimentalContextManagement, setExperimentalContextManagement] = useState(
     alreadySelected && agent.experimentalContextManagement === true,
   );
+  // ADR-496: which account a Claude Code profile bills, with the cloud's region and names where one needs them.
+  const savedBilling = agent.runtimeKind === "claude-code-cli" ? agent.billing : undefined;
+  const [billingKind, setBillingKind] = useState<WorkspaceAgentBilling["kind"]>(savedBilling?.kind ?? "subscription");
+  const [billingRegion, setBillingRegion] = useState(
+    savedBilling?.kind === "bedrock" || savedBilling?.kind === "vertex" ? savedBilling.region : "");
+  const [awsProfile, setAwsProfile] = useState(savedBilling?.kind === "bedrock" ? savedBilling.awsProfile ?? "" : "");
+  const [vertexProject, setVertexProject] = useState(savedBilling?.kind === "vertex" ? savedBilling.projectId : "");
+  useEffect(() => {
+    setBillingKind(savedBilling?.kind ?? "subscription");
+    setBillingRegion(savedBilling?.kind === "bedrock" || savedBilling?.kind === "vertex" ? savedBilling.region : "");
+    setAwsProfile(savedBilling?.kind === "bedrock" ? savedBilling.awsProfile ?? "" : "");
+    setVertexProject(savedBilling?.kind === "vertex" ? savedBilling.projectId : "");
+  }, [agent.id, savedBilling?.kind, savedBilling?.kind === "bedrock" || savedBilling?.kind === "vertex" ? savedBilling.region : undefined,
+    savedBilling?.kind === "bedrock" ? savedBilling.awsProfile : undefined, savedBilling?.kind === "vertex" ? savedBilling.projectId : undefined]);
 
   useEffect(() => {
     const sameModel = agent.runtimeKind === observation.runtimeKind &&
@@ -220,6 +235,10 @@ function ManagedRuntimePicker({
   const providerAccountsPending =
     !isLocalModelRuntime(observation.runtimeKind) &&
     (providerAccountStatus === "loading" || providerAccountStatus === "unavailable");
+  const supportsBilling = observation.runtimeKind === "claude-code-cli";
+  const billing = supportsBilling ? billingChoice(billingKind, billingRegion, awsProfile, vertexProject) : undefined;
+  const apiAccountState = providerAccounts?.runtimes?.find(({ runtimeKind }) => runtimeKind === "claude-code-cli")?.apiAccount?.state;
+  const billingBlocked = supportsBilling && (billing === undefined || (billingKind === "anthropicApi" && apiAccountState === "signedOut"));
 
   return (
     <article className="factory-runtime-card factory-runtime-picker" data-provider={observation.runtimeKind}>
@@ -291,6 +310,56 @@ function ManagedRuntimePicker({
             </small>
           </div>
         )}
+        {supportsBilling && (
+          <div className="factory-runtime-billing">
+            <ChoiceChips label="Billing" accessibleLabel="Claude Code billing" value={billingKind}
+              options={BILLING_OPTIONS} disabled={observation.state !== "available"} onChange={setBillingKind} />
+            {billingKind === "subscription" && (
+              <small>Uses the account Claude Code is signed in to, usually your Claude plan. Settings → Agents shows its usage windows.</small>
+            )}
+            {billingKind === "anthropicApi" && (
+              <small role={apiAccountState === "signedOut" ? "alert" : undefined}>
+                {apiAccountState === "signedIn"
+                  ? "Billed to the Anthropic Console account Claude Code signed in to for API billing."
+                  : apiAccountState === "signedOut"
+                    ? "Sign in for API billing in Settings → Agents → Claude Code first."
+                    : "Uses Claude Code's separate Anthropic API sign-in. Check it in Settings → Agents → Claude Code."}
+                {" "}It keeps its own Claude Code folder, so your usual Claude Code settings don't apply to it.
+              </small>
+            )}
+            {(billingKind === "bedrock" || billingKind === "vertex") && (
+              <div className="factory-runtime-billing__fields">
+                <label>
+                  <span>{billingKind === "bedrock" ? "AWS region" : "Google Cloud region"}</span>
+                  <input value={billingRegion} onChange={(event) => setBillingRegion(event.target.value.trim())}
+                    placeholder={billingKind === "bedrock" ? "us-east-1" : "us-east5"} spellCheck={false} autoComplete="off"
+                    aria-invalid={billingRegion !== "" && !BILLING_REGION.test(billingRegion)} />
+                </label>
+                {billingKind === "bedrock" ? (
+                  <label>
+                    <span>AWS profile (optional)</span>
+                    <input value={awsProfile} onChange={(event) => setAwsProfile(event.target.value.trim())}
+                      placeholder="default" spellCheck={false} autoComplete="off"
+                      aria-invalid={awsProfile !== "" && !AWS_PROFILE.test(awsProfile)} />
+                  </label>
+                ) : (
+                  <label>
+                    <span>Google Cloud project ID</span>
+                    <input value={vertexProject} onChange={(event) => setVertexProject(event.target.value.trim())}
+                      placeholder="my-project" spellCheck={false} autoComplete="off"
+                      aria-invalid={vertexProject !== "" && !GCP_PROJECT.test(vertexProject)} />
+                  </label>
+                )}
+                <small>
+                  {billingKind === "bedrock"
+                    ? "Claude Code uses your own AWS credentials on this computer. Orchestra never sees a key."
+                    : "Claude Code uses your own Google Cloud sign-in (gcloud application default credentials). Orchestra never sees a key."}
+                  {" "}Choose a model alias such as Opus or Sonnet; Claude Code maps it to the cloud's model.
+                </small>
+              </div>
+            )}
+          </div>
+        )}
         {requiresProviderProfile && observation.runtimeKind !== "custom-api" && (
           <div className="factory-runtime-account-choice">
             <ChoiceChips label="Provider account" value={providerProfileId}
@@ -315,6 +384,7 @@ function ManagedRuntimePicker({
             unannouncedPreference ||
             observation.state !== "available" ||
             providerAccountsPending ||
+            billingBlocked ||
             (requiresProviderProfile && boundProviderProfileId === "")
           }
           onClick={() => {
@@ -330,6 +400,7 @@ function ManagedRuntimePicker({
                 ? { experimentalContextManagement: supportsContextManagement && experimentalContextManagement }
                 : {}),
               ...(requiresProviderProfile ? { providerProfileId: boundProviderProfileId } : {}),
+              ...(billing === undefined ? {} : { billing }),
             });
           }}
         >
@@ -338,6 +409,29 @@ function ManagedRuntimePicker({
       </div>
     </article>
   );
+}
+
+/** ADR-496: the accounts a Claude Code profile may bill. */
+const BILLING_OPTIONS: readonly (readonly [WorkspaceAgentBilling["kind"], string])[] = [
+  ["subscription", "Claude Code's sign-in"],
+  ["anthropicApi", "Anthropic API"],
+  ["bedrock", "Amazon Bedrock"],
+  ["vertex", "Google Vertex AI"],
+];
+/** The same shapes the service accepts; it checks them again. */
+const BILLING_REGION = /^[a-z][a-z0-9-]{1,31}$/u;
+const AWS_PROFILE = /^[A-Za-z0-9][A-Za-z0-9._+=,@-]{0,63}$/u;
+const GCP_PROJECT = /^[a-z][a-z0-9.:-]{4,62}[a-z0-9]$/u;
+
+/** The billing record for the chosen account, or undefined while a cloud's required names are missing or malformed. */
+function billingChoice(kind: WorkspaceAgentBilling["kind"], region: string, awsProfile: string, project: string): WorkspaceAgentBilling | undefined {
+  if (kind === "subscription" || kind === "anthropicApi") return { kind };
+  if (!BILLING_REGION.test(region)) return undefined;
+  if (kind === "bedrock") {
+    if (awsProfile !== "" && !AWS_PROFILE.test(awsProfile)) return undefined;
+    return { kind, region, ...(awsProfile === "" ? {} : { awsProfile }) };
+  }
+  return GCP_PROJECT.test(project) ? { kind, region, projectId: project } : undefined;
 }
 
 /** Combine runtime discovery and saved model preferences, retaining current assignments and disabled empty/unavailable choices. */

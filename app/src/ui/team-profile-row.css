@@ -39,6 +39,19 @@
   line-height: 1.4;
 }
 
+/* ADR-499: the role the human gave a subagent profile, beside its name. */
+.team-profile-row__team-role {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--o-line);
+  border-radius: 999px;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-micro);
+  font-weight: 500;
+  vertical-align: middle;
+}
+
 .team-profile-row__status {
   grid-area: status;
   display: inline-flex;

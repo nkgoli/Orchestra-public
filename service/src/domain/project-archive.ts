@@ -263,7 +263,8 @@ export function portableTeam(team: ProjectTeam, runnable: (agent: ProjectAgentBi
   { readonly team: ProjectTeam; readonly needsSetup: readonly { readonly id: string; readonly name: string; readonly runtimeKind?: string; readonly model?: string }[] } {
   const needsSetup: { id: string; name: string; runtimeKind?: string; model?: string }[] = [];
   const portable = (agent: ProjectAgentBinding): ProjectAgentBinding => {
-    const { providerProfileId: _profile, executionBackendId, ...rest } = agent;
+    // ADR-496: a billing account, like a provider account, belongs to this computer; the receiving person chooses their own.
+    const { providerProfileId: _profile, billing: _billing, executionBackendId, ...rest } = agent;
     const kept: ProjectAgentBinding = { ...rest, ...(executionBackendId === "acp-runtime" ? { executionBackendId } : {}) };
     if (kept.runtimeKind === undefined || runnable(kept)) return kept;
     needsSetup.push({ id: kept.id, name: kept.name, runtimeKind: kept.runtimeKind, ...(kept.configuredModel === undefined ? {} : { model: kept.configuredModel }) });

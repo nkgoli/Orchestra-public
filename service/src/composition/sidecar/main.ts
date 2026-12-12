@@ -2,6 +2,7 @@
 import { BundledMcpInventoryStore, ManagedMcpSupervisor, readLimitsFileSync } from "../../infrastructure/index.js";
 import { DesignViewServer, PackagedChromiumDesignRenderer } from "../../infrastructure/index.js";
 import { adjustableLimits, isLaunchableRuntimeKind, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
+import { PlanUsageObservations } from "../../application/index.js";
 
 import process from "node:process";
 import { runMcpCredentialAdapter, runMcpOAuthAdapter, NativeMcpOAuth, NativeMcpCredentialAdapter, HttpMcpClient, McpSkills } from "../../infrastructure/index.js";
@@ -138,6 +139,8 @@ const operation =
 /** Publish the authenticated core first; separately supervised capabilities settle later. */
 async function startReadySidecar() {
   const nativeToolPermissions = new NativeToolPermissionDirectory();
+  // ADR-496: the plan usage windows agents' own accounts report, kept in memory for their Settings cards.
+  const planUsage = new PlanUsageObservations({ now: () => new Date().toISOString() });
   let customModelBinding: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["customModelBinding"];
   let publicActivity: AgentPublicActivityObserverPort | undefined;
   let captureUsage: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onUsage"];
@@ -247,6 +250,7 @@ async function startReadySidecar() {
       customModelBinding: (profileId, modelId) => customModelBinding?.(profileId, modelId) ?? Promise.resolve(undefined),
       providerAdapterLauncher, providerAdapterExecutable: process.execPath,
       captureUsage: observation => captureUsage?.(observation),
+      capturePlanUsage: (runtimeKind, report) => planUsage.record(runtimeKind, report),
       providerRequestLimit: async () => {
         if (providerRequestLimit === undefined) throw new Error("PROVIDER_REQUEST_SETTINGS_UNAVAILABLE");
         return providerRequestLimit();
@@ -382,6 +386,7 @@ async function startReadySidecar() {
         : { supervisedRecoveryPort }),
       diagnostics,
       codingAgentReadiness,
+      planUsage,
       // ADR-419: Sign in and Sign out run the agent's own ACP connector against the installed program discovery found.
       agentSignIn: new ManagedAcpAgentSignIn({
         runtimeRoot: acpRuntimeRoot, nodeExecutable: acpNodeExecutable, dataRoot: resolvedDataRoot,
@@ -607,6 +612,8 @@ async function discoverInstalledAgentRuntime(input: {
   >;
   readonly providerAdapterExecutable: string;
   readonly captureUsage: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onUsage"];
+  /** ADR-496: the plan usage windows agents' own accounts report during their turns. */
+  readonly capturePlanUsage?: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["onPlanUsage"];
   readonly providerRequestLimit: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimit"];
   readonly providerRequestLimitScope: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimitScope"];
   readonly terminalSubmissions: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["terminalSubmissions"];
@@ -705,6 +712,7 @@ async function discoverInstalledAgentRuntime(input: {
         input.remoteExecution.workerEnvironment(attemptId),
       verifyPackage: input.verifyPackage,
       ...(input.captureUsage === undefined ? {} : { onUsage: input.captureUsage }),
+      ...(input.capturePlanUsage === undefined ? {} : { onPlanUsage: input.capturePlanUsage }),
       ...(input.providerRequestLimit === undefined ? {} : { providerRequestLimit: input.providerRequestLimit }),
       ...(input.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: input.providerRequestLimitScope }),
       limits: input.limits,

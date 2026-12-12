@@ -11,7 +11,7 @@ import type {
   AgentTaskBinding,
   AgentTaskResultEvidence,
 } from "../../domain/index.js";
-import { ADJUSTABLE_LIMITS, AGENT_TASK_MANIFEST_VERSION, AgentBackendError, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
+import { ADJUSTABLE_LIMITS, AGENT_TASK_MANIFEST_VERSION, AgentBackendError, limitAmount, projectAgentBillingIdentity, type AdjustableLimitsPort } from "../../domain/index.js";
 import type {
   AgentBackend,
   AgentPublicActivityObserverPort,
@@ -22,6 +22,7 @@ import type {
   CodingAgentModelDiscoveryKind,
 } from "../../ports/index.js";
 import {
+  claudeApiConfigDirectory,
   ACP_RUNTIME_BACKEND_ID,
   AcpAgentBackend,
   acpTurnLimits,
@@ -670,6 +671,8 @@ export type ManagedInstalledAcpAgentRuntimeOptions = Omit<
     providerProfileId: string,
     runtimeKind: "nvidia-kimi-api" | "openrouter-api" | "custom-api",
   ) => Promise<ProviderCredentialBinding | undefined>;
+  /** ADR-496: observe the plan usage windows an agent's own account reports; never affects execution. */
+  readonly onPlanUsage?: (runtimeKind: "claude-code-cli", report: import("../../domain/index.js").PlanUsageReport) => void;
   /** REQ-1/FR-COST-003: observe normalized provider usage at the ACP boundary; never affects execution. */
   readonly onUsage?: (observation: {
     readonly provider: import("../../domain/index.js").UsageProvider;
@@ -1967,6 +1970,10 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
           ...(this.#config.experimentalContextManagement === true
             ? { experimentalContextManagement: true }
             : {}),
+          // ADR-496: another billing account keeps its conversations elsewhere, so it starts its own; the usual sign-in keeps its identity.
+          ...(agent === "claude" && projectAgentBillingIdentity(this.#config.billing) !== projectAgentBillingIdentity(undefined)
+            ? { billing: projectAgentBillingIdentity(this.#config.billing) }
+            : {}),
         }),
         "utf8",
       )
@@ -2132,6 +2139,11 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
         ...(["codex", "claude", "copilot", "muse"].includes(agent) ? { installedVersion: this.#config.profile.target.packageOrBinaryVersion } : {}),
         ...(agent === "codex" ? { codexExecutable: this.#config.profile.program } : {}),
         ...(agent === "claude" ? { claudeCodeExecutable: this.#config.profile.program } : {}),
+        // ADR-496: the account a Claude Code profile bills; Claude Code reads its own sign-in or cloud credentials, never a key from here.
+        ...(agent === "claude" && this.#config.billing !== undefined ? {
+          claudeBilling: this.#config.billing,
+          claudeApiConfigDirectory: claudeApiConfigDirectory(this.#options.dataRoot),
+        } : {}),
         ...(agent === "copilot"
           ? {
               githubCopilotCli: githubCopilotCli ?? {
@@ -2232,6 +2244,10 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
           : agent === "custom" ? customModel?.model.contextWindowTokens ?? this.#options.limits?.value("assumedContextWindowTokens") ?? ADJUSTABLE_LIMITS.assumedContextWindowTokens.default
             : agent === "nvidia" ? NVIDIA_KIMI_CONTEXT_TOKENS : localModel?.contextWindowTokens,
         this.#config.readinessProbe,
+        // ADR-496: only Claude Code's own sign-in reports a Claude plan's windows; the meters belong to that account.
+        agent === "claude" && this.#options.onPlanUsage !== undefined &&
+          (this.#config.billing === undefined || this.#config.billing.kind === "subscription")
+          ? (report) => this.#options.onPlanUsage?.("claude-code-cli", report) : undefined,
       );
       // Startup already discovered local models; a Task host on another runtime
       // must not repeat Ollama and cloud catalog reads on every readiness poll.
@@ -2518,6 +2534,7 @@ function createRoute(
   limits?: ManagedInstalledAcpAgentRuntimeOptions["limits"],
   contextWindowTokens?: number | null,
   readinessProbe?: true,
+  onPlanUsage?: (report: import("../../domain/index.js").PlanUsageReport) => void,
 ): AcpAgentBackend {
   const canWrite = workspaceAccess === "readWrite";
   const evidenceCollector = new ConversationalTurnEvidenceCollector();
@@ -2570,6 +2587,7 @@ function createRoute(
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
     ...(speed === undefined ? {} : { speed }),
     ...(onUsage === undefined ? {} : { onUsage }),
+    ...(onPlanUsage === undefined ? {} : { onPlanUsage }),
     ...(providerRequestLimit === undefined ? {} : { providerRequestLimit }),
     ...(providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope }),
     ...(limits === undefined ? {} : { providerRequestsPerMinute: () => limits.value("executionRequestsPerMinute") }),

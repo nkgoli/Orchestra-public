@@ -169,7 +169,11 @@ export function idleProfilesPassedOver(team: ProjectTeam, features: readonly { r
   }
   if (![...starting.values()].some(count => count > 1)) return [];
   const named = new Set(features.map(({ agentId }) => subagentProfileId(agentId)));
-  return team.consultants.filter(({ id }) => !named.has(id) && (activeTasks.get(id) ?? 0) === 0).map(({ id }) => id).slice(0, 16);
+  // ADR-499: a Designer or Code reviewer is suggested only for its own role's work, and a profile without a role only for other work.
+  const roleOf = (id: string): string => team.consultants.find(profile => profile.id === id)?.teamRole ?? "";
+  const crowded = new Set([...starting].filter(([, count]) => count > 1).map(([id]) => roleOf(id)));
+  return team.consultants.filter(({ id, teamRole }) => !named.has(id) && (activeTasks.get(id) ?? 0) === 0 && crowded.has(teamRole ?? ""))
+    .map(({ id }) => id).slice(0, 16);
 }
 
 /**

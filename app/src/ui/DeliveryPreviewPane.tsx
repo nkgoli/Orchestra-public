@@ -1,6 +1,7 @@
 /** Observe the service Preview lifecycle and dock its separate native surface. Probe the rendered document independently of server readiness and attempt one bounded navigation-stall recovery. */
 import {
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -16,6 +17,12 @@ import type {
   DiagnosticsPort,
 } from "../shell/ports.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
+import { PointPicker } from "./PointPicker.js";
+import { PreviewInViewContext } from "./point-context.js";
+import { pointedElementLabel, previewFocus, type PointableElement, type PreviewSnapshot } from "../core/pointing.js";
+
+/** ADR-498: a WebView document path the snapshot route accepts; another is left out and the Preview's first page is drawn. */
+const SNAPSHOT_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,511}$/u;
 
 /** Service observation/control and native WebView capabilities for one project, with content-free diagnostic reporting. */
 export interface DeliveryPreviewPaneProps {
@@ -52,6 +59,16 @@ export function DeliveryPreviewPane({
   const previewState = projection?.state;
   const previewGeneration = projection?.sessionGeneration;
   const previewUrl = projection?.url;
+  // ADR-498: Point draws the running page once and shows it with its elements; the native view gives way to it while it lasts.
+  const reportInView = useContext(PreviewInViewContext);
+  const [pointing, setPointing] = useState(false);
+  const pointingRef = useRef(pointing);
+  pointingRef.current = pointing;
+  const relayout = useRef<(() => void) | undefined>(undefined);
+  const [snapshot, setSnapshot] = useState<{ readonly url: string; readonly page: PreviewSnapshot } | null>();
+  const [snapshotAttempt, setSnapshotAttempt] = useState(0);
+  const [pointed, setPointed] = useState<{ readonly path: string; readonly element: PointableElement }>();
+  const canPoint = client.snapshot !== undefined && reportInView !== undefined && previewState === "ready" && previewUrl !== undefined;
 
   /** Serialize explicit start/restart requests with a synchronous busy guard and display the returned service projection. */
   const start = useCallback(async (operation: "start" | "restart") => {
@@ -158,10 +175,11 @@ export function DeliveryPreviewPane({
           projectId,
           sessionGeneration: previewGeneration,
           bounds,
-          visible: true,
+          visible: !pointingRef.current,
         }).catch(() => undefined);
       });
     };
+    relayout.current = layout;
     const bounds = measure();
     if (bounds !== undefined) {
       const loadStartedAt = performance.now();
@@ -252,6 +270,7 @@ export function DeliveryPreviewPane({
     return () => {
       active = false;
       layoutPending = false;
+      relayout.current = undefined;
       if (frame !== undefined) cancelAnimationFrame(frame);
       resize.disconnect();
       window.removeEventListener("resize", layout);
@@ -259,6 +278,64 @@ export function DeliveryPreviewPane({
       void webview.close(projectId).catch(() => undefined);
     };
   }, [diagnostics, obscured, previewGeneration, previewState, previewUrl, projectId, webview]);
+
+  // ADR-498: Point hides the native view and shows the picture; turning it off lays the live view out again where it was.
+  useEffect(() => {
+    if (pointing && previewGeneration !== undefined) {
+      void webview.layout({ projectId, sessionGeneration: previewGeneration, bounds: { x: 0, y: 0, width: 1, height: 1 }, visible: false })
+        .catch(() => undefined);
+    }
+    relayout.current?.();
+  }, [pointing, previewGeneration, projectId, webview]);
+  useEffect(() => {
+    if (!canPoint) setPointing(false);
+  }, [canPoint]);
+  // A new Preview session lets the pointed element go: its page may have changed.
+  useEffect(() => {
+    setPointed(undefined);
+  }, [projectId, previewGeneration]);
+  // The running page drawn at the pane's size, at the path the WebView shows, while Point is on.
+  useEffect(() => {
+    const snapshotOf = client.snapshot?.bind(client);
+    if (!pointing || snapshotOf === undefined || previewGeneration === undefined) return;
+    setSnapshot(undefined);
+    const abort = new AbortController();
+    let made: string | undefined;
+    const size = (value: number | undefined, fallback: number) => Math.max(200, Math.min(4096, Math.round(value ?? fallback)));
+    void (async () => {
+      const rect = host.current?.getBoundingClientRect();
+      let path: string | undefined;
+      try {
+        const shown = (await webview.probeReadiness({ projectId, sessionGeneration: previewGeneration })).path;
+        path = typeof shown === "string" && SNAPSHOT_PATH.test(shown) ? shown : undefined;
+      } catch {
+        path = undefined;
+      }
+      const page = await snapshotOf(projectId, { width: size(rect?.width, 1024), height: size(rect?.height, 768), ...(path === undefined ? {} : { path }) },
+        abort.signal);
+      if (abort.signal.aborted) return;
+      made = URL.createObjectURL(new Blob([Uint8Array.from(atob(page.image), (character) => character.charCodeAt(0))], { type: "image/png" }));
+      setSnapshot({ url: made, page });
+    })().catch(() => {
+      if (!abort.signal.aborted) setSnapshot(null);
+    });
+    return () => {
+      abort.abort();
+      if (made !== undefined) URL.revokeObjectURL(made);
+    };
+  }, [pointing, client, projectId, previewGeneration, webview, snapshotAttempt]);
+  // The pointed element names the next message to the Agent, until it is let go or the pane closes.
+  useEffect(() => {
+    if (reportInView === undefined) return;
+    if (pointed === undefined) {
+      reportInView(undefined);
+      return;
+    }
+    const focus = previewFocus(pointed.path, pointed.element);
+    reportInView({ key: `preview:${focus.path}:${focus.element.path}`, label: `Preview › ${focus.path} › ${pointedElementLabel(focus.element)}`,
+      subject: "the part of the app", prepare: async () => ({ preview: focus }) });
+  }, [pointed, reportInView]);
+  useEffect(() => () => reportInView?.(undefined), [reportInView]);
 
   const state = projection?.state ?? "preparing";
   return (
@@ -274,6 +351,12 @@ export function DeliveryPreviewPane({
         >
           <FactoryIcon name="refresh" size={15} />
         </button>
+        {canPoint && (
+          <button type="button" className="delivery-preview__point" aria-pressed={pointing}
+            title={pointing ? "Back to the live app; the part you pointed at stays named in the message box"
+              : "Point at a part of the app, then say what to change in the message box"}
+            onClick={() => setPointing((on) => !on)}>Point</button>
+        )}
         <input
           type="text"
           aria-label="Preview address"
@@ -295,9 +378,19 @@ export function DeliveryPreviewPane({
         {projection?.state === "ready" ? (
           <div
             ref={host}
-            className="delivery-preview__webview-host"
-            aria-label="Live generated application preview"
-          />
+            className={`delivery-preview__webview-host${pointing ? " delivery-preview__webview-host--pointing" : ""}`}
+            aria-label={pointing ? "The generated application, to point at" : "Live generated application preview"}
+          >
+            {pointing && (snapshot === undefined
+              ? <p className="delivery-preview__point-state" role="status">Drawing the page to point at…</p>
+              : snapshot === null
+                ? <p className="delivery-preview__point-state" role="alert">Couldn’t draw the page to point at.{" "}
+                  <button type="button" onClick={() => setSnapshotAttempt((value) => value + 1)}>Retry</button></p>
+                : <PointPicker imageUrl={snapshot.url} width={snapshot.page.width} height={snapshot.page.height} elements={snapshot.page.elements}
+                  title={snapshot.page.path} selected={pointed?.path === snapshot.page.path ? pointed.element.path : undefined}
+                  onPick={(element) => setPointed(element === undefined ? undefined : { path: snapshot.page.path, element })}
+                  onDone={() => setPointing(false)} />)}
+          </div>
         ) : (
           <div className="delivery-preview__waiting" role="status">
             {/* Only a starting Preview spins; nothing built, stopped and failed each say so. */}

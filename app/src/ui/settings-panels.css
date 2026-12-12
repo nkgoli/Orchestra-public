@@ -770,3 +770,47 @@
 .factory-settings__endpoint-models { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
 .factory-settings__endpoint-models small { color: var(--o-reading-muted, var(--o-ink-muted)); }
 .factory-settings__endpoint-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ADR-496: an agent card's plan usage meters and Claude Code's separate Anthropic API account. */
+.factory-settings__plan-usage,
+.factory-settings__api-account {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.factory-settings__plan-usage h5,
+.factory-settings__api-account h5 {
+  margin: 0;
+  font-size: var(--o-type-caption);
+  color: var(--o-reading-ink);
+}
+.factory-settings__api-account p { margin: 0; color: var(--o-reading-muted); }
+.factory-settings__plan-usage ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.factory-settings__plan-usage li {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) minmax(5rem, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--o-reading-ink);
+}
+.factory-settings__plan-usage meter { width: 100%; height: 8px; accent-color: var(--o-accent); }
+.factory-settings__plan-usage-value { color: var(--o-reading-muted); white-space: nowrap; }
+.factory-settings__plan-usage li[data-state="warning"] .factory-settings__plan-usage-value { color: var(--o-warning); }
+.factory-settings__plan-usage li[data-state="limited"] .factory-settings__plan-usage-value { color: var(--o-danger); }
+.factory-settings__plan-usage-note { margin: 0; color: var(--o-reading-muted); font-size: var(--o-type-caption); }
+@media (max-width: 560px) {
+  .factory-settings__plan-usage li { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* ADR-496: the Claude Code model card's Billing choice and the cloud's names. */
+.factory-runtime-actions .factory-runtime-billing { grid-column: 1 / -1; display: grid; gap: 10px; }
+.factory-runtime-billing small { color: var(--o-ink-muted); font-size: var(--o-type-caption); line-height: 1.6; }
+.factory-runtime-billing__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 10px; }
+.factory-runtime-billing__fields small { grid-column: 1 / -1; }
+.factory-runtime-billing__fields input[aria-invalid="true"] { border-color: var(--o-danger); }

@@ -9,7 +9,7 @@ import type {
   ProjectAgentReasoningEffort,
   ProjectAgentSpeed,
 } from "../../domain/index.js";
-import { limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
+import { isValidProjectAgentBilling, limitAmount, type AdjustableLimitsPort, type ProjectAgentBilling } from "../../domain/index.js";
 import type {
   OperationalDiagnosticEvent,
   OperationalDiagnosticsPort,
@@ -119,6 +119,10 @@ export interface ManagedAcpRuntimeHostOptions {
   readonly configuredModel?: string;
   /** ADR-416: exact admitted installed Claude Code executable; the claude agent requires it and has no bundled copy. */
   readonly claudeCodeExecutable?: string;
+  /** ADR-496: the account a Claude Code profile bills; absent is Claude Code's own sign-in. */
+  readonly claudeBilling?: ProjectAgentBilling;
+  /** ADR-496: the folder Claude Code keeps its separate Anthropic API sign-in in; `anthropicApi` billing requires it. */
+  readonly claudeApiConfigDirectory?: string;
   /** ADR-416: exact admitted installed Codex executable the app-server stand-in runs; the codex agent requires it. */
   readonly codexExecutable?: string;
   /** ADR-459: observed version of the exact admitted installed CLI, including same-path replacements. */
@@ -261,6 +265,8 @@ export class ManagedAcpRuntimeHostSupervisor {
     if (options.claudeCodeExecutable !== undefined && !isAbsolute(options.claudeCodeExecutable)) {
       throw new Error("claudeCodeExecutable requires an absolute Claude route");
     }
+    // ADR-496: billing belongs to Claude Code alone, and the API account's folder is exact.
+    if (options.claudeBilling !== undefined) claudeBillingEnvironment(options.agent, options.claudeBilling, options.claudeApiConfigDirectory);
     if ((options.agent === "codex") !== (options.codexExecutable !== undefined)) {
       throw new Error("codex requires one exact installed Codex executable");
     }
@@ -668,9 +674,10 @@ export class ManagedAcpRuntimeHostSupervisor {
 export function managedAcpRuntimeEnvironment(
   parent: Readonly<Record<string, string | undefined>>,
   includeAttemptBridgeAuthority = false,
-  installed: Pick<ManagedAcpRuntimeHostOptions, "claudeCodeExecutable" | "codexExecutable" | "installedVersion" | "installedFingerprint" | "installedConfigHome" | "githubCopilotCli" | "externalAcpCli"> = {},
+  installed: Pick<ManagedAcpRuntimeHostOptions, "claudeCodeExecutable" | "codexExecutable" | "installedVersion" | "installedFingerprint" | "installedConfigHome" | "githubCopilotCli" | "externalAcpCli" | "claudeBilling" | "claudeApiConfigDirectory"> = {},
 ): Record<string, string> {
-  const { claudeCodeExecutable, codexExecutable, installedVersion, installedFingerprint, installedConfigHome, githubCopilotCli, externalAcpCli } = installed;
+  const { claudeCodeExecutable, codexExecutable, installedVersion, installedFingerprint, installedConfigHome, githubCopilotCli, externalAcpCli,
+    claudeBilling, claudeApiConfigDirectory: apiConfigDirectory } = installed;
   const parentEntries = new Map(
     Object.entries(parent).map(([name, value]) => [name.toUpperCase(), value]),
   );
@@ -708,6 +715,9 @@ export function managedAcpRuntimeEnvironment(
   if (claudeCodeExecutable !== undefined) {
     environment.CLAUDE_CODE_EXECUTABLE = claudeCodeExecutable;
   }
+  if (claudeBilling !== undefined) {
+    Object.assign(environment, claudeBillingEnvironment(claudeCodeExecutable === undefined ? undefined : "claude", claudeBilling, apiConfigDirectory));
+  }
   // ADR-416: only the Codex app-server stand-in reads this; it runs the installed Codex.
   if (codexExecutable !== undefined) {
     environment.ORCHESTRA_CODEX_EXECUTABLE = codexExecutable;
@@ -732,6 +742,36 @@ export function managedAcpRuntimeEnvironment(
       ...(installedConfigHome === undefined ? {} : { configHome: installedConfigHome }) });
   }
   return environment;
+}
+
+/** ADR-496: the folder Claude Code keeps its separate Anthropic API sign-in in, under Orchestra's data folder. */
+export function claudeApiConfigDirectory(dataRoot: string): string {
+  return join(dataRoot, "claude-accounts", "anthropic-api");
+}
+
+/**
+ * ADR-496: the variables that send a Claude Code profile's work to the account it bills. The usual sign-in adds none;
+ * the Anthropic API account is Claude Code's own Console sign-in in a folder of its own; Bedrock and Vertex use the
+ * person's own cloud credentials, which Claude Code reads from their home folder. No key or token passes here.
+ */
+export function claudeBillingEnvironment(
+  agent: AcpRuntimeHostAgent | undefined,
+  billing: ProjectAgentBilling,
+  apiConfigDirectory: string | undefined,
+): Record<string, string> {
+  if (agent !== "claude" || !isValidProjectAgentBilling(billing)) throw new Error("ACP_RUNTIME_BILLING_INVALID");
+  switch (billing.kind) {
+    case "subscription":
+      return {};
+    case "anthropicApi":
+      if (apiConfigDirectory === undefined || !isAbsolute(apiConfigDirectory)) throw new Error("ACP_RUNTIME_BILLING_INVALID");
+      return { CLAUDE_CONFIG_DIR: apiConfigDirectory };
+    case "bedrock":
+      return { CLAUDE_CODE_USE_BEDROCK: "1", AWS_REGION: billing.region,
+        ...(billing.awsProfile === undefined ? {} : { AWS_PROFILE: billing.awsProfile }) };
+    case "vertex":
+      return { CLAUDE_CODE_USE_VERTEX: "1", CLOUD_ML_REGION: billing.region, ANTHROPIC_VERTEX_PROJECT_ID: billing.projectId };
+  }
 }
 
 /**

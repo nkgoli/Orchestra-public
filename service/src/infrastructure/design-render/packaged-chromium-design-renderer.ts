@@ -6,8 +6,8 @@
  */
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { access } from "node:fs/promises";
-import { isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort }
-  from "../../ports/index.js";
+import { isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort,
+  type PointableElement, type PointableElementMap, type PointablePageSnapshot } from "../../ports/index.js";
 
 /** The only environment the worker starts with; it scrubs even these to its own list. */
 const WORKER_ENVIRONMENT = ["COMSPEC", "PATHEXT", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMDRIVE", "SYSTEMROOT", "WINDIR"];
@@ -28,6 +28,17 @@ export interface PackagedChromiumDesignRendererOptions {
   /** Calls back after the given time unless cancelled; a real timer by default. */
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
 }
+
+/** ADR-498: the worker's element bounds, checked again here: at most this many elements a page, each path and word within these lengths. */
+const MAX_ELEMENTS = 400;
+const MAX_PATH = 400;
+const MAX_WORDS = 120;
+const MAX_SIDE = 8192;
+const ELEMENT_STEP = "[a-z][a-z0-9-]{0,31}(?::nth-of-type\\([1-9][0-9]{0,3}\\))?";
+const ELEMENT_PATH = new RegExp(`^${ELEMENT_STEP}(?: > ${ELEMENT_STEP}){0,63}$`, "u");
+const ELEMENT_TAG = /^[a-z][a-z0-9-]{0,31}$/u;
+/** A Preview page's path as the worker reports it, before the service takes its capability out. */
+const PAGE_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]{0,511}$/u;
 
 /** A real timer that never keeps the service alive on its own. */
 function realTimer(callback: () => void, delayMs: number): () => void {
@@ -95,6 +106,70 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
     }
   }
 
+  /** ADR-498: maps HTML screens' elements once the renders before it are done. */
+  elements(input: { readonly view: DesignRenderView; readonly shots: readonly DesignRenderShot[]; readonly timeoutMs: number;
+    readonly images?: ReadonlyMap<string, DesignRenderImage> }): Promise<ReadonlyMap<string, PointableElementMap>> {
+    const run = this.#queue.then(() => this.#elements(input));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** ADR-498: draws and maps one running loopback page once the renders before it are done. */
+  snapshot(input: { readonly url: string; readonly width: number; readonly height: number; readonly timeoutMs: number; readonly maxBytes: number }):
+    Promise<PointablePageSnapshot | undefined> {
+    const run = this.#queue.then(() => this.#snapshot(input));
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Grants a URL for the revision, runs the worker in its elements mode over every shot and keeps each valid map. */
+  async #elements({ view, shots, timeoutMs, images: shown }: {
+    readonly view: DesignRenderView; readonly shots: readonly DesignRenderShot[]; readonly timeoutMs: number; readonly images?: ReadonlyMap<string, DesignRenderImage>;
+  }): Promise<ReadonlyMap<string, PointableElementMap>> {
+    if (shots.length === 0) return new Map();
+    const grant = await this.#options.grants.grant({ view, ttlMs: timeoutMs + 5_000, ...(shown === undefined ? {} : { images: shown }) });
+    try {
+      const request = {
+        mode: "elements",
+        shots: shots.map(({ screenId, width, height }) => ({ screenId, width, ...(height === undefined ? {} : { height }),
+          url: `${grant.url}?screen=${encodeURIComponent(screenId)}` })),
+        timeoutMs, maxBytes: 1024,
+      };
+      // Each line carries one screen's map: its elements, each with its path, words and box.
+      const lines = await this.#run(JSON.stringify(request), timeoutMs, shots.length * (MAX_ELEMENTS * 1_024 + 1_024));
+      const wanted = new Set(shots.map(({ screenId }) => screenId));
+      const maps = new Map<string, PointableElementMap>();
+      for (const line of lines) {
+        let result: Readonly<Record<string, unknown>>;
+        try { result = JSON.parse(line) as Readonly<Record<string, unknown>>; } catch { continue; }
+        if (typeof result.screenId !== "string" || !wanted.has(result.screenId) || result.ok !== true) continue;
+        const map = elementMap(result);
+        if (map !== undefined) maps.set(result.screenId, map);
+      }
+      return maps;
+    } finally {
+      grant.revoke();
+    }
+  }
+
+  /** Runs the worker in its page mode for the one running page and keeps its picture and map when both are valid. */
+  async #snapshot({ url, width, height, timeoutMs, maxBytes }: {
+    readonly url: string; readonly width: number; readonly height: number; readonly timeoutMs: number; readonly maxBytes: number;
+  }): Promise<PointablePageSnapshot | undefined> {
+    const request = { mode: "page", shots: [{ screenId: "page", width, height, url }], timeoutMs, maxBytes };
+    const lines = await this.#run(JSON.stringify(request), timeoutMs, Math.ceil(maxBytes / 3) * 4 + MAX_ELEMENTS * 1_024 + 4_096);
+    for (const line of lines) {
+      let result: Readonly<Record<string, unknown>>;
+      try { result = JSON.parse(line) as Readonly<Record<string, unknown>>; } catch { continue; }
+      if (result.screenId !== "page" || result.ok !== true || typeof result.png !== "string" || typeof result.path !== "string" || !PAGE_PATH.test(result.path)) continue;
+      const map = elementMap(result);
+      const png = new Uint8Array(Buffer.from(result.png, "base64"));
+      if (map === undefined || png.byteLength > maxBytes || !isPngImage(png)) continue;
+      return { ...map, path: result.path, png };
+    }
+    return undefined;
+  }
+
   /** Runs the worker with the request on stdin and returns its output lines, or fails when it overruns its time or size. */
   #run(request: string, timeoutMs: number, maxOutputBytes: number): Promise<string[]> {
     const environment = Object.fromEntries(WORKER_ENVIRONMENT.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
@@ -128,4 +203,46 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
       child.stdin?.end(request);
     });
   }
+}
+
+/** ADR-498: a worker's element map, checked field by field; anything out of shape leaves the whole map out. */
+function elementMap(result: Readonly<Record<string, unknown>>): PointableElementMap | undefined {
+  const { width, height, elements } = result;
+  if (!side(width) || !side(height) || !Array.isArray(elements) || elements.length > MAX_ELEMENTS) return undefined;
+  const kept: PointableElement[] = [];
+  for (const entry of elements as readonly unknown[]) {
+    const element = pointable(entry);
+    if (element === undefined) return undefined;
+    kept.push(element);
+  }
+  return { width, height, elements: kept };
+}
+
+/** One element in its exact shape: path, tag, optional words and label on one line, and a box within the picture's bounds. */
+function pointable(value: unknown): PointableElement | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const { path, tag, text, label, box } = value as Readonly<Record<string, unknown>>;
+  if (typeof path !== "string" || path.length > MAX_PATH || !ELEMENT_PATH.test(path) || typeof tag !== "string" || !ELEMENT_TAG.test(tag)
+    || path.split(" > ").at(-1)!.replace(/:nth-of-type\(\d+\)$/u, "") !== tag || !words(text) || !words(label)
+    || typeof box !== "object" || box === null || Array.isArray(box)) return undefined;
+  const { x, y, width, height } = box as Readonly<Record<string, unknown>>;
+  if (!coordinate(x) || !coordinate(y) || !side(width) || !side(height) || width < 4 || height < 4) return undefined;
+  return { path, tag, ...(text === undefined ? {} : { text: text as string }), ...(label === undefined ? {} : { label: label as string }),
+    box: { x, y, width, height } };
+}
+
+/** Undefined, or words on one line within the bound. */
+function words(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && value.length > 0 && value.length <= MAX_WORDS && !/[\u0000-\u001f\u007f\u2028\u2029]/u.test(value)
+    && value.trim() === value);
+}
+
+/** A whole pixel count from 1 to the largest side. */
+function side(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= MAX_SIDE;
+}
+
+/** A whole pixel position, which may start above or left of the picture. */
+function coordinate(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= -4_096 && value <= MAX_SIDE;
 }

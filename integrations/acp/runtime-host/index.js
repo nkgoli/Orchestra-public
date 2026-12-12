@@ -635,6 +635,15 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
       const next = await events.next();
       if (next.done) { result = next.value; break; }
       const event = next.value;
+      // ADR-496: the adapter's plan usage report becomes one private status; its tool-shaped carrier goes nowhere else.
+      if (agent === "claude" && event.type === "tool_call" && event.rawInput?.orchestraRuntimePhase === "planUsage") {
+        const planUsage = boundedPlanUsage(event.rawInput.planUsage);
+        if (planUsage !== undefined) {
+          send({ protocolVersion: PROTOCOL_VERSION, kind: "turn.event", sessionKey, requestId,
+            event: { type: "status", tag: "plan_usage", planUsage } });
+        }
+        continue;
+      }
       if (!delivered && event.type === "status" && event.tag === "prompt_started" && event.phase !== "compact") {
         delivered = true;
         send({ protocolVersion: PROTOCOL_VERSION, kind: "turn.event", sessionKey, requestId,
@@ -992,6 +1001,17 @@ function isRecord(value) {
 }
 
 /** Attach a machine-readable cause for the private host response envelope. */
+/** ADR-496: a plan usage report as plain, small JSON; the service checks its fields. */
+function boundedPlanUsage(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  try {
+    const text = JSON.stringify(value);
+    return Buffer.byteLength(text, "utf8") <= 4096 ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function codedError(code) {
   return Object.assign(new Error(code), { code });
 }

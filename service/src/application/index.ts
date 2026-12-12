@@ -14,8 +14,8 @@ export {
   type ProjectAgentToolServer, type ProjectAgentToolsView, type TaskAgentToolCall, type TaskAgentToolCallsView,
 } from "./project-agent-tools.js";
 export {
-  RequestUndoService, REQUEST_UNDO_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE,
-  type RequestUndoContext, type RequestUndoRecord, type RequestUndoStatus,
+  RequestUndoService, REQUEST_UNDO_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE, recordScope,
+  type RequestUndoContext, type RequestUndoRecord, type RequestUndoStatus, type TaskUndoStatus, type UndoScope,
 } from "./request-undo.js";
 export * from "./manager-turn-owner.js";
 export * from "./task-activation-owner.js";
@@ -69,7 +69,8 @@ export {
   AgentSignInConflictError,
   AgentSignInService,
 } from "./agent-sign-in-service.js";
-export type { AgentSignInServiceDependencies, AgentSignInStatus } from "./agent-sign-in-service.js";
+export type { AgentSignInAccountState, AgentSignInServiceDependencies, AgentSignInStatus } from "./agent-sign-in-service.js";
+export { PlanUsageObservations } from "./plan-usage-observations.js";
 export {
   ProviderAccountConflictError,
   ProviderAccountDriverError,
@@ -544,8 +545,11 @@ export type { ProjectDiagramAuthority, ProjectDiagramCommandResult, ProjectDiagr
 export { ProjectDesignService } from "./project-design-service.js";
 export { DESIGN_DEVICE_WIDTHS, DESIGN_RENDER_VERSION, ProjectDesignImageError, ProjectDesignImageService, type ProjectDesignImage,
   type ProjectDesignImageErrorCode, type ProjectDesignImageRequest, type ProjectDesignImageServiceDependencies, type ProjectDesignImageSource,
-  type ProjectDesignScreenRef, type ProjectDesignTarget } from "./project-design-images.js";
+  type ProjectDesignScreenElements, type ProjectDesignScreenRef, type ProjectDesignTarget } from "./project-design-images.js";
+export { PreviewSnapshotError, PreviewSnapshotService, type PreviewSnapshot, type PreviewSnapshotErrorCode, type PreviewSnapshotRequest,
+  type PreviewSnapshotServiceDependencies } from "./preview-snapshot.js";
 export { citedDesignNames, hasProjectDesignDocument, projectDesignCitations, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote,
+  projectPreviewFocusForAgent, projectPreviewFocusNote,
   projectDesignOpenSlots, projectDesignOutline, projectDesignReadView, projectDesignRefusal, projectDesignSaver, projectDesignScreensNamed, projectDesignSummary, projectDesignView, taskDesignOutlines, taskProjectDesignContext,
   type ProjectDesignFocusForAgent } from "./project-design-view.js";
 export { MANAGER_DESIGN_THEMES_LIMIT, managerDesignThemes, projectDesignThemeEntry, projectDesignThemesView } from "./project-design-themes-view.js";

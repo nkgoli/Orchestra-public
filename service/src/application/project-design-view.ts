@@ -2,7 +2,7 @@
 import type { ProjectDesignSummary, ProjectDesignView } from "@orchestra/schemas/wire";
 import { DEFAULT_ADJUSTABLE_LIMITS, PROJECT_DESIGN_CATALOG, PROJECT_DESIGN_COLORS, PROJECT_DESIGN_TEMPLATES, limitAmount, projectDesignEditCount, projectDesignHtmlScreen,
   projectDesignPictureSlots, projectDesignWarnings, resolveTaskDesignSkill, type AdjustableLimitsPort, type ProjectDesignPictureSlot, type ProjectDesignScreenEdit,
-  type ProjectDesignBlock, type ProjectDesignBlockType, type ProjectDesignFocus, type ProjectDesignItemLink, type ProjectDesignListItem,
+  type ProjectDesignBlock, type ProjectDesignBlockType, type ProjectDesignFocus, type ProjectPointedElement, type ProjectPreviewFocus, pointedElementNote, type ProjectDesignItemLink, type ProjectDesignListItem,
   type ProjectDesignSettings, type ProjectDesignState } from "../domain/index.js";
 import type { ManagedWorkTaskContext } from "../ports/index.js";
 
@@ -394,21 +394,40 @@ export function hasProjectDesignDocument(state: ProjectDesignState | undefined):
   return state?.document !== undefined;
 }
 
-/** ADR-360 step 2: the design in view, as the Agent reads it on the human's message in its conversation. */
+/** ADR-360 step 2: the design in view, as the Agent reads it on the human's message in its conversation. ADR-498: and the element pointed at. */
 export interface ProjectDesignFocusForAgent {
   readonly cite: string;
   readonly revision: number;
   readonly screen: string;
   readonly block?: string;
+  readonly element?: ProjectPointedElement;
 }
 
-/** The design in view as the Agent reads it: the design's citation, the revision, the screen and the selected block. */
+/** The design in view as the Agent reads it: the design's citation, the revision, the screen and the selected block or pointed element. */
 export function projectDesignFocusForAgent(focus: ProjectDesignFocus): ProjectDesignFocusForAgent {
-  return { cite: `Designs/${focus.name}`, revision: focus.revision, screen: focus.screenId, ...(focus.blockId === undefined ? {} : { block: focus.blockId }) };
+  return { cite: `Designs/${focus.name}`, revision: focus.revision, screen: focus.screenId, ...(focus.blockId === undefined ? {} : { block: focus.blockId }),
+    ...(focus.element === undefined ? {} : { element: focus.element }) };
 }
 
 /** The same in one line, after a message the human steers into the Agent's running turn. */
 export function projectDesignFocusNote(focus: ProjectDesignFocus): string {
   return `In Design mode the human has Designs/${focus.name} open at revision ${focus.revision}, on screen ${focus.screenId}` +
-    `${focus.blockId === undefined ? "" : `, with block ${focus.blockId} selected`}.`;
+    `${focus.blockId === undefined ? "" : `, with block ${focus.blockId} selected`}` +
+    `${focus.element === undefined ? "" : `, pointing at ${pointedElementNote(focus.element)}`}.`;
+}
+
+/** ADR-498: the running app's page and pointed element, as the Agent reads them on the human's message in its conversation. */
+export interface ProjectPreviewFocusForAgent {
+  readonly page: string;
+  readonly element: ProjectPointedElement;
+}
+
+/** The Preview page and the element pointed at in it, as the Agent reads them. */
+export function projectPreviewFocusForAgent(focus: ProjectPreviewFocus): ProjectPreviewFocusForAgent {
+  return { page: focus.path, element: focus.element };
+}
+
+/** The same in one line, after a message the human steers into the Agent's running turn. */
+export function projectPreviewFocusNote(focus: ProjectPreviewFocus): string {
+  return `In the Preview the human has the running app's page ${focus.path} open, pointing at ${pointedElementNote(focus.element)}.`;
 }

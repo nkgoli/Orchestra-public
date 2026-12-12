@@ -58,10 +58,12 @@ export async function verifyContract() {
     }
 
     /** An adapter over the scripted client with the parent environment a sidecar has. */
-    function adapter(createClient, executable = () => program) {
+    function adapter(createClient, executable = () => program, runStatus) {
       return new ManagedAcpAgentSignIn({
         runtimeRoot, nodeExecutable: process.execPath, dataRoot: join(root, "data"), executable, createClient,
-        parentEnvironment: { PATH: "/usr/bin", HOME: root, ORCHESTRA_AGENT_BRIDGE_TOKEN: "bridge-secret", OPENAI_API_KEY: "sk-secret" },
+        parentEnvironment: { PATH: "/usr/bin", HOME: root, ORCHESTRA_AGENT_BRIDGE_TOKEN: "bridge-secret", OPENAI_API_KEY: "sk-secret",
+          ANTHROPIC_API_KEY: "sk-ant-secret" },
+        ...(runStatus === undefined ? {} : { runStatus }),
       });
     }
     const ok = (method) => method === "health" ? { ready: true } : { state: "done" };
@@ -134,6 +136,48 @@ export async function verifyContract() {
       assert.equal(host.made.length, 0, "a sign-in cancelled before it starts starts nothing");
       assert.throws(() => new ManagedAcpAgentSignIn({ runtimeRoot: "relative", nodeExecutable: process.execPath, dataRoot: root,
         executable: () => program, parentEnvironment: {} }), /AGENT_SIGN_IN_CONFIGURATION_INVALID/);
+    });
+
+    await assertContractCase("ADR-496: the Anthropic API account signs in with Claude Code's own Console sign-in in a folder of its own", async () => {
+      const apiFolder = join(root, "data", "claude-accounts", "anthropic-api");
+      const statuses = [];
+      const runStatus = async (executable, environment) => { statuses.push({ executable, environment }); return statuses.length === 1 ? 0 : 1; };
+      assert.equal(await adapter(scripted(ok).create, () => program, runStatus).accountStatus("claude-code-cli", "anthropicApi"), "signedOut",
+        "an account never signed in on this computer is signed out without running anything");
+      assert.equal(statuses.length, 0);
+
+      const host = scripted(ok);
+      await adapter(host.create).signIn("claude-code-cli", new AbortController().signal, "anthropicApi");
+      const [client] = host.made;
+      assert.deepEqual(client.requests, ["health", "auth.signIn"]);
+      assert.equal(client.options.agent, "claude");
+      assert.equal(client.options.environment.CLAUDE_CONFIG_DIR, apiFolder, "the separate account keeps its own Claude Code folder");
+      assert.equal(client.options.environment.ORCHESTRA_ACP_SIGN_IN_ACCOUNT, "anthropicApi");
+      assert.equal(client.options.environment.CLAUDE_CODE_EXECUTABLE, program);
+      assert.equal(client.options.environment.ANTHROPIC_API_KEY, undefined, "no key reaches Claude Code from Orchestra");
+      assert.equal(client.options.stateDir, join(root, "data", "acp-runtime", "sign-in", "claude-api", "state"));
+
+      const status = adapter(scripted(ok).create, () => program, runStatus);
+      assert.equal(await status.accountStatus("claude-code-cli", "anthropicApi"), "signedIn", "exit 0 is signed in");
+      assert.equal(await status.accountStatus("claude-code-cli", "anthropicApi"), "signedOut", "exit 1 is signed out");
+      assert.equal(statuses[0].executable, program);
+      assert.equal(statuses[0].environment.CLAUDE_CONFIG_DIR, apiFolder);
+      assert.equal(statuses[0].environment.ANTHROPIC_API_KEY, undefined);
+      assert.equal(statuses[0].environment.ORCHESTRA_AGENT_BRIDGE_TOKEN, undefined);
+      assert.equal(await adapter(scripted(ok).create, () => program, async () => null).accountStatus("claude-code-cli", "anthropicApi"),
+        undefined, "an unreadable answer is unknown");
+      assert.equal(await adapter(scripted(ok).create, () => program, async () => 0).accountStatus("codex-cli", "anthropicApi"), undefined);
+
+      const unused = scripted(ok);
+      await assert.rejects(adapter(unused.create).signIn("codex-cli", new AbortController().signal, "anthropicApi"),
+        { code: "AGENT_SIGN_IN_UNAVAILABLE" });
+      await assert.rejects(adapter(unused.create).signOut("codex-cli", "anthropicApi"), { code: "AGENT_SIGN_OUT_UNAVAILABLE" });
+      assert.equal(unused.made.length, 0, "Codex has no Anthropic account");
+
+      const out = scripted(ok);
+      await adapter(out.create).signOut("claude-code-cli", "anthropicApi");
+      assert.deepEqual(out.made[0].requests, ["health", "auth.signOut"]);
+      assert.equal(out.made[0].options.environment.CLAUDE_CONFIG_DIR, apiFolder, "sign-out reaches only the separate account");
     });
   } finally {
     await rm(root, { recursive: true, force: true });

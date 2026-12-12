@@ -16,6 +16,7 @@
  * canonical form.
  */
 import type { CommittedDomainEvent, JsonObject } from "./platform-event.js";
+import { parseProjectPointedElement, type ProjectPointedElement } from "./pointed-element.js";
 import { PROJECT_DESIGN_HTML_LIMITS, ProjectDesignHtmlError, projectDesignHtmlErrorPage, projectDesignHtmlPage, projectDesignHtmlStylesheet,
   scanProjectDesignCss, scanProjectDesignHtml, type ProjectDesignHtmlRewrite, type ProjectDesignHtmlScan, type ProjectDesignHtmlTokens } from "./project-design-html.js";
 import { PROJECT_DESIGN_THEME_LIMITS, projectDesignTheme } from "./project-design-themes.js";
@@ -1301,29 +1302,39 @@ function stable(value: unknown): string {
 /**
  * ADR-360 step 2: what the human had in view in Design mode when they wrote to the Agent: the
  * design, the revision shown (their edits saved first), the screen and the block selected, if any.
+ * ADR-498: or, on an HTML design's screen, the element they pointed at.
  */
 export interface ProjectDesignFocus {
   readonly name: string;
   readonly revision: number;
   readonly screenId: string;
   readonly blockId?: string;
+  readonly element?: ProjectPointedElement;
 }
 
-/** Reads a message's design focus: exactly these fields, each in its design's own form. */
+/** Reads a message's design focus: exactly these fields, each in its design's own form; a block or an element, never both. */
 export function parseProjectDesignFocus(value: unknown): ProjectDesignFocus {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ProjectDesignError("DESIGN_FOCUS_INVALID");
   const record = value as Readonly<Record<string, unknown>>;
-  const { name, revision, screenId, blockId } = record;
-  if (Object.keys(record).some((key) => !["name", "revision", "screenId", "blockId"].includes(key))
+  const { name, revision, screenId, blockId, element } = record;
+  if (Object.keys(record).some((key) => !["name", "revision", "screenId", "blockId", "element"].includes(key))
     || typeof name !== "string" || !NAME.test(name) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1
     || typeof screenId !== "string" || !NAME.test(screenId)
-    || (blockId !== undefined && (typeof blockId !== "string" || !BLOCK_ID.test(blockId)))) throw new ProjectDesignError("DESIGN_FOCUS_INVALID");
-  return { name, revision, screenId, ...(blockId === undefined ? {} : { blockId }) };
+    || (blockId !== undefined && (typeof blockId !== "string" || !BLOCK_ID.test(blockId)))
+    || (blockId !== undefined && element !== undefined)) throw new ProjectDesignError("DESIGN_FOCUS_INVALID");
+  let pointed: ProjectPointedElement | undefined;
+  try { pointed = element === undefined ? undefined : parseProjectPointedElement(element); }
+  catch { throw new ProjectDesignError("DESIGN_FOCUS_INVALID"); }
+  return { name, revision, screenId, ...(blockId === undefined ? {} : { blockId }), ...(pointed === undefined ? {} : { element: pointed }) };
 }
 
-/** Whether a design has the focused screen, and the focused block on that screen, in its content or (ADR-390) a bar. */
+/**
+ * Whether a design has the focused screen, and the focused block on that screen, in its content or (ADR-390) a bar. ADR-498: an element
+ * is pointed at only on an HTML design's screen.
+ */
 export function projectDesignHasFocus(document: ProjectDesignDocument, focus: ProjectDesignFocus): boolean {
   const screen = document.screens.find(({ id }) => id === focus.screenId);
+  if (focus.element !== undefined) return screen !== undefined && document.format === "html";
   return screen !== undefined && (focus.blockId === undefined
     || projectDesignScreenContents(screen).some((content) => projectDesignBlocks(content).some(({ block }) => block.props.id === focus.blockId)));
 }

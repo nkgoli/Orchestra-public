@@ -41,6 +41,15 @@ export interface RequestUndoResult {
   readonly reasonCode?: string;
 }
 
+/** ADR-497: where the human's undo of one Task, or its go-back to `keepCandidateId`, stands after asking for it. */
+export interface TaskUndoResult {
+  readonly workItemId: string;
+  readonly keepCandidateId?: string;
+  readonly status: "ready" | "undoing" | "undone" | "blocked";
+  readonly commitSha?: string;
+  readonly reasonCode?: string;
+}
+
 /** Service operations for reviewing submitted changes and browsing immutable history. Merging is the service's own step (ADR-300). */
 /** ADR-344: one result's latest check run, as the service authored it. */
 export type ProjectCheckRun = import("@orchestra/schemas/wire/checks").ProjectCheckRunView;
@@ -48,6 +57,8 @@ export type ProjectCheckRun = import("@orchestra/schemas/wire/checks").ProjectCh
 export interface ProjectGitChangesPort {
   /** ADR-343: the local human undoes every merge of a request's results with one new commit. */
   undoRequest?(projectId: string, requestId: string, idempotencyKey: string): Promise<RequestUndoResult>;
+  /** ADR-497: the local human undoes one Task's merges, or with `keepCandidateId` only those it sealed after that result. */
+  undoTask?(projectId: string, workItemId: string, keepCandidateId: string | undefined, idempotencyKey: string): Promise<TaskUndoResult>;
   /** ADR-344: a result's latest check run with each command and the end of its output. */
   readChecks?(projectId: string, candidateId: string, signal: AbortSignal): Promise<ProjectCheckRun>;
   readHistory?(projectId: string, signal: AbortSignal, options?: { readonly revision?: string; readonly path?: string; readonly offset?: number }): Promise<GitCommitHistory>;

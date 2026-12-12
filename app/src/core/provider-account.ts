@@ -191,6 +191,53 @@ export interface ProviderRuntime {
   readonly preferences?: ProviderModelPreferences;
   /** ADR-419: Codex and Claude Code sign in and out through their own ACP connectors; the service names the action. */
   readonly signIn?: AgentSignIn;
+  /** ADR-496: Claude Code's separate Anthropic API sign-in, for profiles billed to the API. */
+  readonly apiAccount?: AgentApiAccount;
+  /** ADR-496: the agent's plan usage windows as its own account last reported them. */
+  readonly planUsage?: PlanUsage;
+}
+
+/** ADR-496: where the separate API account stands, as Claude Code last answered, and its one action now. */
+export interface AgentApiAccount {
+  readonly state: "signedIn" | "signedOut" | "unknown";
+  readonly signIn: AgentSignIn;
+}
+
+/** ADR-496: the windows a subscription plan reports. */
+export const PLAN_USAGE_WINDOW_KINDS = ["fiveHour", "weekly", "weeklyOpus", "weeklySonnet", "extraUsage", "other"] as const;
+export type PlanUsageWindowKind = typeof PLAN_USAGE_WINDOW_KINDS[number];
+
+export interface PlanUsageWindow {
+  readonly kind: PlanUsageWindowKind;
+  readonly usedPercent?: number;
+  readonly resetsAt?: string;
+  readonly state?: "allowed" | "warning" | "limited";
+  readonly minutes?: number;
+}
+
+/** ADR-496: the latest windows the agent reported, and whether paid extra usage is in use. */
+export interface PlanUsage {
+  readonly observedAt: string;
+  readonly windows: readonly PlanUsageWindow[];
+  readonly extraUsageInUse?: boolean;
+}
+
+/** ADR-496: each window's name on the card. */
+export function planUsageWindowLabel(window: PlanUsageWindow): string {
+  switch (window.kind) {
+    case "fiveHour": return "5-hour window";
+    case "weekly": return "Weekly";
+    case "weeklyOpus": return "Weekly, Opus";
+    case "weeklySonnet": return "Weekly, Sonnet";
+    case "extraUsage": return "Extra usage";
+    case "other": {
+      const minutes = window.minutes;
+      if (minutes === undefined) return "Usage window";
+      if (minutes % 1_440 === 0) return `${minutes / 1_440}-day window`;
+      if (minutes % 60 === 0) return `${minutes / 60}-hour window`;
+      return `${minutes}-minute window`;
+    }
+  }
 }
 
 /** ADR-419: why an agent's sign-in or sign-out did not finish. No address, code or connector output is carried. */

@@ -19,6 +19,7 @@ import { PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError, blankProjectPlan, latest
   MAX_PUBLIC_PROCESS_NOTE_CHARS, humanWaitDeadlines, projectHumanWaits } from "../../domain/index.js";
 import { registerProjectPlanRoutes, registerProjectDiagramRoutes } from "../../transport/index.js";
 import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote, projectDesignOutline, projectDesignReadView,
+  projectPreviewFocusForAgent, projectPreviewFocusNote, PreviewSnapshotService,
   projectDesignSummary, projectDesignTemplatesView, projectDesignThemesView, projectDesignTokensRead, projectDesignView, taskProjectDesignContext,
   type ProjectDesignImageSource } from "../../application/index.js";
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
@@ -352,7 +353,7 @@ import {
   projectTeamConversations,
   projectGitChangeMessages,
 } from "./project-room.js";
-import { projectGitChangeProjection, requestGitCandidates } from "./project-git-changes.js";
+import { gitCandidateResults, projectGitChangeProjection, requestGitCandidates } from "./project-git-changes.js";
 import {
   agentActivityProjection,
   activeAgentWorkProjection,
@@ -496,6 +497,7 @@ function projectRoomEntries(
       ...(replyPreview === undefined ? {} : { replyPreview }),
       ...(message.tombstone !== undefined || message.mentions === undefined ? {} : { mentions: message.mentions }),
       ...(message.tombstone !== undefined || message.design === undefined ? {} : { design: message.design }),
+      ...(message.tombstone !== undefined || message.preview === undefined ? {} : { preview: message.preview }),
       // ADR-282: an Agent reply to subagents names them, so the conversation view can leave it to the dashboard.
       ...(message.humanCommand !== undefined ? { addressedAgentIds: message.humanCommand.agentIds } :
         message.humanDecisionRef === undefined && !message.managerConsultantResponses?.length ? {} :
@@ -1049,6 +1051,8 @@ export interface StartSidecarOptions {
   readonly providerAuthDrivers?: ProviderAuthDriverPort;
   /** ADR-419: Codex and Claude Code sign in and out through their own ACP connectors; absent, their cards offer neither. */
   readonly agentSignIn?: import("../../ports/index.js").AgentSignInPort;
+  /** ADR-496: the plan usage windows agents' own accounts reported during their turns. */
+  readonly planUsage?: { read(runtimeKind: string): import("../../domain/index.js").PlanUsageObservation | undefined };
   readonly customModels?: import("../../ports/index.js").CustomModelDiscoveryPort;
   readonly managedMcp?: import("../../ports/index.js").ManagedMcpPort;
   /** ADR-366: draws design screens with the packaged Chromium and serves the render page; without it, screen images are unavailable. */
@@ -1601,6 +1605,7 @@ export async function startSidecar(
     ...(options.customModels === undefined ? {} : { customModels: options.customModels }),
     ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
     ...(agentSignIn === undefined ? {} : { agentSignIn }),
+    ...(options.planUsage === undefined ? {} : { planUsage: options.planUsage }),
     modelBrowser: options.providerModelBrowser ?? new OpenRouterModelCatalog(),
     events,
     clock: { now },
@@ -2436,6 +2441,9 @@ export async function startSidecar(
     now,
     limits,
   });
+  // ADR-498: the project's own Preview page drawn by the packaged Chromium for pointing; never a Task's Preview.
+  const previewSnapshots = options.designRender?.renderer.snapshot === undefined ? undefined : new PreviewSnapshotService({
+    observe: (projectId) => deliveryPreview.observe(projectId), renderer: options.designRender.renderer, limits });
   stopTaskPreviews = (attemptId) => deliveryPreview.stopAttempt(attemptId);
   const desktopControl = new DesktopControlSupervisor({ now });
   const managerTurns =
@@ -6159,6 +6167,8 @@ export async function startSidecar(
             ...(original?.body === undefined ? {} : { replyTo: { messageId: original.messageId, excerpt: original.body.slice(0, limits.value("replyExcerptCharacters")) } }),
             // ADR-360 step 2: what the human had in view in Design mode when they wrote.
             ...(message.design === undefined || message.tombstone !== undefined ? {} : { design: projectDesignFocusForAgent(message.design) }),
+            // ADR-498: the running app's page the human had in the Preview, and the element they pointed at in it.
+            ...(message.preview === undefined || message.tombstone !== undefined ? {} : { preview: projectPreviewFocusForAgent(message.preview) }),
             ...(message.attachments === undefined
               ? {}
               : { attachments: message.attachments }),
@@ -9482,10 +9492,38 @@ export async function startSidecar(
       if (title === undefined) throw requestUndoFailure("REQUEST_NOT_FOUND", 404);
       const binding = await git.readProject(projectId);
       if (binding === undefined) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
-      const candidates = requestGitCandidates(page.events, { tenantId: TENANT_ID, projectId, workItemIds: new Set(tasks.map(({ id }) => id)) });
+      // ADR-497: results an earlier undo of one of its Tasks already reversed stay reversed; the request undoes the rest.
+      const candidates = requestGitCandidates(page.events, { tenantId: TENANT_ID, projectId, workItemIds: new Set(tasks.map(({ id }) => id)),
+        excludeReverted: true });
       // The live project branch, read only for this requested operation (ADR-224).
       const target = candidates[0] === undefined ? undefined : await git.observeCandidateMerge(projectId, candidates[0].candidateId);
       return { title, activeTaskIds: tasks.filter((task) => !["CLOSED", "RESOLVED", "CANCELLED"].includes(task.state)).map(({ id }) => id),
+        candidates, repositoryId: binding.repositoryId, repositoryGeneration: binding.repositoryGeneration,
+        targetRef: target?.targetRef ?? binding.integrationRef, targetCommit: target?.targetCommit ?? binding.currentCommit };
+    },
+    // ADR-497: one Task's results not yet reversed; a go-back keeps one and reverses only the Task's results sealed after it.
+    taskContext: async (projectId, workItemId, keepCandidateId) => {
+      const git = options.projectGit;
+      if (!(await loadRegistry()).projects.some(({ id }) => id === projectId)) throw requestUndoFailure("TASK_NOT_FOUND", 404);
+      if (git?.revertMerges === undefined || git.observeCandidateMerge === undefined) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+      const page = await readSnapshotEvents({ projectId, activityLimit: 1 });
+      const task = projectJira(projectJiraSources(page.events).filter(({ state }) => state.projectId === projectId),
+        { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false })
+        .items.find((item) => item.level === "task" && item.id === workItemId);
+      if (task === undefined) throw requestUndoFailure("TASK_NOT_FOUND", 404);
+      const binding = await git.readProject(projectId);
+      if (binding === undefined) throw requestUndoFailure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+      const live = gitCandidateResults(page.events, { tenantId: TENANT_ID, projectId, workItemIds: new Set([workItemId]), excludeReverted: true });
+      let selected = live;
+      if (keepCandidateId !== undefined) {
+        const kept = live.find(({ candidateId }) => candidateId === keepCandidateId);
+        if (kept === undefined) throw requestUndoFailure("TASK_UNDO_RESULT_NOT_FOUND", 409);
+        selected = live.filter(({ sealedAt }) => sealedAt > kept.sealedAt);
+      }
+      const candidates = selected.map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
+      // The live project branch, read only for this requested operation (ADR-224).
+      const target = candidates[0] === undefined ? undefined : await git.observeCandidateMerge(projectId, candidates[0].candidateId);
+      return { title: task.title, activeTaskIds: ["CLOSED", "RESOLVED", "CANCELLED"].includes(task.state) ? [] : [workItemId],
         candidates, repositoryId: binding.repositoryId, repositoryGeneration: binding.repositoryGeneration,
         targetRef: target?.targetRef ?? binding.integrationRef, targetCommit: target?.targetCommit ?? binding.currentCommit };
     },
@@ -9495,7 +9533,13 @@ export async function startSidecar(
       if (project === undefined) return;
       const reverted = record.revertedCommits?.length ?? 0, commit = record.commitSha.slice(0, 12);
       const title = record.operation.title.length > 120 ? `${record.operation.title.slice(0, 119)}…` : record.operation.title;
-      const text = `Undid the request “${title}”: reverted ${reverted} ${reverted === 1 ? "merge" : "merges"} on the project branch in commit ${commit}.`;
+      const merges = `${reverted} ${reverted === 1 ? "merge" : "merges"}`;
+      // ADR-497: a Task's undo and a go-back say so; the Agent decides what follows.
+      const text = record.workItemId === undefined
+        ? `Undid the request “${title}”: reverted ${merges} on the project branch in commit ${commit}.`
+        : record.keepCandidateId === undefined
+          ? `Undid the Task “${title}”: reverted its ${merges} on the project branch in commit ${commit}.`
+          : `Went back to an earlier result of the Task “${title}”: reverted its ${reverted === 1 ? "later merge" : `${reverted} later merges`} on the project branch in commit ${commit}.`;
       const plan = await projectPlanCommands.read(TENANT_ID, project.id);
       if (plan !== undefined) {
         // An earlier attempt already recorded it; the plan delivers its own message, including after a restart.
@@ -10204,7 +10248,7 @@ export async function startSidecar(
             ...JSON.parse(JSON.stringify(projectGitChangeProjection(page.events, {
               tenantId: TENANT_ID, projectId,
               messages: [...committedWindow.messages, ...projectGitChangeMessages(page.events, projectId, lazyWork.conversations, channels)],
-              requests: taskRequests(jira.items), undoing: requestUndos.undoing(projectId), checking: projectChecks.running(projectId),
+              requests: taskRequests(jira.items), undoing: requestUndos.undoing(projectId), undoingTasks: requestUndos.undoingTasks(projectId), checking: projectChecks.running(projectId),
             }))) as JsonObject,
             dashboard,
             ...(memoryInspectorProjection === undefined
@@ -10523,7 +10567,7 @@ export async function startSidecar(
         history: selected.history,
         ...projectGitChangeProjection(page.events, { tenantId: request.tenantId,
           projectId: request.projectId, messages: selected.messages,
-          requests: taskRequests(jira.items), undoing: requestUndos.undoing(request.projectId),
+          requests: taskRequests(jira.items), undoing: requestUndos.undoing(request.projectId), undoingTasks: requestUndos.undoingTasks(request.projectId),
           checking: projectChecks.running(request.projectId) }),
       };
     },
@@ -10625,6 +10669,9 @@ export async function startSidecar(
       });
       registerDeliveryPreviewRoutes(instance, {
         supervisor: deliveryPreview,
+        // ADR-498: the project's running Preview page drawn once for pointing.
+        ...(previewSnapshots === undefined ? {} : { snapshot: (projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }) =>
+          previewSnapshots.snapshot(projectId, request) }),
         authorizer: {
 
           /** Allow delivery Preview access only for the local human and a registered project. */
@@ -10779,6 +10826,11 @@ export async function startSidecar(
         /** ADR-343: the local human undoes a registered project's request; the Changes cards and chat refresh at once. */
         async undo(input) {
           try { return await requestUndos.undo(input.projectId, input.requestId); }
+          finally { projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: input.projectId } }); }
+        },
+        /** ADR-497: the local human undoes one Task's results, or goes back to an earlier one of them. */
+        async undoTask(input) {
+          try { return await requestUndos.undoTask(input.projectId, input.workItemId, input.keepCandidateId); }
           finally { projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: input.projectId } }); }
         },
         async authorize(subject, projectId) {
@@ -11389,6 +11441,12 @@ export async function startSidecar(
             return { url: target.url, expiresAtMs: target.expiresAtMs, revision: target.revision, ...(target.screen === undefined ? {} : { screen: target.screen }),
               width: target.width };
           },
+          // ADR-498: an HTML screen's elements on its picture, so the human can point at one.
+          async elements(query) {
+            const project = await humanPlanProject(query);
+            return designImages.elements({ tenantId: TENANT_ID, projectId: project.id },
+              { name: query.name, screen: query.screen, ...(query.revision === undefined ? {} : { revision: query.revision }) });
+          },
           // ADR-485: a template's screen as its picture in New design.
           async templateImage(query) {
             const project = await humanPlanProject(query);
@@ -11750,7 +11808,8 @@ export async function startSidecar(
           }
           await humanAgentInputs.deliver({ projectId: input.projectId, sourceId: input.messageId, agentId: project.team.manager.id,
             // ADR-360 step 2: input steered into a running turn carries only text, so it names the design in view after the message.
-            content: input.design === undefined ? input.content ?? "" : `${input.content ?? ""}\n\n${projectDesignFocusNote(input.design)}`,
+            content: input.design !== undefined ? `${input.content ?? ""}\n\n${projectDesignFocusNote(input.design)}`
+              : input.preview !== undefined ? `${input.content ?? ""}\n\n${projectPreviewFocusNote(input.preview)}` : input.content ?? "",
             attachments: (input.attachments?.length ?? 0) > 0,
             ...(intent === undefined ? {} : { intent }) });
         },

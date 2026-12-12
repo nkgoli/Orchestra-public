@@ -4,6 +4,8 @@
  * isolated design view's links to an HTML design and its screens as Orchestra draws them. ADR-485: the design templates, a picture of
  * each, and a new design started from one.
  */
+import { parseDesignScreenElements } from "./pointing.js";
+import type { DesignScreenElements } from "../core/pointing.js";
 import { parseProjectDesignTemplatesView, parseProjectDesignThemesView, parseProjectDesignView } from "@orchestra/schemas/wire/design";
 import { parseProjectArtifactList, parseProjectArtifactRead } from "@orchestra/schemas/wire/artifacts";
 import type { ConnectionBootstrap } from "../shell/ports.js";
@@ -187,6 +189,15 @@ export class ProjectDesignClient implements ProjectDesignsPort {
     if (!Number.isSafeInteger(request.revision) || request.revision < 1 || !NAME.test(request.screen)) throw new Error("PROJECT_DESIGN_TARGET_INVALID");
     return screenPicture(await this.#request("GET", `${designPath(projectId, name)}/screens/${request.screen}/image?revision=${request.revision}`, undefined, signal,
       "image/png"));
+  }
+
+  /** ADR-498: an HTML screen's elements at a revision, read strictly so a malformed map never reaches the picker. */
+  async screenElements(projectId: string, name: string, request: { readonly revision: number; readonly screen: string }, signal: AbortSignal):
+    Promise<DesignScreenElements> {
+    if (!Number.isSafeInteger(request.revision) || request.revision < 1 || !NAME.test(request.screen)) throw new Error("PROJECT_DESIGN_TARGET_INVALID");
+    const response = await this.#request("GET", `${designPath(projectId, name)}/screens/${request.screen}/elements?revision=${request.revision}`, undefined, signal);
+    const body = await response.json() as { readonly elements?: unknown } | null;
+    return parseDesignScreenElements(body?.elements);
   }
 
   /** Send one authenticated request, refusing redirects and caching; a refusal keeps only its design code. */

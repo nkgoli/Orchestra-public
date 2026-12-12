@@ -13,6 +13,7 @@ import type {
 } from "../core/provider-account.js";
 import type { KeychainPort } from "../shell/ports.js";
 import { AgentSignInControls } from "./AgentSignInControls.js";
+import { AgentApiAccount, PlanUsageMeters } from "./AgentPlanUsage.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { ChoiceChips } from "./SelectionSheet.js";
 import { ModelBenchmarkBadge, ModelBenchmarkNote } from "./ModelBenchmarkBadge.js";
@@ -446,6 +447,13 @@ function SettingsProviderAccountsView({
                     {"signIn" in provider && provider.signIn !== undefined && (
                       <AgentSignInControls runtime={provider as ProviderRuntime} client={client} busy={busyProfileId !== undefined}
                         onBusy={(busy) => setBusyProfileId(busy ? `sign-in:${provider.runtimeKind}` : undefined)} onChange={setProjection} />
+                    )}
+                    {"planUsage" in provider && provider.planUsage !== undefined && (
+                      <PlanUsageMeters name={provider.displayName} usage={provider.planUsage} />
+                    )}
+                    {"apiAccount" in provider && provider.apiAccount !== undefined && (
+                      <AgentApiAccount runtime={provider as ProviderRuntime} client={client} busy={busyProfileId !== undefined}
+                        onBusy={(busy) => setBusyProfileId(busy ? `sign-in:${provider.runtimeKind}:api` : undefined)} onChange={setProjection} />
                     )}
                     <details className="factory-settings__provider-connection">
                     <summary>Connection details</summary>

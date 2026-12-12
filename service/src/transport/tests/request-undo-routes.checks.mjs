@@ -60,4 +60,51 @@ export async function verifyContract() {
       await server.close();
     }
   });
+
+  await assertContractCase("ADR-497/NFR-SEC-001: only the local human undoes a Task or goes back to one of its results; the body names only the kept result", async () => {
+    const calls = [];
+    const build = (undoTask) => buildHttpServer({
+      authenticator: { async authenticate(request) {
+        return ["session", "agent"].includes(request.localSessionHeader) ? { status: "authenticated", subject: {
+          tenantId: "local", subjectId: "local-user", method: request.localSessionHeader === "agent" ? "agentAttempt" : "localSession" } }
+          : { status: "denied" };
+      } },
+      requestIds: { nextId: () => "request:undo" }, correlationIds: { nextId: () => "correlation:undo" },
+      registerRoutes(instance) {
+        registerRequestUndoRoutes(instance, {
+          authorize: (subject, projectId) => subject.tenantId === "local" && subject.subjectId === "local-user" && projectId === "project:one",
+          async undo() { throw new Error("unexpected request undo"); },
+          ...(undoTask === undefined ? {} : { undoTask }),
+        });
+      },
+    });
+    const server = await build(async (input) => { calls.push(input); return { status: "undone", commitSha: "f".repeat(40) }; });
+    const url = "/projects/project:one/tasks/task:one/undo";
+    const send = (headers, payload = { idempotencyKey: "undo:task" }, target = url) => server.inject({ method: "POST", url: target,
+      headers: { "idempotency-key": "undo:task", ...headers }, payload });
+    try {
+      assert.equal((await send({ "x-orchestra-session": "agent" })).statusCode, 404, "agent credentials never undo the human's work");
+      for (const payload of [{ idempotencyKey: "undo:task", keepCandidateId: "bad id" }, { idempotencyKey: "undo:task", workItemId: "task:two" },
+        { idempotencyKey: "undo:task", keepCandidateId: 7 }]) {
+        assert.equal((await send({ "x-orchestra-session": "session" }, payload)).statusCode, 400, JSON.stringify(payload));
+      }
+      assert.equal(calls.length, 0, "refused commands never reach the undo");
+      const undone = await send({ "x-orchestra-session": "session" });
+      assert.equal(undone.statusCode, 200, undone.body);
+      assert.deepEqual(JSON.parse(undone.body), { workItemId: "task:one", status: "undone", commitSha: "f".repeat(40) });
+      const back = await send({ "x-orchestra-session": "session" }, { idempotencyKey: "undo:task", keepCandidateId: "candidate:one" });
+      assert.deepEqual(JSON.parse(back.body), { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone", commitSha: "f".repeat(40) });
+      assert.deepEqual(calls, [
+        { projectId: "project:one", workItemId: "task:one", idempotencyKey: "undo:task" },
+        { projectId: "project:one", workItemId: "task:one", idempotencyKey: "undo:task", keepCandidateId: "candidate:one" },
+      ]);
+    } finally { await server.close(); }
+    const unavailable = await build(undefined);
+    try {
+      const response = await unavailable.inject({ method: "POST", url, headers: { "idempotency-key": "undo:task", "x-orchestra-session": "session" },
+        payload: { idempotencyKey: "undo:task" } });
+      assert.equal(response.statusCode, 503);
+      assert.match(response.body, /PROJECT_GIT_UNDO_UNAVAILABLE/u);
+    } finally { await unavailable.close(); }
+  });
 }

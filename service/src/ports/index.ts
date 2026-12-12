@@ -129,12 +129,15 @@ export type {
   ProviderAuthDriverPort,
 } from "./provider-auth.js";
 export {
+  AGENT_SIGN_IN_ACCOUNT_RUNTIMES,
+  AGENT_SIGN_IN_ACCOUNTS,
   AGENT_SIGN_IN_FAILURE_CODES,
   AGENT_SIGN_IN_RUNTIME_KINDS,
   AgentSignInError,
   agentSignInFailureCode,
 } from "./agent-sign-in.js";
 export type {
+  AgentSignInAccount,
   AgentSignInFailureCode,
   AgentSignInPort,
   AgentSignInRuntimeKind,

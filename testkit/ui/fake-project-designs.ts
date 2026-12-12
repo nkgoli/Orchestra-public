@@ -5,6 +5,7 @@
  * ADR-403: a roaster's landing page in a full, expressive look. ADR-404: a bakery written in HTML and CSS, its design view links and
  * screen pictures, and a scripted isolated design view. ADR-484: a scripted theme catalog for a design, and themes applied as the
  * service applies them. ADR-485: scripted design templates, their pictures, and designs started from them as the service copies them.
+ * ADR-498: scripted element maps of HTML screens, as the service places them on each screen's picture.
  */
 
 import type { DesignImageChoice, DesignThemeFilter, ProjectDesignDocument, ProjectDesignSummary, ProjectDesignTemplateEntry, ProjectDesignTemplatesView,
@@ -40,6 +41,9 @@ export class FakeProjectDesigns implements ProjectDesignsPort {
   readonly screenPictureReads: string[] = [];
   /** The refusal every screen picture answers with, such as DESIGN_RENDER_UNAVAILABLE. */
   screenPictureRefusal?: string;
+  /** ADR-498: each HTML screen's element map by `<name>/<screen>@<revision>`; one left out cannot be mapped. Each map read, by key. */
+  readonly screenElementMaps = new Map<string, import("../../app/src/core/pointing.js").DesignScreenElements>();
+  readonly screenElementReads: string[] = [];
   /** ADR-484: the catalog each design's Themes reads, by design name; a design left out cannot be read. */
   readonly themeCatalogs = new Map<string, ProjectDesignThemesView>();
   /** Each catalog read, with the filter asked for. */
@@ -132,6 +136,17 @@ export class FakeProjectDesigns implements ProjectDesignsPort {
     const picture = this.screenPictures.get(key);
     if (picture === undefined) throw new Error("DESIGN_RENDER_FAILED");
     return picture;
+  }
+
+  /** ADR-498: one HTML screen's scripted element map, or the refusal the service gives a screen it cannot map. */
+  async screenElements(_projectId: string, name: string, request: { readonly revision: number; readonly screen: string }, signal: AbortSignal):
+    Promise<import("../../app/src/core/pointing.js").DesignScreenElements> {
+    const key = `${name}/${request.screen}@${request.revision}`;
+    this.screenElementReads.push(key);
+    if (signal.aborted) throw new Error("ABORTED");
+    const map = this.screenElementMaps.get(key);
+    if (map === undefined) throw new Error("DESIGN_RENDER_FAILED");
+    return structuredClone(map);
   }
 
   /** ADR-484: the scripted catalog for the design at its latest revision; the service filters, so the fake records the filter. */

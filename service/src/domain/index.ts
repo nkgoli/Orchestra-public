@@ -91,6 +91,7 @@ export {
   PROJECT_AGENT_REASONING_EFFORTS,
   PROJECT_AGENT_SPEEDS,
   PROJECT_SUBAGENT_ROLES,
+  PROJECT_TEAM_ROLES,
   MAX_ROLE_INSTRUCTIONS_LENGTH,
   PROJECT_RUNTIME_KINDS,
   RETIRED_RUNTIME_KINDS,
@@ -98,6 +99,9 @@ export {
   isProjectAgentModelId,
   isProjectTeamAddition,
   isProjectSubagentRuntimeSelectionChange,
+  isValidProjectAgentBilling,
+  projectAgentBillingIdentity,
+  PROJECT_AGENT_BILLING_KINDS,
   ProjectRegistryInvariantError,
   applyProjectRegistryTransition,
   createRegisteredProject,
@@ -112,9 +116,11 @@ export type {
   CreateRegisteredProjectInput,
   ProjectDeletionTombstone,
   ProjectAgentBinding,
+  ProjectAgentBilling,
   ProjectAgentReasoningEffort,
   ProjectAgentSpeed,
   ProjectSubagentRole,
+  ProjectTeamRole,
   ProjectDefinitionSnapshot,
   ProjectRegistryAction,
   ProjectRegistryState,
@@ -801,6 +807,7 @@ export * from "./human-wait.js";
 export * from "./project-playbooks.js";
 export * from "./project-diagram.js";
 export * from "./project-design.js";
+export * from "./pointed-element.js";
 export * from "./project-design-html.js";
 export * from "./project-design-contrast.js";
 export * from "./project-design-icons.js";
@@ -833,3 +840,4 @@ export { parseAgentInputIntent } from "./agent-input.js";
 export type { AgentInputIntent } from "./agent-input.js";
 export * from "./project-archive.js";
 export * from "./research-run.js";
+export * from "./plan-usage.js";

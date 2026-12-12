@@ -1,5 +1,6 @@
 /** Defines projection-safe runtime readiness and model-discovery observations. Availability, authentication and model qualification are separate from Task execution authority. */
 import type { ModelControls } from "@orchestra/schemas/wire";
+import type { PlanUsageObservation } from "../domain/index.js";
 /** Names the runtime routes whose readiness can be observed by the service. */
 export type CodingAgentReadinessKind =
   | "codex-cli"
@@ -68,6 +69,8 @@ export interface CodingAgentReadinessObservation {
   readonly configuredModel?: string;
   /** Service-discovered local inventory. Only admitted entries are selectable. */
   readonly models?: readonly CodingAgentReadinessModel[];
+  /** ADR-496: the plan usage windows the agent's own account reported when its sign-in was read. */
+  readonly planUsage?: PlanUsageObservation;
 }
 
 /** Exposes cached observations and explicit refresh operations without dispatching model work. */

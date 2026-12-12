@@ -4,7 +4,7 @@ import { it, expect } from "vitest";
 import { ProjectOutputClient } from "../project-output.js";
 import { createProjectWorkspaceFilesClient } from "../project-workspace-files.js";
 import { assertUICase } from "../../tests/scenario-case.js";
-import { createProjectGitChangesClient, validateGitChangesSummary, validateGitDiff, validateRequestUndoResult } from "../project-git-changes.js";
+import { createProjectGitChangesClient, validateGitChangesSummary, validateGitDiff, validateRequestUndoResult, validateTaskUndoResult } from "../project-git-changes.js";
 import { ProjectChecksClient } from "../project-checks.js";
 import { gitChangeFixture, gitChangesSummaryFixture } from "../../../../testkit/ui/fake-project-git-changes.js";
 import { validateCommitHistory, validateCommitHistoryDiff } from "../../core/project-git-changes.js";
@@ -94,7 +94,7 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
 
   await assertUICase("ADR-300/343/344/UI-159: the Git changes client reads, reads check output and undoes a request; finished results merge in the service", async () => {
     const client = createProjectGitChangesClient(bootstrap, async () => Response.json({}));
-    expect(Object.keys(client).sort()).toEqual(["readChecks", "readDiff", "readHistory", "readHistoryDiff", "readSummary", "undoRequest"]);
+    expect(Object.keys(client).sort()).toEqual(["readChecks", "readDiff", "readHistory", "readHistoryDiff", "readSummary", "undoRequest", "undoTask"]);
   }, { before: [], after: [] });
   await assertUICase("P10CHECKS-01/ADR-344: a result's check output is read for that result only and parsed by the shared contract", async () => {
     const run = { candidateId: "candidate:work", status: "failed", startedAt: "2026-10-03T12:00:00.000Z", completedAt: "2026-10-03T12:01:00.000Z",
@@ -148,6 +148,34 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
     for (const value of [{ ...view, version: -1 }, { ...view, settings: { ...view.settings, commands: Array.from({ length: 9 },
       (_, index) => ({ name: `Check ${index}`, command: "true" })) } }, { ...view, extra: true }]) {
       await expect(new ProjectChecksClient(bootstrap, async () => Response.json(value)).load("project:one")).rejects.toThrow("PROJECT_CHECKS_INVALID");
+    }
+  }, { before: [], after: [] });
+  await assertUICase("ADR-497: a Task's undo and go-back post the human's command, name only the kept result and accept only typed answers", async () => {
+    const calls: { url: URL; init?: RequestInit }[] = [];
+    const back = { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone", commitSha: "f".repeat(40) };
+    let reply: unknown = back;
+    const client = createProjectGitChangesClient(bootstrap, async (input, init) => {
+      calls.push({ url: new URL(String(input)), ...(init === undefined ? {} : { init }) });
+      return Response.json(reply);
+    });
+    await expect(client.undoTask!("project:one", "task:one", "candidate:one", "task-undo:1")).resolves.toEqual(back);
+    expect(calls[0]!.url.pathname).toBe("/projects/project%3Aone/tasks/task%3Aone/undo");
+    expect(new Headers(calls[0]!.init?.headers).get("Idempotency-Key")).toBe("task-undo:1");
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({ idempotencyKey: "task-undo:1", keepCandidateId: "candidate:one" });
+    reply = { workItemId: "task:one", status: "undone", commitSha: "f".repeat(40) };
+    await expect(client.undoTask!("project:one", "task:one", undefined, "task-undo:2")).resolves.toEqual(reply);
+    expect(JSON.parse(String(calls[1]!.init?.body)), "an undo of the whole Task names no result").toEqual({ idempotencyKey: "task-undo:2" });
+    await expect(client.undoTask!("project:one", "task:one", "bad id", "task-undo:3")).rejects.toThrow("RESPONSE_INVALID");
+    expect(calls).toHaveLength(2);
+    for (const value of [{ ...back, keepCandidateId: "candidate:two" }, { ...back, workItemId: "task:two" }, { ...back, extra: true },
+      { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone" }]) {
+      expect(() => validateTaskUndoResult(value, "task:one", "candidate:one")).toThrow("RESPONSE_INVALID");
+    }
+    expect(() => validateTaskUndoResult(back, "task:one", undefined), "an answer for a go-back is not an undo of the whole Task").toThrow("RESPONSE_INVALID");
+    for (const [status, body, code] of [[409, { status: 409, code: "TASK_UNDO_RESULT_NOT_FOUND" }, "TASK_UNDO_RESULT_NOT_FOUND"],
+      [409, { status: 409, code: "REQUEST_UNDO_TASKS_ACTIVE" }, "REQUEST_UNDO_TASKS_ACTIVE"], [404, { code: "TASK_NOT_FOUND" }, "REQUEST_UNDO_REFUSED"]] as const) {
+      const refused = createProjectGitChangesClient(bootstrap, async () => Response.json(body, { status, headers: { "content-type": "application/problem+json" } }));
+      await expect(refused.undoTask!("project:one", "task:one", undefined, "task-undo:4")).rejects.toThrow(code);
     }
   }, { before: [], after: [] });
   await assertUICase("P10UNDO-01/ADR-343: the undo posts the human's command once and names only typed refusals", async () => {

@@ -1,5 +1,6 @@
 /** Define the conversational execution seam, exact-attempt checkpoint reader and credential-free child environment. Keep developer debug payloads separate from operational failure metadata. */
 import type {
+  ProjectAgentBilling,
   ProjectAgentReasoningEffort,
   ProjectAgentSpeed,
   RemoteTaskExecutionPlacement,
@@ -112,6 +113,8 @@ export interface PersistentCodingAgentSessionConfig {
   readonly reasoningEffort?: ProjectAgentReasoningEffort;
   readonly speed?: ProjectAgentSpeed;
   readonly experimentalContextManagement?: boolean;
+  /** ADR-496: how a Claude Code profile is billed; other runtimes ignore it. */
+  readonly billing?: ProjectAgentBilling;
   /** Revalidated, content-free attempt-bridge head used only to confirm durability. */
   readonly workingSetCheckpointStatus?: () => Promise<{
     readonly checkpointId: string;
