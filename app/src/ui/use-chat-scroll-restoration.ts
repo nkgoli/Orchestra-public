@@ -24,6 +24,7 @@ export function useChatScrollRestoration(restoration: ChatScrollRestoration | un
   const timelineRef = useRef<HTMLOListElement>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const jump = useRef<() => void>(() => undefined);
+  const rememberSelection = useRef<(() => void) | undefined>(undefined);
   const key = restoration?.key;
   const positions = restoration?.positions;
 
@@ -109,6 +110,12 @@ export function useChatScrollRestoration(restoration: ChatScrollRestoration | un
       following = nearBottom();
       report();
     };
+    // Commit a search jump before a resize or incoming message can restore the previous anchor.
+    rememberSelection.current = () => {
+      jumping = false;
+      appliedScrollTop = undefined;
+      onScroll();
+    };
     /** Back to the newest message, following arrivals again. */
     jump.current = () => {
       restoring = false;
@@ -178,6 +185,7 @@ export function useChatScrollRestoration(restoration: ChatScrollRestoration | un
       resize?.disconnect();
       children.disconnect();
       jump.current = () => undefined;
+      rememberSelection.current = undefined;
       timeline.removeEventListener("scroll", onScroll);
       timeline.removeEventListener("scrollend", onScrollEnd);
       timeline.removeEventListener("wheel", takeControl);
@@ -186,5 +194,15 @@ export function useChatScrollRestoration(restoration: ChatScrollRestoration | un
     };
   }, [key, positions]);
   const jumpToLatest = useCallback(() => jump.current(), []);
-  return { timeline: timelineRef, awayFromLatest, jumpToLatest };
+  /** Center a search result inside the transcript only. Tall messages start at their first line. */
+  const jumpToMessage = useCallback((row: HTMLElement) => {
+    const timeline = timelineRef.current;
+    if (!timeline?.contains(row)) return;
+    const bounds = row.getBoundingClientRect();
+    const top = timeline.scrollTop + bounds.top - timeline.getBoundingClientRect().top - timeline.clientTop;
+    const wanted = top - Math.max(0, (timeline.clientHeight - bounds.height) / 2);
+    timeline.scrollTop = Math.max(0, Math.min(wanted, timeline.scrollHeight - timeline.clientHeight));
+    rememberSelection.current?.();
+  }, []);
+  return { timeline: timelineRef, awayFromLatest, jumpToLatest, jumpToMessage };
 }

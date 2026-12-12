@@ -564,6 +564,33 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         ).toBe("true");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("UI-159: an all-closed project explains its empty Work list without implying a missing history", () => {
+        const finished = { ...task, state: "CLOSED" as const };
+        act(() => root.render(<WorkHierarchyView projection={{ ...projection, items: [finished] }} agents={[]} />));
+        const closed = [...container.querySelectorAll<HTMLInputElement>(".work-status-filter input")]
+          .find(box => box.closest("label")?.textContent === "Closed")!;
+        act(() => closed.click());
+        const empty = container.querySelector(".work-hierarchy__empty")!;
+        expect(empty.textContent).toContain("No open Tasks");
+        expect(empty.textContent).toContain("1 Task is closed.");
+        act(() => empty.querySelector("button")!.click());
+        expect(closed.checked).toBe(true);
+        expect(container.querySelector("[data-work-item]")).not.toBeNull();
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-133: a submission ID is available as a receipt, never presented as the Agent's verdict", () => {
+        const summary = "submission:" + "a".repeat(64);
+        for (const code of ["COMPLETED", "FAILED"] as const) {
+          const finished = item({ ...task, state: "CLOSED", latestResolution: { ...task.latestResolution!, code, summary } });
+          act(() => root.render(<WorkItemDetailView projection={{ ...projection, items: [finished] }}
+            workItemId={finished.id} agents={[manager, consultant]} />));
+          const decision = container.querySelector(".work-hierarchy__resolution")!;
+          expect(decision.querySelector("h3")?.textContent).toBe("Resolution");
+          expect(decision.querySelector("p")?.textContent).toBe(code === "COMPLETED" ? "Completed" : "Failed");
+          expect(decision.querySelector("details:not([open]) code")?.textContent).toBe(summary);
+        }
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("REQ-1/UI-159: status checkboxes filter Tasks without changing request progress, order or navigation", () => {
         const mixed = { requestId: "request:mixed", title: "Mixed request" };
         const closedRequest = { requestId: "request:closed", title: "Closed request" };

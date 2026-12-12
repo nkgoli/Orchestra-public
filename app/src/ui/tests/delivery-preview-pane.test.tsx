@@ -143,6 +143,41 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
         expect(webview.probeReadiness).toHaveBeenCalledTimes(2);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    for (const [route, matches] of [
+      [readyDocumentReadiness.path + "settings/profile", true],
+      [readyDocumentReadiness.path.slice(0, -1) + "-other/settings", false],
+    ] as const) {
+      await assertUICase(matches ? "accepts a nested redirect inside this Preview" : "rejects a lookalike Preview path across successful status polls", async () => {
+        vi.useFakeTimers();
+        const client = {
+          observe: vi.fn(async () => ready),
+          start: vi.fn(async () => ready),
+          restart: vi.fn(async () => ready),
+          stop: vi.fn(async () => ({ ...ready, state: "stopped" as const, url: undefined })),
+        };
+        const webview = {
+          open: vi.fn(async () => undefined),
+          layout: vi.fn(async () => undefined),
+          setShellObscured: vi.fn(async () => undefined),
+          close: vi.fn(async () => undefined),
+          probeReadiness: vi.fn(async () => ({ ...readyDocumentReadiness, path: route })),
+        };
+        const record = vi.fn(async () => ({ diagnosticId: "preview-test" }));
+        await act(async () => {
+          root.render(<DeliveryPreviewPane projectId="project:one" client={client} webview={webview}
+            diagnostics={{ record, reveal: vi.fn(async () => undefined) }} onOpenEvidence={vi.fn()} />);
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(7_000); });
+        expect(client.observe.mock.calls.length).toBeGreaterThan(1);
+        expect(webview.open).toHaveBeenCalledTimes(1);
+        expect(webview.probeReadiness).toHaveBeenCalledTimes(matches ? 1 : 24);
+        expect(record).toHaveBeenCalledWith(expect.objectContaining(matches
+          ? { code: "APP_DELIVERY_PREVIEW_WEBVIEW_READY" }
+          : { code: "APP_DELIVERY_PREVIEW_FAILED", reasonCode: "DELIVERY_PREVIEW_WEBVIEW_DOCUMENT_MISMATCH" }));
+        expect(container.querySelector('[role="alert"]') !== null).toBe(!matches);
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+    }
+
     await assertUICase("ADR-074/UI-158: recreates one stalled presentation WebView", async () => {
         vi.useFakeTimers();
         const client = {
@@ -600,6 +635,42 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
     });
     expect(container.querySelector(".delivery-preview__point")).toBeNull();
     expect(reported.at(-1)).toBeUndefined();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: select a revision outside the history window without substituting a missing screen", async () => {
+    const { PreviewDesignReference } = await import("../PreviewDesignReference.js");
+    const screenImage = vi.fn(async () => new Blob(["image"]));
+    const load = Object.assign(vi.fn(async (name: string, revision: number) => ({
+      name, revision, history: Array.from({ length: 50 }, (_, i) => ({ revision: 150 - i })),
+      screens: revision === 150 ? [{ id: "home", title: "Home" }, { id: "details", title: "Details" }]
+        : [{ id: "home", title: "Home" }],
+    } as unknown as import("../../core/project-designs.js").ProjectDesignView)), { screenImage });
+    await act(async () => root.render(<PreviewDesigns.Provider value={{ load, attach: true, designs: [
+      { name: "study", title: "Study", revision: 150, screens: 2, savedBy: "human", savedAt: "" },
+    ] }}><PreviewDesignReference /></PreviewDesigns.Provider>));
+    const choose = async (screen: string) => act(async () => {
+      const picker = container.querySelectorAll("select")[2]!;
+      picker.value = screen;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("details");
+    const input = container.querySelector("input")!;
+    const open = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    for (const value of ["0", "151", "1.3", "100"]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(open.disabled).toBe(value !== "100");
+    }
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => open.click());
+    expect(load).toHaveBeenLastCalledWith("study", 100, expect.any(AbortSignal));
+    expect(container.textContent).toContain("Choose another screen");
+    expect(screenImage).not.toHaveBeenCalledWith("study", 100, expect.any(String), expect.any(AbortSignal));
+    await choose("home");
+    expect(screenImage).toHaveBeenLastCalledWith("study", 100, "home", expect.any(AbortSignal));
+    expect(container.textContent).toContain("Design · revision 100");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("UI-157: review captures only on request, flattens edits locally and compares a pinned saved design", async () => {

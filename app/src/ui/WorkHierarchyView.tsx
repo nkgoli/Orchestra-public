@@ -17,7 +17,7 @@ import type { ProjectPlanDecision } from "../core/project-plan.js";
 import { TaskExecution } from "./TaskExecution.js";
 import { TaskUsagePanel } from "./TaskUsagePanel.js";
 import { TaskAgentToolCallsPanel } from "./TaskAgentToolCallsPanel.js";
-import { ReportBody, RequestResults, TaskEvidence, type WorkResultContext } from "./WorkResult.js";
+import { ReportBody, RequestResults, resolutionText, TaskEvidence, type WorkResultContext } from "./WorkResult.js";
 import { useTaskDetail, withTaskDetail } from "./work-task-detail.js";
 import { WorkRecovery, type WorkRecoveryContext } from "./WorkRecovery.js";
 import { EXECUTION_LABELS, EXECUTION_STATES, workExecution, type ExecutionState } from "./plan-execution.js";
@@ -259,6 +259,10 @@ export function WorkHierarchyView({
   // Group before filtering so a hidden first Task cannot reorder requests or change their totals.
   const visibleRoots = roots.filter((root) => root.kind === "request" ? root.items.some(matches) : matches(root.item));
 
+  const onlyClosed = visibleRoots.length === 0 && roots.length > 0 && !projection.truncated &&
+    selectedStatuses.length === LIFECYCLES.length - 1 && !selectedStatuses.includes("CLOSED") &&
+    projection.items.every(item => item.state === "CLOSED");
+
   const openIds = new Set(openWorkItemIds ?? []);
 
   /** Render one Task row with server-projected state, ownership and correspondence. */
@@ -409,6 +413,12 @@ export function WorkHierarchyView({
         <section className="work-hierarchy__empty" role="status">
           <strong>No Tasks match this activity now</strong>
           <button type="button" onClick={() => setExecution(undefined)}>Show all activity</button>
+        </section>
+      ) : onlyClosed ? (
+        <section className="work-hierarchy__empty" role="status">
+          <strong>No open Tasks</strong>
+          <p>{projection.items.length.toLocaleString()} {projection.items.length === 1 ? "Task is" : "Tasks are"} closed.</p>
+          <button type="button" onClick={() => setSelectedStatuses(LIFECYCLES)}>Show closed Tasks</button>
         </section>
       ) : visibleRoots.length === 0 ? (
         <section className="work-hierarchy__empty" role="status">
@@ -698,6 +708,7 @@ function TaskResult({ task, results }: { readonly task: WorkHierarchyItem; reado
   const submission = task.submissions.at(-1);
   if (submission === undefined && task.latestResolution === null) return null;
   const settled = task.state === "CLOSED" || task.state === "RESOLVED";
+  const decision = task.latestResolution && resolutionText(task.latestResolution);
   return (
     <section className="work-hierarchy__result" aria-label="Task result">
       {submission !== undefined && (
@@ -715,10 +726,11 @@ function TaskResult({ task, results }: { readonly task: WorkHierarchyItem; reado
           <DetailList title="Reported risks" values={submission.risks} />
         </div>
       )}
-      {task.latestResolution !== null && (
+      {decision && (
         <div className="work-hierarchy__brief-part work-hierarchy__resolution">
-          <h3>The Agent&apos;s decision</h3>
-          <p>{task.latestResolution.summary}</p>
+          <h3>{decision.receipt ? "Resolution" : "The Agent's decision"}</h3>
+          <p>{decision.text}</p>
+          {decision.receipt && <details><summary>Submission ID</summary><code>{decision.receipt}</code></details>}
         </div>
       )}
     </section>

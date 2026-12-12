@@ -3,6 +3,7 @@ import { lazy, Suspense, useId, useMemo, useState } from "react";
 import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.js";
 import type { GitChangeReference, ProjectGitChangesPort } from "../core/project-git-changes.js";
 import type { SubmittedOutputReference } from "../core/project-output.js";
+import { outputRelativePath } from "../core/workspace-tabs.js";
 import { teamAgentLabel } from "../core/subagent.js";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import type { WorkHierarchyItem, WorkHierarchySubmission } from "../core/work-hierarchy.js";
@@ -17,6 +18,9 @@ const ReviewBrowserChecks = lazy(async () => ({ default: (await import("./Review
 const GitChangesCard = lazy(async () => ({ default: (await import("./GitChangesCard.js")).GitChangesCard }));
 const DeliveredFilesCard = lazy(async () => ({ default: (await import("./DeliveredFilesCard.js")).DeliveredFilesCard }));
 
+export type TaskFileReturn = Pick<SubmittedOutputReference, "submissionId" | "outputRevision"> &
+  { readonly path: string; readonly source: "list" | "citation"; restored?: WeakRef<HTMLButtonElement> };
+
 /** Existing project-bound reads and explicit tab navigation only. */
 export interface WorkResultContext extends ReportLinkOpeners {
   readonly projectId: string;
@@ -24,6 +28,7 @@ export interface WorkResultContext extends ReportLinkOpeners {
   readonly changes?: readonly GitChangeReference[] | undefined;
   readonly deliveries: readonly ProjectDeliverySummaryProjection[];
   readonly truncated: boolean;
+  readonly returnFiles?: Map<string, TaskFileReturn>;
   readonly loadScreenshot?: import("./ReviewBrowserChecks.js").LoadScreenshot | undefined;
   readonly client?: ProjectGitChangesPort | undefined;
   readonly taskUsageClient?: TaskUsageClientPort | undefined;
@@ -37,6 +42,16 @@ interface ResultProps {
 }
 
 const PAGE_SIZE = 3;
+
+/** Settlement can record the submitted receipt as its reason. A receipt is not a review. */
+export function resolutionText(resolution: NonNullable<WorkHierarchyItem["latestResolution"]>) {
+  const { summary, code } = resolution;
+  if (!/^submission:[a-f0-9]{64}$/u.test(summary)) return { text: summary };
+  const text = ({ COMPLETED: "Completed", VERIFIED: "Verified", FIXED: "Fixed", FAILED: "Failed",
+    DUPLICATE: "Duplicate", WONT_DO: "Won’t do", OBSOLETE: "Obsolete", CANNOT_REPRO: "Couldn’t reproduce",
+    NOT_APPLICABLE: "Not applicable", SUPERSEDED: "Superseded" })[code];
+  return { text, receipt: summary };
+}
 
 /** Opening one result loads only this request, in small groups even for very long requests. */
 export function RequestResults({ title, items, results, onOpenWorkItem }: ResultProps & {
@@ -77,9 +92,9 @@ function RequestPart({ listed, results, onOpenWorkItem }: ResultProps & { readon
       : detail.status === "failed" ? <span role="alert">Couldn’t load this result.{" "}
         <button type="button" className="request-results__link" onClick={detail.retry}>Retry</button></span>
       : <span>Result details unavailable.</span>
-      : report === undefined ? <span>{task.latestResolution?.summary ?? "No result submitted yet."}</span> : <>
+      : report === undefined ? <span>{task.latestResolution ? resolutionText(task.latestResolution).text : "No result submitted yet."}</span> : <>
         <details><summary>Owner’s report</summary><ReportBody source={report.summary} results={results} /></details>
-        {task.latestResolution !== null && <div>Resolution · {task.latestResolution.summary}</div>}
+        {task.latestResolution !== null && <div>Resolution · {resolutionText(task.latestResolution).text}</div>}
         <TaskEvidence task={task} results={results} />
         {report.risks.length > 0 && <details><summary>Reported risks ({report.risks.length})</summary>
           <ul>{report.risks.map((risk, index) => <li key={index}>{risk}</li>)}</ul></details>}
@@ -103,12 +118,16 @@ function matchRecords(task: WorkHierarchyItem, submission: WorkHierarchySubmissi
       refs.has(`artifact:project-output-revision:${output.outputRevision}`) ||
       refs.has(`artifact:project-output-revision:${output.outputRevision.slice(0, 32)}`)));
   const delivery = deliveries.length === 1 ? deliveries[0] : undefined;
+  // The project-wide list can omit this whole Task. Keep its cited paths distinct from a full manifest.
+  const revision = outputRefs.length === 1 && /^artifact:project-output-revision:([a-f0-9]{64})$/u.exec(outputRefs[0]!)?.[1];
+  const citedOutput = !deliveries.length && revision && report?.taskId === task.id
+    ? { workItemId: task.id, submissionId: submission.id, outputRevision: revision } : undefined;
   const olderEvidence = task.submissions.slice(0, -1).some(old =>
     (report !== undefined && old.workReport !== undefined && old.workReport.checks.length > 0 &&
       old.workReport.workspaceDigest !== report.workspaceDigest) ||
     candidates.some(change => change.checks && old.artifactRefs.includes(`artifact:git-candidate:${change.candidateId}`) &&
       changes.some(current => current.commitSha !== change.commitSha)));
-  return { changes, delivery, olderEvidence, expectsOutput: outputRefs.length > 0,
+  return { changes, delivery, citedOutput, olderEvidence, expectsOutput: outputRefs.length > 0,
     expectsGit: report?.repositoryChanges !== undefined || submission.artifactRefs.some(ref => ref.startsWith("artifact:git-candidate:")) };
 }
 
@@ -132,18 +151,56 @@ export function ReportBody({ source, results }: { readonly source: string; reado
 
 type OwnerReport = NonNullable<WorkHierarchySubmission["workReport"]>;
 
-/** Resolve a relative check file only against the exact submitted Output manifest. */
+/** Restore only the originating link for this exact saved Output, within the Task scroller. */
+function fileNavigation(results: WorkResultContext, output: SubmittedOutputReference, source: TaskFileReturn["source"]) {
+  const returns = results.returnFiles;
+  const { workItemId, submissionId, outputRevision } = output;
+  const prior = returns?.get(workItemId);
+  const returning = prior?.submissionId === submissionId && prior.outputRevision === outputRevision && prior.source === source
+    ? { path: prior.path, restore(button: HTMLButtonElement | null) {
+      if (!button || !returns || returns.get(workItemId) !== prior) return;
+      // A re-render must not steal focus, but a fresh detail mount still needs to restore it.
+      if (prior.restored?.deref()?.isConnected) return;
+      prior.restored = new WeakRef(button);
+      const details = button.closest("details");
+      if (details) details.open = true;
+      const panel = button.closest<HTMLElement>('[role="tabpanel"]');
+      if (panel) {
+        const bounds = button.getBoundingClientRect();
+        panel.scrollTop += bounds.top - panel.getBoundingClientRect().top - (panel.clientHeight - bounds.height) / 2;
+      }
+      button.focus({ preventScroll: true });
+    } } : undefined;
+  return { returning, onOpenFile(path: string) {
+    returns?.set(workItemId, { submissionId, outputRevision, path, source });
+    results.onOpenFile(path, undefined, output);
+  } };
+}
+
+type OutputLinks = Pick<ProjectDeliverySummaryProjection, "output" | "files">;
+
+/** An owner citation can only address its exact relative path under the submitted Output. */
+function citedFile(path: string): string[] {
+  if (!path.startsWith("output/")) return [];
+  const relative = path.slice("output/".length);
+  try {
+    return outputRelativePath(relative) === relative && !relative.includes("\0") ? [relative] : [];
+  } catch { return []; }
+}
+
+/** Both the manifest and the owner report are bound to one immutable submission. */
 function ReportFile({ path, delivery, results }: {
   readonly path: string;
-  readonly delivery: ProjectDeliverySummaryProjection | undefined;
+  readonly delivery: OutputLinks | undefined;
   readonly results: WorkResultContext;
 }) {
   const output = delivery?.output;
   const matches = delivery?.files.filter(file => (file.startsWith("output/") ? file : "output/" + file) === path);
   const file = matches?.length === 1 ? matches[0] : undefined;
-  return file !== undefined && output !== undefined ?
-    <button type="button" className="request-results__link" onClick={() => results.onOpenFile(file, undefined, output)}>{path}</button>
-    : <Citation value={path} results={results} />;
+  if (file === undefined || output === undefined) return <Citation value={path} results={results} />;
+  const { returning, onOpenFile } = fileNavigation(results, output, "citation");
+  return <button type="button" ref={returning?.path === file ? returning.restore : undefined}
+    className="request-results__link" onClick={() => onOpenFile(file)}>{path}</button>;
 }
 
 /** Browser screenshots are loaded by retained digest, and only when the user opens this check. */
@@ -151,7 +208,7 @@ function OwnerCheck({ check, task, report, delivery, results }: {
   readonly check: OwnerReport["checks"][number];
   readonly task: WorkHierarchyItem;
   readonly report: OwnerReport;
-  readonly delivery: ProjectDeliverySummaryProjection | undefined;
+  readonly delivery: OutputLinks | undefined;
   readonly results: WorkResultContext;
 }) {
   const [open, setOpen] = useState(false);
@@ -189,8 +246,10 @@ export function TaskEvidence({ task, results }: { readonly task: WorkHierarchyIt
   const client = useMemo(() => reviewClient(results.client), [results.client]);
   const submission = task.submissions.at(-1);
   if (submission === undefined) return null;
-  const { changes, delivery, olderEvidence, expectsOutput, expectsGit } = matchRecords(task, submission, results);
+  const { changes, delivery, citedOutput, olderEvidence, expectsOutput, expectsGit } = matchRecords(task, submission, results);
   const report = submission.workReport?.taskId === task.id ? submission.workReport : undefined;
+  const citedFiles = citedOutput && report?.files.flatMap(file => citedFile(file.path));
+  const links = citedOutput && citedFiles?.length ? { output: citedOutput, files: citedFiles } : delivery;
   const citations = [...new Set([...submission.artifactRefs, ...submission.checkRefs, ...submission.evidenceRefs])];
   const linked = citations.filter(value => conversationArtifactLink(value) !== undefined || parseSavedFileReference(value) !== undefined);
   const cited = new Set(submission.evidenceRefs);
@@ -203,17 +262,17 @@ export function TaskEvidence({ task, results }: { readonly task: WorkHierarchyIt
   const output = delivery?.output;
   return <div className="work-result">
     {delivery !== undefined && output !== undefined && <Suspense fallback={<span>Loading files…</span>}>
-      <DeliveredFilesCard key={output.outputRevision} delivery={delivery} onOpenFile={path => results.onOpenFile(path, undefined, output)} />
+      <DeliveredFilesCard key={output.outputRevision} delivery={delivery} {...fileNavigation(results, output, "list")} />
     </Suspense>}
-    {expectsOutput && delivery === undefined && <span>Files for this submission are unavailable here.</span>}
+    {expectsOutput && links === undefined && <span>Files for this submission are unavailable here.</span>}
     {linked.map(value => <Citation key={value} value={value} results={results} />)}
     {report !== undefined && report.files.length > 0 && <details>
       <summary>Files cited by the owner ({report.files.length})</summary>
-      {report.files.map(file => <div key={file.referenceId}><ReportFile path={file.path} delivery={delivery} results={results} /></div>)}
+      {report.files.map(file => <div key={file.referenceId}><ReportFile path={file.path} delivery={links} results={results} /></div>)}
     </details>}
     {report !== undefined && report.checks.length > 0 && <div className="work-result__group">
       <strong>Checks reported by the owner</strong>
-      {report.checks.map(check => <OwnerCheck key={check.referenceId} check={check} task={task} report={report} delivery={delivery} results={results} />)}
+      {report.checks.map(check => <OwnerCheck key={check.referenceId} check={check} task={task} report={report} delivery={links} results={results} />)}
     </div>}
     {recorded.length > 0 && <div className="work-result__group"><strong>Recorded Task checks</strong>
       {recorded.map(({ check, evidence }) => <details key={check.key}>

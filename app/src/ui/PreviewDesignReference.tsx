@@ -37,12 +37,15 @@ function Revision({ name, latest, load }: { name: string; latest: number; load: 
   // Pin the selected revision while newer work arrives. Show history even when a revision has since been superseded.
   const [revision, select] = useState(latest);
   const [id, selectScreen] = useState("");
+  const [jump, setJump] = useState("");
+  const requested = Number(jump);
+  const valid = /^[1-9][0-9]*$/u.test(jump) && Number.isSafeInteger(requested) && requested <= latest;
   const newest = useDesignView(load, name, latest);
   const older = useDesignView(load, name, revision, latest === revision);
   const view = latest === revision ? newest : older;
   const revisions = new Set([latest, revision, ...(newest?.history?.map((entry) => entry.revision) ?? [])]);
   const current = view?.name === name && view.revision === revision ? view : undefined;
-  const screen = current?.screens.find((entry) => entry.id === id) ?? current?.screens[0];
+  const screen = id ? current?.screens.find((entry) => entry.id === id) : current?.screens[0];
   return <>
     <div className="frame-review__bar">
       <label>Revision
@@ -51,14 +54,31 @@ function Revision({ name, latest, load }: { name: string; latest: number; load: 
             <option key={value} value={value}>{value}{value === latest ? " (latest)" : ""}</option>)}
         </select>
       </label>
-      {screen && <label>Screen
-        <select value={screen.id} onChange={(event) => selectScreen(event.target.value)}>
-          {current!.screens.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
+      {current && current.screens.length > 0 && <label>Screen
+        <select value={screen?.id ?? ""} onChange={(event) => selectScreen(event.target.value)}>
+          {!screen && <option value="" disabled>Choose a screen</option>}
+          {current.screens.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
         </select>
       </label>}
+      {newest && revisions.size < latest && <details className="frame-review__history">
+        <summary>Find another revision</summary>
+        <form className="frame-review__bar" onSubmit={event => {
+          event.preventDefault();
+          if (valid) { select(requested); setJump(""); }
+        }}>
+          <label>Revision number (1–{latest})
+            <input inputMode="numeric" value={jump} onChange={event => setJump(event.currentTarget.value)}
+              aria-invalid={!!jump && !valid} maxLength={16} />
+          </label>
+          <button type="submit" disabled={!valid}>Open revision</button>
+        </form>
+      </details>}
     </div>
-    {view === null ? <p role="alert">This saved design could not be read.</p> : !screen
+    {view === null ? <p role="alert">Couldn’t open revision {revision}. Choose another revision.</p> : !current
       ? <p role="status">Reading the saved design…</p>
+      : !screen ? <p role="status">{current.screens.length
+        ? "This screen isn’t in this revision. Choose another screen."
+        : "This revision has no screens."}</p>
       : <ScreenPicture key={JSON.stringify([revision, screen.id])} name={name} revision={revision}
           screen={screen.id} title={screen.title} load={load} />}
   </>;

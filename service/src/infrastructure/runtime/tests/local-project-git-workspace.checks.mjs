@@ -3377,6 +3377,50 @@ export async function verifyContract() {
     assert.equal(await readFile(join(output, "artifact.txt"), "utf8"), "artifact, not a code candidate\n");
   }));
   await verifyFolderFileEditing();
+  await verifyLiveFolderNameSearch();
+}
+
+/** UI-159/160: filename search covers the visible tree even when previewing file contents is bounded. */
+export async function verifyLiveFolderNameSearch() {
+  await assertContractCase("UI-159/160: a full folder preview budget cannot hide file names, expose file contents or bypass exclusions", () => fixture(async ({ custody }) => {
+    const { workspaceRoot: root, projectId } = await custody.prepareProject({
+      projectId: "folder-search", repositoryId: "folder-search", repositoryGeneration: 1, sourceKind: "empty",
+    });
+    for (const dir of [".generated", "app", "node_modules"]) await mkdir(join(root, dir));
+    await writeFile(join(root, ".gitignore"), "ignored-build.mjs\n");
+    await writeFile(join(root, "ignored-build.mjs"), "ignored");
+    await writeFile(join(root, ".env.build.mjs"), "private");
+    await writeFile(join(root, "node_modules/build.mjs"), "omitted");
+    await writeFile(join(root, ".generated/build.mjs"), "export const early = true;\n");
+    await writeFile(join(root, ".generated/hidden-build.mjs"), "access_token = " + "t".repeat(24) + "\n");
+    // Files are individually below the single-file cap. Fill the 64 MiB aggregate before app/ and build.mjs.
+    const chunk = Buffer.alloc(16 * 1024 * 1024);
+    for (let i = 0; i < 4; i++) await writeFile(join(root, ".generated", "part-" + i + ".dat"), i < 3 ? chunk : chunk.subarray(100));
+    const source = "export function lateBuild() {}\n".repeat(10);
+    for (const path of ["app/build.mjs", "build.mjs"]) await writeFile(join(root, path), source);
+    const tree = await custody.readFolderTree(projectId);
+    const names = await custody.searchFolder(projectId, "files", "build.mjs");
+    assert.equal(names.workspaceRevision, tree.commitSha);
+    assert.equal(names.truncated, false);
+    assert.deepEqual(names.results.map(({ relativePath }) => relativePath),
+      ["build.mjs", ".generated/build.mjs", "app/build.mjs", ".generated/hidden-build.mjs"]);
+    assert.deepEqual((await custody.searchFolder(projectId, "files", "APP/build.mjs")).results,
+      [{ kind: "file", relativePath: "app/build.mjs", name: "build.mjs" }]);
+    await assert.rejects(custody.readFolderFile(projectId, names.workspaceRevision, ".generated/hidden-build.mjs"), /PROJECT_GIT_FILE_HIDDEN/u);
+    await assert.rejects(custody.readFolderFile(projectId, names.workspaceRevision, "build.mjs"), /PROJECT_GIT_FILE_LIMIT/u);
+    assert.equal(Buffer.from(await custody.readCurrentFolderFile(projectId, "app/build.mjs")).toString(), source);
+    const symbols = await custody.searchFolder(projectId, "symbols", "lateBuild");
+    assert.equal(symbols.truncated, true);
+    assert.deepEqual(symbols.results, []);
+
+    // A partial name can match hundreds of generated copies before reaching the root in lexical order.
+    for (let i = 0; i < 201; i++) await writeFile(join(root, ".generated", i + "-build.mjs"), "");
+    const many = await custody.searchFolder(projectId, "files", "build.mjs");
+    assert.equal(many.truncated, true);
+    assert.equal(many.results.length, 200);
+    assert.deepEqual(many.results.slice(0, 3).map(({ relativePath }) => relativePath),
+      ["build.mjs", ".generated/build.mjs", "app/build.mjs"]);
+  }));
 }
 
 /** ADR-387: Code mode reads, saves, creates and deletes current files under the folder view's rules and a per-file fence. */

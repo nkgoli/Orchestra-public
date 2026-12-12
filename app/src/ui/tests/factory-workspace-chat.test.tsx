@@ -391,6 +391,49 @@ const scenarioFixture1 = () => {
 
 it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
   await verifyChatImageGalleryContract();
+  await assertUICase("UI-120/UI-159: search focuses and scrolls only the transcript, overriding the old reading position", async () => {
+    const positions = new Map([["project-chat", { scrollTop: 350 }]]);
+    const located = vi.fn();
+    const render = (id?: string) => act(async () => {
+      root.render(cloneElement(chat([humanMessage, managerMessage, managerFollowup], []), {
+        scrollRestoration: { key: "project-chat", positions },
+        messageTarget: id ? { id } : undefined, onMessageLocated: located,
+      }));
+    });
+    await render();
+    const timeline = container.querySelector<HTMLOListElement>(".factory-chat__timeline")!;
+    const row = timeline.querySelector<HTMLElement>('[data-scroll-anchor="event-manager-1"]')!;
+    Object.defineProperties(timeline, {
+      clientHeight: { value: 400 }, clientTop: { value: 2 }, scrollHeight: { value: 2000 },
+    });
+    timeline.scrollTop = 350;
+    vi.spyOn(timeline, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 600, 404));
+    let targetTop = 900, height = 80;
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(() =>
+      new DOMRect(0, 102 + targetTop - timeline.scrollTop, 600, height));
+    // A browser would scroll every enclosing viewport, moving the menu and toolbar off screen.
+    row.scrollIntoView = vi.fn(() => { container.scrollTop = 115; });
+    await render(managerMessage.eventId);
+    expect(container.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(row);
+    expect(timeline.scrollTop).toBe(740);
+    expect(positions.get("project-chat")).toMatchObject({ scrollTop: 740, anchorId: managerMessage.eventId });
+    expect(located).toHaveBeenCalledWith(undefined);
+    await render();
+    expect(timeline.scrollTop).toBe(740);
+    height = 610;
+    targetTop = 480;
+    await render(managerMessage.eventId);
+    expect(timeline.scrollTop).toBe(480);
+    height = 40;
+    targetTop = 1960;
+    await render(managerMessage.eventId);
+    expect(timeline.scrollTop).toBe(1600);
+    expect(container.scrollTop).toBe(0);
+    act(() => row.blur());
+    expect(row.hasAttribute("tabindex")).toBe(false);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("UI-120/122: outgoing human messages show sending and sent without inventing committed activity", async () => {
     const outgoing: OutgoingChatMessage = { idempotencyKey: "outgoing-one", projectId: "project-1", channelId: "channel-project",
       content: "First line\n<img src=untrusted> **plain text**", attachmentCount: 2, state: "sending" };

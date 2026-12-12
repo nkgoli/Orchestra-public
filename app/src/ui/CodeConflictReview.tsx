@@ -28,8 +28,10 @@ function changedLines(base: string, text: string): Change | undefined {
 function combine(base: string, mine: Change | undefined, theirs: Change | undefined): string | undefined {
   if (!mine || !theirs) return undefined;
   const [a, b] = mine.from < theirs.from ? [mine, theirs] : [theirs, mine];
-  return a.from === b.from || a.to > b.from ? undefined
-    : base.slice(0, a.from) + a.insert + base.slice(a.to, b.from) + b.insert + base.slice(b.to);
+  if (a.from === b.from || a.to > b.from) return undefined;
+  // An edit that drops the final newline would splice an appended line into the preceding one.
+  if (a.to === b.from && a.insert !== "" && !a.insert.endsWith("\n")) return undefined;
+  return base.slice(0, a.from) + a.insert + base.slice(a.to, b.from) + b.insert + base.slice(b.to);
 }
 
 /** Show full text without a node per line. The marker identifies a deletion even for an empty file. */

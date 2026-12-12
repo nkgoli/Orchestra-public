@@ -58,7 +58,10 @@ export function DeliveryPreviewPane({
     useState<DeliveryPreviewProjection>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [failure, setFailure] = useState<string>();
+  // A successful service poll says nothing about whether the native document rendered.
+  const [serviceFailure, setServiceFailure] = useState<string>();
+  const [surfaceFailure, setSurfaceFailure] = useState<string>();
+  const failure = serviceFailure ?? surfaceFailure;
   const host = useRef<HTMLDivElement>(null);
   const previewState = projection?.state;
   const previewGeneration = projection?.sessionGeneration;
@@ -108,12 +111,12 @@ export function DeliveryPreviewPane({
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
-    setFailure(undefined);
+    setServiceFailure(undefined);
     try {
       const next = await client[operation](projectId);
       setProjection(next);
     } catch {
-      setFailure("The generated application preview could not be started.");
+      setServiceFailure("The generated application preview could not be started.");
       void diagnostics?.record({
         code: "APP_DELIVERY_PREVIEW_FAILED",
         severity: "error",
@@ -135,10 +138,10 @@ export function DeliveryPreviewPane({
         const observed = await client.observe(projectId, abort.signal);
         if (abort.signal.aborted) return;
         setProjection(observed);
-        setFailure(undefined);
+        setServiceFailure(undefined);
       } catch {
         if (!abort.signal.aborted) {
-          setFailure("Preview status could not be loaded.");
+          setServiceFailure("Preview status could not be loaded.");
         }
       }
       if (!abort.signal.aborted) {
@@ -154,6 +157,7 @@ export function DeliveryPreviewPane({
   }, [client, projectId]);
 
   useEffect(() => {
+    setSurfaceFailure(undefined);
     const ready =
       previewState === "ready" &&
       previewGeneration !== undefined &&
@@ -238,7 +242,6 @@ export function DeliveryPreviewPane({
             durationMs: boundedRendererDuration(performance.now() - recoveryStartedAt),
           }).catch(() => undefined);
         }
-        setFailure(undefined);
         void diagnostics?.record({
           code: "APP_DELIVERY_PREVIEW_WEBVIEW_READY",
           severity: "info",
@@ -247,7 +250,7 @@ export function DeliveryPreviewPane({
         }).catch(() => undefined);
         return;
       }
-      setFailure("The WebView2 preview did not load the generated application.");
+      setSurfaceFailure("The WebView2 preview did not load the generated application.");
       void diagnostics?.record({
         code: "APP_DELIVERY_PREVIEW_FAILED",
         severity: "error",
@@ -262,7 +265,7 @@ export function DeliveryPreviewPane({
       void check(bounds).catch((error) => {
         if (!active) return;
         settled = true;
-        setFailure("The WebView2 preview surface could not be opened.");
+        setSurfaceFailure("The WebView2 preview surface could not be opened.");
         void diagnostics?.record({
           code: "APP_DELIVERY_PREVIEW_FAILED",
           severity: "error",
@@ -606,14 +609,14 @@ function boundedRendererDuration(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(Math.round(value), 10 * 60_000)) : 0;
 }
 
-/** Require a complete document at the expected path with nonempty body content before reporting visible readiness. */
+/** The native WebView restricts navigation to the validated origin and slash-terminated Preview capability. */
 function documentMatches(
   readiness: Awaited<ReturnType<DeliveryPreviewWebviewPort["probeReadiness"]>>,
   expectedPath: string,
 ): boolean {
   return (
     readiness.readyState === "complete" &&
-    readiness.path === expectedPath &&
+    (readiness.path === expectedPath || (expectedPath.endsWith("/") && readiness.path.startsWith(expectedPath))) &&
     readiness.bodyChildElementCount > 0
   );
 }

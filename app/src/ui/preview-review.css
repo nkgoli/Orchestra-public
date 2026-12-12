@@ -12,6 +12,18 @@
   align-items: center;
   gap: 6px;
 }
+.frame-review__history { flex-basis: 100%; }
+.frame-review__history summary { color: var(--o-accent); cursor: pointer; }
+.frame-review__history form { align-items: end; margin-top: 6px; }
+.frame-review__history input {
+  box-sizing: border-box;
+  width: 12ch;
+  min-height: 30px;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 7px;
+  padding: 4px 8px;
+  background: var(--o-surface);
+}
 .frame-review header {
   justify-content: space-between;
   border-bottom: 1px solid var(--o-line);

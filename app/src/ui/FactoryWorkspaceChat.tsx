@@ -303,7 +303,7 @@ export function FactoryWorkspaceChat({
   onOpenCanvas = () => undefined,
   onLoadEarlier,
 }: FactoryWorkspaceChatProps) {
-  const { timeline, awayFromLatest, jumpToLatest } = useChatScrollRestoration(scrollRestoration);
+  const { timeline, awayFromLatest, jumpToLatest, jumpToMessage } = useChatScrollRestoration(scrollRestoration);
   useEffect(() => {
     if (!messageTarget || !timeline.current) return;
     const row = Array.from(timeline.current.querySelectorAll<HTMLElement>("[data-scroll-anchor]"))
@@ -311,11 +311,11 @@ export function FactoryWorkspaceChat({
     if (row) {
       row.tabIndex = -1;
       row.focus({ preventScroll: true });
-      row.scrollIntoView?.({ block: "center" });
+      jumpToMessage(row);
       row.addEventListener("blur", () => row.removeAttribute("tabindex"), { once: true });
     }
     onMessageLocated?.(undefined);
-  }, [messageTarget, timeline, onMessageLocated]);
+  }, [messageTarget, timeline, jumpToMessage, onMessageLocated]);
   // ADR-360 step 4: a phase review reads the designs it shows at their revisions.
   const navigation = useDecisionNavigation(projectId);
   const loadDesign = useDesignLoader(commands.b, projectId);
