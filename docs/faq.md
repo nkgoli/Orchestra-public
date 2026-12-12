@@ -81,7 +81,7 @@ Orchestra hides in the tray and agents keep working. Use **Quit Orchestra** from
 Yes, through a small gateway server you run. See [Phone access](guides/phone-access.md).
 
 **Do I have to approve every tool request?**
-No. **Approve for me** covers one agent's current Task turn. For a project you trust, **Approve for this project** approves eligible requests from every agent working on its Tasks until you turn it off. Release approvals stay with you. See [Tool permissions](guides/working-with-the-agent.md#tool-permissions).
+No. **Allow this turn** covers one agent's current Task turn. For a project you trust, open **Approve for me** next to **+** in Project Chat and turn on **Approve for this project**: it approves eligible requests from every agent working on its Tasks until you turn it off. Release approvals stay with you. See [Tool permissions](guides/working-with-the-agent.md#tool-permissions).
 
 **Can I script it?**
 The `orchestra` command shows status, chats with the Agent and runs your recovery commands. Add `--json` for scripts. See [Command line](reference/cli.md).

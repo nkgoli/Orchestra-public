@@ -78,10 +78,10 @@ Claude Code and Codex can bring MCP servers and connectors from their own settin
 
 ## Tool approvals
 
-**Approve for this project** approves eligible tool requests from every agent working on Tasks in the open project, without asking you. It covers pending requests and future Tasks, and it stays on after you restart Orchestra. It's off by default.
+**Approve for this project** approves eligible tool requests from every agent working on Tasks in the open project, without asking you. It covers pending requests and future Tasks, and it stays on after you restart Orchestra. It's off by default. You can also change it with **Approve for me** next to **+** in Project Chat; a check mark there means it's on.
 
-- **Turn it off** here, or select **Stop project approval** in Chat. The usual prompts return.
-- **While it's off**, your choices for single turns (**Approve for me**) and the wait for unanswered requests still apply.
+- **Turning it off** brings back the usual prompts. Turn approvals you already gave stay until you end them with **Stop auto-approval**.
+- **While it's off**, **Allow this turn** and the wait for unanswered requests still apply.
 - **Separate decisions stay with you.** Release approvals and the Agent's ordinary conversation aren't covered.
 - **It belongs to this computer.** It isn't saved in a project file, and an imported project can't turn it on.
 

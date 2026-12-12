@@ -36,7 +36,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Point** | Selecting one part of an HTML design's screen, or of the app running in Preview, so your next message names it for the Agent. See [Design mode](../guides/design-mode.md#point-at-part-of-a-screen). |
 | **Preview** | A managed run of the web app the team built, which you can open and try. A Task can also run its own Preview to test its work. |
 | **Profile** | A subagent profile: a name, runtime, model, an optional **Role** and optional **Profile instructions**. The Agent assigns each Task to a profile. |
-| **Project approval** | **Approve for this project**: your choice to approve eligible tool requests from every agent working on the project's Tasks, until you turn it off. It stays on this computer and never travels in a project file. See [Tool approvals](settings.md#tool-approvals). |
+| **Project approval** | **Approve for this project**: your choice to approve eligible tool requests from every agent working on the project's Tasks, until you turn it off. Change it with **Approve for me** next to **+** in Project Chat, or in **Settings → Tool approvals**. It stays on this computer and never travels in a project file. See [Tool approvals](settings.md#tool-approvals). |
 | **Project Chat** | Your conversation with the Agent: **View → Project Chat**. |
 | **Project flow** | Mind map › Design › Plan › Code: the four steps for building something new. Every step is optional. See [Project flow](../concepts/project-flow.md). |
 | **Project output** | Files a Task delivers as the project's product rather than as source changes, kept as revisions in the data folder. |
