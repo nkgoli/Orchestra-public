@@ -1,5 +1,5 @@
 /** Keep open tabs and selection as project-scoped React state. Changing projects clears tabs; no durable Work or agent state is mutated. */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   closeWorkspaceTab,
   focusOrAppendTab,
@@ -11,6 +11,12 @@ import {
 export function useWorkspaceTabs(projectId: string, retained?: (tab: WorkspaceTab) => boolean) {
   const [tabs, setTabs] = useState<readonly WorkspaceTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>();
+  // A Task may reload twice as the closed-Task list catches up. Keep the link with its open tab.
+  const returnFiles = useMemo(() => new Map<string, import("./WorkResult.js").TaskFileReturn>(), [projectId]);
+  useEffect(() => {
+    const tasks = new Set(tabs.flatMap(tab => tab.kind === "workItem" ? [tab.workItemId] : []));
+    for (const id of returnFiles.keys()) if (!tasks.has(id)) returnFiles.delete(id);
+  }, [tabs, returnFiles]);
   const newTabOrdinal = useRef(0);
   const keep = useRef(retained);
   keep.current = retained;
@@ -30,6 +36,7 @@ export function useWorkspaceTabs(projectId: string, retained?: (tab: WorkspaceTa
   return {
     tabs,
     activeTabId,
+    evidenceNavigation: tabs.some(tab => tab.id === activeTabId && tab.kind === "workItem") ? { returnFiles } : {},
     activate: setActiveTabId,
     open,
 

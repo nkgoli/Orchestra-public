@@ -61,11 +61,18 @@ export function searchProjectWorkspaceFiles(input: {
   }
   const collector = resultCollector();
   if (input.kind === "files") {
-    for (const path of [...input.files.keys()].sort(lexical)) {
-      const name = path.split("/").at(-1)!;
-      if (path.toLocaleLowerCase().includes(query.toLocaleLowerCase())) {
-        collector.add({ kind: "file", relativePath: path, name });
-      }
+    // Rank before applying the result limit so an exact path cannot be buried by generated copies.
+    const needle = query.toLocaleLowerCase(), suffix = "/" + needle;
+    const matches: { path: string; rank: number }[] = [];
+    for (const path of input.files.keys()) {
+      const folded = path.toLocaleLowerCase();
+      if (!folded.includes(needle)) continue;
+      matches.push({ path, rank: folded === needle ? 0 : folded.endsWith(suffix) ? 1 : 2 });
+    }
+    matches.sort((left, right) => left.rank - right.rank || lexical(left.path, right.path));
+    for (const { path } of matches) {
+      collector.add({ kind: "file", relativePath: path, name: path.split("/").at(-1)! });
+      if (collector.truncated) break;
     }
   } else {
     const selected = searchableFiles(input.files, collector, scan);

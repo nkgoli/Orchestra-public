@@ -660,6 +660,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
             agentActivity={projection.agentActivity}
             results={{
               projectId: project,
+              ...workspaceTabs.evidenceNavigation,
               agents,
               taskUsageClient,
               changes: projection.gitChanges,

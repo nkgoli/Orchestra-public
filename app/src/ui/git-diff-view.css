@@ -89,6 +89,7 @@
 /* Match the existing source editor's dark code canvas in both chrome themes.
    Syntax tokens come from the same pinned github-dark-default Shiki theme. */
 .git-diff-view__editor {
+  container-type: inline-size;
   --diff-background-color: #171719;
   --diff-text-color: #e6edf3;
   --diff-font-family: var(--o-font-mono);
@@ -120,7 +121,7 @@
   background: #212327;
   overflow-wrap: anywhere;
 }
-.git-diff-view__file-kind { color: #aab5c3; text-transform: capitalize; font-size: var(--o-type-caption); }
+.git-diff-view__file-kind { flex-shrink: 0; color: #aab5c3; text-transform: capitalize; font-size: var(--o-type-caption); }
 .git-diff-view__editor-note { margin: 0; padding: 5px 12px; background: #111214; color: #aab5c3; font: var(--o-type-caption)/1.5 var(--o-font-mono); }
 .git-diff-view__editor .diff { width: max-content; min-width: 100%; table-layout: auto; font: inherit; }
 .git-diff-view__editor .diff-line { line-height: 1.65; }
@@ -243,4 +244,13 @@
   color: var(--o-accent-strong);
   font-weight: 700;
 }
-.git-diff-view__editor .code-feedback__entry { max-width: 40rem; margin: 6px 12px; }
+/* The patch table grows to its longest line. Keep note actions inside the visible panel. */
+.git-diff-view__editor .code-feedback__entry {
+  box-sizing: border-box;
+  width: min(40rem, 100cqi - 24px);
+  position: sticky;
+  inset-inline-start: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 6px 12px;
+  white-space: normal;
+}

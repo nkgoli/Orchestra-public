@@ -2035,7 +2035,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   async readFolderTree(projectId: string, revision?: string, prefix = ""): Promise<ProjectGitTree> {
     const binding = await this.#requireBinding(projectId);
     if (prefix !== "") safeProductPath(prefix, "directory");
-    const folder = await this.#captureFolder(binding);
+    const folder = await this.#captureFolder(binding, "paths");
     if (revision !== undefined && revision !== folder.revision) fail("PROJECT_GIT_WORKSPACE_REVISION_UNAVAILABLE");
     if (prefix !== "" && !folder.entries.some((entry) => entry.path === prefix && entry.kind === "directory")) fail("PROJECT_GIT_WORKSPACE_DIRECTORY_UNAVAILABLE");
     const boundary = prefix === "" ? "" : `${prefix}/`;
@@ -2147,9 +2147,16 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   /** Search one bounded capture of the live project folder using the shared search implementation. */
   async searchFolder(projectId: string, kind: ProjectWorkspaceSearchKind, query: string, site?: ProjectWorkspaceSearchSite): Promise<ProjectWorkspaceSearchResponse> {
     const binding = await this.#requireBinding(projectId);
-    const folder = await this.#captureFolder(binding);
-    return searchProjectWorkspaceFiles({ revision: folder.revision, files: folder.files, kind, query, ...(site === undefined ? {} : { site }),
+    const folder = await this.#captureFolder(binding, kind === "files" ? "paths" : "contents");
+    const result = searchProjectWorkspaceFiles({ revision: folder.revision, files: folder.files, kind, query, ...(site === undefined ? {} : { site }),
       ...(this.#options.limits === undefined ? {} : { limits: this.#options.limits }) });
+    // A text search cannot cover a source file whose bytes were outside the preview budget.
+    if (kind !== "files" && !result.truncated) {
+      for (const [path, reason] of folder.withheld) {
+        if (reason === "large" && isSearchableProjectTextPath(path)) return { ...result, truncated: true };
+      }
+    }
+    return result;
   }
 
   /** Search the same admitted immutable revision as the Code tree, without checking it out. */
@@ -2190,13 +2197,13 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   }
 
   /** Use one source and exclusion policy for folder browsing, file reads and search. */
-  async #captureFolder(binding: StoredBinding): Promise<Awaited<ReturnType<typeof captureProjectFolder>>> {
+  async #captureFolder(binding: StoredBinding, mode: "paths" | "contents" = "contents"): Promise<Awaited<ReturnType<typeof captureProjectFolder>>> {
     const root = await this.#repositoryRoot(binding);
     const exclusions = () => this.#git(root, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
       "--exclude=/.worktrees/", "--exclude=/.coordination/", "--exclude=/.orchestra/"]);
     return readWhileFolderSettles(async () => {
       const before = await exclusions();
-      const folder = await captureProjectFolder(root, new Set(utf8(before).split("\0").filter(Boolean)), this.#bounds());
+      const folder = await captureProjectFolder(root, new Set(utf8(before).split("\0").filter(Boolean)), this.#bounds(), mode);
       if (!before.equals(await exclusions())) fail("PROJECT_GIT_WORKSPACE_CHANGED");
       return folder;
     });
@@ -3796,13 +3803,15 @@ async function verifyOutputMount(workspace: string, allowedOutputRoot: string): 
  * Windows cannot hold, or anything but a file or folder is omitted; a file beyond the single-file
  * or checkout size, or whose text looks like a credential, is listed with its contents withheld.
  */
-async function captureProjectFolder(root: string, ignored: ReadonlySet<string>, bounds: CheckoutBounds = DEFAULT_CHECKOUT_BOUNDS): Promise<{
+async function captureProjectFolder(root: string, ignored: ReadonlySet<string>, bounds: CheckoutBounds, mode: "paths" | "contents"): Promise<{
   revision: string; entries: ProjectGitTreeEntry[]; files: Map<string, Buffer>; withheld: Map<string, "large" | "credential">;
 }> {
   await canonicalDirectory(root);
   const files = new Map<string, Buffer>(), entries: ProjectGitTreeEntry[] = [];
   const withheld = new Map<string, "large" | "credential">();
   const observations: { path: string; size: number; mtimeMs: number; ctimeMs: number; names?: string[] }[] = [];
+  // The revision still hashes the same bytes. Tree and name lookups retain no bodies, even for readable files.
+  const pathOnly = mode === "paths" ? Buffer.alloc(0) : undefined;
   let total = 0, totalBytes = 0;
 
   const names = async (directory: string) => (await readdir(directory)).filter((name) => {
@@ -3834,7 +3843,7 @@ async function captureProjectFolder(root: string, ignored: ReadonlySet<string>, 
       totalBytes += bytes.length;
       entries.push({ path, kind: "file", objectId: digest(bytes), sizeBytes: bytes.length });
       if (PRIVATE_CONTENT.test(bytes.toString("utf8"))) { withheld.set(path, "credential"); continue; }
-      files.set(path, bytes);
+      files.set(path, pathOnly ?? bytes);
       if (files.size > bounds.files) fail("PROJECT_GIT_TREE_LIMIT");
     }
   }
@@ -3845,6 +3854,8 @@ async function captureProjectFolder(root: string, ignored: ReadonlySet<string>, 
       (before.names !== undefined && JSON.stringify(before.names) !== JSON.stringify(await names(before.path)))) fail("PROJECT_GIT_WORKSPACE_CHANGED");
   }
   entries.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+  // Withheld files are visible in the tree. Include only their names for path lookups, never their contents.
+  if (pathOnly !== undefined) for (const path of withheld.keys()) files.set(path, pathOnly);
   return { revision: `folder:${digest(JSON.stringify(entries))}`, entries, files, withheld };
 }
 

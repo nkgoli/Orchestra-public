@@ -247,6 +247,32 @@ export async function verifyProjectCodeEditorContract(): Promise<void> {
     expect(sessions.isDirty(tab.id)).toBe(true);
   }, fixtures, 20_000);
 
+  const editedLastLine = "one // edit", appended = "one\nrun();\n";
+  for (const [scenario, draft, disk, suggestion] of [
+    ["when the draft removed the final newline", editedLastLine, appended, undefined],
+    ["when the disk version removed the final newline", appended, editedLastLine, undefined],
+    ["with the final newline preserved", editedLastLine + "\n", appended, editedLastLine + "\nrun();\n"],
+  ] as const) {
+    await assertUICase("UI-176: appending a line " + scenario, async () => {
+      const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
+      const tab = projectWorkspaceFileTab("notes.txt", FOLDER);
+      files.currentFiles.set("notes.txt", { content: "one\n" });
+      await act(async () => renderPane({ files, sessions, tabs: [tab], active: tab }));
+      const view = await editor();
+      act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: draft } }));
+      files.currentFiles.set("notes.txt", { content: disk });
+      press(view, "s", { ctrlKey: true });
+      await settle();
+      click("Compare versions");
+      await settle();
+      click("Combine changes");
+      expect(container.querySelector<HTMLTextAreaElement>("dialog textarea")?.value).toBe(suggestion ?? draft);
+      expect(container.querySelector("dialog")?.textContent).toContain(suggestion ? "Check the suggested combination" : "Check both versions");
+      expect(files.currentFiles.get("notes.txt")?.content).toBe(disk);
+      expect(files.writeRequests).toHaveLength(1);
+    }, fixtures, 20_000);
+  }
+
   await assertUICase("UI-176: a changed comparison requires review again, keeps the combined draft and never writes a partial file", async () => {
     const files = new FakeProjectWorkspaceFiles(), sessions = new CodeEditorSessions();
     const tab = projectWorkspaceFileTab("notes.txt", FOLDER);

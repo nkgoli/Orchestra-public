@@ -590,6 +590,23 @@ it("UI-157/NFR-MNT-001: workspace-tab-pane scenario", async () => {
     } finally { measure.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+  await assertUICase("UI-159: keep evidence navigation only while its Task tab is open", async () => {
+    let state!: ReturnType<typeof useWorkspaceTabs>;
+    function Probe() { state = useWorkspaceTabs("project:one"); return null; }
+    await act(async () => root.render(<Probe />));
+    const task = workItemTab("task:one", "TASK-ONE"), file = fileTab("report.md");
+    act(() => state.open(task));
+    const selection = { submissionId: "one", outputRevision: "a".repeat(64), path: "report.md", source: "citation" } as const;
+    state.evidenceNavigation.returnFiles!.set("task:one", selection);
+    act(() => state.open(file));
+    expect(state.evidenceNavigation.returnFiles).toBeUndefined();
+    act(() => state.close(file.id));
+    expect(state.evidenceNavigation.returnFiles?.get("task:one")).toBe(selection);
+    act(() => state.close(task.id));
+    act(() => state.open(task));
+    expect(state.evidenceNavigation.returnFiles?.size).toBe(0);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("UI-159/161: replacing blank tabs preserves unrelated focus and ignores a closed source", async () => {
     let state!: ReturnType<typeof useWorkspaceTabs>;
 

@@ -36,6 +36,10 @@
 }
 .work-result { margin-block: 10px 0; }
 .request-results__part .work-result { margin: 0; }
+/* Only Chat reserves an avatar gutter. In the Work rail the filenames need that space. */
+.work-result .delivered-files-card { margin-inline: 0; }
+.work-result .delivered-files-card__toggle > strong { white-space: normal; }
+.work-hierarchy__resolution code { overflow-wrap: anywhere; }
 .request-results__part > strong, .work-result__group > strong { color: var(--o-ink); }
 .request-results__part > details > summary, .work-result > details > summary, .work-result__group > details > summary {
   cursor: pointer;

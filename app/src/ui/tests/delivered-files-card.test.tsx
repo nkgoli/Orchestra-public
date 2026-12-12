@@ -10,7 +10,7 @@ import {
 import type { ProjectDeliverySummaryProjection } from "../../core/delivery-summary.js";
 import type { WorkHierarchyItem, WorkHierarchySubmission } from "../../core/work-hierarchy.js";
 import type { TaskUsageClientPort } from "../../core/task-usage-port.js";
-import { RequestResults, type WorkResultContext } from "../WorkResult.js";
+import { RequestResults, TaskEvidence, type WorkResultContext } from "../WorkResult.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 
 let container: HTMLDivElement;
@@ -283,9 +283,58 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       expect(container.textContent).not.toContain("Merged into main");
       expect(container.querySelector(".delivered-files-card")).toBeNull();
       expect(container.querySelector(".git-changes-card")).toBeNull();
+      // The inbox has no manifest for this older Task. Its exact full revision still admits owner-cited files.
+      await press("output/current.md");
+      expect(onOpenFile).toHaveBeenLastCalledWith("current.md", undefined, output);
+      expect(container.textContent).not.toContain("Files for this submission are unavailable");
       await act(async () => root.render(<RequestResults title="Refresh" items={[{ ...summary, version: 4 }]} results={results} />));
       expect(container.textContent).toContain("Couldn’t load this result");
       expect(container.textContent).not.toContain("Recorded build");
+
+      // Restore after detail remounts without taking focus back on ordinary updates.
+      const pane = { ...changed, returnFiles: new Map(), deliveries: [] } satisfies WorkResultContext;
+      const visit = async (context: WorkResultContext) => {
+        await act(async () => root.render(null));
+        await act(async () => root.render(<div role="tabpanel"><TaskEvidence task={task} results={context} /></div>));
+      };
+      await visit(pane);
+      await press("output/current.md");
+      await visit(pane);
+      expect(document.activeElement?.textContent).toBe("output/current.md");
+      expect(document.activeElement?.closest("details")?.open).toBe(true);
+      const disclosure = document.activeElement!.closest("details")!;
+      disclosure.open = false;
+      disclosure.querySelector("summary")!.focus();
+      await act(async () => root.render(<div role="tabpanel"><TaskEvidence task={task} results={{ ...pane }} /></div>));
+      expect(disclosure.open).toBe(false);
+      expect(document.activeElement).toBe(disclosure.querySelector("summary"));
+      await visit(pane);
+      expect(document.activeElement?.textContent).toBe("output/current.md");
+      expect(document.activeElement?.closest("details")?.open).toBe(true);
+      const manyFiles = { ...pane, deliveries: [{ ...delivery(["one.md", "two.md", "three.md", "current.md"]), output }] };
+      await visit(manyFiles);
+      await act(async () => container.querySelector<HTMLButtonElement>(".delivered-files-card__more")!.click());
+      await press("Open current.md");
+      await visit(manyFiles);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Open current.md");
+      await visit(manyFiles);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Open current.md");
+      await press("Open current.md");
+      pane.returnFiles.get(task.id).submissionId = "other";
+      await visit(manyFiles);
+      expect(container.querySelector('[aria-label="Open current.md"]')).toBeNull();
+      const prefix = "artifact:project-output-revision:";
+      const attempt = async (refs: string[], path: string, taskId = task.id) => {
+        const workReport = { ...submission.workReport!, taskId, files: [{ ...submission.workReport!.files[0]!, path }] };
+        const submitted = { ...task, submissions: [{ ...submission, workReport, artifactRefs: refs }] };
+        await act(async () => root.render(<TaskEvidence task={submitted} results={{ ...changed, deliveries: [] }} />));
+        expect([...container.querySelectorAll("button")].some(b => b.textContent === path)).toBe(false);
+      };
+      await attempt([prefix + output.outputRevision.slice(0, 32)], "output/current.md");
+      await attempt([prefix + output.outputRevision, prefix + "b".repeat(64)], "output/current.md");
+      await attempt([prefix + output.outputRevision], "output/current.md", "different-task");
+      await attempt([prefix + output.outputRevision], "output/../current.md");
+      await attempt([prefix + output.outputRevision], "other/current.md");
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("derives a compact display label without changing the canonical path", () => {

@@ -9,6 +9,7 @@ const COLLAPSED_FILE_LIMIT = 3;
 export interface DeliveredFilesCardProps {
   readonly delivery: ProjectDeliverySummaryProjection;
   readonly onOpenPreview?: () => void;
+  readonly returning?: { path: string; restore: (button: HTMLButtonElement | null) => void } | undefined;
   readonly onOpenFile?: (path: string) => void;
 }
 
@@ -17,9 +18,11 @@ export function DeliveredFilesCard({
   delivery,
   onOpenPreview,
   onOpenFile,
+  returning,
 }: DeliveredFilesCardProps) {
   const [open, setOpen] = useState(true);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => returning !== undefined &&
+    delivery.files.indexOf(returning.path) >= (delivery.filePreview?.collapsedFiles.length ?? COLLAPSED_FILE_LIMIT));
   const fileListId = useId();
   if (delivery.files.length === 0 && !delivery.filesUnavailable) return null;
   // Older services have the same authoritative ordered list, without card counts.
@@ -71,7 +74,8 @@ export function DeliveredFilesCard({
             </>;
             return <li key={path} title={label}>
               {onOpenFile === undefined ? <span>{content}</span> :
-                <button type="button" aria-label={`Open ${label}`} onClick={() => onOpenFile(path)}>
+                <button type="button" ref={returning?.path === path ? returning.restore : undefined}
+                  aria-label={`Open ${label}`} onClick={() => onOpenFile(path)}>
                   {content}
                 </button>}
             </li>;
