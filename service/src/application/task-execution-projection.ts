@@ -72,8 +72,30 @@ export function taskExecutionProjection(projectId: string, taskId: string, page:
 }
 
 /** Retained records are read on explicit request only. Never scan a checkout or infer execution from an assignment. */
-export async function readTaskExecution(reader: DiagnosticTraceQueryPort, projectId: string, taskId: string) {
-  const page = await reader.query({ projectId, workItemId: taskId, component: "sidecar", limit: 500,
-    recentTaskCodes: ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"] });
-  return taskExecutionProjection(projectId, taskId, page);
+export async function readTaskExecution(reader: DiagnosticTraceQueryPort, projectId: string, taskId: string,
+  history?: DiagnosticTraceQueryPort) {
+  const query = { projectId, workItemId: taskId, component: "sidecar", limit: 500,
+    recentTaskCodes: ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"] } as const;
+  if (!history) return taskExecutionProjection(projectId, taskId, await reader.query(query));
+  // A timing summary carries the same diagnostic ID as its original. Merge newest-first
+  // under the existing page limit; a missing store cannot hide the other source.
+  const read = async (source: DiagnosticTraceQueryPort) => {
+    try { return await source.query(query); } catch { return undefined; }
+  };
+  const pages = await Promise.all([read(reader), read(history)]);
+  const seen = new Set<string>();
+  let partial = false;
+  const records = pages.flatMap(page => {
+    if (page?.status !== "ok") { partial = true; return []; }
+    if (page.truncatedScan || page.nextCursor || page.omittedUnsafeRecords) partial = true;
+    return page.records.filter(record => {
+      if (record.fields["projectId"] !== projectId || record.fields["workItemId"] !== taskId) return false;
+      if (!record.diagnosticId) return true;
+      if (seen.has(record.diagnosticId)) return false;
+      seen.add(record.diagnosticId);
+      return true;
+    });
+  }).sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt));
+  return taskExecutionProjection(projectId, taskId, { status: "ok", records: records.slice(-query.limit),
+    scanned: records.length, truncatedScan: partial || records.length > query.limit });
 }

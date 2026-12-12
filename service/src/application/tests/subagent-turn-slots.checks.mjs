@@ -81,6 +81,61 @@ export async function verifyContract() {
     assert.deepEqual(await agentTurn, { status: "ran", value: "ran" });
   });
 
+  await assertContractCase("ADR-293: one local model is shared across projects, including helpers and human turns", async () => {
+    const key = "local-model:loopback:11434";
+    const starts = [], changes = [];
+    const slots = new SubagentTurnSlots({ limit: 2, changed: project => changes.push(project) });
+    const hold = Promise.withResolvers(), manual = Promise.withResolvers();
+    const run = (project, id, lane, gate, resource = key) => slots.run(project, id, lane, async () => {
+      starts.push(id);
+      if (gate) await gate.promise;
+    }, resource);
+    const first = run("one", "a", "start", hold);
+    const earlier = run("two", "b", "start");
+    const later = run("one", "c", "start");
+    const resume = run("three", "d", "resume");
+    const distinct = run("two", "e", "start", undefined, "local-model:loopback:11435");
+    await distinct;
+    assert.deepEqual(starts, ["a", "e"]);
+    assert.deepEqual(slots.observe("two").queued, ["b"]);
+    assert.equal(slots.progress("two").get("b").kind, "localModel");
+    assert.equal(slots.tryHelper("four", "helper", key, async () => assert.fail("busy server")), undefined);
+    const human = run("four", "human", "immediate", manual);
+    await settle();
+    assert.deepEqual(starts, ["a", "e", "human"]);
+    hold.resolve();
+    await first;
+    assert.deepEqual(starts, ["a", "e", "human"], "immediate work still consumes server capacity");
+    changes.length = 0;
+    manual.resolve();
+    await Promise.all([human, earlier, later, resume]);
+    assert.deepEqual(starts, ["a", "e", "human", "d", "b", "c"]);
+    assert.ok(changes.includes("two") && changes.includes("three"));
+    const helper = slots.tryHelper("one", "helper", key, () => Promise.reject(new Error("helper failed")));
+    const after = run("two", "f", "start");
+    assert.deepEqual(slots.observe("two").queued, ["f"]);
+    await assert.rejects(helper, /helper failed/u);
+    await after;
+    assert.equal(starts.at(-1), "f");
+  });
+
+  await assertContractCase("ADR-293/398: a raised server limit admits across projects without sharing other keys", async () => {
+    let capacity = 1;
+    const slots = new SubagentTurnSlots({ limit: 1, keyCapacity: key => key.startsWith("local-model:") ? capacity : 1 });
+    const gate = Promise.withResolvers();
+    const local = "local-model:loopback:11434";
+    const turns = ["one", "two", "three"].map(project => slots.run(project, "owner", "start", () => gate.promise, [local, "request"]));
+    assert.equal(slots.fullWithout("two", new Set()), false, "other projects retain local capacity in the projection");
+    capacity = 2;
+    slots.admitQueued();
+    assert.equal(slots.observe("two").running, 1, "an unrelated project's request key does not block this project");
+    assert.equal(slots.observe("three").running, 0);
+    slots.pause("three", new Set(["owner"]));
+    gate.resolve();
+    assert.equal((await Promise.all(turns))[2].status, "closed");
+    assert.equal(slots.observe("three").running, 0);
+  });
+
   await assertContractCase("ADR-327: the human's limit is read live; a raise admits queued turns and a lowered one lets running turns finish", async () => {
     let limit = 2;
     const changes = [];

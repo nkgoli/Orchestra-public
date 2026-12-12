@@ -228,6 +228,22 @@ export function requestGitCandidates(events: readonly CommittedDomainEvent[], op
   return gitCandidateResults(events, options).map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
 }
 
+/** Advisory only. A shared branch may include a sibling's paths even before its own merge.
+ * Also name downstream work which relied directly on the result being reversed. */
+export function taskUndoImpact(events: readonly CommittedDomainEvent[], projectId: string, tenantId: string,
+  items: readonly import("../../domain/index.js").ProjectJiraItem[], workItemId: string, files: ReadonlySet<string>) {
+  const scoped = events.filter(event => event.tenantId === tenantId && event.projectFeed?.projectId === projectId);
+  const related = new Set<string>();
+  const reverted = revertedCandidates(scoped, projectId);
+  for (const result of sealedCandidates(scoped, projectId)?.candidates.values() ?? []) {
+    if (result.workItemId !== workItemId && !reverted.has(result.candidateId) &&
+        result.changedPaths?.some(path => files.has(path))) related.add(result.workItemId);
+  }
+  return items.filter(item => item.level === "task" && item.id !== workItemId &&
+    (related.has(item.id) || item.dependencyWorkItemIds.includes(workItemId)))
+    .map(item => ({ workItemId: item.id, title: item.title.slice(0, 256) }));
+}
+
 /** ADR-497: the same results with their Task and seal time, so a go-back can keep one and reverse those after it. */
 export function gitCandidateResults(events: readonly CommittedDomainEvent[], options: {
   readonly tenantId: string;

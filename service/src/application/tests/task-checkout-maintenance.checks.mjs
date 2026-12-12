@@ -44,6 +44,13 @@ function fixture(overrides = {}) {
 }
 
 export async function verifyContract() {
+  await assertContractCase("NFR-REL-001: deferred cleanup identifies the checked workspace without exposing the thrown message", async t => {
+    const seen = [];
+    const f = fixture({ archive: async () => { throw Object.assign(new Error("private path"), { code: "TASK_CHECKOUT_PROBE_TIMEOUT" }); },
+      warning: (...args) => { seen.push(args); } });
+    t.after(() => f.owner.close()); f.owner.start(); await f.pass();
+    assert.deepEqual(seen, [["TASK_CHECKOUT_PROBE_TIMEOUT", { projectId: "p", workspaceId: "one" }]]);
+  });
   await assertContractCase("FR-GIT-001/NFR-PERF-001: explicit human cleanup moves only the idle timer forward and coalesces before the pass starts", async t => {
     const f = fixture(); t.after(() => f.owner.close());
     f.owner.start(); assert.equal(f.time.nextDelay(), 1_000);

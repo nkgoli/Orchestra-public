@@ -1,50 +1,37 @@
 /** Observe runtime availability transitions for already-pending Manager attention; readiness alone does not authorize new work. */
-import type {
-  CodingAgentReadinessKind,
-  CodingAgentReadinessObservation,
-} from "../ports/index.js";
+import type { ProjectAgentBinding } from "../domain/index.js";
+import type { CodingAgentReadinessObservation } from "../ports/index.js";
 
-/**
- * Detects explicit subscription-agent readiness edges for Project Lead recovery.
- *
- * Pending attention remains durable in ManagerAttentionService. This in-process
- * detector supplies only the mechanical unavailable -> available edge that may
- * wake that already-addressed attention. It does not infer work, retry a model
- * turn on a timer, or manufacture a Project Lead decision (PM-124, ADR-078).
- */
+export type ReadyRuntimeRoute = Pick<CodingAgentReadinessObservation, "runtimeKind" | "executionBackendId">;
+
+// Omitted backend IDs on older teams and observations refer to the local ACP route.
+function routeKey({ runtimeKind, executionBackendId = "acp-runtime" }: ReadyRuntimeRoute): string {
+  return JSON.stringify([runtimeKind, executionBackendId]);
+}
+
+/** Only a known unavailable-to-available transition can wake already-addressed work (PM-124). */
 export class ManagerRuntimeReadinessTransitions {
-  readonly #available = new Map<CodingAgentReadinessKind, boolean>();
+  readonly #available = new Map<string, boolean>();
 
-  /** Seed the baseline so an initially ready runtime does not produce a recovery event. */
   constructor(initial: readonly CodingAgentReadinessObservation[]) {
-    this.#record(initial);
+    this.observe(initial);
   }
 
-  /** Return only known unavailable-to-available transitions, then retain the latest observations. */
-  observe(
-    observations: readonly CodingAgentReadinessObservation[],
-  ): readonly CodingAgentReadinessKind[] {
-    const becameReady: CodingAgentReadinessKind[] = [];
+  /** Match the selected route even when another machine offers the same provider. */
+  static matches(routes: readonly ReadyRuntimeRoute[], agent: ProjectAgentBinding): boolean {
+    return routes.some(route => route.runtimeKind === agent.runtimeKind &&
+      (route.executionBackendId ?? "acp-runtime") === (agent.executionBackendId ?? "acp-runtime"));
+  }
+
+  observe(observations: readonly CodingAgentReadinessObservation[]): readonly ReadyRuntimeRoute[] {
+    const becameReady: ReadyRuntimeRoute[] = [];
     for (const observation of observations) {
+      const { runtimeKind, executionBackendId = "acp-runtime" } = observation;
+      const key = routeKey(observation);
       const available = observation.state === "available";
-      if (
-        available &&
-        this.#available.get(observation.runtimeKind) === false
-      ) {
-        becameReady.push(observation.runtimeKind);
-      }
-      this.#available.set(observation.runtimeKind, available);
+      if (available && this.#available.get(key) === false) becameReady.push({ runtimeKind, executionBackendId });
+      this.#available.set(key, available);
     }
     return becameReady;
-  }
-
-  /** Capture initial availability by runtime kind without emitting an edge. */
-  #record(observations: readonly CodingAgentReadinessObservation[]): void {
-    for (const observation of observations) {
-      this.#available.set(
-        observation.runtimeKind,
-        observation.state === "available",
-      );
-    }
   }
 }

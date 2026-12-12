@@ -9,7 +9,8 @@ import type {
 } from "../../ports/index.js";
 import { buildDiagnosticRecord } from "./diagnostic-record.js";
 import type { DiagnosticRefusalReason } from "./diagnostic-record.js";
-import { DiagnosticSegmentStore } from "./diagnostic-segment-store.js";
+import { DiagnosticSegmentStore, MAX_CLOSED_GENERATIONS, MAX_SEGMENT_BYTES, WRITER_QUOTA_BYTES } from "./diagnostic-segment-store.js";
+import { TaskTimingHistory } from "./task-timing-history.js";
 
 // Field validation, the closed key set, and redaction live in diagnostic-record.ts; segment
 // rotation, retention, and quota live in diagnostic-segment-store.ts. This module composes
@@ -61,6 +62,7 @@ export class FileOperationalDiagnostics implements OperationalDiagnosticsPort {
   readonly #clock: { now(): string };
   readonly #ids: { nextId(): string };
   readonly #segments: DiagnosticSegmentStore;
+  readonly taskTiming?: TaskTimingHistory;
   #writes: Promise<void> = Promise.resolve();
   #dropped = 0;
 
@@ -85,25 +87,28 @@ export class FileOperationalDiagnostics implements OperationalDiagnosticsPort {
     this.#ids = options.ids ?? {
       nextId: () => `diagnostic-${randomUUID()}`,
     };
-    // Rotation, generation shifting, promotion, retention, and quota now belong to the
+    // Rotation, generation shifting, promotion, retention, and quota belong to the
     // segment store (ADR-069 §5). `maxBytes`/`generations` remain as test-only overrides;
-    // production takes the ADR's constants, and a writer that omits them gets 2 MiB
-    // segments, seven generations, seven-day retention, and a 16 MiB share.
-    this.#segments = new DiagnosticSegmentStore({
-      logDirectory: join(options.dataRoot, "logs"),
+    // reserve at most one default segment's share for compact timing within the
+    // existing writer quota. The desktop writer and ordinary trace reader stay separate.
+    const quota = options.retention?.writerQuotaBytes ?? WRITER_QUOTA_BYTES;
+    const timingQuota = Math.min(MAX_SEGMENT_BYTES, Math.floor(quota / (MAX_CLOSED_GENERATIONS + 1)));
+    const logDirectory = join(options.dataRoot, "logs");
+    const store = {
       namespace: options.component,
       clock: this.#clock,
       ids: { nextId: () => `segment-${randomUUID()}` },
-      ...(options.maxBytes === undefined
-        ? {}
-        : { maxSegmentBytes: options.maxBytes }),
       ...(options.retention?.maxClosedGenerations === undefined ? {} : { maxClosedGenerations: options.retention.maxClosedGenerations }),
       ...(options.retention?.maxRecordAgeMs === undefined ? {} : { maxRecordAgeMs: options.retention.maxRecordAgeMs }),
-      ...(options.retention?.writerQuotaBytes === undefined ? {} : { writerQuotaBytes: options.retention.writerQuotaBytes }),
       ...(options.generations === undefined
         ? {}
         : { maxClosedGenerations: options.generations }),
-    });
+    };
+    if (timingQuota >= 512) this.taskTiming = new TaskTimingHistory({ ...store,
+      logDirectory: join(logDirectory, "task-timing"), writerQuotaBytes: timingQuota });
+    this.#segments = new DiagnosticSegmentStore({ ...store, logDirectory,
+      writerQuotaBytes: this.taskTiming ? quota - timingQuota : quota,
+      ...(options.maxBytes === undefined ? {} : { maxSegmentBytes: options.maxBytes }) });
   }
 
   /** Validate and enqueue one metadata record; a failed earlier append does not poison the queue for later records. */
@@ -131,6 +136,7 @@ export class FileOperationalDiagnostics implements OperationalDiagnosticsPort {
       throw new OperationalDiagnosticRefused(built.reason, built.field);
     }
     const record = built.record;
+    this.taskTiming?.capture(record);
     const line = `${JSON.stringify(record)}\n`;
     // Appends are serialised through one chain so rotation, generation shifting, and
     // promotion never interleave with a concurrent write to the same segment.

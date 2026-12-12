@@ -11,6 +11,9 @@ const stagesAllowed = new Set([
   "readOutputRevision", "prepareOutputStaging", "resolveCloneSource", "cloneRepository", "checkoutRevision",
   "applyPatch", "createWorkspace", "materializeFiles", "verifyOutput", "bindOutput", "installInstructions",
   "installSkills", "restoreLease", "recoverGitWorkspace", "copyWorkspace", "copyOutput", "makeOutputWritable",
+  "validateExecutionAuthority", "restoreExecution", "readExecutionRecovery", "prepareExecution",
+  "readPredecessorOutcomes", "materializeInputs", "restoreWorkingSet", "observeHandoffInputs",
+  "resolveTaskContext", "resolveReviewSubject", "provisionBridge", "refreshBridge",
   "gitTaskLock", "gitReadBinding", "gitVerifyAttempt", "gitValidateBase", "gitRecoverAttempt", "gitSharedLock",
   "gitJoinSharedCheckout", "gitAdoptChainCheckout", "gitReadWorkspace", "gitWaitForMaintenance",
   "gitRestoreArchivedWorkspace", "gitVerifyRetainedCheckout", "gitCreateIntent", "gitTransferBase", "gitRegisterWorktree",
@@ -51,6 +54,13 @@ export function settledCoverage(group, overview) {
 }
 
 export async function* projectRecords(directory, projectId, since) {
+  // Raw rows retain more detail. Read them first so a compact copy never replaces them.
+  yield* recordsIn(directory, projectId, since);
+  try { yield* recordsIn(join(directory, "task-timing"), projectId, since); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
+async function* recordsIn(directory, projectId, since) {
   for (const name of await readdir(directory)) {
     if (!/^sidecar\.jsonl(?:\.\d+)?$/u.test(name)) continue;
     const lines = createInterface({ input: createReadStream(join(directory, name)), crlfDelay: Infinity });
@@ -63,23 +73,29 @@ export async function* projectRecords(directory, projectId, since) {
 }
 
 export async function runtimeMetrics(records) {
-  const reads = [], assignments = [], firstActivity = [], promptBytes = [], tokens = [];
+  const reads = [], assignments = [], firstActivity = [], resumed = [], promptBytes = [], tokens = [];
   const delivery = new Map(), activity = new Map(), stages = new Map(), turns = new Map(), seen = new Set();
   const checkout = new Map();
-  let failedCalls = 0, failedStages = 0, completedTurns = 0, failedTurns = 0, unchangedTaskReads = 0;
+  let repeatedActivitySignals = 0, failedCalls = 0, failedStages = 0, completedTurns = 0, failedTurns = 0, unchangedTaskReads = 0;
   for await (const record of records) {
     const { diagnosticId, code, stage, durationMs, counters, attemptId, workItemId, correlationId } = record;
     if (diagnosticId && seen.has(diagnosticId)) continue;
     if (diagnosticId) seen.add(diagnosticId);
-    const key = attemptId && workItemId ? JSON.stringify([workItemId, attemptId]) : undefined;
+    const key = attemptId && workItemId ? JSON.stringify([record.projectId, workItemId, attemptId]) : undefined;
     if (code === "MANAGER_JIRA_ASSIGNMENT_DELIVERED" && validDuration(durationMs)) {
       assignments.push(durationMs);
       if (key) delivery.set(key, durationMs);
     }
     if (code === "TASK_FIRST_RUNTIME_ACTIVITY" && validDuration(durationMs)) {
-      firstActivity.push(durationMs);
-      if (key) activity.set(key, durationMs);
+      // Older services timed every continuation from the original delivery.
+      // Keep only the earliest signal for each exact attempt, even across rotated logs.
+      if (!key) firstActivity.push(durationMs);
+      else {
+        if (activity.has(key)) repeatedActivitySignals++;
+        activity.set(key, Math.min(activity.get(key) ?? Infinity, durationMs));
+      }
     }
+    if (code === "TASK_RESUMED_RUNTIME_ACTIVITY" && validDuration(durationMs)) resumed.push(durationMs);
     if (code === "TASK_WORKSPACE_PREPARATION_STAGE" && record.outcome === "failed") failedStages++;
     if (code === "TASK_WORKSPACE_PREPARATION_STAGE" && record.outcome === "succeeded" &&
         stagesAllowed.has(stage)) {
@@ -106,12 +122,14 @@ export async function runtimeMetrics(records) {
       if (correlationId) turns.set(correlationId, (turns.get(correlationId) ?? 0) + 1);
     }
   }
+  for (const value of activity.values()) firstActivity.push(value);
   const paired = [...delivery].flatMap(([key, value]) => activity.has(key) ? [value + activity.get(key)] : []);
   return {
     completedTurns, failedTurns, failedCalls, failedStages, unchangedTaskReads, successfulStatusReadMs: distribution(reads),
     statusReadsPerReadingTurn: distribution([...turns.values()]), promptBytes: distribution(promptBytes),
     providerInputTokens: distribution(tokens), assignmentMs: distribution(assignments),
-    deliveredToFirstActivityMs: distribution(firstActivity),
+    deliveredToFirstActivityMs: distribution(firstActivity), repeatedActivitySignals,
+    resumeToActivityMs: distribution(resumed),
     assignmentThroughFirstActivityMs: distribution(paired),
     assignmentsWithoutPair: assignments.length - paired.length, activitiesWithoutPair: firstActivity.length - paired.length,
     workspaceStageMs: Object.fromEntries([...stages].map(([name, values]) => [name, distribution(values)])),

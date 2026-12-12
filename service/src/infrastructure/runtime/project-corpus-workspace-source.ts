@@ -17,7 +17,7 @@ import {
   type CorpusSourceReference,
 } from "../../domain/index.js";
 import type {
-  ProjectCorpusAuthorityContext,
+  FindingsSource, ProjectCorpusAuthorityContext,
   ProjectCorpusCollection,
   ProjectCorpusLaneProjection,
   ProjectCorpusRepositorySelector,
@@ -228,10 +228,11 @@ export class GitProjectCorpusRepository implements ProjectCorpusRepositoryPort {
  */
 export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
   readonly #repository: ProjectCorpusRepositoryPort;
+  readonly #limits: AdjustableLimitsPort;
   readonly #attachments: Pick<ProjectInputAttachmentStorePort, "readBytes">;
   readonly #digest: (value: string | Uint8Array) => string;
   readonly #now: () => string;
-  readonly #projectRepository: ((projectId: string) => Promise<{ readonly root: string; readonly targetRef: string } | undefined>) | undefined;
+  readonly #projectRepository: ((projectId: string, source?: FindingsSource) => Promise<{ readonly root: string; readonly targetRef: string } | undefined>) | undefined;
 
   /** Retain repository, attachment, digest and time dependencies plus the canonical project-repository resolver. */
   constructor(input: {
@@ -239,9 +240,10 @@ export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
     readonly attachments: Pick<ProjectInputAttachmentStorePort, "readBytes">;
     readonly digest: (value: string | Uint8Array) => string;
     readonly now: () => string;
-    readonly projectRepository?: (projectId: string) => Promise<{ readonly root: string; readonly targetRef: string } | undefined>;
+    readonly projectRepository?: (projectId: string, source?: FindingsSource) => Promise<{ readonly root: string; readonly targetRef: string } | undefined>;
     readonly limits?: AdjustableLimitsPort;
   }) {
+    this.#limits = input.limits ?? DEFAULT_ADJUSTABLE_LIMITS;
     this.#repository = input.repository ?? new GitProjectCorpusRepository(input.limits);
     this.#attachments = input.attachments;
     this.#digest = input.digest;
@@ -250,11 +252,15 @@ export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
   }
 
   /** Use the canonical project repository for project scope; otherwise use only the assigned workspace binding. */
-  async #repositoryBinding(authority: ProjectCorpusAuthorityContext) {
+  async #repositoryBinding(authority: ProjectCorpusAuthorityContext, revision?: string) {
     if (authority.repositoryScope === "project") {
       try {
-        const binding = await this.#projectRepository?.(authority.projectId);
-        if (binding !== undefined) return binding;
+        // An unavailable pinned object must never fall through to the live project.
+        const pins = authority.findingsSources;
+        const source = pins?.find(entry => entry.commitSha === revision);
+        if (pins?.length && !source) return undefined;
+        const binding = await this.#projectRepository?.(authority.projectId, source);
+        if (binding && (!source || binding.targetRef === source.commitSha)) return binding;
       } catch { /* Only a closed reason may cross the agent/diagnostic boundary. */ }
       throw new ProjectCorpusWorkspaceError("PROJECT_CORPUS_REPOSITORY_UNAVAILABLE");
     }
@@ -286,11 +292,23 @@ export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
   ): Promise<readonly CorpusSourceDocument[]> {
     const requested = sourceKinds === undefined ? undefined : new Set(sourceKinds);
     const documents: CorpusSourceDocument[] = [];
-    const repository = sourceKindRequested(requested, "repository") ? await this.#repositoryBinding(authority) : undefined;
-    if (repository !== undefined) {
-      const snapshot = await this.#repository.snapshot(repository.root, repository.targetRef);
-      for (const file of snapshot.files) {
-        documents.push(this.#repositoryDocument(authority, snapshot, file, "repository"));
+    if (sourceKindRequested(requested, "repository")) {
+      const revisions = authority.repositoryScope === "project" && authority.findingsSources?.length
+        ? new Set(authority.findingsSources.map(source => source.commitSha)) : [undefined];
+      // Multiple prerequisite revisions share the same search budget. Exact range
+      // verification remains available even when the combined inventory is too large.
+      let remainingBytes = limitAmount(this.#limits, "repositoryMegabytes");
+      const maxFiles = this.#limits.value("repositoryFiles");
+      for (const revision of revisions) {
+        const repository = await this.#repositoryBinding(authority, revision);
+        if (!repository) continue;
+        const snapshot = await this.#repository.snapshot(repository.root, repository.targetRef);
+        for (const file of snapshot.files) {
+          if (revision !== undefined && (documents.length >= maxFiles || (remainingBytes -= Buffer.byteLength(file.body)) < 0)) {
+            throw new ProjectCorpusWorkspaceError("PROJECT_CORPUS_REPOSITORY_LIMIT_EXCEEDED");
+          }
+          documents.push(this.#repositoryDocument(authority, snapshot, file, "repository"));
+        }
       }
     }
     for (const attachment of authority.inputAttachments ?? []) {
@@ -306,7 +324,7 @@ export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
       (reference.sourceKind === "repository" || reference.sourceKind === "serenaReference") &&
       reference.locator.kind === "repository"
     ) {
-      const repository = await this.#repositoryBinding(authority);
+      const repository = await this.#repositoryBinding(authority, reference.locator.revision);
       if (repository === undefined) return undefined;
       const body = await this.#repository.read({
         workspaceRoot: repository.root,
@@ -355,7 +373,7 @@ export class ProjectCorpusWorkspaceSource implements ProjectCorpusSourcePort {
     candidate: ProjectCorpusRepositorySelector,
   ): Promise<CorpusSourceDocument | undefined> {
     if (candidate.kind !== "repository") return undefined;
-    const repository = await this.#repositoryBinding(authority);
+    const repository = await this.#repositoryBinding(authority, candidate.revision);
     if (repository === undefined) return undefined;
     if (
       candidate.startLine < 1 || candidate.endLine < candidate.startLine ||

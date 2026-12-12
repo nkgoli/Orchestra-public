@@ -57,6 +57,12 @@ A retry in the same conversation sends only what changed: new attempt notes, a p
 
 The Agent's turns carry a compact **overview** of the project's state. Source files and Git history aren't included; the Agent reads them on demand.
 
+## How the Agent catches up
+
+When a Task update wakes the Agent, the current owner, Task version and reason for waiting travel with the update if available. The Agent can use the matching message, submission or receipt identifier to act directly. Under a tight context budget, unrelated summaries leave first. The Agent can still request details when the decision needs them.
+
+On startup and reconnect, readiness is specific to the provider and the machine running it. Another machine becoming ready cannot resume a turn on this one. Local model capacity is shared across projects using the same server.
+
 ## Tools by role
 
 Orchestra serves each role a different set of tools over MCP. A tool call is a typed command: it is validated, recorded and refused with a reason when it isn't allowed.

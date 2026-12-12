@@ -543,6 +543,7 @@ const ALLOWED_BROWSER_HEADERS = new Set([
   "accept",
   "content-type",
   "idempotency-key",
+  "x-orchestra-cockpit-sections",
   "x-orchestra-declared-media-type",
   "x-orchestra-file-name",
   "x-orchestra-idempotency-key",
@@ -580,7 +581,7 @@ function setBrowserOriginHeaders(
   reply.header("Access-Control-Allow-Methods", "DELETE, GET, POST, PUT");
   reply.header(
     "Access-Control-Allow-Headers",
-    "Accept, Content-Type, Idempotency-Key, X-Orchestra-Declared-Media-Type, " +
+    "Accept, Content-Type, Idempotency-Key, X-Orchestra-Cockpit-Sections, X-Orchestra-Declared-Media-Type, " +
       "X-Orchestra-File-Name, X-Orchestra-Idempotency-Key, " +
       "X-Orchestra-Session",
   );

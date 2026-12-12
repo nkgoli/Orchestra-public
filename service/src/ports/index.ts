@@ -101,7 +101,7 @@ export type {
   ManagedWorkExecutorPort,
   ManagedWorkKind,
   ManagedWorkManagerResponse,
-  ManagedWorkTaskContext,
+  ManagedWorkTaskContext, FindingsSource,
   ResearchTaskContext,
   ManagerAuthoredTask,
   ActiveAgentAttemptControl,

@@ -10,6 +10,7 @@ import { McpProjectBindings } from "../../../../dist/composition/sidecar/mcp-pro
 import { buildHttpServer } from "../../../../dist/transport/server.js";
 import { registerMcpAgentRoutes } from "../../../../dist/transport/mcp-agent-routes.js";
 import { mcpError } from "../../../../dist/domain/index.js";
+import { BundledMcpInventoryStore } from "../../../../dist/infrastructure/runtime/bundled-mcp-inventory-store.js";
 import { ManagedMcpSupervisor } from "../../../../dist/infrastructure/runtime/managed-mcp-supervisor.js";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +24,17 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 
 /** Prove default/disabled settings, command replay, authority before launch and shared registry capacity. */
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-001: bundled inventories expire on runtime replacement", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-tool-inventory-"));
+    try {
+      const first = new BundledMcpInventoryStore(root, "v1");
+      const id = "bundled:serena";
+      const toolsList = { tools: [{ name: "find_symbol", inputSchema: { type: "object" } }] };
+      await first.write(id, { discovery: { capabilities: { tools: true } }, toolsList });
+      assert.deepEqual((await first.read(id)).toolsList, toolsList);
+      assert.equal(await new BundledMcpInventoryStore(root, "v2").read(id), undefined);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   let sequence = 0;
   const connections = new FakeMcpConnections();
   const service = new McpConnectionService({
@@ -326,7 +338,7 @@ export async function verifyContract() {
     };
     const inventory = new FakeBundledMcpInventory();
     const live = { id: "bundled:serena", url: "http://127.0.0.1:9/mcp", enabled: true, revision: 2,
-      discovery: { ...upstream.discovery, name: "Serena", toolNames: ["find_symbol"] } };
+      discovery: { ...upstream.discovery, name: "Serena", toolNames: ["find_symbol"], resources: 0, resourceTemplates: 0, prompts: 0 } };
     const routes = await buildHttpServer({
       authenticator: { authenticate: async () => ({ status: "authenticated",
         subject: { tenantId: "tenant:one", subjectId: "agent:one", method: "agentAttempt" } }) },
@@ -376,20 +388,25 @@ export async function verifyContract() {
       assert.deepEqual(coldResponse.json().result, tools);
       assert.deepEqual(inventory.writes, ["bundled:serena"]);
 
-      // Warm start: the stored inventory answers while the launch is pending.
+      // A warm catalog is served without allocating a server process.
       const listed = await post({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
       assert.equal(listed.statusCode, 200, listed.body);
       assert.deepEqual(listed.json().result, tools, "tools are listed without waiting for the process");
       assert.equal(listed.json().discovery, "Serena");
-      assert.equal(launches.length, 2, "the server keeps starting in the background");
+      assert.equal(launches.length, 1, "listing leaves the process dormant");
       const initializing = await post({ jsonrpc: "2.0", id: 3, method: "initialize", params: {} });
       assert.notEqual(initializing.statusCode, 502, "connection setup never waits for a launch");
 
-      // A call waits for the start that is still in progress, then is forwarded.
+      for (const [method, field] of [["resources/list", "resources"], ["resources/templates/list", "resourceTemplates"], ["prompts/list", "prompts"]]) {
+        const listing = await post({ jsonrpc: "2.0", id: 7, method, params: {} });
+        assert.deepEqual(listing.json().result, { [field]: [] });
+      }
+      assert.equal(launches.length, 1, "setup and empty optional catalogs stay local");
+      // A real call must still wait for the authorized live connection.
       let callSettled = false;
       const call = post({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "find_symbol", arguments: {} } });
       void call.then(() => { callSettled = true; });
-      await until(() => launches.length >= 4);
+      await until(() => launches.length === 2);
       await new Promise((resolve) => setTimeout(resolve, 30));
       assert.equal(callSettled, false, "the call waits while the server starts");
       for (const pending of launches.slice(1)) pending.resolve(structuredClone(live));

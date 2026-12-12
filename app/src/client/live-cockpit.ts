@@ -7,7 +7,7 @@ ChatHistoryPage
 } from "../core/chat-activity.js";
 import { validateGitChangeReferences } from "@orchestra/schemas/wire/records";
 import type { ConnectionBootstrap } from "../shell/ports.js";
-import { COCKPIT_HISTORY_VIEWS, parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
+import { COCKPIT_SECTIONS, COCKPIT_HISTORY_VIEWS, parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
 import { isRetryableServiceReadFailure, serviceRequestFailure, type ServiceRequestError } from "./service-request-error.js";
 import { readResponseBytes, serviceRead } from "./service-read.js";
 
@@ -157,6 +157,8 @@ export class LiveCockpitClient {
   readonly #fetch: FetchPort;
   readonly #cursors: FeedCursorCheckpointPort;
   readonly #snapshotCursors = new Map<string, { readonly cursor: string; readonly sequence: number }>();
+  // Keep only one in-memory wire snapshot. The parser returns a detached copy to the UI.
+  #sections: { projectId: string; scope: string; tags: Record<string, string>; values: Record<string, unknown> } | undefined;
   #loadSequence = 0;
   #historySelector: "unknown" | "supported" | "legacy" = "unknown";
   readonly #observePerformance:
@@ -219,9 +221,11 @@ export class LiveCockpitClient {
     if (projectId !== undefined) {
       url.searchParams.set("projectId", identifier(projectId));
     }
+    const base = this.#sections?.projectId === projectId ? this.#sections : undefined;
+    if (!base) this.#sections = undefined;
     const read = () => this.#fetch(url, {
       method: "GET",
-      headers: this.#headers(),
+      headers: { ...this.#headers(), ...(base ? { "X-Orchestra-Cockpit-Sections": Object.values(base.tags).join(",") } : {}) },
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
@@ -254,12 +258,36 @@ export class LiveCockpitClient {
     positiveInteger(envelope["version"], "COCKPIT_PROJECTION_INVALID");
     const { parseCockpitProjection } = await import("@orchestra/schemas/wire");
     signal.throwIfAborted();
-    const projection = parseCockpitProjection(envelope["projection"]);
+    const raw = object(envelope["projection"], "COCKPIT_PROJECTION_INVALID");
+    const scope = JSON.stringify(raw["scope"]);
+    const values: Record<string, unknown> = {};
+    const tags: Record<string, string> = {};
+    if (envelope["sectionTags"] !== undefined) {
+      for (const [field, tag] of Object.entries(object(envelope["sectionTags"], "COCKPIT_PROJECTION_INVALID"))) {
+        if (!COCKPIT_SECTIONS.includes(field) || typeof tag !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(tag)) {
+          throw new Error("COCKPIT_PROJECTION_INVALID");
+        }
+        if (raw[field] === undefined) {
+          if (!base || base.scope !== scope || base.tags[field] !== tag || raw["loadedProjectId"] !== base.projectId) {
+            this.#sections = undefined;
+            throw new Error("COCKPIT_PROJECTION_INVALID");
+          }
+          raw[field] = base.values[field];
+        }
+        tags[field] = tag;
+        values[field] = raw[field];
+      }
+    }
+    // Revalidate the complete result including references across changed and retained sections.
+    const projection = parseCockpitProjection(raw);
     // ADR-301: the service captures this cursor before assembling the snapshot.
     // Starting here avoids historical replay while retaining concurrent changes.
     const cursor = envelope["feedCursor"];
     if (cursor !== undefined && (typeof cursor !== "string" || validCursor(cursor) === undefined)) {
       throw new Error("COCKPIT_PROJECTION_INVALID");
+    }
+    if (sequence === this.#loadSequence && !signal.aborted) {
+      this.#sections = Object.keys(tags).length ? { projectId: projection.loadedProjectId, scope, tags, values } : undefined;
     }
     if (!signal?.aborted && typeof cursor === "string" &&
         sequence > (this.#snapshotCursors.get(projection.loadedProjectId)?.sequence ?? 0)) {
@@ -643,6 +671,7 @@ export class LiveCockpitClient {
       let refreshedCursor = false;
       try {
         if (recovering) {
+          this.#sections = undefined;
           // Refresh even if no new event arrives after the connection recovers.
           await onInvalidated();
           recovering = false;
@@ -681,6 +710,7 @@ export class LiveCockpitClient {
             // ordinary catch-up into one HTTP read per historical event.
             const scoped = invalidations.every(frame => frame.kind === "committed" && frame.views !== undefined);
             const changedViews = scoped ? [...new Set(invalidations.flatMap(frame => frame.kind === "committed" ? frame.views ?? [] : []))] : undefined;
+            if (!scoped) this.#sections = undefined;
             const priorSnapshot = this.#snapshotCursors.get(projectId);
             const reloaded = await onInvalidated(changedViews);
             this.#recordPerformance({

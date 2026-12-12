@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction 
 import { parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
 import { ApplicationMenuBar } from "./ApplicationMenuBar.js";
 import { ProjectOpeningShell } from "./ProjectOpeningShell.js";
+import { ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
+import { ReviewArchive } from "./review-archive.js";
 import { createHumanChatDraft, needsFullComposer, type HumanChatDraftSource } from "./human-chat-draft.js";
 import { copyTeam, createDefaultTeam } from "../core/project-team.js";
 import {
@@ -365,6 +367,7 @@ export function LiveProjectCockpit({
   const initialRestorePending = useRef(true);
   // Session-only. Project resume storage must never contain unsent text or attachment references.
   const projectDrafts = useRef(new Map<string, HumanChatDraftSource>());
+  const reviewCaches = useRef(new Map<string, ReviewCache>());
   const [{ projectId, source: openingSource }, setOpeningProject] = useState<{
     projectId?: string; source?: HumanChatDraftSource;
   }>(() => restoredProjectId === undefined ? {} : {
@@ -588,6 +591,9 @@ export function LiveProjectCockpit({
     const draft = projectDrafts.current.get(id) ?? (projectId === id ? openingSource : undefined);
     draft?.reset();
     projectDrafts.current.delete(id);
+    const prior = reviewCaches.current.get(id);
+    reviewCaches.current.delete(id);
+    void prior?.archive?.clear().catch(() => { /* Revocation is immediate even if local storage is unavailable. */ });
     roomAttempts.current.delete(id);
     setOpeningProject(current => current.projectId === id ? { projectId: id } : current);
     workspacePresentations.current.delete(id);
@@ -616,6 +622,9 @@ export function LiveProjectCockpit({
     if (!projectDrafts.current.has(projection.loadedProjectId)) {
       const opening = !changed && projectId === projection.loadedProjectId ? openingSource : undefined;
       projectDrafts.current.set(projection.loadedProjectId, opening ?? createHumanChatDraft());
+    }
+    if (!reviewCaches.current.has(projection.loadedProjectId)) {
+      reviewCaches.current.set(projection.loadedProjectId, { drafts: new Map(), archive: new ReviewArchive(projection.scope) });
     }
     presentationGenerations.current.set(projection.loadedProjectId, projection.scope.authorizationGeneration);
     if (pendingDecision.current?.projectId === projection.loadedProjectId) {
@@ -2090,6 +2099,7 @@ export function LiveProjectCockpit({
         inert={serviceRecovering}
       >
         <DecisionNavigation.Provider value={decisionNavigation}>
+        <ReviewCacheContext.Provider value={reviewCaches.current.get(projection.loadedProjectId)}>
         <ProjectCockpit
           projection={projection}
           openingDraft={projectDrafts.current.get(projection.loadedProjectId)}
@@ -2160,6 +2170,7 @@ export function LiveProjectCockpit({
                 },
               })}
         />
+        </ReviewCacheContext.Provider>
         </DecisionNavigation.Provider>
       </div>
     </>

@@ -16,7 +16,7 @@ export interface TaskCheckoutMaintenanceOptions {
   /** Reload current Task, queued-work, runtime and filesystem-use guards. Uncertainty refuses this candidate alone. */
   readonly validate: (projectId: string, workspaceId: string, cutoffISO: string, signal: AbortSignal) => Promise<void>;
   /** Content-free diagnostic reason only; no paths, process arguments or exception prose. */
-  readonly warning: (reasonCode: string) => void | Promise<void>;
+  readonly warning: (reasonCode: string, checkout?: { readonly projectId: string; readonly workspaceId: string }) => void | Promise<void>;
 }
 
 /** Distinguish logical retention fences from a native process/file-use observation. */
@@ -183,7 +183,7 @@ export class TaskCheckoutMaintenance {
           this.#assertOpen(signal);
           await this.options.archive(projectId, workspaceId,
             () => this.#validate(projectId, workspaceId, cutoff, signal), signal);
-        } catch (error) { if (!signal.aborted) this.#warn(error); }
+        } catch (error) { if (!signal.aborted) this.#warn(error, { projectId, workspaceId }); }
       }
     }
   }
@@ -193,14 +193,14 @@ export class TaskCheckoutMaintenance {
   }
 
   /** At most one warning per pass; a broken diagnostic callback cannot break maintenance or shutdown. */
-  #warn(error: unknown): void {
+  #warn(error: unknown, checkout?: { readonly projectId: string; readonly workspaceId: string }): void {
     if (this.#closed || this.#warned) return;
     this.#warned = true;
     const value = error as { readonly reasonCode?: unknown; readonly code?: unknown; readonly message?: unknown } | null;
     const reason = [value?.reasonCode, value?.code, value?.message].find(candidate =>
       typeof candidate === "string" && /^[A-Z][A-Z0-9_]{2,63}$/u.test(candidate));
     try {
-      const saved = this.options.warning(typeof reason === "string" ? reason : "TASK_CHECKOUT_MAINTENANCE_SKIPPED");
+      const saved = this.options.warning(typeof reason === "string" ? reason : "TASK_CHECKOUT_MAINTENANCE_SKIPPED", checkout);
       if (saved !== undefined) void Promise.resolve(saved).catch(() => undefined);
     }
     catch { /* Maintenance is advisory and never propagates diagnostic failures. */ }

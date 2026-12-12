@@ -1,4 +1,4 @@
-/** Persist the last tool inventory each release-owned MCP server reported, so its tools can be listed while it starts (ADR-254). */
+/** Persist the last tool inventory each release-owned MCP server reported, so discovery alone need not start it (ADR-254). */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -10,7 +10,7 @@ const LIMIT = 1024 * 1024;
 /** One bounded file per bundled server; unreadable or foreign data is treated as absent, never as an error. */
 export class BundledMcpInventoryStore implements BundledMcpInventoryPort {
   /** Require an absolute private root owned by the managed MCP supervisor. */
-  constructor(private readonly root: string) {
+  constructor(private readonly root: string, private readonly releaseDigest = "development") {
     if (!isAbsolute(root)) throw new Error("MCP_BUNDLED_INVENTORY_ROOT_INVALID");
   }
 
@@ -20,8 +20,8 @@ export class BundledMcpInventoryStore implements BundledMcpInventoryPort {
     try {
       const bytes = await readFile(this.#path(id));
       if (bytes.length > LIMIT) return undefined;
-      const value = JSON.parse(bytes.toString("utf8")) as { id?: unknown } & Partial<BundledMcpInventory>;
-      return value.id === id && usable(value) ? { discovery: value.discovery!, toolsList: value.toolsList! } : undefined;
+      const value = JSON.parse(bytes.toString("utf8")) as { id?: unknown; releaseDigest?: unknown } & Partial<BundledMcpInventory>;
+      return value.id === id && value.releaseDigest === this.releaseDigest && usable(value) ? { discovery: value.discovery!, toolsList: value.toolsList! } : undefined;
     } catch {
       return undefined;
     }
@@ -30,7 +30,7 @@ export class BundledMcpInventoryStore implements BundledMcpInventoryPort {
   /** Atomically replace the stored inventory; oversize inventories are skipped. */
   async write(id: string, inventory: BundledMcpInventory): Promise<void> {
     if (!known(id) || !usable(inventory)) return;
-    const bytes = Buffer.from(JSON.stringify({ id, ...inventory }), "utf8");
+    const bytes = Buffer.from(JSON.stringify({ ...inventory, id, releaseDigest: this.releaseDigest }), "utf8");
     if (bytes.length > LIMIT) return;
     await mkdir(this.root, { recursive: true });
     const target = this.#path(id);

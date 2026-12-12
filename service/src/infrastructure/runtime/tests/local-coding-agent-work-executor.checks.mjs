@@ -1,3 +1,4 @@
+import { installOrchestraAgentSkills } from "../../../../dist/infrastructure/runtime/orchestra-agent-skills.js";
 import { TaskScratchDirectories } from "../../../../dist/infrastructure/runtime/task-scratch-directory.js";
 import { TaskCheckoutArchive } from "../../../../dist/infrastructure/runtime/task-checkout-archive.js";
 // Verifies local CLI execution, bridge authority, repair, and terminal settlement.
@@ -8,6 +9,8 @@ import { once } from "node:events";
 import {
   mkdir,
   mkdtemp,
+  stat,
+  utimes,
   chmod,
   readdir,
   readFile,
@@ -46,6 +49,37 @@ import { executionFailureOf } from "../../../../dist/ports/index.js";
 
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-004: overlap assignment reads but await both and preserve the recovery refusal before allocation", async () => {
+    const calls = [], release = Promise.withResolvers();
+    const workspace = new LocalCodingAgentWorkspacePool({ executionRoot: join(tmpdir(), "not-created"),
+      now: () => "2026-09-16T23:00:00.000Z",
+      recoveryStore: { async read() { calls.push("recovery"); await release.promise; throw new Error("RECOVERY_FAILED"); } },
+      projectGit: {
+        async readWorkspaceWriter() { calls.push("writer"); throw new Error("WRITER_FAILED"); },
+        async allocate() { calls.push("allocate"); },
+      } });
+    const pending = workspace.allocate({ projectId: "p", workItemId: "t", git: {} });
+    const rejected = assert.rejects(pending, /RECOVERY_FAILED/u);
+    await new Promise(resolve => setImmediate(resolve));
+    const inFlight = [...calls];
+    release.resolve(); await rejected;
+    assert.deepEqual(inFlight, ["recovery", "writer"]);
+    assert.deepEqual(calls, inFlight);
+  });
+  await assertContractCase("FR-RUNTIME-004: reused skills stay unchanged while same-size edits are repaired", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-warm-skills-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await installOrchestraAgentSkills(root);
+    const file = provider => join(root, provider, "skills", "orchestra-design", "SKILL.md");
+    const stable = file(".claude"), edited = file(".agents");
+    const original = await readFile(edited);
+    await utimes(stable, 1000000, 1000000);
+    const before = (await stat(stable)).mtimeMs;
+    await writeFile(edited, Buffer.alloc(original.length));
+    await installOrchestraAgentSkills(root);
+    assert.equal((await stat(stable)).mtimeMs, before);
+    assert.deepEqual(await readFile(edited), original);
+  });
   await verifyTaskScratchContract({ repairProfile, input, task, plan });
   await verifyTaskScratchRecoveryContract({ repairProfile, input, task, plan });
   await verifyOptionalScratchGrantContract({ repairProfile, input, task, plan });
@@ -1549,18 +1583,19 @@ export async function verifyContract() {
       recoveryStore: store, now: () => "2026-09-16T23:00:00.000Z" });
     const taskContext = task("implementation", "work-item:repeated-repair");
     taskContext.managerTask.artifactPolicy = "workspaceChanges";
-    const consumedTurns = new Set();
+    const consumedTurns = new Set(), activities = [];
     let update = null, turnCount = 0, opens = 0, closes = 0;
     const executor = new LocalCodingAgentWorkExecutor({ profile: repairProfile(), agentId: "eli",
       lineageId: "lineage:eli", executorId: "executor:ollama:eli", workspace,
       parentEnvironment: process.env, now: () => "2026-09-16T23:00:00.000Z",
-      // Issues bounded bridge authority for the fixture attempt.
-      agentBridge: { /** Issues bounded bridge authority for the fixture attempt. */ async provision() { return { bearerToken: "fixture-token" }; },
-        // Returns the latest typed update recorded for the fixture attempt.
-        latestUpdate() { return update; }, /** Revokes the fixture attempt's bridge authority. */ async revoke() {} },
+      diagnostics: { async record(event) {
+        if (event.code.endsWith("_RUNTIME_ACTIVITY")) activities.push([event.code, event.durationMs]);
+        return { diagnosticId: "fixture:activity" };
+      } },
+      agentBridge: { async provision() { return { bearerToken: "fixture-token" }; },
+        latestUpdate() { return update; }, async revoke() {} },
       agentBridgeEndpoint: () => "http://127.0.0.1:49152",
-      // Opens the scripted session used by this contract case.
-      persistentSessionFactory: { /** Opens the scripted session used by this contract case. */ open() {
+      persistentSessionFactory: { open() {
         opens++;
         return { runtimeKind: "ollama-local", sessionId: "repeated-repair",
           // Runs the scripted provider turn and emits its terminal events.
@@ -1568,6 +1603,7 @@ export async function verifyContract() {
             // ACP starts are idempotent and their event streams have one reader.
             if (consumedTurns.has(turn.clientTurnId)) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_SESSION_BUSY");
             consumedTurns.add(turn.clientTurnId);
+            turn.onFirstActivity?.();
             turnCount++;
             update = turnCount % 2 ? null : { kind: turnCount === 6 ? "submission" : "question",
               summary: turnCount === 6 ? "Completed." : "Need a decision.",
@@ -1581,7 +1617,7 @@ export async function verifyContract() {
     work.managerTask.artifactPolicy = "workspaceChanges";
     try {
       const assignment = await executor.assign(work);
-      const execution = { ...work, assignment, taskContext };
+      const execution = { ...work, assignment, taskContext, assignmentDeliveredAtMs: Date.parse("2026-09-16T22:59:59.000Z") };
       assert.equal((await executor.execute(execution)).disposition, "question");
       const reply = n => ({ sourceMessageId: `reply:${n}`, clientRef: `decision:${n}`,
         content: "Continue the same Task.", expectedWorkItemVersion: 4 });
@@ -1590,6 +1626,8 @@ export async function verifyContract() {
       assert.equal((await executor.execute({ ...execution, managerResponse: reply(2) })).disposition, undefined);
       assert.equal((await store.read(work.workItemId)).phase, "terminal");
       assert.equal(turnCount, 6);
+      assert.deepEqual(activities, [["TASK_FIRST_RUNTIME_ACTIVITY", 1000], ["TASK_RESUMED_RUNTIME_ACTIVITY", 0],
+        ["TASK_RESUMED_RUNTIME_ACTIVITY", 0]]);
       assert.equal(opens, 1, "all replies retain the same provider session and Task attempt");
       assert.equal(closes, 1);
     } finally { await executor.dispose(); await workspace.removeAll(); await rm(root, { recursive: true, force: true }); }
@@ -2483,7 +2521,9 @@ export async function verifyContract() {
       assert.equal((await changedOwner.executor.execute({ ...executionInput, assignment: replacement,
         taskContext: { ...context, assignmentGeneration: 2 } })).disposition, "question");
       assert.deepEqual(counted, [assignment.attemptId]);
-      for (const stage of ["readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "resolveReviewSubject", "provisionBridge"]) {
+      assert.equal(preparation.some(event => event.stage === "workspacePreparation:resolveReviewSubject" &&
+        event.attemptId === replacement.attemptId), false, "ordinary execution omits review-only preparation");
+      for (const stage of ["readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "provisionBridge"]) {
         const trace = preparation.filter(event => event.stage === "workspacePreparation:" + stage && event.attemptId === replacement.attemptId);
         assert.deepEqual(trace.map(event => event.outcome), ["started", "succeeded"], stage);
         assert.equal(trace[1].durationMs, 0, "fixture clock is fixed");

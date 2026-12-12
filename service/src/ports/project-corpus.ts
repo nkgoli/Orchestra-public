@@ -20,6 +20,7 @@ export interface ProjectCorpusAuthorityContext {
   readonly workspaceRoot?: string;
   /** Project reads, including local read-in-place Tasks, resolve the bound repository rather than scratch. */
   readonly repositoryScope?: "project";
+  readonly findingsSources?: readonly import("./managed-work.js").FindingsSource[];
   /** Exact immutable attachment versions admitted to this Task. */
   readonly inputAttachments?: readonly ProjectInputAttachmentReference[];
 }

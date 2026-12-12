@@ -75,7 +75,7 @@ The database replay opens SQLite read-only and pins both builds to the same proj
 
 The replay measures the warm active Task list, observed Task memory and a Manager overview compiled from prepared state. It uses a fixed team and status question with saved Tasks, commands, plan and design data. Brief sizes count serialized bytes for linked Tasks and refreshed follow-ups. They exclude provider framing. The replay never invokes a model, scans a checkout or starts work.
 
-Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching Task and attempt IDs contribute to the combined measurement. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
+Use the separate log summary to check actual assignment and first activity times. Filter a build window with `--since` and an ISO timestamp. Only matching project, Task and attempt IDs contribute to the combined measurement. The report reads regular logs and compact timing history, counting the same diagnostic once. In older logs, repeated first-activity events on one attempt share a delivery clock. Only the earliest one counts toward startup, and `repeatedActivitySignals` shows how many were excluded. New builds measure resumed turns separately in `resumeToActivityMs`, from execution dispatch to the first runtime activity. A missing pair may mean that the logs rotated. Workspace steps may be nested, so avoid adding them together. Both modes print aggregate measurements and omit project content.
 
 ### Compare project activation
 

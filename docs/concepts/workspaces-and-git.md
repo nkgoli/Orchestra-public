@@ -24,11 +24,13 @@ flowchart TB
 
 | Kind of Task | Where it works |
 | --- | --- |
-| **Evidence only** (findings, reviews, research) | Reads the project folder in place. No checkout. |
+| **Evidence only** (findings, reviews, research) | Usually reads the project folder in place. For a local investigation with submitted code prerequisites, source search reads those exact commits. No writable checkout. |
 | **Workspace changes** | A checkout under `<project>/.orchestra/workspaces`. Parallel writers in one request own separate paths and can see each other's edits. Each Task commits only the paths it was given. |
 | **Project output** | Delivers files, such as a report or an image, as a new **Output** revision. See [Output](#output). |
 
 A Task that depends on another Task starts from that Task's committed result, so the next step sees the previous step's work.
+
+For example, a writer may have submitted a change that still awaits review. A local findings Task that depends on it can search that commit before it merges. Results identify their revision, even when several prerequisites change the same file. If a selected revision is unavailable, Orchestra reports the missing source. Formal review Tasks keep their own review rules.
 
 An open Task keeps its checkout, so a retry picks up where the last attempt stopped. After a Task closes, Orchestra archives its unused checkout after 24 hours. Saved changes are preserved locally and restored if the checkout is needed again, and active work and pending reviews are never archived. **Settings → Limits → Keep unused Task checkouts** changes the delay; `0` turns automatic cleanup off.
 
@@ -42,6 +44,12 @@ When a subagent submits a file-changing result:
 4. **The Task closes**, unless it asked for review.
 
 Pushing to a remote is a separate step that happens only when you ask for it. **Settings → Project GitHub** shows the local Git source and connects the project to GitHub.
+
+## Check the effect of an undo
+
+Select **Undo Task** or **Go back to this result** on a Changes card. Before you confirm, Orchestra calculates which files the reversal would change on the current project branch. A merge can bring in another Task’s changes from the shared checkout. The preview lists other Tasks that depend directly on this work or whose recorded changes overlap those files. The list indicates possible impact, including cases where separate edits touched the same file.
+
+Cancel to keep the branch as it is. If the branch or the selected results change after the preview, reopen the action to review the new effect. Confirming adds one commit and keeps the earlier history.
 
 ## Output
 

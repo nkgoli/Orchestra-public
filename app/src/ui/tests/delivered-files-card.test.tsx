@@ -1,5 +1,6 @@
 /** Checks saved-output disclosure, explicit file/preview actions, and bounded service-projected file counts. */
 
+import { verifyReviewArchive } from "./review-archive.cases.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
@@ -47,6 +48,30 @@ function delivery(files: readonly string[]): ProjectDeliverySummaryProjection {
 }
 
 it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
+  await verifyReviewArchive();
+  await assertUICase("FR-GIT-001: Undo Task previews affected paths and other Tasks before confirmation", async () => {
+    const { GitChangesCard } = await import("../GitChangesCard.js");
+    const at = "2026-09-11T12:00:00.000Z";
+    const change = { workItemId: "task:one", agentId: "owner", candidateId: "current", attemptId: "attempt1", commitSha: "a".repeat(40),
+      status: "integrated" as const, branch: "branch", baseCommit: "b".repeat(40), sourceMessageId: "message",
+      integrationRef: "refs/heads/main", sealedAt: at, statusRecordedAt: at };
+    const preview = { workItemId: "task:one", previewKey: "b".repeat(64), targetCommit: "c".repeat(40),
+      files: ["shared.ts"], fileCount: 1, tasks: [{ workItemId: "task:two", title: "Related work" }], taskCount: 1 };
+    const undoTask = vi.fn().mockResolvedValue({ status: "undone", commitSha: "d".repeat(40) });
+    const client = { readSummary: vi.fn(), readDiff: vi.fn(), undoTask, previewTaskUndo: vi.fn().mockResolvedValue(preview) };
+    await act(async () => root.render(<GitChangesCard projectId="p" change={change} client={client} />));
+    const press = async (label: string) => act(async () => {
+      [...container.querySelectorAll("button")].find(button => button.textContent === label)!.click();
+    });
+    await press("Undo Task");
+    expect(container.textContent).toContain("shared.ts");
+    expect(container.textContent).toContain("Related work");
+    await press("Cancel");
+    expect(undoTask).not.toHaveBeenCalled();
+    await press("Undo Task");
+    await press("Undo Task");
+    expect(undoTask).toHaveBeenCalledWith("p", "task:one", undefined, expect.any(String), preview.previewKey);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   {
     await assertUICase("shows a bounded relative file summary and expands on demand", () => {
 

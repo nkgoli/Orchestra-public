@@ -54,11 +54,23 @@ export interface TaskUndoResult {
 /** ADR-344: one result's latest check run, as the service authored it. */
 export type ProjectCheckRun = import("@orchestra/schemas/wire/checks").ProjectCheckRunView;
 
+export interface TaskUndoPreview {
+  readonly workItemId: string;
+  readonly keepCandidateId?: string;
+  readonly previewKey: string;
+  readonly targetCommit: string;
+  readonly fileCount: number;
+  readonly files: readonly string[];
+  readonly taskCount: number;
+  readonly tasks: readonly { readonly workItemId: string; readonly title: string }[];
+}
+
 export interface ProjectGitChangesPort {
+  previewTaskUndo?(projectId: string, workItemId: string, keepCandidateId: string | undefined, signal: AbortSignal): Promise<TaskUndoPreview>;
   /** ADR-343: the local human undoes every merge of a request's results with one new commit. */
   undoRequest?(projectId: string, requestId: string, idempotencyKey: string): Promise<RequestUndoResult>;
   /** ADR-497: the local human undoes one Task's merges, or with `keepCandidateId` only those it sealed after that result. */
-  undoTask?(projectId: string, workItemId: string, keepCandidateId: string | undefined, idempotencyKey: string): Promise<TaskUndoResult>;
+  undoTask?(projectId: string, workItemId: string, keepCandidateId: string | undefined, idempotencyKey: string, previewKey?: string): Promise<TaskUndoResult>;
   /** ADR-344: a result's latest check run with each command and the end of its output. */
   readChecks?(projectId: string, candidateId: string, signal: AbortSignal): Promise<ProjectCheckRun>;
   readHistory?(projectId: string, signal: AbortSignal, options?: { readonly revision?: string; readonly path?: string; readonly offset?: number }): Promise<GitCommitHistory>;

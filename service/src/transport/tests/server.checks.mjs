@@ -330,7 +330,7 @@ export async function verifyContract() {
           origin: "http://tauri.localhost",
           "access-control-request-method": "POST",
           "access-control-request-headers":
-            "content-type, x-orchestra-declared-media-type, " +
+            "content-type, x-orchestra-cockpit-sections, x-orchestra-declared-media-type, " +
             "x-orchestra-file-name, x-orchestra-idempotency-key, " +
             "x-orchestra-session",
         },
@@ -338,7 +338,7 @@ export async function verifyContract() {
       assert.equal(attachmentPreflight.statusCode, 204);
       assert.equal(
         attachmentPreflight.headers["access-control-allow-headers"],
-        "Accept, Content-Type, Idempotency-Key, X-Orchestra-Declared-Media-Type, " +
+        "Accept, Content-Type, Idempotency-Key, X-Orchestra-Cockpit-Sections, X-Orchestra-Declared-Media-Type, " +
           "X-Orchestra-File-Name, X-Orchestra-Idempotency-Key, " +
           "X-Orchestra-Session",
       );

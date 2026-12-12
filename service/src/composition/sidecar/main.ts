@@ -363,7 +363,7 @@ async function startReadySidecar() {
       ...(providerAdapterLauncher === undefined ? {} : { openRouterImages: new OpenRouterImageClient(providerAdapterLauncher, fetch, limits) }),
       mcpConnections,
       ...(mcpOAuth ? { mcpOAuth } : {}),
-      bundledMcpInventory: new BundledMcpInventoryStore(join(resolvedDataRoot, "managed-mcp", "inventory")),
+      bundledMcpInventory: new BundledMcpInventoryStore(join(resolvedDataRoot, "managed-mcp", "inventory"), acpRuntimeReleaseDigest),
       managedMcp: new ManagedMcpSupervisor({ runtimeRoot: acpRuntimeRoot, stateRoot: join(resolvedDataRoot, "managed-mcp"), nodeExecutable: acpNodeExecutable, supervisorExecutable: process.env["ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR"], connections: mcpConnections, diagnostics, limits,
         ...(dataRootRelocation === undefined ? {} : { dataRootRelocation }),
       }),

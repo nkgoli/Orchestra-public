@@ -1327,7 +1327,41 @@ export async function verifyGitHistoryPolicyContract() {
   }));
 }
 
+export async function verifyFindingsAndUndoPreviewContract() {
+  await assertContractCase("FR-GIT-001: a reader sees the sealed prerequisite and Undo previews the real shared merge", () => fixture(async ({ custody }) => {
+    const binding = await custody.prepareProject({ projectId: "pinned", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const first = task(binding, "first", "a"), second = task(binding, "second", "b");
+    first.git.sharedCheckout = second.git.sharedCheckout = "request:pair";
+    first.git.ownedPaths = ["a.txt"]; second.git.ownedPaths = ["b.txt"];
+    const writer = await custody.allocateForExecution(first), sibling = await custody.allocateForExecution(second);
+    await commit(writer.workspace, "a.txt", "submitted\n");
+    const a = await custody.seal({ ...first, workspace: writer.workspace });
+    await commit(sibling.workspace, "b.txt", "other\n");
+    const b = await custody.seal({ ...second, workspace: sibling.workspace });
+    const pin = await custody.findingsRepository(binding.projectId, a);
+    assert.equal(pin.targetRef, a.commitSha);
+    assert.equal(git(pin.root, ["show", pin.targetRef + ":a.txt"]), "submitted");
+    assert.equal(git(pin.root, ["ls-tree", "--name-only", pin.targetRef, "--", "b.txt"]), "");
+    await assert.rejects(custody.findingsRepository(binding.projectId, { ...a, workItemId: b.workItemId }),
+      { reasonCode: "PROJECT_GIT_DEPENDENCY_SOURCE_CHANGED" });
+    assert.equal(existsSync(join(binding.workspaceRoot, "a.txt")), false);
+    const merged = await custody.mergeCandidate({ operationId: "merge:second", projectId: binding.projectId, candidateId: b.candidateId,
+      repositoryId: binding.repositoryId, repositoryGeneration: 1, commitSha: b.commitSha,
+      targetRef: binding.integrationRef, expectedTargetCommit: binding.currentCommit, requestedAt: NOW }, async () => {});
+    assert.equal(merged.status, "applied");
+    const head = git(binding.workspaceRoot, ["rev-parse", "HEAD"]);
+    const operation = undoOperation(binding, "undo:second", [b], head, "Undo second");
+    assert.deepEqual(await custody.previewRevertMerges(operation), ["a.txt", "b.txt"]);
+    assert.equal(git(binding.workspaceRoot, ["rev-parse", "HEAD"]), head);
+    assert.equal(await readFile(join(binding.workspaceRoot, "a.txt"), "utf8").then(text => text.trim()), "submitted");
+    const applied = await custody.revertMerges(operation, async () => {});
+    assert.equal(applied.status, "applied");
+    assert.deepEqual(git(binding.workspaceRoot, ["diff", "--name-only", head, applied.commitSha]).split("\n"), ["a.txt", "b.txt"]);
+  }));
+}
+
 export async function verifyContract() {
+  await verifyFindingsAndUndoPreviewContract();
   await verifyTaskCheckoutMaintenanceContract();
   await verifySharedCheckoutBaselineContract();
   await verifyMergeConflictContextContract();
@@ -2696,6 +2730,8 @@ export async function verifyContract() {
     await writeFile(join(attempt.workspace, hostile), "hostile-safe\n");
     git(attempt.workspace, ["add", "--all", "--", "."]); git(attempt.workspace, ["commit", "--quiet", "-m", "diff fixture"]);
     const candidate = await custody.seal({ ...input, workspace: attempt.workspace });
+    assert.deepEqual(candidate.changedPaths, [hostile, "asset.bin", "deleted.txt", "modified.txt", "new-name.txt", "old-name.txt"].sort(),
+      "the single raw diff preserves both sides of a rename and all literal paths for admission");
     const changes = await restart().readCandidateChanges(binding.projectId, candidate.candidateId);
     assert.equal(changes.candidateId, candidate.candidateId); assert.equal(changes.baseCommit, binding.initialCommit);
     assert.equal(changes.commitSha, candidate.commitSha); assert.equal(changes.filesChanged, 5);

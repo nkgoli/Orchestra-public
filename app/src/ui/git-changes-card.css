@@ -53,6 +53,9 @@
 .git-changes-card__check-output pre { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 8px; border: 1px solid var(--o-line); border-radius: 6px;
   background: var(--o-surface-soft); font-family: var(--o-font-mono); font-size: 12px; white-space: pre-wrap; }
 .git-changes-card__undo { margin: 0; padding: 5px 14px 10px; overflow-wrap: anywhere; }
+.git-changes-card__impact { margin-block: 8px; padding: 8px; border: 1px solid var(--o-line); border-radius: 6px; }
+.git-changes-card__impact ul { max-height: 10rem; overflow: auto; margin-block: 5px; padding-inline-start: 20px; }
+.git-changes-card__impact p { margin-block: 4px; }
 .git-changes-card__undo > p { margin: 0 0 6px; }
 .git-changes-card__undo--blocked { color: var(--o-danger); }
 .git-changes-card__undo--blocked details { color: var(--o-ink-muted); }

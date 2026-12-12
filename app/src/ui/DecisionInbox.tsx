@@ -40,13 +40,31 @@ export default function DecisionInbox({ projects, bootstrap, onClose, onOpen }: 
     const abort = new AbortController();
     setResults(new Map());
     setNow(Date.now());
-    void readDecisionInboxes(bootstrap, JSON.parse(projectIds) as string[], abort.signal,
-      (id, inbox) => {
+    // Never overlap scans. Keep complete rows and keyboard focus while refreshing in place.
+    const ids = JSON.parse(projectIds) as string[];
+    let reading = false;
+    const check = () => {
+      if (reading || document.hidden || abort.signal.aborted) return;
+      reading = true;
+      void readDecisionInboxes(bootstrap, ids, abort.signal, (id, inbox) => {
         setResults(current => new Map(current).set(id, inbox));
         setNow(Date.now());
-      });
+      }).finally(() => { reading = false; });
+    };
+    check();
     const timer = setInterval(() => setNow(Date.now()), 10_000);
-    return () => { abort.abort(); clearInterval(timer); };
+    const poll = setInterval(check, 30_000);
+    window.addEventListener("online", check);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      abort.abort();
+      clearInterval(timer);
+      clearInterval(poll);
+      window.removeEventListener("online", check);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [bootstrap, projectIds, refresh]);
   const failures = projects.filter(p => results.has(p.id) && !results.get(p.id));
   const pending = projects.filter(p => !results.has(p.id)).length;

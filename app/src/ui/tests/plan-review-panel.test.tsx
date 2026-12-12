@@ -1,5 +1,6 @@
 /** Checks displayed Plan bindings and ownership, then forwards explicit accept/change actions with the reviewed projection. */
 
+import { verifyDecisionContinuity } from "./decision-continuity.cases.js";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
@@ -70,6 +71,7 @@ const review = {
 } as PlanReviewProjection;
 
 it("UI-157/NFR-MNT-001: plan-review-panel scenario", async () => {
+  await verifyDecisionContinuity();
   {
     await assertUICase("shows binding, ownership, mappings, and commits only explicit human actions", async () => {
         const accept = vi.fn(async () => true);

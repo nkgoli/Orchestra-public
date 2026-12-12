@@ -1,6 +1,6 @@
 /** Read bounded Git candidates and history through authenticated HTTP. Merging is the service's own step (ADR-300). */
 import type { ConnectionBootstrap } from "../shell/ports.js";
-import type { GitChangesSummary, GitDiff, ProjectGitChangesPort, RequestUndoResult, TaskUndoResult } from "../core/project-git-changes.js";
+import type { GitChangesSummary, GitDiff, ProjectGitChangesPort, RequestUndoResult, TaskUndoResult, TaskUndoPreview } from "../core/project-git-changes.js";
 import { gitChangePath as relativePath, validateCommitHistory, validateCommitHistoryDiff } from "../core/project-git-changes.js";
 import { serviceRequestFailure } from "./service-request-error.js";
 import { parseProjectCheckRun } from "@orchestra/schemas/wire/checks";
@@ -90,20 +90,29 @@ export function createProjectGitChangesClient(service: ConnectionBootstrap, fetc
       return validateRequestUndoResult(await postUndo(path, idempotencyKey, {}), requestId);
     },
 
+    async previewTaskUndo(projectId, workItemId, keepCandidateId, signal) {
+      const path = "projects/" + encodeURIComponent(identifier(projectId)) + "/tasks/" + encodeURIComponent(identifier(workItemId)) + "/undo-preview";
+      return validateTaskUndoPreview(await postUndo(path, "task-preview:" + crypto.randomUUID(),
+        keepCandidateId === undefined ? {} : { keepCandidateId: identifier(keepCandidateId) }, signal, 1_048_576), workItemId, keepCandidateId);
+    },
+
     /** ADR-497: undo one Task's merges, or go back to one of its results; refusals name only their own typed reason. */
-    async undoTask(projectId, workItemId, keepCandidateId, idempotencyKey) {
+    async undoTask(projectId, workItemId, keepCandidateId, idempotencyKey, previewKey) {
+      if (previewKey !== undefined && !/^[a-f0-9]{64}$/u.test(previewKey)) invalid();
       const path = `projects/${encodeURIComponent(identifier(projectId))}/tasks/${encodeURIComponent(identifier(workItemId))}/undo`;
-      return validateTaskUndoResult(await postUndo(path, idempotencyKey,
-        keepCandidateId === undefined ? {} : { keepCandidateId: identifier(keepCandidateId) }), workItemId, keepCandidateId);
+      return validateTaskUndoResult(await postUndo(path, idempotencyKey, {
+        ...(keepCandidateId === undefined ? {} : { keepCandidateId: identifier(keepCandidateId) }),
+        ...(previewKey === undefined ? {} : { previewKey }) }), workItemId, keepCandidateId);
     },
   };
 
   /** Post one undo with its replay key; a refusal keeps only an undo, Task or Git workspace code. */
-  async function postUndo(path: string, idempotencyKey: string, fields: Record<string, string>): Promise<unknown> {
+  async function postUndo(path: string, idempotencyKey: string, fields: Record<string, string>,
+    signal = new AbortController().signal, maxBytes = 4096): Promise<unknown> {
     if (!/^[A-Za-z0-9:._-]{1,128}$/u.test(idempotencyKey)) invalid();
     const url = new URL(path, base);
-    const signal = new AbortController().signal;
-    const response = await fetchPort(url, { method: "POST",
+    signal.throwIfAborted();
+    const response = await fetchPort(url, { method: "POST", signal,
       headers: { "X-Orchestra-Session": service.sessionAuthorization, Accept: "application/json", "Content-Type": "application/json",
         "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({ idempotencyKey, ...fields }), cache: "no-store", credentials: "omit", redirect: "error" });
@@ -115,9 +124,25 @@ export function createProjectGitChangesClient(service: ConnectionBootstrap, fetc
       } catch { /* An unreadable body keeps the generic refusal. */ }
       throw serviceRequestFailure(response, code);
     }
-    try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, 4096))); }
+    try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, maxBytes))); }
     catch { throw serviceRequestFailure(response, INVALID); }
   }
+}
+
+/** Never confirm a preview from a different Task or go-back selection. */
+function validateTaskUndoPreview(value: unknown, workItemId: string, keepCandidateId: string | undefined): TaskUndoPreview {
+  const item = object(value, ["workItemId", "keepCandidateId", "previewKey", "targetCommit", "fileCount", "files", "taskCount", "tasks"]);
+  if (item.workItemId !== workItemId || item.keepCandidateId !== keepCandidateId ||
+      typeof item.previewKey !== "string" || !/^[a-f0-9]{64}$/u.test(item.previewKey) ||
+      typeof item.targetCommit !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(item.targetCommit) ||
+      !Array.isArray(item.files) || !item.files.length || item.files.length !== Math.min(count(item.fileCount), 100) ||
+      !Array.isArray(item.tasks) || item.tasks.length !== Math.min(count(item.taskCount), 50)) invalid();
+  for (const file of item.files) relativePath(file);
+  for (const raw of item.tasks) {
+    const task = object(raw, ["workItemId", "title"]);
+    if (identifier(task.workItemId) === workItemId || typeof task.title !== "string" || task.title.length > 256) invalid();
+  }
+  return item as unknown as TaskUndoPreview;
 }
 
 /** ADR-497: the Task undo answer names this Task, the kept result it was asked for and only a well-formed commit or reason. */

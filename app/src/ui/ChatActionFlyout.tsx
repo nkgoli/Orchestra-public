@@ -12,6 +12,7 @@ import type { AgentQuestion, AgentQuestionAnswer, AgentQuestionReply, HumanWaitD
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import { findTeamAgent, teamAgentLabel } from "../core/subagent.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
+import { CopyTextButton } from "./CopyTextButton.js";
 import { ReviewBrowserChecks, type LoadScreenshot } from "./ReviewBrowserChecks.js";
 import { ReviewDesigns } from "./ReviewDesigns.js";
 import type { LoadDesign } from "./use-design-loader.js";
@@ -70,7 +71,7 @@ const EYEBROW: Readonly<Record<FlyoutAction["kind"] | "choice", string>> = {
 export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItems: readonly WorkHierarchyItem[] | undefined,
   questions?: readonly AgentQuestion[] | undefined): readonly FlyoutAction[] {
   return [
-    ...(plan === undefined ? [] : planReviews(plan).map((review) => ({ key: `review:${review.approvalId}`, kind: "review" as const, review }))),
+    ...(plan === undefined ? [] : planReviews(plan).map((review) => ({ key: JSON.stringify(["review", review.stageId, review.approvalId]), kind: "review" as const, review }))),
     ...(plan?.proposal === undefined ? [] : [{ key: `proposal:${plan.proposal.proposalId}`, kind: "proposal" as const, proposal: plan.proposal }]),
     ...(questions ?? []).map((question) => ({ key: question.questionId, kind: "question" as const, question })),
     ...(workItems ?? []).filter((item) => item.takeover !== undefined)
@@ -123,13 +124,32 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   const [collapsed, setCollapsed] = useState(false);
   const [pending, setPending] = useState(false);
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
-  const [feedback, setFeedback] = useState<string | undefined>();
+  // Reviews can disappear while the human types. A draft never follows the pager's position.
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, { phase: string; text: string }>>(() => new Map());
   const feedbackFormId = useId();
   useEffect(() => {
-    if (focusRequest) { setCollapsed(false); setFeedback(undefined); }
+    if (focusRequest) setCollapsed(false);
   }, [focusRequest]);
   if (focusRequest?.kind === "permission") return null;
+  const discard = (key: string) => setDrafts(previous => {
+    const next = new Map(previous);
+    next.delete(key);
+    return next;
+  });
+  // An expired or remotely answered review has no send target. Leave a read-only copy until dismissed.
+  const retired = [...drafts].filter(([key, draft]) => draft.text.trim() && !all.some(item => item.key === key));
+  const unsent = retired.map(([key, draft]) => <details key={key}>
+    <summary>Unsent feedback for {draft.phase} · review no longer open</summary>
+    <p className="action-flyout__caption">{draft.text}</p>
+    <div className="action-flyout__actions">
+      <CopyTextButton text={draft.text} />
+      <button type="button" onClick={() => discard(key)}>Discard feedback</button>
+    </div>
+  </details>);
   if (actions.length === 0) {
+    if (unsent.length) return <section className="action-flyout" aria-label="Unsent feedback">
+      <div className="action-flyout__body">{unsent}</div>
+    </section>;
     if (focusRequest) return <section className="action-flyout" role="status">
       {decisionsDisabled ? "Checking for this request…" : "This request is no longer waiting for you."}
     </section>;
@@ -140,11 +160,17 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   const found = actions.findIndex(({ key }) => key === shown?.key);
   const index = found >= 0 ? found : Math.min(shown?.position ?? 0, actions.length - 1);
   const action = actions[index]!;
+  const feedback = drafts.get(action.key)?.text;
+  const setFeedback = (text: string | undefined): void => {
+    if (text === undefined) return discard(action.key);
+    if (action.kind !== "review" || !plan) return;
+    const phase = phaseName(plan, action.review.stageId);
+    setDrafts(previous => new Map(previous).set(action.key, { phase, text }));
+  };
   if (shown?.key !== action.key || shown.position !== index) setShown({ key: action.key, position: index });
   const show = (next: number): void => {
     const position = (next + actions.length) % actions.length;
     setShown({ key: actions[position]!.key, position });
-    setFeedback(undefined);
   };
 
   /** Send one typed decision; a refused one leaves the flyout as it was. */
@@ -195,6 +221,8 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   /** Number keys pick a choice, and Escape minimizes the flyout, as in Codex and Claude. */
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key === "Escape" && !collapsed) { event.preventDefault(); setCollapsed(true); return; }
+    if (collapsed || event.defaultPrevented || event.repeat || event.nativeEvent.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const choices = action.kind === "task" ? action.task.choices : action.kind === "question" ? action.question.choices : undefined;
     if (choices === undefined || pending || decisionsDisabled || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
     const choice = /^[1-9]$/u.test(event.key) ? choices[Number(event.key) - 1] : undefined;
@@ -224,6 +252,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
       {/* P10UXFIX-01: the text scrolls, and what decides the request stays in view under it, above the message box. */}
       {!collapsed && (
         <div className="action-flyout__body" aria-label={title}>
+          {unsent}
           <h2>{title}</h2>
           {action.kind === "review" && <>
             <p>{action.review.summary}</p>
@@ -254,12 +283,12 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
             {feedback !== undefined && (
               <form id={feedbackFormId} className="action-flyout__feedback" onSubmit={(event) => {
                 event.preventDefault();
-                if (feedback.trim() === "" || plan === undefined) return;
+                if (pending || feedback.trim() === "" || plan === undefined) return;
                 void decidePlan({ kind: "stage", expectedVersion: plan.version, stageId: action.review.stageId, approvalId: action.review.approvalId,
                   decision: "anotherRound", feedback: feedback.trim() }).then((sent) => { if (sent) setFeedback(undefined); });
               }}>
                 <label>What should change?
-                  <textarea value={feedback} maxLength={2000} rows={3} autoFocus onChange={(event) => setFeedback(event.target.value)} />
+                  <textarea key={action.key} disabled={pending} value={feedback} maxLength={2000} rows={3} autoFocus onChange={(event) => setFeedback(event.target.value)} />
                 </label>
               </form>
             )}
@@ -324,6 +353,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
       )}
       {!collapsed && (
         <div className="action-flyout__decide">
+          {action.kind === "review" && defaultLine}
           {action.kind === "review" && (feedback !== undefined ? (
             <footer className="action-flyout__actions">
               <span className="action-flyout__spacer" />
@@ -331,7 +361,6 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
               <button type="submit" form={feedbackFormId} className="action-flyout__primary" disabled={pending || decisionsDisabled || feedback.trim() === ""}>Send back for another round</button>
             </footer>
           ) : <>
-            {defaultLine}
             <footer className="action-flyout__actions">
               {action.review.previews !== undefined && onOpenPreview !== undefined && (
                 <button type="button" className="action-flyout__link" onClick={onOpenPreview}>Play the Preview</button>

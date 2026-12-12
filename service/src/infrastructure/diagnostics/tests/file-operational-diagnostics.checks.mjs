@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FileOperationalDiagnostics } from "../../../../dist/infrastructure/diagnostics/index.js";
+import { FileOperationalDiagnostics, DiagnosticTraceReader } from "../../../../dist/infrastructure/diagnostics/index.js";
+import { readTaskExecution } from "../../../../dist/application/task-execution-projection.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 /** Verify validated records reach bounded segments and a failed append does not block later writes. */
@@ -168,6 +169,89 @@ export async function verifyContract() {
     } finally {
       await context.close();
     }
+  });
+
+  await assertContractCase("FR-COST-003: Task timing survives unrelated rotation, stays scoped and ages out", async t => {
+    let now = Date.parse("2026-07-26T19:00:00.000Z");
+    const clock = { now: () => new Date(now).toISOString() };
+    const retention = { maxRecordAgeMs: 60000, writerQuotaBytes: 128 * 1024 };
+    const { root, diagnostics, close } = await fixture({ clock, retention, maxBytes: 512, generations: 1 });
+    t.after(close);
+    const logDirectory = join(root, "logs");
+    const reader = new DiagnosticTraceReader({ logDirectory });
+    const read = history => readTaskExecution(reader, "project", "task", history);
+    const base = { severity: "info", outcome: "succeeded", projectId: "project", workItemId: "task",
+      attemptId: "private-attempt", correlationId: "private-trace" };
+    const setup = { ...base, code: "TASK_WORKSPACE_PREPARATION_STAGE", durationMs: 300 };
+    await diagnostics.record(setup);
+    now += 1000;
+    const turn = { ...base, code: "ACP_TURN_TIMING", durationMs: 1000,
+      counters: { outputMs: 300, reasoningMs: 100, quietMs: 400, toolWaitMs: 150, permissionWaitMs: 50, extraCount: 1 } };
+    await diagnostics.record(turn);
+    assert.equal((await read(diagnostics.taskTiming)).turns.count, 1, "one diagnostic in both stores counts once");
+    await diagnostics.record({ ...base, code: "TASK_HELPER_TURN", stage: "investigate", runId: "h-1",
+      operationId: "worker", durationMs: 600 });
+    await diagnostics.record({ ...turn, projectId: "other" });
+    await diagnostics.record({ ...turn, workItemId: "other" });
+    await diagnostics.record({ severity: "info", code: "ACP_TURN_TIMING", durationMs: 1, operationId: "unscoped" });
+    for (let n = 0; n < 12; n++) await diagnostics.record({ severity: "info", code: "HTTP_REQUEST_COMPLETED" });
+    assert.equal((await read()).turns, undefined, "the raw logs have rotated");
+    const expected = { projectId: "project", taskId: "task", observedMs: 1300, preparationMs: 300, partial: false,
+      turns: { count: 1, modelMs: 400, toolWaitMs: 150, quietMs: 400, permissionWaitMs: 50 },
+      helpers: [{ profileId: "worker", mode: "investigate", outcome: "succeeded", durationMs: 600 }] };
+    assert.deepEqual(await read(diagnostics.taskTiming), expected);
+    const stored = await readFile(join(logDirectory, "task-timing", "sidecar.jsonl"), "utf8");
+    assert.doesNotMatch(stored, /private-attempt|private-trace|extraCount|HTTP_REQUEST_COMPLETED|unscoped/u);
+    const restarted = new FileOperationalDiagnostics({ dataRoot: root, component: "sidecar", clock, retention });
+    assert.deepEqual(await read(restarted.taskTiming), expected);
+    assert.equal((await restarted.taskTiming.query({ projectId: "project" })).status, "unavailable");
+    now += retention.maxRecordAgeMs + 1;
+    assert.equal((await read(restarted.taskTiming)).turns, undefined, "an idle archive respects its retention window");
+  });
+
+  await assertContractCase("NFR-PERF-001: retain typed dispatch coordinates, workspace labels and numeric timing counters only", async t => {
+    const { diagnostics, root, close } = await fixture();
+    t.after(close);
+    const base = { severity: "info", projectId: "p", workItemId: "t", attemptId: "attempt-one", durationMs: 3 };
+    const codes = ["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_RESUMED_RUNTIME_ACTIVITY"];
+    for (const code of codes) await diagnostics.record({ ...base, code, stage: "arbitrary", counters: { unsupported: 35 } });
+    await diagnostics.record({ ...base, code: codes[0], attemptId: undefined });
+    const setup = { ...base, code: "TASK_WORKSPACE_PREPARATION_STAGE", outcome: "succeeded" };
+    await diagnostics.record({ ...setup, stage: "workspacePreparation:gitMaterializeFiles",
+      counters: { files: 3, batches: 1, checkoutIndexMs: 1, copyFilesMs: 1, unsupported: 62 } });
+    await diagnostics.record({ ...setup, stage: "workspacePreparation:gitPrepareDirectories",
+      counters: { directories: 2, levels: 1, directoriesCreated: 2, unsupported: 5 } });
+    await diagnostics.record({ ...setup, stage: "workspacePreparation:refreshBridge" });
+    await diagnostics.record({ ...setup, stage: "workspacePreparation:arbitrary" });
+    await diagnostics.record({ ...base, code: "ACP_TURN_TIMING", counters: { outputMs: 1, reasoningMs: 2, toolWaitMs: 0,
+      quietMs: 0, permissionWaitMs: 0, firstOutputMs: 1, firstToolMs: 2, permissions: 0, reasoningEvents: 2, unsupported: 99 } });
+    const page = await diagnostics.taskTiming.query({ projectId: "p", workItemId: "t" });
+    assert.equal(page.records.length, 5, "dispatch intervals do not count towards the Task breakdown");
+    const text = await readFile(join(root, "logs", "task-timing", "sidecar.jsonl"), "utf8");
+    assert.doesNotMatch(text, /arbitrary|unsupported/u);
+    const records = text.trim().split("\n").map(line => JSON.parse(line)).filter(row => row.code);
+    assert.deepEqual(records.filter(row => row.attemptId).map(row => [row.code, row.attemptId]), codes.map(code => [code, "attempt-one"]));
+    assert.equal(records.filter(row => row.code === codes[0]).length, 1, "unpaired observations never acquire an attempt");
+    assert.deepEqual(records.filter(row => row.stage).map(row => row.stage), ["workspacePreparation:gitMaterializeFiles",
+      "workspacePreparation:gitPrepareDirectories", "workspacePreparation:refreshBridge"]);
+    assert.deepEqual(records[3].counters, { files: 3, batches: 1, checkoutIndexMs: 1, copyFilesMs: 1 });
+    assert.deepEqual(records[4].counters, { directories: 2, levels: 1, directoriesCreated: 2 });
+    assert.equal(records.at(-1).counters.firstOutputMs, 1);
+    assert.equal(records.at(-1).counters.firstToolMs, 2);
+  });
+
+  await assertContractCase("NFR-REL-003: unavailable timing storage cannot interrupt raw writes or lose live measurements", async t => {
+    const { diagnostics, root, close } = await fixture();
+    t.after(close);
+    const logDirectory = join(root, "logs");
+    await diagnostics.record({ severity: "info", code: "SIDECAR_START_REQUESTED" });
+    await writeFile(join(logDirectory, "task-timing"), "fixture");
+    await diagnostics.record({ severity: "info", outcome: "succeeded", projectId: "p", workItemId: "t",
+      code: "TASK_WORKSPACE_PREPARATION_STAGE", durationMs: 12 });
+    const result = await readTaskExecution(new DiagnosticTraceReader({ logDirectory }), "p", "t", diagnostics.taskTiming);
+    assert.equal(result.observedMs, 12);
+    assert.equal(result.partial, true);
+    assert.equal(diagnostics.droppedRecords(), 0);
   });
 
   await assertContractCase("NFR-REL-003: a failed append does not poison later diagnostic writes", async () => {

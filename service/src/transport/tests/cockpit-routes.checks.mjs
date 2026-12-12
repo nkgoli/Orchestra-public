@@ -23,7 +23,7 @@ export async function verifyContract() {
   }
 
   /** Create an authenticated cockpit server and independent captures for projection, history and command calls. */
-  async function fixture(feedCursor) {
+  async function fixture(feedCursor, extra = {}) {
     const reads = [];
     const dispatches = [];
     const historyReads = [];
@@ -48,6 +48,7 @@ export async function verifyContract() {
                 version: 7,
                 ...(feedCursor === undefined ? {} : { feedCursor }),
                 projection: {
+                  ...extra,
                   scope: {
                     projectId: request.projectId ?? "project-1",
                     authorizationGeneration: "auth-7",
@@ -119,6 +120,30 @@ export async function verifyContract() {
     } finally {
       await context.server.close();
     }
+  });
+
+  await assertContractCase("UI-120/NFR-PERF-001: reuse only unchanged sections of the freshly authorized project", async () => {
+    const data = { committed: [{ body: "example".repeat(500) }], workHierarchy: { content: "w".repeat(2100) } };
+    const context = await fixture("snapshot", data);
+    try {
+      const load = async (id, tags = []) => context.server.inject({
+        method: "GET", url: "/client/cockpit?projectId=" + id,
+        headers: { "x-orchestra-session": TOKEN, "x-orchestra-cockpit-sections": tags.join(",") },
+      });
+      const original = await load("p1");
+      const tags = Object.values(original.json().sectionTags);
+      assert.equal(tags.length, 2);
+      const same = await load("p1", tags);
+      assert.ok(same.body.length < original.body.length / 5);
+      assert.equal(same.json().feedCursor, "snapshot");
+      assert.equal(same.json().projection.scope.projectId, "p1");
+      data.workHierarchy.content += "changed";
+      const updated = (await load("p1", tags)).json();
+      assert.equal(updated.projection.committed, undefined);
+      assert.deepEqual(updated.projection.workHierarchy, data.workHierarchy);
+      assert.deepEqual((await load("p2", tags)).json().projection.committed, data.committed);
+      assert.equal(context.reads.length, 4);
+    } finally { await context.server.close(); }
   });
 
   await assertContractCase("UI-101/ADR-023: cockpit projection is authenticated and actor scope is server-derived", async () => {

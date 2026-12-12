@@ -12,8 +12,10 @@ export interface RequestUndoRouteDependencies {
     readonly commitSha?: string;
     readonly reasonCode?: string;
   }>;
+  previewTask?(input: { readonly projectId: string; readonly workItemId: string; readonly keepCandidateId?: string }):
+    ReturnType<import("../application/index.js").RequestUndoService["previewTask"]>;
   /** ADR-497: undo the Task's merges once, or with `keepCandidateId` only those it sealed after that result. */
-  undoTask?(input: { readonly projectId: string; readonly workItemId: string; readonly keepCandidateId?: string;
+  undoTask?(input: { readonly previewKey?: string; readonly projectId: string; readonly workItemId: string; readonly keepCandidateId?: string;
     readonly idempotencyKey: string }): Promise<{
     readonly status: "ready" | "undoing" | "undone" | "blocked";
     readonly commitSha?: string;
@@ -47,7 +49,7 @@ export function registerRequestUndoRoutes(server: FastifyInstance, dependencies:
 
 /** ADR-497: register the Task undo route beside the request's. */
 export function registerTaskUndoRoute(server: FastifyInstance, dependencies: RequestUndoRouteDependencies): void {
-  server.post("/projects/:projectId/tasks/:workItemId/undo", async (request) => {
+  const handle = async (request: FastifyRequest, preview: boolean) => {
     const params = object(request.params);
     keys(params, ["projectId", "workItemId"]);
     const projectId = params["projectId"], workItemId = params["workItemId"];
@@ -55,19 +57,29 @@ export function registerTaskUndoRoute(server: FastifyInstance, dependencies: Req
     if (request.orchestraAuth.method !== "localSession" || !await dependencies.authorize(request.orchestraAuth, projectId)) {
       throw failure("TASK_NOT_FOUND", 404);
     }
-    if (dependencies.undoTask === undefined) throw failure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
     const body = object(request.body);
-    keys(body, ["idempotencyKey", "keepCandidateId"]);
+    keys(body, preview ? ["idempotencyKey", "keepCandidateId"] : ["idempotencyKey", "keepCandidateId", "previewKey"]);
     const keepCandidateId = body["keepCandidateId"];
     if (keepCandidateId !== undefined && !identifier(keepCandidateId)) throw invalid();
-    const result = await dependencies.undoTask({ projectId, workItemId, idempotencyKey: replayKey(request, body),
-      ...(keepCandidateId === undefined ? {} : { keepCandidateId }) });
+    const idempotencyKey = replayKey(request, body);
+    const scope = { projectId, workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }) };
+    if (preview) {
+      if (!dependencies.previewTask) throw failure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+      return dependencies.previewTask(scope);
+    }
+    if (!dependencies.undoTask) throw failure("PROJECT_GIT_UNDO_UNAVAILABLE", 503);
+    const previewKey = body["previewKey"];
+    if (previewKey !== undefined && (typeof previewKey !== "string" || !/^[a-f0-9]{64}$/u.test(previewKey))) throw invalid();
+    const result = await dependencies.undoTask({ ...scope, idempotencyKey,
+      ...(previewKey === undefined ? {} : { previewKey }) });
     return {
       workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }), status: result.status,
       ...(result.commitSha === undefined ? {} : { commitSha: result.commitSha }),
       ...(result.reasonCode === undefined ? {} : { reasonCode: result.reasonCode }),
     };
-  });
+  };
+  server.post("/projects/:projectId/tasks/:workItemId/undo-preview", request => handle(request, true));
+  server.post("/projects/:projectId/tasks/:workItemId/undo", request => handle(request, false));
 }
 
 /** The header and body replay keys must match. */

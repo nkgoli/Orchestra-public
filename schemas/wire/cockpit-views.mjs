@@ -8,3 +8,9 @@ export function parseCockpitViews(value, allowed = [...COCKPIT_DETAIL_VIEWS, ...
       value.some(view => !allowed.includes(view)) || new Set(value).size !== value.length) throw new Error('COCKPIT_VIEWS_INVALID');
   return [...value].sort();
 }
+
+/** Only large, complete data sections may be elided. Scope, decisions, cursors and control fields always travel. */
+export const COCKPIT_SECTIONS = Object.freeze([
+  'committed', 'gitChanges', 'teamConversations', 'agentActivity', 'taskOutputSummaries',
+  'workHierarchy', 'workspaceTeam', 'planningStudios', 'requirementReview', 'planReview',
+]);

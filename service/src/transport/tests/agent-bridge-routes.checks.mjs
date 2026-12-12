@@ -2776,7 +2776,7 @@ export async function verifyReadInPlaceSourceContract() {
         workingSetSession: () => session, contextSession: () => session, update: async () => assert.fail("retrieval cannot update a Task") },
       undefined, { validate: async () => structuredClone(state), project: async () => assert.fail("retrieval cannot edit project state"),
         submit: async () => assert.fail("retrieval cannot submit a Task") }, undefined, undefined, undefined, corpus); } });
-    return { state, server, inputAttachment, workspaceRoot,
+    return { state, server, inputAttachment, workspaceRoot, packet,
       search: () => server.inject({ method: "POST", url: "/agent/v1/corpus/search", payload: { idempotencyKey: "source-search",
         text: "source", sourceKinds: ["repository"], resultLimit: 5, maxTokens: 100 } }),
       reference: payload => server.inject({ method: "POST", url: "/agent/v1/corpus/repository-reference", payload }) };
@@ -2893,7 +2893,10 @@ export async function verifyReadInPlaceSourceContract() {
       const status = git(["status", "--porcelain"]);
       const source = new ProjectCorpusWorkspaceSource({ now: () => "2026-10-23T00:00:00Z",
         digest: value => createHash("sha256").update(value).digest("hex"), attachments: { readBytes: async () => undefined },
-        projectRepository: async projectId => { assert.equal(projectId, "project:source"); return { root: repository, targetRef: "refs/heads/main" }; } });
+        projectRepository: async (projectId, pin) => {
+          assert.equal(projectId, "project:source");
+          return { root: repository, targetRef: pin?.commitSha ?? "refs/heads/main" };
+        } });
       f = await fixture({ search: async (_command, authority) => ({ documents: await source.list(authority, ["repository"]) }),
         verifyRepositoryReference: async (command, authority) => await source.verifyRepositoryReference(authority, command.candidate) }, workspace);
       const search = await f.search();
@@ -2908,6 +2911,11 @@ export async function verifyReadInPlaceSourceContract() {
       const compatible = await f.reference({ ...payload, blobHash });
       assert.equal(compatible.statusCode, 200, compatible.body);
       assert.deepEqual(compatible.json(), canonical.json(), "legacy full-blob selectors retain their canonical citation");
+      f.packet.task.findingsSources = [{ workItemId: "prerequisite", candidateId: "candidate:source", commitSha: revision }];
+      const pinned = await f.search();
+      assert.equal(pinned.statusCode, 200, pinned.body);
+      assert.deepEqual(pinned.json().documents.map(document => document.reference.sourceVersion), [revision, revision]);
+      assert.ok(pinned.json().documents.some(document => document.body === sourceBody));
       assert.equal(git(["rev-parse", "HEAD"]), main, "a citation never integrates or switches the target");
       assert.equal(git(["status", "--porcelain"]), status);
     } finally { await f?.server.close(); await rm(root, { recursive: true, force: true }); }

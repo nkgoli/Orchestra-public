@@ -62,7 +62,7 @@ Each request that changes files posts a **Changes** card in Project Chat. Its st
 3. Open another file in the same submission and add more notes. Select the review button with your note count to edit or remove any of them.
 4. Expand **Preview one message to Project Chat**. Select **Send review** to send the Agent one message containing the Task, candidate, base and commit, plus the file, side, line number and text of each note. Orchestra leaves your regular chat draft alone.
 
-Notes stay in the open project window. Send or copy them before switching projects or closing Orchestra. If Orchestra sees a newer submission or a reversal, it disables sending from the old diff. Check the new version and add notes at the correct lines. Old line numbers never move to a new commit automatically.
+After **Add note**, notes follow you when you switch projects. To recover them after a restart, reopen the same file version or Task submission on this device. Check that the review says **Notes saved on this device** before closing Orchestra. If local recovery is unavailable, copy the message first. See [Line notes](../reference/data-and-storage.md#line-notes). If Orchestra sees a newer submission or a reversal, it disables sending from the old diff. Check the new version and add notes at the correct lines. Old line numbers never move to a new commit automatically.
 
 To comment outside a Task diff, select text in a saved file in **Code** and choose **Comment on selection**. The message includes the path, line range and file version. The selected code stays out of the message. Orchestra checks the version of a current file again before sending.
 

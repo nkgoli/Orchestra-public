@@ -52,7 +52,7 @@ function requireDesktopTurnRequest(request: { body: unknown; orchestraAuth: Auth
 }
 
 /** Protocol steps an agent adapter performs while connecting; none of them needs the server process. */
-const CONNECT_METHODS = new Set(["initialize", "notifications/initialized", "ping", "tools/list"]);
+const CONNECT_METHODS = new Set(["initialize", "notifications/initialized", "ping", "tools/list", "resources/list", "resources/templates/list", "prompts/list"]);
 
 /** These launch failures prove only that this tool was not dispatched. Authority, configuration, shutdown and protocol failures retain their refusals. */
 const BUNDLED_CALL_START_FAILURES = new Set([
@@ -256,8 +256,6 @@ export function registerMcpAgentRoutes(
     if (current.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
     return current.configuration;
   };
-  /** Bundled launches whose inventory was already refreshed in this process (session and server). */
-  const refreshedInventories = new Set<string>();
   /** Store the complete single-page tool list a started bundled server reports; failures only skip the cache. */
   const recordInventory = async (id: string, connection: McpConnection, toolsList: unknown) => {
     const list = toolsList as { tools?: unknown; nextCursor?: unknown } | undefined;
@@ -402,46 +400,30 @@ export function registerMcpAgentRoutes(
       };
       // A bundled server is a tool, not a connection prerequisite (ADR-254).
       // Connection setup and tool listing are answered from its last known
-      // inventory while it starts; only an actual call waits for the launch,
+      // release inventory. A cold catalog or an actual call needs the process,
       // and a launch that fails fails that call.
-      let launch: Promise<McpConnection> | undefined;
       let inventory: BundledMcpInventory | undefined;
       if (!connection && bundled) {
         requireBuiltinComponent(await currentSettings(request.orchestraAuth, projectId, configuration), id);
-        // Launch only after the same catalog authority check used by external MCPs.
         const execution = await dependencies.execution(request.orchestraAuth, id, "tools/list", {});
         if (execution.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
-        // ADR-481: read the human's window choice from current Settings only when a browser actually starts.
-        const showWindow = async () => ((dependencies.liveConfiguration
-          ? (await dependencies.liveConfiguration(request.orchestraAuth)).configuration : configuration)
-          .bundledServers?.find((entry) => entry.id === id)?.showWindow) === true;
-        const started = dependencies.managed?.start(id, {
-          ...context,
-          ...execution,
-          runtimeSessionId: session,
-          configurationVersion: context.configurationVersion,
-        }, { showWindow }) ?? Promise.reject(mcpError("MCP_BUNDLED_RUNTIME_UNAVAILABLE"));
-        launch = started;
-        void started.catch(() => undefined);
-        const stored = answerableFromInventory(request.body) ? await dependencies.inventory?.read(id) : undefined;
-        if (stored) {
+        const stored = answerableFromInventory(request.body)
+          ? await dependencies.inventory?.read(id).catch(() => undefined) : undefined;
+        const method = (request.body as { method?: string } | undefined)?.method;
+        // Empty optional catalogs can be replayed. Never cache actual resources, prompts or call results.
+        const field = method === "resources/list" ? "resources" : method === "resources/templates/list"
+          ? "resourceTemplates" : method === "prompts/list" ? "prompts" : undefined;
+        if (stored && (!field || stored.discovery[field] === 0)) {
           inventory = stored;
           connection = { id, url: "", enabled: true, revision: context.configurationVersion + 1, discovery: stored.discovery };
-          // Refresh the stored inventory once the real server is up, so the
-          // next connection lists what this release actually exposes.
-          const refreshKey = JSON.stringify([session, id]);
-          if (!refreshedInventories.has(refreshKey)) {
-            refreshedInventories.add(refreshKey);
-            if (refreshedInventories.size > 1024) refreshedInventories.clear();
-            void started.then(async (live) => {
-              const listed = await dependencies.connections.request(live, {
-                ...execution, runtimeSessionId: session, configurationVersion: configuration.version,
-              }, "tools/list", {});
-              await recordInventory(id, live, listed);
-            }).catch(() => undefined);
-          }
         } else {
-          try { connection = await started; }
+          try {
+            if (!dependencies.managed) throw mcpError("MCP_BUNDLED_RUNTIME_UNAVAILABLE");
+            connection = await dependencies.managed.start(id, {
+              ...context, ...execution, runtimeSessionId: session, configurationVersion: context.configurationVersion,
+            }, { showWindow: async () => (await currentSettings(request.orchestraAuth, projectId, configuration))
+              .bundledServers?.find(entry => entry.id === id)?.showWindow === true });
+          }
           catch (error) {
             const code = request.method === "POST" ? unavailableToolCode(request.body, error) : undefined;
             if (code === undefined) throw error;
@@ -478,12 +460,18 @@ export function registerMcpAgentRoutes(
         execute: async (method, params, signal) => {
           const execution = await dependencies.execution(request.orchestraAuth, id, method, params);
           if (execution.projectId !== projectId) throw mcpError("MCP_AUTHORITY_CHANGED", 409);
-          if (inventory && method === "tools/list" && params["cursor"] === undefined) return structuredClone(inventory.toolsList);
-          const boundConnection = launch ? await launch : listedConnection;
+          const boundConnection = listedConnection;
           // Recheck after any cold start. Never forward a stale native tool to a different implementation.
           const settings = await currentSettings(request.orchestraAuth, projectId, configuration);
           if (bundled) requireBuiltinComponent(settings, id);
           else if (method !== "tools/list") externalComponentConnection(settings, id, listedConnection.revision);
+          if (inventory) {
+            if (method === "tools/list" && params["cursor"] === undefined) return structuredClone(inventory.toolsList);
+            if (method === "resources/list" && inventory.discovery.resources === 0) return { resources: [] };
+            if (method === "resources/templates/list" && inventory.discovery.resourceTemplates === 0) return { resourceTemplates: [] };
+            if (method === "prompts/list" && inventory.discovery.prompts === 0) return { prompts: [] };
+            throw mcpError("MCP_CONNECTION_NOT_AVAILABLE", 404);
+          }
           /** Forward the authorized call using the bound connection and current cancellation signal. */
           const invoke = (abort = signal) =>
             dependencies.connections.request(
@@ -497,7 +485,7 @@ export function registerMcpAgentRoutes(
               params,
               abort,
             );
-          if (launch && method === "tools/list" && params["cursor"] === undefined) {
+          if (bundled && method === "tools/list" && params["cursor"] === undefined) {
             const listed = await invoke();
             await recordInventory(id, boundConnection, listed);
             return listed;

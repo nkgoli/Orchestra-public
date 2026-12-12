@@ -83,6 +83,8 @@ export interface OperationalDiagnosticReceipt {
 
 /** Records structured operational facts through the configured diagnostic sink. */
 export interface OperationalDiagnosticsPort {
+  /** Optional second source for exact Task timing reads, independent of noisy trace rotation. */
+  readonly taskTiming?: DiagnosticTraceQueryPort;
   /** Persists an admitted diagnostic event and returns its record identity. */
   record(
     event: OperationalDiagnosticEvent,
