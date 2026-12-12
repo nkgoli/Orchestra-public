@@ -13,7 +13,7 @@ import { generateImageToolResult } from "../../../../../integrations/acp/managed
 import { researchStepToolResult } from "../../../../../integrations/acp/managed-runtime/research-run.mjs";
 import { projectDesignReadToolResult, projectDesignScreenshotToolResult, projectDesignTargetToolResult } from "../../../../../integrations/acp/managed-runtime/project-designs.mjs";
 import { desktopControlToolResult } from "../../../../../integrations/acp/managed-runtime/desktop-control.mjs";
-import { PROJECT_DESIGN_TEMPLATES, parseProjectDesignDocument, parseProjectDiagramDocument, parseProjectGitUpstreamRefreshCommand, parseProjectGitUpstreamReceipt } from "../../../../dist/domain/index.js";
+import { engineeringSkillCatalog, PROJECT_DESIGN_TEMPLATES, parseProjectDesignDocument, parseProjectDiagramDocument, parseProjectGitUpstreamRefreshCommand, parseProjectGitUpstreamReceipt } from "../../../../dist/domain/index.js";
 import { MANAGER_TASK_OUTCOME_GUIDANCE } from "../../../../dist/application/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { fileURLToPath } from "node:url";
@@ -256,7 +256,7 @@ export async function verifyContract() {
         } else if (role === "reader") {
           assert.deepEqual(tools.map(tool => tool.name).sort(), ["read_trace", "investigate_failure", "corpus_search", "corpus_fetch",
             "corpus_verify_repository_reference", "memory_search", "memory_fetch", "report_read", "artifact_list", "artifact_read", "diagram_list", "diagram_read",
-            "design_list", "design_read", "design_guide", "design_screenshot", "design_target", "mcp_connections", "mcp_tools"].sort());
+            "design_list", "design_read", "design_guide", "engineering_guide", "design_screenshot", "design_target", "mcp_connections", "mcp_tools"].sort());
           for (const name of ["notify_completion", "memory_write", "refresh_git_upstream", "publish_progress", "mcp_call"]) {
             assert.equal((await client.callTool({ name, arguments: {} })).isError, true, name);
           }
@@ -349,25 +349,33 @@ export async function verifyContract() {
       try {
         const lookups = [];
         await connectOwned(client, { ...process.env, ...environment }, { fetchImpl: async (url, request) => {
-          assert.equal(url.pathname, "/agent/v1/designs/skill");
           assert.equal(request.method, "POST");
+          assert.equal(request.redirect, "error");
           assert.equal(new Headers(request.headers).get("authorization"), "Bearer fixture-token");
           const args = JSON.parse(request.body);
-          lookups.push(args);
-          return Response.json(args.skill ? { id: args.skill, instructions: "Fixture guide." } : { skills: [{ id: "impeccable", description: "Refine a screen." }] });
+          lookups.push([url.pathname, args]);
+          const skills = url.pathname === "/agent/v1/engineering/skill" ? engineeringSkillCatalog() : [{ id: "impeccable", description: "Refine a screen." }];
+          return Response.json(args.skill ? { id: args.skill, instructions: "Fixture guide." } : { skills });
         } });
         const tools = (await client.listTools()).tools;
-        const guide = tools.find(tool => tool.name === "design_guide");
-        assert.equal(guide !== undefined, label !== "no bridge");
         assert.deepEqual(lookups, [], "listing tools never loads a guide");
-        if (guide) {
+        for (const [name, path, skill] of [["design_guide", "/agent/v1/designs/skill", "impeccable"],
+          ["engineering_guide", "/agent/v1/engineering/skill", "code-design"]]) {
+          const guide = tools.find(tool => tool.name === name);
+          assert.equal(guide !== undefined, label !== "no bridge");
+          if (!guide) continue;
           assert.equal(guide.annotations.readOnlyHint, true);
           assert.equal(guide.annotations.openWorldHint, false);
-          const call = async args => JSON.parse((await client.callTool({ name: "design_guide", arguments: args })).content[0].text);
-          assert.equal((await call({})).skills[0].id, "impeccable");
-          assert.equal((await call({ skill: "impeccable" })).instructions, "Fixture guide.");
-          assert.equal((await client.callTool({ name: "design_guide", arguments: { skill: "unknown" } })).isError, true);
-          assert.deepEqual(lookups, [{}, { skill: "impeccable" }]);
+          const call = async args => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
+          const catalog = await call({});
+          assert.equal(catalog.skills[0].id, skill);
+          assert.deepEqual(await call({ skill }), { id: skill, instructions: "Fixture guide." });
+          assert.equal((await client.callTool({ name, arguments: { skill: "unknown" } })).isError, true);
+          if (name === "engineering_guide") {
+            assert.deepEqual(guide.inputSchema.properties.skill.enum, catalog.skills.map(entry => entry.id));
+            assert.equal((await client.callTool({ name, arguments: { skill, extra: true } })).isError, true);
+          }
+          assert.deepEqual(lookups.splice(0), [[path, {}], [path, { skill }]]);
         }
         const helpers = tools.find(({ name }) => name === "task_helpers");
         assert.equal(!!helpers, label === "task", "analysis belongs only to Task owners");
@@ -385,6 +393,7 @@ export async function verifyContract() {
         else {
           assert.match(client.getInstructions(), instructions, label);
           assert.match(client.getInstructions(), /design_guide lists and reads built-in UX guides/u);
+          assert.match(client.getInstructions(), /engineering_guide/u);
           if (label === "human") assert.match(client.getInstructions(), /Answer questions from the conversation and supplied overview.*Forward an actionable request directly/u);
           if (label === "project") assert.match(client.getInstructions(), /Use the supplied overview to assign known work directly/u);
           assert.ok(client.getInstructions().length < 600, `${label}: one short paragraph`);

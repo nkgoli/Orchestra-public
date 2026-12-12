@@ -19,6 +19,13 @@ export interface ProjectCheckCommand {
   readonly after?: readonly string[];
 }
 
+/** Project instructions for coding work. Switching them off preserves each individual preference. */
+export const DEFAULT_ENGINEERING_STANDARDS = Object.freeze({
+  enabled: true, documentation: true, observability: true, regressionTests: true, autoFormat: true, selfReview: true,
+});
+
+export type ProjectEngineeringStandards = Readonly<Record<keyof typeof DEFAULT_ENGINEERING_STANDARDS, boolean>>;
+
 /** The human's checks, in display order on every submitted result with changes. */
 export interface ProjectCheckSettings {
   readonly commands: readonly ProjectCheckCommand[];
@@ -26,6 +33,8 @@ export interface ProjectCheckSettings {
   readonly holdMerge: boolean;
   /** Each command is stopped after this many minutes. */
   readonly timeoutMinutes: number;
+  /** Absent on older records and new projects, which use DEFAULT_ENGINEERING_STANDARDS. */
+  readonly engineering?: ProjectEngineeringStandards;
 }
 
 export type ProjectCheckStatus = "passed" | "failed" | "timedOut" | "skipped" | "error";
@@ -55,11 +64,21 @@ export const EMPTY_PROJECT_CHECKS: ProjectCheckSettings = Object.freeze({
   commands: Object.freeze([]), holdMerge: false, timeoutMinutes: PROJECT_CHECK_LIMITS.timeoutMinutes.default,
 });
 
+/** Require a complete set of switches and keep a stable field order for the command fingerprint. */
+function parseEngineeringStandards(value: unknown): ProjectEngineeringStandards {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  const input = value as Record<string, unknown>;
+  const fields = Object.keys(DEFAULT_ENGINEERING_STANDARDS);
+  if (Object.keys(input).length !== fields.length ||
+      fields.some(key => !Object.hasOwn(input, key) || typeof input[key] !== "boolean")) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  return { ...DEFAULT_ENGINEERING_STANDARDS, ...input };
+}
+
 /** Validate the human's check list: bounded names and commands, unique names, and a timeout within its range. */
 export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
   const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !["commands", "holdMerge", "timeoutMinutes"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+  if (Object.keys(input).some(key => !["commands", "holdMerge", "timeoutMinutes", "engineering"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
   if (!Array.isArray(input["commands"]) || input["commands"].length > PROJECT_CHECK_LIMITS.commands) throw new ProjectCheckError("PROJECT_CHECKS_TOO_MANY");
   if (typeof input["holdMerge"] !== "boolean") throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
   const timeout = input["timeoutMinutes"] ?? PROJECT_CHECK_LIMITS.timeoutMinutes.default;
@@ -84,7 +103,8 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
       ...(entry.after === undefined ? {} : { after: [...entry.after] }) };
   });
   projectCheckPrerequisites(commands);
-  return { commands, holdMerge: input["holdMerge"], timeoutMinutes: Number(timeout) };
+  return { commands, holdMerge: input["holdMerge"], timeoutMinutes: Number(timeout),
+    ...("engineering" in input ? { engineering: parseEngineeringStandards(input["engineering"]) } : {}) };
 }
 
 /**

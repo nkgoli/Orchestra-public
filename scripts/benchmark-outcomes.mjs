@@ -10,7 +10,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 
 const exec = promisify(execFile);
-const directory = resolve(import.meta.dirname, "../service/.live-evidence");
+// Linked checkouts can live under protected roots. A developer may supply an external
+// scratch folder for synthetic projects without changing application access rules.
+const directory = process.env.ORCHESTRA_BENCHMARK_DIRECTORY || resolve(import.meta.dirname, "../service/.live-evidence");
 const projectId = "benchmark-local";
 const manifest = "answer.json";
 const initial = '{"total":3}\n';

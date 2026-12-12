@@ -56,8 +56,8 @@ export async function verifyContract() {
       const { presets, ...listed } = parseProjectChecks(JSON.parse(view.body));
       assert.deepEqual(listed, { version: 0, settings: { commands: [], holdMerge: false, timeoutMinutes: 10 },
         limits: { commands: 8, name: 60, command: 2000, timeoutMinutes: { minimum: 1, maximum: 120, default: 10 } } });
-      // ADR-480: the suggested checks, each runnable as saved: a name and command within the limits, every tool at an exact version.
-      assert.deepEqual(presets.map(({ id, name }) => [id, name]), [["design-anti-patterns", "Design anti-patterns"], ["design-tokens", "Design tokens"],
+      // ADR-480: every suggestion fits one saved row and any tools downloaded by npx have exact versions.
+      assert.deepEqual(presets.slice(0, 4).map(({ id, name }) => [id, name]), [["design-anti-patterns", "Design anti-patterns"], ["design-tokens", "Design tokens"],
         ["accessibility-lint", "Accessibility lint"], ["playwright-tests", "Playwright tests"]]);
       for (const preset of presets) {
         assert.doesNotThrow(() => parseProjectCheckSettings({ commands: [{ name: preset.name, command: preset.command }], holdMerge: true }), preset.id);
@@ -66,6 +66,28 @@ export async function verifyContract() {
       assert.equal(presets[1].command.includes("--config design-tokens/stylelint.json"), true);
       assert.equal([...presets[2].command.matchAll(/ -D jsx-a11y\//gu)].length, 31);
       assert.equal(presets[3].command, "npx --no-install playwright test");
+
+      // The catalog can exceed the saved list. Each language offers independent checks with no source fixes or installs.
+      const languages = [
+        ["typescript-javascript", "TypeScript / JavaScript", /node .*node_modules\/eslint\/.*--max-warnings 0/u, /node .*node_modules\/prettier\/.*--check/u],
+        ["rust", "Rust", /rustup run stable cargo clippy .*--frozen -- -D warnings/u, /rustup run stable cargo fmt --all --check/u],
+        ["python", "Python", /ruff check --no-fix --no-fix-only --no-cache/u, /ruff format --check --no-cache/u],
+        ["go", "Go", /revive -set_exit_status/u, /golangci-lint fmt --enable gofmt --diff/u],
+        ["csharp", "C#", /dotnet format style --verify-no-changes --no-restore/u, /dotnet format whitespace --verify-no-changes --no-restore/u],
+        ["java", "Java", /mvn --offline --batch-mode checkstyle:check/u, /mvn --offline --batch-mode spotless:check/u],
+      ];
+      assert.equal(new Set(presets.map(preset => preset.id)).size, presets.length);
+      for (const [id, language, lint, format] of languages) {
+        for (const [kind, pattern] of [["lint", lint], ["format", format]]) {
+          const preset = presets.find(entry => entry.id === id + "-" + kind);
+          assert.equal(preset?.name, language + " " + kind);
+          assert.match(preset.command, pattern);
+          assert.doesNotMatch(preset.command, /\b(?:npx|install|apply)\b|--(?:fix|write)\b/u);
+        }
+      }
+      const suggestions = presets.map(({ name, command }) => ({ name, command }));
+      assert.throws(() => parseProjectCheckSettings({ commands: suggestions, holdMerge: false }), /PROJECT_CHECKS_TOO_MANY/u);
+      assert.throws(() => parseProjectChecks({ ...listed, settings: { ...listed.settings, commands: suggestions } }), /PROJECT_CHECKS_INVALID/u);
       for (const payload of [{ expectedVersion: 0, settings: { commands: [], holdMerge: true } },
         { expectedVersion: 0, idempotencyKey: "other", settings: { commands: [], holdMerge: true } },
         { expectedVersion: -1, idempotencyKey: "checks:1", settings: { commands: [], holdMerge: true } },
@@ -77,6 +99,14 @@ export async function verifyContract() {
       const refused = await put({ expectedVersion: 0, idempotencyKey: "checks:1", settings: { commands: [{ name: "Tests", command: "" }], holdMerge: true } });
       assert.equal(refused.statusCode, 400);
       assert.match(refused.body, /PROJECT_CHECKS_COMMAND_INVALID/u, "a refused list names its reason");
+      const engineering = { enabled: true, documentation: false, observability: true, regressionTests: true, autoFormat: false, selfReview: true };
+      for (const invalid of [null, false, [], { enabled: true }, { ...engineering, extra: true }, { ...engineering, autoFormat: "yes" }]) {
+        const settings = { ...listed.settings, engineering: invalid };
+        assert.throws(() => parseProjectChecks({ ...listed, settings }), /PROJECT_CHECKS_INVALID/u);
+        const response = await put({ expectedVersion: 0, idempotencyKey: "checks:1", settings });
+        assert.equal(response.statusCode, 400);
+        assert.match(response.body, /PROJECT_CHECKS_INVALID/u);
+      }
       const changed = await put({ expectedVersion: 0, idempotencyKey: "checks:1",
         settings: { commands: [{ name: "Tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 20 } });
       assert.equal(changed.statusCode, 200, changed.body);
@@ -84,9 +114,12 @@ export async function verifyContract() {
       assert.equal(updates.at(-1).subjectId, "local-user");
       const commands = [{ name: "Build", command: "npm run build" }, { name: "Lint", command: "npm run lint", after: [] },
         { name: "Preview", command: "npm run preview", after: ["Build"] }];
-      const scheduled = await put({ expectedVersion: 1, idempotencyKey: "checks:1", settings: { commands, holdMerge: true } });
+      const scheduled = await put({ expectedVersion: 1, idempotencyKey: "checks:1", settings: { commands, holdMerge: true, engineering } });
       assert.equal(scheduled.statusCode, 200);
-      assert.deepEqual(parseProjectChecks(JSON.parse(scheduled.body)).settings.commands, commands);
+      const expected = { commands, holdMerge: true, timeoutMinutes: 10, engineering };
+      assert.deepEqual(parseProjectChecks(scheduled.json()).settings, expected);
+      const reloaded = await server.inject({ method: "GET", url, headers: { "x-orchestra-session": "session" } });
+      assert.deepEqual(parseProjectChecks(reloaded.json()).settings, expected);
       const invalid = JSON.parse(scheduled.body);
       invalid.settings.commands[1].after = ["Preview"];
       assert.throws(() => parseProjectChecks(invalid), /PROJECT_CHECKS_INVALID/u);

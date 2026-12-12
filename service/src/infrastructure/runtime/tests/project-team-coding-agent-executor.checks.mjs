@@ -532,10 +532,13 @@ export async function verifyContract() {
     assert.deepEqual(config.env, {});
     assert.match(turns[0].prompt, /lib\/test\.ts/u);
     assert.match(turns[0].prompt, /Check edge conditions/u);
+    assert.match(turns[0].prompt, /ENGINEERING \|.*Document public APIs/u);
+    assert.doesNotMatch(turns[0].prompt, /engineering_guide|Pass these rules to native helpers/u);
     assert.ok(turns[0].prompt.endsWith(input.instructions));
     await assert.rejects(executor.implementForOwner(input), /TASK_HELPER_ALREADY_ATTEMPTED/);
     await executor.implementForOwner({ ...input, mode: "investigate", position: 1 });
     assert.equal(opened[1].sandbox, "read-only");
+    assert.doesNotMatch(turns[1].prompt, /ENGINEERING \|/u);
     assert.notEqual(opened[1].authority.taskId, config.authority.taskId);
     assert.deepEqual(closed, [cwd, cwd]);
     registered.revision++;

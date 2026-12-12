@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalTaskHelperWorkspace } from "../../../dist/infrastructure/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
+import { DEFAULT_ENGINEERING_STANDARDS } from "../../../dist/domain/project-checks.js";
 import { TaskHelpers, SubagentTurnSlots } from "../../../dist/application/index.js";
 import { buildHttpServer, registerTaskHelperRoutes } from "../../../dist/transport/index.js";
 import { technicalCollaborationToolResult } from "../../../../integrations/acp/managed-runtime/technical-collaboration.mjs";
@@ -19,7 +20,7 @@ async function fixture(t, analyze, limit = 3, recruitment, assertBudget) {
   const controller = new AbortController();
   const state = { lifecycle: "IN_PROGRESS", enabled: true };
   const packet = { attemptId: "attempt", agentId: ownerId, helperBindingDigest: "digest",
-    task: { scope: { projectId: "project" }, workItemId: "task", executionContract: recruitment?.contract } };
+    task: { engineering: recruitment?.engineering, scope: { projectId: "project" }, workItemId: "task", executionContract: recruitment?.contract } };
   const server = await buildHttpServer({
     authenticator: { authenticate: async request => ({ status: "authenticated", subject: {
       tenantId: "local", subjectId: "owner", method: request.authorizationHeader ? "agentAttempt" : "localSession",
@@ -59,6 +60,7 @@ async function implementation(t, execute, limit = 3) {
     { id: "alice", name: "Alice", runtime: "codex-cli" },
     { id: "reader", name: "Reader", runtime: "codex-cli", specialty: "reviewer" }];
   const f = await fixture(t, () => assert.fail("wrong runtime"), limit, { execute, profiles, contract,
+    engineering: { ...DEFAULT_ENGINEERING_STANDARDS, documentation: false },
     workspace: async () => ({ root, scratch }), timeoutMs: () => 15000,
     workspaces: new LocalTaskHelperWorkspace(staging, () => ({ file: 65536, total: 262144, gitMs: 10000 })) });
   return { ...f, root, scratch, staging, git, profiles, contract };
@@ -132,6 +134,7 @@ export async function verifyContract() {
     const sessions = [];
     const f = await implementation(t, async input => {
       sessions.push(input);
+      assert.deepEqual(input.engineering, input.mode === "implement" ? { ...DEFAULT_ENGINEERING_STANDARDS, documentation: false } : undefined);
       assert.equal(input.bindingDigest, "digest");
       assert.ok(!input.cwd.includes("checkout"));
       assert.ok(!(await readdir(input.cwd)).includes(".git"));

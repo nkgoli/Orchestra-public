@@ -38,6 +38,14 @@ These keep Orchestra predictable. A change that needs to break one should explai
 - **Adjustable numbers go in the limits registry**, `service/src/domain/adjustable-limits.ts`, rather than in new constants, unless a limit protects a contract, a stored record or security. See [Limits](docs/reference/limits.md).
 - **Startup validates Orchestra's own state only.** Don't scan or validate project source files during launch or background recovery.
 
+## Engineering standards
+
+The [repository instructions](AGENTS.md) apply to humans and coding agents. Keep the file overview, public contracts and important decisions current. For example, explain why a timed-out assignment must check its receipt before retrying. A second write can duplicate work if the first reply was lost.
+
+Run `npm.cmd run lint` before committing. The engineering check compares changed production TypeScript and JavaScript files against HEAD, including staged and untracked files. It flags new missing file overviews, undocumented exported functions and classes, and direct console calls. It leaves existing findings alone. Review comment quality, error handling and safe diagnostic fields in the diff.
+
+For an already committed branch, run `npm.cmd run check:engineering -- main` with the appropriate base revision. When working under a protected directory such as `.codex`, point `ORCHESTRA_BENCHMARK_DIRECTORY` at a writable scratch directory outside protected folders before running the verification suite. The benchmark creates disposable projects there.
+
 ## Check your change
 
 Run the local gates before opening a pull request:

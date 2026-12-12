@@ -35,7 +35,8 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "npm run check:engineering && npm run lint --workspaces --if-present",
+    "check:engineering": "node scripts/check-engineering.mjs",
     "dev:refresh": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/development-refresh-and-launch.ps1",
     "dev:refresh:prepare": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/development-refresh-and-launch.ps1 -PrepareOnly",
     "remote-chat:gateway": "npm run build -w @orchestra/service && node service/dist/composition/remote-chat/gateway-main.js",

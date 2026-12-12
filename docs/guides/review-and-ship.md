@@ -16,7 +16,11 @@ flowchart LR
 
 ## Checks
 
-Checks are commands that run on every submitted result: tests, lint, a type check or a build. Set them per project in **Settings → Checks**:
+In **Settings → Checks**, [Engineering standards](../reference/settings.md#engineering-standards) guides how agents write and review code. To verify a rule automatically, add a check command. The standards switches never install tools, add commands or change merge policy.
+
+For example, if a Python project already uses Ruff, filter **Suggested checks** for Ruff. Add **Python lint** and **Python format**, review the commands and select **Save**. These checks inspect the configured paths in the check folder. A preset using a dot can report existing problems anywhere in the project. Narrow its paths as needed before enabling a merge hold. If a tool is missing, install it separately in the check environment or choose a command the project supports.
+
+Checks run on submitted changes and can include tests, lint, a type check or a build. Set them per project in **Settings → Checks**:
 
 1. Add each command under **Command**, or pick from **Suggested checks**. Orchestra never adds a check on its own.
 2. Choose **When a check fails**. With **Hold the merge when a check fails** on, a failing result isn't merged and its owner repairs it. With it off, results merge anyway and the failure shows on the result's **Changes** card.

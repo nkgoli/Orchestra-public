@@ -51,6 +51,7 @@ export const PRODUCTION_ENTRY_POINTS = Object.freeze([
   moduleGraph("scripts/benchmark-parallel-checks.mjs", "Read-only paired project check benchmark (NFR-PERF-001)"),
   moduleGraph("scripts/turn-timing.mjs", "Aggregate content-free execution timings (NFR-PERF-001)"),
   moduleGraph("scripts/benchmark-outcomes.mjs", "Paired local Task and direct CLI outcomes (NFR-PERF-001)"),
+  moduleGraph("scripts/check-engineering.mjs", "Root diff-scoped engineering checks (NFR-MNT-001)"),
   moduleGraph("scripts/check-service-boundaries.mjs", "Root service-boundary command"),
   moduleGraph("scripts/check-app-boundaries.mjs", "Root app-boundary command"),
   moduleGraph("scripts/check-app-bundle-budget.mjs", "Root app-budget command"),

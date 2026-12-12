@@ -260,8 +260,8 @@ function FactoryWorkspaceSettingsView({
       id: "checks",
       label: "Checks",
       group: "Project",
-      summary: "Commands that run on every result, such as tests, lint or build.",
-      searchTerms: "checks tests lint build commands quality gates hold merge ci verify project",
+      summary: "Set engineering standards for coding work and choose commands to run on each submitted result.",
+      searchTerms: "checks tests lint build commands quality gates hold merge ci verify project documentation observability logging regression auto-format autoformat formatting formatter self-review suggested checks",
     },
     {
       id: "github",

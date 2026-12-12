@@ -44,7 +44,7 @@ const OWNED_READ_ROUTES = new Set([
   // P10OWNEDREADRECOVERY-01: SDK retrievals run no project commands. Corpus reads retain
   // idempotent retrieval evidence; repository-reference creates a selected record and stays fenced.
   ...["corpus/search", "corpus/fetch", "reports/read", "artifacts/list", "artifacts/read",
-    "diagrams/list", "diagrams/read", "designs/list", "designs/read", "designs/skill", "diagnostics/read_trace",
+    "diagrams/list", "diagrams/read", "designs/list", "designs/read", "designs/skill", "engineering/skill", "diagnostics/read_trace",
     "diagnostics/investigate_failure",
     // ADR-366: a design screen's image (drawn once and kept as a cache) and a design view link change no project state.
     "designs/image", "designs/target"].map(path => `POST /agent/v1/${path}`),

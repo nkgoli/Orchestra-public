@@ -95,6 +95,24 @@ See [Tool permissions](../guides/working-with-the-agent.md#tool-permissions).
 
 ## Checks
 
+### Engineering standards
+
+These preferences guide agents writing code for the selected project. They start enabled, including for existing projects. Select **Save** to apply your choices to subsequent Task instructions. Saving leaves running work in place. Turning off **Use engineering standards** preserves your individual choices.
+
+| Preference | What the agent is asked to do |
+| --- | --- |
+| Documentation | Describe what each source file does. Document public behavior, complex functions and decisions that future maintainers need to understand. |
+| Observability | Trace meaningful waits, retries, failures and recovery with safe identifiers and timings. Keep secrets and content out of diagnostics. |
+| Regression tests | Cover changed behavior and reproduce the original bug when feasible. |
+| Auto-format | Use the configured local formatter on the agent's edits and keep unrelated files intact. |
+| Self-review | Review the final diff for defects and unintended changes before submission. |
+
+The Task owner passes the same instructions to native helpers. Orchestra supplies the project's preferences to isolated implementation helpers. The owner verifies their combined changes. Read-only investigations and Preview checks keep their original scope.
+
+Agents can request short, built-in engineering guides for specific languages and topics. They load on demand and work offline. A guide grants no permission to install software or expand a Task's scope.
+
+### Check commands
+
 Checks are commands that run on every submitted result of the open project, such as tests, lint or a build.
 
 - Add each command in **Command**. **Suggested checks** offers common checks to add. Orchestra never adds a check itself.

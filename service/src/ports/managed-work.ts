@@ -2,6 +2,7 @@
 import type {
   PlanVersionRecord,
   ProjectDesignTokens,
+  ProjectEngineeringStandards,
   TaskReviewDigestDelivery,
   TaskWorkingSetContextBinding,
   TaskWorkingSetRehydratedProjection,
@@ -134,6 +135,8 @@ export interface ManagedWorkTaskContext {
   readonly visualDirection?: { readonly cite: string; readonly revision: number; readonly summary?: string; readonly tokens: ProjectDesignTokens };
   /** ADR-319: this subagent took the Task over from another that stopped without a result; the earlier work stays in the Task's checkout. */
   readonly takenOver?: boolean;
+  /** Per-activation project guidance. Does not change Task authority or the merge policy. */
+  readonly engineering?: ProjectEngineeringStandards;
   /** ADR-344: the human's checks that run on this Task's submitted result, and whether a failure holds its merge. */
   readonly projectChecks?: { readonly commands: readonly { readonly name: string; readonly command: string }[]; readonly holdMerge: boolean };
   /** ADR-354: where this research Task's run stands when the turn starts, read from its journal. */

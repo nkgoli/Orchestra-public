@@ -1,6 +1,6 @@
 /**
- * ADR-480: checks the human can add to Settings → Checks in one step. Each runs a tool at an exact version, which npx downloads on
- * its first run, or the project's own tests. The human chooses and may edit each before saving; Orchestra never adds one itself.
+ * ADR-480: checks the human can add to Settings → Checks in one step. The human chooses and can edit each command before saving.
+ * The language checks use installed tools in verification mode. The preset catalog can exceed the limit on saved commands.
  */
 import { DESIGN_TOKEN_STYLELINT_COMMAND } from "./project-design-tokens.js";
 
@@ -34,4 +34,41 @@ export const PROJECT_CHECK_PRESETS: readonly ProjectCheckPreset[] = Object.freez
       + "and ARIA." }),
   Object.freeze({ id: "playwright-tests", name: "Playwright tests", command: "npx --no-install playwright test",
     description: "The project's own Playwright tests, run with the Playwright Test version the project installs." }),
+
+  // Invoke the installed packages directly so a missing dependency cannot prompt a download.
+  Object.freeze({ id: "typescript-javascript-lint", name: "TypeScript / JavaScript lint",
+    command: "node ./node_modules/eslint/bin/eslint.js --max-warnings 0 .",
+    description: "Fail on ESLint errors or warnings. Requires Node.js and a configured ESLint installation in the check folder." }),
+  Object.freeze({ id: "typescript-javascript-format", name: "TypeScript / JavaScript format",
+    command: "node ./node_modules/prettier/bin/prettier.cjs --check .",
+    description: "Report formatting differences in files Prettier supports. Requires Node.js and Prettier 3 in the check folder." }),
+
+  // rustup run without --install requires the named toolchain. Cargo's --frozen also prevents lockfile updates and dependency downloads.
+  Object.freeze({ id: "rust-lint", name: "Rust lint",
+    command: "rustup run stable cargo clippy --workspace --all-targets --frozen -- -D warnings",
+    description: "Fail on Clippy warnings across workspace targets. Requires rustup, Clippy, Cargo.lock and cached dependencies. Change stable to the project's installed toolchain if needed." }),
+  Object.freeze({ id: "rust-format", name: "Rust format",
+    command: "rustup run stable cargo fmt --all --check",
+    description: "Check workspace formatting with rustfmt. Requires rustup and rustfmt. Change stable to the project's installed toolchain if needed." }),
+
+  Object.freeze({ id: "python-lint", name: "Python lint", command: "ruff check --no-fix --no-fix-only --no-cache .",
+    description: "Report lint violations with Ruff, even if automatic fixes are configured. Requires ruff on PATH." }),
+  Object.freeze({ id: "python-format", name: "Python format", command: "ruff format --check --no-cache .",
+    description: "List files that Ruff would reformat. Requires ruff on PATH." }),
+
+  Object.freeze({ id: "go-lint", name: "Go lint", command: "revive -set_exit_status ./...",
+    description: "Fail on Go lint findings across packages. Requires revive on PATH. Add -config revive.toml before ./... to use that rules file." }),
+  // gofmt -l can list unformatted files with a successful exit. The v2 formatter returns a failure for differences.
+  Object.freeze({ id: "go-format", name: "Go format", command: "golangci-lint fmt --enable gofmt --diff .",
+    description: "Show formatting differences from gofmt and any other configured formatters. Requires golangci-lint v2 on PATH." }),
+
+  Object.freeze({ id: "csharp-lint", name: "C# lint", command: "dotnet format style --verify-no-changes --no-restore",
+    description: "Check C# code style warnings and errors. Requires the .NET SDK and a restored project or solution in the check folder." }),
+  Object.freeze({ id: "csharp-format", name: "C# format", command: "dotnet format whitespace --verify-no-changes --no-restore",
+    description: "Check whitespace against .editorconfig. Requires the .NET SDK and a restored project or solution in the check folder." }),
+
+  Object.freeze({ id: "java-lint", name: "Java lint", command: "mvn --offline --batch-mode checkstyle:check",
+    description: "Check Java code against the project's Checkstyle rules. Requires a JDK, Maven and the configured plugin and dependencies in the local cache." }),
+  Object.freeze({ id: "java-format", name: "Java format", command: "mvn --offline --batch-mode spotless:check",
+    description: "Report files that Spotless would reformat. Requires a JDK, Maven and the configured Spotless plugin and formatters in the local cache." }),
 ]);

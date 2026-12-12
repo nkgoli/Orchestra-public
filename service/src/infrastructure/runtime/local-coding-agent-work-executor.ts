@@ -1226,6 +1226,7 @@ export class LocalCodingAgentWorkExecutor
    * the provider: the repository rules it was sent, and whether an answer's rules have reached it.
    */
   #conversationRules: { readonly session: PersistentCodingAgentSession; readonly attemptId: string;
+    readonly engineering: ManagedWorkTaskContext["engineering"];
     readonly linkedTaskHandoff: NonNullable<ManagedWorkTaskContext["projectBaseline"]>["linkedTaskHandoff"];
     readonly repositoryDigest: string | undefined; readonly answerRules: boolean } | undefined;
 
@@ -1538,8 +1539,13 @@ export class LocalCodingAgentWorkExecutor
               coordinate: { kind: "attachment" },
             },
           ));
+    // A reconnect observes a previously dispatched prompt. Bind its original settings to the
+    // recovered owner and helpers. A later answer or retry can then detect any preference change.
+    const { engineering: currentEngineering, ...contextFields } = taskContext;
+    const engineering = input.recovery === "reconnect" ? recovery!.prepared.task.engineering : currentEngineering;
     let effectiveTaskContext: ManagedWorkTaskContext = {
-      ...taskContext,
+      ...contextFields,
+      ...(engineering ? { engineering } : {}),
       ...(materializedInputAttachments.length === 0
         ? {}
         : { inputAttachments: materializedInputAttachments }),
@@ -1838,8 +1844,10 @@ export class LocalCodingAgentWorkExecutor
     // ADR-398: a later answer in this attempt refers to the answer rules the conversation already holds.
     const linkedHandoffHeld = heldRules?.linkedTaskHandoff !== undefined &&
       isDeepStrictEqual(heldRules.linkedTaskHandoff, effectiveTaskContext.projectBaseline?.linkedTaskHandoff);
-    const heldAnswerPrompt = input.managerResponse === undefined || (!heldRules?.answerRules && !linkedHandoffHeld) ? undefined
-      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld: heldRules?.answerRules === true, linkedHandoffHeld });
+    // A settings edit can arrive between two answers in one attempt. Repeat the rules once on change.
+    const answerRulesHeld = heldRules?.answerRules === true && isDeepStrictEqual(heldRules.engineering, effectiveTaskContext.engineering);
+    const heldAnswerPrompt = input.managerResponse === undefined || (!answerRulesHeld && !linkedHandoffHeld) ? undefined
+      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld, linkedHandoffHeld });
     // ADR-266/394: a retained conversation already holds the Task instructions, so a retry repeats only what changed since the
     // previous attempt's prompt. That attempt is the baseline only when its prompt reached the provider, which then showed activity.
     const deltaBaseline = providerConversation.attemptId !== assignment.attemptId && input.managerResponse === undefined &&
@@ -2057,7 +2065,8 @@ export class LocalCodingAgentWorkExecutor
         // Reconnection observes an already-dispatched prompt. The new context may have changed meanwhile.
         linkedTaskHandoff: input.recovery === "reconnect" ? undefined : effectiveTaskContext.projectBaseline?.linkedTaskHandoff,
         repositoryDigest: recoveryRecord.prepared.repositoryDigest,
-        answerRules: input.managerResponse !== undefined || heldRules?.answerRules === true };
+        engineering: effectiveTaskContext.engineering,
+        answerRules: input.recovery !== "reconnect" && (input.managerResponse !== undefined || answerRulesHeld) };
     };
     const allPromptAttachments =
       input.recovery === "reconnect" ||

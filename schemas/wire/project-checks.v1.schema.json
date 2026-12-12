@@ -43,7 +43,22 @@
       "properties": {
         "commands": { "type": "array", "items": { "$ref": "#/definitions/ProjectCheckCommandView" }, "description": "Project checks in display order, sequential unless explicitly scheduled otherwise." },
         "holdMerge": { "type": "boolean", "description": "A failing check keeps the result from merging." },
-        "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Each command is stopped after this many minutes." }
+        "timeoutMinutes": { "type": "integer", "minimum": 1, "maximum": 120, "description": "Each command is stopped after this many minutes." },
+        "engineering": { "$ref": "#/definitions/ProjectEngineeringStandardsView" }
+      }
+    },
+    "ProjectEngineeringStandardsView": {
+      "description": "Project instructions for coding work. All switches default to on when this object is absent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "documentation", "observability", "regressionTests", "autoFormat", "selfReview"],
+      "properties": {
+        "enabled": { "type": "boolean", "description": "Apply the selected standards. Turning this off preserves the selections." },
+        "documentation": { "type": "boolean" },
+        "observability": { "type": "boolean" },
+        "regressionTests": { "type": "boolean" },
+        "autoFormat": { "type": "boolean" },
+        "selfReview": { "type": "boolean" }
       }
     },
     "ProjectCheckCommandView": {

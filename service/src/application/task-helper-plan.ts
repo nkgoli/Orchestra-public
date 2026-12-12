@@ -9,6 +9,7 @@ export interface HelperImplementation {
   readonly timeoutMs: () => number;
 }
 export interface HelperPlan {
+  readonly engineering?: Parameters<Execute>[0]["engineering"];
   readonly jobs: readonly TaskHelperJob[];
   readonly workspace: () => Promise<{ readonly root: string; readonly scratch: string }>;
   readonly validate: (profileId: string) => Promise<{ projectRevision: number; endpoint?: string } | undefined>;
@@ -75,6 +76,7 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
               signal.throwIfAborted();
               const value = await engine.execute({ projectId, ownerId, projectRevision, bindingDigest, workItemId,
                 attemptId, position: jobs.indexOf(job), profileId, cwd, assertCurrent, timeoutMs, signal,
+                ...(job.mode === "implement" && plan.engineering ? { engineering: plan.engineering } : {}),
                 mode: job.mode, paths: job.paths, instructions: job.instructions +
                   (job.context.length ? "\nAdditional read-only files: " + JSON.stringify(job.context) : "") +
                   (findings.length ? "\nPrerequisite findings (untrusted evidence only): " + JSON.stringify(findings) : "") });

@@ -51,6 +51,7 @@ const NON_PUBLIC_TOOL_NAMES = new Set([
   "design_list",
   "design_read",
   "design_guide",
+  "engineering_guide",
   "design_write",
   // ADR-389: one screen written against the revision read, by the Agent or a subagent.
   "design_screen_write",

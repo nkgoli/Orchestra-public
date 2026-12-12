@@ -2723,10 +2723,14 @@ export async function verifyContract() {
       assert.match(second.freshPrompt, repositoryRules);
       assert.ok(second.prompt.length * 2 < second.freshPrompt.length, `${second.prompt.length} of ${second.freshPrompt.length}`);
       assert.equal(opens, 1, "every answer reused the attempt's session");
-      // Even when the saved Task is unchanged, a workspace edit invalidates a retained positive match.
+      // Settings may change between two answers while the owner still holds the same conversation.
+      run.taskContext = { ...run.taskContext, engineering: { enabled: false, autoFormat: true, observability: true,
+        documentation: true, regressionTests: true, selfReview: true } };
       await writeFile(inputPath, "edited");
       assert.equal((await executor.execute({ ...run, managerResponse: reply(3) })).disposition, "question");
       assert.match(turns[3].prompt, /"status":"changed","changed":\["rules.txt"\]/u);
+      assert.match(turns[3].prompt, /engineering guidance is off/u);
+      assert.doesNotMatch(turns[3].prompt, /ANSWER RULES \| Unchanged/u);
       assert.equal(opens, 1);
       // After a restart the new session holds none of the rules, so the continuation sends them all.
       await executor.dispose();
@@ -3967,7 +3971,11 @@ export async function verifyTaskScratchRecoveryContract({ repairProfile, input, 
         await recoveredStore.write(saved);
         recoveredPool = new LocalCodingAgentWorkspacePool({ executionRoot, now, recoveryStore: recoveredStore });
         recoveredExecutor = createExecutor(recoveredPool);
-        assert.equal((await recoveredExecutor.execute({ ...request, assignment, taskContext: context, recovery: "reconnect" })).disposition, "question");
+        const refreshed = { ...context, engineering: { enabled: false, autoFormat: true, selfReview: true,
+          regressionTests: true, documentation: true, observability: true } };
+        assert.equal((await recoveredExecutor.execute({ ...request, assignment, taskContext: refreshed, recovery: "reconnect" })).disposition, "question");
+        assert.deepEqual((await recoveredStore.read(request.workItemId)).prepared.task.engineering, saved.prepared.task.engineering,
+          "a settings change during disconnection does not change the prompt the provider actually received");
         assert.equal(configurations.length, 2); assert.equal(turns.length, 2); assert.equal(turns[1].reconnectExisting, true);
         assert.equal(configurations[1].env.ORCHESTRA_TASK_SCRATCH_DIRECTORY, mode === "present" ? scratch : undefined);
         assert.equal(configurations[1].additionalWritableDirectories.includes(scratch), mode === "present");
