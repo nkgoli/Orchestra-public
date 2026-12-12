@@ -1,0 +1,94 @@
+## Local Godot scene controls. The Blender asset uses glTF's Y-up basis.
+extends Node3D
+
+@onready var camera: Camera3D = $Camera3D
+var view: Dictionary
+var target: Vector3
+var azimuth: float
+var elevation: float
+var radius: float
+var playing := false
+
+
+func _ready() -> void:
+	view = JSON.parse_string(FileAccess.get_file_as_string("res://view.json"))
+	var c: Dictionary = view.camera
+	target = Vector3(c.target[0], c.target[2], -c.target[1])
+	DisplayServer.window_set_title(view.title)
+	camera.fov = c.fov
+	camera.near = c.distance / 1000.0
+	camera.far = c.distance * 100.0
+	camera.make_current()
+	var studio := Environment.new()
+	studio.background_mode = Environment.BG_COLOR
+	studio.background_color = Color(view.background)
+	studio.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	studio.ambient_light_color = Color("bfccdf")
+	studio.ambient_light_energy = 0.55
+	studio.tonemap_mode = Environment.TONE_MAPPER_ACES
+	camera.environment = studio
+	if view.ground != null:
+		var floor_mesh := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = Vector2.ONE * c.distance * 80
+		var finish := StandardMaterial3D.new()
+		finish.albedo_color = Color(view.ground)
+		finish.roughness = 0.68
+		plane.material = finish
+		floor_mesh.mesh = plane
+		floor_mesh.position = Vector3(target.x, 0, target.z)
+		add_child(floor_mesh)
+	light(Vector3(-0.58, 0.92, 0.68), Color("fff1de"), 1.9, true)
+	light(Vector3(0.66, 0.34, 0.27), Color("d4e5ff"), 0.6)
+	light(Vector3(0.25, 0.64, -0.75), Color("e9f6ff"), 1.25)
+	reset_view()
+
+
+func light(direction: Vector3, tint: Color, energy: float, shadows := false) -> void:
+	var lamp := DirectionalLight3D.new()
+	lamp.light_color = tint
+	lamp.light_energy = energy
+	lamp.shadow_enabled = shadows
+	lamp.directional_shadow_max_distance = view.camera.distance * 3
+	add_child(lamp)
+	lamp.look_at_from_position(direction, Vector3.ZERO)
+
+
+func reset_view() -> void:
+	playing = false
+	azimuth = deg_to_rad(view.camera.azimuth)
+	elevation = deg_to_rad(view.camera.elevation)
+	radius = view.camera.distance
+	move_camera()
+
+
+func move_camera() -> void:
+	var offset := Vector3(sin(azimuth) * cos(elevation), sin(elevation), cos(azimuth) * cos(elevation))
+	camera.look_at_from_position(target + offset * radius, target)
+
+
+func _process(delta: float) -> void:
+	if playing:
+		azimuth += TAU * delta / view.duration
+		move_camera()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		playing = false
+		azimuth -= event.relative.x * 0.008
+		elevation = clampf(elevation + event.relative.y * 0.008, -1.55, 1.55)
+	elif event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			radius = maxf(radius / 1.12, view.camera.distance * 0.08)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			radius = minf(radius * 1.12, view.camera.distance * 5.0)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE:
+				playing = not playing
+			KEY_R:
+				reset_view()
+	else:
+		return
+	move_camera()

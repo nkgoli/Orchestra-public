@@ -3,7 +3,7 @@
 Agents can use tools from three sources.
 
 1. **Their own tools.** Claude Code, Codex and the other agents come with their own tools for web search and reading, desktop control and Windows automation. They use these first.
-2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning browser work and optional video creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
+2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning, browser work, video creation and 3D creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
 3. **Your servers.** HTTP MCP servers you connect, such as Supabase or Render, give agents your own services.
 
 All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Manage them in **Settings → MCP** and **Settings → Own tools**.
@@ -29,6 +29,7 @@ flowchart LR
 | **Windows-MCP** | Control the Windows desktop, one agent at a time. |
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
+| **3D Creation MCP** | [Build local 3D scenes, interactive viewers and orbit videos](#create-a-3d-scene). Off by default. |
 | **Video Creation MCP** | Create narrated explainers and animated math lessons. Off by default. |
 
 On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
@@ -54,6 +55,41 @@ For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `vi
 - `video_storyboard` reads drafts. `video_edit_scene` replaces one numbered scene. Keep the returned revision.
 - `video_preview` renders a single scene and `video_export` renders the full draft. Keep the same connection open and poll `video_status` with the job ID and a wait of up to ten seconds until finished. `video_cancel` stops a render before saving.
 - Check and submit the returned files from `output/videos/`. Drafts and unfinished renders end with the session. Completed exports stay in Task Output. Nothing is posted or deployed.
+
+## Create a 3D scene
+
+1. On Windows x64, go to **Settings → MCP → Component providers**, choose **3D Creation MCP (built-in)** for **3D creation** and switch it on. It starts off for both new and existing projects.
+2. Ask the Agent for a local Task with a preview and the files you want. For example, “Build a miniature harbor with a striped lighthouse, rocks and trees. Check the PNG, then give me an interactive web page and a four-second orbit video. Keep it local.”
+3. Open the completed Task's **Output**. Each render has its own folder under `output/three-d/`. Keep the whole `godot` folder together if you copy the project.
+
+| Output | How to use it |
+| --- | --- |
+| `preview.png` or `render.png` | Inspect a quick preview or the final still. |
+| `scene.blend` | Open the editable scene and camera in Blender. |
+| `model.glb` | Import the modeled objects into a 3D editor. The viewers supply their own ground and lighting. |
+| `godot/project.godot` | Import this project in Godot 4.8 and run it. |
+| `index.html` | Open in a browser with WebGL 2. The Three.js viewer works offline. |
+| `orbit.mp4` | Play the camera orbit, encoded locally with FFmpeg. |
+
+In either interactive view, drag to orbit, scroll to zoom, press Space to play or pause, and press R to reset.
+
+Drafting, editing and listing tools do not install dependencies. The first preview downloads Blender (about 398 MB). The full export also downloads Godot, Three.js and FFmpeg. Allow room for temporary frames, the downloaded archives and the extracted tools. Orchestra verifies and reuses its private copies. A local failure never triggers a paid generation. Your configured agent provider may still charge for the conversation.
+
+### Optional paid 3D asset
+
+The built-in server offers a separate **Tripo via fal** text-to-3D request. Only request it if you want to use your fal account. The Windows dialog shows the exact description and estimated price. Check [current fal pricing](https://fal.ai/models/tripo3d/h3.5/text-to-3d) before proceeding. Enter your fal API key in that dialog only, check the consent box and choose **Approve once and pay**. Cancel, close the window or wait five minutes to decline. **Approve for me** cannot authorize a purchase.
+
+Approval sends the displayed description with fixed standard generation settings. Orchestra does not upload project files, store the key or give it to the agent. The result is a separate `asset.glb`. It is never loaded automatically into a local scene. If a request is interrupted after approval, check your fal history for a result and any charge before asking for another. Cancellation cannot reverse a submitted charge. Other MCP providers have their own billing and permission policies.
+
+### Agent workflow for the built-in server
+
+Use one local Task with `artifactPolicy: "projectOutput"`. Discover `3d-creation` via `mcp_connections`. Keep the same connection throughout the job.
+
+- `scene_create` accepts a title and 1–64 objects. Use box, sphere, cone, cylinder, torus or icosphere primitives. Positions use XYZ coordinates with Z up. Dimensions are full local sizes, angles are degrees and colors use six-digit hex. The camera frames the objects automatically unless you override it.
+- `scene_get` reads a draft or lists the session. `scene_update` replaces the supplied fields at the specified revision. To change one object, send the full revised object list.
+- Call `scene_preview` with the scene ID and revision. Check the PNG before exporting. `scene_export` produces all six local formats by default. Set `formats` to a subset of `blend`, `glb`, `godot`, `web`, `mp4` and `png` to avoid unused dependencies. Orbit clips run for 1–12 seconds at 24 fps.
+- Poll `scene_status` with the job ID and a wait of up to 10 seconds. Use `scene_cancel` before the final save. Check the completed file list and cite the paths. Drafts and unfinished jobs end with the session.
+- Only when the human specifically requests paid generation, call `scene_request_asset` with a fresh UUID v4 request ID and a plain description. Keep that ID on retries. The local tools cache retains a content-free record of used request IDs to prevent repeat purchases. Never retry a refusal or uncertain charge automatically.
 
 ## Replace a built-in component
 

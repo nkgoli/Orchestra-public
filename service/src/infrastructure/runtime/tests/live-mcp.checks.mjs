@@ -65,18 +65,27 @@ export async function verifyContract() {
     try {
       const slots = MCP_COMPONENTS.map(({ id }) => id);
       const defaults = bundledMcpSettings().filter(server => server.enabled).map(server => server.id);
-      assert.ok(!defaults.includes("bundled:video-creation"), "Video creation requires an explicit opt-in");
-      const video = "bundled:video-creation";
-      assert.ok(!(await live()).builtinComponents.some(item => item.connectionId === video));
-      await fixture.change(video, "enable");
-      assert.match((await live()).builtinComponents.find(item => item.connectionId === video).guidance, /projectOutput/);
-      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
-      assert.ok((await catalog()).some(item => item.id === video));
-      await fixture.change(video, "disable");
-      assert.ok(!(await live()).builtinComponents.some(item => item.connectionId === video));
-      const denied = await fixture.fetch("/agent/v1/mcp/" + video, "task", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "video_export", arguments: {} } });
-      assert.equal(denied.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
-      fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      for (const [id, name] of [["bundled:video-creation", "video_export"], ["bundled:3d-creation", "scene_export"]]) {
+        assert.ok(!defaults.includes(id), "Creation requires an explicit opt-in");
+        const active = async () => (await live()).builtinComponents.find(item => item.connectionId === id);
+        assert.equal(await active(), undefined);
+        await fixture.change(id, "enable");
+        const { guidance, component } = await active();
+        assert.match(guidance, /projectOutput/);
+        assert.ok(guidance.includes(name));
+        if (component === "3d-creation") assert.match(guidance, /scene_request_asset.*explicit human approval/);
+        fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+        assert.ok((await catalog()).some(item => item.id === id));
+        await fixture.change(id, "disable");
+        assert.equal(await active(), undefined);
+        assert.ok(!(await catalog()).some(item => item.id === id));
+        const denied = await fixture.fetch("/agent/v1/mcp/" + id, "task", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } });
+        assert.equal(denied.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
+        const cached = await fixture.fetch("/agent/v1/mcp/live/" + id + "/call", "task", { component, revision: 1, name, arguments: {} });
+        assert.equal(cached.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
+        assert.equal(fixture.calls.length, 0, "cached native and live tools must not dispatch after an opt-out");
+        fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
+      }
       const first = await fixture.save(), second = await fixture.save("https://other.example.test/mcp");
       const path = "/agent/v1/mcp/live/" + first.id;
       assert.deepEqual((await catalog()).map(entry => entry.id), defaults);

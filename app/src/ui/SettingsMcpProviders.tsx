@@ -73,6 +73,10 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
             Optional. Render narrated videos in Task Output on this PC. The first render downloads the tools it needs.
             Math animation and speech install only when used.
           </small>}
+          {server?.id === "bundled:3d-creation" && useBuiltIn && <small className="settings-mcp__hint">
+            Create 3D scenes locally in Task Output. Blender, Godot, Three.js and FFmpeg download only when needed.
+            Paid assets from Tripo via fal are optional. Each paid request needs your approval and fal API key. Orchestra never switches to a paid service automatically.
+          </small>}
           {component?.id === "memory" && <small className="settings-mcp__hint">New notes and queries go to this provider. Existing notes stay with their original provider. Task and chat history stay in Orchestra.</small>}
         </li>;
       })}

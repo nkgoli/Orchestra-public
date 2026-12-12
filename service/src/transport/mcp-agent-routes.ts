@@ -10,7 +10,7 @@ import type { DesktopControlSupervisorPort } from "../ports/index.js";
 import { registerReadStreamShutdown } from "./read-stream-shutdown.js";
 import { registerLiveMcpRoutes } from "./mcp-live-routes.js";
 
-import { bundledComponentReplaced, externalComponentConnection, requireBuiltinComponent, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
+import { bundledComponentRefusal, externalComponentConnection, requireBuiltinComponent, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
 
 const MCP_RUNTIME_SESSION_HEADER = "x-orchestra-mcp-runtime-session";
 /** Longest a desktop call waits in the queue by default; below the adapters' own MCP tool-call timeouts. ADR-327: the human may change it. */
@@ -279,8 +279,7 @@ export function registerMcpAgentRoutes(
             displayName: connection.discovery.name,
           })),
         ...(configuration.bundledServers ?? [])
-          .filter((server) => server.enabled && !bundledComponentReplaced(settings, server.id) &&
-            (server.id !== "bundled:video-creation" || settings.bundledServers?.some(current => current.id === server.id && current.enabled)))
+          .filter((server) => server.enabled && !bundledComponentRefusal(settings, server.id))
           .map((server) => ({
             id: server.id,
             name: `mcp_${server.id.replaceAll(/[^A-Za-z0-9_]/gu, "_")}`,

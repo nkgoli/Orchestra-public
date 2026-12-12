@@ -1,7 +1,7 @@
 /** Validate MCP registry state against the mcp-configuration.v1 schema contract; no executable paths or secret values belong in this domain model. */
 /** FR-TOOL-001/002, ADR-239/246: HTTP connections and bundled switches; no executable configuration. */
 /** Stable component keys accepted in the persisted MCP registry. */
-export const MCP_COMPONENT_IDS = ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging", "video-creation"] as const;
+export const MCP_COMPONENT_IDS = ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging", "video-creation", "3d-creation"] as const;
 export type McpComponentId = typeof MCP_COMPONENT_IDS[number];
 type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
 
@@ -135,7 +135,7 @@ export function parseMcpConfiguration(value: unknown): McpConfiguration {
     if (!Array.isArray(state.bundledServers) || state.bundledServers.length > 16) throw new Error("MCP_CONFIGURATION_INVALID");
     for (const item of state.bundledServers) {
       const server = mcpObject(item);
-      if (typeof server.id !== "string" || !/^bundled:[a-z][a-z0-9-]{1,64}$/u.test(server.id) || ids.has(server.id) ||
+      if (typeof server.id !== "string" || !/^bundled:(?:[a-z][a-z0-9-]{1,64}|3d-creation)$/u.test(server.id) || ids.has(server.id) ||
           typeof server.name !== "string" || server.name.length === 0 || server.name.length > 128 || typeof server.enabled !== "boolean" ||
           (server.showWindow !== undefined && typeof server.showWindow !== "boolean")) throw new Error("MCP_CONFIGURATION_INVALID");
       ids.add(server.id);

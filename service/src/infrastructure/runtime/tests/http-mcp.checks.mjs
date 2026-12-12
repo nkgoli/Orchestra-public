@@ -12,7 +12,7 @@ import { buildHttpServer, registerMcpConnectionRoutes } from "../../../../dist/t
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { MCP_COMPONENTS, isMcpComponentProvider as wireComponentProvider, parseMcpComponentProviders } from "@orchestra/schemas/wire/mcp";
+import { bundledMcpSettings, MCP_COMPONENTS, isMcpComponentProvider as wireComponentProvider, parseMcpComponentProviders } from "@orchestra/schemas/wire/mcp";
 import { MCP_COMPONENT_IDS, isMcpComponentProvider, parseMcpConfiguration } from "../../../../dist/domain/mcp-connection.js";
 import { adjustableLimits } from "../../../../dist/domain/index.js";
 import { fakeDeadlineClock } from "../../../../../testkit/src/fake-command-process.mjs";
@@ -342,6 +342,9 @@ export async function verifyContract() {
       const ajv = new Ajv(); addFormats(ajv);
       const validate = ajv.compile(JSON.parse(await readFile(new URL("../../../../../schemas/mcp-connection/mcp-configuration.v1.schema.json", import.meta.url), "utf8")));
       assert.equal(validate(response.json()), true, JSON.stringify(validate.errors));
+      const fullCatalog = { ...response.json(), bundledServers: bundledMcpSettings(), componentProviders: { "3d-creation": response.json().connections[0].id } };
+      assert.equal(validate(fullCatalog), true, JSON.stringify(validate.errors));
+      assert.deepEqual(parseMcpConfiguration(fullCatalog), fullCatalog);
       assert.equal((await server.inject({ method: "POST", url: "/settings/mcp", headers, payload })).statusCode, 200);
       assert.equal(connections.calls.length, 1, "duplicate command does not rediscover or create a second connection");
       await verifyComponentSelection(server, response.json(), connections, validate);

@@ -1,0 +1,256 @@
+/** Render one validated scene with local engines. Only finished, explicitly named files enter Task Output. */
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, createReadStream } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+
+const godotFiles = ["godot/project.godot", "godot/main.tscn", "godot/orbit.gd", "godot/model.glb", "godot/view.json"];
+const deliverables = new Set(["asset.glb", "scene.blend", "model.glb", "render.png", "preview.png",
+  "orbit.mp4", "index.html", ...godotFiles]);
+const fail = code => { throw new Error(code); };
+
+async function ordinary(path, file = false) {
+  const info = await lstat(path);
+  if (!isAbsolute(path) || info.isSymbolicLink() || resolve(await realpath(path)) !== resolve(path) ||
+      (file ? !info.isFile() || info.nlink !== 1 : !info.isDirectory())) fail("THREE_D_OUTPUT_UNSAFE");
+  return info;
+}
+
+async function receipt(path, name, signal) {
+  const { size } = await ordinary(path, true);
+  if (!size) fail("THREE_D_OUTPUT_MISSING");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
+  return { path: name, bytes: size, sha256: hash.digest("hex") };
+}
+
+/**
+ * Publish a fixed set of ordinary scratch files in one directory rename. Return Task-relative
+ * paths, byte counts and SHA-256 digests. Cancellation before the rename leaves no published result.
+ */
+export async function saveFiles(outputRoot, dir, names, signal) {
+  signal.throwIfAborted();
+  if (!names.length || names.some(name => !deliverables.has(name)) || new Set(names).size !== names.length)
+    fail("THREE_D_OUTPUT_UNSAFE");
+  const root = await ordinary(outputRoot);
+  await ordinary(dir);
+  const id = randomUUID(), parent = join(outputRoot, "three-d"), dest = join(parent, id);
+  await mkdir(parent).catch(error => { if (error.code !== "EEXIST") throw error; });
+  const grant = await ordinary(parent);
+  // On different volumes, stage the final copy next to the destination so rename stays atomic.
+  const stage = await mkdtemp(join(grant.dev === (await lstat(dir)).dev ? dir : parent, ".publish-"));
+  const staged = await ordinary(stage);
+  const files = [];
+  let published = false;
+  try {
+    if (names.some(name => godotFiles.includes(name))) await mkdir(join(stage, "godot"));
+    for (const name of names) {
+      signal.throwIfAborted();
+      const source = join(dir, name), target = join(stage, name);
+      await ordinary(dirname(source));
+      await ordinary(source, true);
+      await ordinary(dirname(target));
+      await copyFile(source, target, constants.COPYFILE_EXCL);
+      files.push(await receipt(target, "output/three-d/" + id + "/" + name, signal));
+    }
+    // Never replace a changed grant or a pre-existing destination, including a dangling link.
+    if ((await ordinary(outputRoot)).ino !== root.ino || (await ordinary(parent)).ino !== grant.ino ||
+        (await ordinary(stage)).ino !== staged.ino) fail("THREE_D_OUTPUT_UNSAFE");
+    if (await lstat(dest).catch(error => { if (error.code !== "ENOENT") throw error; })) fail("THREE_D_OUTPUT_UNSAFE");
+    signal.throwIfAborted();
+    await rename(stage, dest);
+    published = true;
+    return files;
+  } finally {
+    if (!published) await ordinary(stage).then(info => info.ino === staged.ino &&
+      rm(stage, { recursive: true, force: true })).catch(() => {});
+  }
+}
+
+async function run(executable, args, dir, signal, code) {
+  signal.throwIfAborted();
+  if (!isAbsolute(executable)) fail(code);
+  const { engineEnvironment } = await import("./dependencies.mjs");
+  signal.throwIfAborted();
+  const child = spawn(executable, args, {
+    cwd: dir, env: engineEnvironment(dir), windowsHide: true, stdio: "ignore", shell: false,
+  });
+  const stop = () => child.kill();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    // Wait for close on cancellation too. The engines may still have handles open in scratch.
+    const status = await new Promise(resolve => {
+      let failed = false;
+      child.once("error", () => { failed = true; });
+      child.once("close", status => resolve(failed ? null : status));
+    });
+    signal.throwIfAborted();
+    if (status !== 0) fail(code);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
+async function encode(exe, scene, dir, signal) {
+  const common = ["-nostdin", "-loglevel", "error", "-xerror", "-n"];
+  // A missing frame would otherwise produce a valid, silently truncated video.
+  for (let frame = 1; frame <= scene.fps * scene.duration; frame++) {
+    signal.throwIfAborted();
+    await ordinary(join(dir, "frames", String(frame).padStart(4, "0") + ".png"), true);
+  }
+  await run(exe, [...common, "-framerate", String(scene.fps), "-start_number", "1", "-i", "frames/%04d.png",
+    "-an", "-c:v", "libx264", "-crf", "17", "-preset", "fast", "-pix_fmt", "yuv420p", "-threads", "4",
+    "-movflags", "+faststart", "orbit.mp4"], dir, signal, "THREE_D_ENCODE_FAILED");
+  await run(exe, [...common, "-i", "orbit.mp4", "-map", "0:v:0", "-f", "null", "-"],
+    dir, signal, "THREE_D_DECODE_FAILED");
+}
+
+/**
+ * Write an offline, single-file Three.js viewer from verified modules and a scratch GLB.
+ * User data travels only as base64 bytes. Aborting can leave a partial page in private scratch.
+ */
+export async function writeViewer(three, dir, view, signal) {
+  // Data modules can open from file:// without a local server. Resolve the pinned release's
+  // relative imports to bare names, then use an import map shared by the five modules.
+  const imports = {};
+  for (const [key, file] of Object.entries({
+    three: "three.module.js", "three/core": "three.core.js", "three/geometry": "BufferGeometryUtils.js",
+    "three/skeleton": "SkeletonUtils.js", "three/loader": "GLTFLoader.js",
+  })) {
+    const source = (await readFile(join(three, file), { encoding: "utf8", signal }))
+      .replaceAll("'./three.core.js'", "'three/core'")
+      .replaceAll("'../utils/BufferGeometryUtils.js'", "'three/geometry'")
+      .replaceAll("'../utils/SkeletonUtils.js'", "'three/skeleton'");
+    imports[key] = "data:text/javascript;base64," + Buffer.from(source).toString("base64");
+  }
+  const license = await readFile(join(three, "LICENSE"), { encoding: "utf8", signal });
+  const model = await readFile(join(dir, "model.glb"), { signal });
+  const html = (await readFile(join(import.meta.dirname, "viewer.html"), { encoding: "utf8", signal }))
+    .replace("THREE_LICENSE", () => license)
+    .replace("THREE_IMPORTS", () => JSON.stringify({ imports }))
+    .replace("VIEW_DATA", Buffer.from(view).toString("base64"))
+    .replace("MODEL_DATA", model.toString("base64"));
+  await writeFile(join(dir, "index.html"), html, { signal, flag: "wx" });
+}
+
+const project = `config_version=5
+[application]
+config/name="Orbit Studio"
+run/main_scene="res://main.tscn"
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2
+`;
+const main = `[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://model.glb" id="1_asset"]
+[ext_resource type="Script" path="res://orbit.gd" id="2_controls"]
+
+[node name="Studio" type="Node3D"]
+script = ExtResource("2_controls")
+
+[node name="Camera3D" type="Camera3D" parent="."]
+
+[node name="Model" parent="." instance=ExtResource("1_asset")]
+`;
+
+// An editor import can exit zero even if a scene dependency failed. Instantiate the real project,
+// exercise its camera controls and require an explicit receipt. This script stays in scratch.
+const check = `extends SceneTree
+
+func _initialize() -> void:
+	call_deferred("verify")
+
+func verify() -> void:
+	var studio = load("res://main.tscn").instantiate()
+	root.add_child(studio)
+	var models = studio.get_node("Model").find_children("*", "MeshInstance3D", true, false)
+	if models.is_empty() or not studio.camera.is_current():
+		quit(1)
+		return
+	var start = studio.camera.position
+	studio.playing = true
+	studio._process(0.05)
+	if studio.camera.position.is_equal_approx(start):
+		quit(1)
+		return
+	studio.reset_view()
+	var marker = FileAccess.open("res://checked", FileAccess.WRITE)
+	marker.store_string("ok")
+	marker.close()
+	quit()
+`;
+
+async function game(exe, dir, view, signal) {
+  const path = join(dir, "godot");
+  await mkdir(path);
+  await copyFile(join(dir, "model.glb"), join(path, "model.glb"), constants.COPYFILE_EXCL);
+  await copyFile(join(import.meta.dirname, "orbit.gd"), join(path, "orbit.gd"), constants.COPYFILE_EXCL);
+  for (const [name, content] of [["main.tscn", main], ["project.godot", project], ["view.json", view], ["verify.gd", check]]) {
+    await writeFile(join(path, name), content, { signal, flag: "wx" });
+  }
+  const args = ["--headless", "--path", path];
+  await run(exe, [...args, "--import"], dir, signal, "THREE_D_GODOT_IMPORT_FAILED");
+  await run(exe, [...args, "--quit-after", "5", "--script", "res://verify.gd"],
+    dir, signal, "THREE_D_GODOT_CHECK_FAILED");
+  if (await readFile(join(path, "checked"), "utf8").catch(() => "") !== "ok") fail("THREE_D_GODOT_CHECK_FAILED");
+}
+
+/**
+ * Build a normalized Z-up scene with Blender. Only the selected formats install additional engines.
+ * Cancellation stops the active child, discards scratch and preserves all previous exports.
+ */
+export async function renderScene(options, scene, { signal, progress, mode, formats }) {
+  const { outputRoot, scratch } = options;
+  signal.throwIfAborted();
+  await ordinary(outputRoot);
+  await ordinary(join(outputRoot, "three-d")).catch(error => { if (error.code !== "ENOENT") throw error; });
+  await ordinary(scratch);
+  const { ensureEngine } = await import("./dependencies.mjs");
+  const engine = name => ensureEngine(name, { ...options, signal, progress });
+  const preview = mode === "preview";
+  if (preview) formats = ["png"];
+  const blender = await engine("blender");
+  const godot = formats.includes("godot") && await engine("godot");
+  const three = formats.includes("web") && await engine("three");
+  const ffmpeg = formats.includes("mp4") && await engine("ffmpeg");
+  const dir = await mkdtemp(join(scratch, "render-"));
+  const names = [];
+  try {
+    progress("rendering_blender");
+    const request = JSON.stringify({ recipe: scene, formats, preview });
+    await writeFile(join(dir, "recipe.json"), request, { signal, flag: "wx" });
+    await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
+      "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
+      dir, signal, "THREE_D_BLENDER_FAILED");
+    if (preview) {
+      await rename(join(dir, "render.png"), join(dir, "preview.png"));
+      names.push("preview.png");
+    } else if (formats.includes("png")) names.push("render.png");
+    if (formats.includes("blend")) names.push("scene.blend");
+    if (formats.includes("glb")) names.push("model.glb");
+    const { title, camera, ground, background, duration, width, height } = scene;
+    const view = JSON.stringify({ title, camera, ground, background, duration, width, height });
+    if (godot) {
+      progress("checking_godot");
+      await game(godot, dir, view, signal);
+      names.push(...godotFiles);
+    }
+    if (three) {
+      progress("packaging_three");
+      await writeViewer(three, dir, view, signal);
+      names.push("index.html");
+    }
+    if (ffmpeg) {
+      progress("encoding_ffmpeg");
+      await encode(ffmpeg, scene, dir, signal);
+      names.push("orbit.mp4");
+    }
+    progress("saving");
+    return { files: await saveFiles(outputRoot, dir, names, signal) };
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+}

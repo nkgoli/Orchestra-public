@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
 import { subagentProfileId, DEFAULT_ADJUSTABLE_LIMITS } from "../../../../dist/domain/index.js";
-import { FakeOperationalDiagnostics, FakeProjectDesignFactory, FakeProjectGitWorkspace } from "../../../../../testkit/src/index.mjs";
+import { FakeOperationalDiagnostics, FakeProjectDesignFactory, FakeProjectGitWorkspace, FakeMcpConnections, FakeManagedMcp } from "../../../../../testkit/src/index.mjs";
 import { WorkItemService, EventStoreWorkItemRelationshipAuthorizer, CollaborationService, ManagerAttentionService } from "../../../../dist/application/index.js";
 import { ManagerSessionPreparationError } from "../../../../dist/ports/index.js";
 import { FakeProjectRegistryFactory } from "../../../../../testkit/src/fake-project-registry.mjs";
@@ -483,8 +483,75 @@ result:{bridgeUrl:process.env.ORCHESTRA_AGENT_BRIDGE_URL,bridgeToken:process.env
     context.managerContextBridge.deactivate(session.subjectId, "manager-turn:distinct");
     assert.equal((await direct()).status, 401, "inactive turn no longer authenticates ordinary command access");
   });
+  await verifyCreationOutput();
   await verifyManagerRecoveryAuthoringContract();
   await verifyRemainingManagerFlows();
+}
+
+/** Exercise the real Settings and Task bridges. The fake supervisor captures the grants without launching a renderer. */
+async function verifyCreationOutput() {
+  await assertContractCase("FR-TOOL-004: creation servers receive only a local Task Output grant, never a checkout", { timeout: 30000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-creation-grant-"));
+    const mcpConnections = new FakeMcpConnections();
+    const managedMcp = new FakeManagedMcp({ revision: 1, enabled: true, url: "http://127.0.0.1:9/mcp", discovery: mcpConnections.discovery });
+    const output = join(root, "task-output"), issued = [];
+    let context, runtime;
+    t.after(async () => { await runtime?.close(); await rm(root, { recursive: true, force: true }); });
+    runtime = await startSidecar({ dataRoot: root, managedMcp, mcpConnections, workExecutorFactory: async ports => {
+      context = ports;
+      return {
+        managerTurns: { prepare: async () => {}, decide: async () => ({ kind: "conversation", reply: "Fixture complete." }) },
+        assign: async command => ({ agentId: command.targetAgentId, lineageId: "lineage:" + command.workItemId,
+          attemptId: "attempt:" + command.workItemId, executorId: "fixture", fence: 1 }),
+        execute: async command => {
+          issued.push(command);
+          return { ...command.assignment, effectiveIsolation: "fake_by_design", artifactRefs: [], logArtifactRefs: [] };
+        },
+      };
+    } });
+    const post = async (url, headers, body, expected = 200) => {
+      const response = await fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+      assert.equal(response.status, expected, await response.clone().text());
+      return response.json();
+    };
+    const base = "http://127.0.0.1:" + runtime.port, human = { "x-orchestra-session": runtime.sessionToken };
+    const grant = await post(base + "/settings/mcp/bundled:3d-creation/change", { ...human, "idempotency-key": "enable-3d" },
+      { action: "enable", expectedVersion: 0, idempotencyKey: "enable-3d" });
+    assert.equal(grant.bundledServers.find(server => server.id === "bundled:3d-creation").enabled, true);
+    const agent = id => ({ id, name: id, role: "Designer", color: "#888888", runtimeKind: "codex-cli" });
+    const project = new FakeProjectRegistryFactory().project({ id: "creation", team: { manager: agent("lead"), consultants: [agent("writer"), agent("reader")] } });
+    await post(base + "/projects", human, { project, expectedVersion: 1, idempotencyKey: "create" }, 201);
+    assert.equal((await fetch(base + "/projects/creation/activate", { method: "POST", headers: human })).status, 200);
+    const registered = await context.loadProject(project.id);
+    const manager = context.managerContextBridge.provision({ projectId: project.id, projectRevision: registered.revision,
+      agentId: "lead", workspaceRoot: root, runtimeKind: "codex-cli" });
+    await context.managerContextBridge.activate(manager.subjectId, { sourceMessageId: "message:creation", attemptId: "manager:creation",
+      contextReceiptId: "receipt:creation", contextReceiptHash: "a".repeat(64), inputAttachments: [] });
+    const endpoint = path => new URL("/agent/v1/" + path, context.agentBridgeEndpoint());
+    const auth = session => ({ authorization: "Bearer " + session.bearerToken, "x-orchestra-mcp-runtime-session": "a".repeat(32) });
+    const assignments = ["writer", "reader"].map(profileId => ({ profileId, ref: profileId, title: profileId, kind: "implementation",
+      artifactPolicy: profileId === "writer" ? "projectOutput" : "evidenceOnly", instructions: "Check the scene.",
+      acceptanceCriteria: ["Checked the scene."], evidenceRequirements: ["Report the checks."] }));
+    await post(endpoint("manager/delegate_work"), auth(manager), { requestId: "delegate", arguments: { title: "Scene", objective: "Check the scene", assignments } });
+    await until(() => issued.length === assignments.length, "creation Tasks");
+    assert.equal(managedMcp.starts.length, 0, "activating a project and enabling 3D never launches a renderer");
+    for (const { taskContext: task, assignment } of issued) {
+      const writable = task.executionContract.artifactPolicy === "projectOutput";
+      const session = await context.agentBridge.provision({ task, agentId: assignment.agentId, attemptId: assignment.attemptId,
+        executorId: assignment.executorId, resolved: { objective: task.outcomeRef, requirements: task.requirementRefs,
+          acceptanceCriteria: task.acceptanceCriteriaRefs, decisionsAndSources: task.decisionAndSourceRefs } },
+      { workspaceRoot: root, ...(writable ? { creationOutput: async () => output } : {}) });
+      try {
+        await post(endpoint("mcp/live/bundled:3d-creation/call"), auth(session), { jsonrpc: "2.0", id: 1, method: "tools/call",
+          component: "3d-creation", revision: 1, params: { name: "scene_create", arguments: {} } });
+        const launch = managedMcp.starts.at(-1);
+        assert.equal(launch.context.attemptId, assignment.attemptId);
+        assert.equal(launch.context.workspaceRoot, writable ? output : undefined);
+        assert.equal(launch.showWindow, false);
+      } finally { await context.agentBridge.revoke(assignment.attemptId); }
+    }
+    assert.equal(mcpConnections.calls.filter(call => call.method === "tools/call").length, 2);
+  });
 }
 
 /** Focused real-route recovery and history-policy authoring contract; registered once by verifyContract. */
@@ -1128,9 +1195,10 @@ async function verifyRemainingManagerFlows() {
                 headers: { authorization: `Bearer ${session.bearerToken}` },
               });
               assert.equal(response.status, 200, `MCP configuration must be readable before project activation finishes: ${await response.clone().text()}`);
-              // Preparation advertises enabled connections only. This project has never opted into Video Creation.
+              // Preparation advertises enabled connections only. This project has never opted into video or 3D creation.
               const configuration = await response.json();
               assert.equal(configuration.connections.some(({ id }) => id === "bundled:video-creation"), false);
+              assert.equal(configuration.connections.some(({ id }) => id === "bundled:3d-creation"), false);
               assert.deepEqual(configuration, {
                 version: 0,
                 connections: bundledMcpSettings().filter(server => server.enabled).map((server) => ({

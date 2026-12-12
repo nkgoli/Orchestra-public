@@ -285,8 +285,11 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     };
     await act(async () => root.render(<SettingsMcpConnections client={client} />));
     const list = container.querySelector('[aria-label="Bundled MCP servers"]')!;
-    // ADR-475: the fifth bundled server, Chrome DevTools, has its own switch.
-    expect(list.querySelectorAll("li")).toHaveLength(6);
+    expect(list.querySelectorAll("li")).toHaveLength(7);
+    const scene = list.querySelector<HTMLButtonElement>('[aria-label="3D Creation MCP"]')!;
+    expect(scene.getAttribute("aria-checked")).toBe("false");
+    expect(scene.closest("li")?.textContent).toContain("Blender, Godot, Three.js and FFmpeg");
+    expect(scene.closest("li")?.textContent).toContain("Each paid request needs your approval and fal API key");
     expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("false");
     expect(list.textContent).toContain("The first render downloads the tools it needs");
     expect(list.textContent).toContain("Windows-MCP");
@@ -300,6 +303,10 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     expect(client.change).toHaveBeenCalledWith("bundled:windows-mcp", "disable", 0);
     expect(list.textContent).toContain("Disabled");
     expect(list.querySelector('button[role="switch"]')!.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { scene.click(); });
+    expect(client.change).toHaveBeenLastCalledWith("bundled:3d-creation", "enable", 1);
+    expect(scene.getAttribute("aria-checked")).toBe("true");
+    expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("false");
     expect(client.test).not.toHaveBeenCalled();
     await act(async () => root.render(<div />));
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
@@ -358,7 +365,8 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
       await act(async () => { selector().value = value; selector().dispatchEvent(new Event("change", { bubbles: true })); });
     };
     await act(async () => root.render(<SettingsMcpConnections client={client} />));
-    expect(container.querySelectorAll('[aria-label="Component providers"] select')).toHaveLength(7);
+    expect(container.querySelectorAll('[aria-label="Component providers"] select')).toHaveLength(8);
+    expect(container.querySelector('select[aria-label="Provider for 3D creation"]')).not.toBeNull();
     expect(container.querySelector('select[aria-label="Provider for Project memory"]')).not.toBeNull();
     expect([...selector().options].map(option => option.value)).toEqual(["", provider.id]);
     await choose(provider.id);

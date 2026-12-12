@@ -1,5 +1,5 @@
 /** Typed catalog and switch projections shared by the renderer and service composition; launch commands stay in the native manifest. */
-export type McpComponentId = "memory" | "desktop" | "code-navigation" | "code-scanning" | "browser-automation" | "browser-debugging" | "video-creation";
+export type McpComponentId = "memory" | "desktop" | "code-navigation" | "code-scanning" | "browser-automation" | "browser-debugging" | "video-creation" | "3d-creation";
 export type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
 export const MCP_COMPONENTS: readonly {
   readonly id: McpComponentId;
@@ -23,5 +23,7 @@ export interface BundledMcpSetting {
 export const BUNDLED_MCP_SERVERS: readonly { readonly id: string; readonly name: string }[];
 /** ADR-481: bundled servers whose browser windows the human may show. */
 export const BUNDLED_MCP_WINDOW_SERVERS: readonly string[];
-/** Return enabled defaults or validate saved switches against the release catalog; missing switches use release defaults (video starts off). */
+/** Opt-in renderers receive a writable local Task Output grant or no workspace argument. */
+export const BUNDLED_MCP_CREATION_SERVERS: readonly string[];
+/** Return release defaults or validate saved switches. Video and 3D creation start off. */
 export function bundledMcpSettings(value?: unknown): BundledMcpSetting[];

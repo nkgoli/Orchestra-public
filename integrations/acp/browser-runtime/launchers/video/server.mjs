@@ -1,47 +1,8 @@
-/** Orchestra-managed Streamable HTTP endpoint. Starting or inspecting it never downloads a renderer. */
-import { createServer } from "node:http";
-import { dirname, isAbsolute, join } from "node:path";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { installHttpAuthentication, takeBearerToken } from "../http-auth.mjs";
+/** Start the optional video server without loading any renderer dependencies. */
+import { serveCreationTools } from "../creation-server.mjs";
 import { createVideoTools, videoTools } from "./tools.mjs";
 
-installHttpAuthentication(takeBearerToken());
-const [state, port, scratch, chrome, playwrightCore, outputRoot] = process.argv.slice(2);
-if (![state, scratch, chrome, playwrightCore, ...(outputRoot ? [outputRoot] : [])].every(p => p && isAbsolute(p)) ||
-    !/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error("VIDEO_CONFIGURATION_INVALID");
-
-process.chdir(state);
-const call = createVideoTools({ cache: join(dirname(state), "video-tools"), scratch, chrome, playwrightCore, outputRoot });
-const listener = createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, async (request, response) => {
-  const stop = status => { response.writeHead(status, { Connection: "close" }); response.end(); };
-  if (request.url !== "/mcp" || request.headers.host !== "127.0.0.1:" + port || request.headers.origin) return stop(403);
-  if (request.method !== "POST") return stop(405);
-  try {
-    let length = 0;
-    const chunks = [];
-    for await (const part of request) {
-      length += part.length;
-      if (length > 128 * 1024) return stop(413);
-      chunks.push(part);
-    }
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    if (!body || Array.isArray(body) || typeof body !== "object") return stop(400);
-    const server = new Server({ name: "orchestra-video-creation", version: "1.0.0" }, { capabilities: { tools: {} } });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: videoTools }));
-    server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
-      const result = await call(params.name, params.arguments, extra.signal);
-      return { content: [{ type: "text", text: JSON.stringify(result) }], ...(result.code ? { isError: true } : {}) };
-    });
-    response.once("close", () => { void server.close().catch(() => undefined); });
-    await server.connect(transport);
-    await transport.handleRequest(request, response, body);
-  } catch {
-    if (!response.headersSent) stop(400);
-    else response.end();
-  }
+serveCreationTools({
+  name: "orchestra-video-creation", cacheFolder: "video-tools", configurationError: "VIDEO_CONFIGURATION_INVALID",
+  tools: videoTools, createTools: createVideoTools,
 });
-listener.maxConnections = 16;
-listener.listen(Number(port), "127.0.0.1");
