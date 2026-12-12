@@ -1,0 +1,61 @@
+/* Keep long server URLs, localized controls and OAuth feedback inside the Settings pane. */
+.factory-settings--refined .settings-mcp__servers > li .settings-mcp__identity,
+.factory-settings--refined .settings-mcp__servers > li .settings-mcp__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.factory-settings--refined .settings-mcp__facts > span { display: inline-block; }
+.factory-settings--refined .settings-mcp__state {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--o-reading-muted);
+  font-size: 12px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-mcp__servers p.settings-mcp__endpoint {
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-mcp__actions button.settings-mcp__remove {
+  margin-inline-start: auto;
+  color: color-mix(in srgb, var(--o-danger) 76%, var(--o-reading-ink));
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__group { margin-top: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__group > h3 { margin-bottom: 6px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__group > [role] { margin-bottom: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__group > p.settings-mcp__intro { margin: 0 0 12px; }
+.factory-settings--refined .settings-mcp .settings-mcp__oauth > label,
+.factory-settings--refined .settings-mcp .factory-settings__provider-form > :is(h4, [role]) {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.factory-settings--refined .settings-mcp .factory-settings__provider-form :is(div, label, input, select, p) { min-width: 0; }
+.factory-settings--refined .settings-mcp div.settings-mcp__oauth > p { flex-basis: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 14px;
+  margin-top: 6px;
+  border-top: 1px solid var(--settings-line);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-mcp__confirm p { flex: 1 1 18rem; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-mcp__confirm button.settings-mcp__confirm-delete {
+  color: var(--o-danger);
+  border-color: currentColor;
+}
+/* Use the panel's width, including in desktops with the Settings rail open. */
+@container settings-provider (max-width: 32rem) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__list > li:has(.settings-mcp__provider-choice) { grid-template-columns: minmax(0, 1fr) auto; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__list > li > .settings-mcp__provider-choice { grid-column: 1 / -1; grid-row: auto; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-mcp .settings-mcp__list > li:has(.settings-mcp__provider-choice) > .settings-switch-button { grid-column: 2; grid-row: 1; }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-mcp__actions button.settings-mcp__remove { margin-inline-start: 0; }
+}

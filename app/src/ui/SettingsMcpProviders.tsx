@@ -1,4 +1,5 @@
 /** Provider selection and built-in launch preferences share one list, grouped by agent capability. */
+import type { ReactNode } from "react";
 import { MCP_COMPONENTS, isMcpComponentProvider, type McpComponentId, type BundledMcpSetting } from "@orchestra/schemas/wire/mcp";
 import type { McpConfiguration, McpConnection } from "../core/mcp-connection.js";
 import type { McpChangeAction } from "../client/mcp-connections.js";
@@ -6,6 +7,7 @@ import type { McpChangeAction } from "../client/mcp-connections.js";
 interface McpProviderSettingsProps {
   configuration: McpConfiguration;
   busy: boolean;
+  feedback?: ReactNode;
   onBundledChange(serverId: string, action: McpChangeAction): void;
   onSelectProvider?(componentId: McpComponentId, connectionId: string | null): void;
 }
@@ -18,7 +20,7 @@ interface ProviderRow {
 }
 
 /** Preserve the original bundled controls when connected to a service predating component providers. */
-export function SettingsMcpProviders({ configuration, busy, onBundledChange, onSelectProvider }: McpProviderSettingsProps) {
+export function SettingsMcpProviders({ configuration, busy, feedback, onBundledChange, onSelectProvider }: McpProviderSettingsProps) {
   const canSelect = configuration.componentProviders !== undefined && onSelectProvider !== undefined;
   const bundled = configuration.bundledServers ?? [];
   const rows: ProviderRow[] = canSelect
@@ -33,10 +35,11 @@ export function SettingsMcpProviders({ configuration, busy, onBundledChange, onS
     other.id !== connection.id && other.discovery.name === connection.discovery.name)
     ? `${connection.discovery.name} — ${connection.url}` : connection.discovery.name;
   return <div className="settings-mcp__group">
-    <h4 className="settings-section-title">{canSelect ? "Component providers" : "Bundled servers"}</h4>
+    <h3>{canSelect ? "Component providers" : "Bundled servers"}</h3>
     {canSelect && <p className="settings-mcp__intro">{candidates.length === 0
-      ? "These choices apply across your projects. Add or enable a server with tools to choose an alternative."
-      : "These choices apply across your projects. Agents use the tools each selected server advertises."}</p>}
+      ? "For all projects. Add or enable a server with tools to replace a built-in provider."
+      : "Choose a provider for each capability across all projects."}</p>}
+    {feedback}
     <ul className="factory-settings__provider-profiles settings-mcp__list" aria-label={canSelect ? "Component providers" : "Bundled MCP servers"}>
       {rows.map(({ id, name, component, bundled: server }) => {
         const selectedId = component && configuration.componentProviders?.[component.id];
@@ -54,7 +57,7 @@ export function SettingsMcpProviders({ configuration, busy, onBundledChange, onS
             </select>
           </div>}
           {server && useBuiltIn && <>
-            <p>{!component && "Bundled · "}{server.enabled ? (component ? "Starts when needed" : "Enabled — starts when needed") : "Disabled"}</p>
+            <p>{server.enabled ? "Starts when needed" : "Disabled"}</p>
             <button type="button" className="settings-switch-button" role="switch" aria-checked={server.enabled} aria-label={server.name} disabled={busy}
               onClick={() => onBundledChange(server.id, server.enabled ? "disable" : "enable")} />
             {server.showWindow !== undefined && <div className="settings-mcp__window">
@@ -64,8 +67,9 @@ export function SettingsMcpProviders({ configuration, busy, onBundledChange, onS
                 aria-labelledby={`${server.id}-window`} disabled={busy} onClick={() => onBundledChange(server.id, server.showWindow ? "hideWindow" : "showWindow")} />
             </div>}
           </>}
+          {!useBuiltIn && !unavailable && <p>Saved server</p>}
           {unavailable && <small className="settings-mcp__hint">Choose another provider or restore the built-in to use this capability.</small>}
-          {component?.id === "memory" && <small className="settings-mcp__hint">Agents send memory queries and notes to the selected provider. Existing notes stay with their provider. Task and chat history stay in Orchestra.</small>}
+          {component?.id === "memory" && <small className="settings-mcp__hint">New notes and queries go to this provider. Existing notes stay with their original provider. Task and chat history stay in Orchestra.</small>}
         </li>;
       })}
     </ul>

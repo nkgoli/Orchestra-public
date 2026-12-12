@@ -1,6 +1,8 @@
 # Settings
 
-Open Settings with **Edit → Settings…**. The tabs are grouped by what they affect. Type in the search box to find a tab by what it controls, and press **Escape** to leave Settings.
+Open Settings with **Edit → Settings…**. The tabs are grouped by what they affect. In a narrow window, use the category picker below the search box.
+
+Press **Ctrl+F** to search. Try `dark mode` or look up a bundled tool by name or version. Press **Enter** to move to the selected category. While typing, **Escape** clears the search first. Press it again to leave Settings.
 
 Tabs in the **Project** group act on the project that's open. With no project selected, they ask you to select one. The agent tabs appear once the local service is running.
 
@@ -13,6 +15,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | | [Limits](#limits) | Adjust retries, timeouts, sizes and how much the agents see. |
 | | [Remote machines](#remote-machines) | Pair other computers so their agents can run Tasks. |
 | Project | [Own tools](#own-tools) | Choose which of the agents' own servers and connectors this project allows. |
+| | [Tool approvals](#tool-approvals) | Manage automatic tool approvals for this project. |
 | | [Checks](#checks) | Set commands, such as tests, lint or build, that run on every result. |
 | | [Project GitHub](#project-github) | Inspect the project's local Git source and connect it to GitHub. |
 | Application | [Phone access](#phone-access) | Use Project Chat from your phone through your own Orchestra server. |
@@ -31,7 +34,7 @@ This is where agents get their models. Every runtime you choose in [Team setup](
 - **Sign in.** Claude Code and Codex sign in from their cards with their own sign-in flow, which opens in your browser. Nothing from the sign-in page reaches Orchestra.
 - **Anthropic API account.** The Claude Code card has a second sign-in, for agents whose **Billing** is **Anthropic API**. **Sign in for API billing** opens Claude Code's own Anthropic Console sign-in, and usage is billed to that Console account. Your usual Claude Code sign-in stays as it is. After **Sign out**, agents billed to the API stop until you sign in again. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code).
 - **Plan usage.** The Claude Code and Codex cards show each of your plan's usage windows, such as **5-hour window**, **Weekly** or **Weekly, Opus**. Each one shows how much is used and when it resets. **Limit reached** means the account can't do more work in that window until it resets. When the card says extra usage is in use, further work is billed beyond your plan. Claude Code reports these numbers with its replies on a Claude plan, and Codex when Orchestra checks its sign-in. The meters appear after the first report and start empty when Orchestra restarts. Orchestra only shows them; it never pauses work or switches billing because of them.
-- **Add provider account** connects an OpenAI-compatible API. Choose a well-known API, whose base URL is filled in, or **Other OpenAI-compatible API**. Enter an **Account name**, then select **Add account & API key**. You type the key into a native Windows prompt, never into the app window. Orchestra then shows three steps as they run: it saves the key, tests the API and lists its models, then adds the account to your agents.
+- Under **Provider accounts**, select **Add account** to connect an OpenAI-compatible API. Choose a well-known API, whose base URL is filled in, or **Other OpenAI-compatible API**. Enter an **Account name**, then select **Add account & API key**. You type the key into a native Windows prompt, never into the app window. Orchestra then shows three steps as they run: it saves the key, tests the API and lists its models, then adds the account to your agents.
 - **Models.** For each provider, choose which models are offered for new agents, pick the **Default for new selections**, and select **Save models**. Ollama shows **Optional benchmarks**. Their results are information only; you can choose any model without one.
 - **Replace key** and **Remove** change or delete an account.
 
@@ -41,7 +44,7 @@ Keys are stored in Windows Credential Manager. See [Team and models](../guides/t
 
 - **Component providers** lets you select a built-in or a connected server for each capability. Provider changes apply across projects immediately, including running agent sessions. See [Replace a built-in component](../guides/tools-and-mcp.md#replace-a-built-in-component).
 - Each selected bundled server has an on/off switch for its next project start or resume. Playwright also has **Show browser windows**. Its browser runs hidden by default.
-- **Your servers** are HTTP MCP servers you add with **Add MCP**. A server can use an API key (**Add API key** opens the secure prompt) or a browser sign-in (**Sign in**; **Open sign-in again** if you closed that window). **Discover and save** connects and lists the server's tools. **Edit** changes a server.
+- **Your servers** are HTTP MCP servers you add with **Add MCP**. A server can use an API key (**Add API key** opens the secure prompt) or a browser sign-in (**Sign in**; **Open sign-in again** if you closed that window). **Discover and save** connects and lists the server's tools. **Edit** changes a server. Use its switch to disable it temporarily. To remove it, select **Delete**, check the server name and select **Delete connection**.
 
 See [Tools and MCP](../guides/tools-and-mcp.md) and [Bundled tools](bundled-tools.md).
 
@@ -61,7 +64,7 @@ When a Task pauses at its budget, its card says so. Raise the limit if the Task 
 
 ## Limits
 
-28 limits for retries, time, what the agents see, files, capacity and logs, each with its default and range. Another 99 live in `limits.json`. See the [Limits reference](limits.md).
+Use **Filter limits by keyword** to find editable limits. While editing a limit, **Ctrl+F** focuses this filter. Your edits stay in the form when you filter the list. Use the hidden edits button to review any changes outside the filter. **Save** applies all edits, including hidden ones. **Discard** restores the saved values. See the [Limits reference](limits.md) for defaults, ranges and additional settings in `limits.json`.
 
 ## Remote machines
 
@@ -74,6 +77,10 @@ Pair another Windows computer so its installed agents can run Tasks for this one
 ## Own tools
 
 Claude Code and Codex can bring MCP servers and connectors from their own settings. This tab lists them for the open project, and you choose which ones the project allows. Select **Save**.
+
+## Tool approvals
+
+**Approve for me** automatically approves eligible tool requests from all agents in the open project. It covers pending requests and future Tasks, even after a restart. You can also change it in **Project Chat** next to **+**. Release approvals stay separate.
 
 ## Checks
 
@@ -98,7 +105,7 @@ Enter your Orchestra server's address and select **Save address**. Add the enrol
 
 ## General
 
-Lists the installed components and their versions, grouped as **Agent core**, **Browser automation**, **Code intelligence**, **Desktop control** and **Bundled runtime**.
+Lists the versions bundled with Orchestra, grouped as **Agent core**, **Browser automation**, **Code intelligence**, **Desktop control** and **Bundled runtime**.
 
 If the agent tools aren't installed, select **Install agent tools**, or **Use downloaded packs…** to install from packs you've already downloaded. After a failure, **Try again** appears.
 

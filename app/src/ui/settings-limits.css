@@ -1,5 +1,20 @@
 /* File: app/src/ui/settings-limits.css. ADR-327: the Limits panel in Settings; Checks and Own tools reuse its form and groups. */
 
+/* Keep the duplicate token form available without pushing all the other limits below it. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__filter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__filter span {
+  color: var(--o-reading-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__filter input { min-width: 0; width: 100%; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__budget > summary { font-weight: 600; }
+
 /* P10SETTINGSDESIGN-01: each group is a card of rows: the limit's words on the left, its value on the right. */
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__form { display: grid; gap: 18px; }
 .factory-dialog.factory-settings.factory-settings--refined fieldset.settings-limits__group { gap: 0; padding-block: 18px 6px; }
@@ -13,12 +28,25 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__range { color: color-mix(in srgb, var(--o-reading-muted) 78%, transparent); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__range { color: var(--o-reading-muted); font-variant-numeric: tabular-nums; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__range[role="alert"] { color: var(--o-danger); }
-.factory-dialog.factory-settings.factory-settings--refined .settings-limits__field { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.factory-dialog.factory-settings.factory-settings--refined .settings-limits__field > span { min-width: 68px; color: var(--o-reading-muted); font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__field {
+  display: grid;
+  align-self: start;
+  grid-template-columns: minmax(0, 96px) minmax(0, 104px);
+  align-items: center;
+  gap: 4px 8px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__field input.settings-number { width: 100%; min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__field > span { color: var(--o-reading-muted); font-size: 13px; overflow-wrap: anywhere; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__row[data-edited] input[aria-invalid="false"] {
+  background: color-mix(in srgb, var(--o-focus) 7%, var(--settings-field));
+  border-color: var(--o-focus);
+}
 /* Use default appears once a value moves off its default. */
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__field button.settings-limits__default {
+  grid-column: 1 / -1;
+  justify-self: start;
   min-height: 28px;
   padding: 4px 8px;
   border-color: transparent;
@@ -28,7 +56,7 @@
   font-size: 12px;
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__field button.settings-limits__default:hover:not(:disabled) { border-color: transparent; background: var(--settings-hover); color: var(--o-reading-ink); }
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__field button.settings-limits__default:disabled { visibility: hidden; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__field button.settings-limits__default:disabled { display: none; }
 
 /* Save sits under the cards and floats in view while changes wait. */
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
@@ -46,11 +74,17 @@
 :root[data-theme="dark"] .factory-dialog.factory-settings.factory-settings--refined .settings-limits__actions[data-pending="true"] { box-shadow: 0 8px 28px rgb(0 0 0 / 45%); }
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__actions > span { color: var(--o-reading-muted); font-size: 12.5px; }
 
-/* limits.json: what the file sets, read only. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits .settings-limits__actions[data-pending="true"] { justify-content: flex-end; gap: 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits .settings-limits__actions > :is(span, p) { margin-right: auto; }
+
+/* limits.json: keep all four columns legible in a narrow window. */
+.factory-dialog.factory-settings.factory-settings--refined :is(.settings-limits__file, .settings-limits__file-list) { min-width: 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__table { overflow-x: auto; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__table:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-limits__file { gap: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__file > button { justify-self: start; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__file ul { margin: 4px 0 0; padding-left: 20px; color: var(--o-reading-ink); }
-.factory-dialog.factory-settings.factory-settings--refined .settings-limits__file-list table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-limits__file-list table { width: 100%; min-width: 540px; margin-top: 10px; border-collapse: collapse; font-size: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__file-list :is(th, td) {
   padding: 9px 8px;
   border-top: 1px solid var(--settings-line);
@@ -63,6 +97,12 @@
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__file-list tbody th { font-weight: 600; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-limits__file-list tbody th > small { display: block; margin-top: 2px; color: var(--o-reading-muted); font-weight: 400; }
 
-@media (max-width: 640px) {
-  .factory-dialog.factory-settings.factory-settings--refined .settings-limits__field { justify-content: flex-start; }
+@container settings-provider (max-width: 560px) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-limits__field :is(input, button) { scroll-margin-bottom: 76px; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-limits__row.settings-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-limits .settings-limits__actions[data-pending="true"] { padding: 10px; }
+  .factory-dialog.factory-settings.factory-settings--refined .settings-limits .settings-limits__actions > span { flex-basis: 100%; }
+}
+@container settings-provider (max-width: 340px) {
+  .factory-dialog.factory-settings.factory-settings--refined .settings-limits__filter { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }

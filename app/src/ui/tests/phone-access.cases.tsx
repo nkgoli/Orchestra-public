@@ -72,6 +72,19 @@ const sheet = async (props: Partial<Parameters<typeof PhoneAccessSheet>[0]> & { 
 
 /** Exercise phone access inside the factory-workspace-settings scenario. */
 export async function verifyPhoneAccessContract(): Promise<void> {
+  await assertUICase("UI-157: a failed Settings read can be retried without saving or starting phone access", async () => {
+    const phone = client({}, off());
+    phone.load.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => root.render(<SettingsPhoneAccess client={phone} />));
+    expect(container.querySelector("[role=alert]")?.textContent).toContain("could not be loaded");
+    await click("Try again");
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    expect(container.querySelector<HTMLInputElement>('input[type="url"]')?.value).toBe("https://chat.example.com");
+    expect(phone.load).toHaveBeenCalledTimes(2);
+    expect(phone.saveSettings).not.toHaveBeenCalled();
+    expect(phone.turnOn).not.toHaveBeenCalled();
+  }, { before: [mount], after: [unmount] });
+
   await assertUICase("ADR-368/NFR-SEC-001: Settings saves the server address and keeps only the key's vault reference, replacing then deleting the old key", async () => {
     const empty: RemoteChatAccessView = { version: 0, keyStorage: "available", access: { state: "off" } };
     const withAddress = { ...empty, version: 1, gatewayOrigin: "https://chat.example.com" };

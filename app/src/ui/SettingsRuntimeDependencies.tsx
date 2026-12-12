@@ -103,8 +103,10 @@ export const RUNTIME_DEPENDENCY_GROUPS: readonly RuntimeDependencyGroup[] = [
 /** Observe installation status once per supplied port, then follow the native setup (ADR-329); the pack list below is the rest of the page. */
 function SettingsRuntimeDependenciesView({
   runtimeDependencies,
+  matchingPacks,
 }: {
   readonly runtimeDependencies?: RuntimeDependenciesPort;
+  readonly matchingPacks?: readonly string[];
 }) {
   const [observation, setObservation] = useState<RuntimeDependencyObservation>();
   const [observationFailed, setObservationFailed] = useState(false);
@@ -181,6 +183,7 @@ function SettingsRuntimeDependenciesView({
           <details
             className="settings-runtime-dependencies__pack"
             key={group.id}
+            open={matchingPacks?.includes(group.id)}
           >
             <summary title={group.artifact === undefined ? group.detail : `${group.detail} Installer artifact: ${group.artifact}.`}>
               <span className="settings-runtime-dependencies__pack-icon">

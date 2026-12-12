@@ -4,13 +4,13 @@
    Every rule is scoped to the refined Settings workspace so the older dialog rules underneath stay inert. */
 
 /* Text: quiet paragraphs, ink headings, no stray body sizes. */
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel { color: var(--o-reading-ink); font-size: 13px; line-height: 1.5; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel { color: var(--o-reading-ink); font-size: 14px; line-height: 1.5; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(h3, h4, h5) {
   min-width: 0;
   margin: 0;
   color: var(--o-reading-ink);
   font-family: var(--o-font-text);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -.01em;
@@ -21,10 +21,10 @@
   max-width: 72ch;
   margin: 0;
   color: var(--o-reading-muted);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.55;
 }
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(small, .settings-row__help) { color: var(--o-reading-muted); font-size: 12px; line-height: 1.5; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel :is(small, .settings-row__help) { color: var(--o-reading-muted); font-size: 13px; line-height: 1.5; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel strong { color: var(--o-reading-ink); font-weight: 600; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .eyebrow {
   margin: 0 0 5px;
@@ -64,6 +64,20 @@
   color: var(--o-reading-ink);
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__providers { container: settings-provider / inline-size; }
+
+.factory-dialog.factory-settings.factory-settings--refined .settings-read-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px;
+  border: 1px solid var(--settings-line);
+  border-radius: 12px;
+  background: var(--settings-card);
+}
+.factory-dialog.factory-settings.factory-settings--refined .settings-read-error p { color: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-token-budget .settings-subsection details[open] p { margin-block: 8px; }
 
 /* Intro and section headers: words on the left, the section's action on the right. */
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__provider-header {
@@ -133,7 +147,7 @@
 .factory-dialog.factory-settings.factory-settings--refined :is(.settings-card, .settings-limits__group) > :is(legend + .settings-row, .settings-row:first-child),
 .factory-dialog.factory-settings.factory-settings--refined :is(.settings-card, .settings-limits__group) > legend + :is(ul, ol) > .settings-row:first-child { padding-top: 4px; border-top: 0; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-row__text { display: grid; gap: 3px; min-width: 0; }
-.factory-dialog.factory-settings.factory-settings--refined .settings-row__label { color: var(--o-reading-ink); font-size: 13.5px; font-weight: 550; line-height: 1.4; overflow-wrap: anywhere; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-row__label { color: var(--o-reading-ink); font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-row__help { max-width: 62ch; }
 
 /* Switches: a checkbox drawn as an on/off track, its native semantics kept. */
@@ -167,10 +181,25 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 24%);
   transition: transform 140ms ease, background-color 140ms ease;
 }
-.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"]) { background: var(--o-reading-ink); }
+.factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"]) { background: var(--settings-emphasis); }
 .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"])::before { transform: translateX(16px); background: var(--o-reading-rail); }
 .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button):disabled { cursor: not-allowed; opacity: .45; }
 .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+
+@media (forced-colors: active) {
+  .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button) { border: 1px solid ButtonText; }
+  .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch, .settings-switch-button)::before { top: 1px; left: 1px; background: ButtonText; }
+  .factory-dialog.factory-settings.factory-settings--refined :is(input[type="checkbox"].settings-switch:checked, .settings-switch-button[aria-checked="true"])::before { background: Highlight; }
+}
+
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__heading { display: flex; gap: 10px; align-items: center; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__heading label { flex: 1; font-size: 16px; font-weight: 600; cursor: pointer; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__heading span { color: var(--o-reading-muted); font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__heading:has(:checked) span { color: var(--settings-emphasis); font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval p { max-width: none; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval .settings-approval__shortcut { padding-top: 14px; border-top: 1px solid var(--settings-line); font-size: 13px; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__scope { padding: 8px 3px 0; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-approval__scope ul { display: grid; gap: 5px; margin: 9px 0 0; padding-left: 1.25em; color: var(--o-reading-muted); }
 
 /* Buttons: one secondary style, a filled primary, and quiet text or icon buttons. */
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel button:not(
@@ -336,6 +365,8 @@
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack + .settings-runtime-dependencies__pack { border-top: 1px solid var(--settings-line); }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack > summary { min-height: 52px; padding: 10px 16px 10px 14px; border-radius: 0; gap: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack > summary:hover { background: var(--settings-hover); }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack[open] .settings-runtime-dependencies__pack-icon { color: var(--settings-emphasis); background: var(--o-reading-selected); }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-runtime-dependencies__pack summary:focus-visible { outline-offset: -3px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-icon {
   width: 30px;
   height: 30px;
@@ -343,7 +374,7 @@
   background: var(--o-reading-bg);
   color: var(--o-reading-ink);
 }
-.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-copy strong { color: var(--o-reading-ink); font-size: 13.5px; font-weight: 600; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-copy strong { color: var(--o-reading-ink); font-size: 14px; font-weight: 600; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-meta { color: var(--o-reading-muted); font-size: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies__pack-detail { padding: 6px 18px 10px 58px; border-top: 1px solid var(--settings-line); background: color-mix(in srgb, var(--o-reading-bg) 45%, var(--settings-card)); }
 .factory-dialog.factory-settings.factory-settings--refined .settings-runtime-dependencies .settings-runtime-dependencies__list > div { padding: 8px 0; border-top-color: var(--settings-line); }

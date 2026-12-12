@@ -31,7 +31,7 @@ import { LimitSettingsClient } from "../client/limit-settings.js";
 import { SettingsLimits } from "./SettingsLimits.js";
 import { SupportBundleClient } from "../client/support-bundles.js";
 import { SettingsSupportBundle } from "./SettingsSupportBundle.js";
-import { SettingsRuntimeDependencies } from "./SettingsRuntimeDependencies.js";
+import { RUNTIME_DEPENDENCY_GROUPS, SettingsRuntimeDependencies } from "./SettingsRuntimeDependencies.js";
 import { ProjectGitHubClient } from "../client/project-github.js";
 import { SettingsProjectGitHub } from "./SettingsProjectGitHub.js";
 import { ProjectGitUpstreamClient } from "../client/project-git-upstream.js";
@@ -123,13 +123,32 @@ function keepSettingsTabFocus(event: KeyboardEvent<HTMLDivElement>): void {
   }
 }
 
-/** An inert sketch of the workspace in one palette; it shows a theme, not product state. */
+/** A miniature of the workspace, drawn in the same coordinates for both halves of Match system. */
 function ThemePreviewSketch() {
-  return <>
-    <span className="factory-settings__preview-top"><i /><i /><i /></span>
-    <span className="factory-settings__preview-side"><i /><i /><i /><i /></span>
-    <span className="factory-settings__preview-page"><i /><i /><i /><span><i /><i /></span></span>
-  </>;
+  return <svg viewBox="0 0 220 142" focusable="false" aria-hidden="true">
+    <path fill="var(--preview-hills)" d="M0 46Q46 70 120 38T220 4V142H0Z" />
+    <path fill="var(--preview-forest)" d="M0 119Q58 74 126 97T220 66V142H0Z" />
+    <g className="factory-settings__preview-window">
+      <rect x="20" y="20" width="180" height="104" rx="7" fill="var(--preview-page)" />
+      <path d="M27 20H65V124H27Q20 124 20 117V27Q20 20 27 20" fill="var(--preview-rail)" />
+      <g fill="var(--preview-ink)" opacity=".5">
+        <circle cx="29" cy="29" r="1.7" /><circle cx="35" cy="29" r="1.7" /><circle cx="41" cy="29" r="1.7" />
+      </g>
+      <rect x="25" y="41" width="35" height="10" rx="3" fill="var(--preview-tint)" />
+      <path d="M30 46H53M30 58H49M30 69H52M30 80H46" stroke="var(--preview-ink)" strokeWidth="2.5" strokeLinecap="round" opacity=".54" />
+      <rect x="125" y="33" width="63" height="16" rx="6" fill="var(--preview-tint)" />
+      <circle cx="82" cy="62" r="5" fill="var(--preview-accent)" />
+      <path d="M82 58Q82 62 78 62Q82 62 82 66Q82 62 86 62Q82 62 82 58" fill="var(--preview-page)" />
+      <g stroke="var(--preview-ink)" strokeLinecap="round" strokeWidth="3">
+        <path d="M94 62H131" />
+        <path d="M133 41H173M94 71H179M94 79H154" opacity=".44" />
+      </g>
+      <rect x="77" y="94" width="111" height="19" rx="6" fill="var(--preview-rail)" stroke="var(--preview-tint)" />
+      <path d="M83 104H89M86 101V107" stroke="var(--preview-ink)" />
+      <circle cx="178" cy="103.5" r="5" fill="var(--preview-ink)" />
+      <path d="M178 106V101M176 103L178 101L180 103" stroke="var(--preview-rail)" fill="none" />
+    </g>
+  </svg>;
 }
 
 /**
@@ -181,6 +200,7 @@ function FactoryWorkspaceSettingsView({
   const agentTools = useMemo(() => providerAccountBootstrap === undefined ? undefined : new ProjectAgentToolsClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const phoneAccess = useMemo(() => providerAccountBootstrap === undefined ? undefined : new RemoteChatAccessClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const [searchQuery, setSearchQuery] = useState("");
+  const categoryPicker = useRef<HTMLSelectElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const contentPane = useRef<HTMLDivElement>(null);
   const tabElements = useRef<Array<HTMLButtonElement | null>>([]);
@@ -192,23 +212,23 @@ function FactoryWorkspaceSettingsView({
       id: "personalization",
       label: "Personalization",
       group: "Personal",
-      summary: "Appearance and behavior on this device.",
-      searchTerms: "personalization appearance theme light dark",
+      summary: "Follow your device’s theme or choose a fixed appearance.",
+      searchTerms: "personalization appearance editor theme light dark mode colors system",
     },
     ...(hasAgentSettings
       ? [{
           id: "agents",
           label: "Agents",
           group: "Agents & tools",
-          summary: "AI providers, models, and installed agent tools.",
-          searchTerms: "agents providers accounts ollama cloud api acp local models default runtime installed tools",
+          summary: "Connect your AI providers and manage their models.",
+          searchTerms: "agents providers accounts ollama cloud api key acp local models default runtime installed tools codex claude openrouter copilot muse",
         } satisfies SettingsTab, { id: "mcp", label: "MCP", group: "Agents & tools",
-          summary: "Choose providers for agent capabilities and manage connected servers.", searchTerms: "mcp tools servers connections endpoint http components providers memory desktop" } satisfies SettingsTab,
+          summary: "Choose which servers provide tools to your agents.", searchTerms: "mcp tools servers connections endpoint http components providers memory desktop supabase render oauth api key" } satisfies SettingsTab,
         { id: "token-budget", label: "Token budget", group: "Agents & tools",
-          summary: "Token budgets and model request limits for agents.", searchTerms: "token budget limit usage spend cost pause continue model requests turns" } satisfies SettingsTab,
+          summary: "Control how many tokens and model requests agents can use.", searchTerms: "token budget limit usage spend cost pause continue model requests turns" } satisfies SettingsTab,
         // ADR-327: retries, timeouts, sizes and context the human may adjust.
         { id: "limits", label: "Limits", group: "Agents & tools",
-          summary: "Retries, timeouts, sizes and how much the agents see.",
+          summary: "Adjust retries, timeouts, file sizes and context limits.",
           searchTerms: "limits tokens budget model requests retries timeout time size attachments context subagents parallel turns preview git logs limits.json" } satisfies SettingsTab]
       : []),
     ...(hasRemoteSettings
@@ -216,18 +236,18 @@ function FactoryWorkspaceSettingsView({
           id: "remote-machines",
           label: "Remote machines",
           group: "Agents & tools",
-          summary: "Pair and supervise computers that can run agents.",
+          summary: "Use agents from another Orchestra computer or share this one.",
           searchTerms: "remote machines computers pairing sharing workers",
         } satisfies SettingsTab]
       : []),
     // ADR-346: the MCP servers and connectors Codex and Claude bring from their own settings, per project.
     ...(hasAgentSettings
       ? [{ id: "own-tools", label: "Own tools", group: "Project",
-          summary: "Servers and connectors the agents bring from their own settings, and which this project allows.",
+          summary: "Choose which of your agents’ own tools they can use in this project.",
           searchTerms: "own tools mcp servers connectors plugins allow block claude codex agents" } satisfies SettingsTab,
         { id: "tool-approvals", label: "Tool approvals", group: "Project",
-          summary: "Choose whether agents can use eligible tools automatically during Tasks in this project.",
-          searchTerms: "approve for me approve for this project auto-approval permission prompts allow deny" } satisfies SettingsTab]
+          summary: "Control automatic approvals for tools used during Tasks.",
+          searchTerms: "approve for me approve for this project auto-approval permissions prompts allow deny automatic" } satisfies SettingsTab]
       : []),
     // ADR-344: the commands that run on every submitted result of the current project.
     {
@@ -254,33 +274,39 @@ function FactoryWorkspaceSettingsView({
       id: "general",
       label: "General",
       group: "Application",
-      summary: "Installed components.",
-      searchTerms: "general application dependencies versions runtime packs installed tools",
+      summary: "Check bundled tool versions and manage installation.",
+      searchTerms: "general application dependencies versions runtime packs installed tools components repair",
     },
     {
       id: "data-support",
       label: "Data & support",
       group: "Application",
-      summary: "Backups, project data, diagnostics, and support bundles.",
+      summary: "Manage project data and export diagnostics for support.",
       searchTerms: "data support backup restore import export diagnostics",
     },
   ], [hasAgentSettings, hasRemoteSettings, phoneAccess]);
-  const normalizedSearch = searchQuery.trim().toLocaleLowerCase();
-  const visibleTabs = useMemo(
-    () => normalizedSearch.length === 0
-      ? tabs
-      : tabs.filter((tab) =>
-          `${tab.label} ${tab.summary} ${tab.searchTerms}`
-            .toLocaleLowerCase()
-            .includes(normalizedSearch),
-        ),
-    [normalizedSearch, tabs],
-  );
+  const searchWords = useMemo(() => searchQuery.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean), [searchQuery]);
+  // Find a bundled tool by name or version without a new inventory read.
+  const matchingPacks = useMemo(() => searchWords.length === 0 ? [] : RUNTIME_DEPENDENCY_GROUPS
+    .filter((group) => group.dependencies.some((item) => {
+      const text = `${group.title} ${item.name} ${item.version}`.toLocaleLowerCase();
+      return searchWords.every((word) => text.includes(word));
+    })).map((group) => group.id), [searchWords]);
+  const visibleTabs = useMemo(() => searchWords.length === 0 ? tabs : tabs.filter((tab) => {
+    if (tab.id === "general" && matchingPacks.length > 0) return true;
+    const text = `${tab.label} ${tab.summary} ${tab.searchTerms}`.toLocaleLowerCase();
+    return searchWords.every((word) => text.includes(word));
+  }), [matchingPacks, searchWords, tabs]);
+  const groups = SETTINGS_GROUPS.map(group => ({ group, items: visibleTabs.filter(tab => tab.group === group) }));
   const active = tabs.find((tab) => tab.id === activeTab) ?? tabs[0]!;
 
   useEffect(() => {
     if (contentPane.current !== null) contentPane.current.scrollTop = 0;
   }, [active.id]);
+
+  useEffect(() => {
+    tabElements.current[tabs.indexOf(active)]?.scrollIntoView?.({ block: "nearest" });
+  }, [active, tabs, visibleTabs]);
 
   useEffect(() => {
     if (visibleTabs.length > 0 && !visibleTabs.some((tab) => tab.id === activeTab)) {
@@ -311,7 +337,22 @@ function FactoryWorkspaceSettingsView({
   };
 
   return (
-    <div onKeyDown={keepSettingsTabFocus}>
+    <div onKeyDown={(event) => {
+      if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        event.stopPropagation();
+        // Category search can unmount an editor. Prefer its own filter while editing.
+        const pane = contentPane.current;
+        const local = event.target instanceof Element && pane?.contains(event.target)
+          ? pane.querySelector<HTMLInputElement>("[data-settings-find]")
+          : null;
+        const search = local ?? searchInput.current;
+        search?.focus();
+        search?.select();
+        return;
+      }
+      keepSettingsTabFocus(event);
+    }}>
     <SelectionSheet title="Settings" className="factory-settings-sheet" onClose={onClose}>
       <section
         className="factory-dialog factory-settings factory-settings--refined"
@@ -324,7 +365,6 @@ function FactoryWorkspaceSettingsView({
           </button>
           <div className="factory-settings__brand">
             <h1 id="factory-settings-title">Settings</h1>
-            <p>Make Orchestra your own.</p>
           </div>
           <label className="factory-settings__search">
             <FactoryIcon name="search" size={14} />
@@ -333,24 +373,50 @@ function FactoryWorkspaceSettingsView({
               ref={searchInput}
               type="search"
               value={searchQuery}
-              placeholder="Search categories"
+              placeholder="Find a setting"
+              aria-keyshortcuts="Control+f Meta+f"
               onChange={(event) => setSearchQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Escape" || searchQuery.length === 0) return;
-                event.preventDefault();
-                event.stopPropagation();
-                setSearchQuery("");
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Escape" && searchQuery.length > 0) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearchQuery("");
+                } else if ((event.key === "ArrowDown" || event.key === "Enter") && visibleTabs.length > 0) {
+                  event.preventDefault();
+                  const picker = categoryPicker.current;
+                  if (picker && picker.getClientRects().length > 0) picker.focus();
+                  else tabElements.current[tabs.indexOf(active)]?.focus();
+                }
               }}
             />
+            {!searchQuery && <kbd aria-hidden="true">Ctrl F</kbd>}
           </label>
-          {visibleTabs.length === 0 ? <p className="factory-settings__search-empty">No categories found.</p> : <nav
+          <span className="sr-only" role="status">
+            {searchWords.length > 0 && visibleTabs.length > 0 && `${visibleTabs.length} matching ${visibleTabs.length === 1 ? "category" : "categories"}`}
+          </span>
+          {visibleTabs.length > 0 && <>
+          <select
+            ref={categoryPicker}
+            aria-label="Settings category"
+            className="factory-settings__category-picker"
+            value={active.id}
+            onChange={(event) => {
+              const selected = visibleTabs.find((tab) => tab.id === event.target.value);
+              if (selected) setActiveTab(selected.id);
+            }}
+          >
+            {groups.map(({ group, items }) => items.length > 0 && <optgroup key={group} label={group}>
+              {items.map(tab => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+            </optgroup>)}
+          </select>
+          <nav
             className="factory-settings__tabs"
             role="tablist"
             aria-label="Settings categories"
             aria-orientation="vertical"
           >
-            {SETTINGS_GROUPS.map((group, groupIndex) => {
-              const groupTabs = visibleTabs.filter((tab) => tab.group === group);
+            {groups.map(({ group, items: groupTabs }, groupIndex) => {
               if (groupTabs.length === 0) return null;
               const groupId = `factory-settings-group-${groupIndex}`;
               // A tab list holds only tabs: the group's heading shows, and each of its tabs carries it as its description.
@@ -379,7 +445,8 @@ function FactoryWorkspaceSettingsView({
                 })}
               </div>;
             })}
-          </nav>}
+          </nav>
+          </>}
         </aside>
         <div className="factory-settings__content" ref={contentPane}>
           <div className="factory-settings__content-inner">
@@ -387,7 +454,7 @@ function FactoryWorkspaceSettingsView({
               <section className="factory-settings__no-results" aria-live="polite">
                 <FactoryIcon name="search" size={20} />
                 <h2>No categories found</h2>
-                <p>Try “appearance”, “agents”, or “data”.</p>
+                <p>Try a theme, tool name or category, such as “dark mode” or “backups”.</p>
                 <button type="button" onClick={() => { setSearchQuery(""); searchInput.current?.focus(); }}>Clear search</button>
               </section>
             ) : (
@@ -408,19 +475,16 @@ function FactoryWorkspaceSettingsView({
               className="factory-settings__appearance"
               aria-labelledby="factory-settings-appearance-title"
             >
-              <div>
-                <h3 id="factory-settings-appearance-title">Editor theme</h3>
-                <p>Choose the look that feels right for your workspace.</p>
-              </div>
+              <h3 id="factory-settings-appearance-title">Editor theme</h3>
               <div
                 className="factory-settings__theme-options"
                 role="radiogroup"
-                aria-label="Editor theme"
+                aria-labelledby="factory-settings-appearance-title"
               >
                 {([
-                  ["system", "Match system", "Follows your computer's light or dark setting"],
-                  ["light", "Light", "Bright, clear surfaces"],
-                  ["dark", "Dark", "A softer glow after hours"],
+                  ["system", "Match system", "Follows your device"],
+                  ["light", "Light", "Warm, light canvas"],
+                  ["dark", "Dark", "Low-light canvas"],
                 ] as const).map(([theme, label, description]) => <label className="factory-settings__theme-card" key={theme}>
                   <input
                     type="radio"
@@ -444,7 +508,7 @@ function FactoryWorkspaceSettingsView({
                   </span>
                 </label>)}
               </div>
-              <p className="factory-settings__theme-note">Theme changes apply immediately on this device.</p>
+              <p className="factory-settings__theme-note">Changes apply immediately across all projects.</p>
             </section>
             </div>
           )}
@@ -455,7 +519,7 @@ function FactoryWorkspaceSettingsView({
               role="tabpanel"
               aria-labelledby="factory-settings-tab-general"
             >
-              <SettingsRuntimeDependencies runtimeDependencies={runtimeDependencies} />
+              <SettingsRuntimeDependencies runtimeDependencies={runtimeDependencies} matchingPacks={matchingPacks} />
             </div>
           )}
           {activeTab === "token-budget" && tokenBudget && <div id="factory-settings-panel-token-budget" className="factory-settings__panel" role="tabpanel" aria-labelledby="factory-settings-tab-token-budget">
@@ -489,7 +553,9 @@ function FactoryWorkspaceSettingsView({
               role="tabpanel"
               aria-labelledby="factory-settings-tab-agents"
             >
-              {providerAccounts !== undefined && keychain !== undefined && (
+              {providerAccounts === undefined || keychain === undefined ? (
+                <section className="factory-settings__unavailable"><h3>Provider accounts</h3><p>Managing accounts requires access to the desktop credential store.</p></section>
+              ) : (
                 <SettingsProviderAccounts
                   client={providerAccounts}
                   keychain={keychain}

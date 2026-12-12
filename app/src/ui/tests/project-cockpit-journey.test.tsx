@@ -6819,7 +6819,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           await Promise.resolve();
         });
         expect(container.querySelector(".factory-settings__sidebar")).not.toBeNull();
-        expect(container.textContent).toContain("Make Orchestra your own.");
+        expect(container.querySelector(".factory-settings__sidebar h1")?.textContent).toBe("Settings");
+        expect(container.querySelector(".factory-settings__search input")?.getAttribute("aria-keyshortcuts")).toContain("Control+f");
 
         act(() => container.querySelector<HTMLButtonElement>(".factory-settings__back")!.click());
         expect(container.querySelector(".factory-settings__sidebar")).toBeNull();
