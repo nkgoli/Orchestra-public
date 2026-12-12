@@ -47,16 +47,17 @@ Thick arrows cross a boundary you control: data goes to a provider, server or co
 
 | Actor | Can | Can't |
 | --- | --- | --- |
-| **You** | Everything: send requests, author Tasks, approve, allow or deny tool requests, pause, stop, reset, change settings and limits | — |
+| **You** | Everything: send requests, author Tasks, approve, allow or deny tool requests or approve them for a whole project, pause, stop, reset, change settings and limits | — |
 | **The Agent** | File, retry, restart, accept or reject Tasks; read the project; write designs and plans; ask you questions | Decide its own phase reviews, plan changes or takeovers; change limits; act outside its tools |
-| **A subagent** | Work on its one Task: edit its paths, run commands, ask a question, report a blocker, submit a result | Create Tasks, act on another Task, or continue after its Task was handed over or redefined |
+| **A subagent** | Work on its one Task: edit its paths, run commands, ask a question, report a blocker, submit a result, start helpers for independent parts | Create Tasks, act on another Task, or continue after its Task was handed over or redefined |
+| **An Orchestra helper** | Answer a question from the excerpts it was given, or investigate or edit the files its owner selected, in an isolated folder | Submit or report on the Task, publish, share write paths with another helper, or keep working after its Task is paused |
 | **Orchestra** | Record, deliver, supervise, merge valid results and enforce limits | Invent work, choose an owner, retry an uncertain effect, or substitute a provider or model |
 
 ## Agents on your computer
 
 Agents run as your Windows user, inside the project's checkouts. Treat them like a collaborator with access to your account: connect providers and tools you trust, and keep secrets out of project files.
 
-- **Permission requests.** When a runtime asks for permission to use a tool, Orchestra shows you the tool, plus the command and working folder when provided. You choose **Allow once**, **Deny** or, when offered, **Allow this turn**, which covers the rest of that agent's Task turn. [Project approval](../guides/working-with-the-agent.md#tool-permissions) applies to eligible tool requests across Tasks and stays on until you turn it off.
+- **Permission requests.** When a runtime asks for permission to use a tool, Orchestra shows you the tool, plus the command and working folder when provided. You choose **Allow once**, **Deny** or, when offered, **Allow this turn**, which covers the rest of that agent's Task turn. [Project approval](../guides/working-with-the-agent.md#tool-permissions) applies to eligible tool requests across Tasks and stays on until you turn it off. It is recorded as your choice, stays on this computer and never travels in a project file; an imported project file that carries one is refused. Each automatic approval first checks that the request's Task and owner are still current.
 - **Process supervision.** Agent processes run in Windows job objects. Stopping a Task or closing Orchestra ends every process it started.
 - **Credential scrubbing.** The launchers of the bundled tools remove provider and Orchestra credentials from the environment before the tool's own code loads.
 - **Workspace scope.** The bundled Semgrep scans only inside the Task's workspace and refuses paths outside it.

@@ -65,9 +65,9 @@ Questions pause only the work that depends on them. Each card says what happens 
 
 ### Tool permissions
 
-In **Project Chat**, select **Approve for me** next to **+** to open the **Approve for this project** switch. A check mark beside **Approve for me** means it's on. You can also change it in **Settings → Project → Tool approvals**, even when no Task is running.
+In **Project Chat**, select **Approve for me** next to **+** to open the **Approve for this project** switch. A check mark beside **Approve for me** means it's on. You can also change it in [**Settings → Project → Tool approvals**](../reference/settings.md#tool-approvals), even when no Task is running.
 
-Project approval is off by default. Turning it on immediately approves eligible pending and future tool requests from all agents working on Tasks in this project, including the Manager when it runs a Task. It stays on across restarts and respects previous denials and turns where you stopped automatic approval. Release approvals stay with you.
+Project approval is off by default. Turning it on immediately approves eligible pending and future tool requests from all agents working on Tasks in this project, including the Agent when it runs a Task. It stays on across restarts and respects previous denials and turns where you stopped automatic approval. Release approvals stay with you.
 
 When a tool needs your permission, the request shows the tool and any command or working folder provided. Choose **Deny**, **Allow once** or, when offered, **Allow this turn**. The last option covers that agent for the rest of its current Task turn. Turning off project approval leaves existing turn approvals in place. Use **Stop auto-approval** to end one.
 

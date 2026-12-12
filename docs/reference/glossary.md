@@ -10,7 +10,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Artifact policy** | What a Task may produce: **Evidence only**, **Workspace changes** or **Project output**. |
 | **Billing** | Which account pays for a Claude Code agent's work: **Claude Code's sign-in** (the default), **Anthropic API**, **Amazon Bedrock** or **Google Vertex AI**. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code). |
 | **Bundled tools** | The tool servers that ship with Orchestra: Playwright, Chrome DevTools, Windows-MCP, Serena and Semgrep. Agents use their own tools first. See [Bundled tools](bundled-tools.md). |
-| **Check** | A command, such as a test, lint or build, that runs on every submitted result. You set checks in **Settings → Checks**. |
+| **Check** | A command, such as a test, lint or build, that runs on every submitted result. Checks run in list order unless you let one run alongside the previous check or after chosen prerequisites. You set checks in **Settings → Checks**. |
 | **Checkout** | The working copy where a request's Tasks change files, under the project's `.orchestra` folder. A request's writing Tasks share one checkout and branch. See [Workspaces and Git](../concepts/workspaces-and-git.md). |
 | **Data folder** | `%USERPROFILE%\.orchestra`, where Orchestra keeps its database, logs and delivered files. See [Data and storage](data-and-storage.md). |
 | **Deliverable** | A file a Task delivered, such as a report. Open it from **Artifacts → Deliverables**. |
@@ -24,6 +24,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Fence** | A check that refuses an out-of-date command, such as an update from a subagent whose Task was handed to someone else. |
 | **Flag** | A marker on a Task beside its state: **Waiting**, **Blocked**, **At risk** or **Stale**. See [Agents and Tasks](../concepts/agents-and-tasks.md). |
 | **Guided start** | The screens a new or imported project starts on: describe it for a mind map, give it a look, design the Home screen and then the rest, grow the feature tree and start the build. Every step can be skipped. See [Project flow](../concepts/project-flow.md#the-guided-start). |
+| **Helper** | A worker that a Task's owner starts for an independent part of its Task: its runtime's own subagents first, then up to three Orchestra helpers of its own profile. Helpers can't submit or publish; the owner checks the combined result and submits it. See [Agents and Tasks](../concepts/agents-and-tasks.md#subagent-profiles). |
 | **Input** | A file you attached to a message. Open it from **Artifacts → Inputs**. A Task that cites an input gets a copy when it starts. |
 | **Limit** | An adjustable number such as a retry count, timeout or size. 28 are in **Settings → Limits** and 99 in `limits.json`. See [Limits](limits.md). |
 | **MCP** | [Model Context Protocol](https://modelcontextprotocol.io), the protocol for servers that give agents tools. See [Tools and MCP](../guides/tools-and-mcp.md). |
@@ -35,6 +36,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Point** | Selecting one part of an HTML design's screen, or of the app running in Preview, so your next message names it for the Agent. See [Design mode](../guides/design-mode.md#point-at-part-of-a-screen). |
 | **Preview** | A managed run of the web app the team built, which you can open and try. A Task can also run its own Preview to test its work. |
 | **Profile** | A subagent profile: a name, runtime, model, an optional **Role** and optional **Profile instructions**. The Agent assigns each Task to a profile. |
+| **Project approval** | **Approve for this project**: your choice to approve eligible tool requests from every agent working on the project's Tasks, until you turn it off. Change it with **Approve for me** next to **+** in Project Chat, or in **Settings → Tool approvals**. It stays on this computer and never travels in a project file. See [Tool approvals](settings.md#tool-approvals). |
 | **Project Chat** | Your conversation with the Agent: **View → Project Chat**. |
 | **Project flow** | Mind map › Design › Plan › Code: the four steps for building something new. Every step is optional. See [Project flow](../concepts/project-flow.md). |
 | **Project output** | Files a Task delivers as the project's product rather than as source changes, kept as revisions in the data folder. |

@@ -12,7 +12,7 @@ Orchestra is a Windows desktop app. Describe what you want in chat. The **Agent*
 
 ## Why Orchestra
 
-- **One lead, many hands.** You talk to one Agent. It splits big requests into independent Tasks and spreads them across your subagent profiles, up to six at once. Give design or code review to the profile whose model is best at it.
+- **One lead, many hands.** You talk to one Agent. It splits big requests into independent Tasks and spreads them across your subagent profiles, up to six at once. Give design or code review to the profile whose model is best at it, and let each Task's owner split its own independent parts among helpers.
 - **Your models, your accounts.** Use the agents you already have, with your own sign-ins and keys. Bill each Claude Code agent to your plan, the Anthropic API, Amazon Bedrock or Google Vertex AI, and watch your plan's usage windows. Orchestra never swaps your chosen model or provider for another.
 - **From idea to code.** Mind map › Design › Plan › Code: agree on the idea, the screens and the plan before anything is built. Or skip straight to a fix.
 - **A record that survives.** Every change is an event in a local SQLite store. Close the app or lose the connection, and the record is intact: resume the project and work continues from its last recorded state. Actions that might already have happened are never repeated blindly.

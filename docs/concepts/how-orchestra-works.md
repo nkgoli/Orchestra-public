@@ -43,7 +43,7 @@ This division is why Orchestra can recover from failures without guessing. Every
 
 1. **You send a message** in **Project Chat**. Orchestra records it before anything else happens.
 2. **The Agent takes a turn.** It can reply directly, or file one or more Tasks. Each Task has a goal, the profile that owns it, what "done" means, the checks to show and, for parallel work, the files it may change.
-3. **Orchestra starts a subagent for each ready Task**, up to six at once by default. Each one works in a checkout of your project.
+3. **Orchestra starts a subagent for each ready Task**, up to six at once by default. Each one works in a checkout of your project, and can split independent parts of its Task among [helpers](agents-and-tasks.md#subagent-profiles).
 4. **The subagent submits its result.** Orchestra runs your project's checks and merges file changes into your branch. It closes routine Tasks; a Task that asked for review waits for the Agent's decision.
 5. **The Agent reviews the request once.** When the last Task of the request ends, Orchestra wakes the Agent, which reads the merged results. It can file one fix Task, then it tells you the outcome. If your team has a [Code reviewer](../guides/team-and-models.md#team-roles), the Agent gives it the review as that fix Task.
 

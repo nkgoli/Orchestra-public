@@ -49,8 +49,9 @@ A subagent's first prompt continues with:
 1. The instructions from its profile.
 2. The **assigned Task**: its goal, bullets, done-when, checks, paths, dependencies and artifacts.
 3. Notes from earlier attempts, if any.
-4. Any designs or inputs the Task cites, such as a screen's outline or an attached image.
-5. The repository's own rules.
+4. Earlier work it can build on: results from its dependencies and reviews, relevant saved notes and, when space remains, completed work on the same files or subject. Findings whose files changed since are withheld. See [How the next Task uses earlier work](../concepts/agents-and-tasks.md#how-the-next-task-uses-earlier-work).
+5. Any designs or inputs the Task cites, such as a screen's outline or an attached image.
+6. The repository's own rules.
 
 A retry in the same conversation sends only what changed: new attempt notes, a patch to the brief, and new images. When a runtime compacts or replaces a conversation, the next turn sends the complete prompt again.
 
@@ -63,10 +64,20 @@ Orchestra serves each role a different set of tools over MCP. A tool call is a t
 | Role | Tools (examples) |
 | --- | --- |
 | **The Agent** | `get_work`, `delegate_work`, `retry_work`, `restart_work`, `accept_work`, `request_changes`, `ask_human`, `read_project_context`, `plan_read`, `plan_propose`, `plan_edit`, `diagram_read`, `design_read`, `design_write`, `design_screen_edit`, `design_from_template`, `design_themes`, `artifact_list` |
-| **A subagent** | Its Task updates: a question, a blocker or its completion. Design, research, collaboration and image tools such as `generate_image` are added only when its Task needs them. |
+| **A subagent** | Its Task updates: a question, a blocker or its completion, and `task_helpers` to start helpers. Design, research, collaboration and image tools such as `generate_image` are added only when its Task needs them. |
 | **Both** | `take_desktop` and `release_desktop` to take turns controlling the Windows desktop |
 
 Agents use their own tools first for web search, reading pages, desktop control and Windows automation. For Orchestra component tools, agents use the [provider selected in Settings](../guides/tools-and-mcp.md#replace-a-built-in-component). The bundled servers are the defaults. See [Bundled tools](../reference/bundled-tools.md).
+
+### Helpers
+
+A Task's owner can split independent parts of its Task among helpers, and stays responsible for the whole Task:
+
+1. **Its runtime's own subagents first.** They share the owner's checkout, paths and permissions, and the provider runs them.
+2. **Orchestra helpers when those can't start the work.** `task_helpers` starts up to three, of the owner's own profile: the same model, provider and account. The owner says why the runtime's own subagents can't do it. A question goes to a reader with non-secret excerpts and no checkout. An investigation or an edit runs in an isolated folder with selected files, and a job can wait for up to two earlier jobs and receive their findings and selected edits. If one fails, the jobs waiting for it are skipped.
+3. **Another profile only when needed.** That's a configured Designer or Code reviewer, or a profile you asked for on that Task, which the Agent records.
+
+Helpers can't share write paths, submit the Task or publish. The owner reviews their patches, applies the ones it accepts, checks the combined result and submits once. Orchestra helpers count against **Subagents at once**, queued Tasks go first, and an attempt starts one batch. Pausing the Task or ending its session stops them.
 
 ## Permissions
 
@@ -75,6 +86,10 @@ When an agent wants to use a tool that needs permission, Orchestra shows the req
 - **Allow once** allows this request.
 - **Deny** refuses it.
 - **Allow this turn**, when offered, allows that agent's tool requests for the rest of its current Task turn.
+
+**Approve for this project** approves eligible tool requests from every agent working on the project's Tasks, until you turn it off. Open it with **Approve for me** next to **+** in Project Chat, or in [Settings → Tool approvals](../reference/settings.md#tool-approvals).
+
+The service lists the requests of active Tasks itself, so a decision applies even while the window shows another project or is minimized. With project approval off, an unanswered eligible request uses **Allow this turn** after your wait time. Each automatic approval first checks that the request's Task and owner are still current, and a paused Task or a new owner cancels it.
 
 Agents can't grant themselves authority. A subagent can't create Tasks, and no agent can change Orchestra's limits.
 
