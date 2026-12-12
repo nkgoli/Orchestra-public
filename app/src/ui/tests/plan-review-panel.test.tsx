@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import type { PlanReviewProjection } from "../../core/plan-review.js";
+import { ProjectIntelligence } from "../ProjectIntelligence.js";
 import { PlanReviewPanel } from "../PlanReviewPanel.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 
@@ -72,6 +73,35 @@ const review = {
 
 it("UI-157/NFR-MNT-001: plan-review-panel scenario", async () => {
   await verifyDecisionContinuity();
+  await assertUICase("shows current observations and scheduling reasons, refusing another project on refresh", async () => {
+    const connection = { instanceId: "local", serviceBaseUrl: "http://127.0.0.1:4000", serviceVersion: "1",
+      contractVersion: "1", sessionAuthorization: "test-only" };
+    const view = { projectId: "sample", observedAt: "2026-11-04T12:00:00Z", omittedFacts: 0,
+      facts: [{ topic: "architecture", standing: "recorded", source: "Overview · v3", detail: "Parser" }],
+      plan: { active: false, limit: 2, running: 0, queued: 0, omitted: 0, incomplete: false,
+        items: [{ id: "task:1", key: "T-1", title: "Export", group: "after", reason: "Requires T-2" }] } };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(view))
+      .mockResolvedValueOnce(Response.json({ ...view, projectId: "other" }));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    try {
+      const open = vi.fn();
+      await act(async () => root.render(<ProjectIntelligence connection={connection} projectId="sample" onTask={open} />));
+      expect(fetch.mock.calls[0]![0].pathname).toBe("/projects/sample/intelligence");
+      expect(container.textContent).toContain("Overview · v3");
+      expect(container.textContent).toContain("Parser");
+      const click = (name: string) => [...container.querySelectorAll("button")].find(button => button.textContent === name)!.click();
+      await act(async () => click("Execution plan"));
+      expect(container.textContent).toContain("Requires T-2");
+      expect(container.textContent).toContain("Project paused");
+      await act(async () => container.querySelector<HTMLButtonElement>(".project-intelligence__task")!.click());
+      expect(open).toHaveBeenCalledWith({ id: "task:1", key: "T-1", title: "Export" });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await act(async () => click("Refresh"));
+      expect(container.textContent).toContain("Showing the last saved view");
+      expect(container.textContent).toContain("Requires T-2");
+    } finally { vi.unstubAllGlobals(); }
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   {
     await assertUICase("shows binding, ownership, mappings, and commits only explicit human actions", async () => {
         const accept = vi.fn(async () => true);

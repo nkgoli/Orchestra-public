@@ -8,10 +8,11 @@ import { WorkspaceViewTabs, type WorkspaceView } from "./WorkspaceViewTabs.js";
  * UI-105/159/160/161: workspace controls delegate intent to their existing ports. ADR-409: the project's views are pill tabs
  * after its name, and the actions are icons whose descriptions show on hover and focus.
  */
-export default function WorkspaceToolbar({ projectName, panelOpen, workOpen, usageOpen,
+export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, workOpen, usageOpen,
   available, onTeam, onBrowser, onWork, onUsage, onPhone, onTogglePanel, view, onViewChange, onOpenMap, onOpenDesign,
   onOpenPlan, flow, planWaiting, projectSuspended = false, projectResuming = false, onResumeProject, actions = true, children }: {
   readonly projectName: string;
+  readonly onOverview?: () => void;
   readonly panelOpen: boolean;
   readonly workOpen: boolean;
   readonly usageOpen?: boolean;
@@ -43,7 +44,10 @@ export default function WorkspaceToolbar({ projectName, panelOpen, workOpen, usa
   return <header className="workspace-toolbar" aria-label="Workspace controls">
     <div className="workspace-toolbar__breadcrumb">
       <FactoryIcon name="folder" size={14} />
-      <span title={projectName}>{projectName}</span>
+      {onOverview && actions ? <button className="workspace-toolbar__overview" type="button" onClick={onOverview}
+        aria-haspopup="dialog" aria-label={"Project overview for " + projectName} title="Project health, knowledge, releases and workflows">
+        <span>{projectName}</span><FactoryIcon name="chevronDown" size={13} />
+      </button> : <span title={projectName}>{projectName}</span>}
       {projectSuspended && onResumeProject !== undefined && <button type="button"
         className="workspace-toolbar__resume" onClick={() => onResumeProject()}
         disabled={projectResuming} aria-busy={projectResuming}

@@ -687,6 +687,7 @@ export type ManagedInstalledAcpAgentRuntimeOptions = Omit<
   readonly providerRequestLimit?: () => Promise<number | null>;
   /** ADR-340: which requests that ceiling counts, from whether the token budget is on. */
   readonly providerRequestLimitScope?: () => Promise<"all" | "unreportedUsage">;
+  readonly assertProjectBudget?: (binding: AgentTaskBinding) => Promise<void>;
 };
 
 export interface InstalledRemoteAgentRoute {
@@ -1564,6 +1565,7 @@ class InstalledRemoteAwareReadiness implements CodingAgentReadinessPort {
 class ManagedRemoteAttemptSession implements PersistentCodingAgentSession {
   readonly runtimeKind: PersistentCodingAgentSessionConfig["profile"]["runtimeKind"];
   readonly #route: InstalledRemoteAgentRoute;
+  readonly #meter: Pick<ManagedInstalledAcpAgentRuntimeOptions, "assertProjectBudget" | "onUsage">;
   readonly #config: PersistentCodingAgentSessionConfig;
   readonly #publicActivity: AgentPublicActivityObserverPort | undefined;
   readonly #workingSetPolicy: TaskWorkingSetRuntimeSupervisorPolicy;
@@ -1580,7 +1582,9 @@ class ManagedRemoteAttemptSession implements PersistentCodingAgentSession {
     publicActivity: AgentPublicActivityObserverPort | undefined,
     workingSetPolicy: TaskWorkingSetRuntimeSupervisorPolicy,
     onClose: () => void,
+    meter: Pick<ManagedInstalledAcpAgentRuntimeOptions, "assertProjectBudget" | "onUsage">,
   ) {
+    this.#meter = meter;
     this.#route = route;
     this.#config = config;
     this.#publicActivity = publicActivity;
@@ -1692,6 +1696,25 @@ class ManagedRemoteAttemptSession implements PersistentCodingAgentSession {
       this.#delegate = new AgentBackendPersistentSessionFactory({
         backendId: this.#route.executionBackendId,
         backend: this.#route.backend,
+        originBudget: {
+          ...(this.#meter.assertProjectBudget ? { check: this.#meter.assertProjectBudget } : {}),
+          record: (event, model) => {
+            if (event.costUsd == null && event.inputTokens == null && event.outputTokens == null &&
+                event.cacheReadTokens == null && event.cacheWriteTokens == null && event.reasoningTokens == null) return;
+            const binding = event.binding;
+            const eventId = createHash("sha256").update(JSON.stringify([this.#route.executionBackendId,
+              binding.tenantId, binding.projectId, binding.taskId, binding.attemptId, binding.workReceiptId,
+              event.inputId, event.eventId])).digest("hex");
+            this.#meter.onUsage?.({
+              provider: runtimeAgent(this.runtimeKind), model: model ?? config.profile.target.configuredModel,
+              binding, turnId: event.inputId, eventId: `remote-usage:${eventId}`,
+              raw: { inputTokens: event.inputTokens, outputTokens: event.outputTokens, cacheReadTokens: event.cacheReadTokens,
+                cacheWriteTokens: event.cacheWriteTokens, reasoningTokens: event.reasoningTokens,
+                costUsd: event.costUsd, costProvenance: event.costProvenance, totalDurationMs: event.totalDurationMs,
+                loadDurationMs: event.loadDurationMs, promptEvalDurationMs: event.promptEvalDurationMs, evalDurationMs: event.evalDurationMs },
+            });
+          },
+        },
         workingSetPolicy: this.#workingSetPolicy,
         // ADR-395: the worker keys its conversation by the attempt, so a retry starts a new one and gets the complete prompt.
         conversationPerAttempt: true,
@@ -1793,6 +1816,7 @@ class ManagedAcpAttemptSessionFactory
         this.#options.taskWorkingSetRuntimePolicy ??
           workingSetRuntimePolicy(this.#options.limits),
         removeSession,
+        this.#options,
       );
     this.#sessions.add(session);
     if (remoteRoute !== undefined) {
@@ -2242,6 +2266,7 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
         this.#options.onUsage,
         this.#options.providerRequestLimit,
         this.#options.providerRequestLimitScope,
+        this.#options.assertProjectBudget,
         this.#options.limits,
         agent === "openrouter" ? openRouterModel?.contextWindowTokens
           : agent === "custom" ? customModel?.model.contextWindowTokens ?? this.#options.limits?.value("assumedContextWindowTokens") ?? ADJUSTABLE_LIMITS.assumedContextWindowTokens.default
@@ -2493,6 +2518,7 @@ function createManagedWorkerRoute(
           input.options.onUsage,
           input.options.providerRequestLimit,
           input.options.providerRequestLimitScope,
+          input.options.assertProjectBudget,
           input.options.limits,
         );
 
@@ -2534,6 +2560,7 @@ function createRoute(
   onUsage?: ManagedInstalledAcpAgentRuntimeOptions["onUsage"],
   providerRequestLimit?: ManagedInstalledAcpAgentRuntimeOptions["providerRequestLimit"],
   providerRequestLimitScope?: ManagedInstalledAcpAgentRuntimeOptions["providerRequestLimitScope"],
+  assertProjectBudget?: ManagedInstalledAcpAgentRuntimeOptions["assertProjectBudget"],
   limits?: ManagedInstalledAcpAgentRuntimeOptions["limits"],
   contextWindowTokens?: number | null,
   readinessProbe?: true,
@@ -2592,6 +2619,7 @@ function createRoute(
     ...(onUsage === undefined ? {} : { onUsage }),
     ...(onPlanUsage === undefined ? {} : { onPlanUsage }),
     ...(providerRequestLimit === undefined ? {} : { providerRequestLimit }),
+    ...(assertProjectBudget === undefined ? {} : { assertProjectBudget }),
     ...(providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope }),
     ...(limits === undefined ? {} : { providerRequestsPerMinute: () => limits.value("executionRequestsPerMinute") }),
     ...(limits === undefined ? {} : { turnLimits: () => acpTurnLimits(limits) }),

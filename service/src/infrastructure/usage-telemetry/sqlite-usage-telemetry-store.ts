@@ -1,6 +1,6 @@
 /** FR-COST-003/REQ-1: SQLite-backed provider usage telemetry. The table is additive via CREATE TABLE IF NOT EXISTS, matching the cockpit cache migration pattern; no destructive migration is required. */
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { USAGE_PROVIDERS, type UsageTelemetryRecord } from "../../domain/index.js";
+import { CACHE_READ_BUDGET_WEIGHT, USAGE_PROVIDERS, type UsageTelemetryRecord } from "../../domain/index.js";
 import type { UsageTelemetryStorePort } from "../../ports/index.js";
 import {
   closeDatabase,
@@ -51,6 +51,24 @@ function migrate(db: DatabaseSync): void {
     if (!present.has(name)) db.exec(`ALTER TABLE usage_telemetry ADD COLUMN ${name} ${type}`);
   }
   db.exec("CREATE INDEX IF NOT EXISTS usage_telemetry_project_task ON usage_telemetry (tenant_id, project_id, task_id, measured_at)");
+  // Keep a single row per project. AFTER INSERT counts a retained observation once, in the very same
+  // transaction, including concurrent attempts. First opt-in snapshots the totals, so older installations
+  // need no history scan or backfill. Rounding follows weightedUsageTokens per observation.
+  db.exec(`CREATE TABLE IF NOT EXISTS project_budget_totals (
+      tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, tokens INTEGER NOT NULL,
+      micro_usd INTEGER NOT NULL, unpriced INTEGER NOT NULL, PRIMARY KEY (tenant_id, project_id)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS project_budget_usage_v1 AFTER INSERT ON usage_telemetry
+    BEGIN
+      INSERT INTO project_budget_totals (tenant_id, project_id, tokens, micro_usd, unpriced)
+      VALUES (NEW.tenant_id, NEW.project_id,
+        COALESCE(NEW.input_tokens, 0) + COALESCE(NEW.output_tokens, 0) + COALESCE(NEW.cache_write_tokens, 0)
+          + CAST((COALESCE(NEW.cache_read_tokens, 0) + ${1 / CACHE_READ_BUDGET_WEIGHT - 1}) / ${1 / CACHE_READ_BUDGET_WEIGHT} AS INTEGER),
+        CAST(round(max(0, COALESCE(NEW.cost_usd, 0) * 1000000)) AS INTEGER), NEW.cost_usd IS NULL)
+      ON CONFLICT(tenant_id, project_id) DO UPDATE SET
+        tokens = tokens + excluded.tokens, micro_usd = micro_usd + excluded.micro_usd,
+        unpriced = unpriced + excluded.unpriced;
+    END;`);
 }
 
 /** Durable append-only usage telemetry behind the read-only dashboard projection. */
@@ -155,11 +173,21 @@ export class SqliteUsageTelemetryStore implements UsageTelemetryStorePort {
     return Promise.resolve(rows.map(rowToRecord));
   }
 
+  /** Read the post-installation accounting position without loading attempt histories or grouping by owner. */
+  projectSpend(tenantId: string, projectId: string) {
+    validateId(tenantId);
+    validateId(projectId);
+    const row = this.#db.prepare("SELECT tokens, micro_usd AS microUsd, unpriced FROM project_budget_totals WHERE tenant_id = ? AND project_id = ?")
+      .get(tenantId, projectId);
+    return { tokens: Number(row?.tokens ?? 0), microUsd: Number(row?.microUsd ?? 0), unpriced: Number(row?.unpriced ?? 0) };
+  }
+
   /** Remove all measurements for a deleted project. */
   deleteProject(tenantId: string, projectId: string): void {
     validateId(tenantId);
     validateId(projectId);
     this.#deleteProject.run(tenantId, projectId);
+    this.#db.prepare("DELETE FROM project_budget_totals WHERE tenant_id = ? AND project_id = ?").run(tenantId, projectId);
   }
 
   /** Release the telemetry database through the shared close routine. */

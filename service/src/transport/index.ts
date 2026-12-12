@@ -145,6 +145,7 @@ export { registerTaskTakeoverRoutes } from "./task-takeover-routes.js";
 export type { TaskTakeoverRouteDependencies } from "./task-takeover-routes.js";
 export { registerRequestUndoRoutes } from "./request-undo-routes.js";
 export type { RequestUndoRouteDependencies } from "./request-undo-routes.js";
+export { registerProjectLibraryRoutes } from "./project-library-routes.js";
 export { registerProjectCheckRoutes } from "./project-check-routes.js";
 export { registerProjectAgentToolRoutes } from "./project-agent-tool-routes.js";
 export type { ProjectAgentToolRouteDependencies } from "./project-agent-tool-routes.js";

@@ -13,6 +13,7 @@ import {
 import {
   AcpAgentBackend,
 } from "../../../../dist/infrastructure/runtime/index.js";
+import { ExecutionFailureError } from "../../../../dist/ports/index.js";
 import { AcpRuntimeHostClientError } from "../../../../dist/infrastructure/runtime/acp-runtime-host-client.js";
 import { projectRuntimeActivityEvent } from "../../../../../integrations/acp/runtime-host/activity-event.js";
 import { normalizeTurnResult, openRouterFailureMessage } from "../../../../../integrations/acp/runtime-host/turn-result.js";
@@ -141,6 +142,7 @@ export async function verifyContract() {
       ids: { nextId: () => `acp-event-${nextId++}` },
       ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
       ...(options.onPlanUsage === undefined ? {} : { onPlanUsage: options.onPlanUsage }),
+      ...(options.assertProjectBudget === undefined ? {} : { assertProjectBudget: options.assertProjectBudget }),
       ...(options.providerRequestLimit === undefined ? {} : { providerRequestLimit: options.providerRequestLimit }),
       ...(options.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: options.providerRequestLimitScope }),
       ...(options.providerRequestsPerMinute === undefined ? {} : { providerRequestsPerMinute: options.providerRequestsPerMinute }),
@@ -279,6 +281,20 @@ export async function verifyContract() {
     for await (const event of iterable) events.push(event);
     return events;
   }
+
+  await assertContractCase("FR-COST-003: a competing turn can spend the remaining project budget during startup", async () => {
+    let reached = false;
+    const fixture = createFixture("manual", { manualQueue: true, providerRequestLimit: async () => {
+      reached = true;
+      return null;
+    }, assertProjectBudget: async binding => {
+      assert.equal(binding.projectId, "project-1");
+      if (reached) throw new ExecutionFailureError({ version: 1, cause: "PROJECT_BUDGET_REACHED",
+        stage: "admission", effect: "notStarted", recovery: "none", identity: { taskId: binding.taskId } });
+    } });
+    await assert.rejects(fixture.backend.start(fixture.request), /PROJECT_BUDGET_REACHED/);
+    assert.equal(fixture.client.requests.some(call => call.method === "turn.start"), false);
+  });
 
   await assertContractCase("P10RESUMELIVENESS-01/FR-RUNTIME-008: context release preserves exact start and input replay fences", async () => {
     const fixture = createFixture("manual", { manualQueue: true });
@@ -657,6 +673,26 @@ export async function verifyContract() {
       assert.equal(start.params.providerRequestLimitScope, scope, "without a scope the runtime counts every request");
       await fixture.client.close();
     }
+  });
+
+  await assertContractCase("FR-COST-003: a price without counts reaches the project budget while context-only updates stay out", async () => {
+    const observed = [];
+    const fixture = createFixture("completion", {
+      onUsage: observation => observed.push(observation),
+      usageEvents: [
+        { type: "status", tag: "usage_update", used: 9_000, size: 200_000 },
+        { type: "status", tag: "usage_update", breakdown: { costUsd: "0.124567", costProvenance: "providerReported" } },
+      ],
+    });
+    const session = await fixture.backend.start(fixture.request);
+    await fixture.readyToSend;
+    await fixture.backend.send(session.sessionId, fixture.input);
+    await fixture.releaseCompletion();
+    await drain(fixture.backend.events(session.sessionId));
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].raw.costUsd, "0.124567");
+    assert.equal(observed[0].raw.inputTokens, null);
+    await fixture.backend.close(session.sessionId);
   });
 
   await assertContractCase("P10TOKENS-01/ADR-256: only real token increments are recorded, labelled with their adapter and turn", async () => {

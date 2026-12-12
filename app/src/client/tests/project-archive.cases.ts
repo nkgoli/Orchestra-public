@@ -25,6 +25,24 @@ const registry = {
 
 /** Exercise the archive client inside the existing live-cockpit client scenario. */
 export async function verifyProjectArchiveContract(): Promise<void> {
+  await assertUICase("UI-157: storage summaries are scoped and maintenance only accepts the current service's receipt", async () => {
+    const usage = { projectId: "moving", category: "checkouts", bytes: 64, entries: 1, partial: false, cleanupAfterHours: 24 };
+    const client = (body: unknown) => new ProjectArchiveClient(bootstrap, async () => new Response(JSON.stringify(body)));
+    const read = (body: unknown) => client(body).storage("moving", "checkouts", new AbortController().signal);
+    expect(await read(usage)).toEqual(usage);
+    for (const malformed of [{ ...usage, projectId: "another" }, { ...usage, category: "git" }, { ...usage, bytes: -1 }, { ...usage, path: "private" }]) {
+      await expect(read(malformed)).rejects.toThrow("PROJECT_STORAGE_RESPONSE_INVALID");
+    }
+    const queue = new ProjectArchiveClient(bootstrap, async (url, init) => {
+      expect(String(url)).toBe("http://127.0.0.1:4317/projects/moving/storage/cleanup");
+      expect(JSON.parse(String(init?.body))).toEqual({ instanceId: "instance-1", idempotencyKey: "queued-1" });
+      expect(new Headers(init?.headers).get("Idempotency-Key")).toBe("queued-1");
+      return new Response(JSON.stringify({ projectId: "moving", status: "queued" }), { status: 202 });
+    });
+    await queue.queueCleanup("moving", "queued-1");
+    await expect(client({ projectId: "other", status: "queued" }).queueCleanup("moving", "queued-1"))
+      .rejects.toThrow("PROJECT_STORAGE_RESPONSE_INVALID");
+  }, { before: [], after: [] });
   await assertUICase("ADR-353: each request is authenticated, uncached and keyed; the grant ID stands in for the file", async () => {
     const replies = [
       Response.json({ projectId: "moving", ready: false, blockers: [{ code: "PROJECT_ARCHIVE_TASKS_OPEN", count: 2 }] }),

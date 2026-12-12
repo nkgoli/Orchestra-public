@@ -50,7 +50,7 @@ export function SettingsTokenBudget({ client }: { readonly client: Pick<TaskUsag
           ? client.saveSettings(settings.version, enabled ? parsed : null, undefined, true)
           : client.saveSettings(settings.version, enabled ? parsed : null, requestsEnabled ? parsedRequests : null)
         : client.saveSettings(settings.version, enabled ? parsed : null)));
-      setStatus(enabled ? "Saved. Tasks pause when they reach this limit." : "Saved. Tasks have no token limit.");
+      setStatus(enabled ? "Saved. Tasks pause when they reach this limit." : "Saved. The per-execution token limit is off.");
     } catch {
       setError("The token budget could not be saved.");
       await client.loadSettings().then(accept).catch(() => undefined);
@@ -63,7 +63,7 @@ export function SettingsTokenBudget({ client }: { readonly client: Pick<TaskUsag
   return (
     <section className="factory-settings__providers settings-token-budget" aria-label="Token budget">
       <header className="factory-settings__provider-header"><div>
-        <p>A Task pauses when it reaches its token budget. Retrying starts a new budget and keeps previous usage in the Task history.</p>
+        <p>These per-execution limits apply across projects. Retrying renews the Task allowance and keeps its usage history. Project limits still apply.</p>
       </div></header>
       {error && <p role="alert">{error}</p>}{status && <p role="status">{status}</p>}
       {!settings && (readError ?? <p role="status">Loading token budget…</p>)}

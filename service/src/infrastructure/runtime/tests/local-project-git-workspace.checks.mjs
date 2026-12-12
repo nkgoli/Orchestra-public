@@ -3854,6 +3854,11 @@ export async function verifyTaskCheckoutMaintenanceContract() {
       await custody.archiveTaskCheckout({ projectId: binding.projectId, workspaceId: group.workspaceId }, async () => {}, new AbortController().signal);
       assert.equal(existsSync(dirname(old.workspace)), false);
       assert.equal(finished, false, "an unrelated foreground operation continues throughout capture and detach");
+      const usage = await custody.archivedCheckoutUsage(binding.projectId, new AbortController().signal);
+      assert.equal(usage.entries, 1);
+      assert.equal(usage.partial, false);
+      assert.ok(usage.bytes >= 3);
+      assert.equal(existsSync(dirname(old.workspace)), false, "measuring a saved archive cannot rehydrate it");
       await custody.restoreAttempt(old);
       assert.equal(finished, false, "restoring another checkout does not wait for or stop active work");
       assert.equal(git(old.workspace, ["rev-parse", "HEAD"]), oldHead);

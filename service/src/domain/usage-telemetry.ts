@@ -147,13 +147,15 @@ export function normalizeOpenRouterUsage(
   };
 }
 
-/**
- * Normalize an Ollama native response. Prompt/eval token counts and the
- * nanosecond duration fields are preserved; API spend is an explicit $0 local
- * value, never "unknown".
- */
-export function normalizeOllamaUsage(raw: unknown): NormalizedUsageMeasurement {
+function cloudOllama(model: unknown): boolean {
+  return typeof model === "string" && /(?:-|:)cloud$/iu.test(model);
+}
+
+/** Native Ollama reports local usage at $0. A cloud model may have an unreported charge. */
+export function normalizeOllamaUsage(raw: unknown, model?: string): NormalizedUsageMeasurement {
   const usage = record(raw);
+  const cloud = cloudOllama(model) || cloudOllama(usage?.["model"]);
+  const cost = cloud ? finiteNonNegative(usage?.["cost"]) : 0;
   const inputTokens = usageCount(usage?.["prompt_eval_count"]);
   const outputTokens = usageCount(usage?.["eval_count"]);
   const totalTokens =
@@ -165,8 +167,8 @@ export function normalizeOllamaUsage(raw: unknown): NormalizedUsageMeasurement {
     outputTokens,
     cacheReadTokens: null,
     totalTokens,
-    costUsd: "0.000000",
-    costProvenance: "localZero",
+    costUsd: cost === null ? null : formatUsd(cost),
+    costProvenance: !cloud ? "localZero" : cost === null ? "unknown" : "providerReported",
     totalDurationMs: nanosecondsToMs(usage?.["total_duration"]),
     loadDurationMs: nanosecondsToMs(usage?.["load_duration"]),
     promptEvalDurationMs: nanosecondsToMs(usage?.["prompt_eval_duration"]),
@@ -180,15 +182,16 @@ export function normalizeProviderUsage(
   provider: UsageProvider,
   raw: unknown,
   pricing?: UsageModelPricing,
+  model?: string,
 ): NormalizedUsageMeasurement {
   return provider === "ollama"
-    ? normalizeOllamaUsage(raw)
+    ? normalizeOllamaUsage(raw, model)
     : normalizeOpenRouterUsage(raw, pricing);
 }
 
 /**
  * Normalize the already-parsed `UsageReported` event fields. OpenRouter keeps
- * provider-reported cost when present; Ollama is always an explicit $0 local
+ * provider-reported cost when present. Local Ollama has an explicit $0
  * value. Token counts and durations are never estimated.
  */
 export function normalizeUsageEvent(
@@ -206,6 +209,7 @@ export function normalizeUsageEvent(
     readonly promptEvalDurationMs?: number | null;
     readonly evalDurationMs?: number | null;
   },
+  model?: string,
 ): NormalizedUsageMeasurement {
   const inputTokens = usageCount(event.inputTokens);
   const outputTokens = usageCount(event.outputTokens);
@@ -221,7 +225,7 @@ export function normalizeUsageEvent(
     cacheWriteTokens,
     reasoningTokens,
   };
-  if (provider === "ollama") {
+  if (provider === "ollama" && !cloudOllama(model)) {
     return {
       inputTokens,
       outputTokens,

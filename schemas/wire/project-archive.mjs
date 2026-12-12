@@ -45,3 +45,17 @@ export function parseProjectArchiveImportReceipt(value, projectId) {
   if (projectId !== undefined && receipt.project.id !== projectId) throw new Error('PROJECT_ARCHIVE_IMPORT_RECEIPT_INVALID');
   return receipt;
 }
+
+export const projectStorageCategories = Object.freeze(["artifacts", "git", "archives", "checkouts", "archiveStore"]);
+
+/** A storage reply must belong to exactly the project and category requested. Never carry local paths. */
+export function parseProjectStorage(value, projectId, category) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+    Object.keys(value).sort().join(",") !== "bytes,category,cleanupAfterHours,entries,partial,projectId" ||
+    value.projectId !== projectId || value.category !== category || !projectStorageCategories.includes(category) ||
+    typeof value.partial !== "boolean" ||
+    [value.bytes, value.entries, value.cleanupAfterHours].some(n => !Number.isSafeInteger(n) || n < 0)) {
+    throw new Error("PROJECT_STORAGE_RESPONSE_INVALID");
+  }
+  return structuredClone(value);
+}

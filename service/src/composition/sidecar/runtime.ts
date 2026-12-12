@@ -32,7 +32,7 @@ import { readLimitsFile } from "../../infrastructure/index.js";
 import { isHumanSessionIdentity, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
   type LimitsFileReading } from "../../domain/index.js";
 import { TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
-  isTransientManagerTurnFailure, managerTurnContinuationDelayMs, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
+  isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
   assertManagerSessionCommand, steeredInputBelongsToTurn } from "../../application/index.js";
 import { HumanAgentInputOwner, ProjectSettlementQueue, SubagentInbox, queuedAgentDecisions, type QueuedAgentDecision } from "../../application/index.js";
 import { TaskCheckoutMaintenance, validateTaskCheckoutMaintenanceGuards, candidateTaskCheckouts, pendingTaskCheckoutReferences } from "../../application/index.js";
@@ -43,7 +43,7 @@ import { projectCodeOrigin } from "../../application/index.js";
 import { latestResearchRuns } from "../../domain/index.js";
 import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type CockpitTrim } from "./cockpit-lazy-load.js";
 import { registerResearchRunRoutes } from "../../transport/index.js";
-import { TaskRecoveryCoordinator, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
+import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
 import { COCKPIT_DETAIL_VIEWS, type CockpitDetailView } from "@orchestra/schemas/wire/views";
 import { executionFailureOf, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
@@ -85,13 +85,14 @@ import { join } from "node:path";
 import { FileProjectEvidenceStore, FileProjectReportStore } from "../../infrastructure/index.js";
 import { FileProjectDesignImageStore } from "../../infrastructure/index.js";
 import { ProjectDesignImageService } from "../../application/index.js";
-import { FileContextSigningTrust, LocalProjectArchiveFiles, LocalProjectArchiveSelections, ProjectArchiveService, type ProjectArchiveBlocker } from "../../infrastructure/index.js";
+import { FileContextSigningTrust, measureProjectStorage, LocalProjectArchiveFiles, LocalProjectArchiveSelections, ProjectArchiveService, type ProjectArchiveBlocker } from "../../infrastructure/index.js";
 import { registerProjectArchiveRoutes } from "../../transport/index.js";
 import process from "node:process";
 import { v5 as uuidv5 } from "uuid";
 import { TaskCollaborationService, projectTechnicalCollaboration, projectChatrooms, chatroomSubmissionAttention } from "../../application/index.js";
 import { registerTaskCollaborationRoutes, registerTaskHelperRoutes } from "../../transport/index.js";
-import { ProjectToolApproval, readTaskExecution, TaskHelpers } from "../../application/index.js";
+import { parseLibraryItems } from "@orchestra/schemas/wire/project-library";
+import { ProjectLibrary, ProjectToolApproval, readTaskExecution, TaskHelpers } from "../../application/index.js";
 import { registerManagerMcpRoutes } from "../../transport/index.js";
 import { ManagerMcpService, ManagerMcpController, isTaskRetryPreflightRejection, isTaskRepairPreflightRejection, managerToolFailure, managerToolText, managerFailureSection, type ManagerContextSection, ManagedTaskLifecycleService, ManagedTaskActivationService, dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "../../application/index.js";
 import { localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
@@ -323,6 +324,7 @@ import {
   registerStatusAnswerRoutes,
   registerTaskTakeoverRoutes,
   registerRequestUndoRoutes,
+  registerProjectLibraryRoutes,
   registerProjectCheckRoutes,
   registerProjectAgentToolRoutes,
   registerAgentQuestionRoutes,
@@ -947,6 +949,8 @@ export interface StartSidecarOptions {
       readonly taskContext: import("../../ports/index.js").CodingAgentTaskContextPort;
       readonly projectInputAttachments: ProjectInputAttachmentStorePort;
       readonly agentPublicActivity: AgentPublicActivityObserverPort;
+      /** FR-COST-003: project-wide budget, checked at the last new-turn boundary. */
+      readonly assertProjectBudget: (binding: Pick<AgentTaskBinding, "tenantId" | "projectId" | "taskId">) => Promise<void>;
       /** ADR-303: saved human ceiling, read before new model executions. */
       readonly providerRequestLimit: () => Promise<number | null>;
       /** ADR-340: the ceiling counts every request while the token budget is off, else only while the provider reports no token use. */
@@ -1164,6 +1168,9 @@ export async function startSidecar(
     ids: { nextId: () => "usage-" + randomUUID() },
   });
   // ADR-308: the current assignment bounds the execution budget; telemetry keeps all history.
+  const projectBudget = new ProjectBudgetService({
+    events, usage: usageTelemetry, now: () => new Date().toISOString(), nextId: () => randomUUID(),
+  });
   const taskTokenBudget = new TaskTokenBudgetService({
     events,
     usage: usageTelemetry,
@@ -2298,6 +2305,7 @@ export async function startSidecar(
         taskWorkingSetContinuity,
         refreshTaskContext,
         agentPublicActivity,
+        assertProjectBudget: binding => projectBudget.assertAvailable(binding),
         providerRequestLimit: async () => (await taskTokenBudget.settings()).executionRequestLimit,
         providerRequestLimitScope: async () => (await taskTokenBudget.settings()).taskTokenLimit === null ? "all" : "unreportedUsage",
         limits,
@@ -2376,7 +2384,7 @@ export async function startSidecar(
   // ADR-256: execute, continue, recover and retry preflight all pass the Task token budget.
   // ADR-354: and a research Task's turn starts only while its run is running.
   const workExecutor = unbudgetedWorkExecutor === undefined ? undefined
-    : withResearchRuns(withTaskTokenBudget(unbudgetedWorkExecutor, taskTokenBudget, TENANT_ID), researchRunGate(researchRunService, TENANT_ID,
+    : withResearchRuns(withTaskTokenBudget(unbudgetedWorkExecutor, taskTokenBudget, TENANT_ID, projectBudget), researchRunGate(researchRunService, TENANT_ID,
       (_projectId, taskId) => ({ actor: { kind: "system", id: "orchestra" }, correlationId: `correlation:research-start:${taskId}`, classification: ["internal"] }),
       ({ projectId, taskId }) => void recordDiagnostic(options.diagnostics, { severity: "info", code: "RESEARCH_RUN_STARTED", subsystem: "runtime",
         stage: "researchRun:start", projectId, workItemId: taskId, outcome: "succeeded" })));
@@ -2648,12 +2656,23 @@ export async function startSidecar(
     ))) as JsonObject,
     chatrooms: JSON.parse(JSON.stringify(projectChatrooms(page, { projectId: project.id, jira, team: project.team, now: now() }))) as JsonObject[],
   });
+  // This is a hint for new work only. The dispatch guard always checks again.
+  const planningBudget = (projectId: string) => projectBudget.read({ tenantId: TENANT_ID, projectId })
+    .then(status => status.reached ? "reached" as const : "open" as const, () => "unknown" as const);
+  const currentPlanning = (project: RegisteredProject, page: readonly CommittedDomainEvent[], jira: ReturnType<typeof projectJira>,
+    budget: Awaited<ReturnType<typeof planningBudget>>) => ({
+    budget,
+    active: !closing && activatedProjects.get(project.id) === project.revision,
+    holds: taskPlanningHolds(project.team, jira.items, executionControl.projectedPause(project.id, page),
+      options.codingAgentReadiness?.snapshot() ?? []),
+  });
   const managerTurnProgress = (projectId: string) => ({
     ...subagentTurnSlots.observe(projectId), progress: Object.fromEntries(subagentTurnSlots.progress(projectId)),
     attempts: agentAttemptControls?.observeActiveAttempts(projectId).filter(attempt => attempt.workItemId !== undefined) ?? [],
   });
   const managerProjectContext = async (projectId: string, retrieval = true, readerId?: string, promptOnly = false) => {
     // Initial prompts defer output and Git inventories to explicit retrieval.
+    const budgetRead = planningBudget(projectId);
     const settled = <T,>(promise: Promise<T>) => { promise.catch(() => undefined); return promise; };
     const outputFilesRead = settled(promptOnly || workOutputFiles === undefined ? Promise.resolve([] as readonly string[]) : workOutputFiles(projectId));
     const hierarchyRead = settled(managerJiraCommands?.completedHierarchyContext({ tenantId: TENANT_ID, projectId }) ??
@@ -2696,7 +2715,7 @@ export async function startSidecar(
       deliveryPreview: managerPreview(projectId),
       projectMemory,
       statusView: buildProjectStatusView(projectId, jira),
-      subagentTurns: managerTurnProgress(projectId),
+      subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, await budgetRead) },
       // ADR-344: the Agent knows the checks that hold or report every result.
       ...await (async () => {
         const checks = (await projectChecks.settings(projectId).catch(() => undefined))?.settings;
@@ -10988,6 +11007,13 @@ export async function startSidecar(
           return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);
         },
       });
+      registerProjectLibraryRoutes(instance, {
+        library: new ProjectLibrary({ events, parseLibraryItems, tenantId: TENANT_ID, now, createId: () => randomUUID(),
+          digest: value => createHash("sha256").update(value, "utf8").digest("hex") }),
+        async authorize(subject, projectId) {
+          return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);
+        },
+      });
       registerProjectCheckRoutes(instance, {
         /** ADR-344: the local human's check list for a registered project, and one result's check output. */
         settings: (projectId) => projectChecks.settings(projectId),
@@ -11035,7 +11061,7 @@ export async function startSidecar(
         },
       });
       registerTaskTokenBudgetRoutes(instance, {
-        budget: taskTokenBudget,
+        budget: taskTokenBudget, projectBudget,
         taskExecution: (projectId, taskId) => readTaskExecution(diagnosticReader, projectId, taskId, options.diagnostics?.taskTiming),
         continueTask: continueTaskTokenBudget,
         /** ADR-256: the Task's measured turns, totals and budget position, authored here. */
@@ -11076,6 +11102,25 @@ export async function startSidecar(
       // ADR-379, ADR-408: the project status /status opens, from the project view and the Agent's turn queue. It uses no model,
       // posts nothing and wakes no one.
       registerStatusAnswerRoutes(instance, {
+        async intelligence(projectId) {
+          // This read uses saved state only and honors the project's selected memory provider.
+          const [registry, page, includeNotes, checks, budget] = await Promise.all([
+            loadRegistry(), readSnapshotEvents({ projectId, activityLimit: 1 }),
+            externalMemoryProvider(projectId).then(id => id === undefined, () => false), projectChecks.settings(projectId), planningBudget(projectId),
+          ]);
+          const project = registry.projects.find(item => item.id === projectId);
+          if (!project) return undefined;
+          const projectMemory = includeNotes ? selectProjectMemory(page.events, projectId, true, limits) : [];
+          const requirementSets = projectRequirementSets(page.events);
+          const projectDiagrams = latestProjectDiagrams(page.events, projectId);
+          const jira = projectJira(projectJiraSources(page.events), { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
+          const { workActivationFailures } = projectManagerAttention(page.events);
+          const projectCheckSettings = checks?.settings;
+          return projectIntelligence({ jira, projectMemory, projectDiagrams, workActivationFailures, requirementSets,
+            subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, budget) },
+            ...(projectCheckSettings ? { projectChecks: { names: projectCheckSettings.commands.map(check => check.name),
+              holdMerge: projectCheckSettings.holdMerge } } : {}) }, projectId, now(), project.team.consultants.length > 0);
+        },
         async statusAnswer({ projectId, question }) {
           const project = (await loadRegistry()).projects.find(({ id }) => id === projectId);
           if (project === undefined) return undefined;
@@ -11854,6 +11899,19 @@ export async function startSidecar(
         },
       });
       registerProjectArchiveRoutes(instance, {
+        storage: {
+          instanceId,
+          async measure(projectId, category, signal) {
+            const usage = await measureProjectStorage(options.dataRoot, options.projectGit, projectId, category, signal);
+            const cleanupAfterHours = options.projectGit?.archiveTaskCheckout ? limits.value("taskCheckoutRetentionHours") : 0;
+            return { projectId, category, ...usage, cleanupAfterHours };
+          },
+          requestCleanup(projectId) {
+            if (closing || !options.projectGit?.archiveTaskCheckout || limits.value("taskCheckoutRetentionHours") === 0) return false;
+            checkoutMaintenance.requestSweep({ immediate: true, projectId });
+            return true;
+          },
+        },
         archives: projectArchives, selections: projectArchiveSelections, workspaceSelections: projectWorkspaceSelections, authority: registryAuthority,
         authorize: async (subject, projectId) => subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID &&
           (projectId === undefined || (await loadRegistry()).projects.some(({ id }) => id === projectId)),
@@ -12223,7 +12281,7 @@ export async function startSidecar(
               file: limitAmount(limits, "checkoutFileMegabytes"), total: limitAmount(limits, "checkoutTreeMegabytes"),
               gitMs: limitAmount(limits, "gitOperationSeconds"),
             })),
-          } : undefined),
+          } : undefined, (projectId, taskId) => projectBudget.assertAvailable({ tenantId: TENANT_ID, projectId, taskId })),
         bridge: agentBridge, tasks: consultantTasks,
         timeoutMs: () => limitAmount(limits, "toolCallSeconds") - 5_000,
         active: async (packet, selected) => {

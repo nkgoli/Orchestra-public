@@ -57,6 +57,11 @@ export interface AgentBackendPersistentSessionFactoryOptions {
   readonly backendSessionCloseTimeoutMs?: number;
   /** ADR-395: the backend opens a new native conversation for each attempt (an enrolled remote worker's does). */
   readonly conversationPerAttempt?: boolean;
+  /** Remote prompts spend the originating project's allowance. Local ACP sessions meter at their host boundary. */
+  readonly originBudget?: {
+    readonly check?: (binding: AgentTaskRequest["binding"]) => Promise<void>;
+    readonly record: (event: Extract<AgentEvent, { type: "UsageReported" }>, model: string | null) => void;
+  };
 }
 
 /**
@@ -71,6 +76,7 @@ export class AgentBackendPersistentSessionFactory implements PersistentCodingAge
   readonly #workingSetPolicy: TaskWorkingSetRuntimeSupervisorPolicy | undefined;
   readonly #backendSessionCloseTimeoutMs: number;
   readonly #conversationPerAttempt: boolean;
+  readonly #originBudget: AgentBackendPersistentSessionFactoryOptions["originBudget"];
 
   /** Capture the admitted backend routes and copy checkpoint policy; reject an unbounded or invalid close timeout. */
   constructor(options: AgentBackendPersistentSessionFactoryOptions) {
@@ -88,6 +94,7 @@ export class AgentBackendPersistentSessionFactory implements PersistentCodingAge
       options.backendSessionCloseTimeoutMs ??
       DEFAULT_BACKEND_SESSION_CLOSE_TIMEOUT_MS;
     this.#conversationPerAttempt = options.conversationPerAttempt === true;
+    this.#originBudget = options.originBudget;
     if (
       !Number.isSafeInteger(this.#backendSessionCloseTimeoutMs) ||
       this.#backendSessionCloseTimeoutMs < 1 ||
@@ -121,6 +128,7 @@ export class AgentBackendPersistentSessionFactory implements PersistentCodingAge
       this.#workingSetPolicy,
       this.#backendSessionCloseTimeoutMs,
       this.#conversationPerAttempt,
+      this.#originBudget,
     );
   }
 }
@@ -134,6 +142,7 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
   readonly #workingSetPolicy: TaskWorkingSetRuntimeSupervisorPolicy | undefined;
   readonly #backendSessionCloseTimeoutMs: number;
   readonly #conversationPerAttempt: boolean;
+  readonly #originBudget: AgentBackendPersistentSessionFactoryOptions["originBudget"];
   #providerSessionId: string | undefined;
   /** ADR-393: the native conversation this session's last turn ran in, as its backend names it. */
   #conversationIdentity: string | undefined;
@@ -160,7 +169,9 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
     workingSetPolicy: TaskWorkingSetRuntimeSupervisorPolicy | undefined,
     backendSessionCloseTimeoutMs: number,
     conversationPerAttempt: boolean,
+    originBudget: AgentBackendPersistentSessionFactoryOptions["originBudget"],
   ) {
+    this.#originBudget = originBudget;
     this.#backend = backend;
     this.#config = config;
     this.#publicActivity = publicActivity;
@@ -248,6 +259,7 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
         "PERSISTENT_STEER_SESSION_MISSING",
       );
     }
+    if (this.#originBudget?.check) await this.#originBudget.check(this.#config.authority!);
     await this.#backend.send(sessionId, {
       inputId: clientMessageId,
       idempotencyKey: `steer:${clientMessageId}`,
@@ -457,6 +469,7 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
     const checkpointToolCalls = new Set<string>();
     let settleTurn: (() => void) | undefined;
     try {
+      if (!recovered && this.#originBudget?.check) await this.#originBudget.check(binding);
       const session =
         recovered?.session ?? (await this.#backend.start(request));
       this.#providerSessionId = session.sessionId;
@@ -508,6 +521,12 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
         turnDeadline,
       )) {
         eventTypes.push(event.type);
+        if (event.type === "UsageReported" && this.#originBudget && event.sessionId === session.sessionId &&
+            event.binding.tenantId === binding.tenantId && event.binding.projectId === binding.projectId &&
+            event.binding.taskId === binding.taskId && event.binding.attemptId === binding.attemptId &&
+            event.binding.workReceiptId === binding.workReceiptId) {
+          try { this.#originBudget.record(event, capability.modelId); } catch { /* Usage observation cannot replace a provider result. */ }
+        }
         if (event.type === "InputDelivered") {
           const original = event.inputId === (recovered?.input?.inputId ?? request.requestId);
           if (original && baselinePending) { baselinePending = false; this.#compactedSinceFullPrompt = false; }
@@ -908,6 +927,7 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
       decision.reason,
       decision.status === "requestCheckpointRetry",
     );
+    if (this.#originBudget?.check) await this.#originBudget.check(this.#config.authority!);
     const delivery = this.#backend.send(sessionId, {
       inputId: checkpointInputId,
       idempotencyKey: checkpointInputId,

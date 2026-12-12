@@ -11,6 +11,8 @@ import {
 import type { ScopeDescriptor } from "../core/scope.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { SettingsDataOperations } from "./SettingsDataOperations.js";
+import { ProjectArchiveClient } from "../client/project-archive.js";
+import { SettingsProjectBackup, SettingsProjectStorage, type SettingsArchiveControls } from "./SettingsProjectStorage.js";
 import { useAppearance } from "./appearance.js";
 import type { RemoteWorkerClientPort } from "../client/remote-workers.js";
 import { SettingsRemoteWorkers } from "./SettingsRemoteWorkers.js";
@@ -26,6 +28,7 @@ import { SettingsProviderAccounts } from "./SettingsProviderAccounts.js";
 import { SettingsMcpConnections } from "./SettingsMcpConnections.js";
 import { McpConnectionClient } from "../client/mcp-connections.js";
 import { TaskUsageClient } from "../client/task-usage.js";
+import { SettingsProjectBudget } from "./SettingsProjectBudget.js";
 import { SettingsTokenBudget } from "./SettingsTokenBudget.js";
 import { LimitSettingsClient } from "../client/limit-settings.js";
 import { SettingsLimits } from "./SettingsLimits.js";
@@ -49,7 +52,8 @@ import "./settings-workspace.css";
 import "./settings-panels.css";
 
 export interface FactoryWorkspaceSettingsProps {
-  readonly initialTab?: "personalization" | "general" | "data-support" | "agents" | "phone";
+  readonly archiveControls?: SettingsArchiveControls;
+  readonly initialTab?: "personalization" | "general" | "data-support" | "agents" | "phone" | "token-budget";
   readonly scope?: ScopeDescriptor;
   readonly onChooseImportFile: (() => void) | undefined;
   readonly onClose: () => void;
@@ -158,6 +162,7 @@ function ThemePreviewSketch() {
  * remain disabled until wired; unavailable support export is explained explicitly.
  */
 function FactoryWorkspaceSettingsView({
+  archiveControls,
   initialTab = "personalization",
   scope,
   onChooseImportFile,
@@ -195,6 +200,7 @@ function FactoryWorkspaceSettingsView({
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
   const mcpConnections = useMemo(() => providerAccountBootstrap === undefined ? undefined : new McpConnectionClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const tokenBudget = useMemo(() => providerAccountBootstrap === undefined ? undefined : new TaskUsageClient(providerAccountBootstrap), [providerAccountBootstrap]);
+  const storage = useMemo(() => providerAccountBootstrap === undefined ? undefined : new ProjectArchiveClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const limitSettings = useMemo(() => providerAccountBootstrap === undefined ? undefined : new LimitSettingsClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const projectChecks = useMemo(() => providerAccountBootstrap === undefined ? undefined : new ProjectChecksClient(providerAccountBootstrap), [providerAccountBootstrap]);
   const agentTools = useMemo(() => providerAccountBootstrap === undefined ? undefined : new ProjectAgentToolsClient(providerAccountBootstrap), [providerAccountBootstrap]);
@@ -225,7 +231,7 @@ function FactoryWorkspaceSettingsView({
         } satisfies SettingsTab, { id: "mcp", label: "MCP", group: "Agents & tools",
           summary: "Choose which servers provide tools to your agents.", searchTerms: "mcp tools servers connections endpoint http components providers memory desktop supabase render oauth api key" } satisfies SettingsTab,
         { id: "token-budget", label: "Token budget", group: "Agents & tools",
-          summary: "Control how many tokens and model requests agents can use.", searchTerms: "token budget limit usage spend cost pause continue model requests turns" } satisfies SettingsTab,
+          summary: "Set a shared project budget and per-execution limits.", searchTerms: "project token budget limit usage spend spending dollar usd cost reset pause continue model requests turns" } satisfies SettingsTab,
         // ADR-327: retries, timeouts, sizes and context the human may adjust.
         { id: "limits", label: "Limits", group: "Agents & tools",
           summary: "Adjust retries, timeouts, file sizes and context limits.",
@@ -282,7 +288,7 @@ function FactoryWorkspaceSettingsView({
       label: "Data & support",
       group: "Application",
       summary: "Manage project data and export diagnostics for support.",
-      searchTerms: "data support backup restore import export diagnostics",
+      searchTerms: "data support backup restore import export diagnostics disk storage usage archive cleanup checkouts",
     },
   ], [hasAgentSettings, hasRemoteSettings, phoneAccess]);
   const searchWords = useMemo(() => searchQuery.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean), [searchQuery]);
@@ -523,6 +529,8 @@ function FactoryWorkspaceSettingsView({
             </div>
           )}
           {activeTab === "token-budget" && tokenBudget && <div id="factory-settings-panel-token-budget" className="factory-settings__panel" role="tabpanel" aria-labelledby="factory-settings-tab-token-budget">
+            {scope && providerAccountBootstrap && <SettingsProjectBudget key={`${providerAccountBootstrap.instanceId}:${scope.projectId}`}
+              client={tokenBudget} scope={scope} />}
             <SettingsTokenBudget client={tokenBudget} />
           </div>}
           {activeTab === "limits" && limitSettings && <div id="factory-settings-panel-limits" className="factory-settings__panel" role="tabpanel" aria-labelledby="factory-settings-tab-limits">
@@ -608,12 +616,17 @@ function FactoryWorkspaceSettingsView({
                   <p>Export requires a connected service and desktop save support.</p>
                 </section>}
             {scope === undefined ? (
-              <section className="factory-settings__unavailable">
+              archiveControls !== undefined
+                ? <div className="settings-data"><SettingsProjectBackup controls={archiveControls} onClose={onClose} /></div>
+                : <section className="factory-settings__unavailable">
                 <h3>Project data</h3>
                 <p>Select a project to manage its backups, definition, or deletion.</p>
               </section>
             ) : (
               <SettingsDataOperations
+                key={[providerAccountBootstrap?.instanceId, scope.projectId, scope.authorizationGeneration].join("|")}
+                projectStorage={storage && <SettingsProjectStorage client={storage} scope={scope} />}
+                projectBackup={archiveControls && <SettingsProjectBackup controls={archiveControls} scope={scope} onClose={onClose} />}
                 backups={EMPTY_BACKUPS}
                 serviceSchemaVersion="1"
                 compareSchema={compareSchemaVersions}

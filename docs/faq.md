@@ -15,7 +15,7 @@ x64 Windows 11, and x64 Windows 10 version 2004 or later. There's no macOS or Li
 Yes. Orchestra's own code is licensed under the [Apache License, Version 2.0](../LICENSE). Third-party components keep their own licenses.
 
 **What does it cost?**
-Orchestra doesn't charge for model use; your providers do, on your accounts. **Usage** in the toolbar shows tokens and spend by model, and **Settings → Token budget** caps what one Task execution may spend.
+Orchestra doesn't charge for model use; your providers do, on your accounts. **Usage** in the toolbar shows tokens and spend by model, and **Settings → Token budget** lets you set per-execution limits and a [shared project budget](reference/limits.md#project-budget).
 
 ## Models and agents
 

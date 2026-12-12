@@ -55,7 +55,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Task** | One piece of assigned work with an exact owner, instructions, checks to show, dependencies and an artifact policy. See [Agents and Tasks](../concepts/agents-and-tasks.md). |
 | **Template** | A starting set of linked design screens, such as a dashboard or a landing page. The Agent can start a design from one and then make it the product's own. |
 | **Theme** | A ready-made design look with colors and fonts, in light and dark. You or the Agent can apply one to a design. |
-| **Token budget** | The most weighted tokens one Task execution may spend before it pauses. See [Settings → Token budget](settings.md#token-budget). |
+| **Token budget** | A weighted token allowance for one Task execution or a shared limit across project turns. See [Settings → Token budget](settings.md#token-budget). |
 | **Turn** | One run of an agent, in reply to a message or a wake-up. The Agent's turns run one at a time, and yours come first. |
 | **Undo** | Reversing merged changes with one new commit: a whole request (**Undo request**), one Task (**Undo Task**), or a Task's later results (**Go back to this result**). See [Undo a change](../guides/review-and-ship.md#undo-a-change). |
 | **Wake-up** | Something that gives the Agent a turn: your message, a subagent's question or blocker, a finished Task or a finished request. |

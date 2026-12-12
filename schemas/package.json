@@ -33,6 +33,10 @@
       "types": "./wire/project-cockpit.d.mts",
       "import": "./wire/project-cockpit.mjs"
     },
+    "./wire/project-library": {
+      "types": "./wire/project-library.d.mts",
+      "import": "./wire/project-library.mjs"
+    },
     "./wire/views": {
       "types": "./wire/cockpit-views.d.mts",
       "import": "./wire/cockpit-views.mjs"
@@ -76,6 +80,10 @@
     "./wire/task-detail": {
       "types": "./wire/task-detail.d.mts",
       "import": "./wire/task-detail.mjs"
+    },
+    "./wire/project-intelligence": {
+      "types": "./wire/project-intelligence.d.mts",
+      "import": "./wire/project-intelligence.mjs"
     },
     "./wire/status-answer": {
       "types": "./wire/status-answer.d.mts",

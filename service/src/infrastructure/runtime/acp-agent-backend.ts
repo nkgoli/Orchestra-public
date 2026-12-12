@@ -40,6 +40,7 @@ import {
   type AcpRuntimeHostObservation,
 } from "./acp-runtime-host-client.js";
 import { ACP_RUNTIME_BACKEND_ID } from "./acp-runtime-host-discovery.js";
+import { ExecutionFailureError } from "../../ports/index.js";
 import { runtimeExecutionFailure } from "./execution-failure.js";
 
 const systemClock: ClockPort = { now: () => new Date().toISOString() };
@@ -101,6 +102,8 @@ export interface AcpAgentBackendOptions {
    * provider reports no token use. The runtime counts every request when this is absent.
    */
   readonly providerRequestLimitScope?: () => Promise<"all" | "unreportedUsage">;
+  /** A local human's project limit applies equally to Manager, owner and helper prompts. */
+  readonly assertProjectBudget?: (binding: AgentTaskBinding) => Promise<void>;
   /** Capture the human's rolling-minute request pace at execution admission. */
   readonly providerRequestsPerMinute?: () => number;
   /** ADR-327: the human-set limits each new turn carries to the runtime. */
@@ -207,6 +210,7 @@ export class AcpAgentBackend implements AgentBackend {
   readonly #usageModel: string | undefined;
   readonly #providerRequestLimit: AcpAgentBackendOptions["providerRequestLimit"];
   readonly #providerRequestLimitScope: AcpAgentBackendOptions["providerRequestLimitScope"];
+  readonly #assertProjectBudget: AcpAgentBackendOptions["assertProjectBudget"];
   readonly #providerRequestsPerMinute: AcpAgentBackendOptions["providerRequestsPerMinute"];
   readonly #turnLimits: AcpAgentBackendOptions["turnLimits"];
   readonly #sessions = new Map<string, SessionState>();
@@ -242,6 +246,7 @@ export class AcpAgentBackend implements AgentBackend {
     this.#usageModel = options.usageModel;
     this.#providerRequestLimit = options.providerRequestLimit;
     this.#providerRequestLimitScope = options.providerRequestLimitScope;
+    this.#assertProjectBudget = options.assertProjectBudget;
     this.#providerRequestsPerMinute = options.providerRequestsPerMinute;
     this.#turnLimits = options.turnLimits;
     void this.#pumpEvents();
@@ -654,6 +659,7 @@ export class AcpAgentBackend implements AgentBackend {
 
   /** Bind reconnectable execution before opening the native session and submitting the first turn. */
   async #start(request: AgentTaskRequest): Promise<AgentSession> {
+    if (this.#assertProjectBudget) await this.#assertProjectBudget(request.binding);
     const capability = await this.#requireCapability(request);
     const state = this.#registerSession(request, capability);
     try {
@@ -664,6 +670,7 @@ export class AcpAgentBackend implements AgentBackend {
       return structuredClone(state.session);
     } catch (error) {
       this.#sessions.delete(state.session.sessionId);
+      if (error instanceof ExecutionFailureError) throw error;
       throw this.#operationError("start", error, state);
     }
   }
@@ -793,6 +800,7 @@ export class AcpAgentBackend implements AgentBackend {
   ): Promise<void> {
     const binding = this.#bindTurn(state, input.inputId, input.receipt);
     try {
+      if (this.#assertProjectBudget) await this.#assertProjectBudget(state.session.binding);
       if (this.#client.reconnectable) await this.#client.request("execution.input", { input });
       if (state.terminal) {
         throw this.#error("send", "SESSION_CLOSED", false, state.session.sessionId, input.receipt.correlationId);
@@ -864,7 +872,7 @@ export class AcpAgentBackend implements AgentBackend {
   ): Promise<void> {
     if (mode === "steer" && state.activeRequestId !== undefined && state.activeRequestId !== binding.inputId) binding.steeringActiveRequestId = state.activeRequestId;
     try {
-      const result = await this.#client.request<unknown>(attach ? "turn.attach" : "turn.start", {
+      const params = {
         sessionKey: state.hostSessionKey,
         requestId,
         ...(attach ? {} : {
@@ -879,7 +887,11 @@ export class AcpAgentBackend implements AgentBackend {
             ? { attachments: state.request.promptAttachments }
             : {}),
         }),
-      });
+      };
+      // A settings change or another worker's usage can arrive during session preparation.
+      // Reattaching to an existing receipt consumes no new allowance and must stay possible.
+      if (!attach && this.#assertProjectBudget) await this.#assertProjectBudget(state.session.binding);
+      const result = await this.#client.request<unknown>(attach ? "turn.attach" : "turn.start", params);
       if (
         !isRecord(result) ||
         result.requestId !== requestId ||
@@ -1183,8 +1195,8 @@ export class AcpAgentBackend implements AgentBackend {
           ...(readTokenCount(breakdown.evalDurationMs) === null ? {} : { evalDurationMs: readTokenCount(breakdown.evalDurationMs) }),
         });
         // REQ-1/FR-COST-003: hand the raw normalized usage to the optional telemetry observer; never affects execution.
-        // Only real token increments are recorded; context-window readings are not usage.
-        if (measured) {
+        // A provider may report a charge without counts. A context-window reading alone is never usage.
+        if (measured || costUsd != null) {
           this.#onUsage?.({
             provider: usageProviderFor(this.#agent),
             model: this.#usageModel ?? this.#sessionModelPreference ?? this.#agent,
@@ -1194,7 +1206,7 @@ export class AcpAgentBackend implements AgentBackend {
               .update(JSON.stringify([usageEvent.eventId, turn.state.session.binding, turn.inputId,
                 usageProviderFor(this.#agent), this.#usageModel ?? this.#sessionModelPreference ?? this.#agent]))
               .digest("hex")}` } : {}),
-            raw: { ...breakdown, ...usage },
+            raw: { ...breakdown, ...usage, costUsd: costUsd ?? null, costProvenance },
           });
         }
       }

@@ -141,6 +141,7 @@ export interface ProjectTeamCodingAgentExecutorOptions {
   } | undefined;
   readonly onReadinessChanged?: (projectId: string) => void;
   readonly assertExecutionRunning?: (projectId: string, agentId: string) => Promise<void>;
+  readonly assertHelperBudget?: (projectId: string, taskId: string) => Promise<void>;
   readonly onAttemptChanged?: (projectId: string) => void;
   readonly onProviderFailure?: (input: {
     readonly providerProfileId?: string | undefined;
@@ -717,6 +718,8 @@ export class ProjectTeamCodingAgentExecutor
     if (binding.projectRevision !== input.projectRevision || binding.responsibility !== "consultant" ||
       (runtime.executionBackendId !== undefined && runtime.executionBackendId !== ACP_RUNTIME_BACKEND_ID) ||
       providerProfileDigest(runtime) !== input.bindingDigest) throw new Error("TASK_HELPER_BINDING_CHANGED");
+    // Refuse before an exclusive helper directory claims this position for the attempt.
+    if (this.#options.assertHelperBudget) await this.#options.assertHelperBudget(input.projectId, input.workItemId);
     return binding;
   }
 
@@ -2189,7 +2192,7 @@ export class ProjectTeamCodingAgentExecutor
       decision = await executeCodingAgentManagerTurn({ ...turnOptions, preparedMcpOverview: overviewSnapshot });
     } catch (error) {
       const failure = executionFailureOf(error);
-      if (failure?.cause === "AGENT_EXECUTION_PAUSED" && failure.effect === "notStarted") {
+      if (failure?.effect === "notStarted" && ["AGENT_EXECUTION_PAUSED", "PROJECT_BUDGET_REACHED", "PROJECT_BUDGET_UNAVAILABLE"].includes(failure.cause)) {
         this.#recordManagerReadiness(input.projectId, "ready", undefined, sessionKind);
         throw error;
       }

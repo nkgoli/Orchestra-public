@@ -1,6 +1,6 @@
 /** MEM-101/105: bounded, deterministic delivery of current knowledge, never instructions. */
 import type { ManagerProjectMemoryItem } from "../ports/index.js";
-import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } from "../domain/index.js";
+import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type ProjectJiraItem } from "../domain/index.js";
 
 const ignoredWords = new Set("a an and are as at be been but by can did do does for from has have how i in is it me of on or our please that the their them then there these they this to was we were what when where which who why will with would you your".split(" "));
 /** Measures the serialized UTF-8 payload, including metadata, against the brief byte budget. */
@@ -20,9 +20,39 @@ function matchingWords(text: string, terms: readonly string[]): ReadonlySet<stri
   return new Set(lower.match(/[\p{L}\p{N}]+/gu) ?? []);
 }
 
+/** Saved topic keys are explicit labels, never authority or inferred instructions. */
+export function memoryTopic(item: ManagerProjectMemoryItem) {
+  if (item.factKind !== "memoryRecord" || item.governance !== "accepted" || item.classification !== "internal" ||
+      item.trust === "quarantined" || item.report || typeof item.content !== "string" ||
+      !["verified", "unverified", "disputed"].includes(item.epistemic)) return undefined;
+  const topic = item.agentKey?.toLowerCase().split(/[.:_-]/u, 1)[0];
+  return topic === "architecture" || topic === "decision" || topic === "convention" || topic === "issue" ? topic : undefined;
+}
+
+/** A topic note can cite the Task that wrote it. A resolved issue, revoked
+ * source or invalid evidence belongs to history, not the current brief. */
+export function currentTopicNotes(items: readonly ProjectJiraItem[]) {
+  let byId: Map<string, ProjectJiraItem> | undefined;
+  return (note: ManagerProjectMemoryItem) => {
+    const topic = memoryTopic(note);
+    if (!topic) return undefined;
+    for (const ref of note.provenance.derivedFrom) {
+      byId ??= new Map(items.map(item => [item.id, item]));
+      const item = byId.get(ref);
+      if (!item && !ref.startsWith("task:")) continue;
+      if (!item || item.state === "CANCELLED" || item.reconciliationRequired || item.detail === "summary" ||
+          item.evidence.some(entry => entry.quarantined) ||
+          item.state === "CLOSED" && (topic === "issue" || item.latestResolution?.code !== "COMPLETED") ||
+          topic !== "issue" && item.checks.some(check => check.required && check.state === "FAILED")) return undefined;
+    }
+    return topic;
+  };
+}
+
 /** Select complete records so content hashes and signed delivery remain exact. */
 export function selectRelevantProjectMemory(source: readonly ManagerProjectMemoryItem[], query: string,
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, cited: ReadonlySet<string> = new Set()) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, cited: ReadonlySet<string> = new Set(),
+  tasks: readonly ProjectJiraItem[] = []) {
   const briefBytes = limitAmount(limits, "memoryBriefKib");
   const briefRecords = limits.value("memoryBriefRecords");
   const terms = [...words(query.slice(0, 8192))].slice(0, 64);
@@ -32,8 +62,22 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
     const prior = heads.get(item.recordId);
     if (!prior || item.version > prior.version) heads.set(item.recordId, item);
   }
-  const ranked = (terms.length === 0 && !cited.size ? [] : [...heads.values()]).flatMap(item => {
-    if (item.governance !== "accepted" || item.trust === "quarantined" || item.classification !== "internal" ||
+  // Fill spare brief space with one recent standing note per topic. Direct
+  // citations and actual query matches always rank higher. A dispute must be
+  // retrieved deliberately, never reintroduced by the fallback.
+  const defaults = new Map<string, ManagerProjectMemoryItem>();
+  const current = currentTopicNotes(tasks);
+  const historical = new Set<string>();
+  for (const item of heads.values()) {
+    const topic = current(item);
+    if (!topic && memoryTopic(item)) historical.add(item.recordId);
+    if (!topic || item.epistemic === "disputed") continue;
+    const prior = defaults.get(topic);
+    if (!prior || prior.freshness < item.freshness) defaults.set(topic, item);
+  }
+  const standing = new Set(defaults.values());
+  const ranked = (terms.length === 0 && !cited.size ? [...standing] : [...heads.values()]).flatMap(item => {
+    if (historical.has(item.recordId) || item.governance !== "accepted" || item.trust === "quarantined" || item.classification !== "internal" ||
         !["verified", "unverified", "disputed"].includes(item.epistemic) ||
         item.factKind === "communication" || typeof item.content !== "string" ||
         item.content.length > briefBytes) return [];
@@ -43,7 +87,7 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
     // still has to be a current, authorized head and fit the delivery budget.
     const direct = cited.has(item.recordId) || (item.provenance && cited.has(item.provenance.sourceRef));
     const score = terms.reduce((total, term) => total + (label?.has(term) ? 4 : body?.has(term) ? 1 : 0), direct ? 512 : 0);
-    return score === 0 ? [] : [{ item, score }];
+    return score === 0 && !standing.has(item) ? [] : [{ item, score }];
   }).sort((a, b) => b.score - a.score || b.item.freshness.localeCompare(a.item.freshness) ||
     a.item.recordId.localeCompare(b.item.recordId));
   /** Keep complete records and their hashes intact; skip a record that would exceed the serialized brief budget. */

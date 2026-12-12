@@ -14,6 +14,7 @@ import {
   qualifyRemoteSharingCapability,
   waitForManagedAcpReadiness,
 } from "../../../../dist/composition/sidecar/installed-acp-agent-runtime.js";
+import { ExecutionFailureError } from "../../../../dist/ports/index.js";
 import { FakeAcpRuntimeHostClient, FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
 import { adjustableLimits, validateAgentTaskResultEvidence } from "../../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
@@ -1503,8 +1504,18 @@ export async function verifyContract() {
       capabilities: [remoteCodexCapability()],
     });
     const remoteCwd = join(dataRoot, "remote-workspaces", "opaque-attempt");
+    let blocked = true;
+    const charges = [];
+    const usage = { type: "UsageReported", eventId: "cost-1", inputTokens: 110, outputTokens: 42, cacheReadTokens: null };
+    backend.enqueueStartEvents([usage, { ...usage, replayed: true }, { ...usage, eventId: "other", binding: { projectId: "other" } }]);
     let provisions = 0;
     const runtime = await createManagedInstalledAcpAgentRuntime({
+      assertProjectBudget: async binding => {
+        assert.equal(binding.projectId, "project-1");
+        if (blocked) throw new ExecutionFailureError({ version: 1, cause: "PROJECT_BUDGET_REACHED",
+          stage: "admission", effect: "notStarted", recovery: "none", identity: {} });
+      },
+      onUsage: observation => charges.push(observation),
       dataRoot,
       runtimeRoot: join(dataRoot, "missing-runtime"),
       nodeExecutable: process.execPath,
@@ -1543,6 +1554,10 @@ export async function verifyContract() {
       const session = runtime.sessions.open(remoteSessionConfig());
       await session.prepare();
       assert.equal(provisions, 0, "readiness must not provision or send project context");
+      await assert.rejects(session.runTurn({ prompt: "Wait for a budget.", clientTurnId: "remote-budget", timeoutMs: 1_000 }),
+        /PROJECT_BUDGET_REACHED/u);
+      assert.equal(backend.startCalls.length, 0, "origin budget refused before remote dispatch");
+      blocked = false;
       await assert.rejects(session.runTurn({
         prompt: "Complete the exact remote task.",
         clientTurnId: "remote-turn-1",
@@ -1550,6 +1565,10 @@ export async function verifyContract() {
       }));
       assert.equal(provisions, 1);
       assert.equal(backend.startCalls[0].manifest.workspace.worktreePath, remoteCwd);
+      assert.equal(charges.length, 2, "only usage with the origin binding is forwarded");
+      assert.equal(charges[0].eventId, charges[1].eventId, "remote replays retain the same durable accounting identity");
+      assert.equal(charges[0].provider, "codex");
+      assert.equal(charges[0].raw.inputTokens, 110);
       assert.equal(JSON.stringify(backend.startCalls[0]).includes("C:\\origin-workspace"), false);
       await runtime.removeRemoteRoute("remote:node-1:codex");
       assert.equal(

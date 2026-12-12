@@ -45,7 +45,18 @@ export function useProjectArchive(controls: ProjectArchiveControls | undefined, 
   const [flow, setFlow] = useState<ArchiveFlow>({ kind: "idle" });
   const flowRef = useRef(flow);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  const controlsRef = useRef(controls);
+  controlsRef.current = controls;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const current = flowRef.current;
+      if (current.kind === "preview" || current.kind === "choosing") {
+        void controlsRef.current?.discardImport(current.preview.importId).catch(() => undefined);
+      }
+    };
+  }, []);
 
   /** Move to the next state unless the sheet has gone away. */
   const show = (next: ArchiveFlow): void => { flowRef.current = next; if (mounted.current) setFlow(next); };
@@ -65,6 +76,7 @@ export function useProjectArchive(controls: ProjectArchiveControls | undefined, 
     void (async () => {
       try {
         const readiness = await controls.readiness(project.id);
+        if (!mounted.current) return;
         if (!readiness.ready) { show({ kind: "blocked", project, blockers: readiness.blockers }); return; }
         show({ kind: "exporting", project });
         const receipt = await controls.exportProject(project);
@@ -88,6 +100,10 @@ export function useProjectArchive(controls: ProjectArchiveControls | undefined, 
     void (async () => {
       try {
         const preview = await controls.stageImport();
+        if (!mounted.current && preview !== undefined) {
+          await controls.discardImport(preview.importId).catch(() => undefined);
+          return;
+        }
         show(preview === undefined ? { kind: "idle" } : { kind: "preview", preview });
       } catch (error: unknown) {
         show({ kind: "importFailed", message: importFailure(error instanceof Error ? error.message : "") });
@@ -120,7 +136,7 @@ export function useProjectArchive(controls: ProjectArchiveControls | undefined, 
       try {
         await controls.commitImport(preview, folder);
         show({ kind: "idle" });
-        options.onImported?.();
+        if (mounted.current) options.onImported?.();
       } catch (error: unknown) {
         const code = error instanceof Error ? error.message : "";
         const problem = folderProblem(code, preview);

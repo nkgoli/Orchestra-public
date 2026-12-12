@@ -4,3 +4,4 @@ export * from "./local-project-archive-files.js";
 export * from "./context-signing-trust.js";
 export * from "./project-archive-service.js";
 export * from "./local-project-archive-selections.js";
+export * from "./local-project-storage.js";

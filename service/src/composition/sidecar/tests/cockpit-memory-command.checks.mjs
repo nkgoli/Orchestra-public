@@ -297,7 +297,7 @@ async function verifyMemoryComponentSwitch() {
         if (rejection) rejected.resolve(rejection);
         turns.push({ memory: turn.projectContext.projectMemory, selected: JSON.parse(turn.preparedMcpOverview).knowledge.memory,
           sourceMessageId: turn.sourceMessageId, contextReceiptId: turn.contextReceiptId, contextReceiptHash: turn.contextReceiptHash });
-        const memoryWrites = turns.length === 1 ? [{ key: "release-notes", content }]
+        const memoryWrites = turns.length === 1 ? [{ key: "convention-release-notes", content }]
           : turn.trigger === "humanMessage" && turn.conversation.at(-1)?.content === "Try to save another note."
             ? [{ key: "another-note", content: "This note should never reach the local store." }] : [];
         return { kind: "conversation", reply: "Checked the release notes.", memoryWrites };
@@ -335,6 +335,10 @@ async function verifyMemoryComponentSwitch() {
     await chat("write-note");
     const saved = (await chat("before-switch")).current[0];
     assert.equal(saved.content, content);
+    const intelligence = () => request("/projects/" + projectId + "/intelligence");
+    const priorTurns = turns.length;
+    assert.ok((await intelligence()).facts.some(item => item.topic === "convention" && item.detail === content));
+    assert.equal(turns.length, priorTurns, "reading knowledge never wakes the Agent");
     assert.ok(turns.at(-1).selected.some(note => note.recordId === saved.recordId));
     const { connections: [remote] } = await request("/settings/mcp", {
       expectedVersion: 0, idempotencyKey: "connect-memory", enabled: true, url: "https://memory.example.test/mcp",
@@ -359,6 +363,7 @@ async function verifyMemoryComponentSwitch() {
       assert.equal(recovered.receipt.rootContextReceiptId, prior.contextReceiptId);
       assert.ok(recovered.body.includes(content));
     } finally { dependencies.managerContextBridge.revoke(session.subjectId); }
+    assert.ok(!(await intelligence()).facts.some(item => item.detail === content), "external memory does not present built-in notes as current");
     const inspector = await chat("after-switch");
     const replaced = turns.at(-1);
     assert.ok(replaced.memory.some(note => note.factKind === "project"), "canonical project observations remain available");
@@ -368,6 +373,7 @@ async function verifyMemoryComponentSwitch() {
     assert.equal(connections.calls.filter(call => call.operation === "request").length, 0, "switching never transfers local notes");
     await request("/settings/mcp/components/memory/provider", { expectedVersion: 2, connectionId: null, idempotencyKey: "restore-memory" });
     await chat("after-restore");
+    assert.ok((await intelligence()).facts.some(item => item.detail === content));
     assert.ok(turns.at(-1).selected.some(note => note.recordId === saved.recordId && note.content === content));
     await request("/settings/mcp/components/memory/provider", { expectedVersion: 3, connectionId: remote.id, idempotencyKey: "select-memory-again" });
     const current = await cockpit();

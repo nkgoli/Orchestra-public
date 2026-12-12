@@ -407,3 +407,13 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
   .factory-workspace .factory-rail__agent-select,
   .factory-workspace .factory-rail__utility button { min-height: 44px; }
 }
+
+.workspace-toolbar .workspace-toolbar__overview, .factory-chat__tools .factory-chat__workflows {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 32px; padding: 3px 6px;
+  font: inherit; border: 0; border-radius: 8px; background: transparent; color: var(--o-ink-muted); cursor: pointer;
+}
+.workspace-toolbar__overview span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-toolbar__overview svg { flex-shrink: 0; }
+.factory-chat__tools .factory-chat__workflows { flex: none; width: 32px; }
+.workspace-toolbar .workspace-toolbar__overview:hover, .factory-chat__tools .factory-chat__workflows:hover { color: var(--o-ink); background: var(--o-hover-surface); }
+@media (max-width: 840px) { .workspace-toolbar__overview span { display: none; } }

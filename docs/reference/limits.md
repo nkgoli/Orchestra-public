@@ -2,14 +2,25 @@
 
 Orchestra's retries, timeouts, sizes and capacities are adjustable. The defaults suit most projects. Change one when a project needs it: a very large repository, a slow local model or a long-running build.
 
-There are two places to set limits:
+You can set limits in three places.
 
 | Where | Which limits | When changes apply |
 | --- | --- | --- |
+| **Settings → Token budget** | Project costs and tokens, Task tokens and request limits | At the next turn or execution |
 | **Settings → Limits** | The 28 you're most likely to change | As each row says, usually from the limit's next use |
 | `limits.json` in the Orchestra data folder | The other 99 | When Orchestra starts |
 
-Agents can't change limits; only you can. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
+Only you can change limits. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
+
+## Project budget
+
+Open a project and choose **Settings → Token budget**. The shared budget is off by default. Enter a weighted token limit, a USD cost limit, or both. A blank field turns that limit off. Saving the first limit starts a new accounting period on this device. **Refresh usage** reads the latest totals.
+
+The Manager, Task owners, helpers and retries draw from the same allowance. Retrying renews an individual Task allowance only. Once measured usage reaches either shared limit, Orchestra refuses new model turns in that project. Running turns, including concurrent helpers, can finish and exceed the limit. A reconnect can still read a previously accepted turn. Other projects keep running.
+
+Cache reads count at 10%, rounded up per report. Recorded USD amounts include estimates where supplied. Usage reports without a price count toward the token limit. A provider that omits usage entirely contributes nothing to these counters. Native helpers running inside another model’s turn count only when their provider includes them in usage. This is a limit on starting new turns, so use the provider’s own billing controls for a hard spending cap.
+
+To continue, increase the relevant limit or choose **Reset period** and confirm **Start new period**, then retry the work. Editing limits preserves usage. Resetting affects both counters and keeps the original usage history. Only a local human session can change these limits. Project archives do not transfer spending permissions.
 
 ## Using `limits.json`
 

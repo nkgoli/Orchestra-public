@@ -13,9 +13,9 @@ import { technicalCollaborationToolResult } from "../../../../integrations/acp/m
 const ownerId = "alice.sub-0123456789ab";
 const start = { action: "start", key: "risk", nativeFallback: "unavailable", questions: ["Check layout", "Check keyboard"] };
 const collect = { action: "collect", key: "risk" };
-async function fixture(t, analyze, limit = 3, recruitment) {
+async function fixture(t, analyze, limit = 3, recruitment, assertBudget) {
   const slots = new SubagentTurnSlots({ limit });
-  const helpers = new TaskHelpers(slots, analyze, recruitment);
+  const helpers = new TaskHelpers(slots, analyze, recruitment, assertBudget);
   const controller = new AbortController();
   const state = { lifecycle: "IN_PROGRESS", enabled: true };
   const packet = { attemptId: "attempt", agentId: ownerId, helperBindingDigest: "digest",
@@ -69,6 +69,24 @@ const inspect = { ...edit, id: "read", mode: "investigate", after: ["edit"] };
 const recruit = jobs => ({ action: "start", key: start.key, nativeFallback: "atCapacity", jobs });
 
 export async function verifyContract() {
+  await assertContractCase("a project budget refusal leaves helper admission unused and never hides completed work", async t => {
+    let reached = true, checks = 0, calls = 0;
+    const f = await fixture(t, async () => { calls++; return { answer: "done" }; }, 3, undefined, async (projectId, taskId) => {
+      checks++;
+      assert.equal(projectId, "project");
+      assert.equal(taskId, "task");
+      if (reached) throw new Error("PROJECT_BUDGET_REACHED");
+    });
+    assert.deepEqual((await f.send(start)).json(), { status: "refused", reason: "PROJECT_BUDGET_REACHED" });
+    assert.equal(calls, 0);
+    reached = false;
+    assert.equal((await f.send(start)).json().status, "started");
+    reached = true;
+    assert.equal((await f.send(start)).json().status, "started");
+    assert.equal((await f.send(collect)).json().results.length, 2);
+    assert.equal(calls, 2);
+    assert.equal(checks, 2);
+  });
   await assertContractCase("native helpers come first without spending a slot, and a lost reply cannot send work back to native", async t => {
     let calls = 0;
     const f = await fixture(t, async () => { calls++; return { answer: "done" }; });

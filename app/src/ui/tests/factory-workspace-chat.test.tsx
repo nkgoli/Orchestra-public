@@ -28,6 +28,7 @@ import type { RequirementReviewProjection } from "../../core/requirement-review.
 import type { AgentActivityProjection, TeamActivityEntry } from "../../core/agent-activity.js";
 import { TeamActivityStatus } from "../TeamActivityStatus.js";
 import { AgentInputDelivery } from "../AgentInputDelivery.js";
+import { verifyOverview } from "./project-overview.cases.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { stubBrowserFetch } from "../../tests/browser-fetch.js";
 import { parallelWorkPlan } from "../../../../testkit/ui/fake-project-plans.js";
@@ -390,6 +391,7 @@ const scenarioFixture1 = () => {
 }
 
 it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
+  await verifyOverview();
   await verifyChatImageGalleryContract();
   await assertUICase("UI-120/UI-159: search focuses and scrolls only the transcript, overriding the old reading position", async () => {
     const positions = new Map([["project-chat", { scrollTop: 350 }]]);

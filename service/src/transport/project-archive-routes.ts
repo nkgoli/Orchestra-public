@@ -4,6 +4,7 @@
  * these routes; the renderer holds grant IDs, never paths or files.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { projectStorageCategories, type ProjectStorageCategory, type ProjectStorageView } from "@orchestra/schemas/wire/project-archive";
 import type {
   ProjectArchiveExportReceiptView, ProjectArchiveImportPreviewView, ProjectArchiveImportReceiptView, ProjectArchiveProjectView,
   ProjectArchiveReadinessView, ProjectArchiveSelectionView,
@@ -14,6 +15,11 @@ import type { ProjectRegistryState } from "../domain/index.js";
 type ArchiveSelectionMode = ProjectArchiveSelectionView["mode"];
 
 export interface ProjectArchiveRouteDependencies {
+  readonly storage?: {
+    readonly instanceId: string;
+    measure(projectId: string, category: ProjectStorageCategory, signal: AbortSignal): Promise<ProjectStorageView>;
+    requestCleanup(projectId: string): boolean;
+  };
   readonly archives: {
     readiness(projectId: string): Promise<ProjectArchiveReadinessView>;
     export(projectId: string, target: string): Promise<Omit<ProjectArchiveExportReceiptView, "fileLabel">>;
@@ -52,6 +58,41 @@ export function registerProjectArchiveRoutes(server: FastifyInstance, dependenci
     if (!await dependencies.authorize(authority, projectId)) throw failure("PROJECT_ARCHIVE_NOT_FOUND", 404);
     return authority;
   };
+
+  const storage = dependencies.storage;
+  if (storage !== undefined) {
+    const requests = new Set<string>();
+    let scanning = false;
+    server.get("/projects/:projectId/storage", async (request, reply) => {
+      const projectId = projectParam(request);
+      await subject(request, projectId);
+      const query = object(request.query ?? {});
+      keys(query, ["category"], ["category"]);
+      const category = projectStorageCategories.find(item => item === query["category"]);
+      if (category === undefined) throw invalid();
+      if (scanning) throw failure("PROJECT_STORAGE_BUSY", 409);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once("close", cancel);
+      scanning = true;
+      try { return await storage.measure(projectId, category, controller.signal); }
+      finally { scanning = false; reply.raw.off("close", cancel); }
+    });
+    server.post("/projects/:projectId/storage/cleanup", async (request, reply) => {
+      const projectId = projectParam(request);
+      await subject(request, projectId);
+      const body = object(request.body);
+      keys(body, ["instanceId", "idempotencyKey"], ["instanceId", "idempotencyKey"]);
+      const key = projectId + "\0" + replayKey(request, body);
+      if (body["instanceId"] !== storage.instanceId) throw failure("SERVICE_INSTANCE_CHANGED", 409);
+      if (!requests.has(key)) {
+        if (requests.size >= 256) throw failure("SERVICE_MAINTENANCE_RECEIPT_CAPACITY", 429);
+        if (!storage.requestCleanup(projectId)) throw failure("SERVICE_MAINTENANCE_UNAVAILABLE", 409);
+        requests.add(key);
+      }
+      return reply.code(202).send({ projectId, status: "queued" });
+    });
+  }
 
   server.post("/native/project-archive-selections", async (request, reply) => {
     const authority = await subject(request);

@@ -1,6 +1,9 @@
 /** Native Manager MCP prompt, permission and command-receipt contracts with fake persistent turns. */
 
 import assert from "node:assert/strict";
+import { parseProjectIntelligence } from "@orchestra/schemas/wire/project-intelligence";
+import { taskPlanningHolds } from "../../../../dist/application/project-execution-plan.js";
+import { projectIntelligence } from "../../../../dist/application/project-intelligence.js";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -27,6 +30,108 @@ const MANAGER_MCP_INSTRUCTIONS = managerMcpInstructions();
 
 /** Verify bounded context, ordinary final prose, exact command permission and identity preservation after uncertain results. */
 export async function verifyContract() {
+  await assertContractCase("PM-125/MEM-101: current knowledge and parallel advice honor dependencies, competing writes, capacity and review boundaries", () => {
+    const writer = (key, path) => ({ id: key, key, title: key + " outcome", version: 1, state: "CLAIMED", workKind: "implementation",
+      assignedTo: { id: key + "-owner" }, level: "task", dependencyWorkItemIds: [], description: "", waitKind: "NONE", waitReason: null,
+      attention: "NORMAL", reconciliationRequired: false, submissions: [], evidence: [], checks: [],
+      executionContract: { action: "work", git: { operation: "work", ownedPaths: [path] } } });
+    const linked = { ...writer("E", "doc"), dependencyWorkItemIds: ["A"] };
+    const issue = { ...writer("F", "test"), checks: [{ key: "build", version: 2, state: "PASSED", evidenceIds: ["old"] }],
+      evidence: [{ id: "old", checkKey: "build", checkVersion: 1, outcome: "passed" }], waitKind: "REVIEW" };
+    const source = { jira: { items: [writer("A", "src/ui/"), writer("B", "SRC/ui/menu.ts"), writer("C", "api"), writer("D", "tests"), linked, issue],
+      asOfPosition: "3", truncated: false }, subagentTurns: { limit: 2, running: 0, queued: [] }, projectMemory: [],
+      requirementSets: [{ id: "req", acceptedHead: { versionId: "current" }, versions: [
+        { id: "old", ordinal: 1, content: { desiredOutcome: "outdated", constraints: [] } },
+        { id: "current", ordinal: 2, content: { desiredOutcome: "Export a summary", constraints: [{ text: "Always include dates" }] } },
+      ] }], projectDiagrams: [{ name: "overview", version: 2, document: { kind: "architecture", title: "Architecture",
+        nodes: [{ label: "Parser", ref: { path: "src/parse.ts" } }] } }], workActivationFailures: [] };
+    const projectId = "sample";
+    const view = () => parseProjectIntelligence(projectIntelligence(source, projectId, "2026-11-03T12:00:00Z", true), projectId);
+    const advice = () => Object.fromEntries(view().plan.items.map(row => [row.key, row]));
+    assert.deepEqual(view().plan.items.filter(row => row.group === "together").map(row => row.key), ["A", "C"]);
+    assert.match(advice().B.reason, /Shared path.*A/u);
+    assert.match(advice().D.reason, /slot/u);
+    assert.equal(advice().E.reason, "Requires A");
+    source.subagentTurns.planning = { active: true, holds: {}, budget: "reached" };
+    assert.match(advice().A.reason, /budget reached/u);
+    assert.equal(view().plan.items.some(item => item.group === "together"), false);
+    source.subagentTurns.planning.budget = "unknown";
+    assert.equal(advice().A.group, "inspect");
+    const team = { consultants: [{ id: "A-owner", runtimeKind: "codex-cli", executionBackendId: "worker" },
+      { id: "B-owner", runtimeKind: "codex-cli" }, { id: "C-owner", runtimeKind: "ollama-local" }] };
+    const holds = taskPlanningHolds(team, source.jira.items, id => id === "C-owner", [
+      { runtimeKind: "codex-cli", state: "available" },
+      { runtimeKind: "codex-cli", executionBackendId: "worker", state: "loginRequired", discoveryState: "checked" },
+    ]);
+    assert.equal(holds.B, undefined, "other backend's sign-in failure must not block this profile");
+    source.subagentTurns.planning = { active: true, holds };
+    assert.match(advice().A.reason, /sign-in/u);
+    assert.equal(advice().B.group, "together");
+    assert.match(advice().C.reason, /paused/u);
+    source.subagentTurns.planning.active = false;
+    assert.equal(view().plan.active, false);
+    assert.ok(!view().plan.items.some(item => item.group === "together"));
+    delete source.subagentTurns.planning;
+    source.subagentTurns.queued = ["A"];
+    assert.match(advice().B.reason, /Shared path.*A/u, "queued writers keep their paths");
+    assert.equal(advice().C.group, "together");
+    source.subagentTurns.queued = [];
+    assert.deepEqual(view().facts.map(fact => fact.topic), ["issue", "decision", "architecture", "convention"]);
+    assert.match(view().facts[0].detail, /no matching current evidence/u);
+    assert.match(view().facts[2].detail, /src\/parse.ts/u);
+    assert.doesNotMatch(JSON.stringify(view()), /outdated/u);
+    issue.evidence[0].checkVersion = 2;
+    assert.equal(view().facts.some(row => row.topic === "issue"), false);
+    source.jira.items[0].state = "VERIFYING";
+    assert.equal(advice().E.reason, "Requires A");
+    source.jira.items[0].executionContract.git.sharedCheckout = "request";
+    linked.executionContract.git.sharedCheckout = "request";
+    assert.doesNotMatch(advice().E.reason, /Requires A/u);
+    source.jira.items[0].executionContract.humanDirection = {};
+    assert.equal(advice().E.reason, "Requires A");
+    source.jira.items[0].state = "CLOSED";
+    source.jira.items[0].latestResolution = { code: "FAILED" };
+    assert.equal(advice().E.reason, "Requires A");
+    source.jira.items[0].latestResolution = { code: "COMPLETED" };
+    assert.doesNotMatch(advice().E.reason, /Requires A/u);
+    source.jira.items[1].state = "IN_PROGRESS";
+    source.subagentTurns.running = 1;
+    source.subagentTurns.attempts = [{ workItemId: "B", agentId: "former-owner" }];
+    assert.equal(view().plan.incomplete, true);
+    assert.ok(!view().plan.items.some(item => item.group === "together"));
+    source.subagentTurns.attempts[0].agentId = "B-owner";
+    source.subagentTurns.queued = ["C"];
+    source.subagentTurns.progress = { C: { kind: "localModel" } };
+    assert.equal(advice().B.group, "active");
+    assert.match(advice().C.reason, /local model/u);
+    assert.ok(!view().plan.items.some(item => item.group === "together"));
+    assert.throws(() => parseProjectIntelligence(view(), "other"), /INVALID/u);
+    assert.throws(() => parseProjectIntelligence({ ...view(), facts: [{ ...view().facts[0], standing: "instruction" }] }, projectId), /INVALID/u);
+  });
+  await assertContractCase("MEM-101/105: standing notes are attributed and lose priority to exact query hits and refreshed heads", () => {
+    const note = { recordId: "memory:style", version: 1, origin: "agentRecorded", factKind: "memoryRecord", agentKey: "convention-styles",
+      title: "Styles", content: "Use CSS modules.", contentHash: "original-hash", governance: "accepted", epistemic: "unverified",
+      trust: "untrusted_data", classification: "internal", provenance: { sourceKind: "humanEntry", sourceRef: "source", derivedFrom: [] },
+      freshness: "2026-09-17T10:00:00.000Z" };
+    const hit = { ...note, recordId: "memory:hit", agentKey: "payment", title: "Billing", content: "Billing renderer" };
+    const newer = { ...note, version: 2, content: "Use cascade layers." };
+    const source = { jira: { items: [], asOfPosition: "1", truncated: false }, truncated: false, materialUpdates: [], outputFiles: [],
+      projectMemory: [note, newer, hit, { ...note, recordId: "blocked", agentKey: "decision-one", trust: "quarantined" },
+        { ...note, recordId: "private", agentKey: "issue-open", classification: "restricted" }] };
+    const identity = { projectId: "p", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] };
+    assert.deepEqual(managerContextOverview(source, identity, "Billing").knowledge.memory, [hit, newer]);
+    assert.deepEqual(managerContextOverview(source, identity, "").knowledge.memory, [newer]);
+    assert.deepEqual(projectIntelligence(source, "p", "2026-11-04T12:00:00Z", false).facts.map(row => row.detail), [newer.content]);
+    const issue = { ...newer, agentKey: "issue-css", provenance: { ...newer.provenance, derivedFrom: ["task:1"] } };
+    const history = { ...source, projectMemory: [issue], jira: { ...source.jira, items: [
+      { id: "task:1", level: "task", state: "CLOSED", latestResolution: { code: "COMPLETED" }, evidence: [], checks: [] },
+    ] } };
+    assert.deepEqual(managerContextOverview(history, identity, "Styles").knowledge.memory, []);
+    assert.equal(projectIntelligence(history, "p", "2026-11-04T12:00:00Z", false).facts.length, 0);
+    source.projectMemory.push({ ...newer, version: 3, trust: "quarantined" });
+    assert.deepEqual(managerContextOverview(source, identity, "style").knowledge.memory, []);
+    assert.deepEqual(projectIntelligence(source, "p", "2026-11-04T12:00:00Z", false).facts, []);
+  });
   await assertContractCase("PM-124/FR-RUNTIME-008: background replies are untrusted drafts reconciled with newer human confirmations on full and delta turns", () => {
     const confirmation = { messageId: "human:done", authorId: "human", authorKind: "human", content: "Webhook and Gmail access are done." };
     const replyReconciliation = { rootSourceMessageId: "human:setup", resultMessageId: "project:result",
