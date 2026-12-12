@@ -1,4 +1,5 @@
 /** Display native requests as inert text and expose turn and project approval controls. */
+import type { DecisionTarget } from "./decision-navigation.js";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
@@ -13,7 +14,8 @@ import "./native-tool-permission.css";
 const EMPTY: readonly ProjectToolPermission[] = [];
 const NO_AUTO_APPROVALS: readonly ProjectToolAutoApproval[] = [];
 
-export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks, approvalSlot, projectName }: {
+export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks, approvalSlot, projectName, focusRequest }: {
+  readonly focusRequest?: DecisionTarget | undefined;
   readonly approvalSlot?: HTMLDivElement | null;
   readonly projectName?: string | undefined;
   readonly bootstrap: ConnectionBootstrap;
@@ -24,6 +26,9 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   const autoScopeId = useId();
   const projectScopeId = useId();
   const client = useMemo(() => new ToolPermissionsClient(bootstrap, projectId), [bootstrap, projectId]);
+  const [checked, setChecked] = useState<DecisionTarget>();
+  const [supported, setSupported] = useState(true);
+  const focusRef = useRef(focusRequest);
   const [requests, setRequests] = useState(EMPTY);
   const [autoApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
   const [projectApproval, setProjectApproval] = useState<ProjectToolApproval>();
@@ -53,7 +58,9 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
       try {
         const next = await client.list(AbortSignal.any([controller.signal, AbortSignal.timeout(6_000)]));
         if (controller.signal.aborted || refreshRequested) return;
+        setChecked(focusRef.current);
         unavailable = next === undefined;
+        setSupported(!unavailable);
         setRefreshFailed(false);
         const grant = next?.projectApproval;
         setProjectApproval(previous => previous && grant && previous.version >= grant.version ? previous : grant);
@@ -93,7 +100,16 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     };
   }, [client]);
 
-  const current = requests.find(request => request.permissionId === selected) ?? requests[0];
+  // A new selection must read the permission again. Never tear down an in-flight decision.
+  useEffect(() => {
+    if (focusRequest === focusRef.current) return;
+    focusRef.current = focusRequest;
+    if (focusRequest?.kind === "permission") void reload.current?.();
+  }, [focusRequest]);
+
+  const current = focusRequest ? checked === focusRequest && !refreshFailed
+    ? requests.find(item => item.permissionId === focusRequest.id && focusRequest.kind === "permission") : undefined
+    : requests.find(request => request.permissionId === selected) ?? requests[0];
   const index = current === undefined ? 0 : requests.indexOf(current);
   const change = (offset: number) => {
     setError(undefined);
@@ -158,6 +174,8 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   // Share the existing permission subscription with the composer, even between requests.
   // In history views without a composer, keep the ordinary project controls in the prompt.
   const hasToolbar = approvalSlot != null && projectApproval !== undefined;
+  const missing = focusRequest?.kind === "permission" && !current ? !supported ? "Tool permissions aren’t available on this service." : refreshFailed ? "Couldn’t check this permission. Trying again…"
+    : checked !== focusRequest ? "Checking permission…" : "This permission is no longer waiting for you." : undefined;
   const promptError = error ?? (hasToolbar ? undefined : projectError);
   const showPrompt = current !== undefined || autoApprovals.length > 0 || promptError !== undefined ||
     (!hasToolbar && projectApproval?.enabled);
@@ -167,7 +185,8 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
       busy={sending !== undefined} saving={sending === "project"} unavailable={refreshFailed}
       error={projectError} onDismiss={() => setProjectError(undefined)}
       onChange={() => void changeProjectApproval(projectApproval)} />, approvalSlot)}
-    {showPrompt && <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
+    {missing && <section className="action-flyout" role="status">{missing}</section>}
+    {showPrompt && (!focusRequest || current || promptError) && <section className="action-flyout native-tool-permission" aria-label="Tool permissions">
       {!hasToolbar && projectApproval?.enabled && <div className="native-tool-permission__auto">
         <strong>Task tool auto-approval is on for this project</strong>
         <button type="button" className="action-flyout__link" disabled={sending !== undefined || refreshFailed}
@@ -192,7 +211,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
       </div> : <div role="group" aria-label="Tool permission request">
         <div className="action-flyout__bar">
           <strong className="action-flyout__peek">{teamAgentLabel(agents, current.agentId) ?? "Agent"} requests permission</strong>
-          {requests.length > 1 && <div className="action-flyout__pager">
+          {!focusRequest && requests.length > 1 && <div className="action-flyout__pager">
             <button type="button" aria-label="Previous permission request" onClick={() => change(-1)}>‹</button>
             {index + 1} of {requests.length}
             <button type="button" aria-label="Next permission request" onClick={() => change(1)}>›</button>

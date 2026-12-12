@@ -11,6 +11,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
 import { findTeamAgent, teamAgentLabel } from "../core/subagent.js";
 import type { ProjectPlanDecision, ProjectPlanEditOp, WorkPlanNode, WorkPlanPhase, WorkPlanPlaybook, WorkPlanProjection } from "../core/project-plan.js";
+import type { AgentActivityTask } from "../core/agent-activity.js";
+import { taskLine, taskStatus } from "./task-execution.js";
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import { phaseName, planReviews } from "../core/project-plan.js";
@@ -18,12 +20,13 @@ import { PlanTaskEditor } from "./PlanTaskEditor.js";
 import { PlanOutline } from "./PlanOutline.js";
 import { PlanEditMenu, planMenuActions, type PlanMenuAction, type PlanMenuTarget } from "./PlanEditMenu.js";
 import { isEmptyPlan, PlanTemplateSwitch, type PlanTemplateEdit } from "./PlanTemplateSwitch.js";
-import { EXECUTION_LABELS, PHASE_LABELS, phaseAfterLine, phaseRunLine, type ExecutionState } from "./plan-execution.js";
+import { EXECUTION_LABELS, EXECUTION_STATES, phaseAfterLine, phaseLabel, phaseRunLine, workExecution, type ExecutionState } from "./plan-execution.js";
 import { InfoGlyph, OwnerGlyph, PhaseStateGlyph } from "./plan-glyphs.js";
 import { isDiagramView, PlanTabs, type PlanLayout, type PlanView } from "./plan-tabs.js";
 
 export interface PlanningBoardProps {
   readonly plan: WorkPlanProjection;
+  readonly activityFor?: ((item: WorkHierarchyItem) => AgentActivityTask | undefined) | undefined;
   readonly items: readonly WorkHierarchyItem[];
   readonly agents: readonly WorkspaceAgent[];
   /** The built-in playbooks an empty plan starts from and a draft can switch to. */
@@ -41,27 +44,28 @@ export interface PlanningBoardProps {
 /** A name being typed in place: `phase:<id>` or a node key. */
 interface Renaming { readonly key: string; readonly title: string }
 
-type Execution = NonNullable<WorkPlanNode["execution"]>;
-const BOARD_COLUMNS: readonly { readonly id: string; readonly title: string; readonly states: readonly ExecutionState[] }[] = [
-  { id: "notStarted", title: "Not started", states: ["notStarted"] },
-  { id: "running", title: "Running", states: ["queued", "running", "inReview"] },
-  { id: "waiting", title: "Waiting on you", states: ["waitingOnYou"] },
-  { id: "failed", title: "Failed", states: ["failed"] },
-  { id: "done", title: "Done", states: ["done", "stopped"] },
-];
+interface Execution {
+  readonly state: ExecutionState;
+  readonly label?: string;
+  readonly since?: string;
+  readonly step?: string | undefined;
+}
 
-/** The execution the service states; an older service without it gets the nearest reading of its Task's lifecycle. */
-function executionOf(node: WorkPlanNode, item: WorkHierarchyItem | undefined, phase: WorkPlanPhase): Execution {
-  if (node.execution !== undefined) return node.execution;
-  if (item === undefined) return { state: node.done !== undefined ? "done" : node.owner === "you" && phase.status === "active" ? "waitingOnYou" : "notStarted" };
-  switch (item.state) {
-    case "CLOSED": return { state: "done" };
-    case "CANCELLED": return { state: "stopped" };
-    case "VERIFYING":
-    case "RESOLVED": return { state: "inReview" };
-    case "IN_PROGRESS": return { state: "running" };
-    default: return { state: "queued" };
+/** Use current owner activity for open Tasks. A lifecycle timestamp is not a running turn's start time. */
+function nodeExecution(node: WorkPlanNode, item: WorkHierarchyItem | undefined, phase: WorkPlanPhase,
+  activityFor: PlanningBoardProps["activityFor"]): Execution {
+  // The saved plan derives "running" from IN_PROGRESS, even before a subagent starts.
+  const saved = node.execution?.state === "running" ? { ...node.execution, state: "inProgress" as const } : node.execution;
+  if (item === undefined) return saved ??
+    { state: node.done !== undefined ? "done" : node.owner === "you" && phase.status === "active" ? "waitingOnYou" : "notStarted" };
+  if (item.state === "CLOSED" || item.state === "CANCELLED") {
+    return node.execution !== undefined && ["done", "stopped", "failed"].includes(node.execution.state)
+      ? node.execution : { state: workExecution(item, undefined) };
   }
+  const task = activityFor?.(item);
+  if (task !== undefined) return { state: workExecution(item, task), label: taskStatus(task), step: taskLine(task) };
+  if (saved !== undefined && (saved.state !== "inProgress" || workExecution(item, undefined) === "inProgress")) return saved;
+  return { state: workExecution(item, undefined) };
 }
 
 /** A projected instant as a time of day, or with its date in full; the source text when it does not parse. */
@@ -72,7 +76,7 @@ function formatSince(value: string, full = false): string {
 }
 
 /** Display the planning board for the supplied plan and its filed Tasks. */
-export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkItem, onPlanDecision, onClose, view, onView }: PlanningBoardProps) {
+export function PlanningBoard({ plan, items, activityFor, agents, playbooks = [], onOpenWorkItem, onPlanDecision, onClose, view, onView }: PlanningBoardProps) {
   const [layout, setLayout] = useState<PlanLayout>(view ?? "flow");
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
   const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly target: PlanMenuTarget; readonly actions: readonly PlanMenuAction[] }>();
@@ -84,6 +88,24 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
   renamingRef.current = renaming;
   const itemById = new Map(items.map((item) => [item.id, item]));
   const itemOf = (node: WorkPlanNode) => node.workItemId === undefined ? undefined : itemById.get(node.workItemId);
+  // A single reading per node keeps the board, phase counts, tooltips and details in sync.
+  const executions = new Map<WorkPlanNode, Execution>();
+  const executionOf = (node: WorkPlanNode, phase: WorkPlanPhase) => {
+    const previous = executions.get(node);
+    if (previous !== undefined) return previous;
+    const execution = nodeExecution(node, itemOf(node), phase, activityFor);
+    executions.set(node, execution);
+    return execution;
+  };
+  const columns = new Map<ExecutionState, { node: WorkPlanNode; phase: WorkPlanPhase }[]>();
+  if (layout === "board") {
+    for (const phase of plan.phases) for (const node of phase.nodes) {
+      const { state } = executionOf(node, phase);
+      const column = columns.get(state) ?? [];
+      column.push({ node, phase });
+      columns.set(state, column);
+    }
+  }
   const editing = onPlanDecision !== undefined;
   // ADR-359: several phases may wait for the human's review at once.
   const reviews = planReviews(plan);
@@ -173,7 +195,7 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
   const selected = (() => {
     for (const phase of plan.phases) {
       const node = phase.nodes.find(({ key }) => key === selectedKey);
-      if (node !== undefined) return { phase, node };
+      if (node !== undefined) return { phase, node, execution: executionOf(node, phase) };
     }
     return undefined;
   })();
@@ -181,10 +203,10 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
   /** A node button shared by the three layouts; while its name is typed, the field takes its place. */
   const nodeCard = (node: WorkPlanNode, phase: WorkPlanPhase, variant: "flow" | "row" | "card"): ReactElement => {
     const item = itemOf(node);
-    const execution = executionOf(node, item, phase);
+    const execution = executionOf(node, phase);
     const round = node.round !== undefined && node.round > 1 ? `Round ${node.round}` : undefined;
     const files = item?.submissions.at(-1)?.artifactRefs ?? [];
-    const state = `${EXECUTION_LABELS[execution.state]}${execution.since === undefined ? "" : ` since ${formatSince(execution.since)}`}`;
+    const state = `${execution.label ?? EXECUTION_LABELS[execution.state]}${execution.since === undefined ? "" : ` since ${formatSince(execution.since)}`}`;
     const field = nameField(node.key, node.title);
     if (field !== undefined) {
       return <div key={node.key} className={`planning-node planning-node--${variant}`} data-status={execution.state} data-renaming="true">{field}</div>;
@@ -192,7 +214,7 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
     if (variant === "flow") {
       // One line per task. The dot says how it runs, the icon who owns it; the words, the Task key and its
       // files are in its tooltip and details.
-      const tooltip = [node.title, state, item === undefined ? undefined : `Task ${item.key}`, ownerLabel(node, true), round,
+      const tooltip = [node.title, state, execution.step, item === undefined ? undefined : `Task ${item.key}`, ownerLabel(node, true), round,
         files.length > 0 && execution.state === "done" ? files.join(", ") : undefined].filter((part) => part !== undefined).join(" · ");
       return (
         <button type="button" key={node.key} className="planning-node planning-node--flow" data-status={execution.state}
@@ -275,7 +297,7 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
       <div className="planning-board__body" data-details={selected === undefined ? undefined : "open"}>
         <div className="planning-board__view">
           {layout === "flow" && <PlanFlow plan={plan} nodeCard={nodeCard} toolbar={toolbar} blank={editing && isEmptyPlan(plan)}
-            nodeState={(node, phase) => executionOf(node, itemOf(node), phase).state}
+            nodeState={(node, phase) => executionOf(node, phase).state}
             phaseTitle={(phase) => nameField(`phase:${phase.id}`, `Phase ${phase.number}`) ?? <strong>{phase.title}</strong>}
             planTitle={() => nameField("plan", "the plan") ?? <strong>{plan.goal || "No goal yet"}</strong>}
             onPhaseMenu={(event, phase) => openMenu(event, { kind: "phase", phase })}
@@ -289,8 +311,8 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
                   <summary onContextMenu={(event) => openMenu(event, { kind: "phase", phase })} onDoubleClick={renamePhase(phase)}>
                     <span className="planning-list__number">Phase {phase.number}</span>
                     {nameField(`phase:${phase.id}`, `Phase ${phase.number}`) ?? <strong>{phase.title}</strong>}
-                    <span className="planning-list__status">{PHASE_LABELS[phase.status]}</span>
-                    <span className="planning-list__run">{phaseRunLine(phase)}</span>
+                    <span className="planning-list__status">{phaseLabel(phase)}</span>
+                    <span className="planning-list__run">{phaseRunLine(phase, phase.nodes.map(node => executionOf(node, phase).state))}</span>
                     {phaseAfterLine(plan, phase) !== undefined && <span className="planning-list__after">{phaseAfterLine(plan, phase)}</span>}
                     <span className="planning-list__progress">{phase.progress.done}/{phase.progress.total}</span>
                     {phase.status === "active" || phase.status === "inReview"
@@ -310,13 +332,12 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
           )}
           {layout === "board" && (
             <div className="planning-columns">
-              {BOARD_COLUMNS.map((column) => (
-                <section key={column.id} className="planning-columns__column" aria-label={column.title}>
-                  <h2>{column.title}</h2>
-                  {plan.phases.flatMap((phase) => phase.nodes
-                    .filter((node) => column.states.includes(executionOf(node, itemOf(node), phase).state))
-                    .map((node) => nodeCard(node, phase, "card")))}
-                  {column.id === "waiting" && reviews.map((review) => (
+              {columns.size === 0 && reviews.length === 0 && <p className="workspace-tabs__state">No Tasks in this plan yet.</p>}
+              {EXECUTION_STATES.filter(state => columns.has(state) || state === "waitingOnYou" && reviews.length > 0).map(state => (
+                <section key={state} className="planning-columns__column" aria-label={EXECUTION_LABELS[state]}>
+                  <h2>{EXECUTION_LABELS[state]}</h2>
+                  {columns.get(state)?.map(({ node, phase }) => nodeCard(node, phase, "card"))}
+                  {state === "waitingOnYou" && reviews.map((review) => (
                     <p key={review.approvalId} className="planning-columns__approval">Approve {phaseName(plan, review.stageId)}</p>
                   ))}
                 </section>
@@ -332,8 +353,9 @@ export function PlanningBoard({ plan, items, agents, playbooks = [], onOpenWorkI
               <button type="button" className="planning-details__close" aria-label="Close details" onClick={() => setSelectedKey(undefined)}>×</button>
             </header>
             <dl>
-              <div><dt>Execution</dt><dd>{((execution) => `${EXECUTION_LABELS[execution.state]}${execution.since === undefined ? ""
-                : ` since ${formatSince(execution.since, true)}`}`)(executionOf(selected.node, itemOf(selected.node), selected.phase))}</dd></div>
+              <div><dt>Execution</dt><dd>{((execution) => `${execution.label ?? EXECUTION_LABELS[execution.state]}${execution.since === undefined ? ""
+                : ` since ${formatSince(execution.since, true)}`}`)(selected.execution)}</dd></div>
+              {selected.execution.step && <div><dt>Activity</dt><dd>{selected.execution.step}</dd></div>}
               <div><dt>Owner</dt><dd>{ownerLabel(selected.node, true)}</dd></div>
               {selected.node.round !== undefined && <div><dt>Round</dt><dd>{selected.node.round}</dd></div>}
               {selected.node.doneWhen !== "" && <div><dt>Done when</dt><dd>{selected.node.doneWhen}</dd></div>}
@@ -483,7 +505,7 @@ function PlanFlow({ plan, blank, nodeCard, nodeState, toolbar, phaseTitle, planT
   const scroller = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<number | undefined>();
   /** A phase's status, what it runs or waits for, and the phases it comes after (ADR-359). */
-  const phaseLine = (phase: WorkPlanPhase): string => [PHASE_LABELS[phase.status], phaseRunLine(phase), phaseAfterLine(plan, phase)]
+  const phaseLine = (phase: WorkPlanPhase): string => [phaseLabel(phase), phaseRunLine(phase, phase.nodes.map(node => nodeState(node, phase))), phaseAfterLine(plan, phase)]
     .filter((part) => part !== undefined).join(". ");
   const [available, setAvailable] = useState(0);
   const root = planTree(plan);

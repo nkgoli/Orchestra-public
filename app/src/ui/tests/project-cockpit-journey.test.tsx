@@ -675,6 +675,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
 
     act(() => button("Open Work").click()); await flush();
     expect(historyRequested()).toEqual(["workHistory"]);
+    expect(observe.mock.lastCall?.[1]).toContain("output");
     expect(container.textContent).toContain("Loading Task history");
     expect(container.textContent).not.toContain("No work has been filed");
     await act(async () => { renderView({ ...compact, loadedViews: ["workHistory"],
@@ -969,6 +970,11 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     await act(async () => button("Reply").click());
     expect(container.querySelector('.human-task-reply .chat-reply-preview')?.textContent).toContain(`Replying to ${workspaceConsultant.name}`);
     expect(container.querySelector('.human-task-reply .chat-reply-preview__excerpt')?.textContent).toBe(report.taskUpdate!.summary);
+    expect(container.querySelector(".human-task-reply .factory-chat__destination")?.textContent).toContain(task.title);
+    expect(container.querySelector(".human-task-reply")?.textContent).toContain("Text only");
+    expect(container.querySelector<HTMLInputElement>('input[type=file][aria-label="Attach files"]')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')?.disabled).toBe(true);
+    expect(load).not.toHaveBeenCalled();
     expect(container.querySelector('label[for="manager-message"]')?.textContent).toBe(`Message ${workspaceConsultant.name}`);
     let input = container.querySelector<HTMLTextAreaElement>("#manager-message")!;
 
@@ -990,6 +996,14 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     expect(sendMessage).not.toHaveBeenCalled();
     expect(input.value).toBe("");
     expect(container.textContent).not.toContain("Replying to");
+
+    await act(async () => button("Reply").click());
+    act(() => setTextArea(input, "Consult the team instead."));
+    await act(async () => button(`Move draft to ${workspaceManager.name}`).click());
+    expect(input.value).toBe("Consult the team instead.");
+    expect(container.querySelector(".human-task-reply")).toBeNull();
+    expect(container.querySelector(".factory-chat__destination")?.textContent).toContain(workspaceManager.name);
+    expect(sendMessage).not.toHaveBeenCalled();
 
     context = { ...context, followupTargets: [{ agentId: workspaceConsultant.id, tasks: [{ ...task, mode: "reply" }], defaultTaskId: task.workItemId }] };
     const result = { ...report, messageId: "result-report", eventId: "result-report-event", taskUpdate: { ...report.taskUpdate!, kind: "submission" as const, summary: "The result is checked and submitted." } };
@@ -5815,6 +5829,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       connection = { ...connection, sessionAuthorization: "d".repeat(48) };
       await act(async () => render(false));
       expect(container.textContent).toContain("Project view could not refresh");
+      expect(container.textContent).toContain("Last confirmed");
       expect(container.querySelector("#manager-message")).toBe(input);
       expect(input.value).toBe("Keep this unfinished question");
       expect(input.closest("[inert]")).toBeNull();
@@ -6409,7 +6424,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
     }
 
-    await assertUICase("NFR-REL-001: never reuses a pending message UUID after a project scope switch", async () => {
+    await assertUICase("NFR-REL-001: unsent drafts and uncertain delivery IDs stay with their original project and access grant", async () => {
         const values = new Map<string, string>();
         const storage: ProjectResumeStorage = {
           getItem: (key) => values.get(key) ?? null,
@@ -6461,6 +6476,10 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const load = vi.fn(async (projectId?: string) =>
           scopedProjection(projectId ?? "project-1")
         );
+        const uploadChatAttachment = vi.fn(async () => ({
+          attachmentId: "attachment:beta", versionId: "version:beta", safeName: "beta-only.txt",
+          detectedMediaType: "text/plain", byteLength: 4, contentDigest: `sha256:${"b".repeat(64)}`,
+        }));
         const postMessage = vi
           .fn()
           .mockRejectedValueOnce(new Error("response lost"))
@@ -6492,6 +6511,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
                 load,
                 dispatch: vi.fn(),
                 postMessage,
+                uploadChatAttachment,
                 watch,
               })}
             />,
@@ -6515,6 +6535,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           await Promise.resolve();
         });
         input = container.querySelector<HTMLInputElement>("#manager-message")!;
+        expect(input.value).toBe("");
 
         act(() => setInput(input, "Use the same text in each project."));
         await act(async () => {
@@ -6535,6 +6556,37 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(postMessage.mock.calls[1]?.[0].idempotencyKey).not.toBe(
           postMessage.mock.calls[0]?.[0].idempotencyKey,
         );
+        const switchTo = async (name: string) => {
+          act(() => button("Recents").click());
+          await act(async () => { button(name).click(); await vi.dynamicImportSettled(); });
+          return container.querySelector<HTMLTextAreaElement>("#manager-message")!;
+        };
+        const betaText = "Draft only in Beta.";
+        act(() => setTextArea(container.querySelector<HTMLTextAreaElement>("#manager-message")!, betaText));
+        const fileInput = container.querySelector<HTMLInputElement>('input[type=file][aria-label="Attach files"]')!;
+        Object.defineProperty(fileInput, "files", { configurable: true, value: [new File(["Beta"], "beta-only.txt", { type: "text/plain" })] });
+        await act(async () => fileInput.dispatchEvent(new Event("change", { bubbles: true })));
+        expect(container.textContent).toContain("beta-only.txt");
+        const alpha = await switchTo("Project Alpha");
+        expect(container.textContent).not.toContain("beta-only.txt");
+        expect([...values.values()].join("")).not.toContain("beta-only.txt");
+        expect(alpha.value).toBe("Use the same text in each project.");
+        expect([...values.values()].join("")).not.toContain(betaText);
+        postMessage.mockResolvedValueOnce(5);
+        await act(async () => button("Send").click());
+        expect(postMessage.mock.calls[2]?.[0]).toEqual(postMessage.mock.calls[0]?.[0]);
+        expect((await switchTo("Project Beta")).value).toBe(betaText);
+        expect(container.textContent).toContain("beta-only.txt");
+        expect(uploadChatAttachment).toHaveBeenCalledTimes(1);
+        expect((await switchTo("Project Alpha")).value).toBe("");
+        load.mockImplementationOnce(async () => {
+          const beta = scopedProjection("project-2");
+          return { ...beta, scope: { ...beta.scope, authorizationGeneration: "replaced-grant" } };
+        });
+        const changed = await switchTo("Project Beta");
+        expect(changed?.value ?? "").toBe("");
+        expect(container.textContent).not.toContain(betaText);
+        expect(container.textContent).not.toContain("beta-only.txt");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("UI-159: does not expose fixed run intervention controls in the chat shell", async () => {
@@ -7479,6 +7531,24 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         });
         expect(container.textContent).not.toContain("Project paused");
         expect(activate).toHaveBeenCalledTimes(1);
+
+        const questions = ["Keep the outline?", "Choose the next screen?"].map((question, i) => ({
+          questionId: "question:" + String(i).repeat(32), messageId: "q-" + i, question, askedAt: NOW,
+        }));
+        load.mockImplementation(async (id = "project-1") => ({ ...scopedProjection(id), agentQuestions: questions }));
+        vi.stubGlobal("fetch", vi.fn(async (url: URL) => {
+          const projectId = new URL(url).pathname.split("/")[2];
+          return Response.json({ projectId, paused: false, items: projectId === "project-2" ?
+            [{ id: questions[1]!.questionId, title: questions[1]!.question, kind: "question" }] : [] });
+        }));
+        await act(async () => { button("Needs you").click(); await import("../DecisionInbox.js"); });
+        const row = document.querySelector<HTMLButtonElement>(".decision-inbox li button")!;
+        expect(row.textContent).toContain("Choose the next screen?");
+        await act(async () => { row.click(); await vi.dynamicImportSettled(); });
+        expect(container.textContent).toContain("Choose the next screen?");
+        expect(container.textContent).not.toContain("Keep the outline?");
+        expect(activate).toHaveBeenCalledTimes(1);
+        expect(button("Show all requests")).toBeDefined();
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("UI-101/ADR-139: readiness is event-driven after one explicit activation", async () => {

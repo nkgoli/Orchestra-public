@@ -1,0 +1,48 @@
+/* UI-133: task results fit the workspace rail, including long check names and references. */
+.request-results, .work-result {
+  min-width: 0;
+  font-size: var(--o-type-ui);
+  color: var(--o-ink-muted);
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.request-results { margin: 0 10px 4px 26px; }
+.request-results__toggle, .request-results__link {
+  max-width: 100%;
+  padding: 3px 0;
+  color: var(--factory-accent);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-underline-offset: 3px;
+}
+.request-results__toggle:hover, .request-results__link:hover { text-decoration: underline; }
+.request-results__toggle[aria-expanded="true"] { font-weight: 600; }
+.request-results__part, .work-result, .work-result__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.request-results__part {
+  margin: 8px 0;
+  border: 1px solid var(--o-line);
+  border-radius: 10px;
+  background: var(--o-surface);
+  padding: 12px;
+}
+.work-result { margin-block: 10px 0; }
+.request-results__part .work-result { margin: 0; }
+.request-results__part > strong, .work-result__group > strong { color: var(--o-ink); }
+.request-results__part > details > summary, .work-result > details > summary, .work-result__group > details > summary {
+  cursor: pointer;
+  color: var(--o-ink);
+  padding-block: 3px;
+}
+.request-results__report { white-space: pre-wrap; color: var(--o-ink); line-height: 1.55; }
+.work-result__release { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.work-result > details ul { margin: 6px 0; padding-inline-start: 20px; }
+.work-result > details code { font-size: 0.92em; overflow-wrap: anywhere; }

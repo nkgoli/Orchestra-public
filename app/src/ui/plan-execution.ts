@@ -1,22 +1,42 @@
-/**
- * ADR-312 and the that execution is explicit: how a phase's status, a task's execution state and a phase's
- * run line read. The service states the execution; these only word it.
- */
-
+/** Combine saved plan states with the live activity snapshot used by Chat and Work. */
 import type { WorkPlanNode, WorkPlanPhase, WorkPlanProjection } from "../core/project-plan.js";
+import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
+import type { AgentActivityTask } from "../core/agent-activity.js";
+import { taskExecutionGroup } from "./task-execution.js";
 
-export type ExecutionState = NonNullable<WorkPlanNode["execution"]>["state"];
+type SavedState = NonNullable<WorkPlanNode["execution"]>["state"];
+export type ExecutionState = SavedState | ReturnType<typeof taskExecutionGroup> | "inProgress";
 
-/** How each phase status reads on the board. */
-export const PHASE_LABELS: Record<WorkPlanPhase["status"], string> = {
-  done: "Done", active: "Active", inReview: "Waiting on you", next: "Next", later: "Later",
-};
+export function phaseLabel(phase: WorkPlanPhase): string {
+  if (phase.status === "inReview") return phase.gate === "human" ? "Waiting on you" : "In review";
+  return { done: "Done", active: "Active", next: "Next", later: "Later" }[phase.status];
+}
 
-/** How each execution state reads. */
 export const EXECUTION_LABELS: Record<ExecutionState, string> = {
-  notStarted: "Not started", queued: "Queued", running: "Running", inReview: "In review",
-  waitingOnYou: "Waiting on you", failed: "Failed", done: "Done", stopped: "Stopped",
+  waitingOnYou: "Waiting on you", retry: "Retry available", paused: "Paused", blocked: "Blocked",
+  notStarted: "Not started", assigned: "Assigned", queued: "Queued", starting: "Starting",
+  running: "Running", inProgress: "In progress", recovering: "Recovering", waiting: "Waiting",
+  inReview: "In review", stopping: "Stopping", failed: "Failed", stopped: "Stopped", done: "Done",
 };
+
+export const EXECUTION_STATES = Object.keys(EXECUTION_LABELS) as ExecutionState[];
+
+/** The lifecycle alone never proves there is a running turn. */
+export function workExecution(item: WorkHierarchyItem, task: AgentActivityTask | undefined): ExecutionState {
+  if (item.state === "CANCELLED") return "stopped";
+  if (item.state === "CLOSED") {
+    if (item.latestResolution?.code === "FAILED") return "failed";
+    return item.latestResolution == null || ["COMPLETED", "FIXED", "VERIFIED"].includes(item.latestResolution.code) ? "done" : "stopped";
+  }
+  if (item.takeover !== undefined || item.recovery === "needsYou") return "waitingOnYou";
+  if (task !== undefined) return taskExecutionGroup(task);
+  if (item.waitKind === "USER_INPUT" || item.waitKind === "APPROVAL") return "waitingOnYou";
+  if (item.attention === "BLOCKED" || item.reconciliationRequired) return "blocked";
+  if (item.waitKind !== "NONE" && item.waitKind !== "") return "waiting";
+  if (item.state === "VERIFYING" || item.state === "RESOLVED") return "inReview";
+  if (item.state === "IN_PROGRESS") return "inProgress";
+  return item.assignedTo === null ? "notStarted" : "assigned";
+}
 
 /** Phase numbers in reading order: "1", "1 and 2", "1, 2 and 3". */
 function numbers(values: readonly number[]): string {
@@ -36,7 +56,7 @@ export function phaseAfterLine(plan: WorkPlanProjection, phase: WorkPlanPhase): 
 }
 
 /** What a phase is running, or what it starts after, from the projected summary. */
-export function phaseRunLine(phase: WorkPlanPhase): string {
+export function phaseRunLine(phase: WorkPlanPhase, states: readonly ExecutionState[]): string {
   const execution = phase.execution;
   if (phase.status === "done") return "Done";
   if (phase.status === "inReview") return phase.gate === "human" ? "Waiting for your approval" : "In review";
@@ -46,8 +66,8 @@ export function phaseRunLine(phase: WorkPlanPhase): string {
     return `Starts when ${waiting.length > 1 ? "Phases" : "Phase"} ${numbers(waiting)} ${waiting.length > 1 ? "are" : "is"} ${
       execution.startsAfter.approval ? "approved" : "done"}`;
   }
-  if (execution === undefined) return PHASE_LABELS[phase.status];
-  const counts = (Object.keys(EXECUTION_LABELS) as ExecutionState[])
-    .flatMap((state) => execution.counts[state] === undefined ? [] : [`${execution.counts[state]} ${EXECUTION_LABELS[state].toLowerCase()}`]);
-  return counts.length === 0 ? "Running now" : counts.join(" · ");
+  const totals: Partial<Record<ExecutionState, number>> = {};
+  for (const state of states) totals[state] = (totals[state] ?? 0) + 1;
+  const counts = EXECUTION_STATES.flatMap(state => totals[state] ? [`${totals[state]} ${EXECUTION_LABELS[state].toLowerCase()}`] : []);
+  return counts.length === 0 ? "No activity reported" : counts.join(" · ");
 }

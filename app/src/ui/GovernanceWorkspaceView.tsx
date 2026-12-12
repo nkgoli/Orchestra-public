@@ -10,6 +10,8 @@ import {
   MemoryRecordDetailView,
   type MemoryInspectorViewProps,
 } from "./MemoryInspectorView.js";
+import type { WorkRecoveryContext } from "./WorkRecovery.js";
+import type { WorkResultContext } from "./WorkResult.js";
 import { WorkHierarchyView, WorkItemDetailView } from "./WorkHierarchyView.js";
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
@@ -29,6 +31,8 @@ type GovernanceWorkspaceViewProps =
       readonly kind: "work";
       readonly projectId: string;
       readonly projection?: WorkHierarchyProjection;
+      readonly results?: WorkResultContext | undefined;
+      readonly recovery?: WorkRecoveryContext | undefined;
       readonly agentActivity?: AgentActivityProjection | undefined;
       readonly agents: readonly WorkspaceAgent[];
       readonly loadTaskWorkingSetAudit?: (
@@ -96,6 +100,8 @@ export default function GovernanceWorkspaceView(props: GovernanceWorkspaceViewPr
     return (
       <WorkItemDetailView
         projection={props.projection}
+        results={props.results}
+        recovery={props.recovery}
         agentActivity={props.agentActivity}
         workItemId={props.workItemId}
         agents={props.agents}
@@ -111,6 +117,8 @@ export default function GovernanceWorkspaceView(props: GovernanceWorkspaceViewPr
   return (
     <WorkHierarchyView
       projection={props.projection}
+      results={props.results}
+      recovery={props.recovery}
       agentActivity={props.agentActivity}
       agents={props.agents}
       projectId={props.projectId}

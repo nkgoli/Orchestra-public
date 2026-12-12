@@ -3,7 +3,8 @@
  * a time, with paging when several are pending.
  */
 
-import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { DecisionTarget } from "./decision-navigation.js";
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { phaseName, planReviews, type ProjectPlanDecision, type WorkPlanProjection } from "../core/project-plan.js";
 import type { TaskTakeoverDecision } from "../core/task-takeover.js";
 import type { ProjectResetRequest } from "../core/project-reset.js";
@@ -81,8 +82,9 @@ export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItem
   ];
 }
 
-export function ChatActionFlyout({ plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
+export function ChatActionFlyout({ focusRequest, plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
   onOpenPreview, onLoadScreenshot, onLoadDesign, onOpenDesign, welcome, paused = false, decisionsDisabled = false }: {
+  readonly focusRequest?: DecisionTarget | undefined;
   readonly plan?: WorkPlanProjection | undefined;
   /** The project's Tasks; one waiting on a takeover answer is asked here. */
   readonly workItems?: readonly WorkHierarchyItem[] | undefined;
@@ -115,14 +117,22 @@ export function ChatActionFlyout({ plan, workItems, questions, defaults, agents,
   /** The last validated view is stale; refresh before deciding work shown here. */
   readonly decisionsDisabled?: boolean;
 }) {
-  const actions = chatFlyoutActions(plan, workItems, questions);
+  const all = chatFlyoutActions(plan, workItems, questions);
+  const actions = focusRequest ? all.filter(item => item.kind === focusRequest.kind && defaultId(item) === focusRequest.id) : all;
   const [shown, setShown] = useState<{ readonly key: string; readonly position: number } | undefined>();
   const [collapsed, setCollapsed] = useState(false);
   const [pending, setPending] = useState(false);
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [feedback, setFeedback] = useState<string | undefined>();
   const feedbackFormId = useId();
+  useEffect(() => {
+    if (focusRequest) { setCollapsed(false); setFeedback(undefined); }
+  }, [focusRequest]);
+  if (focusRequest?.kind === "permission") return null;
   if (actions.length === 0) {
+    if (focusRequest) return <section className="action-flyout" role="status">
+      {decisionsDisabled ? "Checking for this request…" : "This request is no longer waiting for you."}
+    </section>;
     return welcome === undefined ? null : <section className="action-flyout action-flyout--welcome" aria-label="Get started">{welcome}</section>;
   }
   // The action shown stays put while others come and go, even one asked ahead of it; an answered

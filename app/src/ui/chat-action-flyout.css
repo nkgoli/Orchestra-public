@@ -2,6 +2,18 @@
  * Requests that need an answer share a flyout anchored to the message box. Keep its primary action on the
  * right and use the conversation text colors.
  */
+.decision-focus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: center;
+  gap: 8px;
+  width: min(656px, calc(100% - 56px));
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-caption);
+}
+.decision-focus button { color: var(--o-accent); background: transparent; padding: 6px; border: 0; }
+
 .action-flyout {
   position: relative;
   z-index: 0;

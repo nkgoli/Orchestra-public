@@ -16,7 +16,7 @@ The Agent proposes the plan. Every phase has a goal and Tasks, and each Task nam
 | --- | --- |
 | **Flow** | Seeing which phases wait for which |
 | **List** | Reading every phase and its Tasks in order |
-| **Board** | Following progress, in columns: **Not started**, **Running**, **Waiting on you**, **Failed** and **Done** |
+| **Board** | Follow progress by status. **Queued**, **Running**, **Recovering** and **In review** have separate columns. **Stopped** work stays separate from **Done**. |
 | **Outline** | Scanning a long plan |
 
 Beside **Phases**, optional **Architecture**, **Flowchart** and **Sequence** tabs hold diagrams the Agent drew for the plan.

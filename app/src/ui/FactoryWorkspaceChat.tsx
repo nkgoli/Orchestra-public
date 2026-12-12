@@ -49,6 +49,7 @@ import { AgentHoldLine, AgentProgressLine, currentManagerExecution, type AgentPr
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { ProjectPreviewLaunchProps } from "./ProjectPreviewLaunch.js";
 import { useChatScrollRestoration, type ChatScrollRestoration } from "./use-chat-scroll-restoration.js";
+import { useDecisionNavigation } from "./decision-navigation.js";
 import { useDesignLoader } from "./use-design-loader.js";
 
 const WorkspaceConversationControls = lazy(() => import("./WorkspaceConversationControls.js"));
@@ -189,6 +190,7 @@ export interface FactoryWorkspaceChatProps {
   readonly pendingAttachments?: readonly ChatAttachmentReference[];
   readonly uploadingAttachments?: boolean;
   readonly attachmentFailure?: string;
+  readonly attachmentsInvalid?: boolean;
   readonly deliverySummary?: ProjectDeliverySummaryProjection;
   readonly taskOutputSummaries?: readonly ProjectDeliverySummaryProjection[];
   readonly previewLaunch?: ProjectPreviewLaunchProps;
@@ -278,7 +280,7 @@ export function FactoryWorkspaceChat({
   sending,
   pendingAttachments = [],
   uploadingAttachments = false,
-  attachmentFailure,
+  attachmentFailure, attachmentsInvalid,
   deliverySummary,
   taskOutputSummaries,
   previewLaunch,
@@ -301,6 +303,7 @@ export function FactoryWorkspaceChat({
 }: FactoryWorkspaceChatProps) {
   const { timeline, awayFromLatest, jumpToLatest } = useChatScrollRestoration(scrollRestoration);
   // ADR-360 step 4: a phase review reads the designs it shows at their revisions.
+  const navigation = useDecisionNavigation(projectId);
   const loadDesign = useDesignLoader(commands.b, projectId);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [approvalSlot, setApprovalSlot] = useState<HTMLDivElement | null>(null);
@@ -317,6 +320,9 @@ export function FactoryWorkspaceChat({
     };
   }, [commands.gitChanges]);
   const directRecipient = selectedAgent !== undefined && selectedAgent.id !== manager?.id;
+  const focusedDecision = canSend && !directRecipient ? navigation?.target : undefined;
+  const focusBar = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (focusedDecision) focusBar.current?.focus(); }, [focusedDecision]);
   const visibleOutgoing = canSend && !directRecipient ? outgoingMessages : NO_OUTGOING_MESSAGES;
   const replyAgent = findTeamAgent(consultants, replyTo?.agentId);
   // Approvals are decisions, not conversation content. Their contextual canvas and
@@ -635,9 +641,15 @@ export function FactoryWorkspaceChat({
           visible={liveActivity.visible} suspended={projectSuspended || projectControlsUnavailable}
           {...(onSelectAgent === undefined ? {} : { onSelectAgent })} />
       </Suspense>}
+      {focusedDecision && <div className="decision-focus">
+        <span>{projectControlsUnavailable ? "Updating request…" : focusedDecision.kind === "permission" && projectSuspended
+          ? "Project paused. Resume to check tool permissions." : "Needs you · Selected request"}</span>
+        <button type="button" ref={focusBar} onClick={navigation?.clear}>Show all requests</button>
+      </div>}
       {commands.b !== undefined && projectId !== undefined && !projectSuspended && !projectControlsUnavailable && (
           <Suspense fallback={null}>
             <NativeToolPermissionPrompt key={`${commands.b.instanceId}:${projectId}`} bootstrap={commands.b} projectId={projectId}
+              focusRequest={focusedDecision}
               approvalSlot={canSend ? approvalSlot : null} projectName={projectName === channelTitle ? undefined : projectName}
               agents={[...(manager === undefined ? [] : [manager]), ...consultants]} tasks={workItems} />
           </Suspense>
@@ -686,10 +698,10 @@ export function FactoryWorkspaceChat({
             </Suspense>
           )}
           {/* What waits on the human is a flyout on the message box, like Codex and Claude. */}
-          {(welcome || connectAgent || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
+          {(focusedDecision || welcome || connectAgent || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
             workItems?.some((item) => item.takeover !== undefined || item.recovery === "needsYou") === true || (agentQuestions?.length ?? 0) > 0) && (
             <Suspense fallback={null}>
-              <ChatActionFlyout plan={projectPlan} workItems={workItems} questions={agentQuestions} defaults={humanWaitDefaults} paused={projectSuspended}
+              <ChatActionFlyout focusRequest={focusedDecision} plan={projectPlan} workItems={workItems} questions={agentQuestions} defaults={humanWaitDefaults} paused={projectSuspended}
                 decisionsDisabled={projectControlsUnavailable}
                 agents={[...(manager === undefined ? [] : [manager]), ...consultants]} agentId={manager?.id}
                 onPlanDecision={commands.decideProjectPlan} onTakeoverDecision={commands.decideTaskTakeover} onReset={commands.resetProject}
@@ -716,7 +728,7 @@ export function FactoryWorkspaceChat({
             projectId={projectId} projects={projects} channelTitle={channelTitle} selectedAgent={selectedAgent}
             manager={manager} consultants={consultants} projectSuspended={projectSuspended}
             managerCommunication={managerCommunication} sending={sending} pendingAttachments={pendingAttachments}
-            uploadingAttachments={uploadingAttachments} attachmentFailure={attachmentFailure}
+            uploadingAttachments={uploadingAttachments} attachmentFailure={attachmentFailure} attachmentsInvalid={attachmentsInvalid}
             composerFailure={composerFailure} replyTo={replyTo} onCancelReply={onCancelReply} designInView={designInView}
             commands={commands} onDraftChange={onDraftChange} onSelectFiles={onSelectFiles}
             onRemoveAttachment={onRemoveAttachment} onSubmit={onSubmit} onStopAndRedirect={onStopAndRedirect}
@@ -755,7 +767,7 @@ export function FactoryWorkspaceChat({
 type FactoryChatComposerProps = Pick<FactoryWorkspaceChatProps,
   "draft" | "draftMentions" | "draftSource" | "projectId" | "projects" | "channelTitle" |
   "selectedAgent" | "manager" | "consultants" | "projectSuspended" | "managerCommunication" |
-  "sending" | "pendingAttachments" | "uploadingAttachments" | "attachmentFailure" |
+  "sending" | "pendingAttachments" | "uploadingAttachments" | "attachmentFailure" | "attachmentsInvalid" |
   "composerFailure" | "replyTo" | "onCancelReply" | "designInView" | "commands" | "onDraftChange" |
   "onSelectFiles" | "onRemoveAttachment" | "onSubmit" | "onStopAndRedirect"> & {
     readonly composerInput: RefObject<HTMLTextAreaElement | null>;
@@ -767,7 +779,7 @@ type FactoryChatComposerProps = Pick<FactoryWorkspaceChatProps,
 function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlledMentions, draftSource,
   projectId, projects = [], channelTitle, selectedAgent, manager, consultants, projectSuspended = false,
   managerCommunication, sending, pendingAttachments = [], uploadingAttachments = false,
-  attachmentFailure, composerFailure, replyTo, onCancelReply, designInView, commands, onDraftChange,
+  attachmentFailure, attachmentsInvalid, composerFailure, replyTo, onCancelReply, designInView, commands, onDraftChange,
   onSelectFiles = () => undefined, onRemoveAttachment = () => undefined, onSubmit, onStopAndRedirect,
   composerInput, approvalSlotRef, children }: FactoryChatComposerProps) {
   const { draft, draftMentions } = useHumanChatDraft(draftSource, controlledDraft, controlledMentions);
@@ -783,11 +795,14 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
     (directCommand || managerCommunication === undefined ||
       managerCommunication.state === "ready" ||
       managerCommunication.state === "responding");
-  const canSubmit =
-    communicationReady &&
-    !sending &&
-    !uploadingAttachments &&
-    (draft.trim().length > 0 || pendingAttachments.length > 0);
+  const hasDraft = draft.trim().length > 0 || pendingAttachments.length > 0;
+  const canAttach = communicationReady && !sending && !uploadingAttachments && !directCommand;
+  const staleMention = !directCommand && draftMentions.find(mention =>
+    !consultants.some(agent => agent.id === mention.agentId && agent.name === mention.label));
+  const toManager = manager?.name ?? "the Agent";
+  const blockedReply = directCommand && (!replyAgent || pendingAttachments.length > 0);
+  const canSubmit = communicationReady && !sending && !uploadingAttachments && !attachmentsInvalid &&
+    !blockedReply && !staleMention && hasDraft;
 
   useEffect(() => {
     const input = composerInput.current;
@@ -806,14 +821,14 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             const files = filesFromTransfer(event.clipboardData, "clipboard");
             if (files.length === 0) return;
             event.preventDefault();
-            if (communicationReady && !sending && !uploadingAttachments) {
+            if (canAttach) {
               onSelectFiles(files);
             }
           }}
           onDragEnter={(event) => {
             if (!transferContainsFiles(event.dataTransfer)) return;
             event.preventDefault();
-            if (communicationReady && !sending && !uploadingAttachments) {
+            if (canAttach) {
               setDraggingFiles(true);
             }
           }}
@@ -821,7 +836,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             if (!transferContainsFiles(event.dataTransfer)) return;
             event.preventDefault();
             event.dataTransfer.dropEffect =
-              !communicationReady || sending || uploadingAttachments
+              !canAttach
                 ? "none"
                 : "copy";
           }}
@@ -839,7 +854,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             if (files.length === 0) return;
             event.preventDefault();
             setDraggingFiles(false);
-            if (communicationReady && !sending && !uploadingAttachments) {
+            if (canAttach) {
               onSelectFiles(files);
             }
           }}
@@ -849,7 +864,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
           }}
         >
           {children}
-          {draggingFiles && (
+          {draggingFiles && canAttach && (
             <span className="factory-chat__drop-hint" role="status">
               Drop files to attach
             </span>
@@ -861,18 +876,35 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             tabIndex={-1}
             multiple
             aria-label="Attach files"
-            disabled={!communicationReady || sending || uploadingAttachments}
+            disabled={!canAttach}
             onChange={(event) => {
-              if (!communicationReady || sending || uploadingAttachments) return;
+              if (!canAttach) return;
               onSelectFiles([...event.currentTarget.files ?? []]);
               event.currentTarget.value = "";
               composerInput.current?.focus();
             }}
           />
           <label htmlFor="manager-message" className="sr-only">
-            Message {replyAgent?.name ?? selectedAgent?.name}
+            Message {directCommand ? replyAgent?.name ?? "Task owner" : manager?.name ?? selectedAgent?.name}
           </label>
           <div className="factory-chat__context">
+            {!directCommand && hasDraft && <div className="factory-chat__destination">
+              To <strong>{toManager}</strong> · Project Chat{draftMentions.length > 0 && " · Mentions go through the Agent"}
+            </div>}
+            {staleMention && <p role="alert" className="human-command-error">
+              The team changed. Remove or reselect @{staleMention.label}.
+            </p>}
+            {replyTo !== undefined && <div className="human-task-reply" role="status">
+              <span className="factory-chat__destination">
+                To <strong>{replyAgent?.name ?? "the Task owner"}</strong> · {replyTo.title} · Text only
+                {!replyAgent ? " · This owner is no longer on the team." :
+                  pendingAttachments.length > 0 ? " · Remove the files or move this draft to Project Chat." : ""}
+              </span>
+              <button type="button" disabled={sending} onClick={onCancelReply}>
+                {hasDraft ? `Move draft to ${toManager}` : "Cancel reply"}
+              </button>
+              {replyTo.preview && <ChatReplyPreview preview={replyTo.preview} composing loadAttachmentPreview={commands.loadAttachmentPreview} />}
+            </div>}
             {(pendingAttachments.length > 0 || uploadingAttachments || attachmentFailure !== undefined) && (
               <div className="factory-chat__pending-attachments" aria-live="polite">
                 {pendingAttachments.length > 0 && (
@@ -895,10 +927,6 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
                 )}
               </div>
             )}
-            {replyTo !== undefined && <div className="human-task-reply" role="status">
-              {replyTo.preview ? <ChatReplyPreview preview={replyTo.preview} composing loadAttachmentPreview={commands.loadAttachmentPreview} /> : <span>Replying to {replyAgent?.name ?? "the Task owner"} about {replyTo.title}</span>}
-              <button type="button" disabled={sending} onClick={onCancelReply}>Cancel reply</button>
-            </div>}
             {designInView !== undefined && (designInView.included
               ? <div className="design-in-view" role="status">
                 <span>About <strong>{designInView.label}</strong></span>
@@ -912,7 +940,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
           </div>
           {composerFailure && <p className="human-command-error" role="alert">{composerFailure}</p>}
           <span id="manager-message-attachment-hint" className="sr-only">
-            Paste or drop images, documents, or files to attach them.
+            {directCommand ? "Task replies take text only." : "Paste or drop images, documents, or files to attach them."}
           </span>
           <div className="factory-chat__composer-row">
             <AgentMentionComposer inputRef={composerInput} draft={draft} mentions={draftMentions} agents={consultants}
@@ -922,8 +950,8 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
               className="factory-chat__attach-button"
               type="button"
               aria-label="Attach files"
-              title="Attach files. You can also paste or drop them here."
-              disabled={!communicationReady || sending || uploadingAttachments}
+              title={directCommand ? "Task replies take text only" : "Attach files. You can also paste or drop them here."}
+              disabled={!canAttach}
               onClick={() => attachmentInput.current?.click()}
             >
               <FactoryIcon name="plus" size={22} />
@@ -945,7 +973,9 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
               aria-label="Send"
               aria-busy={sending}
               title={sending ? "Sending…" : uploadingAttachments ? "Waiting for attachments" : !communicationReady
-                ? "Waiting for chat to be ready" : !canSubmit ? "Write a message or attach a file" : "Send (Enter)"}
+                ? "Waiting for chat to be ready" : blockedReply || staleMention || attachmentsInvalid ? "Review your draft before sending"
+                : !canSubmit ? directCommand ? "Write a reply" : "Write a message or attach a file"
+                : `Send to ${replyAgent?.name ?? toManager} (Enter)`}
               disabled={!canSubmit}
             >
               {sending ? (

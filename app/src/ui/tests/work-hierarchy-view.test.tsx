@@ -13,6 +13,8 @@ import type { WorkPlanProjection } from "../../core/project-plan.js";
 import type { WorkspaceAgent } from "../FactoryWorkspaceShared.js";
 import { WorkHierarchyView, WorkItemDetailView } from "../WorkHierarchyView.js";
 import type { AgentActivityProjection, AgentActivityTask } from "../../core/agent-activity.js";
+import { AgentExecutionControlClient } from "../../client/agent-execution-control.js";
+import { HumanProjectCommandsClient } from "../../client/human-project-commands.js";
 import { ChatAgentWork } from "../ChatAgentWork.js";
 import GovernanceWorkspaceView from "../GovernanceWorkspaceView.js";
 import WorkspaceToolbar from "../WorkspaceToolbar.js";
@@ -316,7 +318,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         const header = container.querySelector(".work-hierarchy__header")!;
         expect(header.querySelector("h1")?.textContent).toBe("Work");
         expect(header.querySelector("h1")?.classList.contains("sr-only")).toBe(false);
-        expect(header.querySelector("h1")?.getAttribute("title")).toBe("Up to date through project event 104");
+        expect(header.querySelector("h1")?.getAttribute("title")).toBe("Snapshot through project event 104");
         expect(header.getAttribute("data-as-of")).toBe("104");
         expect(header.querySelector("p.sr-only")?.textContent).toContain("Tasks the Agent filed");
         expect(header.textContent).not.toContain("Project position");
@@ -383,7 +385,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         act(() => vi.advanceTimersByTime(5_000));
         same("Queued", "Local model busy. The turn starts when it’s free.", "1m 5s in queue");
         show({ executionPhase: "paused" });
-        same("Paused", "In chat, open All agents and resume this subagent in Details.");
+        same("Paused", "This subagent is paused. Resume to continue with its saved work.");
         expect(vi.getTimerCount()).toBe(0);
         show({ report: { kind: "blocked", summary: "Missing account.", reportedAt: since }, timing: { basis: "report", since } });
         same("Blocked", "Waiting for the Agent · Missing account.", "Reported 1m 5s ago");
@@ -412,6 +414,107 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         act(() => root.render(null));
         vi.useRealTimers();
       }
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-159/UI-171: Work filters and the plan follow the same owner without turning a held slot into running work", () => {
+      const work = planItems[2]!;
+      const activity = (turn: Partial<AgentActivityTask>): AgentActivityProjection => ({
+        asOfPosition: planProjection.asOfPosition, rosterCount: 1, activeAgentCount: 1,
+        agents: [{ agent: artist, responsibility: "consultant", status: "assigned", activeTaskCount: 1,
+          narrative: [], narrativeTruncated: false, tasks: [{ id: work.id, title: work.title, key: work.key,
+            state: "IN_PROGRESS", attention: "NORMAL", executionAgentId: work.assignedTo!.id, ...turn }] }],
+      });
+      const show = (turn: Partial<AgentActivityTask>) => {
+        const props = { projection: { ...planProjection, plan: drafted }, agentActivity: activity(turn), agents: [artist] };
+        act(() => root.render(<>
+          <WorkHierarchyView {...props} />
+          <WorkHierarchyView {...props} mode="plan" planView="board" />
+          <WorkHierarchyView {...props} mode="plan" planView="list" />
+        </>));
+      };
+      const rows = () => Array.from(container.querySelectorAll("[data-work-item]"), row => row.getAttribute("data-work-item"));
+      const boardColumn = () => planNode("Cinder slime").closest(".planning-columns__column")?.getAttribute("aria-label");
+      const runLine = () => container.querySelector(".planning-list__run")?.textContent;
+      show({ execution: "running", executionPhase: "preparing" });
+      expect(boardColumn()).toBe("Starting");
+      expect(runLine()).toContain("1 starting");
+      expect(runLine()).not.toContain("running");
+      expect(planNode("Cinder slime").textContent).toContain("Preparing");
+      show({ executionPhase: "paused" });
+      expect(boardColumn()).toBe("Paused");
+      expect(runLine()).toContain("1 paused");
+      act(() => diagramButton("Paused 1").click());
+      expect(rows()).toEqual([work.id]);
+      expect(container.querySelector(".work-tree__progress")?.textContent).toContain("2/4");
+      show({ executionPhase: "recovering" });
+      expect(boardColumn()).toBe("Recovering");
+      expect(rows()).toEqual([]);
+      act(() => diagramButton("Show all activity").click());
+      expect(rows()).toHaveLength(planItems.length);
+      show({ execution: "running", attention: "BLOCKED" });
+      expect(boardColumn()).toBe("Running");
+      expect(runLine()).toContain("1 running");
+      show({ execution: "running", executionAgentId: "former-owner" });
+      expect(boardColumn()).toBe("In progress");
+      expect(runLine()).not.toContain("running");
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-120/UI-159: resume and retry use only the current Task and the chosen hold, and recovery never resets the project", async () => {
+      const work = planItems[2]!;
+      const executionAgentId = work.assignedTo!.id;
+      const onReset = vi.fn(async () => true);
+      const recovery = { bootstrap: { serviceBaseUrl: "http://127.0.0.1:43123", sessionAuthorization: "work-recovery-test", contractVersion: "1",
+        serviceVersion: "test", instanceId: "test" }, projectId: "project-1", projectRevision: 7, onReset };
+      const load = vi.spyOn(AgentExecutionControlClient.prototype, "load").mockImplementation(async (_, agentId) =>
+        ({ agentId, version: 4, paused: true, state: "paused" as const }));
+      const change = vi.spyOn(AgentExecutionControlClient.prototype, "change").mockImplementation(async (_, agentId) =>
+        ({ agentId, version: 5, paused: false, state: "running" as const }));
+      const submit = vi.spyOn(HumanProjectCommandsClient.prototype, "submit").mockImplementation(async (_, __, decision) => ({
+        commandId: "retry", receipts: [{ clientRef: String(decision.clientRef), action: "taskRetry" as const,
+          workItemId: String(decision.workItemId), status: "committed" as const }],
+      }));
+      const show = (turn: Partial<AgentActivityTask>, current = work, detail = false, enabled = true) => {
+        const activity: AgentActivityProjection = { asOfPosition: "88", rosterCount: 1, activeAgentCount: 1, agents: [{
+          agent: artist, responsibility: "consultant", status: "assigned", activeTaskCount: 1, narrative: [], narrativeTruncated: false,
+          tasks: [{ id: work.id, title: work.title, key: work.key, state: "IN_PROGRESS", attention: "NORMAL", executionAgentId, ...turn }],
+        }] };
+        act(() => root.render(<GovernanceWorkspaceView kind="work" projectId="project-1" agents={[artist]} agentActivity={activity}
+          projection={{ ...planProjection, items: [current] }} recovery={enabled ? recovery : undefined} {...(detail ? { workItemId: work.id } : {})} />));
+      };
+      const action = () => container.querySelector<HTMLButtonElement>(".work-recovery > button");
+      try {
+        show({ executionPhase: "paused" }, work, false, false);
+        expect(action()).toBeNull();
+        show({ executionPhase: "paused" });
+        expect(load).not.toHaveBeenCalled();
+        load.mockResolvedValueOnce({ agentId: executionAgentId, version: 3, paused: true, state: "paused", heldByProfile: true });
+        await act(async () => action()!.click());
+        expect(change).not.toHaveBeenCalled();
+        await act(async () => { action()!.click(); action()!.click(); });
+        expect(change).toHaveBeenCalledTimes(1);
+        expect(change).toHaveBeenCalledWith("project-1", executionAgentId,
+          { action: "resume", expectedVersion: 4, idempotencyKey: expect.any(String) }, expect.any(AbortSignal));
+        show({ executionPhase: "profilePaused" }, work, true);
+        expect(action()?.textContent).toBe("Resume profile");
+        expect(container.textContent).toContain("Applies to every Task using Artist");
+        await act(async () => action()!.click());
+        expect(change.mock.calls.at(-1)?.[1]).toBe(artist.id);
+        const retry = { workItemId: work.id, expectedVersion: work.version, agentId: executionAgentId, agentAttemptId: "attempt-1" };
+        show({ retry }, { ...work, version: work.version + 1 });
+        expect(action()).toBeNull();
+        show({ retry, execution: "queued" });
+        expect(action()).toBeNull();
+        show({ retry });
+        await act(async () => action()!.click());
+        expect(submit).toHaveBeenCalledWith("project-1", 7, expect.objectContaining({ kind: "taskRetry", workItemId: work.id,
+          expectedVersion: work.version, expectedAgentId: executionAgentId, expectedAttemptId: "attempt-1" }), expect.any(String));
+        expect(action()?.disabled).toBe(true);
+        show({ executionPhase: "needsYou" }, { ...work, recovery: "needsYou" });
+        act(() => container.querySelector<HTMLElement>(".work-recovery > summary")!.click());
+        expect(onReset).not.toHaveBeenCalled();
+        await act(async () => diagramButton("Restart with a new subagent").click());
+        expect(onReset).toHaveBeenCalledWith({ taskIds: [work.id] });
+      } finally { load.mockRestore(); change.mockRestore(); submit.mockRestore(); }
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("UI-159: a later projection push adds work in place without disturbing what is collapsed", () => {
@@ -487,13 +590,13 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
           "Backlog", "Ready", "Claimed", "In progress", "Verifying", "Resolved", "Closed", "Cancelled",
         ]);
         expect(boxes().every((box) => box.checked)).toBe(true);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: All");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: All");
         expect(rows()).toEqual(["running", "closed", "other", "ready"]);
 
         choose(["Closed"]);
         expect(rows()).toEqual(["closed", "other"]);
         expect(groups()).toEqual([mixed.requestId, closedRequest.requestId]);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: Closed");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: Closed");
         const mixedGroup = container.querySelector('[data-request="request:mixed"]')!;
         expect(mixedGroup.textContent).toContain("Request · 2 Tasks");
         expect(mixedGroup.textContent).toContain("1 shown");
@@ -506,13 +609,13 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         choose(["In progress"]);
         expect(rows()).toEqual(["running"]);
         expect(groups()).toEqual([mixed.requestId]);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: In progress");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: In progress");
         choose(["In progress", "Closed"]);
         expect(rows()).toEqual(["running", "closed", "other"]);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: In progress, Closed");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: In progress, Closed");
         choose(["Ready", "Closed", "In progress"]);
         expect(rows()).toEqual(["running", "closed", "other", "ready"]);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: 3 of 8");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: 3 of 8");
 
         choose(["Cancelled"]);
         expect(rows()).toEqual([]);
@@ -521,7 +624,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         expect(container.textContent).not.toContain("No work has been filed yet");
         choose([]);
         expect(container.textContent).toContain("No statuses selected");
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: None");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: None");
         act(() => container.querySelector<HTMLButtonElement>(".work-hierarchy__empty button")!.click());
         expect(rows()).toEqual(["running", "closed", "other", "ready"]);
         expect(boxes().every((box) => box.checked)).toBe(true);
@@ -541,7 +644,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         ] }} agents={[]} onOpenWorkItem={openItem} />));
         expect(rows()).toEqual(["closed"]);
         expect(groups()).toEqual([mixed.requestId]);
-        expect(menu.querySelector("summary")!.textContent).toBe("Status: In progress");
+        expect(menu.querySelector("summary")!.textContent).toBe("Stage: In progress");
         expect(boxes().filter((box) => box.checked).map((box) => box.parentElement!.textContent)).toEqual(["In progress"]);
         expect(container.querySelector(".work-hierarchy__header")?.getAttribute("data-as-of")).toBe("105");
         expect(items).toEqual(before);
@@ -564,23 +667,23 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         const summary = () => container.querySelector(".work-status-filter summary")!.textContent;
         const rows = () => [...container.querySelectorAll<HTMLElement>("[data-work-item]")].map((node) => node.dataset.workItem);
         show("project-a");
-        expect(summary()).toBe("Status: All");
+        expect(summary()).toBe("Stage: All");
         const closedBox = [...container.querySelectorAll<HTMLInputElement>('.work-status-filter input[type="checkbox"]')]
           .find((box) => box.parentElement!.textContent === "Closed")!;
         act(() => closedBox.click());
-        expect(summary()).toBe("Status: 7 of 8");
+        expect(summary()).toBe("Stage: 7 of 8");
         expect(rows()).toEqual(["running"]);
         // Another tab unmounts the Work view; coming back, or restarting, keeps the choice.
         act(() => root.render(<p>Diff</p>));
         show("project-a");
-        expect(summary()).toBe("Status: 7 of 8");
+        expect(summary()).toBe("Stage: 7 of 8");
         expect(rows()).toEqual(["running"]);
         // Each project keeps its own, and an unreadable cache shows every status.
         show("project-b");
-        expect(summary()).toBe("Status: All");
+        expect(summary()).toBe("Stage: All");
         window.localStorage.setItem("orchestra.work.statusFilter.v1", "not json");
         show("project-a");
-        expect(summary()).toBe("Status: All");
+        expect(summary()).toBe("Stage: All");
         window.localStorage.removeItem("orchestra.work.statusFilter.v1");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
@@ -1090,7 +1193,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     // A phase shows where it stands with an icon and one pip per task, not sentences; the words stay in its
     // tooltip and for screen readers.
     const pips = (number: number) => [...phaseBox(number).querySelectorAll<HTMLElement>(".planning-flow__pip")].map((pip) => pip.dataset.status);
-    expect(pips(0)).toEqual(["done", "done", "running", "notStarted", "notStarted", "queued"]);
+    expect(pips(0)).toEqual(["done", "done", "inProgress", "notStarted", "notStarted", "queued"]);
     expect(pips(1)).toEqual(["notStarted", "notStarted"]);
     expect(phaseBox(0).querySelector(".planning-flow__state")).not.toBeNull();
     expect(phaseBox(0).querySelector(".planning-flow__run.sr-only")?.textContent).toBe("Waiting on you. Waiting for your approval");
@@ -1102,12 +1205,12 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     expect(branchOf(planNode("Play them and pick one"))).toBe("var(--o-branch-2)");
     expect(new Set([...container.querySelectorAll<SVGPathElement>(".planning-flow__edges path")].map((path) => path.style.stroke)))
       .toEqual(new Set(["var(--o-branch-1)", "var(--o-branch-2)"]));
-    // Each task shows the execution the service states, and since when.
+    // The plan alone establishes the lifecycle time but cannot confirm a running turn.
     const slime = planNode("Cinder slime");
-    expect(slime.dataset.status).toBe("running");
-    expect(slime.getAttribute("title")).toBe(`Cinder slime · Running since ${at("2026-09-28T10:20:00.000Z")} · Task EMB-3 · Artist · sub-1a2b · Round 2`);
+    expect(slime.dataset.status).toBe("inProgress");
+    expect(slime.getAttribute("title")).toBe(`Cinder slime · In progress since ${at("2026-09-28T10:20:00.000Z")} · Task EMB-3 · Artist · sub-1a2b · Round 2`);
     expect(slime.querySelector(".planning-node__round")?.textContent).toBe("2");
-    expect(slime.getAttribute("aria-label")).toContain(`Cinder slime, Running since ${at("2026-09-28T10:20:00.000Z")}, Task EMB-3`);
+    expect(slime.getAttribute("aria-label")).toContain(`Cinder slime, In progress since ${at("2026-09-28T10:20:00.000Z")}, Task EMB-3`);
     expect(planNode("Palette study").dataset.status).toBe("queued");
     expect(planNode("Palette study").getAttribute("title")).toContain(`Queued since ${at("2026-09-28T10:25:00.000Z")}`);
     // Not started needs no words on its card: the hollow dot says it, and the label keeps it.
@@ -1124,7 +1227,7 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     // One line: a dot, the title and the owner.
     expect(ash.textContent).toBe("Ash, the ember knightArtist");
     act(() => slime.click());
-    expect(container.querySelector(".planning-details")?.textContent).toContain(`ExecutionRunning since ${at("2026-09-28T10:20:00.000Z", true)}`);
+    expect(container.querySelector(".planning-details")?.textContent).toContain(`ExecutionIn progress since ${at("2026-09-28T10:20:00.000Z", true)}`);
     // Zoom stays local to the view.
     act(() => container.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!.click());
     expect(container.querySelector(".planning-flow__zoom")?.textContent).toBe("90%");
@@ -1178,13 +1281,14 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     act(() => buttonLabeled("Board").click());
     const column = (title: string) => container.querySelector<HTMLElement>(`[aria-label="${title}"]`)!;
     expect([...container.querySelectorAll(".planning-columns__column h2")].map((heading) => heading.textContent))
-      .toEqual(["Not started", "Running", "Waiting on you", "Failed", "Done"]);
+      .toEqual(["Waiting on you", "Not started", "Queued", "In progress", "Done"]);
     expect(column("Done").textContent).toContain("Ash, the ember knight");
-    expect(column("Running").textContent).toContain("Cinder slime");
-    expect(column("Running").textContent).toContain("Palette study");
+    expect(column("In progress").textContent).toContain("Cinder slime");
+    expect(column("Queued").textContent).toContain("Palette study");
+    expect(column("Running")).toBeNull();
     expect(column("Not started").textContent).toContain("Moss, the merchant");
     expect(column("Waiting on you").textContent).toContain("Approve Phase 0: Planning");
-    expect(column("Failed").querySelectorAll(".planning-node")).toHaveLength(0);
+    expect(column("Failed")).toBeNull();
     act(() => [...column("Done").querySelectorAll<HTMLButtonElement>(".planning-node")].find((node) => node.textContent?.includes("Ash"))!.click());
     const details = container.querySelector<HTMLElement>(".planning-details")!;
     expect(details.textContent).toContain("Phase 0: Planning");
@@ -1204,7 +1308,8 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     act(() => buttonLabeled("Board").click());
     expect(column("Failed").textContent).toContain("Palette study");
     expect(planNode("Palette study").querySelector(".planning-node__status")?.textContent).toBe(`Failed since ${at("2026-09-28T10:30:00.000Z")}`);
-    expect(column("Done").textContent).toContain("The Hollow Bishop");
+    expect(column("Stopped").textContent).toContain("The Hollow Bishop");
+    expect(column("Done").textContent).not.toContain("The Hollow Bishop");
     expect(planNode("The Hollow Bishop").querySelector(".planning-node__status")?.textContent).toBe("Stopped");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 

@@ -26,6 +26,8 @@ Select **Attach files** (the **+** beside the message box), or paste or drop fil
 
 Attached files become the project's **Inputs**. When a Task needs one, the Agent cites it, and the subagent gets its own copy when the Task starts. Find them again under **Artifacts → Inputs**.
 
+Switching projects keeps a separate draft for each project during this session. Before sending, check the recipient above the message box. A Task reply goes to its owner and accepts text only. To send files, select **Move draft to** followed by your Agent's name, then send the message in **Project Chat**.
+
 ## Point at what you mean
 
 To ask about one part of a screen, point at it instead of describing where it is. Select **Point** on an HTML design in Design mode, or in Preview while the app runs, then select the part. The message box names it, for example **Preview › /settings › Button “Save”**, and the Agent gets it with your message. See [Point at part of a screen](design-mode.md#point-at-part-of-a-screen) and [Point at part of the app](review-and-ship.md#point-at-part-of-the-app).
@@ -46,7 +48,11 @@ Subagents' messages stay out of Project Chat, so it reads as your conversation w
 
 ## Answer what waits on you
 
-Anything that needs you appears in **Waiting on you**, above the message box:
+Select **Needs you** in the sidebar or **Recents** to see requests across projects, with the earliest deadline first. Filter by project, agent or request. If a project couldn't be checked, select **Refresh** to try again.
+
+Open a request to see its current card in the project. Opening it leaves paused work paused and sends no answer. Select **Show all requests** to return to the other cards in that project.
+
+The **Waiting on you** cards appear above the message box.
 
 | Card | Your choices |
 | --- | --- |
@@ -72,6 +78,12 @@ Project approval is off by default. Turning it on immediately approves eligible 
 When a tool needs your permission, the request shows the tool and any command or working folder provided. Choose **Deny**, **Allow once** or, when offered, **Allow this turn**. The last option covers that agent for the rest of its current Task turn. Turning off project approval leaves existing turn approvals in place. Use **Stop auto-approval** to end one.
 
 Orchestra monitors active Tasks even when you switch projects or minimize the app. With project approval off, eligible unanswered requests default to **Allow this turn** after the wait in **Settings → Limits → Decide by default after** (10 minutes by default). A paused Task or a change of owner prevents a pending automatic approval from going through.
+
+## Check progress and resume work
+
+Open **View → Work** and select **Running** to see Tasks with an active turn. **Stage** filters by the recorded Task stage, so **In progress** can include queued or paused work.
+
+For a paused Task, **Resume** continues that Task. **Resume profile** clears the pause for all Tasks on that profile. For a failed turn, use **Retry** when offered to keep the saved work. If Orchestra is already recovering the turn, wait for the status to update. **Recovery options** and **Review takeover** appear when a decision is needed.
 
 ## Find your way around
 

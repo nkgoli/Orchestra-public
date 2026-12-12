@@ -4,15 +4,17 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useRef,
   useEffect,
   useMemo,
   useState,
   type CSSProperties,
 } from "react";
+import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import type { ProvisionalActivity } from "../core/chat-activity.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
-import type { HumanChatDraftSource } from "./human-chat-draft.js";
+import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
 import type {
   AutonomousCodingAgentReadiness,
   AutonomousCodingAgentReadinessPort,
@@ -191,7 +193,8 @@ export function AgentTeamWorkspace({
   const [showProvisional, setShowProvisional] = useState(
     initialPresentation?.activeViewFilter === "allActivity",
   );
-  const chatAttachments = useChatAttachments(commands.uploadAttachment, projection.attachmentsPerMessage);
+  const [projectDraft] = useState(() => openingDraft ?? createHumanChatDraft());
+  const chatAttachments = useChatAttachments(projectDraft, commands.uploadAttachment, projection.attachmentsPerMessage, projection.attachmentMaxBytes);
   const project = projection.loadedProjectId;
   const projectName =
     projection.projects.find(({ id }) => id === project)?.name ?? "Project";
@@ -199,7 +202,7 @@ export function AgentTeamWorkspace({
   const phone = usePhoneAccessSheet(providerAccountBootstrap, project, projectName, () => openAppSettings("phone"));
   const workspaceTabs = useWorkspaceTabs(project);
   const taskUsageClient = useTaskUsageClient(commands.b,
-    workspaceTabs.tabs.some((tab) => tab.kind === "workItem"));
+    workspaceTabs.tabs.some((tab) => tab.kind === "workItem" || tab.kind === "work"));
   const agents = useMemo(
     () => (manager === undefined ? consultants : [manager, ...consultants]),
     [consultants, manager],
@@ -373,7 +376,7 @@ export function AgentTeamWorkspace({
     manager && { startPlan, openDesign: designTalk.open, phases: sidebar.phasesLayout }, openBrowserLink,
     (target) => openDetailTab(linkedDocumentTab(target)));
   const { draftSource, setDraft, sending, replyToTask, composerProps } = useHumanChatComposer({ projectId: project, commands, chatAttachments,
-      canSend, projectSuspended, managerCommunicable, openingDraft,
+      canSend, projectSuspended, managerCommunicable, openingDraft: projectDraft, consultants,
       design: designTalk.inView, activeAgentAttempt: managerSteerTarget(projection, manager?.id) });
 
   const conversation = useMemo(
@@ -406,6 +409,17 @@ export function AgentTeamWorkspace({
     if (channel.kind !== "workItemThread") workCorrespondence.clear();
     setScreen("workspace");
   };
+
+  const target = useDecisionNavigation(projection.loadedProjectId)?.target;
+  const opened = useRef<typeof target>(undefined);
+  useEffect(() => {
+    if (target && opened.current !== target) {
+      setWorkspaceLaunched(true);
+      selectWorkspaceChannel({ kind: "command" });
+      sidebar.showChat();
+    }
+    opened.current = target;
+  }, [target]);
 
   /** Open roster setup in the chat-side workspace presentation. */
   const showTeamSetup = (): void => {
@@ -667,6 +681,7 @@ export function AgentTeamWorkspace({
         {...composerProps}
         onReplyToTask={(target) => { replyToTask(target); selectWorkspaceChannel({ kind: "command" }); }}
         pendingAttachments={chatAttachments.pending}
+        attachmentsInvalid={chatAttachments.invalid}
         uploadingAttachments={chatAttachments.uploading}
         {...(chatAttachments.failure === undefined
           ? {}
@@ -718,6 +733,26 @@ export function AgentTeamWorkspace({
             commands={commands}
             loadingClosedTasks={loadingClosedTasks}
             agentActivity={projection.agentActivity}
+            results={{
+              projectId: project,
+              agents,
+              taskUsageClient,
+              changes: projection.gitChanges,
+              deliveries: projection.taskOutputSummaries ?? (projection.deliverySummary?.output === undefined ? [] : [projection.deliverySummary]),
+              truncated: projection.gitChangesTruncated === true || projection.taskOutputSummariesTruncated === true,
+              onOpenFile: openOutputFile,
+              onOpenLink: openBrowserLink,
+              loadScreenshot: commands.loadEvidenceImage,
+              onReview: (change, path) => openDetailTab(gitChangesTab(change, path)),
+              client: commands.gitChanges,
+              ...(artifacts.openArtifact === undefined ? {} : { onOpenArtifact: artifacts.openArtifact }),
+              ...(artifacts.openSavedFile === undefined ? {} : { onOpenSavedFile: artifacts.openSavedFile }),
+            }}
+            recovery={projectSuspended || projectControlsUnavailable || commands.b === undefined ? undefined : {
+              bootstrap: commands.b, projectId: project, projectRevision: projection.projectRevision,
+              agentId: manager?.id, defaults: projection.humanWaitDefaults,
+              onReset: commands.resetProject, onTakeoverDecision: commands.decideTaskTakeover,
+            }}
             workHierarchy={projection.workHierarchy}
             {...(projection.memoryInspector === undefined
               ? {}

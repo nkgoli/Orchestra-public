@@ -42,6 +42,12 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     expect(step.textContent).toContain("Sleepy Pixel");
     expect(step.textContent).toContain("Verify study guides");
     expect(step.textContent).toContain("Working folder work");
+    await act(async () => root.render(<NativeToolPermissionPrompt bootstrap={bootstrap} projectId="p" agents={[]}
+      focusRequest={{ projectId: "p", kind: "permission", id: secondId }} />));
+    expect(step.textContent).toContain("no longer waiting");
+    expect(step.querySelector("pre")).toBeNull();
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
+    await act(async () => root.render(<NativeToolPermissionPrompt bootstrap={bootstrap} projectId="p" agents={[{ id: "codex", name: "Sleepy Pixel" }]} />));
     const allow = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Allow once");
     expect(allow).toBeDefined();
     await act(async () => allow?.click());
