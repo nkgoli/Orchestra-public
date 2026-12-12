@@ -18,7 +18,7 @@ A project you reopen opens paused, so nothing runs until you say so. If you see 
 2. Under **Provider and model**, choose an available model. Select a provider account if asked, then select the **Connect** button that bears the agent's name. If no model is available, select **Manage models in Settings**, expand your provider and follow its connection instructions. Select **Save models** if you change its model list, then return to the Agent's **Connect** dialog.
 3. *Optional.* The Agent can do this Task with its own profile. To have a subagent implement it instead, open **Edit → Team setup** and select **Add profile** under **Subagent profiles**. Give it a name, select **Add subagent profile**, then select **Connect** on the new row and choose its model. Select **Return to workspace** or **Launch workspace**, whichever appears.
 
-![Team setup. Under Project lead, the Agent Maya runs on Claude Code. Under Subagent profiles, Builder runs on Codex, Tester on GitHub Copilot and Local on an Ollama model. Each row shows its status and a Change runtime button.](../images/team-setup.png)
+![Team setup. Under Project lead, the Agent Maya runs on Claude Code. Under Subagent profiles, Builder runs on Codex, Tester on GitHub Copilot with a Code reviewer badge, and Local on an Ollama model. Each row shows its status and a Change runtime button.](../images/team-setup.png)
 
 *Team setup in a sample project: the Agent under **Project lead**, and three subagent profiles on different runtimes.*
 

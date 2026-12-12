@@ -34,6 +34,12 @@ With a local model through Ollama, agents don't need the internet. Building Orch
 **How many agents work at once?**
 Up to six subagent Tasks per project by default, plus the Agent. Change it in **Settings → Limits → Subagents at once**. Tasks on the same local model server take turns.
 
+**Who pays for a Claude Code agent?**
+Each Claude Code agent has its own **Billing**: your Claude plan through Claude Code's sign-in (the default), the Anthropic API, Amazon Bedrock or Google Vertex AI. Orchestra never sees a key. **Settings → Agents** shows how much of your plan's usage windows you've used. See [Billing for Claude Code](guides/team-and-models.md#billing-for-claude-code).
+
+**Can another model do the design or the code review?**
+Yes. Give a subagent profile the **Designer** or **Code reviewer** role, and the Agent hands it that work instead of doing it itself. See [Team roles](guides/team-and-models.md#team-roles).
+
 ## Your code and data
 
 **Does Orchestra change my files directly?**
@@ -41,6 +47,9 @@ Tasks change files in their own checkout under your project's `.orchestra` folde
 
 **Can I keep working in the project while agents work?**
 Yes. If a merge would touch a file you've changed and not committed, the merge waits and tells you, instead of overwriting your work.
+
+**Can I undo what the agents changed?**
+Yes. On a merged **Changes** card, **Undo request** reverses a whole request, **Undo Task** reverses one Task, and **Go back to this result** returns a Task to an earlier result. Each adds one new commit, so history keeps everything. See [Undo a change](guides/review-and-ship.md#undo-a-change).
 
 **Does it push to GitHub on its own?**
 No. Nothing goes to a remote unless you ask. Even with GitHub connected, a push or pull request needs a Task that asks for it. See [Review and ship](guides/review-and-ship.md#push-to-github).

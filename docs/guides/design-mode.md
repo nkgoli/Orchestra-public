@@ -22,7 +22,7 @@ flowchart LR
 
 ## Start a design
 
-The quickest way is to ask in chat: "Design the main screens of this app." With no design yet, the **Design** step leaves a request like that in the message box.
+The quickest way is to ask in chat: "Design the main screens of this app." With no design yet, the **Design** step leaves a request like that in the message box. If your team has a [Designer](team-and-models.md#team-roles) profile, the Agent gives it the design work and writes no designs itself.
 
 To start one yourself, select **New design**:
 
@@ -38,7 +38,7 @@ A design you start from a template is the project's own copy. Ask the Agent to m
 
 ## Look at a design
 
-![Design mode showing the Overview screen of an HTML design called Folio Ledger, a revenue dashboard. Above it are the design picker, "Revision 3, saved by the Agent", New design, History, Themes, Remove, the screen tabs, the HTML badge and Device set to Desktop. The chat is minimized to a bubble.](../images/design-mode.png)
+![Design mode showing the Overview screen of an HTML design called Folio Ledger, a revenue dashboard. Above it are the design picker, "Revision 3, saved by the Agent", New design, History, Themes, Remove, the screen tabs, Point, the HTML badge and Device set to Desktop. The chat is minimized to a bubble.](../images/design-mode.png)
 
 *An HTML design in Click through. The tabs under the bar are its screens.*
 
@@ -47,6 +47,7 @@ A design you start from a template is the project's own copy. Ask the Agent to m
 | **Designs** | Choose which design to open. |
 | **Click through** | On by default: links and buttons go to the screens they name, as they would for a person. Turn it off to see the editing tools. |
 | **Device** | Preview the screens as **Web**, **Desktop**, **Tablet** or **Phone**. The design itself doesn't change. |
+| **Point** | On an HTML design, point at a part of the screen so your next message names it. See [Point at part of a screen](#point-at-part-of-a-screen). |
 | **Themes** | Apply a ready-made look. See [Themes](#themes). |
 | **History** | Open an earlier revision to read. **Back to the latest** returns. |
 
@@ -56,7 +57,7 @@ The bar shows the revision you're looking at and who saved it, the Agent, a suba
 
 The chat floats over Design mode. Drag it by its bar or move it with the arrow keys, or select **Minimize** to leave a chat bubble you can drag anywhere. A dot on the bubble means something waits on you.
 
-A message you send from Design mode includes the design and screen in view, so you can talk about what you see:
+A message you send from Design mode includes the design and screen in view, so you can talk about what you see. It also names the part you pointed at, or in a block design, the block you selected:
 
 - "Make the due date stand out on this screen."
 - "Add an empty state for when there are no loans."
@@ -64,6 +65,22 @@ A message you send from Design mode includes the design and screen in view, so y
 - "Draw this as a wireframe first, so we can settle the layout."
 
 When the Agent saves, Orchestra tells it about words that won't be readable on their background (below WCAG contrast of 4.5:1, or 3:1 for large text) and links to screens that don't exist yet. The design is still saved; the Agent fixes what it can see.
+
+### Point at part of a screen
+
+To change one part of an HTML design, point at it instead of describing where it is:
+
+1. On the latest revision, select **Point** beside the **HTML** badge. The screen shows as a picture. Each part you can point at is outlined and named as you move over it.
+2. Select the part you mean, or move between parts with the arrow keys and press **Enter**. Select it again to let it go.
+3. Say what to change in the message box. The box names the part, for example **About Folio Ledger › Overview › Heading “Revenue overview”**. Select **×** to leave it out of the message.
+
+![Design mode with Point on, over the Overview screen of Folio Ledger. The Revenue overview heading is outlined, and the line above the screen reads: Pointing at Heading “Revenue overview”. Say what to change in the message box. In the floating chat, the message box names About Folio Ledger › Overview › Heading “Revenue overview”, above the words Make this heading smaller, so the numbers stand out.](../images/design-point.png)
+
+*Pointing at a heading. The message box names it, so the message only has to say what to change.*
+
+Select **Point** again, or press **Escape**, to return to the live design. The part you pointed at stays named in the message box. The Agent gets the part's place on the screen and its words with your message. The sent message says what it was about; select that line to open the screen again.
+
+The same **Point** works on the running app: see [Point at part of the app](review-and-ship.md#point-at-part-of-the-app).
 
 ## Themes
 

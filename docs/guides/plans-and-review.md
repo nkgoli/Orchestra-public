@@ -74,6 +74,8 @@ Then choose **Approve and continue**, or **Another round…** and **Send back fo
 
 Inside a phase, results settle when their owner submits them, after your [checks](review-and-ship.md#checks) run. When a request's last Task ends, the Agent reviews the merged results once. It puts every finding into one fix Task for one subagent. A fix isn't reviewed again. Only Tasks that ask for review, approvals and work you directed wait for a decision.
 
+If your team has a [Code reviewer](team-and-models.md#team-roles) profile, the Agent gives it the review instead, as the request's one fix Task. The Code reviewer checks the merged results against the request and fixes what it finds.
+
 ```mermaid
 flowchart LR
     t1["Task A"] --> s{"All Tasks<br/>of the request<br/>ended?"}
@@ -82,6 +84,8 @@ flowchart LR
     r -- "findings" --> f["One fix Task"]
     r -- "all good" --> reply(["Reply to you"])
     f --> reply
+    s -. "yes, with a<br/>Code reviewer" .-> cr["Code reviewer reviews<br/>and fixes, as the one fix Task"]
+    cr --> reply
 ```
 
 ## When you're away

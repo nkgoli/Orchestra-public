@@ -12,11 +12,11 @@ Orchestra is a Windows desktop app. Describe what you want in chat. The **Agent*
 
 ## Why Orchestra
 
-- **One lead, many hands.** You talk to one Agent. It splits big requests into independent Tasks and spreads them across your subagent profiles, up to six at once.
-- **Your models, your accounts.** Use the agents you already have, with your own sign-ins and keys. Orchestra never swaps your chosen model or provider for another.
+- **One lead, many hands.** You talk to one Agent. It splits big requests into independent Tasks and spreads them across your subagent profiles, up to six at once. Give design or code review to the profile whose model is best at it.
+- **Your models, your accounts.** Use the agents you already have, with your own sign-ins and keys. Bill each Claude Code agent to your plan, the Anthropic API, Amazon Bedrock or Google Vertex AI, and watch your plan's usage windows. Orchestra never swaps your chosen model or provider for another.
 - **From idea to code.** Mind map › Design › Plan › Code: agree on the idea, the screens and the plan before anything is built. Or skip straight to a fix.
 - **A record that survives.** Every change is an event in a local SQLite store. Close the app or lose the connection, and the record is intact: resume the project and work continues from its last recorded state. Actions that might already have happened are never repeated blindly.
-- **Recovery you control.** A stalled Task is retried, handed to a fresh subagent of another model, or restarted as a clean copy. Orchestra names the next step; you or the Agent take it.
+- **Recovery you control.** A stalled Task is retried, handed to a fresh subagent of another model, or restarted as a clean copy. Orchestra names the next step; you or the Agent take it. Undo a request or a single Task, or go back to an earlier result, with one new commit.
 - **Safe by default.** Tasks change files in their own Git checkout. Keys stay in Windows Credential Manager. Logs never contain prompts, code or paths. Orchestra sends no telemetry.
 - **Real tools for agents.** Browser automation, Lighthouse audits, Windows desktop control, code intelligence and Semgrep ship with Orchestra, for when the agents' own tools aren't enough.
 

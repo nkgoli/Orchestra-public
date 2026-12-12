@@ -26,6 +26,10 @@ Select **Attach files** (the **+** beside the message box), or paste or drop fil
 
 Attached files become the project's **Inputs**. When a Task needs one, the Agent cites it, and the subagent gets its own copy when the Task starts. Find them again under **Artifacts → Inputs**.
 
+## Point at what you mean
+
+To ask about one part of a screen, point at it instead of describing where it is. Select **Point** on an HTML design in Design mode, or in Preview while the app runs, then select the part. The message box names it, for example **Preview › /settings › Button “Save”**, and the Agent gets it with your message. See [Point at part of a screen](design-mode.md#point-at-part-of-a-screen) and [Point at part of the app](review-and-ship.md#point-at-part-of-the-app).
+
 ## While work runs
 
 Your messages always come first. The Agent runs one turn at a time and never cuts a turn off, but your messages wait ahead of everything else it has queued.

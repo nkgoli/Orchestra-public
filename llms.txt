@@ -25,11 +25,11 @@ Key facts:
 
 ## Guides
 
-- [Team and models](docs/guides/team-and-models.md): set up the Agent and subagent profiles, connect providers
-- [Working with the Agent](docs/guides/working-with-the-agent.md): requests, steering, attachments and decisions
-- [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices and pictures
+- [Team and models](docs/guides/team-and-models.md): set up the Agent and subagent profiles, team roles, providers and Claude Code billing
+- [Working with the Agent](docs/guides/working-with-the-agent.md): requests, attachments, pointing, steering and decisions
+- [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices, pointing and pictures
 - [Plans and review](docs/guides/plans-and-review.md): phases, plan editing, approval and phase reviews
-- [Review and ship](docs/guides/review-and-ship.md): checks, the Changes card, Preview, deliverables and GitHub
+- [Review and ship](docs/guides/review-and-ship.md): checks, the Changes card and undo, Preview and pointing, deliverables and GitHub
 - [Tools and MCP](docs/guides/tools-and-mcp.md): bundled tools, your own MCP servers and agents' own tools
 - [Phone access](docs/guides/phone-access.md): deploy the gateway and pair a phone
 - [Remote machines](docs/guides/remote-machines.md): share agents between Orchestra computers
