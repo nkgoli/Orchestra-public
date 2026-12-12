@@ -216,7 +216,11 @@ export async function verifyContract() {
     // The service died after saving the failure but before retiring its source.
     await fixture.start();
     await fixture.request(`/projects/${fixture.projectId}/activate`, "POST");
-    assert.equal((await activation.promise).counters.pendingAttention, 0,
+    const released = await activation.promise;
+    assert.ok(released.durationMs >= 0 && Object.keys(released.counters).length <= 12);
+    for (const name of ["recoveryWaitMs", "bindingsMs", "runtimeDiscoveryMs", "managerPreparationMs", "taskRecoveryMs",
+      "commandRecoveryMs", "settlementMs", "pendingDecisionsMs", "releaseMs"]) assert.ok(released.counters[name] >= 0, name);
+    assert.equal(released.counters.pendingAttention, 0,
       "activation must not release the original prompt alongside its failure owner");
     const retry = await fixture.request(`/projects/${fixture.projectId}/manager/retry`, "POST");
     assert.equal(retry.retried, 0, "explicit retry still respects this exact uncertain-effect receipt");

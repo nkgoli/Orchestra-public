@@ -2010,12 +2010,14 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
     const now = this.#options.now ?? Date.now;
     const started = now();
     let stage = "localModelPreparation";
-    const record = async (code: string, outcome: "started" | "succeeded" | "failed", reasonCode?: string) => {
+    const record = async (code: string, outcome: "started" | "succeeded" | "failed", reasonCode?: string,
+      counters?: Readonly<Record<string, number>>) => {
       try {
         await this.#options.diagnostics?.record({ severity: outcome === "failed" ? "warning" : "info",
           code, outcome, stage, subsystem: "runtime", projectId: authority.projectId,
           workItemId: authority.taskId, attemptId: authority.attemptId,
           operationId: `acp-runtime:${authority.attemptId}`, correlationId: authority.correlationId,
+          ...(counters === undefined ? {} : { counters }),
           durationMs: Math.max(0, now() - started), ...(reasonCode === undefined ? {} : { reasonCode }) });
       } catch { /* Diagnostics never replace the original startup result. */ }
     };
@@ -2266,7 +2268,7 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
         requiredRuntimeKind: this.runtimeKind,
       });
       await enterStage("sessionPreparation");
-      await backend.prepareSession({
+      const preparationTiming = await backend.prepareSession({
         binding: {
           tenantId: authority.tenantId,
           projectId: authority.projectId,
@@ -2288,7 +2290,7 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
           ? {}
           : { publicActivity: this.#options.publicActivity }),
       }).open(this.#config);
-      await record("PERSISTENT_BACKEND_START_FINISHED", "succeeded");
+      await record("PERSISTENT_BACKEND_START_FINISHED", "succeeded", undefined, preparationTiming);
       return this.#delegate;
     } catch (error) {
       await record("PERSISTENT_BACKEND_START_FAILED", "failed", persistentStartupDiagnosticReason(error));

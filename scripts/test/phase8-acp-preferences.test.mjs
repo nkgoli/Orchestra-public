@@ -5,6 +5,7 @@ import { readAdvertisedModels } from "../../integrations/acp/runtime-host/advert
 import { readClaudePublishedModels, configureClaudeModel } from "../../integrations/acp/runtime-host/claude-model-catalog.js";
 import claudeCatalog from "../../testkit/fixtures/claude-model-catalog.json" with { type: "json" };
 import { startRuntimeService } from "../../integrations/acp/runtime-host/runtime-service.js";
+import { sessionPreparationTimer } from "../../integrations/acp/runtime-host/session-preparation-diagnostics.js";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,11 @@ test("P10MODELS-01/FR-RUNTIME-006: persistent relay refreshes model facts withou
 let calls = 0;
 createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line);
+  if (request.method === "session.start") {
+    process.stdout.write(JSON.stringify({ protocolVersion: 'orchestra.acp-runtime-host.v1', kind: 'response', id: request.id,
+      ok: true, result: { sessionKey: request.params.sessionKey, calls: ++calls, preparationTiming: { sessionEnsureMs: 50 } } }) + '\\n');
+    return;
+  }
   if (request.params?.preparationReasonCode !== undefined) {
     process.stdout.write(JSON.stringify({ protocolVersion: 'orchestra.acp-runtime-host.v1', kind: 'response', id: request.id,
       ok: false, error: { code: 'CONFIGURATION_INVALID', retryable: false, preparationReasonCode: request.params.preparationReasonCode, message: 'secret-canary' } }) + '\\n');
@@ -50,6 +56,19 @@ createInterface({ input: process.stdin }).on('line', line => {
     assert.equal(JSON.stringify(error).includes("secret-canary"), false);
   }
   assert.equal((await post("/runtime/v1/request", { method: "arbitrary.command", params: {} }, lease)).status, 409);
+  const prepare = () => post("/runtime/v1/request", { method: "session.start", params: { sessionKey: "one" } }, lease)
+    .then(response => response.json());
+  assert.deepEqual((await prepare()).result, { sessionKey: "one", calls: 3, preparationTiming: { sessionEnsureMs: 50 } });
+  assert.deepEqual((await prepare()).result, { sessionKey: "one", calls: 3 }, "replays cannot count an earlier session's preparation twice");
+});
+
+test("FR-RUNTIME-006: session preparation measures each step separately with a monotonic clock", () => {
+  const samples = [10.7, 12.2, 20, 142.4, 145.5, 159.9, 159.9];
+  const timing = sessionPreparationTimer(() => samples.shift());
+  for (const step of ["sessionLookupMs", "catalogRetryMs", "sessionEnsureMs", "mcpSupportCheckMs", "sessionPreferencesMs", "steeringCheckMs"])
+    timing.mark(step);
+  assert.deepEqual(timing.counters, { sessionLookupMs: 2, catalogRetryMs: 8, sessionEnsureMs: 122, mcpSupportCheckMs: 3,
+    sessionPreferencesMs: 14, steeringCheckMs: 0 });
 });
 
 test("P10MODELS-01/FR-RUNTIME-006: discovery supports all three providers and closes without prompting or configuring a model", async (t) => {
@@ -243,6 +262,7 @@ test("P8-33/FR-RUNTIME-006: ACP preferences are ordered and verified", async () 
 
     /** Returns the fixture session status observed by the runtime. */ async getStatus(input) {
       assert.equal(input.handle, handle);
+      calls.push(["read"]);
       return {
         models: { currentModelId: "claude-opus-5", availableModelIds: [] },
         details: { configOptions: [
@@ -260,8 +280,22 @@ test("P8-33/FR-RUNTIME-006: ACP preferences are ordered and verified", async () 
   });
   assert.deepEqual(calls, [
     ["model", "claude-opus-5"],
+    ["read"],
     ["effort", "high"],
+    ["read"],
   ]);
+});
+
+test("FR-RUNTIME-006: an implicit model retains the initial status read before dependent controls", async () => {
+  const calls = [];
+  await applyAndVerifySessionPreferences({
+    async getStatus() {
+      calls.push("read");
+      return { details: { configOptions: [{ id: "reasoning_effort", currentValue: calls.length === 1 ? "low" : "high" }] } };
+    },
+    async setConfigOption({ key }) { calls.push(key); },
+  }, {}, { effort: "high" });
+  assert.deepEqual(calls, ["read", "reasoning_effort", "read"]);
 });
 
 test("P8-33/FR-RUNTIME-006: ACP preference mismatches fail closed", async () => {
@@ -526,6 +560,7 @@ test("P10-06/NFR-REL-003: non-configuration failures do not discard provider sta
     code: "TRANSPORT_FAILURE",
   });
   const runtime = {
+    async setConfigOption({ key }) { assert.equal(key, "model"); },
 
     /** Returns the fixture session status observed by the runtime. */ async getStatus() {
       throw transportFailure;
@@ -536,15 +571,14 @@ test("P10-06/NFR-REL-003: non-configuration failures do not discard provider sta
     },
   };
 
-  await assert.rejects(
-    applyOrReplaceSessionPreferences(
-      runtime,
+  for (const session of [runtime, { ...runtime, async setConfigOption() { throw transportFailure; } }]) {
+    await assert.rejects(applyOrReplaceSessionPreferences(
+      session,
       { sessionKey: "unreachable" },
       { sessionKey: "manager-session", agent: "codex", mode: "persistent" },
       { model: "gpt-5.6-sol", effort: "high", speed: undefined },
-    ),
-    (error) => error === transportFailure,
-  );
+    ), (error) => error === transportFailure);
+  }
   assert.deepEqual(closes, []);
 });
 

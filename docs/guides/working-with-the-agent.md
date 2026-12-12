@@ -65,13 +65,13 @@ Questions pause only the work that depends on them. Each card says what happens 
 
 ### Tool permissions
 
-When an agent asks to use a tool that needs your permission, the request shows the tool and any command or working folder it gives. Select **Allow once** or **Deny**. **Approve for me**, when offered, allows that agent's tool requests for the rest of its current turn.
+In **Project Chat**, select **Approve for me** next to **+** to open the **Approve for this project** switch. A check mark beside **Approve for me** means it's on. You can also change it in [**Settings → Project → Tool approvals**](../reference/settings.md#tool-approvals), even when no Task is running.
 
-For a project you trust, select **Approve for this project** on an eligible request or turn it on in [**Settings → Tool approvals**](../reference/settings.md#tool-approvals). You can do this even when no Task is running. It's off by default. Turning it on approves eligible pending and future tool requests immediately for every agent working on Tasks in this project, including the Agent when it runs a Task. It stays on across restarts. Separate decisions such as release approvals stay with you.
+Project approval is off by default. Turning it on immediately approves eligible pending and future tool requests from all agents working on Tasks in this project, including the Agent when it runs a Task. It stays on across restarts and respects previous denials and turns where you stopped automatic approval. Release approvals stay with you.
 
-Select **Stop project approval** in Chat or switch it off in Settings to return to the usual prompts. Existing turn approvals have their own **Stop auto-approval** control. Enabling project approval respects earlier denials and turns where you stopped automatic approval.
+When a tool needs your permission, the request shows the tool and any command or working folder provided. Choose **Deny**, **Allow once** or, when offered, **Allow this turn**. The last option covers that agent for the rest of its current Task turn. Turning off project approval leaves existing turn approvals in place. Use **Stop auto-approval** to end one.
 
-The service watches active Tasks even when you switch projects or minimize Orchestra. With project approval off, an eligible unanswered request uses **Approve for me** after the wait in **Settings → Limits → Decide by default after** (10 minutes by default). A paused Task or a change of owner prevents a pending automatic approval from going through.
+Orchestra monitors active Tasks even when you switch projects or minimize the app. With project approval off, eligible unanswered requests default to **Allow this turn** after the wait in **Settings → Limits → Decide by default after** (10 minutes by default). A paused Task or a change of owner prevents a pending automatic approval from going through.
 
 ## Find your way around
 

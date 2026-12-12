@@ -6,7 +6,10 @@ type WorkspacePreparationStage = ProjectGitPreparationStage | "reviewSubject" | 
   | "createParent" | "validateGitContract" | "allocateGitWorkspace" | "readOutputRevision" | "prepareOutputStaging"
   | "resolveCloneSource" | "cloneRepository" | "checkoutRevision" | "applyPatch" | "createWorkspace" | "materializeFiles"
   | "verifyOutput" | "bindOutput" | "installInstructions" | "installSkills" | "restoreLease"
-  | "recoverGitWorkspace" | "copyWorkspace" | "copyOutput" | "makeOutputWritable";
+  | "recoverGitWorkspace" | "copyWorkspace" | "copyOutput" | "makeOutputWritable"
+  | "validateExecutionAuthority" | "restoreExecution" | "readExecutionRecovery" | "prepareExecution"
+  | "readPredecessorOutcomes" | "materializeInputs" | "restoreWorkingSet" | "observeHandoffInputs"
+  | "resolveTaskContext" | "resolveReviewSubject" | "provisionBridge" | "refreshBridge";
 
 /** Trace only reached steps. Observers and clocks are best effort and never gate the underlying work. */
 export function taskWorkspacePreparationTiming(diagnostics: OperationalDiagnosticsPort | undefined, now: () => string,

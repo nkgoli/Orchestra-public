@@ -100,6 +100,14 @@
   padding: 8px 0 4px;
   background: var(--o-surface);
 }
+.chat-agent-work__counts {
+  display: block;
+  font-size: 12px;
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
 .chat-agent-work__panel > header > strong { color: var(--o-ink-muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .factory-chat__composer .chat-agent-work .chat-agent-work__close { width: 28px; padding: 0; font-size: 18px; line-height: 1; }
 .chat-agent-work__list { margin: 0; padding: 0; list-style: none; }
@@ -119,11 +127,13 @@
 .chat-agent-work__details small { display: block; }
 .factory-chat__composer .chat-agent-work .chat-agent-work__details button { display: block; margin: 4px 0 0 -6px; }
 .chat-agent-work__prerequisites { margin: 0 0 6px; padding-left: 18px; }
-@media (max-width: 600px) {
+/* A chat dock can be narrow even on a large monitor. Keep the status and full-list control visible. */
+@container composer (max-width: 600px) {
+  .chat-agent-work__spotlight > strong { max-width: 44%; overflow: hidden; text-overflow: ellipsis; }
   .chat-agent-work__owners, .chat-agent-work__strip > .chat-agent-work__age { display: none; }
   .chat-agent-work__task { flex-basis: 100%; order: 1; }
-  .chat-agent-work__step {
-    order: 2;
+  .chat-agent-work__step { order: 2; }
+  .chat-agent-work__task, .chat-agent-work__step {
     white-space: normal;
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -131,8 +141,14 @@
     -webkit-box-orient: vertical;
   }
   .chat-agent-work__details { order: 3; }
-  .chat-agent-work__open { font-size: 0; }
   .factory-chat__composer .chat-agent-work button, .chat-agent-work summary { min-height: 36px; display: flex; align-items: center; }
+}
+
+@container composer (max-width: 340px) {
+  .chat-agent-work__spotlight-text { display: none; }
+  .chat-agent-work__open { font-size: 11px; }
+  .chat-agent-work__panel > header { gap: 4px; flex-wrap: wrap; }
+  .chat-agent-work__panel > header > strong { margin-inline-end: auto; }
 }
 
 /* ADR-373: Reset and retry, confirmed once in place. */

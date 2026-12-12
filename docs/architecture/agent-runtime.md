@@ -85,10 +85,11 @@ When an agent wants to use a tool that needs permission, Orchestra shows the req
 
 - **Allow once** allows this request.
 - **Deny** refuses it.
-- **Approve for me**, when offered, allows that agent's tool requests for the rest of its current Task turn.
-- **Approve for this project**, when offered, approves eligible tool requests from every agent working on the project's Tasks, until you turn it off. See [Tool approvals](../reference/settings.md#tool-approvals).
+- **Allow this turn**, when offered, allows that agent's tool requests for the rest of its current Task turn.
 
-The service lists the requests of active Tasks itself, so a decision applies even while the window shows another project or is minimized. With project approval off, an unanswered eligible request uses **Approve for me** after your wait time. Each automatic approval first checks that the request's Task and owner are still current, and a paused Task or a new owner cancels it.
+**Approve for this project** approves eligible tool requests from every agent working on the project's Tasks, until you turn it off. Open it with **Approve for me** next to **+** in Project Chat, or in [Settings → Tool approvals](../reference/settings.md#tool-approvals).
+
+The service lists the requests of active Tasks itself, so a decision applies even while the window shows another project or is minimized. With project approval off, an unanswered eligible request uses **Allow this turn** after your wait time. Each automatic approval first checks that the request's Task and owner are still current, and a paused Task or a new owner cancels it.
 
 Agents can't grant themselves authority. A subagent can't create Tasks, and no agent can change Orchestra's limits.
 

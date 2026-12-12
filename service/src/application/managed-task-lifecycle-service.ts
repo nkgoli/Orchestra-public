@@ -96,20 +96,45 @@ export class ManagedTaskLifecycleService {
   private async reconcileOnce(tenantId: string, projectId: string, managerId: string,
     failed: ManagedTaskLifecycleDependencies["failed"], submittedWorkItemId?: string): Promise<ReadonlySet<string>> {
     const settled = new Set<string>();
-    for (const group of await this.dependencies.jira.automatedWorkGroups({ tenantId, projectId })) {
-      if (group.managerId !== managerId) continue;
+    const groups = (await this.dependencies.jira.automatedWorkGroups({ tenantId, projectId }))
+      .filter(group => group.managerId === managerId);
+    if (groups.length === 0) return settled;
+    // Historical requests vastly outnumber live ones. Classify them once per
+    // pass, never using this projection to authorize a write or a new wake-up.
+    const observed = await this.dependencies.projectWork();
+    const byId = new Map(observed.filter(state => state.projectId === projectId).map(state => [state.id, state]));
+    const subjects = (work: readonly WorkItemState[]) => new Set(work.filter(state => state.projectId === projectId &&
+      !["CLOSED", "CANCELLED"].includes(state.lifecycle)).flatMap(state => {
+        const review = state.executionContract?.reviewTask;
+        return review?.kind === "consolidatedReview" ? [review.subjectWorkItemId] : [];
+      }));
+    const observedSubjects = subjects(observed);
+    for (const group of groups) {
+      const canSettle = (state: WorkItemState, reviewSubjects: ReadonlySet<string>) =>
+        state.kind !== "epic" && state.kind !== "feature" && state.kind !== "approval" &&
+        !state.executionContract?.humanDirection && !state.executionContract?.reviewTask && !state.reconciliationRequired &&
+        !reviewSubjects.has(state.id) && !group.manualWorkItemIds.includes(state.id);
+      // A just-submitted owner result can already be closed but still owes its
+      // request a join. Missing, cancelled, reopened and mixed groups also take
+      // the normal path with fresh authoritative reads and review checks.
+      if (group.workItemIds.every(id => {
+        const item = byId.get(id);
+        return item && id !== submittedWorkItemId &&
+          (item.kind === "epic" || item.kind === "feature" || item.lifecycle === "CLOSED");
+      })) {
+        for (const id of group.workItemIds) {
+          const item = byId.get(id)!;
+          if (canSettle(item, observedSubjects) && completedTaskDependency(item)) settled.add(id);
+        }
+        continue;
+      }
       const authority = this.dependencies.authority(group.sourceMessageId);
       const states: WorkItemState[] = [];
       for (const id of group.workItemIds) {
         const state = await this.dependencies.workItems.read(id, authority);
         if (state?.projectId === projectId) states.push(state);
       }
-      const allWork = await this.dependencies.projectWork();
-      const reviewSubjects = new Set(allWork.filter(state => state.projectId === projectId &&
-        !["CLOSED", "CANCELLED"].includes(state.lifecycle)).flatMap(state => {
-          const review = state.executionContract?.reviewTask;
-          return review?.kind === "consolidatedReview" ? [review.subjectWorkItemId] : [];
-        }));
+      const reviewSubjects = subjects(await this.dependencies.projectWork());
       const tasks = states.filter(state => state.kind !== "epic" && state.kind !== "feature");
       // ADR-279: only a transition made by this pass, or by the owner submission that started it,
       // can end a request, so older settled requests never produce a join turn after an upgrade or restart.
@@ -130,8 +155,7 @@ export class ManagedTaskLifecycleService {
             ended = true;
           } catch (error) { await failed(state, error); continue; }
         }
-        if (reviewSubjects.has(state.id) || group.manualWorkItemIds.includes(state.id) || state.kind === "approval") continue;
-        if (state.executionContract?.humanDirection || state.executionContract?.reviewTask || state.reconciliationRequired) continue;
+        if (!canSettle(state, reviewSubjects)) continue;
         if (state.lifecycle === "VERIFYING") {
           try {
           await this.dependencies.validate();
@@ -146,8 +170,9 @@ export class ManagedTaskLifecycleService {
             policyRef: group.sourceMessageId }, authority);
           requireAppend(result.append.status, "MANAGED_SUBMISSION_VERSION_CONFLICT");
           state = (await this.dependencies.workItems.read(state.id, authority))!;
-          ended = true;
-          if (!deliberation(state)) finished.push(state);
+          // Deliberation has its own delivery whether closure happened in
+          // this pass or the owner had already closed it before the pass.
+          if (!deliberation(state)) { ended = true; finished.push(state); }
           } catch (error) { await failed(state, error); continue; }
         }
         if (completedTaskDependency(state)) settled.add(state.id);

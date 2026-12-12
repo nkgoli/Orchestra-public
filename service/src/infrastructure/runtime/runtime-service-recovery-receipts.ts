@@ -116,16 +116,20 @@ function isAcceptedTerminalReceipt(receipt: Record<string, unknown>): boolean {
     typeof receipt["attemptId"] === "string" && receipt["attemptId"].length > 0;
 }
 
-/** Inspect owned runtime directories sequentially, including archived services; reject malformed descriptors and report unknown outcomes. */
+// Retry scans can span thousands of unrelated instances. Limit open files even on large installations.
+const INSTANCE_READ_CONCURRENCY = 8;
+
+/** Inspect every current and archived service for the exact predecessor, including legacy storage identities. */
 export async function reportAttemptOperationReceipts(root: string, attemptId: string, onWarning?: RuntimeRecoveryWarningCallback,
   terminalSubmissions?: RuntimeTerminalSubmissionLookup): Promise<number> {
   const entries = await readdir(root, { withFileTypes: true });
   if (entries.length > 10_000) await warnRecoveryInventory(onWarning, "ACP_RUNTIME_RECOVERY_SCAN_LIMIT",
     { attemptEntryCount: entries.length, advisoryThreshold: 10_000 });
-  let unknown = 0;
-  for (const entry of entries) {
-    if (!/^[a-f0-9]{32}$/u.test(entry.name)) continue;
+  /** Keep descriptor and journal validation together, with an independent count per instance. */
+  async function inspectInstance(entry: Dirent): Promise<number> {
+    if (!/^[a-f0-9]{32}$/u.test(entry.name)) return 0;
     if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error("ACP_RUNTIME_DESCRIPTOR_INVALID");
+    let unknown = 0;
     const instance = join(root, entry.name);
     const services = await readdir(instance, { withFileTypes: true });
     if (services.length > 512) await warnRecoveryInventory(onWarning, "ACP_RUNTIME_RECOVERY_SCAN_LIMIT",
@@ -145,6 +149,25 @@ export async function reportAttemptOperationReceipts(root: string, attemptId: st
         }, terminalSubmissions);
       } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
+    return unknown;
+  }
+  // Keep workers moving past slow archives. On failure stop taking entries, then drain
+  // the outstanding reads before returning so a retry cannot pile up background scans.
+  let next = 0, stopped = false;
+  async function consume(): Promise<number> {
+    let subtotal = 0;
+    while (!stopped && next < entries.length) {
+      const entry = entries[next++]!;
+      try { subtotal += await inspectInstance(entry); }
+      catch (error) { stopped = true; throw error; }
+    }
+    return subtotal;
+  }
+  const counts = await Promise.allSettled(Array.from({ length: Math.min(entries.length, INSTANCE_READ_CONCURRENCY) }, consume));
+  let unknown = 0;
+  for (const count of counts) {
+    if (count.status === "rejected") throw count.reason;
+    unknown += count.value;
   }
   if (unknown > 0) await warnRecoveryInventory(onWarning, "ACP_RUNTIME_MCP_OUTCOME_UNKNOWN", { unknownOperations: unknown });
   return unknown;

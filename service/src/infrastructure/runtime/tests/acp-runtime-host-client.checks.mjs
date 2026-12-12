@@ -185,6 +185,8 @@ export async function verifyContract() {
     let storeReads = 0;
     // Returns the fixture session status observed by the runtime.
     const runtime = { /** Returns the fixture session status observed by the runtime. */ async getStatus() { throw missing; },
+      // An explicit model is applied before reading the model's control inventory.
+      async setConfigOption({ key, value }) { assert.equal(key, "model"); assert.equal(value, "gpt-6-astra"); },
 
       // Releases the fixture session or runtime at this lifecycle boundary.
       async close() { assert.fail("diagnostics cannot close a nonempty session"); },

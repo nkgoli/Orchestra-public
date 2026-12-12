@@ -267,8 +267,8 @@ export class AcpAgentBackend implements AgentBackend {
   async prepareSession(input: {
     readonly binding: AgentTaskBinding;
     readonly cwd: string;
-  }): Promise<void> {
-    await this.#startHostSession(
+  }): Promise<Readonly<Record<string, number>> | undefined> {
+    return this.#startHostSession(
       this.#hostSessionKey(input.binding),
       input.cwd,
     );
@@ -753,7 +753,7 @@ export class AcpAgentBackend implements AgentBackend {
   }
 
   /** Open the exact checkout and preferences, requiring an existing native conversation when recovery requested one. */
-  async #startHostSession(hostSessionKey: string, cwd: string): Promise<void> {
+  async #startHostSession(hostSessionKey: string, cwd: string): Promise<Readonly<Record<string, number>> | undefined> {
     const result = await this.#client.request<unknown>("session.start", {
       sessionKey: hostSessionKey,
       sessionMode: this.#readinessProbe ? "oneshot" : "persistent",
@@ -783,6 +783,7 @@ export class AcpAgentBackend implements AgentBackend {
     if (typeof result.runtimeSessionName === "string" && result.runtimeSessionName.trim().length > 0) {
       this.#conversationIdentities.set(hostSessionKey, createHash("sha256").update(result.runtimeSessionName, "utf8").digest("hex"));
     } else this.#conversationIdentities.delete(hostSessionKey);
+    return sessionPreparationCounters(result.preparationTiming);
   }
 
   /** Register a follow-up before asynchronous admission without replacing the active run's event binding. */
@@ -1589,6 +1590,21 @@ function isText(value: unknown): value is string {
 /** Reject null and arrays before examining an adapter payload. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Startup observations are optional. Older hosts and invalid measurements cannot alter session admission. */
+function sessionPreparationCounters(value: unknown): Readonly<Record<string, number>> | undefined {
+  if (!isRecord(value)) return undefined;
+  const fields = ["sessionLookupMs", "sessionEnsureMs", "mcpSupportCheckMs", "sessionPreferencesMs", "steeringCheckMs"];
+  if (Object.hasOwn(value, "catalogRetryMs")) fields.push("catalogRetryMs");
+  if (Object.keys(value).length !== fields.length) return undefined;
+  const counters: Record<string, number> = {};
+  for (const field of fields) {
+    const count = value[field];
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return undefined;
+    counters[field] = count;
+  }
+  return counters;
 }
 
 /** Retain recognized runtime terminal causes and map other adapter codes to transport failure. */

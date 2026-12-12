@@ -84,6 +84,7 @@ export async function verifyContract() {
         return {
           sessionKey,
           backend: "acpx",
+          ...(options.preparationTiming === undefined ? {} : { preparationTiming: options.preparationTiming }),
           runtimeSessionName: options.runtimeSessionName?.() ?? "opaque-runtime-session",
         };
       }
@@ -752,6 +753,20 @@ export async function verifyContract() {
     assert.equal(fixture.evidenceCollector.calls.length, 1);
     assert.equal(JSON.stringify(events).includes("agent:claude:acp:"), false);
     await fixture.backend.close(session.sessionId);
+  });
+
+  await assertContractCase("FR-RUNTIME-006: only bounded numeric session preparation evidence leaves the host", async () => {
+    const sample = { sessionLookupMs: 1, sessionEnsureMs: 24, mcpSupportCheckMs: 2, sessionPreferencesMs: 5, steeringCheckMs: 0 };
+    for (const preparationTiming of [sample, { ...sample, catalogRetryMs: 12 }, undefined,
+      { ...sample, untrusted: 123 }, { ...sample, sessionEnsureMs: -1 }, { ...sample, sessionPreferencesMs: "private" },
+      { ...sample, catalogRetryMs: 1.5 }, { sessionLookupMs: 2 }]) {
+      const fixture = createFixture("completion", { preparationTiming });
+      const measured = await fixture.backend.prepareSession({
+        binding: fixture.request.binding, cwd: fixture.request.manifest.workspace.worktreePath,
+      });
+      assert.deepEqual(measured, preparationTiming === sample || preparationTiming?.catalogRetryMs === 12 ? preparationTiming : undefined);
+      assert.deepEqual(fixture.client.requests.map(({ method }) => method), ["session.start"]);
+    }
   });
 
   await assertContractCase("P8-35/FR-RUNTIME-002: readiness creates the exact session without a model turn", async () => {

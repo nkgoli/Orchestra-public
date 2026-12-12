@@ -303,6 +303,7 @@ export function FactoryWorkspaceChat({
   // ADR-360 step 4: a phase review reads the designs it shows at their revisions.
   const loadDesign = useDesignLoader(commands.b, projectId);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const [approvalSlot, setApprovalSlot] = useState<HTMLDivElement | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const readOnlyGitChanges = useMemo(() => {
     const client = commands.gitChanges;
@@ -610,7 +611,7 @@ export function FactoryWorkspaceChat({
             {conversationEntries.length === 0 && visibleOutgoing.length === 0 && !welcome && !managerExecutionVisible && !managerPending &&
               (!showProvisional || visibleProvisional.length === 0) && (
                 <li className="factory-chat__empty">
-                  No committed activity in this conversation yet.
+                  No messages yet.
                 </li>
               )}
       </ol>
@@ -637,6 +638,7 @@ export function FactoryWorkspaceChat({
       {commands.b !== undefined && projectId !== undefined && !projectSuspended && !projectControlsUnavailable && (
           <Suspense fallback={null}>
             <NativeToolPermissionPrompt key={`${commands.b.instanceId}:${projectId}`} bootstrap={commands.b} projectId={projectId}
+              approvalSlot={canSend ? approvalSlot : null} projectName={projectName === channelTitle ? undefined : projectName}
               agents={[...(manager === undefined ? [] : [manager]), ...consultants]} tasks={workItems} />
           </Suspense>
         )}
@@ -710,7 +712,7 @@ export function FactoryWorkspaceChat({
             </Suspense>
           )}
           <FactoryChatComposer
-            composerInput={composerInput} draft={draft} draftMentions={draftMentions} draftSource={draftSource}
+            composerInput={composerInput} approvalSlotRef={setApprovalSlot} draft={draft} draftMentions={draftMentions} draftSource={draftSource}
             projectId={projectId} projects={projects} channelTitle={channelTitle} selectedAgent={selectedAgent}
             manager={manager} consultants={consultants} projectSuspended={projectSuspended}
             managerCommunication={managerCommunication} sending={sending} pendingAttachments={pendingAttachments}
@@ -757,6 +759,7 @@ type FactoryChatComposerProps = Pick<FactoryWorkspaceChatProps,
   "composerFailure" | "replyTo" | "onCancelReply" | "designInView" | "commands" | "onDraftChange" |
   "onSelectFiles" | "onRemoveAttachment" | "onSubmit" | "onStopAndRedirect"> & {
     readonly composerInput: RefObject<HTMLTextAreaElement | null>;
+    readonly approvalSlotRef: (slot: HTMLDivElement | null) => void;
     readonly children: ReactNode;
   };
 
@@ -766,7 +769,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
   managerCommunication, sending, pendingAttachments = [], uploadingAttachments = false,
   attachmentFailure, composerFailure, replyTo, onCancelReply, designInView, commands, onDraftChange,
   onSelectFiles = () => undefined, onRemoveAttachment = () => undefined, onSubmit, onStopAndRedirect,
-  composerInput, children }: FactoryChatComposerProps) {
+  composerInput, approvalSlotRef, children }: FactoryChatComposerProps) {
   const { draft, draftMentions } = useHumanChatDraft(draftSource, controlledDraft, controlledMentions);
   useOpeningDraftFocus(draftSource, composerInput);
   const attachmentInput = useRef<HTMLInputElement>(null);
@@ -855,6 +858,7 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
             ref={attachmentInput}
             className="sr-only"
             type="file"
+            tabIndex={-1}
             multiple
             aria-label="Attach files"
             disabled={!communicationReady || sending || uploadingAttachments}
@@ -865,81 +869,87 @@ function FactoryChatComposer({ draft: controlledDraft, draftMentions: controlled
               composerInput.current?.focus();
             }}
           />
-          {(pendingAttachments.length > 0 || uploadingAttachments || attachmentFailure !== undefined) && (
-            <div className="factory-chat__pending-attachments" aria-live="polite">
-              {pendingAttachments.length > 0 && (
-                <ul aria-label="Files ready to send">
-                  {pendingAttachments.map((attachment) => (
-                    <ChatAttachmentPreview
-                      key={attachment.attachmentId}
-                      attachment={attachment}
-                      {...(commands.loadAttachmentPreview === undefined
-                        ? {}
-                        : { loadPreview: commands.loadAttachmentPreview })}
-                      onRemove={() => onRemoveAttachment(attachment.attachmentId)}
-                    />
-                  ))}
-                </ul>
-              )}
-              {uploadingAttachments && <small>Uploading securely…</small>}
-              {attachmentFailure !== undefined && (
-                <small role="alert">{attachmentFailure}</small>
-              )}
-            </div>
-          )}
           <label htmlFor="manager-message" className="sr-only">
             Message {replyAgent?.name ?? selectedAgent?.name}
           </label>
-          {replyTo !== undefined && <div className="human-task-reply" role="status">
-            {replyTo.preview ? <ChatReplyPreview preview={replyTo.preview} composing loadAttachmentPreview={commands.loadAttachmentPreview} /> : <span>Replying to {replyAgent?.name ?? "the Task owner"} about {replyTo.title}</span>}
-            <button type="button" disabled={sending} onClick={onCancelReply}>Cancel reply</button>
-          </div>}
-          {designInView !== undefined && (designInView.included
-            ? <div className="design-in-view" role="status">
-              <span>About <strong>{designInView.label}</strong></span>
-              <button type="button" disabled={sending} aria-label={`Leave ${designInView.subject ?? "the design"} out of this message`}
-                title={`Leave ${designInView.subject ?? "the design"} out of this message`} onClick={designInView.onToggle}>×</button>
-            </div>
-            : <div className="design-in-view design-in-view--off" role="status">
-              <span>{designInView.subject === undefined ? "The design is" : "The part of the app you pointed at is"} left out of this message.</span>
-              <button type="button" disabled={sending} onClick={designInView.onToggle}>Include it</button>
-            </div>)}
+          <div className="factory-chat__context">
+            {(pendingAttachments.length > 0 || uploadingAttachments || attachmentFailure !== undefined) && (
+              <div className="factory-chat__pending-attachments" aria-live="polite">
+                {pendingAttachments.length > 0 && (
+                  <ul aria-label="Files ready to send">
+                    {pendingAttachments.map((attachment) => (
+                      <ChatAttachmentPreview
+                        key={attachment.attachmentId}
+                        attachment={attachment}
+                        {...(commands.loadAttachmentPreview === undefined
+                          ? {}
+                          : { loadPreview: commands.loadAttachmentPreview })}
+                        onRemove={() => onRemoveAttachment(attachment.attachmentId)}
+                      />
+                    ))}
+                  </ul>
+                )}
+                {uploadingAttachments && <small>Uploading securely…</small>}
+                {attachmentFailure !== undefined && (
+                  <small role="alert">{attachmentFailure}</small>
+                )}
+              </div>
+            )}
+            {replyTo !== undefined && <div className="human-task-reply" role="status">
+              {replyTo.preview ? <ChatReplyPreview preview={replyTo.preview} composing loadAttachmentPreview={commands.loadAttachmentPreview} /> : <span>Replying to {replyAgent?.name ?? "the Task owner"} about {replyTo.title}</span>}
+              <button type="button" disabled={sending} onClick={onCancelReply}>Cancel reply</button>
+            </div>}
+            {designInView !== undefined && (designInView.included
+              ? <div className="design-in-view" role="status">
+                <span>About <strong>{designInView.label}</strong></span>
+                <button type="button" disabled={sending} aria-label={`Leave ${designInView.subject ?? "the design"} out of this message`}
+                  title={`Leave ${designInView.subject ?? "the design"} out of this message`} onClick={designInView.onToggle}>×</button>
+              </div>
+              : <div className="design-in-view design-in-view--off" role="status">
+                <span>{designInView.subject === undefined ? "The design is" : "The part of the app you pointed at is"} left out of this message.</span>
+                <button type="button" disabled={sending} onClick={designInView.onToggle}>Include it</button>
+              </div>)}
+          </div>
           {composerFailure && <p className="human-command-error" role="alert">{composerFailure}</p>}
           <span id="manager-message-attachment-hint" className="sr-only">
             Paste or drop images, documents, or files to attach them.
           </span>
-          {onStopAndRedirect !== undefined && !directCommand && !directRecipient && <div className="factory-chat__redirect">
-            <button type="button" disabled={!canSubmit} onClick={onStopAndRedirect}>Stop and redirect</button>
-          </div>}
           <div className="factory-chat__composer-row">
+            <AgentMentionComposer inputRef={composerInput} draft={draft} mentions={draftMentions} agents={consultants}
+              placeholder={replyTo === undefined ? `Message ${selectedAgent?.name ?? manager?.name ?? channelTitle}` : "Reply with a question or instructions for this Task"} onChange={onDraftChange}
+              onSubmit={() => { if (canSubmit) onSubmit(); }} disabled={sending} />
             <button
               className="factory-chat__attach-button"
               type="button"
               aria-label="Attach files"
-              title="Attach images, documents, or files; you can also paste or drop them"
+              title="Attach files. You can also paste or drop them here."
               disabled={!communicationReady || sending || uploadingAttachments}
               onClick={() => attachmentInput.current?.click()}
             >
               <FactoryIcon name="plus" size={22} />
             </button>
-            <AgentMentionComposer inputRef={composerInput} draft={draft} mentions={draftMentions} agents={consultants}
-              placeholder={replyTo === undefined ? `Message #${channelTitle}` : "Reply with a question or instructions for this Task"} onChange={onDraftChange}
-              onSubmit={() => { if (canSubmit) onSubmit(); }} disabled={sending} />
-            {/* P10COMPOSER-01: the project folder sits in the box's toolbar. */}
             <div className="factory-chat__tools">
+              <div className="factory-chat__approval-slot" ref={approvalSlotRef} />
               {projectId !== undefined && commands.openProjectFolder !== undefined && <Suspense fallback={null}>
-                <ProjectFolderSelector projectId={projectId} projects={projects} commands={commands} />
+                <ProjectFolderSelector key={projectId} projectId={projectId} projects={projects} commands={commands} />
               </Suspense>}
             </div>
+            {onStopAndRedirect !== undefined && !directCommand && !directRecipient &&
+              (draft.trim().length > 0 || pendingAttachments.length > 0) && <div className="factory-chat__redirect">
+                <button type="button" disabled={!canSubmit} onClick={onStopAndRedirect}
+                  title="Stop the current turn and send this message instead">Stop and redirect</button>
+              </div>}
             <button
               className="factory-chat__send-button"
               type="submit"
               aria-label="Send"
-              title="Send"
+              aria-busy={sending}
+              title={sending ? "Sending…" : uploadingAttachments ? "Waiting for attachments" : !communicationReady
+                ? "Waiting for chat to be ready" : !canSubmit ? "Write a message or attach a file" : "Send (Enter)"}
               disabled={!canSubmit}
             >
               {sending ? (
-                <span className="sr-only">Sending...</span>
+                <FactoryIcon name="clock" size={18} />
               ) : (
                 <FactoryIcon name="arrowRight" size={18} />
               )}
