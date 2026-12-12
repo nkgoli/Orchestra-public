@@ -32,7 +32,10 @@ No. Orchestra never substitutes a provider or model. If the one you chose can't 
 With a local model through Ollama, agents don't need the internet. Building Orchestra from source, installing agent tools and any hosted model or tool you connect do.
 
 **How many agents work at once?**
-Up to six subagent Tasks per project by default, plus the Agent. Change it in **Settings → Limits → Subagents at once**. Tasks on the same local model server take turns.
+Up to six subagent Tasks per project by default, plus the Agent. Helpers that Orchestra starts for a Task count too, but they only use free slots. Change it in **Settings → Limits → Subagents at once**. Tasks on the same local model server take turns.
+
+**Can one Task use several agents?**
+Yes. A Task's owner splits independent parts among its runtime's own subagents first. When they can't do the work, it can start up to three Orchestra helpers of its own profile. Another profile helps only as a configured Designer or Code reviewer, or when you ask for it. The owner checks the combined result and submits once. See [Agents and Tasks](concepts/agents-and-tasks.md#subagent-profiles).
 
 **Who pays for a Claude Code agent?**
 Each Claude Code agent has its own **Billing**: your Claude plan through Claude Code's sign-in (the default), the Anthropic API, Amazon Bedrock or Google Vertex AI. Orchestra never sees a key. **Settings → Agents** shows how much of your plan's usage windows you've used. See [Billing for Claude Code](guides/team-and-models.md#billing-for-claude-code).
@@ -76,6 +79,9 @@ Orchestra hides in the tray and agents keep working. Use **Quit Orchestra** from
 
 **Can I use it from my phone?**
 Yes, through a small gateway server you run. See [Phone access](guides/phone-access.md).
+
+**Do I have to approve every tool request?**
+No. **Approve for me** covers one agent's current Task turn. For a project you trust, **Approve for this project** approves eligible requests from every agent working on its Tasks until you turn it off. Release approvals stay with you. See [Tool permissions](guides/working-with-the-agent.md#tool-permissions).
 
 **Can I script it?**
 The `orchestra` command shows status, chats with the Agent and runs your recovery commands. Add `--json` for scripts. See [Command line](reference/cli.md).

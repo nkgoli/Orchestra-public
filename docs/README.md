@@ -27,7 +27,7 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 ## Concepts
 
 - [How Orchestra works](concepts/how-orchestra-works.md): the mental model, who decides what, and the life of a request.
-- [Agents and Tasks](concepts/agents-and-tasks.md): the Agent, subagent profiles, the Task lifecycle and how results settle.
+- [Agents and Tasks](concepts/agents-and-tasks.md): the Agent, subagent profiles and helpers, how the next Task uses earlier work, the Task lifecycle and how results settle.
 - [Project flow](concepts/project-flow.md): Mind map › Design › Plan › Code.
 - [Workspaces and Git](concepts/workspaces-and-git.md): where Tasks change files and how changes come back.
 - [Recovery](concepts/recovery.md): automatic retries, the recovery ladder and the controls you have.
@@ -38,7 +38,7 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 - [Working with the Agent](guides/working-with-the-agent.md): write requests, attach files, point at what you mean, steer work and answer questions.
 - [Design mode](guides/design-mode.md): templates, themes, Click through, devices, pointing and pictures.
 - [Plans and review](guides/plans-and-review.md): read, edit and approve plans; review each phase.
-- [Review and ship](guides/review-and-ship.md): checks, changes and undo, Preview, deliverables and GitHub.
+- [Review and ship](guides/review-and-ship.md): checks and their order, changes and undo, Preview, deliverables and GitHub.
 - [Tools and MCP](guides/tools-and-mcp.md): bundled tools, your own MCP servers and the agents' own tools.
 - [Phone access](guides/phone-access.md): use Project Chat from your phone.
 - [Remote machines](guides/remote-machines.md): let another computer's agents run Tasks.

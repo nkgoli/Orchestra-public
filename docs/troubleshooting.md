@@ -37,6 +37,7 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | The Agent stopped responding | Select **Retry Agent** in the agent activity list. Turns stopped by a rate limit, a silent model or a lost connection also continue on their own. |
 | The Agent is busy and your message waits | Your messages run before any other queued work, but a running turn finishes first. Send your message anyway: it joins the running turn when the runtime allows. |
 | You want everything to stop | Select **Pause** on the Agent's progress line, or **Stop** on one agent's current step. From a terminal: `npm.cmd run orchestra -- stop <task or agent>`. |
+| "Project approval changed elsewhere. Check the latest setting before trying again." | The setting changed in Chat or Settings at the same time. Check **Settings → Tool approvals**, then try again. |
 
 ## Changes and merges
 
@@ -51,6 +52,8 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | "Nothing of this Task is left to reverse on the project branch." | An earlier undo, such as **Undo request**, already reversed it. Nothing more is needed. |
 | "This result is no longer on the project branch, so Orchestra cannot go back to it." | An undo already reversed that result. Go back to a result that's still merged, or ask the Agent. |
 | "This diff exceeds the review limit (1 MiB or 20,000 lines)." | Inspect the change in Git, using **Copy identifiers** on the **Changes** card. |
+| "Choose each prerequisite once, from earlier checks in the list." | A check can only wait for checks above it. Move it below its prerequisites in **Settings → Checks**, or select **Use list order**. |
+| A check shows **skipped**: "Not run, because an earlier check did not pass." | A check it waits for failed or timed out. Fix that check; checks that don't depend on it still finish. |
 
 ## Preview and designs
 

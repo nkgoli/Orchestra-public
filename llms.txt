@@ -18,7 +18,7 @@ Key facts:
 ## Concepts
 
 - [How Orchestra works](docs/concepts/how-orchestra-works.md): the mental model, who decides what, and the life of a request
-- [Agents and Tasks](docs/concepts/agents-and-tasks.md): the Agent, subagent profiles, the Task lifecycle and how results settle
+- [Agents and Tasks](docs/concepts/agents-and-tasks.md): the Agent, subagent profiles and helpers, how the next Task uses earlier work, the Task lifecycle and how results settle
 - [Project flow](docs/concepts/project-flow.md): Mind map › Design › Plan › Code, and the guided start a new project opens on
 - [Workspaces and Git](docs/concepts/workspaces-and-git.md): checkouts, merges, project output and moving a project to another computer
 - [Recovery](docs/concepts/recovery.md): automatic retries, the recovery ladder and human defaults
@@ -29,7 +29,7 @@ Key facts:
 - [Working with the Agent](docs/guides/working-with-the-agent.md): requests, attachments, pointing, steering and decisions
 - [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices, pointing and pictures
 - [Plans and review](docs/guides/plans-and-review.md): phases, plan editing, approval and phase reviews
-- [Review and ship](docs/guides/review-and-ship.md): checks, the Changes card and undo, Preview and pointing, deliverables and GitHub
+- [Review and ship](docs/guides/review-and-ship.md): checks and their order, the Changes card and undo, Preview and pointing, deliverables and GitHub
 - [Tools and MCP](docs/guides/tools-and-mcp.md): bundled tools, your own MCP servers and agents' own tools
 - [Phone access](docs/guides/phone-access.md): deploy the gateway and pair a phone
 - [Remote machines](docs/guides/remote-machines.md): share agents between Orchestra computers

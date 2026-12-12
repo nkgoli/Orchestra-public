@@ -85,7 +85,7 @@ Change these in **Settings → Limits**. The **Takes effect** column says when a
 
 | Limit | Default | Range | Takes effect | What it controls |
 | --- | --- | --- | --- | --- |
-| **Subagents at once** | 6 subagents | 1–16 | Applies from its next use | How many subagent turns run at the same time in one project. Later Tasks wait for a free slot. |
+| **Subagents at once** | 6 subagents | 1–16 | Applies from its next use | How many subagent turns run at the same time in one project, including helpers that Orchestra starts. Later Tasks wait for a free slot, and helpers use only spare ones. |
 | **Repository files indexed** | 10,000 files | 1,000–200,000 | Applies from its next use | How many files of the project repository are indexed for search. |
 | **Repository size indexed** | 64 MiB | 16–2,048 | Applies from its next use | How much of the project repository is indexed for search. |
 

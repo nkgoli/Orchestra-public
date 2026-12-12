@@ -13,6 +13,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | | [Limits](#limits) | Adjust retries, timeouts, sizes and how much the agents see. |
 | | [Remote machines](#remote-machines) | Pair other computers so their agents can run Tasks. |
 | Project | [Own tools](#own-tools) | Choose which of the agents' own servers and connectors this project allows. |
+| | [Tool approvals](#tool-approvals) | Approve eligible tool requests of this project's Tasks automatically. |
 | | [Checks](#checks) | Set commands, such as tests, lint or build, that run on every result. |
 | | [Project GitHub](#project-github) | Inspect the project's local Git source and connect it to GitHub. |
 | Application | [Phone access](#phone-access) | Use Project Chat from your phone through your own Orchestra server. |
@@ -75,6 +76,17 @@ Pair another Windows computer so its installed agents can run Tasks for this one
 
 Claude Code and Codex can bring MCP servers and connectors from their own settings. This tab lists them for the open project, and you choose which ones the project allows. Select **Save**.
 
+## Tool approvals
+
+**Approve for this project** approves eligible tool requests from every agent working on Tasks in the open project, without asking you. It covers pending requests and future Tasks, and it stays on after you restart Orchestra. It's off by default.
+
+- **Turn it off** here, or select **Stop project approval** in Chat. The usual prompts return.
+- **While it's off**, your choices for single turns (**Approve for me**) and the wait for unanswered requests still apply.
+- **Separate decisions stay with you.** Release approvals and the Agent's ordinary conversation aren't covered.
+- **It belongs to this computer.** It isn't saved in a project file, and an imported project can't turn it on.
+
+See [Tool permissions](../guides/working-with-the-agent.md#tool-permissions).
+
 ## Checks
 
 Checks are commands that run on every submitted result of the open project, such as tests, lint or a build.
@@ -82,6 +94,7 @@ Checks are commands that run on every submitted result of the open project, such
 - Add each command in **Command**. **Suggested checks** offers common checks to add. Orchestra never adds a check itself.
 - **When a check fails**: turn on **Hold the merge when a check fails** to stop a failing result from merging. When it's off, results merge as before, and a failure only shows on the result's **Changes** card.
 - **Stop a check after** sets a time limit in minutes.
+- **How checks start.** Checks run in list order by default, each after the ones above it pass. From the second check, **Run alongside** gives a check the same prerequisites as the one before it, so the two start together. From the third, **Choose prerequisites** shows **Wait for** with the earlier checks: keep only those that must pass first, or clear them all to start at once. **Use list order** restores the default. Checks share one folder, so overlap only commands that can safely share files and ports.
 
 Select **Save**. See [Review and ship](../guides/review-and-ship.md#checks).
 
