@@ -60,6 +60,11 @@ export async function verifyGalleryResilienceContract() {
       const url = `http://127.0.0.1:${runtime.port}/client/cockpit?projectId=welcome&views=`;
       const headers = { "x-orchestra-session": runtime.sessionToken };
       const warnings = () => diagnostics.records.filter(({ code }) => code === "COCKPIT_CHAT_IMAGE_GALLERY_UNAVAILABLE");
+      const inboxUrl = new URL("/projects/welcome/decision-inbox", url);
+      const inbox = await fetch(inboxUrl, { headers });
+      assert.equal(inbox.status, 200);
+      assert.equal((await inbox.json()).projectId, "welcome");
+      assert.equal((await fetch(inboxUrl)).status, 401);
       const initial = await fetch(url, { headers });
       assert.equal(initial.status, 200, "a first cockpit read succeeds even when the unrequested gallery cannot be read");
       const absent = await initial.json();

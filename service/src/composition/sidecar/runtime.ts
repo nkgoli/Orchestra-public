@@ -15,7 +15,8 @@ import { ProjectArtifactCatalog, citedProjectInputIds, projectArtifactEntries, p
   type ProjectArtifactMedia, type ProjectArtifactType } from "../../application/index.js";
 import { ProjectDiagramService, citedDiagramNames, hasProjectDiagramDocument, projectDiagramOutline, projectDiagramSummary, projectDiagramView,
   taskDiagramOutlines } from "../../application/index.js";
-import { PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError, blankProjectPlan, latestProjectPlan, projectPlanReviews, projectPlaybookCatalog, latestProjectDiagrams,
+import { projectDecisionInbox } from "./decision-inbox.js";
+import { projectPlanOpenYouTasks, PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError, blankProjectPlan, latestProjectPlan, projectPlanReviews, projectPlaybookCatalog, latestProjectDiagrams,
   MAX_PUBLIC_PROCESS_NOTE_CHARS, humanWaitDeadlines, projectHumanWaits } from "../../domain/index.js";
 import { registerProjectPlanRoutes, registerProjectDiagramRoutes } from "../../transport/index.js";
 import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote, projectDesignOutline, projectDesignReadView,
@@ -9673,18 +9674,92 @@ export async function startSidecar(
         stage: "projectChecks:settle", projectId, outcome: "failed", reasonCode: safeReasonCode(error) });
     }
   };
+  // Read the same active assignments and recovery ownership for Work and the on-demand inbox.
+  const projectRecoveryView = async (
+    project: RegisteredProject, jira: ProjectJiraProjection, jiraSources: readonly ProjectJiraSource[],
+    events: readonly CommittedDomainEvent[], managerAttentionProjection: ReturnType<typeof projectManagerAttention>,
+    activeAttemptControls: ReturnType<AgentAttemptControlPort["observeActiveAttempts"]>, queuedTaskIds: readonly string[],
+  ) => {
+    const projectId = project.id;
+    const managerTurnFailures = managerAttentionProjection.managerTurnFailures;
+    // ADR-374: a stalled Task whose every recovery step is used up waits for the human, who decides in the
+    // action flyout. Its last attempt failed and no turn of it runs.
+    const recoveryStates = new Map(jiraSources.map(({ state }) => [state.id, state]));
+    const runningTaskIds = new Set(activeAttemptControls.flatMap(({ workItemId, agentId }) => {
+      const task = workItemId === undefined ? undefined : recoveryStates.get(workItemId);
+      const owner = task?.assignments.findLast(assignment => assignment.active)?.owner;
+      return task?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === agentId ? [task.id] : [];
+    }));
+    // ADR-413: only a finished failed current assignment gets an explicit human Retry capability.
+    // The cached feed already holds activation snapshots; no extra history reads are needed per Task.
+    const savedCommands = events.flatMap(event => event.aggregate.type === "manager_hierarchy_command" &&
+      event.payload["type"] === "orchestra.manager-hierarchy-command.changed.v1" ? [event.payload["snapshot"] as unknown as import("../../application/index.js").ManagerHierarchyCommandState] : []);
+    const retryObservations = taskRetryObservations(savedCommands);
+    const verifying = new Set(jira.items.filter(item => item.state === "VERIFYING").map(item => item.id));
+    const reviewGroups = managerJiraCommands?.reviewGroupsInSnapshot(savedCommands, verifying) ?? [];
+    // A recorded failure remains history while a queue owns its automatic recovery. Retryability alone never promises a retry.
+    const recoveringSources = new Set(managerTurnFailures.filter(failure =>
+      managerTurnOwner.handling(project.id, failure.attentionSourceId) || managerTurnContinuations.has(
+        `${project.id}\0${project.revision}\0${failure.attentionSourceId}`))
+      .flatMap(failure => [failure.attentionSourceId, failure.sourceMessageId]));
+    const pendingProgress: NonNullable<AgentActivityProjectionInput["pendingProgress"]>[number][] = [];
+    if (project.team.manager !== undefined && recoveringSources.size > 0) {
+      pendingProgress.push({ agentId: project.team.manager.id, state: "recovering" });
+    }
+    for (const { state } of jiraSources) {
+      const owner = state.assignments.findLast(assignment => assignment.active)?.owner;
+      if (state.lifecycle !== "IN_PROGRESS" || state.waitKind !== "NONE" || state.reconciliationRequired || owner?.kind !== "agent" ||
+          runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id)) continue;
+      const failure = managerAttentionProjection.workActivationFailures.findLast(failed => failed.workItemId === state.id &&
+        failed.workItemVersion === state.version && failed.agentId === owner.id);
+      if (taskRecovery.owns(project.id, state.id, owner.id, state.assignmentGeneration) ||
+          failure !== undefined && (managerTurnOwner.handling(project.id, failure.attentionSourceId) ||
+          recoveringSources.has(failure.attentionSourceId))) {
+        pendingProgress.push({ agentId: owner.id, workItemId: state.id, state: "recovering" });
+      } else if (taskActivationOwner.owns(project.id, state.id, owner.id, state.assignmentGeneration)) {
+        const activation = retryObservations.get(`${state.id}:${state.assignmentGeneration}`);
+        if (activation?.["executionStarted"] !== true) pendingProgress.push({ agentId: owner.id, workItemId: state.id,
+          state: activation?.["status"] === "retry" ? "recovering" : "starting" });
+      }
+    }
+    const pendingTaskIds = new Set(pendingProgress.flatMap(progress => progress.workItemId === undefined ? [] : [progress.workItemId]));
+    const taskRetries = new Map(jiraSources.flatMap(({ state }) => {
+      if (closing || activatedProjects.get(project.id) !== project.revision || !workExecutor?.prepareRetry || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) ||
+          pendingTaskIds.has(state.id)) return [];
+      const capability = humanTaskRetryCapability(state, retryObservations.get(`${state.id}:${state.assignmentGeneration}`));
+      return capability === undefined ? [] : [[state.id, capability] as const];
+    }));
+    const recoveryLimits = taskRecoveryLimits(limits);
+    const recoveryLoad = activeTasksByProfile(jira.items);
+    const recoveryNeedsYou = new Set((await Promise.all(jiraSources.map(async ({ state }) => {
+      const owner = state.assignments.findLast(({ active }) => active)?.owner;
+      if (state.lifecycle !== "IN_PROGRESS" || state.waitKind !== "NONE" || state.reconciliationRequired || owner?.kind !== "agent" ||
+        state.executionContract?.humanDirection !== undefined || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) || pendingTaskIds.has(state.id)) return [];
+      const step = taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
+        takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: agentRestarts(state, workItemId => recoveryStates.get(workItemId)),
+        limits: recoveryLimits, activeTasks: recoveryLoad });
+      if (step.next !== "human") return [];
+      const activation = await managedTaskActivations.observation(TENANT_ID, projectId, state.id, state.assignmentGeneration).catch(() => undefined);
+      return activation?.status === "failed" ? [state.id] : [];
+    }))).flat());
+    return { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou };
+  };
   // ADR-337: what waits on the human in one project, from committed state; the sweep and the project view read the same.
-  const readHumanWaits = async (project: RegisteredProject) => {
-    const page = await readSnapshotEvents({ projectId: project.id, activityLimit: 1 });
+  const readWaitState = async (project: RegisteredProject, read: typeof readSnapshotEvents) => {
+    const page = await read({ projectId: project.id, activityLimit: 1 });
     const plan = latestProjectPlan(page.events, project.id);
-    const jira = projectJira(projectJiraSources(page.events), { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
+    const jiraSources = projectJiraSources(page.events);
+    const jira = projectJira(jiraSources, { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
     const channel = await collaboration.readChannel(projectRoomChannelId(TENANT_ID, project.id), { tenantId: TENANT_ID,
       projectId: project.id, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:human-wait:${project.id}`,
       classification: ["internal"] });
-    const waits = projectHumanWaits({ plan, items: jira.items,
-      questions: projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id),
+    const questions = projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id);
+    const waits = projectHumanWaits({ plan, items: jira.items, questions,
       stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) });
-    const activeSince = projectActiveSince.get(project.id);
+    return { page, plan, jira, jiraSources, questions, waits, activeSince: projectActiveSince.get(project.id) };
+  };
+  const readHumanWaits = async (project: RegisteredProject) => {
+    const { plan, waits, activeSince, jira } = await readWaitState(project, readSnapshotEvents);
     return { ...(plan === undefined ? {} : { plan }), waits, ...(activeSince === undefined ? {} : { activeSince }),
       taskVersions: new Map(jira.items.filter((item) => item.takeover !== undefined).map((item) => [item.id, item.version] as const)) };
   };
@@ -10219,66 +10294,8 @@ export async function startSidecar(
       }));
     }
     const recovery = startupRecovery.observe(projectId);
-    // ADR-374: a stalled Task whose every recovery step is used up waits for the human, who decides in the
-    // action flyout. Its last attempt failed and no turn of it runs.
-    const recoveryStates = new Map(jiraSources.map(({ state }) => [state.id, state]));
-    const runningTaskIds = new Set(activeAttemptControls.flatMap(({ workItemId, agentId }) => {
-      const task = workItemId === undefined ? undefined : recoveryStates.get(workItemId);
-      const owner = task?.assignments.findLast(assignment => assignment.active)?.owner;
-      return task?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === agentId ? [task.id] : [];
-    }));
-    // ADR-413: only a finished failed current assignment gets an explicit human Retry capability.
-    // The cached feed already holds activation snapshots; no extra history reads are needed per Task.
-    const savedCommands = page.events.flatMap(event => event.aggregate.type === "manager_hierarchy_command" &&
-      event.payload["type"] === "orchestra.manager-hierarchy-command.changed.v1" ? [event.payload["snapshot"] as unknown as import("../../application/index.js").ManagerHierarchyCommandState] : []);
-    const retryObservations = taskRetryObservations(savedCommands);
-    const verifying = new Set(jira.items.filter(item => item.state === "VERIFYING").map(item => item.id));
-    const reviewGroups = managerJiraCommands?.reviewGroupsInSnapshot(savedCommands, verifying) ?? [];
-    // A recorded failure remains history while a queue owns its automatic recovery. Retryability alone never promises a retry.
-    const recoveringSources = new Set(managerTurnFailures.filter(failure =>
-      managerTurnOwner.handling(project.id, failure.attentionSourceId) || managerTurnContinuations.has(
-        `${project.id}\0${project.revision}\0${failure.attentionSourceId}`))
-      .flatMap(failure => [failure.attentionSourceId, failure.sourceMessageId]));
-    const pendingProgress: NonNullable<AgentActivityProjectionInput["pendingProgress"]>[number][] = [];
-    if (project.team.manager !== undefined && recoveringSources.size > 0) {
-      pendingProgress.push({ agentId: project.team.manager.id, state: "recovering" });
-    }
-    for (const { state } of jiraSources) {
-      const owner = state.assignments.findLast(assignment => assignment.active)?.owner;
-      if (state.lifecycle !== "IN_PROGRESS" || state.waitKind !== "NONE" || state.reconciliationRequired || owner?.kind !== "agent" ||
-          runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id)) continue;
-      const failure = managerAttentionProjection.workActivationFailures.findLast(failed => failed.workItemId === state.id &&
-        failed.workItemVersion === state.version && failed.agentId === owner.id);
-      if (taskRecovery.owns(project.id, state.id, owner.id, state.assignmentGeneration) ||
-          failure !== undefined && (managerTurnOwner.handling(project.id, failure.attentionSourceId) ||
-          recoveringSources.has(failure.attentionSourceId))) {
-        pendingProgress.push({ agentId: owner.id, workItemId: state.id, state: "recovering" });
-      } else if (taskActivationOwner.owns(project.id, state.id, owner.id, state.assignmentGeneration)) {
-        const activation = retryObservations.get(`${state.id}:${state.assignmentGeneration}`);
-        if (activation?.["executionStarted"] !== true) pendingProgress.push({ agentId: owner.id, workItemId: state.id,
-          state: activation?.["status"] === "retry" ? "recovering" : "starting" });
-      }
-    }
-    const pendingTaskIds = new Set(pendingProgress.flatMap(progress => progress.workItemId === undefined ? [] : [progress.workItemId]));
-    const taskRetries = new Map(jiraSources.flatMap(({ state }) => {
-      if (closing || activatedProjects.get(project.id) !== project.revision || !workExecutor?.prepareRetry || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) ||
-          pendingTaskIds.has(state.id)) return [];
-      const capability = humanTaskRetryCapability(state, retryObservations.get(`${state.id}:${state.assignmentGeneration}`));
-      return capability === undefined ? [] : [[state.id, capability] as const];
-    }));
-    const recoveryLimits = taskRecoveryLimits(limits);
-    const recoveryLoad = activeTasksByProfile(jira.items);
-    const recoveryNeedsYou = new Set((await Promise.all(jiraSources.map(async ({ state }) => {
-      const owner = state.assignments.findLast(({ active }) => active)?.owner;
-      if (state.lifecycle !== "IN_PROGRESS" || state.waitKind !== "NONE" || state.reconciliationRequired || owner?.kind !== "agent" ||
-        state.executionContract?.humanDirection !== undefined || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) || pendingTaskIds.has(state.id)) return [];
-      const step = taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
-        takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: agentRestarts(state, workItemId => recoveryStates.get(workItemId)),
-        limits: recoveryLimits, activeTasks: recoveryLoad });
-      if (step.next !== "human") return [];
-      const activation = await managedTaskActivations.observation(TENANT_ID, projectId, state.id, state.assignmentGeneration).catch(() => undefined);
-      return activation?.status === "failed" ? [state.id] : [];
-    }))).flat());
+    const { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou } = await projectRecoveryView(
+      project, jira, jiraSources, page.events, managerAttentionProjection, activeAttemptControls, queuedTaskIds);
     // ADR-352: while a phase waits for review, its card shows what the phase spent and a forecast
     // for the phase approving starts. Usage is read only then, and a failed read leaves it out.
     const currentPlan = latestProjectPlan(page.events, projectId);
@@ -10873,6 +10890,23 @@ export async function startSidecar(
           .map(control => control.agentAttemptId)), toolPermissionIsCurrent);
       }
       registerToolPermissionRoutes(instance, {
+        async decisionInbox(tenantId, projectId) {
+          const project = (await loadRegistry()).projects.find(p => p.id === projectId);
+          if (!project) throw Object.assign(new Error("resource not found"), { statusCode: 404 });
+          const { page, plan, jira, jiraSources, questions, waits, activeSince } = await readWaitState(project, readRecoverySnapshotEvents);
+          const attempts = agentAttemptControls?.observeActiveAttempts(projectId);
+          const permissions = toolPermissions?.observed(tenantId, projectId, attempts === undefined ? undefined :
+            new Set(attempts.filter(control => control.state === "running").map(control => control.agentAttemptId))) ?? [];
+          const { recoveryNeedsYou } = await projectRecoveryView(project, jira, jiraSources, page.events,
+            projectManagerAttention(page.events), attempts ?? [],
+            [...subagentTurnSlots.progress(project.id)].flatMap(([id, slot]) => slot.kind === "admitted" ? [] : [id]));
+          return projectDecisionInbox({
+            projectId, paused: activatedProjects.get(projectId) !== project.revision, plan,
+            yourTasks: plan ? projectPlanOpenYouTasks(plan, jira.items) : [], questions, tasks: jira.items,
+            needsYou: recoveryNeedsYou, permissions, deadlines: humanWaitDeadlines(waits, limits.value("humanWaitMinutes"), activeSince),
+            agentName: (id = project.team.manager?.id) => id ? teamAgentName(project.team, id) : undefined,
+          });
+        },
         ...(toolPermissions ? { projectApproval } : {}),
         async authorize(subject, projectId) {
           return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);

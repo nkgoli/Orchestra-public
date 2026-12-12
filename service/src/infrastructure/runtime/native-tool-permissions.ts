@@ -1,6 +1,6 @@
 /** Route live native approvals through the current service-owned controller. */
 import { isToolPermissionId, parseNativeToolPermission, type ProjectToolAutoApproval, type ProjectToolPermission,
-  type ToolPermissionDecision, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
+  type ProjectToolPermissionSummary, type ToolPermissionDecision, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
 import type { AgentTaskBinding } from "../../domain/index.js";
 import type { AcpRuntimeHostClientPort } from "./acp-runtime-host-client.js";
 
@@ -42,6 +42,7 @@ interface ObservedRequest {
 }
 type Source = NativeToolPermissionSource & {
   snapshot?: Promise<readonly ObservedRequest[]>;
+  inbox?: Map<string, ProjectToolPermissionSummary>;
   lastListAt?: number;
   autoApproval?: AutoApproval;
   stoppedTurnId?: string;
@@ -206,6 +207,25 @@ export class NativeToolPermissionDirectory {
     };
   }
 
+  /** Observe only what background discovery or the project already saw. Listing the host directly
+   * would start its decision window and could schedule automatic approval while browsing the inbox. */
+  observed(tenantId: string, projectId: string, activeAttempts?: ReadonlySet<string>): ProjectToolPermissionSummary[] {
+    const sources = this.#projects.get(projectKey(tenantId, projectId));
+    if (!sources) return [];
+    const items: ProjectToolPermissionSummary[] = [];
+    for (const source of sources.values()) {
+      if (!source.inbox || (activeAttempts && !activeAttempts.has(source.helperOwner?.attemptId ?? source.binding.attemptId))) continue;
+      for (const { autoApproveAt, ...item } of source.inbox.values()) {
+        const route = this.#requests.get(item.permissionId);
+        if (route?.source !== source || Date.parse(item.expiresAt) <= this.now() ||
+            (route.turnId && source.autoApproval?.turnId === route.turnId)) continue;
+        if (route.defaultDecision && route.defaultDecision.project) continue;
+        items.push(autoApproveAt && route.defaultDecision ? { ...item, autoApproveAt } : item);
+      }
+    }
+    return items.sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)).slice(0, MAX_PROJECT_REQUESTS);
+  }
+
   async list(tenantId: string, projectId: string, activeAttempts?: ReadonlySet<string>,
     current?: CheckAuthority): Promise<readonly ProjectToolPermission[]> {
     const project = projectKey(tenantId, projectId);
@@ -218,6 +238,7 @@ export class NativeToolPermissionDirectory {
       source.snapshot ??= this.#listFrom(source).finally(() => { delete source.snapshot; });
       return source.snapshot;
     }));
+    for (const [, source] of entries) source.inbox?.clear();
     const visible = snapshots.flatMap((items, index) => {
       const [key, source] = entries[index]!;
       return sources.get(key) === source ? items
@@ -225,7 +246,10 @@ export class NativeToolPermissionDirectory {
         .map(observed => ({ ...observed, source })) : [];
     }).sort((left, right) => left.item.expiresAt.localeCompare(right.item.expiresAt)).slice(0, MAX_PROJECT_REQUESTS);
     return visible.map(({ item: { autoApproveAt, ...item }, source, turnId }) => {
-      const { permissionId } = item;
+      const { permissionId, agentId, workItemId, tool, expiresAt } = item;
+      source.inbox ??= new Map();
+      source.inbox.set(permissionId, { permissionId, agentId, workItemId, tool, expiresAt,
+        ...(autoApproveAt === undefined ? {} : { autoApproveAt }) });
       const prior = this.#requests.get(permissionId);
       if (prior !== undefined && prior.source !== source) this.#forget(permissionId);
       const routed: RoutedRequest = prior?.source === source ? prior : {
@@ -323,6 +347,7 @@ export class NativeToolPermissionDirectory {
     if (automatic) this.#cancelDefault(routed);
     const result = await source.client.request<{ status?: unknown; autoApprovalStarted?: unknown }>(
       "permissions.decide", { permissionId: id, decision, ...(enable || automatic ? { turnId } : {}), ...(automatic ? { automatic: true } : {}) });
+    if (result.status === "recorded" || result.status === "expired") source.inbox?.delete(id);
     if (enable && turnId !== undefined && result.status === "recorded" && result.autoApprovalStarted === true &&
         this.#requests.get(id) === routed && source.autoApproval?.turnId !== turnId &&
         (!automatic || source.stoppedTurnId !== turnId)) {

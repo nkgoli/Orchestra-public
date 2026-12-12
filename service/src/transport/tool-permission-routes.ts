@@ -1,10 +1,11 @@
 /** Only a local human in the owning project can inspect or answer a live native prompt. */
 import type { FastifyInstance } from "fastify";
 import { isToolPermissionDecision, isToolPermissionId, type ProjectToolAutoApproval, type ProjectToolPermission, type ToolPermissionDecision,
-  type ProjectToolApproval, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
+  type ProjectDecisionInbox, type ProjectToolApproval, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
 import type { AuthenticatedSubject } from "./auth.js";
 
 interface ToolPermissionRoutes {
+  readonly decisionInbox?: (tenantId: string, projectId: string) => Promise<ProjectDecisionInbox>;
   readonly projectApproval?: {
     read(projectId: string): Promise<ProjectToolApproval | undefined>;
     set(projectId: string, subjectId: string,
@@ -19,6 +20,17 @@ interface ToolPermissionRoutes {
 }
 
 export function registerToolPermissionRoutes(server: FastifyInstance, dependencies: ToolPermissionRoutes): void {
+  if (dependencies.decisionInbox) {
+    const read = dependencies.decisionInbox;
+    server.get<{ Params: { projectId: string } }>("/projects/:projectId/decision-inbox", async (request, reply) => {
+      const { projectId } = request.params;
+      if (request.orchestraAuth.method !== "localSession" || !await dependencies.authorize(request.orchestraAuth, projectId)) {
+        throw failure("TOOL_PERMISSION_PROJECT_NOT_FOUND", 404);
+      }
+      reply.header("Cache-Control", "no-store");
+      return read(request.orchestraAuth.tenantId, projectId);
+    });
+  }
   const path = "/projects/:projectId/tool-permissions";
   server.get<{ Params: { projectId: string }; Querystring: { includeAutoApprovals?: string } }>(path, async (request, reply) => {
     const { projectId } = request.params;
