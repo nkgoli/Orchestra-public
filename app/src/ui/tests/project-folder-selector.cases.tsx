@@ -1,10 +1,10 @@
 /** Keyboard and pointer behavior of the folder picker beside the composer controls. */
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import ProjectFolderSelector from "../ProjectFolderSelector.js";
 
-it("UI-106/159 keeps the current folder accessible and dismisses without selecting another project", async () => {
+export async function verifyProjectFolderSelectorContract(): Promise<void> {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   document.body.append(container);
@@ -43,4 +43,4 @@ it("UI-106/159 keeps the current folder accessible and dismisses without selecti
     container.remove();
     vi.unstubAllGlobals();
   }
-});
+}

@@ -33,6 +33,7 @@ import { stubBrowserFetch } from "../../tests/browser-fetch.js";
 import { parallelWorkPlan } from "../../../../testkit/ui/fake-project-plans.js";
 import { verifyChatImageGalleryContract } from "./chat-image-gallery.cases.js";
 import { verifyAgentProgressLineContract } from "./agent-progress-line.cases.js";
+import { verifyProjectFolderSelectorContract } from "./project-folder-selector.cases.js";
 import { verifyNativeToolPermissionContract } from "./native-tool-permission-prompt.cases.js";
 import { verifyResearchRunCardContract } from "./research-run-card.cases.js";
 import { verifyChatAgentWorkContract } from "./chat-agent-work.cases.js";
@@ -446,6 +447,8 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   // ADR-348: the progress line above the message box runs inside this scenario (P10TEST-01 scenario budget).
   await verifyAgentProgressLineContract();
+  await assertUICase("UI-106/159 keeps the current folder accessible and dismisses without selecting another project",
+    verifyProjectFolderSelectorContract, { before: [], after: [] });
   await assertUICase("UI-125: a non-Claude agent uses the same card for a scoped one-time choice",
     verifyNativeToolPermissionContract, { before: [], after: [] });
   await assertUICase("UI-125/FR-RUNTIME-008: the composer exposes a separate project setting between tool requests", async () => {
