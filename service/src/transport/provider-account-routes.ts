@@ -165,27 +165,28 @@ export function registerProviderAccountRoutes(
 
   // ADR-419: the agent's own sign-in through its ACP connector. The browser opens on this computer; the answer is the
   // saved projection, whose card carries the sign-in's state.
+  // ADR-496: `account: "anthropicApi"` addresses Claude Code's separate Anthropic API sign-in instead of its usual one.
   server.post("/settings/provider-accounts/agents/:runtimeKind/sign-in", async (request, reply) => {
     const authority = await authorize(request, dependencies);
-    exactKeys(object(request.body), []);
+    const account = signInAccount(request.body);
     try {
-      dependencies.service.beginAgentSignIn(pathAgentRuntimeKind(request), authority);
+      dependencies.service.beginAgentSignIn(pathAgentRuntimeKind(request), authority, ...(account === undefined ? [] : [account] as const));
     } catch (error) { throw agentSignInFailure(error); }
     await reply.code(202).send(await dependencies.service.projection(authority, { cachedOnly: true }));
   });
   server.delete("/settings/provider-accounts/agents/:runtimeKind/sign-in", async (request, reply) => {
     const authority = await authorize(request, dependencies);
-    exactKeys(object(request.body), []);
+    const account = signInAccount(request.body);
     try {
-      dependencies.service.cancelAgentSignIn(pathAgentRuntimeKind(request));
+      dependencies.service.cancelAgentSignIn(pathAgentRuntimeKind(request), ...(account === undefined ? [] : [account] as const));
     } catch (error) { throw agentSignInFailure(error); }
     await reply.send(await dependencies.service.projection(authority, { cachedOnly: true }));
   });
   server.post("/settings/provider-accounts/agents/:runtimeKind/sign-out", async (request, reply) => {
     const authority = await authorize(request, dependencies);
-    exactKeys(object(request.body), []);
+    const account = signInAccount(request.body);
     try {
-      await dependencies.service.signOutAgent(pathAgentRuntimeKind(request), authority);
+      await dependencies.service.signOutAgent(pathAgentRuntimeKind(request), authority, ...(account === undefined ? [] : [account] as const));
     } catch (error) { throw agentSignInFailure(error); }
     await reply.send(await dependencies.service.projection(authority, { cachedOnly: true }));
   });
@@ -425,6 +426,16 @@ function pathAgentRuntimeKind(request: FastifyRequest): string {
 }
 
 /** A sign-in already running is a conflict; a service without connector sign-in says so by code. */
+/** ADR-496: the optional separate account a sign-in addresses; only `anthropicApi` exists. */
+function signInAccount(body: unknown): "anthropicApi" | undefined {
+  const value = object(body);
+  if (Object.keys(value).some((key) => key !== "account")) throw invalid();
+  const account = value["account"];
+  if (account === undefined) return undefined;
+  if (account !== "anthropicApi") throw invalid();
+  return account;
+}
+
 function agentSignInFailure(error: unknown): unknown {
   const name = error instanceof Error ? error.name : undefined;
   if (name === "AgentSignInConflictError") {

@@ -27,6 +27,8 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     MANAGER_TASK_OUTCOME_GUIDANCE,
     // ADR-357: distribute already scoped Tasks across the fitting profiles.
     `Once scoped, file independent Tasks in parallel. ${parallelSubagents} subagents run at once, others wait. Spread them across all fitting subagent profiles (fewest activeTasks first) before any gets a second; keep a model the human chose.`,
+    // ADR-499: the human gives profiles the Designer and Code reviewer roles the Agent otherwise takes on itself.
+    "Profile roles: a designer gets design Tasks (look, screens, pictures) and you write no designs; a reviewer does each request's review as its one fix Task (fixes=requestId): review the merged results against the request and fix what it finds. Give role profiles other work only when no other profile fits.",
     // ADR-282: the human hears outcomes, not workflow; the dashboard shows the Tasks.
     "Report outcomes. Detail on request.",
     // ADR-311: large goals move through the shared plan; the human approves each phase. ADR-359: unrelated phases run side by side.

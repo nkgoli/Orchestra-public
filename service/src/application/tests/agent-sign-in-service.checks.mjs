@@ -169,4 +169,98 @@ export async function verifyContract() {
     await signIn.settled();
     assert.deepEqual((await card("codex-cli")).signIn, { state: "idle", actions: ["signOut"] });
   });
+
+  await assertContractCase("ADR-496/FR-RUNTIME-002: Claude Code's Anthropic API account signs in apart from its usual sign-in", async () => {
+    const port = new FakeAgentSignIn({ accountStatuses: ["signedIn", "unreadable", "signedOut"] });
+    const timers = manualSchedule();
+    const diagnostics = new FakeOperationalDiagnostics();
+    const service = new AgentSignInService({ port, schedule: timers.schedule, diagnostics });
+    assert.equal(service.supportsAccount("claude-code-cli", "anthropicApi"), true);
+    assert.equal(service.supportsAccount("codex-cli", "anthropicApi"), false, "only Claude Code has the API account");
+    assert.equal(service.supportsAccount("claude-code-cli", "bedrock"), false, "only named accounts exist");
+    assert.equal(service.accountState("claude-code-cli", "anthropicApi"), "unknown", "nothing is assumed before a read");
+
+    const order = [];
+    service.begin("claude-code-cli", async () => { order.push(`refresh:${service.accountState("claude-code-cli", "anthropicApi")}`); }, "anthropicApi");
+    assert.deepEqual(service.status("claude-code-cli", "anthropicApi"), { state: "inProgress", operation: "signIn" });
+    assert.deepEqual(service.status("claude-code-cli"), { state: "idle" }, "the usual sign-in is untouched");
+    service.begin("claude-code-cli", async () => {});
+    assert.deepEqual(service.status("claude-code-cli"), { state: "inProgress", operation: "signIn" }, "both may run side by side");
+    assert.throws(() => service.begin("claude-code-cli", async () => {}, "anthropicApi"), AgentSignInConflictError);
+    assert.deepEqual(port.calls.slice(0, 2), [
+      { operation: "signIn", runtimeKind: "claude-code-cli", account: "anthropicApi" },
+      { operation: "signIn", runtimeKind: "claude-code-cli" },
+    ]);
+
+    service.cancel("claude-code-cli");
+    port.finish("claude-code-cli", "anthropicApi");
+    await service.settled();
+    assert.deepEqual(order, ["refresh:signedIn"], "the account is read again before readiness refreshes");
+    assert.equal(service.accountState("claude-code-cli", "anthropicApi"), "signedIn");
+    assert.deepEqual(service.status("claude-code-cli", "anthropicApi"), { state: "idle" });
+    assert.equal(diagnostics.records.at(-1).stage, "signIn:claude-code-cli:anthropicApi", "records name the account, nothing more");
+
+    assert.equal(await service.refreshAccount("claude-code-cli", "anthropicApi"), "unknown", "an unreadable answer is unknown");
+    assert.deepEqual(await service.signOut("claude-code-cli", async () => {}, "anthropicApi"), { state: "idle" });
+    assert.equal(service.accountState("claude-code-cli", "anthropicApi"), "signedOut");
+    assert.deepEqual(port.calls.filter(({ operation }) => operation === "signOut"),
+      [{ operation: "signOut", runtimeKind: "claude-code-cli", account: "anthropicApi" }]);
+    assert.deepEqual(service.status("claude-code-cli"), { state: "idle" }, "the cancelled usual sign-in left no failure");
+  });
+
+  await assertContractCase("ADR-496/UI-157: the Claude Code card carries its API account and the plan windows its account reported", async () => {
+    const authority = { tenantId: "tenant-1", subjectId: "user:owner", actorId: "user:owner",
+      correlationId: "correlation-1", classification: ["internal"] };
+    const codexPlan = { observedAt: "2026-12-11T09:00:00.000Z", windows: [{ kind: "weekly", usedPercent: 40 }] };
+    let claudeState = "available";
+    const readiness = {
+      snapshot: () => [
+        { runtimeKind: "codex-cli", displayName: "Codex", state: "available", reason: "authenticated", version: "0.157.0", planUsage: codexPlan },
+        { runtimeKind: "claude-code-cli", displayName: "Claude Code", state: claudeState, reason: "authenticated", version: "2.3.4" },
+      ],
+      refresh: async () => readiness.snapshot(),
+      refreshModels: async () => [],
+    };
+    const drivers = new FakeProviderAuthDriverRegistry({ drivers: [
+      { ...fakeProviderAuthDrivers.codex, loginQualified: false, disconnectQualified: false },
+      { ...fakeProviderAuthDrivers.claude, loginQualified: false, disconnectQualified: false },
+    ] });
+    const port = new FakeAgentSignIn({ accountStatuses: ["signedIn"] });
+    const signIn = new AgentSignInService({ port, schedule: manualSchedule().schedule });
+    const claudePlan = { observedAt: "2026-12-11T10:00:00.000Z", windows: [{ kind: "fiveHour", usedPercent: 82, state: "warning" }],
+      extraUsageInUse: false };
+    let ids = 0;
+    const service = new ProviderAccountService({
+      events: new FakeEventStore(), drivers, readiness, clock: { now: () => "2026-12-11T10:05:00.000Z" },
+      eventIds: { nextId: () => `event:${++ids}` }, profileIds: { nextId: () => `profile:${++ids}` },
+      sessionIds: { nextId: () => `session:${++ids}` }, referenceCount: async () => 0,
+      digest: (value) => createHash("sha256").update(value, "utf8").digest("hex"),
+      agentSignIn: signIn,
+      planUsage: { read: (kind) => kind === "claude-code-cli" ? structuredClone(claudePlan) : undefined },
+    });
+    const card = async (kind) => (await service.projection(authority, { cachedOnly: true })).runtimes.find(({ runtimeKind }) => runtimeKind === kind);
+
+    assert.deepEqual((await card("claude-code-cli")).apiAccount, { state: "unknown", signIn: { state: "idle", actions: ["signIn"] } });
+    assert.equal((await card("codex-cli")).apiAccount, undefined, "only Claude Code has the API account");
+    assert.deepEqual((await card("claude-code-cli")).planUsage, claudePlan, "Claude's windows come from its turns");
+    assert.deepEqual((await card("codex-cli")).planUsage, codexPlan, "Codex's come from reading its sign-in");
+
+    await service.refreshProjection(authority);
+    assert.deepEqual((await card("claude-code-cli")).apiAccount, { state: "signedIn", signIn: { state: "idle", actions: ["signOut"] } },
+      "a refresh reads the account with Claude Code's own status command");
+
+    service.beginAgentSignIn("claude-code-cli", authority, "anthropicApi");
+    assert.deepEqual((await card("claude-code-cli")).apiAccount.signIn, { state: "inProgress", operation: "signIn", actions: ["cancel"] });
+    assert.deepEqual((await card("claude-code-cli")).signIn.actions, ["signOut"], "the usual sign-in keeps its own action");
+    service.cancelAgentSignIn("claude-code-cli", "anthropicApi");
+    await signIn.settled();
+    assert.throws(() => service.beginAgentSignIn("codex-cli", authority, "anthropicApi"), /AGENT_SIGN_IN_UNAVAILABLE/);
+    assert.throws(() => service.beginAgentSignIn("claude-code-cli", authority, "vertex"), /AGENT_SIGN_IN_UNAVAILABLE/);
+
+    claudeState = "notInstalled";
+    await service.refreshProjection(authority);
+    const missing = await card("claude-code-cli");
+    assert.equal(missing.apiAccount, undefined, "no account offer without Claude Code");
+    assert.equal(missing.planUsage, undefined);
+  });
 }

@@ -5,6 +5,7 @@ import { parseAgentMentions, parseHumanChatCommand, type AgentMention, type Huma
 import { subagentProfileId } from "./subagent.js";
 import { parseAgentInputIntent } from "./agent-input.js";
 import { parseProjectDesignFocus, type ProjectDesignFocus } from "./project-design.js";
+import { parseProjectPreviewFocus, type ProjectPreviewFocus } from "./pointed-element.js";
 import type {
   ForecastScenario,
   ObservedStatusClaim,
@@ -118,6 +119,8 @@ export interface ChannelMessage {
   readonly humanCommand?: HumanChatCommand;
   /** ADR-360 step 2: the design the human had in view in Design mode when they wrote. */
   readonly design?: ProjectDesignFocus;
+  /** ADR-498: the running app's page the human had in view in the Preview, and the element they pointed at in it. */
+  readonly preview?: ProjectPreviewFocus;
   readonly messageId: string;
   readonly authorId: string;
   /**
@@ -323,6 +326,7 @@ export function tombstoneChannelMessage(
       humanCommand: _removedHumanCommand,
       agentInput: _removedAgentInput,
       design: _removedDesign,
+      preview: _removedPreview,
       humanDecisionRef: _removedHumanDecisionRef,
       replyToMessageId: _removedReplyToMessageId,
       attachments: _removedAttachments,
@@ -352,9 +356,10 @@ export function readChannel(
 }
 
 /** Requires human authorship for mentions, replies, direct commands and the design in view, and validates their typed shapes against the message body. */
-function validateHumanMessage(message: Pick<ChannelMessage, "body" | "authorKind" | "mentions" | "humanCommand" | "replyToMessageId" | "agentInput" | "design">): void {
+function validateHumanMessage(message: Pick<ChannelMessage, "body" | "authorKind" | "mentions" | "humanCommand" | "replyToMessageId" | "agentInput" | "design" |
+  "preview">): void {
   if (message.mentions === undefined && message.humanCommand === undefined && message.replyToMessageId === undefined && message.agentInput === undefined &&
-    message.design === undefined) return;
+    message.design === undefined && message.preview === undefined) return;
   if (message.authorKind !== "human") throw new ChannelInvariantError("human commands require human authority");
   try {
     if (message.agentInput !== undefined) {
@@ -365,6 +370,11 @@ function validateHumanMessage(message: Pick<ChannelMessage, "body" | "authorKind
     if (message.design !== undefined) {
       parseProjectDesignFocus(message.design);
       if (message.humanCommand !== undefined) throw new Error("a direct command carries no design");
+    }
+    // ADR-498: the Preview's pointed element is context for the Agent too, and a message names a design or a Preview page, not both.
+    if (message.preview !== undefined) {
+      parseProjectPreviewFocus(message.preview);
+      if (message.humanCommand !== undefined || message.design !== undefined) throw new Error("a direct command carries no Preview page");
     }
     if (message.replyToMessageId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u.test(message.replyToMessageId)) throw new Error("invalid reply reference");
     if (message.mentions !== undefined) parseAgentMentions(message.mentions, message.body ?? "");

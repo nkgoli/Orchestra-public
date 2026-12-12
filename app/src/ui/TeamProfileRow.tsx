@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { AgentActivityEntry } from "../core/agent-activity.js";
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
 import type { CodingAgentRuntimeKind } from "../core/project-registry.js";
-import { agentRoleLabel } from "../core/project-team.js";
+import { agentRoleLabel, TEAM_ROLE_LABELS } from "../core/project-team.js";
 import { AgentFace, FactoryIcon, runtimeModelLabel, type WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import { teamAgentStatus } from "./agent-status-presentation.js";
 import { agentRuntimeReadiness, runtimeDisplayName, runtimeReadinessReason } from "./runtime-readiness-labels.js";
@@ -34,7 +34,9 @@ export function AgentCard({ agent, modelLabel, activity, readiness, runtimeUnava
 }) {
   const observation = readiness === undefined ? undefined : agentRuntimeReadiness(agent, [readiness]);
   const { status, label } = teamAgentStatus(agent, activity, runtimeUnavailable, observation);
-  const role = agentRoleLabel(agent.role);
+  // ADR-499: a subagent profile's role, given by the human, shows beside its name.
+  const teamRole = agent.teamRole === undefined ? undefined : TEAM_ROLE_LABELS[agent.teamRole];
+  const role = teamRole === undefined ? agentRoleLabel(agent.role) : `${agentRoleLabel(agent.role)}, ${teamRole}`;
   const reason = observation !== undefined && status.startsWith("runtime") ? runtimeReadinessReason(observation) : undefined;
   const provider = agent.runtimeKind === undefined ? undefined : observation === undefined ? PROVIDER_NAMES[agent.runtimeKind] : runtimeDisplayName(observation.displayName);
   // Custom model bindings are opaque IDs; only the account projection supplies their human-readable name.
@@ -46,7 +48,7 @@ export function AgentCard({ agent, modelLabel, activity, readiness, runtimeUnava
       <div className="team-profile-row__layout">
         <AgentFace agent={agent} />
         <div className="team-profile-row__identity">
-          <h3><strong>{agent.name}</strong></h3>
+          <h3><strong>{agent.name}</strong>{teamRole !== undefined && <span className="team-profile-row__team-role">{teamRole}</span>}</h3>
           {metadata && <span className="team-profile-row__model">{metadata}</span>}
         </div>
         <span className="team-profile-row__status" data-status={status} title={reason}>{label}</span>

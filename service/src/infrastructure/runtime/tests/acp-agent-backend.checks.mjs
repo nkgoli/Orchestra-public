@@ -139,6 +139,7 @@ export async function verifyContract() {
       clock: { now: () => observedAt },
       ids: { nextId: () => `acp-event-${nextId++}` },
       ...(options.onUsage === undefined ? {} : { onUsage: options.onUsage }),
+      ...(options.onPlanUsage === undefined ? {} : { onPlanUsage: options.onPlanUsage }),
       ...(options.providerRequestLimit === undefined ? {} : { providerRequestLimit: options.providerRequestLimit }),
       ...(options.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: options.providerRequestLimitScope }),
       ...(options.providerRequestsPerMinute === undefined ? {} : { providerRequestsPerMinute: options.providerRequestsPerMinute }),
@@ -686,6 +687,28 @@ export async function verifyContract() {
     assert.deepEqual(observed.map(({ provider, turnId }) => [provider, turnId]), [["claude", "input-1"], ["claude", "input-1"]]);
     assert.equal(observed[0].raw.cacheWriteTokens, 50);
     assert.equal(observed[0].raw.reasoningTokens, 12);
+    await fixture.backend.close(session.sessionId);
+  });
+
+  await assertContractCase("ADR-496: a plan usage report goes to its observer, never into the turn, and a malformed one goes nowhere", async () => {
+    const reports = [];
+    const report = { windows: [{ kind: "fiveHour", usedPercent: 82, resetsAt: "2026-12-11T15:00:00.000Z", state: "warning" }],
+      extraUsageInUse: false };
+    const fixture = createFixture("completion", { publicCommentary: true,
+      onPlanUsage: (planUsage) => { reports.push(planUsage); throw new Error("an observer failure never reaches the turn"); },
+      usageEvents: [
+        { type: "status", tag: "plan_usage", planUsage: report },
+        { type: "status", tag: "plan_usage", planUsage: { windows: [{ kind: "fiveHour", usedPercent: 82, account: "someone@example.com" }] } },
+        { type: "status", tag: "plan_usage" },
+      ] });
+    const session = await fixture.backend.start(fixture.request);
+    await fixture.readyToSend;
+    await fixture.backend.send(session.sessionId, fixture.input);
+    await fixture.releaseCompletion();
+    const events = await drain(fixture.backend.events(session.sessionId));
+    assert.deepEqual(reports, [report], "only the report that meets the contract is observed");
+    assert.equal(JSON.stringify(events).includes("fiveHour"), false, "no turn event carries the plan");
+    assert.equal(events.some(({ type }) => type === "TaskCompleted"), true, "the turn goes on to finish");
     await fixture.backend.close(session.sessionId);
   });
 

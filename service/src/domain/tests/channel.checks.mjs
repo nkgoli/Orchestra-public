@@ -109,6 +109,22 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("ADR-498/UI-175: the Preview's pointed element is the human's context for the Agent, never with a design or a direct command, and goes with its message", () => {
+    const preview = { path: "/settings", element: { path: "main > form > button", tag: "button", text: "Save" } };
+    const channel = create({ activity: { ...activity, authorKind: "human", preview } });
+    assert.deepEqual(channel.messages[0].preview, preview);
+    const removed = tombstoneChannelMessage(channel, { expectedVersion: channel.version, messageId: "message-1",
+      actorId: "human:owner", reason: "retention", deletedAt: "2026-07-25T13:00:00.000Z" });
+    assert.equal(removed.messages[0].preview, undefined, "a deleted message keeps no Preview page");
+    assert.throws(() => create({ activity: { ...activity, preview } }), /human authority/u);
+    assert.throws(() => create({ activity: { ...activity, authorKind: "human", preview, design: { name: "emberfall", revision: 2, screenId: "hud" } } }),
+      /human message metadata is invalid/u);
+    for (const invalid of [{ ...preview, path: "settings" }, { ...preview, path: "/a?b" }, { ...preview, element: { path: "main > a", tag: "button" } },
+      { ...preview, extra: true }]) {
+      assert.throws(() => create({ activity: { ...activity, authorKind: "human", preview: invalid } }), /human message metadata is invalid/u);
+    }
+  });
+
   await assertContractCase("ADR-037: identity is deterministic and scoped", () => {
     assert.equal(create().channelId, create().channelId);
     assert.notEqual(

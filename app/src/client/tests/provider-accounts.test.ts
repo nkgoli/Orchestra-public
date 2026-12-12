@@ -164,6 +164,45 @@ it("UI-157/NFR-MNT-001: provider-accounts scenario", async () => {
       ["http://127.0.0.1:49152/settings/provider-accounts/agents/codex-cli/sign-out", "POST", "{}"],
     ]);
   }, { before: [], after: [] });
+  await assertUICase("ADR-496/UI-157: Claude Code's API account and plan windows are closed shapes; the account rides in the body by name", async () => {
+    const claude = { ...projection.runtimes[0]!, runtimeKind: "claude-code-cli", displayName: "Claude Code", category: "acp",
+      models: [{ id: "opus", label: "Opus", enabled: true, isDefault: true }], state: "ready", reason: "readyForAgents",
+      preferences: { runtimeKind: "claude-code-cli", enabledModelIds: ["opus"], defaultModelId: "opus" },
+      signIn: { state: "idle", actions: ["signOut"] } };
+    const card = (extra: Record<string, unknown>, runtimeKind = "claude-code-cli") =>
+      ({ ...projection, runtimes: [{ ...claude, runtimeKind, ...extra,
+        preferences: { runtimeKind, enabledModelIds: ["opus"], defaultModelId: "opus" } }] });
+    const planUsage = { observedAt: "2026-12-11T10:00:00.000Z", extraUsageInUse: true, windows: [
+      { kind: "fiveHour", usedPercent: 82, resetsAt: "2026-12-11T15:00:00.000Z", state: "warning" },
+      { kind: "other", usedPercent: 4, minutes: 60 }, { kind: "weeklyOpus", state: "limited" }] };
+    const apiAccount = { state: "signedOut", signIn: { state: "idle", actions: ["signIn"] } };
+    const loaded = (await new ProviderAccountClient(bootstrap, vi.fn(async () => Response.json(card({ planUsage, apiAccount })))).load()).runtimes![0]!;
+    expect(loaded.planUsage).toEqual(planUsage);
+    expect(loaded.apiAccount).toEqual(apiAccount);
+    for (const [extra, runtimeKind] of [
+      [{ apiAccount }, "codex-cli"],
+      [{ apiAccount: { state: "maybe", signIn: { state: "idle", actions: [] } } }, "claude-code-cli"],
+      [{ apiAccount: { state: "signedIn", signIn: { state: "idle", actions: [] }, key: "sk-ant-x" } }, "claude-code-cli"],
+      [{ planUsage: { ...planUsage, windows: [{ kind: "monthly", usedPercent: 1 }] } }, "claude-code-cli"],
+      [{ planUsage: { ...planUsage, windows: [{ kind: "weekly", usedPercent: 140 }] } }, "claude-code-cli"],
+      [{ planUsage: { ...planUsage, windows: [{ kind: "weekly" }] } }, "claude-code-cli"],
+      [{ planUsage: { ...planUsage, windows: [{ kind: "weekly", usedPercent: 1, account: "someone@example.com" }] } }, "claude-code-cli"],
+      [{ planUsage: { windows: [] } }, "claude-code-cli"],
+    ] as const) {
+      const client = new ProviderAccountClient(bootstrap, vi.fn(async () => Response.json(card(extra, runtimeKind))));
+      await expect(client.load()).rejects.toThrow("PROVIDER_ACCOUNT_RESPONSE_INVALID");
+    }
+    const fetchPort = vi.fn<typeof fetch>(async () => Response.json(card({ apiAccount })));
+    const client = new ProviderAccountClient(bootstrap, fetchPort);
+    await client.beginAgentSignIn("claude-code-cli", "anthropicApi");
+    await client.cancelAgentSignIn("claude-code-cli", "anthropicApi");
+    await client.signOutAgent("claude-code-cli", "anthropicApi");
+    expect(fetchPort.mock.calls.map(([url, init]) => [String(url), init!.method, init!.body])).toEqual([
+      ["http://127.0.0.1:49152/settings/provider-accounts/agents/claude-code-cli/sign-in", "POST", '{"account":"anthropicApi"}'],
+      ["http://127.0.0.1:49152/settings/provider-accounts/agents/claude-code-cli/sign-in", "DELETE", '{"account":"anthropicApi"}'],
+      ["http://127.0.0.1:49152/settings/provider-accounts/agents/claude-code-cli/sign-out", "POST", '{"account":"anthropicApi"}'],
+    ]);
+  }, { before: [], after: [] });
   await assertUICase("UI-157/NFR-SEC-001: accepts closed key-test results and refuses arbitrary provider output", async () => {
     for (const code of ["PROVIDER_REQUEST_TIMEOUT", "PROVIDER_VERIFIED", "secret-provider-output", "__proto__"]) {
       const client = new ProviderAccountClient(bootstrap, vi.fn(async () => Response.json({ ...projection,

@@ -1206,6 +1206,54 @@ export async function verifyDesignWorkspaceContract(): Promise<void> {
     restore();
   }, fixtures);
 
+  await assertUICase("ADR-498/UI-175: Point shows an HTML screen's picture with its elements in place of the live view; the element pointed at names the message to the Agent", async () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:point-1", revokeObjectURL: vi.fn() }));
+    const restore = htmlStage();
+    const client = new FakeProjectDesigns(new Map([["bakery", bakeryHtmlView()]]));
+    client.screenPictures.set("bakery/home@2", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }));
+    client.screenElementMaps.set("bakery/home@2", { name: "bakery", revision: 2, screenId: "home", width: 390, height: 844, elements: [
+      { path: "section", tag: "section", text: "Crumb & Co.", box: { x: 0, y: 0, width: 390, height: 300 } },
+      { path: "section > h1", tag: "h1", text: "Crumb & Co.", box: { x: 20, y: 32, width: 350, height: 48 } },
+      { path: "section > a", tag: "a", text: "Order for pickup", box: { x: 20, y: 200, width: 180, height: 44 } }] });
+    const webview = new FakeDesignViewWebview();
+    const offered: (DesignInView | undefined)[] = [];
+    await render(client, [designSummary(bakeryHtmlView())], undefined, { designView: webview, onDesignInView: (design) => { offered.push(design); } });
+    expect(offered.at(-1)?.label).toBe("Crumb & Co. › Home");
+    // Point hides the isolated view and shows the screen's picture with a box over each element, reachable by keyboard.
+    expect(button("Point").getAttribute("aria-pressed")).toBe("false");
+    await press(button("Point"));
+    expect([button("Point").getAttribute("aria-pressed"), webview.layouts.at(-1)?.visible]).toEqual(["true", false]);
+    expect([client.screenPictureReads, client.screenElementReads]).toEqual([["bakery/home@2"], ["bakery/home@2"]]);
+    const targets = () => [...container.querySelectorAll<HTMLButtonElement>(".point-picker__target")];
+    expect(targets().map((target) => target.getAttribute("aria-label"))).toEqual(["Section “Crumb & Co.”", "Heading “Crumb & Co.”", "Link “Order for pickup”"]);
+    expect(targets().map((target) => target.tabIndex)).toEqual([0, -1, -1]);
+    expect(targets()[2]!.style.left).toBe(`${(20 / 390) * 100}%`);
+    await act(async () => { targets()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true })); });
+    expect(document.activeElement).toBe(targets()[2]);
+    // Pointing at the link names it; the message carries the design, revision, screen and element, never its box or the markup.
+    await press(targets()[2]!);
+    expect([offered.at(-1)?.key, offered.at(-1)?.label]).toEqual(["bakery:home:section > a", "Crumb & Co. › Home › Link “Order for pickup”"]);
+    let prepared: Awaited<ReturnType<DesignInView["prepare"]>> | undefined;
+    await act(async () => { prepared = await offered.at(-1)!.prepare(); });
+    expect(prepared).toEqual({ focus: { name: "bakery", revision: 2, screenId: "home", element: { path: "section > a", tag: "a", text: "Order for pickup" } } });
+    expect(targets()[2]!.getAttribute("aria-pressed")).toBe("true");
+    // Pointing at it again lets it go; Escape goes back to the live view, laid out visible again.
+    await press(targets()[2]!);
+    expect(offered.at(-1)?.label).toBe("Crumb & Co. › Home");
+    await press(targets()[1]!);
+    await act(async () => { targets()[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await settle();
+    expect([container.querySelector(".point-picker"), webview.layouts.at(-1)?.visible, offered.at(-1)?.label])
+      .toEqual([null, true, "Crumb & Co. › Home › Heading “Crumb & Co.”"]);
+    // Another screen lets the element go; a screen that cannot be mapped offers a retry. Nothing was saved and no markup came here.
+    await press(tab("Cart"));
+    expect(offered.at(-1)?.label).toBe("Crumb & Co. › Cart");
+    await press(button("Point"));
+    expect(container.querySelector(".design-html-view__state")?.textContent).toBe("Couldn’t draw this screen to point at. Retry");
+    expect([client.saves, document.body.innerHTML.includes(BAKERY_MARKUP_MARK)]).toEqual([[], false]);
+    restore();
+  }, fixtures);
+
   await assertUICase("ADR-484/UI-175: Themes shows the Agent's suggestions with why and the catalog the service filters, in Click through too; Apply saves the theme as the next revision once edits are saved", async () => {
     const client = new FakeProjectDesigns(new Map([["emberfall", emberfallView({ theme: "nord" })]]));
     client.themeCatalogs.set("emberfall", designThemesView("emberfall", 3));

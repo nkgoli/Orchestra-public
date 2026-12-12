@@ -47,6 +47,14 @@ export const MANAGER_DECISION_FEEDBACK_REASON_CODES = [
   "MANAGER_STATUS_ANSWER_INVALID",
 ] as const;
 
+/** ADR-498: an element the human pointed at: its place in the page, its tag, and the words and label it shows. */
+export interface PointedElementForAgent {
+  readonly path: string;
+  readonly tag: string;
+  readonly text?: string;
+  readonly label?: string;
+}
+
 /** Carries one committed human or agent message and any admitted input references. */
 export interface ManagerTurnConversationMessage {
   readonly messageId: string;
@@ -55,8 +63,11 @@ export interface ManagerTurnConversationMessage {
   readonly content: string;
   /** ADR-323: the message a reply answers, such as the Agent's question, which fresh turns do not otherwise carry. */
   readonly replyTo?: { readonly messageId: string; readonly excerpt: string };
-  /** ADR-360 step 2: the design the human had in view in Design mode when they wrote. */
-  readonly design?: { readonly cite: string; readonly revision: number; readonly screen: string; readonly block?: string };
+  /** ADR-360 step 2: the design the human had in view in Design mode when they wrote; ADR-498: and the element they pointed at. */
+  readonly design?: { readonly cite: string; readonly revision: number; readonly screen: string; readonly block?: string;
+    readonly element?: PointedElementForAgent };
+  /** ADR-498: the running app's page the human had in view in the Preview, and the element they pointed at in it. */
+  readonly preview?: { readonly page: string; readonly element: PointedElementForAgent };
   readonly attachments?: readonly (
     | ProjectInputAttachmentReference
     | AgentWorkspaceInputAttachment

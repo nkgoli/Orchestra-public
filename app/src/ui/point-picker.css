@@ -1,0 +1,99 @@
+/*
+ * ADR-498: the picture of a design screen or the running app's page, with a box over every element a person can point at. The boxes
+ * stay clear until hovered, focused or pointed at, so the picture reads as drawn.
+ */
+.point-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.point-picker__hint {
+  margin: 0;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.point-picker__canvas {
+  position: relative;
+  width: 100%;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+  cursor: crosshair;
+}
+
+.point-picker__canvas img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.point-picker__target {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  cursor: crosshair;
+}
+
+.point-picker__target:hover,
+.point-picker__target:focus-visible {
+  outline: 2px solid var(--o-accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--o-accent) 12%, transparent);
+}
+
+.point-picker__target[aria-pressed="true"] {
+  outline: 2px solid var(--o-accent);
+  outline-offset: -1px;
+  background: color-mix(in srgb, var(--o-accent) 22%, transparent);
+}
+
+/* ADR-498: Point is on while pressed; the live view gives way to the picture to point at. */
+.design-workspace__point[aria-pressed="true"],
+.delivery-preview__point[aria-pressed="true"] {
+  border-color: var(--o-accent);
+  background: var(--o-accent-soft);
+  color: var(--o-ink);
+}
+
+/* ADR-498: the Preview's Point button and the picture it shows in the pane while the native view gives way. */
+.delivery-preview__point {
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 0 10px;
+  border: 1px solid var(--o-line);
+  border-radius: 7px;
+  color: var(--o-ink-muted);
+  background: transparent;
+  font: inherit;
+  font-size: var(--o-type-micro);
+  cursor: pointer;
+}
+
+.delivery-preview__point:hover,
+.delivery-preview__point:focus-visible {
+  color: var(--o-ink);
+  background: var(--o-accent-soft);
+}
+
+.delivery-preview__webview-host--pointing {
+  overflow: auto;
+  background: var(--o-surface-soft);
+}
+
+.delivery-preview__point-state {
+  margin: 32px 24px;
+  color: var(--o-ink-muted);
+  font-size: 13px;
+  text-align: center;
+}

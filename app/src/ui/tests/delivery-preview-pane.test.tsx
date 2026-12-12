@@ -8,6 +8,7 @@ import {
   readinessFailureCode,
 } from "../DeliveryPreviewPane.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import { PreviewInViewContext } from "../point-context.js";
 
 let container: HTMLDivElement;
 
@@ -528,3 +529,77 @@ it("UI-157/NFR-MNT-001: delivery-preview-pane scenario", async () => {
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   }
 }, 120_000);
+
+it("ADR-498/UI-175: Point draws the running page and names the element pointed at for the next message", async () => {
+  await assertUICase("Point hides the live view, draws the page at the path the WebView shows, and reports the pointed element", async () => {
+    const created: string[] = [];
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => { created.push("blob:page"); return "blob:page"; }),
+      revokeObjectURL: vi.fn(),
+    }));
+    const elements = [
+      { path: "main", tag: "main", text: "Settings Save", box: { x: 0, y: 0, width: 600, height: 400 } },
+      { path: "main > form > button", tag: "button", text: "Save", label: "Save settings", box: { x: 24, y: 300, width: 120, height: 40 } },
+    ];
+    const client = {
+      observe: vi.fn(async () => ready),
+      start: vi.fn(async () => ready),
+      restart: vi.fn(async () => ready),
+      stop: vi.fn(async () => ({ ...ready, state: "stopped" as const, url: undefined })),
+      snapshot: vi.fn(async () => ({ path: "/settings", width: 600, height: 600, image: btoa("\u0089PNG\r\n\u001a\nfake"), elements })),
+    };
+    const webview = {
+      open: vi.fn(async () => undefined),
+      layout: vi.fn(async () => undefined),
+      setShellObscured: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+      probeReadiness: vi.fn(async () => ({ ...readyDocumentReadiness, path: "/orchestra-preview/abcdefghijklmnopqrstuvwxyzABCDEF/settings" })),
+    };
+    const reported: (import("../../core/project-designs.js").DesignInView | undefined)[] = [];
+    await act(async () => {
+      root.render(
+        <PreviewInViewContext.Provider value={(inView) => { reported.push(inView); }}>
+          <DeliveryPreviewPane projectId="project:one" client={client} webview={webview} onOpenEvidence={vi.fn()} />
+        </PreviewInViewContext.Provider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const point = container.querySelector<HTMLButtonElement>(".delivery-preview__point");
+    expect(point?.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => {
+      point!.click();
+      for (let index = 0; index < 6; index += 1) await Promise.resolve();
+    });
+    // The native view is hidden, and the page is drawn at the pane's size at the path the WebView shows, capability and all.
+    expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: false }));
+    expect(client.snapshot).toHaveBeenCalledWith("project:one",
+      { width: 600, height: 600, path: "/orchestra-preview/abcdefghijklmnopqrstuvwxyzABCDEF/settings" }, expect.any(AbortSignal));
+    const targets = [...container.querySelectorAll<HTMLButtonElement>(".point-picker__target")];
+    expect(targets.map((target) => target.getAttribute("aria-label"))).toEqual(["Main area “Settings Save”", "Button “Save”"]);
+    expect(targets.map((target) => target.tabIndex)).toEqual([0, -1]);
+    expect(container.querySelector(".point-picker img")?.getAttribute("src")).toBe("blob:page");
+    // Pointing at the button names it in the message box; the next message carries the page and the element, never the picture's box.
+    await act(async () => { targets[1]!.click(); });
+    const inView = reported.at(-1);
+    expect(inView?.label).toBe("Preview › /settings › Button “Save”");
+    await expect(inView!.prepare()).resolves.toEqual({ preview: { path: "/settings",
+      element: { path: "main > form > button", tag: "button", text: "Save", label: "Save settings" } } });
+    expect(container.querySelector(".point-picker__hint")?.textContent).toContain("Pointing at Button “Save”");
+    // Escape goes back to the live view, which is laid out visible again; the element stays named.
+    await act(async () => {
+      targets[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(container.querySelector(".point-picker")).toBeNull();
+    expect(webview.layout).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
+    expect(reported.at(-1)?.label).toBe("Preview › /settings › Button “Save”");
+    // Without a snapshot route, or outside a project workspace, the pane offers no Point.
+    await act(async () => {
+      root.render(<DeliveryPreviewPane projectId="project:one" client={client} webview={webview} onOpenEvidence={vi.fn()} />);
+      await Promise.resolve();
+    });
+    expect(container.querySelector(".delivery-preview__point")).toBeNull();
+    expect(reported.at(-1)).toBeUndefined();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+});

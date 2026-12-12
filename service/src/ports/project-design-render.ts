@@ -48,6 +48,28 @@ export interface DesignRenderShot {
   readonly height?: number;
 }
 
+/** ADR-498: one element a person can point at, with its box in its picture's own pixels. */
+export interface PointableElement {
+  readonly path: string;
+  readonly tag: string;
+  readonly text?: string;
+  readonly label?: string;
+  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+}
+
+/** ADR-498: the elements of one drawn page, in page order, with the size of its picture. */
+export interface PointableElementMap {
+  readonly width: number;
+  readonly height: number;
+  readonly elements: readonly PointableElement[];
+}
+
+/** ADR-498: one running page drawn as it is: its path, its PNG and its elements. */
+export interface PointablePageSnapshot extends PointableElementMap {
+  readonly path: string;
+  readonly png: Uint8Array;
+}
+
 /** Draws a design revision's screens as PNGs with the packaged Chromium (ADR-366 decision 3). */
 export interface DesignScreenRendererPort {
   /** Why screens cannot be drawn here, such as a missing browser runtime; undefined when they can. */
@@ -61,6 +83,22 @@ export interface DesignScreenRendererPort {
     /** ADR-389 stage B: the images the revision shows, for its grant. */
     readonly images?: ReadonlyMap<string, DesignRenderImage>;
   }): Promise<ReadonlyMap<string, Uint8Array>>;
+  /**
+   * ADR-498: each HTML screen's elements, placed as its picture is drawn at the same width and height; a screen that could not be
+   * mapped is left out. Optional: a renderer without it offers no pointing.
+   */
+  elements?(input: {
+    readonly view: DesignRenderView;
+    readonly shots: readonly DesignRenderShot[];
+    readonly timeoutMs: number;
+    readonly images?: ReadonlyMap<string, DesignRenderImage>;
+  }): Promise<ReadonlyMap<string, PointableElementMap>>;
+  /**
+   * ADR-498: one running loopback page (the project's Preview) drawn once at this width and mapped. Scripts run; every request to
+   * another origin is refused. Undefined when it could not be drawn.
+   */
+  snapshot?(input: { readonly url: string; readonly width: number; readonly height: number; readonly timeoutMs: number; readonly maxBytes: number }):
+    Promise<PointablePageSnapshot | undefined>;
 }
 
 /** Rendered screens per project, under keys the service builds from the design, revision, screen and renderer version. */

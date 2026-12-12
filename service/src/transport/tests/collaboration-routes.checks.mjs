@@ -269,6 +269,35 @@ export async function verifyContract() {
     } finally { await context.cleanup(); }
   });
 
+  await assertContractCase("ADR-498/UI-175: a message about the running app carries the Preview page and pointed element through the check, the commit and delivery", async () => {
+    const validated = [], committed = [];
+    const context = await fixture({ validateHumanMessage: async (input) => { validated.push(input); },
+      messageCommitted: async (input) => { committed.push(input); } });
+    try {
+      const headers = { "x-orchestra-session": TOKEN };
+      const created = await context.server.inject({ method: "POST", url: "/phase3/channels", headers,
+        payload: { projectId: "project-1", workItemId: "work-preview", initialMembers: ["human-1"], content: "Start", idempotencyKey: "preview-create" } });
+      const first = created.json().channel;
+      const url = `/phase3/channels/${first.channelId}/messages`;
+      const preview = { path: "/checkout", element: { path: "main > form > button:nth-of-type(2)", tag: "button", text: "Pay now" } };
+      const payload = { projectId: "project-1", expectedVersion: first.version, content: "Make this button green", preview, idempotencyKey: "preview-post" };
+      const posted = await context.server.inject({ method: "POST", url, headers, payload });
+      assert.equal(posted.statusCode, 202, posted.body);
+      assert.deepEqual([posted.json().channel.messages.at(-1).preview, validated.at(-1).preview, committed.at(-1).preview], [preview, preview, preview]);
+      const next = { ...payload, expectedVersion: posted.json().channel.version };
+      const before = committed.length;
+      for (const [index, malformed] of [{ ...preview, path: "https://example.com/" }, { ...preview, element: { ...preview.element, tag: "a" } },
+        { path: "/checkout" }, "checkout"].entries()) {
+        const rejected = await context.server.inject({ method: "POST", url, headers, payload: { ...next, preview: malformed, idempotencyKey: `preview-bad-${index}` } });
+        assert.equal(rejected.statusCode, 400, rejected.body);
+      }
+      const both = await context.server.inject({ method: "POST", url, headers, payload: { ...next, design: { name: "emberfall", revision: 2, screenId: "title" },
+        idempotencyKey: "preview-both" } });
+      assert.equal(both.statusCode, 400, "a message names a design or a Preview page, not both");
+      assert.equal(committed.length, before);
+    } finally { await context.cleanup(); }
+  });
+
   await assertContractCase("NFR-SEC-001: auth, project denial, and malformed commands fail before disclosure", async () => {
     const context = await fixture();
     try {

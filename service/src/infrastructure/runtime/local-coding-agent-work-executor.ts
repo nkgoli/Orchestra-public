@@ -46,6 +46,8 @@ import {
   parseProjectGitUpstreamRefreshCommand,
   taskReportPath,
   type AdjustableLimitsPort,
+  projectAgentBillingIdentity,
+  type ProjectAgentBilling,
   type ProjectAgentReasoningEffort,
   type ProjectAgentSpeed,
   type PlanVersionRecord,
@@ -1174,6 +1176,8 @@ export interface LocalCodingAgentWorkExecutorOptions {
   readonly providerProfileId?: string;
   readonly reasoningEffort?: ProjectAgentReasoningEffort;
   readonly speed?: ProjectAgentSpeed;
+  /** ADR-496: how this Claude Code profile is billed; other runtimes ignore it. */
+  readonly billing?: ProjectAgentBilling;
   readonly experimentalContextManagement?: boolean;
   readonly assertExecutionRunning?: (projectId: string, agentId: string) => Promise<void>;
   readonly onAttemptChanged?: (projectId: string) => void;
@@ -1931,6 +1935,7 @@ export class LocalCodingAgentWorkExecutor
         ...(this.#options.speed === undefined
           ? {}
           : { speed: this.#options.speed }),
+        ...(this.#options.billing === undefined ? {} : { billing: this.#options.billing }),
         experimentalContextManagement: this.#options.experimentalContextManagement === true,
         ...(this.#bridgeBearerToken === undefined
           ? {}
@@ -2896,8 +2901,11 @@ function validateBinding(
 
 /** Keep the existing v1 conversation digest identical for publication and same-attempt recovery. */
 function providerProfileDigest(options: LocalCodingAgentWorkExecutorOptions): string {
+  // ADR-496: another billing account keeps its conversation elsewhere, so it is another selection; the usual sign-in adds nothing.
+  const billing = projectAgentBillingIdentity(options.billing);
   return sha256(JSON.stringify([options.profile.runtimeKind, options.profile.target,
-    options.executionBackendId, options.providerProfileId, options.experimentalContextManagement === true]));
+    options.executionBackendId, options.providerProfileId, options.experimentalContextManagement === true,
+    ...(billing === projectAgentBillingIdentity(undefined) ? [] : [billing])]));
 }
 
 /** Copy only the declared OS/runtime environment names, excluding ambient provider credentials; scoped bridge credentials are added separately. */

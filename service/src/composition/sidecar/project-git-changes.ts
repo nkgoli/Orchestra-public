@@ -28,6 +28,12 @@ export interface ProjectGitChangeSummary {
   readonly requestId?: string;
   /** ADR-343: the human's undo of that request. */
   readonly undo?: ProjectGitChangeUndo;
+  /** ADR-497: the human's latest undo of this result's Task, or of its results after one it kept. */
+  readonly taskUndo?: ProjectGitChangeTaskUndo;
+  /** ADR-497: the commit of the undo that reversed this result's merge, whichever undo it was. */
+  readonly revertedBy?: string;
+  /** ADR-497: how many later results of the same Task are merged and not reversed; a go-back to this result reverses them. */
+  readonly laterMerges?: number;
   /** ADR-344: the project's checks on this result. */
   readonly checks?: ProjectGitChangeChecks;
 }
@@ -55,6 +61,11 @@ export interface ProjectGitChangeUndo {
   readonly reasonCode?: string;
 }
 
+/** ADR-497: where the human's undo of one Task stands; `keepCandidateId` names the result a go-back kept. */
+export interface ProjectGitChangeTaskUndo extends ProjectGitChangeUndo {
+  readonly keepCandidateId?: string;
+}
+
 /** Bounded additive transport metadata; file content is still read only on demand. */
 export function projectGitChangeProjection(events: readonly CommittedDomainEvent[],
   options: Parameters<typeof projectGitChanges>[1]) {
@@ -78,6 +89,8 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
   readonly requests?: ReadonlyMap<string, string>;
   /** ADR-343: requests whose undo is running in this process. */
   readonly undoing?: ReadonlySet<string>;
+  /** ADR-497: Tasks whose undo or go-back is running in this process. */
+  readonly undoingTasks?: ReadonlySet<string>;
   /** ADR-344: results whose checks run in this process. */
   readonly checking?: ReadonlySet<string>;
 }): readonly ProjectGitChangeSummary[] {
@@ -143,6 +156,12 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
     } else if (statuses.get(candidate.candidateId)?.mergeReasonCode !== undefined) statuses.delete(candidate.candidateId);
   }
   const undos = requestUndos(scoped, options.projectId, options.undoing ?? new Set());
+  const taskUndoStates = taskUndos(scoped, options.projectId, options.undoingTasks ?? new Set());
+  const reverted = revertedCandidates(scoped, options.projectId);
+  // ADR-497: the later results of the same Task that are merged and not reversed, for a go-back from each card.
+  const laterMerges = (candidate: ProjectGitCommitCandidate): number => [...candidates.values()].filter((other) =>
+    other.workItemId === candidate.workItemId && other.sealedAt > candidate.sealedAt && !reverted.has(other.candidateId) &&
+    statuses.get(other.candidateId)?.status === "integrated").length;
   const checks = resultChecks(scoped, options.projectId, options.checking ?? new Set());
   const holdMerge = checksHoldMerge(scoped);
   return options.messages.flatMap((message) => {
@@ -161,11 +180,16 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
       const undo = requestId === undefined ? undefined : undos.get(requestId);
       const status = statuses.get(candidate.candidateId) ?? { status: "candidateSubmitted" as const, statusRecordedAt: candidate.sealedAt };
       const check = checks.get(candidate.candidateId);
+      const taskUndo = taskUndoStates.get(candidate.workItemId);
+      const revertedBy = reverted.get(candidate.candidateId);
+      const later = status.status === "integrated" && revertedBy === undefined ? laterMerges(candidate) : 0;
       return [{ sourceMessageId: message.messageId, candidateId: candidate.candidateId, workItemId: candidate.workItemId,
         agentId: candidate.agentId, attemptId: candidate.attemptId, baseCommit: candidate.baseCommit,
         commitSha: candidate.commitSha, branch: candidate.branch, sealedAt: candidate.sealedAt,
         ...status,
         ...(requestId === undefined ? {} : { requestId }), ...(undo === undefined ? {} : { undo }),
+        ...(taskUndo === undefined ? {} : { taskUndo }), ...(revertedBy === undefined ? {} : { revertedBy }),
+        ...(later > 0 ? { laterMerges: later } : {}),
         ...(check === undefined ? {} : { checks: check.status === "failed" && holdMerge && status.status !== "integrated" ? { ...check, held: true as const } : check }),
       }];
     });
@@ -191,17 +215,74 @@ function sealedCandidates(scoped: readonly CommittedDomainEvent[], projectId: st
   return { binding, candidates };
 }
 
-/** ADR-343: the results the Tasks of one request sealed in the bound repository, oldest first. */
+/**
+ * ADR-343: the results the Tasks of one request sealed in the bound repository, oldest first. ADR-497: `excludeReverted` leaves out
+ * results a completed undo already reversed, so a later undo never reverses one twice.
+ */
 export function requestGitCandidates(events: readonly CommittedDomainEvent[], options: {
   readonly tenantId: string;
   readonly projectId: string;
   readonly workItemIds: ReadonlySet<string>;
+  readonly excludeReverted?: boolean;
 }): readonly { readonly candidateId: string; readonly commitSha: string }[] {
+  return gitCandidateResults(events, options).map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
+}
+
+/** ADR-497: the same results with their Task and seal time, so a go-back can keep one and reverse those after it. */
+export function gitCandidateResults(events: readonly CommittedDomainEvent[], options: {
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly workItemIds: ReadonlySet<string>;
+  readonly excludeReverted?: boolean;
+}): readonly { readonly candidateId: string; readonly commitSha: string; readonly workItemId: string; readonly sealedAt: string }[] {
   const scoped = events.filter((event) => event.tenantId === options.tenantId && event.projectFeed?.projectId === options.projectId);
+  const reverted = options.excludeReverted === true ? revertedCandidates(scoped, options.projectId) : new Map<string, string>();
   return [...sealedCandidates(scoped, options.projectId)?.candidates.values() ?? []]
-    .filter((candidate) => options.workItemIds.has(candidate.workItemId))
+    .filter((candidate) => options.workItemIds.has(candidate.workItemId) && !reverted.has(candidate.candidateId))
     .sort((left, right) => left.sealedAt.localeCompare(right.sealedAt))
-    .map(({ candidateId, commitSha }) => ({ candidateId, commitSha }));
+    .map(({ candidateId, commitSha, workItemId, sealedAt }) => ({ candidateId, commitSha, workItemId, sealedAt }));
+}
+
+/** ADR-497: every result a completed undo reversed, with that undo's commit, from recorded events only. */
+function revertedCandidates(scoped: readonly CommittedDomainEvent[], projectId: string): ReadonlyMap<string, string> {
+  const reverted = new Map<string, string>();
+  for (const event of scoped) {
+    if (event.schema !== REQUEST_UNDO_EVENT_SCHEMA || event.aggregate.type !== REQUEST_UNDO_AGGREGATE_TYPE) continue;
+    const snapshot = event.payload["snapshot"] as { readonly phase?: unknown; readonly commitSha?: unknown;
+      readonly operation?: { readonly projectId?: unknown; readonly candidates?: unknown } } | undefined;
+    if (snapshot?.phase !== "completed" || snapshot.operation?.projectId !== projectId || typeof snapshot.commitSha !== "string" ||
+      !COMMIT.test(snapshot.commitSha) || !Array.isArray(snapshot.operation.candidates)) continue;
+    for (const candidate of snapshot.operation.candidates as readonly { readonly candidateId?: unknown }[]) {
+      if (typeof candidate?.candidateId === "string" && !reverted.has(candidate.candidateId)) reverted.set(candidate.candidateId, snapshot.commitSha);
+    }
+  }
+  return reverted;
+}
+
+/** ADR-497: each Task's latest recorded undo or go-back; a recorded intent that is not running here was interrupted. */
+function taskUndos(scoped: readonly CommittedDomainEvent[], projectId: string, undoing: ReadonlySet<string>):
+  ReadonlyMap<string, ProjectGitChangeTaskUndo> {
+  const undos = new Map<string, ProjectGitChangeTaskUndo>();
+  for (const event of scoped) {
+    if (event.schema !== REQUEST_UNDO_EVENT_SCHEMA || event.aggregate.type !== REQUEST_UNDO_AGGREGATE_TYPE) continue;
+    const snapshot = event.payload["snapshot"] as { readonly requestId?: unknown; readonly workItemId?: unknown; readonly keepCandidateId?: unknown;
+      readonly phase?: unknown; readonly reasonCode?: unknown; readonly commitSha?: unknown; readonly operation?: { readonly projectId?: unknown } } | undefined;
+    const workItemId = snapshot?.workItemId;
+    if (snapshot?.operation?.projectId !== projectId || snapshot.requestId !== undefined || typeof workItemId !== "string" ||
+      !REQUEST_ID.test(workItemId)) continue;
+    const keep = typeof snapshot.keepCandidateId === "string" && REQUEST_ID.test(snapshot.keepCandidateId)
+      ? { keepCandidateId: snapshot.keepCandidateId } : {};
+    const reasonCode = typeof snapshot.reasonCode === "string" && REASON.test(snapshot.reasonCode) ? snapshot.reasonCode : undefined;
+    if (snapshot.phase === "completed" && typeof snapshot.commitSha === "string" && COMMIT.test(snapshot.commitSha)) {
+      undos.set(workItemId, { status: "undone", recordedAt: event.recordedAt, commitSha: snapshot.commitSha, ...keep });
+    } else if (snapshot.phase === "pending" && reasonCode === undefined && undoing.has(workItemId)) {
+      undos.set(workItemId, { status: "undoing", recordedAt: event.recordedAt, ...keep });
+    } else if (snapshot.phase === "pending" || snapshot.phase === "blocked") {
+      undos.set(workItemId, { status: "blocked", recordedAt: event.recordedAt, ...keep,
+        reasonCode: reasonCode ?? (snapshot.phase === "pending" ? "PROJECT_GIT_UNDO_INTERRUPTED" : "PROJECT_GIT_UNDO_FAILED") });
+    }
+  }
+  return undos;
 }
 
 /** ADR-343: each request's latest recorded undo; a recorded intent that is not running here was interrupted. */

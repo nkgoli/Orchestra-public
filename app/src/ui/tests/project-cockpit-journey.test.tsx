@@ -1158,6 +1158,61 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     expect(labels()).toContain("Try undo again");
     expect(container.querySelector(".git-changes-card__status")?.textContent).toBe("Merged into main");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("ADR-497/UI-159: a merged card undoes its Task, or goes back to this result, after asking, and says what was reversed", async () => {
+    const git = new FakeProjectGitChanges();
+    const merged = { ...gitChangeFixture(), status: "integrated" as const, integrationRef: "refs/heads/main", requestId: "request:one" };
+    const labels = () => [...container.querySelectorAll(".git-changes-card button")].map(item => item.textContent?.trim() ?? "");
+    const press = async (label: string) => {
+      const found = [...container.querySelectorAll<HTMLButtonElement>(".git-changes-card button")].find(item => item.textContent?.trim() === label);
+      expect(found, label).toBeDefined();
+      await act(async () => { found!.click(); await Promise.resolve(); });
+    };
+    await act(async () => root.render(<GitChangesCard projectId="one" change={gitChangeFixture()} client={git} />));
+    expect(labels(), "nothing merged, nothing to undo").not.toContain("Undo Task");
+    await act(async () => root.render(<GitChangesCard projectId="one" change={merged} client={git} />));
+    expect(labels()).toContain("Undo Task");
+    expect(labels(), "no later merge, nothing to go back from").not.toContain("Go back to this result");
+
+    await press("Undo Task");
+    expect(container.querySelector('.git-changes-card__undo[role="group"] p')?.textContent).toContain("reverses what this Task's merges brought");
+    await press("Cancel");
+    expect(git.taskUndoRequests).toHaveLength(0);
+    git.taskUndoHandler = async ({ workItemId }) => ({ workItemId, status: "undone", commitSha: "d".repeat(40) });
+    await press("Undo Task");
+    await press("Undo Task");
+    expect(git.taskUndoRequests).toEqual([{ projectId: "one", workItemId: "task:work", idempotencyKey: expect.stringMatching(/^task-undo:/u) }]);
+    expect(container.querySelector(".git-changes-card__status")?.textContent).toBe("Undone");
+    expect(container.querySelector('.git-changes-card__undo[role="status"]')?.textContent).toContain("This result was reversed in commit dddddddd");
+    expect(labels()).not.toContain("Undo Task");
+    expect(labels(), "a reversed result has no request undo left here").not.toContain("Undo request");
+
+    // Going back: the card keeps this result and reverses the Task's later merges.
+    await act(async () => root.render(<GitChangesCard projectId="one" change={{ ...merged, candidateId: "candidate:first", laterMerges: 2 }} client={git} />));
+    expect(labels()).toContain("Go back to this result");
+    git.taskUndoHandler = async ({ workItemId, keepCandidateId }) => ({ workItemId, ...(keepCandidateId === undefined ? {} : { keepCandidateId }),
+      status: "undone", commitSha: "c".repeat(40) });
+    await press("Go back to this result");
+    expect(container.querySelector('.git-changes-card__undo[role="group"] p')?.textContent).toContain("reverses this Task's 2 later merges and keeps this one");
+    await press("Go back");
+    expect(git.taskUndoRequests.at(-1)).toMatchObject({ workItemId: "task:work", keepCandidateId: "candidate:first" });
+    expect(container.querySelector('.git-changes-card__undo[role="status"]')?.textContent).toContain("Went back to this result in commit cccccccc");
+    expect(container.querySelector(".git-changes-card__status")?.textContent, "the kept result stays merged").toBe("Merged into main");
+    expect(labels()).not.toContain("Go back to this result");
+
+    // The recorded state alone tells a reloaded card what happened, and a refusal is explained in words.
+    await act(async () => root.render(<GitChangesCard projectId="one" change={{ ...merged, candidateId: "candidate:later", revertedBy: "b".repeat(40) }} client={git} />));
+    expect(container.querySelector(".git-changes-card__status")?.textContent).toBe("Undone");
+    expect(labels()).not.toContain("Undo Task");
+    git.taskUndoHandler = async () => { throw new ServiceRequestError("TASK_UNDO_RESULT_NOT_FOUND", { headers: new Headers(), status: 409 }); };
+    await act(async () => root.render(<GitChangesCard projectId="one" change={{ ...merged, candidateId: "candidate:fourth", laterMerges: 1 }} client={git} />));
+    await press("Go back to this result");
+    await press("Go back");
+    expect(container.querySelector('.git-changes-card__undo--blocked p')?.textContent)
+      .toBe("This result is no longer on the project branch, so Orchestra cannot go back to it.");
+    await act(async () => root.render(<GitChangesCard projectId="one" change={{ ...merged, candidateId: "candidate:fifth",
+      taskUndo: { status: "blocked", recordedAt: "2026-10-03T12:00:00.000Z", reasonCode: "REQUEST_UNDO_TASKS_ACTIVE" } }} client={git} />));
+    expect(container.querySelector('.git-changes-card__undo--blocked p')?.textContent).toBe("This Task is still working. Undo it once it has finished.");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("P10CHECKS-01/ADR-344/UI-159: a Changes card shows its result's checks, says when they hold the merge and shows their output on request", async () => {
     const git = new FakeProjectGitChanges();
     const change = gitChangeFixture(), recordedAt = "2026-10-03T12:00:00.000Z";
@@ -1286,7 +1341,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     } finally { if (descriptor === undefined) Reflect.deleteProperty(navigator, "clipboard"); else Object.defineProperty(navigator, "clipboard", descriptor); }
     await act(async () => { renderCockpit({ commands: api, projection: { ...view, gitChanges: [{ ...change, status: "integrated" }] } }); });
     expect(card.textContent).toContain("Merged into project"); expect(git.summaryRequests).toHaveLength(1);
-    expect(card.textContent).not.toContain("Undo");
+    expect(card.textContent, "no request, no request undo").not.toContain("Undo request");
+    expect(card.textContent, "ADR-497: a merged result can still undo its own Task").toContain("Undo Task");
     for (const key of ["sendMessage", "intervene", "promote", "decideApproval"] as const) expect(api[key]).not.toHaveBeenCalled();
     await act(async () => { renderCockpit({ commands: api, projection: { ...view, gitChanges: [{ ...change, sourceMessageId: "unknown" }] } }); });
     expect(container.querySelector(".git-changes-card")).toBeNull();

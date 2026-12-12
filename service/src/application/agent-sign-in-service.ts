@@ -5,8 +5,11 @@
  * agent state next to a finished sign-in. Nothing here is stored: a restart ends the sign-in with the process.
  */
 import {
+  AGENT_SIGN_IN_ACCOUNT_RUNTIMES,
+  AGENT_SIGN_IN_ACCOUNTS,
   AGENT_SIGN_IN_RUNTIME_KINDS,
   agentSignInFailureCode,
+  type AgentSignInAccount,
   type AgentSignInFailureCode,
   type AgentSignInPort,
   type AgentSignInRuntimeKind,
@@ -42,11 +45,18 @@ interface RunningSignIn {
   readonly settled: Promise<void>;
 }
 
+/** One agent's usual sign-in, or one of its separate accounts (ADR-496). */
+type SignInKey = AgentSignInRuntimeKind | `${AgentSignInRuntimeKind}:${AgentSignInAccount}`;
+
+/** ADR-496: what Orchestra last read about a separate account: signed in, signed out, or not known yet. */
+export type AgentSignInAccountState = "signedIn" | "signedOut" | "unknown";
+
 export class AgentSignInService {
   readonly #deps: AgentSignInServiceDependencies;
-  readonly #running = new Map<AgentSignInRuntimeKind, RunningSignIn>();
-  readonly #signingOut = new Set<AgentSignInRuntimeKind>();
-  readonly #failures = new Map<AgentSignInRuntimeKind, AgentSignInFailureCode>();
+  readonly #running = new Map<SignInKey, RunningSignIn>();
+  readonly #signingOut = new Set<SignInKey>();
+  readonly #failures = new Map<SignInKey, AgentSignInFailureCode>();
+  readonly #accounts = new Map<SignInKey, AgentSignInAccountState>();
   #closed = false;
 
   constructor(dependencies: AgentSignInServiceDependencies) {
@@ -58,63 +68,88 @@ export class AgentSignInService {
     return (AGENT_SIGN_IN_RUNTIME_KINDS as readonly string[]).includes(runtimeKind);
   }
 
-  status(runtimeKind: AgentSignInRuntimeKind): AgentSignInStatus {
-    if (this.#running.has(runtimeKind)) return { state: "inProgress", operation: "signIn" };
-    if (this.#signingOut.has(runtimeKind)) return { state: "inProgress", operation: "signOut" };
-    const failure = this.#failures.get(runtimeKind);
+  /** ADR-496: true when `account` is one of this agent's separate accounts. */
+  supportsAccount(runtimeKind: string, account: string): account is AgentSignInAccount {
+    return (AGENT_SIGN_IN_ACCOUNTS as readonly string[]).includes(account) &&
+      AGENT_SIGN_IN_ACCOUNT_RUNTIMES[account as AgentSignInAccount] === runtimeKind;
+  }
+
+  status(runtimeKind: AgentSignInRuntimeKind, account?: AgentSignInAccount): AgentSignInStatus {
+    const key = signInKey(runtimeKind, account);
+    if (this.#running.has(key)) return { state: "inProgress", operation: "signIn" };
+    if (this.#signingOut.has(key)) return { state: "inProgress", operation: "signOut" };
+    const failure = this.#failures.get(key);
     return failure === undefined ? { state: "idle" } : { state: "failed", reasonCode: failure };
+  }
+
+  /** ADR-496: the separate account's state as last read; `unknown` until a read answers. */
+  accountState(runtimeKind: AgentSignInRuntimeKind, account: AgentSignInAccount): AgentSignInAccountState {
+    return this.#accounts.get(signInKey(runtimeKind, account)) ?? "unknown";
+  }
+
+  /** ADR-496: read the separate account's state again with the agent's own status command; an unreadable answer is unknown. */
+  async refreshAccount(runtimeKind: AgentSignInRuntimeKind, account: AgentSignInAccount): Promise<AgentSignInAccountState> {
+    const key = signInKey(runtimeKind, account);
+    const read = await this.#deps.port.accountStatus?.(runtimeKind, account).catch(() => undefined);
+    const state = read ?? "unknown";
+    this.#accounts.set(key, state);
+    return state;
   }
 
   /**
    * Start a sign-in and return at once; the person finishes it in their browser. `refresh` runs when it ends, before
    * the state changes. A cancelled sign-in leaves no failure behind.
    */
-  begin(runtimeKind: AgentSignInRuntimeKind, refresh: () => Promise<unknown>): AgentSignInStatus {
-    if (this.#closed || this.#running.has(runtimeKind) || this.#signingOut.has(runtimeKind)) throw new AgentSignInConflictError();
-    this.#failures.delete(runtimeKind);
+  begin(runtimeKind: AgentSignInRuntimeKind, refresh: () => Promise<unknown>, account?: AgentSignInAccount): AgentSignInStatus {
+    const key = signInKey(runtimeKind, account);
+    if (this.#closed || this.#running.has(key) || this.#signingOut.has(key)) throw new AgentSignInConflictError();
+    this.#failures.delete(key);
     const controller = new AbortController();
     const cancelExpiry = (this.#deps.schedule ?? defaultSchedule)(() => controller.abort("expired"),
       this.#deps.timeoutMs ?? AGENT_SIGN_IN_MS);
-    const settled = this.#deps.port.signIn(runtimeKind, controller.signal).then(
+    const settled = this.#deps.port.signIn(runtimeKind, controller.signal, ...(account === undefined ? [] : [account] as const)).then(
       () => "signedIn" as const,
       (error: unknown) => agentSignInFailureCode(error, "AGENT_SIGN_IN_FAILED"),
     ).then(async (outcome) => {
       cancelExpiry();
       // Shutdown stops sign-ins without refreshing readiness, which would start the agents it is closing.
+      if (!this.#closed && account !== undefined) await this.refreshAccount(runtimeKind, account).catch(() => undefined);
       if (!this.#closed) await refresh().catch(() => undefined);
-      if (outcome !== "signedIn" && outcome !== "AGENT_SIGN_IN_CANCELLED") this.#failures.set(runtimeKind, outcome);
-      this.#running.delete(runtimeKind);
-      await this.#record(runtimeKind, "signIn", outcome);
+      if (outcome !== "signedIn" && outcome !== "AGENT_SIGN_IN_CANCELLED") this.#failures.set(key, outcome);
+      this.#running.delete(key);
+      await this.#record(key, "signIn", outcome);
     });
-    this.#running.set(runtimeKind, { controller, settled });
-    return this.status(runtimeKind);
+    this.#running.set(key, { controller, settled });
+    return this.status(runtimeKind, account);
   }
 
   /** Stop a running sign-in; its state changes once its connector has stopped. */
-  cancel(runtimeKind: AgentSignInRuntimeKind): AgentSignInStatus {
-    this.#running.get(runtimeKind)?.controller.abort("cancelled");
-    return this.status(runtimeKind);
+  cancel(runtimeKind: AgentSignInRuntimeKind, account?: AgentSignInAccount): AgentSignInStatus {
+    this.#running.get(signInKey(runtimeKind, account))?.controller.abort("cancelled");
+    return this.status(runtimeKind, account);
   }
 
   /** Sign out through the connector and wait for it; refused while a sign-in or sign-out runs for the agent. */
-  async signOut(runtimeKind: AgentSignInRuntimeKind, refresh: () => Promise<unknown>): Promise<AgentSignInStatus> {
-    if (this.#closed || this.#running.has(runtimeKind) || this.#signingOut.has(runtimeKind)) throw new AgentSignInConflictError();
-    this.#failures.delete(runtimeKind);
-    this.#signingOut.add(runtimeKind);
+  async signOut(runtimeKind: AgentSignInRuntimeKind, refresh: () => Promise<unknown>, account?: AgentSignInAccount): Promise<AgentSignInStatus> {
+    const key = signInKey(runtimeKind, account);
+    if (this.#closed || this.#running.has(key) || this.#signingOut.has(key)) throw new AgentSignInConflictError();
+    this.#failures.delete(key);
+    this.#signingOut.add(key);
     let outcome: "signedOut" | AgentSignInFailureCode = "signedOut";
     try {
-      await this.#deps.port.signOut(runtimeKind);
+      await this.#deps.port.signOut(runtimeKind, ...(account === undefined ? [] : [account] as const));
     } catch (error) {
       outcome = agentSignInFailureCode(error, "AGENT_SIGN_OUT_FAILED");
     }
     try {
+      if (!this.#closed && account !== undefined) await this.refreshAccount(runtimeKind, account).catch(() => undefined);
       if (!this.#closed) await refresh().catch(() => undefined);
     } finally {
-      if (outcome !== "signedOut") this.#failures.set(runtimeKind, outcome);
-      this.#signingOut.delete(runtimeKind);
+      if (outcome !== "signedOut") this.#failures.set(key, outcome);
+      this.#signingOut.delete(key);
     }
-    await this.#record(runtimeKind, "signOut", outcome);
-    return this.status(runtimeKind);
+    await this.#record(key, "signOut", outcome);
+    return this.status(runtimeKind, account);
   }
 
   /** Wait until every running sign-in has ended. */
@@ -129,7 +164,7 @@ export class AgentSignInService {
     await this.settled();
   }
 
-  async #record(runtimeKind: AgentSignInRuntimeKind, operation: "signIn" | "signOut", outcome: string): Promise<void> {
+  async #record(runtimeKind: SignInKey, operation: "signIn" | "signOut", outcome: string): Promise<void> {
     const failed = outcome !== "signedIn" && outcome !== "signedOut";
     const cancelled = outcome === "AGENT_SIGN_IN_CANCELLED";
     await this.#deps.diagnostics?.record({
@@ -141,6 +176,10 @@ export class AgentSignInService {
       ...(failed ? { reasonCode: outcome } : {}),
     }).catch(() => undefined);
   }
+}
+
+function signInKey(runtimeKind: AgentSignInRuntimeKind, account: AgentSignInAccount | undefined): SignInKey {
+  return account === undefined ? runtimeKind : `${runtimeKind}:${account}`;
 }
 
 function defaultSchedule(callback: () => void, delayMs: number): () => void {

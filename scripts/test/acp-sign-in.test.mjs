@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import test from "node:test";
-import { Operation, SIGN_IN_METHODS, signIn, signInMethod, signOut, supportsLogout } from "../../integrations/acp/runtime-host/agent-sign-in.js";
+import { ACCOUNT_SIGN_IN_METHODS, expectedSignInMethod, Operation, SIGN_IN_METHODS, signIn, signInMethod, signOut, supportsLogout }
+  from "../../integrations/acp/runtime-host/agent-sign-in.js";
 
 const ENTRY = resolve(import.meta.dirname, "../../integrations/acp/runtime-host/sign-in.js");
 const PROTOCOL = "orchestra.acp-runtime-host.v1";
@@ -21,7 +22,8 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const log = (entry) => appendFileSync(process.env.FAKE_LOG, JSON.stringify(entry) + "\n");
 const args = process.argv.slice(2);
-log({ start: args, noBrowser: process.env.NO_BROWSER ?? null, codexPath: process.env.CODEX_PATH ?? null });
+log({ start: args, noBrowser: process.env.NO_BROWSER ?? null, codexPath: process.env.CODEX_PATH ?? null,
+  configDir: process.env.CLAUDE_CONFIG_DIR ?? null });
 process.stderr.write("open https://auth.example/oauth?code=SECRET-CODE\n");
 if (args.length > 0) { setTimeout(() => process.exit(Number(process.env.FAKE_EXIT ?? 0)), 20); }
 else {
@@ -182,6 +184,47 @@ test("ADR-419: shutdown during a sign-in ends the entry and its connector; a sec
   assert.deepEqual(await unconfigured.request("auth.signIn"), { ok: false, error: { code: "AGENT_SIGN_IN_CONFIGURATION_INVALID", retryable: false } });
   unconfigured.child.stdin.end();
   assert.equal(await unconfigured.exited, 0);
+});
+
+test("ADR-496: the Anthropic API account signs in with Claude Code's Console method in its own folder; nothing else has one", async (t) => {
+  assert.deepEqual(ACCOUNT_SIGN_IN_METHODS, { claude: { anthropicApi: { id: "console-login", type: "terminal" } } });
+  assert.equal(expectedSignInMethod("codex", "anthropicApi"), undefined);
+  assert.equal(expectedSignInMethod("claude", "bedrock"), undefined);
+  assert.equal(expectedSignInMethod("claude", "toString"), undefined, "no inherited names");
+  assert.deepEqual(expectedSignInMethod("claude", undefined), SIGN_IN_METHODS.claude, "without an account, the usual sign-in");
+  const methods = [{ id: "claude-ai-login", type: "terminal", args: ["--cli", "auth", "login", "--claudeai"] },
+    { id: "console-login", type: "terminal", args: ["--cli", "auth", "login", "--console"] }];
+  assert.deepEqual(signInMethod("claude", methods, "anthropicApi"), { kind: "terminal", args: ["--cli", "auth", "login", "--console"] });
+  assert.equal(signInMethod("claude", [methods[0]], "anthropicApi"), undefined, "no Console method, no API sign-in");
+
+  const { connector, environment, entries, logFile, directory } = await fixture(t);
+  const folder = join(directory, "claude-accounts", "anthropic-api");
+  assert.deepEqual(await signIn({ agent: "claude", account: "anthropicApi", adapterEntry: connector,
+    environment: environment({ FAKE_MODE: "claude", CLAUDE_CONFIG_DIR: folder }) }), { state: "signedIn" });
+  const starts = (await entries()).filter((entry) => entry.start);
+  assert.deepEqual(starts.map((entry) => entry.start), [[], ["--cli", "auth", "login", "--console"]]);
+  assert.deepEqual(starts.map((entry) => entry.configDir), [folder, folder], "both runs use the account's own folder");
+  await assert.rejects(signIn({ agent: "codex", account: "anthropicApi", adapterEntry: connector, environment: environment({ FAKE_MODE: "codex" }) }),
+    { code: "AGENT_SIGN_IN_UNAVAILABLE" });
+  await assert.rejects(signOut({ agent: "codex", account: "anthropicApi", adapterEntry: connector, environment: environment({ FAKE_MODE: "codex" }) }),
+    { code: "AGENT_SIGN_OUT_UNAVAILABLE" });
+
+  const misplaced = startEntry({ ORCHESTRA_ACP_AGENT: "claude", ORCHESTRA_ACP_ADAPTER_ENTRY: connector,
+    ORCHESTRA_ACP_STATE_DIR: join(directory, "state"), ORCHESTRA_ACP_SIGN_IN_ACCOUNT: "anthropicApi", CLAUDE_CONFIG_DIR: "relative",
+    FAKE_MODE: "claude", FAKE_LOG: logFile });
+  t.after(() => misplaced.child.kill());
+  assert.deepEqual(await misplaced.request("health"), { ok: true, result: { ready: false } }, "the account's folder must be exact");
+  misplaced.child.stdin.end();
+  assert.equal(await misplaced.exited, 0);
+  const host = startEntry({ ORCHESTRA_ACP_AGENT: "claude", ORCHESTRA_ACP_ADAPTER_ENTRY: connector,
+    ORCHESTRA_ACP_STATE_DIR: join(directory, "state"), ORCHESTRA_ACP_SIGN_IN_ACCOUNT: "anthropicApi", CLAUDE_CONFIG_DIR: folder,
+    FAKE_MODE: "claude", FAKE_LOG: logFile });
+  t.after(() => host.child.kill());
+  assert.deepEqual(await host.request("health"), { ok: true, result: { ready: true } });
+  assert.deepEqual(await host.request("auth.signIn"), { ok: true, result: { state: "signedIn" } });
+  assert.deepEqual((await entries()).filter((entry) => entry.start).at(-1).start, ["--cli", "auth", "login", "--console"]);
+  host.child.stdin.end();
+  assert.equal(await host.exited, 0);
 });
 
 function startEntry(environment) {

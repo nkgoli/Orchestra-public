@@ -133,6 +133,13 @@ function agent(value) {
         throw new Error("PROJECT_REGISTRY_RESPONSE_INVALID");
     }
     const roleInstructions = candidate["roleInstructions"] === undefined ? undefined : text(candidate["roleInstructions"], 2000);
+    // ADR-496: a Claude Code profile's billing; the service checks its shape, so the client keeps a plain copy of a known kind.
+    const billing = candidate["billing"] === undefined ? undefined : agentBilling(candidate["billing"]);
+    // ADR-499: a subagent profile's role: Designer or Code reviewer.
+    const teamRole = candidate["teamRole"];
+    if (teamRole !== undefined && teamRole !== "designer" && teamRole !== "reviewer") {
+        throw new Error("PROJECT_REGISTRY_RESPONSE_INVALID");
+    }
     return {
         id: identifier(candidate["id"]),
         name: text(candidate["name"], 128),
@@ -156,7 +163,22 @@ function agent(value) {
         ...(agentMerges === undefined ? {} : { agentMerges }),
         ...(subagentRole === undefined ? {} : { subagentRole }),
         ...(roleInstructions === undefined ? {} : { roleInstructions }),
+        ...(billing === undefined ? {} : { billing }),
+        ...(teamRole === undefined ? {} : { teamRole }),
     };
+}
+
+/** ADR-496: read one billing choice: a known kind and its bounded settings, or refuse the response. */
+function agentBilling(value) {
+    const billing = object(value);
+    const kind = billing["kind"];
+    if (kind === "subscription" || kind === "anthropicApi") return { kind };
+    if (kind === "bedrock") {
+        return { kind, region: text(billing["region"], 32),
+            ...(billing["awsProfile"] === undefined ? {} : { awsProfile: text(billing["awsProfile"], 64) }) };
+    }
+    if (kind === "vertex") return { kind, region: text(billing["region"], 32), projectId: text(billing["projectId"], 64) };
+    throw new Error("PROJECT_REGISTRY_RESPONSE_INVALID");
 }
 
 /** Require a record-shaped registry value before reading its fields. */
@@ -199,7 +221,7 @@ function identifier(value) {
 export function validateGitChangeReferences(value) {
     if (!Array.isArray(value) || value.length > 512)
         invalidGitReference();
-    const keys = ["sourceMessageId", "candidateId", "workItemId", "agentId", "attemptId", "baseCommit", "commitSha", "branch", "status", "sealedAt", "statusRecordedAt", "integrationRef", "blockedReason", "mergeReasonCode", "publicationCandidateId", "requestId", "undo", "checks"];
+    const keys = ["sourceMessageId", "candidateId", "workItemId", "agentId", "attemptId", "baseCommit", "commitSha", "branch", "status", "sealedAt", "statusRecordedAt", "integrationRef", "blockedReason", "mergeReasonCode", "publicationCandidateId", "requestId", "undo", "taskUndo", "revertedBy", "laterMerges", "checks"];
     const seen = new Set();
     for (const entry of value) {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).some((key) => !keys.includes(key)))
@@ -239,6 +261,14 @@ export function validateGitChangeReferences(value) {
             invalidGitReference();
         if (entry.undo !== undefined)
             validateGitChangeUndo(entry.undo, entry.requestId);
+        // ADR-497: a Task's undo or go-back, the undo commit that reversed this result, and the later merges a go-back would reverse.
+        if (entry.taskUndo !== undefined)
+            validateGitChangeUndo(entry.taskUndo, entry.workItemId, ["keepCandidateId"]);
+        if (entry.revertedBy !== undefined && (typeof entry.revertedBy !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(entry.revertedBy)))
+            invalidGitReference();
+        if (entry.laterMerges !== undefined && (!Number.isSafeInteger(entry.laterMerges) || entry.laterMerges < 1 || entry.laterMerges > 512 ||
+            entry.status !== "integrated" || entry.revertedBy !== undefined))
+            invalidGitReference();
         if (entry.checks !== undefined)
             validateGitChangeChecks(entry.checks);
         if (entry.publicationCandidateId !== undefined && (typeof entry.publicationCandidateId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/u.test(entry.publicationCandidateId)))
@@ -269,10 +299,12 @@ function validateGitChangeChecks(checks) {
     }
 }
 
-/** ADR-343: a card's request undo; it names the request it belongs to and the commit that reversed it. */
-function validateGitChangeUndo(undo, requestId) {
-    if (requestId === undefined || undo === null || typeof undo !== "object" || Array.isArray(undo) ||
-        Object.keys(undo).some((key) => !["status", "recordedAt", "commitSha", "reasonCode"].includes(key)))
+/** ADR-343: a card's request undo; it names the request it belongs to and the commit that reversed it. ADR-497: a Task's undo may name the result it kept. */
+function validateGitChangeUndo(undo, ownerId, extra = []) {
+    if (ownerId === undefined || undo === null || typeof undo !== "object" || Array.isArray(undo) ||
+        Object.keys(undo).some((key) => !["status", "recordedAt", "commitSha", "reasonCode", ...extra].includes(key)))
+        invalidGitReference();
+    if (undo.keepCandidateId !== undefined && (typeof undo.keepCandidateId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$/u.test(undo.keepCandidateId)))
         invalidGitReference();
     if (typeof undo.recordedAt !== "string" || undo.recordedAt.length > 64 || !Number.isFinite(Date.parse(undo.recordedAt)))
         invalidGitReference();

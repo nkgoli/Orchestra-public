@@ -38,6 +38,7 @@ import {
   type ProviderModelPreferences,
 } from "../domain/index.js";
 import type {
+  AgentSignInAccount,
   AgentSignInRuntimeKind,
   AppendDomainEventResult,
   CodingAgentReadinessObservation,
@@ -51,7 +52,8 @@ import type {
   ProviderAuthDriverPort,
 } from "../ports/index.js";
 
-import type { AgentSignInService, AgentSignInStatus } from "./agent-sign-in-service.js";
+import type { PlanUsageObservation } from "../domain/index.js";
+import type { AgentSignInAccountState, AgentSignInService, AgentSignInStatus } from "./agent-sign-in-service.js";
 import { providerModelBenchmark, type ProviderModelBenchmark } from "./provider-model-benchmarks.js";
 import { providerModelMetrics, type ProviderModelMetrics } from "./provider-model-metrics.js";
 import { projectAdvertisedModels, validateAdvertisedModels, type ProviderModelCatalogObservation } from "./provider-model-catalog.js";
@@ -74,6 +76,16 @@ export interface ProviderRuntimeProjection {
   readonly modelCatalog?: Omit<ProviderModelCatalogObservation, "models">;
   /** ADR-419: the agent's own sign-in, on the agents whose ACP connectors sign in. */
   readonly signIn?: ProviderRuntimeSignInProjection;
+  /** ADR-496: Claude Code's separate Anthropic API sign-in, for profiles billed to the API. */
+  readonly apiAccount?: ProviderRuntimeApiAccountProjection;
+  /** ADR-496: the agent's subscription usage windows as its own account last reported them. */
+  readonly planUsage?: PlanUsageObservation;
+}
+
+/** ADR-496: where the separate API account stands and what its card may do now. */
+export interface ProviderRuntimeApiAccountProjection {
+  readonly state: AgentSignInAccountState;
+  readonly signIn: ProviderRuntimeSignInProjection;
 }
 
 /** ADR-419: where the agent's sign-in stands and what the card may do now; the app renders it as given. */
@@ -193,6 +205,8 @@ export interface ProviderAccountServiceDependencies {
   readonly diagnostics?: import("../ports/index.js").OperationalDiagnosticsPort;
   /** ADR-419: sign-in and sign-out through the agents' own ACP connectors; absent, the cards offer neither. */
   readonly agentSignIn?: AgentSignInService;
+  /** ADR-496: the plan usage windows agents' own accounts last reported during their turns. */
+  readonly planUsage?: { read(runtimeKind: string): PlanUsageObservation | undefined };
 }
 
 export interface ProviderAccountCommandResult {
@@ -302,6 +316,11 @@ export class ProviderAccountService {
       this.#providerAvailability(authority, drivers, state?.profiles ?? [], true),
       ...LIVE_MODEL_RUNTIME_KINDS.map((kind) => this.#modelCatalog(authority, kind, true)),
     ]);
+    // ADR-496: read the separate API account again while Claude Code is installed; its state is the agent's own answer.
+    const claude = this.#deps.readiness.snapshot().find((entry) => entry.runtimeKind === "claude-code-cli");
+    if (claude !== undefined && claude.state !== "notInstalled" && this.#deps.agentSignIn?.supportsAccount("claude-code-cli", "anthropicApi")) {
+      await this.#deps.agentSignIn.refreshAccount("claude-code-cli", "anthropicApi").catch(() => undefined);
+    }
     await this.#persistSuccessfulModelCatalogs(authority);
     return await this.#projection(authority, false);
   }
@@ -324,25 +343,44 @@ export class ProviderAccountService {
    * ADR-419: start the agent's own sign-in through its ACP connector and return while it runs; the person finishes it
    * in their browser. Readiness and models refresh when it ends, before the card's sign-in state changes.
    */
-  beginAgentSignIn(runtimeKind: string, authority: ProviderAccountAuthority): void {
-    const signIn = this.#agentSignIn(runtimeKind);
-    signIn.begin(runtimeKind as AgentSignInRuntimeKind, () => this.refreshProjection(authority));
+  beginAgentSignIn(runtimeKind: string, authority: ProviderAccountAuthority, account?: string): void {
+    const signIn = this.#agentSignIn(runtimeKind, account);
+    signIn.begin(runtimeKind as AgentSignInRuntimeKind, () => this.refreshProjection(authority), account as AgentSignInAccount | undefined);
   }
 
   /** ADR-419: stop the agent's running sign-in; the card's state changes once its connector has stopped. */
-  cancelAgentSignIn(runtimeKind: string): void {
-    this.#agentSignIn(runtimeKind).cancel(runtimeKind as AgentSignInRuntimeKind);
+  cancelAgentSignIn(runtimeKind: string, account?: string): void {
+    this.#agentSignIn(runtimeKind, account).cancel(runtimeKind as AgentSignInRuntimeKind, account as AgentSignInAccount | undefined);
   }
 
   /** ADR-419: sign the agent out on this computer through its connector's ACP `logout`, then refresh readiness. */
-  async signOutAgent(runtimeKind: string, authority: ProviderAccountAuthority): Promise<void> {
-    await this.#agentSignIn(runtimeKind).signOut(runtimeKind as AgentSignInRuntimeKind, () => this.refreshProjection(authority));
+  async signOutAgent(runtimeKind: string, authority: ProviderAccountAuthority, account?: string): Promise<void> {
+    await this.#agentSignIn(runtimeKind, account).signOut(runtimeKind as AgentSignInRuntimeKind, () => this.refreshProjection(authority),
+      account as AgentSignInAccount | undefined);
   }
 
-  #agentSignIn(runtimeKind: string): AgentSignInService {
+  /** ADR-496: `account` names one of the agent's separate accounts; anything else is unavailable. */
+  #agentSignIn(runtimeKind: string, account?: string): AgentSignInService {
     const service = this.#deps.agentSignIn;
-    if (service === undefined || !service.supports(runtimeKind)) throw new ProviderAccountDriverError("AGENT_SIGN_IN_UNAVAILABLE");
+    if (service === undefined || !service.supports(runtimeKind) ||
+        (account !== undefined && !service.supportsAccount(runtimeKind, account))) {
+      throw new ProviderAccountDriverError("AGENT_SIGN_IN_UNAVAILABLE");
+    }
     return service;
+  }
+
+  /** ADR-496: the separate API account's card: Cancel while it signs in, Sign out when signed in, Sign in otherwise. */
+  #apiAccountProjection(runtimeKind: string, installed: boolean): ProviderRuntimeApiAccountProjection | undefined {
+    const service = this.#deps.agentSignIn;
+    if (!installed || service === undefined || !service.supports(runtimeKind) || !service.supportsAccount(runtimeKind, "anthropicApi")) {
+      return undefined;
+    }
+    const status = service.status(runtimeKind, "anthropicApi");
+    const state = service.accountState(runtimeKind, "anthropicApi");
+    const actions: ProviderRuntimeSignInProjection["actions"] = status.state === "inProgress"
+      ? status.operation === "signIn" ? ["cancel"] : []
+      : state === "signedIn" ? ["signOut"] : ["signIn"];
+    return { state, signIn: { ...status, actions } };
   }
 
   /** The card's sign-in state and the one action that fits it: Cancel while signing in, Sign in when the agent asks, Sign out when ready. */
@@ -431,11 +469,17 @@ export class ProviderAccountService {
             : stateValue === "qualificationRequired" ? "runtimeQualificationRequired" : "runtimeUnavailable";
         const runtimeState = launchability?.state ?? (failure === undefined ? stateValue : failure.reason === "authenticationExpired" ? "actionRequired" : "temporarilyUnavailable");
         const signIn = this.#agentSignInProjection(runtimeKind, runtimeState);
+        // ADR-496: offered while discovery finds the program; a driver's launchability does not stand in for an installation.
+        const apiAccount = this.#apiAccountProjection(runtimeKind, stateValue !== "notInstalled");
+        // ADR-496: Claude reports its plan during turns; Codex answers when its sign-in is read.
+        const planUsage = this.#deps.planUsage?.read(runtimeKind) ?? runtime?.planUsage;
         return {
           runtimeKind, displayName, category,
           ...(runtime?.discoveryState === undefined ? {} : { discoveryState: runtime.discoveryState }),
           state: runtimeState,
           ...(signIn === undefined ? {} : { signIn }),
+          ...(apiAccount === undefined ? {} : { apiAccount }),
+          ...(planUsage === undefined || stateValue === "notInstalled" ? {} : { planUsage: structuredClone(planUsage) }),
           reason: launchability?.reason ?? failure?.reason ?? reason,
           observedAt: launchability?.observedAt ?? failure?.observedAt ?? availability.observedAt,
           ...(runtime?.version === undefined ? {} : { runtimeVersion: runtime.version }),

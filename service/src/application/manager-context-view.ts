@@ -82,7 +82,9 @@ function runtimeSelectionRecoveryGuidance(reason: string): { readonly guidance?:
 
 /** Supplies bounded roster identity and optional runtime metadata for the overview. */
 interface ContextAgent { readonly id: string; readonly name: string; readonly role: string;
-  readonly runtimeKind?: string; readonly configuredModel?: string; readonly roleInstructions?: string }
+  readonly runtimeKind?: string; readonly configuredModel?: string; readonly roleInstructions?: string;
+  /** ADR-499: the human-set role of a subagent profile: designer or reviewer. */
+  readonly teamRole?: string }
 /** Carries current project and exact team identities alongside the context projection. */
 export interface ManagerOverviewIdentity {
   readonly projectId: string; readonly name?: string; readonly revision?: number;
@@ -203,7 +205,9 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     name: agent.name.slice(0, 100), runtimeKind: agent.runtimeKind,
     configuredModel: agent.configuredModel, activeTasks: load.get(agent.id) ?? 0,
     // ADR-280: a preview of the profile's human-set instructions helps the Agent choose.
-    ...(agent.roleInstructions === undefined ? {} : { instructions: agent.roleInstructions.slice(0, 200) }) }));
+    ...(agent.roleInstructions === undefined ? {} : { instructions: agent.roleInstructions.slice(0, 200) }),
+    // ADR-499: the role the human gave the profile, which its standing instructions say how to use.
+    ...(agent.teamRole === undefined ? {} : { role: agent.teamRole }) }));
   // ADR-291/356: production supplies recorded policy, including legacy reviews in an Agent-only team. ADR-385: no result
   // waits for review by default, so a context without recorded policy lists none; separate decision authority stays excluded.
   const reviews = new Set(managerReviewWorkItemIds([{ managerId: identity.manager.id,

@@ -18,7 +18,7 @@ function fixture(git = new FakeRequestUndoGit(context), events = new FakeEventSt
   let sequence = 0;
   const announcements = [];
   const dependencies = { tenantId: "tenant", actor: { kind: "human", id: "owner" }, events, now: () => "2026-10-03T12:00:00.000Z",
-    createId: () => "id-" + ++sequence, digest, context: git.context, revert: git.revert,
+    createId: () => "id-" + ++sequence, digest, context: git.context, taskContext: git.taskContext, revert: git.revert,
     announce: async (record, wake) => { announcements.push({ record: structuredClone(record), wake }); } };
   return { git, events, announcements, dependencies, service: new RequestUndoService(dependencies) };
 }
@@ -154,5 +154,57 @@ export async function verifyContract() {
     assert.equal(announcements[0].wake, false, "startup records the message; durable attention wakes the Agent");
     assert.equal(await new RequestUndoService(dependencies).reconcile("project", await feed()), 0);
     assert.equal(announcements.length, 1);
+  });
+
+  await assertContractCase("ADR-497/FR-GIT-001: a Task's undo and a go-back each run once, record their scope and leave the request's undo alone", async () => {
+    const git = new FakeRequestUndoGit(context);
+    git.taskSnapshot = { ...context, title: "Build the login form", candidates: [context.candidates[1]] };
+    const { events, announcements, service } = fixture(git);
+    assert.deepEqual(await service.readTask("project", "task:one"), { workItemId: "task:one", status: "ready" });
+    const first = service.undoTask("project", "task:one", "candidate:one"), second = service.undoTask("project", "task:one", "candidate:one");
+    assert.deepEqual([...service.undoingTasks("project")], ["task:one"]);
+    assert.deepEqual([...service.undoing("project")], [], "a Task's undo is not the request's");
+    assert.deepEqual(await first, await second, "concurrent clicks share one go-back");
+    assert.deepEqual(await first, { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone", commitSha: sha("e") });
+    assert.deepEqual(git.taskCalls[0], ["task:one", "candidate:one"], "the kept result reaches the Task's context");
+    const [intent] = await recorded(events);
+    assert.equal(intent.workItemId, "task:one");
+    assert.equal(intent.keepCandidateId, "candidate:one");
+    assert.equal(intent.requestId, undefined, "a Task's record names no request, so the request's cards never read it as theirs");
+    assert.deepEqual(intent.operation.candidates, [context.candidates[1]], "only the later result is reversed");
+    assert.equal(intent.operation.title, "Build the login form");
+    assert.equal(announcements.at(-1).record.keepCandidateId, "candidate:one");
+    assert.deepEqual(await service.readTask("project", "task:one", "candidate:one"),
+      { workItemId: "task:one", keepCandidateId: "candidate:one", status: "undone", commitSha: sha("e") });
+    assert.deepEqual(await service.readTask("project", "task:one"), { workItemId: "task:one", status: "ready" },
+      "undoing the whole Task is its own record");
+    assert.deepEqual(await service.read("project", "request:one"), { requestId: "request:one", status: "ready" });
+
+    git.taskSnapshot = { ...git.taskSnapshot, activeTaskIds: ["task:one"] };
+    await assert.rejects(service.undoTask("project", "task:one"), { orchestraReasonCode: "REQUEST_UNDO_TASKS_ACTIVE" },
+      "a Task still working is never undone");
+    git.taskSnapshot = { ...git.taskSnapshot, activeTaskIds: [], candidates: [] };
+    await assert.rejects(service.undoTask("project", "task:one"), { orchestraReasonCode: "REQUEST_UNDO_NOTHING_MERGED" });
+    assert.equal((await recorded(events)).filter((record) => record.workItemId === "task:one" && record.keepCandidateId === undefined).length, 0,
+      "a refused undo records nothing");
+    assert.equal(await service.reconcile("project", (await events.readProjectFeed({ tenantId: "tenant", projectId: "project", limit: 100 })).events), 0,
+      "an announced go-back is not announced again");
+  });
+
+  await assertContractCase("ADR-497: an undo whose results another undo reversed meanwhile stops before Git and starts afresh next time", async () => {
+    const git = new FakeRequestUndoGit(context);
+    git.taskSnapshot = { ...context, candidates: [...context.candidates] };
+    const { events, service } = fixture(git);
+    git.beforeRevert = async () => { git.taskSnapshot = { ...git.taskSnapshot, candidates: [context.candidates[0]] }; };
+    assert.deepEqual(await service.undoTask("project", "task:one"),
+      { workItemId: "task:one", status: "blocked", reasonCode: "PROJECT_GIT_UNDO_TARGET_CHANGED" });
+    assert.equal((await recorded(events)).at(-1).phase, "blocked", "known to stop before any change");
+    git.beforeRevert = undefined;
+    const retried = await service.undoTask("project", "task:one");
+    assert.equal(retried.status, "undone");
+    assert.deepEqual(git.calls.at(-1).candidates, [context.candidates[0]], "the next click undoes what is left");
+    const unavailable = fixture(new FakeRequestUndoGit(context));
+    const { taskContext: _omit, ...withoutTasks } = unavailable.dependencies;
+    await assert.rejects(new RequestUndoService(withoutTasks).undoTask("project", "task:one"), { orchestraReasonCode: "PROJECT_GIT_UNDO_UNAVAILABLE" });
   });
 }

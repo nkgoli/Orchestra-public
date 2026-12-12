@@ -2986,4 +2986,27 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await act(async () => { citation.click(); });
     expect(onOpenDesign).toHaveBeenLastCalledWith("emberfall");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("ADR-498/UI-175: the message box names the element pointed at in a design or the running app, and a sent message says what it was about", async () => {
+    const onToggle = vi.fn();
+    const pointedDesign: MessageEntry = { ...humanMessage, eventId: "event-pointed", messageId: "message-pointed", body: "Make this bigger",
+      design: { name: "bakery", revision: 2, screenId: "home", element: { path: "section > a", tag: "a", text: "Order for pickup" } } };
+    const pointedApp: MessageEntry = { ...humanMessage, eventId: "event-app", messageId: "message-app", body: "Make this green",
+      preview: { path: "/settings", element: { path: "main > form > button", tag: "button", text: "Save" } } };
+    const view = (designInView: { readonly label: string; readonly included: boolean; readonly onToggle: () => void; readonly subject?: string }) => (
+      <FactoryWorkspaceChat channelTitle="Project Chat" selectedAgent={manager} manager={manager} consultants={[]} canSend
+        visibleEntries={[pointedDesign, pointedApp]} teamConversations={[]} visibleProvisional={[]} showProvisional={false} draft="" sending={false}
+        commands={{ promote: vi.fn() }} onShowProvisional={vi.fn()} onDraftChange={vi.fn()} onSubmit={vi.fn()} onSelectManager={vi.fn()} onOpenOutput={vi.fn()}
+        designInView={designInView}
+        designs={[{ name: "bakery", title: "Crumb & Co.", screens: 2, revision: 2, savedAt: "2026-12-11T12:00:00.000Z", savedBy: "agent" }]} />
+    );
+    await act(async () => { root.render(view({ label: "Preview › /settings › Button “Save”", included: true, onToggle, subject: "the part of the app" })); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(container.querySelector(".design-in-view")?.textContent).toBe("About Preview › /settings › Button “Save”×");
+    expect(container.querySelector('button[aria-label="Leave the part of the app out of this message"]')).not.toBeNull();
+    await act(async () => { root.render(view({ label: "Preview › /settings › Button “Save”", included: false, onToggle, subject: "the part of the app" })); });
+    expect(container.querySelector(".design-in-view--off")?.textContent).toBe("The part of the app you pointed at is left out of this message.Include it");
+    expect([...container.querySelectorAll(".factory-message__design")].map(({ textContent }) => textContent)).toEqual([
+      "About Designs/bakery › home › Link “Order for pickup”", "About the app › /settings › Button “Save”"]);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 }, 120_000);

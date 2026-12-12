@@ -4,6 +4,18 @@
 export const AGENT_SIGN_IN_RUNTIME_KINDS = ["codex-cli", "claude-code-cli"] as const;
 export type AgentSignInRuntimeKind = typeof AGENT_SIGN_IN_RUNTIME_KINDS[number];
 
+/**
+ * ADR-496: a separate account an agent signs in to beside its usual sign-in. `anthropicApi` is Claude Code's own
+ * Anthropic Console sign-in, kept in a folder of Orchestra's, for profiles billed to the Anthropic API.
+ */
+export const AGENT_SIGN_IN_ACCOUNTS = ["anthropicApi"] as const;
+export type AgentSignInAccount = typeof AGENT_SIGN_IN_ACCOUNTS[number];
+
+/** ADR-496: the agents each separate account belongs to. */
+export const AGENT_SIGN_IN_ACCOUNT_RUNTIMES: Readonly<Record<AgentSignInAccount, AgentSignInRuntimeKind>> = {
+  anthropicApi: "claude-code-cli",
+};
+
 /** Why a sign-in or sign-out did not finish. No address, code, token or connector output is carried. */
 export const AGENT_SIGN_IN_FAILURE_CODES = [
   "AGENT_NOT_INSTALLED",
@@ -42,7 +54,12 @@ export interface AgentSignInPort {
    * Run one sign-in. Resolves when the connector reports it finished. Rejects with an AgentSignInError when it fails,
    * or when `signal` aborts: a reason of `"expired"` reports AGENT_SIGN_IN_EXPIRED, anything else a cancelled sign-in.
    */
-  signIn(runtimeKind: AgentSignInRuntimeKind, signal: AbortSignal): Promise<void>;
+  signIn(runtimeKind: AgentSignInRuntimeKind, signal: AbortSignal, account?: AgentSignInAccount): Promise<void>;
   /** Sign out through the connector's ACP `logout`; rejects with an AgentSignInError. */
-  signOut(runtimeKind: AgentSignInRuntimeKind): Promise<void>;
+  signOut(runtimeKind: AgentSignInRuntimeKind, account?: AgentSignInAccount): Promise<void>;
+  /**
+   * ADR-496: whether a separate account is signed in, from the agent's own status command; undefined when the answer
+   * cannot be read. An account never signed in on this computer is signed out without running anything.
+   */
+  accountStatus?(runtimeKind: AgentSignInRuntimeKind, account: AgentSignInAccount): Promise<"signedIn" | "signedOut" | undefined>;
 }

@@ -87,7 +87,9 @@ function observedTeamAgentStatus(
     observed.providerProfileId !== agent.providerProfileId ||
     observed.configuredReasoningEffort !== agent.configuredReasoningEffort ||
     observed.configuredSpeed !== agent.configuredSpeed ||
-    (observed.experimentalContextManagement ?? false) !== (agent.experimentalContextManagement ?? false)
+    (observed.experimentalContextManagement ?? false) !== (agent.experimentalContextManagement ?? false) ||
+    // ADR-496: another billing account is another runtime session.
+    JSON.stringify(observed.billing ?? { kind: "subscription" }) !== JSON.stringify(agent.billing ?? { kind: "subscription" })
   ) return { status: "unknown", label: "Status unknown" };
   return { status: activity.status, label: activityStatusLabel(activity) };
 }

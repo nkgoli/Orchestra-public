@@ -1,6 +1,6 @@
 /** Read bounded Git candidates and history through authenticated HTTP. Merging is the service's own step (ADR-300). */
 import type { ConnectionBootstrap } from "../shell/ports.js";
-import type { GitChangesSummary, GitDiff, ProjectGitChangesPort, RequestUndoResult } from "../core/project-git-changes.js";
+import type { GitChangesSummary, GitDiff, ProjectGitChangesPort, RequestUndoResult, TaskUndoResult } from "../core/project-git-changes.js";
 import { gitChangePath as relativePath, validateCommitHistory, validateCommitHistoryDiff } from "../core/project-git-changes.js";
 import { serviceRequestFailure } from "./service-request-error.js";
 import { parseProjectCheckRun } from "@orchestra/schemas/wire/checks";
@@ -86,27 +86,49 @@ export function createProjectGitChangesClient(service: ConnectionBootstrap, fetc
 
     /** ADR-343: undo the request's merges; a refusal names only its own typed reason, never other body text. */
     async undoRequest(projectId, requestId, idempotencyKey) {
-      if (!/^[A-Za-z0-9:._-]{1,128}$/u.test(idempotencyKey)) invalid();
-      const url = new URL(`projects/${encodeURIComponent(identifier(projectId))}/requests/${encodeURIComponent(identifier(requestId))}/undo`, base);
-      const signal = new AbortController().signal;
-      const response = await fetchPort(url, { method: "POST",
-        headers: { "X-Orchestra-Session": service.sessionAuthorization, Accept: "application/json", "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey },
-        body: JSON.stringify({ idempotencyKey }), cache: "no-store", credentials: "omit", redirect: "error" });
-      if (response.status !== 200) {
-        let code = [401, 403, 404].includes(response.status) ? "REQUEST_UNDO_REFUSED" : "REQUEST_UNDO_UNAVAILABLE";
-        try {
-          const problem = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, 4096))) as Record<string, unknown> | null;
-          if (typeof problem?.code === "string" && /^(?:REQUEST_UNDO|PROJECT_GIT_UNDO|PROJECT_GIT_WORKSPACE)_[A-Z_]{2,64}$/u.test(problem.code)) code = problem.code;
-        } catch { /* An unreadable body keeps the generic refusal. */ }
-        throw serviceRequestFailure(response, code);
-      }
-      let value: unknown;
-      try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, 4096))); }
-      catch { throw serviceRequestFailure(response, INVALID); }
-      return validateRequestUndoResult(value, requestId);
+      const path = `projects/${encodeURIComponent(identifier(projectId))}/requests/${encodeURIComponent(identifier(requestId))}/undo`;
+      return validateRequestUndoResult(await postUndo(path, idempotencyKey, {}), requestId);
+    },
+
+    /** ADR-497: undo one Task's merges, or go back to one of its results; refusals name only their own typed reason. */
+    async undoTask(projectId, workItemId, keepCandidateId, idempotencyKey) {
+      const path = `projects/${encodeURIComponent(identifier(projectId))}/tasks/${encodeURIComponent(identifier(workItemId))}/undo`;
+      return validateTaskUndoResult(await postUndo(path, idempotencyKey,
+        keepCandidateId === undefined ? {} : { keepCandidateId: identifier(keepCandidateId) }), workItemId, keepCandidateId);
     },
   };
+
+  /** Post one undo with its replay key; a refusal keeps only an undo, Task or Git workspace code. */
+  async function postUndo(path: string, idempotencyKey: string, fields: Record<string, string>): Promise<unknown> {
+    if (!/^[A-Za-z0-9:._-]{1,128}$/u.test(idempotencyKey)) invalid();
+    const url = new URL(path, base);
+    const signal = new AbortController().signal;
+    const response = await fetchPort(url, { method: "POST",
+      headers: { "X-Orchestra-Session": service.sessionAuthorization, Accept: "application/json", "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ idempotencyKey, ...fields }), cache: "no-store", credentials: "omit", redirect: "error" });
+    if (response.status !== 200) {
+      let code = [401, 403, 404].includes(response.status) ? "REQUEST_UNDO_REFUSED" : "REQUEST_UNDO_UNAVAILABLE";
+      try {
+        const problem = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, 4096))) as Record<string, unknown> | null;
+        if (typeof problem?.code === "string" && /^(?:REQUEST_UNDO|TASK_UNDO|PROJECT_GIT_UNDO|PROJECT_GIT_WORKSPACE)_[A-Z_]{2,64}$/u.test(problem.code)) code = problem.code;
+      } catch { /* An unreadable body keeps the generic refusal. */ }
+      throw serviceRequestFailure(response, code);
+    }
+    try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await bounded(response, signal, 4096))); }
+    catch { throw serviceRequestFailure(response, INVALID); }
+  }
+}
+
+/** ADR-497: the Task undo answer names this Task, the kept result it was asked for and only a well-formed commit or reason. */
+export function validateTaskUndoResult(value: unknown, workItemId: string, keepCandidateId: string | undefined): TaskUndoResult {
+  const item = object(value, ["workItemId", "keepCandidateId", "status", "commitSha", "reasonCode"]);
+  if (item.workItemId !== workItemId || item.keepCandidateId !== keepCandidateId || typeof item.status !== "string" ||
+    !["ready", "undoing", "undone", "blocked"].includes(item.status)) invalid();
+  if (item.commitSha !== undefined && (typeof item.commitSha !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(item.commitSha))) invalid();
+  if (item.reasonCode !== undefined && (typeof item.reasonCode !== "string" || !/^[A-Z][A-Z0-9_]{0,127}$/u.test(item.reasonCode))) invalid();
+  if ((item.status === "undone") !== (item.commitSha !== undefined) || (item.status === "blocked") !== (item.reasonCode !== undefined)) invalid();
+  return item as unknown as TaskUndoResult;
 }
 
 /** ADR-343: the undo answer names this request and only a well-formed commit or reason. */

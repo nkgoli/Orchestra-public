@@ -2148,6 +2148,21 @@ export async function verifyContract() {
     assert.match(delegated.attention, /Up to 6 subagents run at once; later Tasks start in order/u);
     assert.deepEqual(delegated.spread, { idleProfiles: ["worker-b"] }, "the reply names the idle profile it passed over");
   });
+  await assertContractCase("ADR-499: the overview names each profile's role, and an idle Designer or Code reviewer is offered only its own role's work", async () => {
+    const f = fixture({}, undefined, {}, false, {}, { "worker-b": { teamRole: "designer" } });
+    const overview = await f.service().command(authority, turn, "get_project_context", { requestId: "roles", arguments: {} });
+    assert.deepEqual(overview.team.subagentProfiles.map(({ id, role }) => [id, role]), [["worker-a", undefined], ["worker-b", "designer"]]);
+    const general = await f.delegate([assignment("one", "worker-a"), assignment("two", "worker-a")], "general-piled");
+    assert.equal(general.taskIds.length, 2, "the Tasks are filed as asked");
+    assert.equal("spread" in general, false, "an idle Designer is not offered other work");
+    const g = fixture({}, undefined, {}, false, {}, { "worker-a": { teamRole: "designer" }, "worker-b": { teamRole: "designer" } });
+    const screens = await g.delegate([assignment("screen-a", "worker-a"), assignment("screen-b", "worker-a")], "design-piled");
+    assert.deepEqual(screens.spread, { idleProfiles: ["worker-b"] }, "another idle Designer is offered design work");
+    const h = fixture({}, undefined, {}, false, {}, { "worker-a": { teamRole: "reviewer" } });
+    const reviews = await h.delegate([assignment("review-a", "worker-a"), assignment("review-b", "worker-a")], "review-piled");
+    assert.equal("spread" in reviews, false, "a profile without a role is not offered a Code reviewer's work");
+  });
+
   await assertContractCase("ADR-357: the Agent sees each profile's active Tasks, and the reply names idle profiles passed over while one got several", async () => {
     const f = fixture();
     const spread = await f.delegate([assignment("left", "worker-a"), assignment("right", "worker-b")], "spread");

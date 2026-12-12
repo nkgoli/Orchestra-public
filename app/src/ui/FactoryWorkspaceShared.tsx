@@ -5,6 +5,7 @@ import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readin
 import type { ProviderAccountProjection } from "../core/provider-account.js";
 import type {
   CodingAgentRuntimeKind,
+  WorkspaceAgentBilling,
   WorkspaceAgentBinding,
   WorkspaceAgentReasoningEffort,
   WorkspaceAgentSpeed,
@@ -267,6 +268,8 @@ export interface RuntimeLaunchPreferences {
   readonly experimentalContextManagement?: boolean;
   /** Exact human-selected provider profile; absence never asks the service to choose one. */
   readonly providerProfileId?: string;
+  /** ADR-496: the account a Claude Code profile bills; absent or `subscription` is Claude Code's own sign-in. */
+  readonly billing?: WorkspaceAgentBilling;
 }
 
 /** Replace runtime-specific preferences while preserving agent identity and only a compatible existing provider profile. */
@@ -302,7 +305,12 @@ export function configureAgentRuntime(
       : {}),
     ...(executionBackendId === undefined ? {} : { executionBackendId }),
     ...(providerProfileId === undefined ? {} : { providerProfileId }),
+    // ADR-496: only a Claude Code profile bills another account; the usual sign-in is saved as no billing at all.
+    ...(runtimeKind === "claude-code-cli" && preferences.billing !== undefined && preferences.billing.kind !== "subscription"
+      ? { billing: preferences.billing } : {}),
     ...(agent.roleInstructions === undefined ? {} : { roleInstructions: agent.roleInstructions }),
+    // ADR-499: a profile keeps the role the human gave it when its runtime changes.
+    ...(agent.teamRole === undefined ? {} : { teamRole: agent.teamRole }),
   };
 }
 
@@ -320,6 +328,8 @@ export interface AgentEditor {
   readonly color: string;
   /** ADR-280/290: optional instructions every subagent from this profile receives. */
   readonly roleInstructions?: string;
+  /** ADR-499: the subagent profile's role: Designer or Code reviewer; absent, any work. */
+  readonly teamRole?: "designer" | "reviewer";
 }
 
 /** ADR-280: the longest profile instructions the service accepts. */

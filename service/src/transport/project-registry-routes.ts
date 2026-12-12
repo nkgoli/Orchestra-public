@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { OperationalDiagnosticsPort, OperationalDiagnosticEvent } from "../ports/index.js";
 import { projectRegistryNavigationProjection, ProjectCreationProgressTracker, type ProjectResetResult } from "../application/index.js";
-import { PROJECT_RUNTIME_KINDS, isProjectAgentModelId, isProjectTeamAddition } from "../domain/index.js";
+import { PROJECT_RUNTIME_KINDS, PROJECT_TEAM_ROLES, isProjectAgentModelId, isProjectTeamAddition, isValidProjectAgentBilling } from "../domain/index.js";
 import type {
   ProjectAgentBinding,
   ProjectAgentReasoningEffort,
@@ -458,6 +458,8 @@ function parseAgent(value: Record<string, unknown>): ProjectAgentBinding {
           "agentMerges",
           "subagentRole",
           "roleInstructions",
+          "billing",
+          "teamRole",
         ].includes(key),
     ) ||
     ["id", "name", "role", "color"].some((key) => !keys.includes(key))
@@ -546,6 +548,12 @@ function parseAgent(value: Record<string, unknown>): ProjectAgentBinding {
   const subagentRole = value["subagentRole"];
   if (subagentRole !== undefined && subagentRole !== "explorer" && subagentRole !== "worker") throw invalid();
   const roleInstructions = value["roleInstructions"] === undefined ? undefined : boundedText(value["roleInstructions"], 2000);
+  // ADR-496: a Claude Code profile's billing, checked in full here and against its runtime by the domain.
+  const billing = value["billing"];
+  if (billing !== undefined && !isValidProjectAgentBilling(billing)) throw invalid();
+  // ADR-499: a subagent profile's role; the domain refuses one on the Agent.
+  const teamRole = PROJECT_TEAM_ROLES.find((role) => role === value["teamRole"]);
+  if (value["teamRole"] !== undefined && teamRole === undefined) throw invalid();
   return {
     id: identifier(value["id"]),
     name: boundedText(value["name"], 128),
@@ -567,6 +575,8 @@ function parseAgent(value: Record<string, unknown>): ProjectAgentBinding {
     ...(agentMerges === undefined ? {} : { agentMerges }),
     ...(subagentRole === undefined ? {} : { subagentRole }),
     ...(roleInstructions === undefined ? {} : { roleInstructions }),
+    ...(billing === undefined ? {} : { billing: structuredClone(billing) }),
+    ...(teamRole === undefined ? {} : { teamRole }),
   };
 }
 

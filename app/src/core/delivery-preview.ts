@@ -53,4 +53,7 @@ export interface DeliveryPreviewClientPort {
   start(projectId: string): Promise<DeliveryPreviewProjection>;
   restart(projectId: string): Promise<DeliveryPreviewProjection>;
   stop(projectId: string): Promise<DeliveryPreviewProjection>;
+  /** ADR-498: the running page at the pane's size and the path the WebView shows, drawn once with the elements a person can point at. */
+  snapshot?(projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }, signal?: AbortSignal):
+    Promise<import("./pointing.js").PreviewSnapshot>;
 }

@@ -1,4 +1,4 @@
-/** Present one immutable Git candidate and its service-recorded merge state. File counts require an explicit detail load; neither narrative text nor Output artifacts establish committed changes. ADR-343: a merged card can undo its whole request. */
+/** Present one immutable Git candidate and its service-recorded merge state. File counts require an explicit detail load; neither narrative text nor Output artifacts establish committed changes. ADR-343: a merged card can undo its whole request. ADR-497: or its Task, or go back to this result of its Task. */
 import { useEffect, useId, useState } from "react";
 import type { GitChangeReference, GitChangesSummary, ProjectCheckRun, ProjectGitChangesPort } from "../core/project-git-changes.js";
 import { validateGitChangesSummary } from "../client/project-git-changes.js";
@@ -24,6 +24,9 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [undo, setUndo] = useState<{ readonly key: string; readonly requestId: string; readonly phase: "confirming" | "undoing" | "done" | "failed";
     readonly commitSha?: string; readonly reasonCode?: string }>();
+  // ADR-497: the human's undo of this result's Task, or a go-back to this result, while it is asked for and answered.
+  const [taskAction, setTaskAction] = useState<{ readonly key: string; readonly kind: "undoTask" | "goBack";
+    readonly phase: "confirming" | "undoing" | "done" | "failed"; readonly commitSha?: string; readonly reasonCode?: string }>();
   // ADR-344: the result's check output, loaded on request and fenced to this card's identity and recorded run.
   const [checkOutput, setCheckOutput] = useState<{ readonly key: string; readonly run?: ProjectCheckRun; readonly error?: string }>();
   const fileListId = useId();
@@ -60,9 +63,23 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
   const undoing = undoneCommit === undefined && (local?.phase === "undoing" || local === undefined && change.undo?.status === "undoing");
   const undoReason = undoneCommit !== undefined || undoing ? undefined : local?.phase === "failed" ? local.reasonCode
     : local === undefined && change.undo?.status === "blocked" ? change.undo.reasonCode : undefined;
+  // ADR-497: this result reversed by any undo, this Task's undo or go-back in flight, and what it can still do.
+  const task = taskAction !== undefined && taskAction.key === key ? taskAction : undefined;
+  const revertedCommit = change.revertedBy ?? (task?.phase === "done" && task.kind === "undoTask" ? task.commitSha : undefined);
+  const recordedGoBack = change.taskUndo?.keepCandidateId === change.candidateId ? change.taskUndo : undefined;
+  const wentBackCommit = task?.phase === "done" && task.kind === "goBack" ? task.commitSha
+    : task === undefined && recordedGoBack?.status === "undone" ? recordedGoBack.commitSha : undefined;
+  const taskUndoing = task?.phase === "undoing" || (task === undefined && change.taskUndo?.status === "undoing");
+  const taskReason = task?.phase === "failed" ? task.reasonCode
+    : task === undefined && change.taskUndo?.status === "blocked" &&
+      (change.taskUndo.keepCandidateId === undefined || change.taskUndo.keepCandidateId === change.candidateId)
+      ? change.taskUndo.reasonCode : undefined;
   const canUndo = change.requestId !== undefined && change.status === "integrated" && client?.undoRequest !== undefined &&
-    undoneCommit === undefined && !undoing;
-  const status = undoneCommit !== undefined ? "Undone" : undoing ? "Undoing…"
+    undoneCommit === undefined && !undoing && revertedCommit === undefined && !taskUndoing;
+  const canUndoTask = change.status === "integrated" && client?.undoTask !== undefined && undoneCommit === undefined && !undoing &&
+    revertedCommit === undefined && !taskUndoing;
+  const canGoBack = canUndoTask && (change.laterMerges ?? 0) > 0 && wentBackCommit === undefined;
+  const status = undoneCommit !== undefined || revertedCommit !== undefined ? "Undone" : undoing || taskUndoing ? "Undoing…"
     : change.status === "integrated" ? target ? `Merged into ${target}` : "Merged into project"
       : change.status === "blocked" ? "Not merged" : "Not merged yet";
   /** Undo the whole request once the human confirmed; the service's answer shows until the project view refreshes. */
@@ -80,6 +97,23 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
         ? error.message : "REQUEST_UNDO_UNAVAILABLE" });
     }
   };
+
+  /** ADR-497: undo this result's Task, or go back to this result, once the human confirmed. */
+  const confirmTaskAction = async (kind: "undoTask" | "goBack") => {
+    if (client?.undoTask === undefined) return;
+    setTaskAction({ key, kind, phase: "undoing" });
+    try {
+      const result = await client.undoTask(projectId, change.workItemId, kind === "goBack" ? change.candidateId : undefined,
+        `task-undo:${crypto.randomUUID()}`);
+      setTaskAction(result.status === "undone" ? { key, kind, phase: "done", ...(result.commitSha === undefined ? {} : { commitSha: result.commitSha }) }
+        : result.status === "blocked" ? { key, kind, phase: "failed", reasonCode: result.reasonCode ?? "PROJECT_GIT_UNDO_FAILED" }
+          : { key, kind, phase: "undoing" });
+    } catch (error) {
+      setTaskAction({ key, kind, phase: "failed", reasonCode: error instanceof Error && /^[A-Z][A-Z0-9_]{0,127}$/u.test(error.message)
+        ? error.message : "REQUEST_UNDO_UNAVAILABLE" });
+    }
+  };
+  const laterMerges = change.laterMerges ?? 0;
 
   const checksKey = JSON.stringify([key, change.checks?.status, change.checks?.recordedAt]);
   const output = checkOutput?.key === checksKey ? checkOutput : undefined;
@@ -100,7 +134,7 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
   };
   return <section className="git-changes-card" aria-label={`Git changes ${change.commitSha.slice(0, 8)}`}>
     <header><strong>Changes</strong><span className="git-changes-card__status"
-      data-status={undoneCommit !== undefined ? "undone" : undoing ? "undoing" : change.status}>{status}</span></header>
+      data-status={undoneCommit !== undefined || revertedCommit !== undefined ? "undone" : undoing || taskUndoing ? "undoing" : change.status}>{status}</span></header>
     <dl className="git-changes-card__attribution">
       <dt>Submitted by</dt><dd title={change.agentId}><bdi>{authorName ?? change.agentId}</bdi></dd>
       <dt>Task</dt><dd title={change.workItemId}>
@@ -135,6 +169,27 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     {undoneCommit !== undefined && <p className="git-changes-card__undo" role="status">
       This request was undone in commit <code title={undoneCommit}>{undoneCommit.slice(0, 8)}</code>. History keeps both the merge and the undo.
     </p>}
+    {undoneCommit === undefined && revertedCommit !== undefined && <p className="git-changes-card__undo" role="status">
+      This result was reversed in commit <code title={revertedCommit}>{revertedCommit.slice(0, 8)}</code>. History keeps both the merge and the undo.
+    </p>}
+    {wentBackCommit !== undefined && revertedCommit === undefined && <p className="git-changes-card__undo" role="status">
+      Went back to this result in commit <code title={wentBackCommit}>{wentBackCommit.slice(0, 8)}</code>: this Task's later merges were
+      reversed, and this result stays.
+    </p>}
+    {taskUndoing && undoneCommit === undefined && <p className="git-changes-card__undo" role="status">Undoing this Task's merges…</p>}
+    {task?.phase === "confirming" && <div className="git-changes-card__undo" role="group"
+      aria-label={task.kind === "undoTask" ? "Undo this Task" : "Go back to this result"}>
+      <p>{task.kind === "undoTask"
+        ? "Undo this Task? Orchestra adds one commit that reverses what this Task's merges brought into the project branch. History keeps the merges, the Task stays as it is, and the Agent hears about it."
+        : `Go back to this result? Orchestra adds one commit that reverses this Task's ${laterMerges === 1 ? "later merge" : `${laterMerges} later merges`} and keeps this one. History keeps every merge, and the Agent hears about it.`}</p>
+      <button type="button" className="git-changes-card__undo-confirm" onClick={() => void confirmTaskAction(task.kind)}>
+        {task.kind === "undoTask" ? "Undo Task" : "Go back"}</button>
+      <button type="button" className="git-changes-card__undo-cancel" onClick={() => setTaskAction(undefined)}>Cancel</button>
+    </div>}
+    {taskReason !== undefined && task?.phase !== "confirming" && <div className="git-changes-card__undo git-changes-card__undo--blocked" role="alert">
+      <p>{taskUndoExplanation(taskReason)}</p>
+      <details><summary>Details</summary><code>{taskReason}</code></details>
+    </div>}
     {undoing && <p className="git-changes-card__undo" role="status">Undoing this request…</p>}
     {local?.phase === "confirming" && <div className="git-changes-card__undo" role="group" aria-label="Undo this request">
       <p>Undo this request? Orchestra adds one commit that reverses every merge of this request's changes on the project branch.
@@ -179,6 +234,12 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
       {canUndo && local?.phase !== "confirming" && change.requestId !== undefined && <button type="button" className="git-changes-card__undo-button"
         title="Reverse every merge of this request with one new commit"
         onClick={() => setUndo({ key, requestId: change.requestId!, phase: "confirming" })}>{undoReason === undefined ? "Undo request" : "Try undo again"}</button>}
+      {canUndoTask && task?.phase !== "confirming" && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
+        title="Reverse this Task's merges with one new commit"
+        onClick={() => setTaskAction({ key, kind: "undoTask", phase: "confirming" })}>Undo Task</button>}
+      {canGoBack && task?.phase !== "confirming" && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
+        title="Keep this result and reverse this Task's later merges with one new commit"
+        onClick={() => setTaskAction({ key, kind: "goBack", phase: "confirming" })}>Go back to this result</button>}
       <button type="button" className="git-changes-card__copy" title="Copy full candidate, commit and branch identifiers" onClick={() => void copyIdentifiers()}>{copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy identifiers"}</button>
     </footer>
     <time className="git-changes-card__asof" dateTime={change.statusRecordedAt}>Recorded {new Date(change.statusRecordedAt).toLocaleString()}</time>
@@ -235,6 +296,18 @@ function undoExplanation(reasonCode: string): string {
     case "PROJECT_GIT_UNDO_CONTRACT_CHANGED": return "The project's folder or branch changed. Nothing was changed.";
     case "PROJECT_GIT_UNDO_UNAVAILABLE": return "Undo is not available for this project's folder.";
     default: return "Orchestra could not undo this request.";
+  }
+}
+
+/** ADR-497: explain why a Task's undo or go-back did not happen in plain words; the code stays in Details. */
+function taskUndoExplanation(reasonCode: string): string {
+  switch (reasonCode) {
+    case "REQUEST_UNDO_TASKS_ACTIVE": return "This Task is still working. Undo it once it has finished.";
+    case "PROJECT_GIT_UNDO_NOTHING_MERGED": case "REQUEST_UNDO_NOTHING_MERGED":
+      return "Nothing of this Task is left to reverse on the project branch.";
+    case "TASK_UNDO_RESULT_NOT_FOUND": return "This result is no longer on the project branch, so Orchestra cannot go back to it.";
+    case "TASK_NOT_FOUND": return "Orchestra could not find this Task.";
+    default: return undoExplanation(reasonCode).replace("this request", "this Task");
   }
 }
 

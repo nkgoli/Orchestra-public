@@ -27,6 +27,9 @@ export function newProjectName(names: readonly string[]): string {
   return `New project ${number}`;
 }
 
+/** ADR-499: what people call the roles the human gives subagent profiles. */
+export const TEAM_ROLE_LABELS = { designer: "Designer", reviewer: "Code reviewer" } as const;
+
 /** ADR-273: stored role values keep their names, but people see the Agent and its subagent profiles. */
 export function agentRoleLabel(role: string): string {
   return role === "Manager" ? "Agent" : role === "Consultant" ? "Subagent profile" : role;
@@ -40,8 +43,10 @@ export function agentRoleLabel(role: string): string {
 export function simpleTeam(team: ProjectWorkspaceTeam): ProjectWorkspaceTeam {
   const withoutRetired = ({ delegateOnly: _delegateOnly, agentMerges: _agentMerges, subagentRole: _subagentRole,
     conserveTokens: _conserveTokens, ...agent }: WorkspaceAgentBinding) => agent;
+  // ADR-499: Designer and Code reviewer are subagent profiles' roles; the Agent is the Manager, so a profile made the Agent leaves its role.
+  const withoutTeamRole = ({ teamRole: _teamRole, ...agent }: WorkspaceAgentBinding) => agent;
   return {
-    ...(team.manager === undefined ? {} : { manager: { ...withoutRetired(team.manager), role: "Manager" } }),
+    ...(team.manager === undefined ? {} : { manager: { ...withoutTeamRole(withoutRetired(team.manager)), role: "Manager" } }),
     consultants: team.consultants.map((agent) => ({ ...withoutRetired(agent), role: "Consultant" })),
   };
 }

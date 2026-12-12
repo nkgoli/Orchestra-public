@@ -83,11 +83,69 @@ export interface ProjectAgentBinding {
   readonly subagentRole?: ProjectSubagentRole;
   /** ADR-280: human-set instructions every subagent from this profile receives. */
   readonly roleInstructions?: string;
+  /** ADR-496: how a Claude Code profile is billed; absent keeps the person's usual Claude Code sign-in. */
+  readonly billing?: ProjectAgentBilling;
+  /**
+   * ADR-499: the work the human gives this subagent profile: the team's designs, or each request's review. Absent, any work. The Agent
+   * reads it to choose owners; Orchestra never chooses one by it. Only subagent profiles carry one.
+   */
+  readonly teamRole?: ProjectTeamRole;
+}
+
+/**
+ * ADR-496: a Claude Code profile's billing. `subscription` is the person's usual Claude Code sign-in; `anthropicApi` is a
+ * separate Claude Code sign-in to an Anthropic Console account, kept in its own folder; Bedrock and Vertex name only
+ * where to run, and their credentials stay in the person's own AWS or Google configuration. No key is held anywhere here.
+ */
+export type ProjectAgentBilling =
+  | { readonly kind: "subscription" }
+  | { readonly kind: "anthropicApi" }
+  | { readonly kind: "bedrock"; readonly region: string; readonly awsProfile?: string }
+  | { readonly kind: "vertex"; readonly region: string; readonly projectId: string };
+export const PROJECT_AGENT_BILLING_KINDS = ["subscription", "anthropicApi", "bedrock", "vertex"] as const;
+/** Cloud regions such as us-east-1, europe-west4 or global. */
+const BILLING_REGION = /^[a-z][a-z0-9-]{1,31}$/u;
+/** AWS named profiles from the person's AWS configuration. */
+const AWS_PROFILE = /^[A-Za-z0-9][A-Za-z0-9._+=,@-]{0,63}$/u;
+/** Google Cloud project ids, including domain-scoped ones. */
+const GCP_PROJECT = /^[a-z][a-z0-9.:-]{4,62}[a-z0-9]$/u;
+
+/** ADR-496: a stable name for a profile's billing, for runtime cache keys; no choice is the usual sign-in. */
+export function projectAgentBillingIdentity(billing: ProjectAgentBilling | undefined): string {
+  if (billing === undefined || billing.kind === "subscription") return "billing:subscription";
+  if (billing.kind === "anthropicApi") return "billing:anthropic-api";
+  if (billing.kind === "bedrock") return `billing:bedrock:${billing.region}:${billing.awsProfile ?? ""}`;
+  return `billing:vertex:${billing.region}:${billing.projectId}`;
+}
+
+/** ADR-496: whether a stored billing choice is well formed; only Claude Code profiles carry one. */
+export function isValidProjectAgentBilling(value: unknown): value is ProjectAgentBilling {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const billing = value as Record<string, unknown>;
+  const keys = Object.keys(billing);
+  switch (billing["kind"]) {
+    case "subscription":
+    case "anthropicApi":
+      return keys.length === 1;
+    case "bedrock":
+      return typeof billing["region"] === "string" && BILLING_REGION.test(billing["region"])
+        && (billing["awsProfile"] === undefined || (typeof billing["awsProfile"] === "string" && AWS_PROFILE.test(billing["awsProfile"])))
+        && keys.every((key) => key === "kind" || key === "region" || key === "awsProfile");
+    case "vertex":
+      return typeof billing["region"] === "string" && BILLING_REGION.test(billing["region"])
+        && typeof billing["projectId"] === "string" && GCP_PROJECT.test(billing["projectId"])
+        && keys.length === 3;
+    default:
+      return false;
+  }
 }
 
 /** ADR-280 roles, retired by ADR-290; kept so stored teams still validate. */
 export const PROJECT_SUBAGENT_ROLES = ["explorer", "worker"] as const;
 export type ProjectSubagentRole = (typeof PROJECT_SUBAGENT_ROLES)[number];
+/** ADR-499: the roles a human gives subagent profiles: Designer and Code reviewer. The Manager is the team's Agent. */
+export const PROJECT_TEAM_ROLES = ["designer", "reviewer"] as const;
+export type ProjectTeamRole = (typeof PROJECT_TEAM_ROLES)[number];
 export const MAX_ROLE_INSTRUCTIONS_LENGTH = 2000;
 
 /** A single Manager and a user-chosen roster of equally capable Consultants. */
@@ -293,13 +351,21 @@ function validateDefinition(
   return structuredClone(definition);
 }
 
+/** One binding field compared by value: billing by the account it names (absent is the usual sign-in), the rest exactly. */
+function sameBindingValue(key: keyof ProjectAgentBinding, before: ProjectAgentBinding, after: ProjectAgentBinding): boolean {
+  return key === "billing"
+    ? projectAgentBillingIdentity(before.billing) === projectAgentBillingIdentity(after.billing)
+    : before[key] === after[key];
+}
+
 /** Recognize additions that leave every existing profile and its authority unchanged. */
 export function isProjectTeamAddition(previous: ProjectTeam, next: ProjectTeam): boolean {
   /** Ignore normalized role labels and retired flags, Conserve tokens among them (ADR-356). */
   const unchanged = (before: ProjectAgentBinding | undefined, after: ProjectAgentBinding | undefined): boolean => {
     if (before === undefined || after === undefined) return before === after;
     const keys = new Set([...Object.keys(before), ...Object.keys(after)] as (keyof ProjectAgentBinding)[]);
-    return [...keys].every(key => ["role", "agentMerges", "subagentRole", "delegateOnly", "conserveTokens"].includes(key) || before[key] === after[key]);
+    return [...keys].every(key => ["role", "agentMerges", "subagentRole", "delegateOnly", "conserveTokens"].includes(key) ||
+      sameBindingValue(key, before, after));
   };
   return next.consultants.length > previous.consultants.length &&
     unchanged(previous.manager, next.manager) &&
@@ -309,18 +375,18 @@ export function isProjectTeamAddition(previous: ProjectTeam, next: ProjectTeam):
 /** Recognize a saved future subagent runtime choice without changing the Agent or any roster authority. */
 export function isProjectSubagentRuntimeSelectionChange(previous: ProjectTeam, next: ProjectTeam): boolean {
   const selectionFields = new Set<keyof ProjectAgentBinding>(["runtimeKind", "configuredModel", "configuredReasoningEffort",
-    "configuredSpeed", "experimentalContextManagement", "executionBackendId", "providerProfileId"]);
+    "configuredSpeed", "experimentalContextManagement", "executionBackendId", "providerProfileId", "billing"]);
   const keys = (before: ProjectAgentBinding, after: ProjectAgentBinding) =>
     new Set([...Object.keys(before), ...Object.keys(after)] as (keyof ProjectAgentBinding)[]);
   if (previous.manager === undefined || next.manager === undefined ||
-      [...keys(previous.manager, next.manager)].some(key => previous.manager![key] !== next.manager![key]) ||
+      [...keys(previous.manager, next.manager)].some(key => !sameBindingValue(key, previous.manager!, next.manager!)) ||
       previous.consultants.length !== next.consultants.length) return false;
   let changed = false;
   for (const before of previous.consultants) {
     const after = next.consultants.find(agent => agent.id === before.id);
     if (after === undefined) return false;
     for (const key of keys(before, after)) {
-      if (before[key] === after[key]) continue;
+      if (sameBindingValue(key, before, after)) continue;
       if (!selectionFields.has(key)) return false;
       changed = true;
     }
@@ -664,6 +730,12 @@ function validateTeam(team: ProjectTeam): ProjectTeam {
         binding.roleInstructions.length > MAX_ROLE_INSTRUCTIONS_LENGTH || binding.roleInstructions.includes("\0"))
     ) {
       throw new ProjectRegistryInvariantError("agent role instructions are invalid");
+    }
+    if (binding.billing !== undefined && (!isValidProjectAgentBilling(binding.billing) || binding.runtimeKind !== "claude-code-cli")) {
+      throw new ProjectRegistryInvariantError("agent billing is invalid; only a Claude Code profile chooses one");
+    }
+    if (binding.teamRole !== undefined && (!(PROJECT_TEAM_ROLES as readonly unknown[]).includes(binding.teamRole) || binding === team.manager)) {
+      throw new ProjectRegistryInvariantError("agent team role is invalid; only a subagent profile is a Designer or Code reviewer");
     }
     if (!isValidSubagentProfileId(binding.id)) {
       throw new ProjectRegistryInvariantError("agent id is reserved for subagents");

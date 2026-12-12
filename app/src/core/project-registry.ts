@@ -1,6 +1,6 @@
 /** Defines client projections of registered projects and closed project-creation error copy. Runtime bindings use the shared wire contract. */
 import type { ProjectWorkspaceTeam } from '@orchestra/schemas/wire';
-export type { CodingAgentRuntimeKind,ProjectWorkspaceTeam,WorkspaceAgentBinding,WorkspaceAgentReasoningEffort,WorkspaceAgentSpeed } from '@orchestra/schemas/wire';
+export type { CodingAgentRuntimeKind,ProjectWorkspaceTeam,WorkspaceAgentBilling,WorkspaceAgentBinding,WorkspaceAgentReasoningEffort,WorkspaceAgentSpeed } from '@orchestra/schemas/wire';
 
 import type { ProjectTeamPreview } from "./project-summary.js";
 

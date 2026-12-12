@@ -203,6 +203,44 @@ export async function verifyContract() {
     assert.deepEqual(requestGitCandidates([sealed(candidate)], { tenantId: "tenant", projectId: "project", workItemIds: new Set(["task"]) }), [],
       "no bound repository, nothing to undo");
 
+    // ADR-497: a Task's undo or go-back, the results any undo reversed, and the later merges a go-back from each card would reverse.
+    const laterLedger = (phase) => event("orchestra.candidate-merge.changed.v1", "candidate_merge", "candidate-merge:later", 2,
+      { type: "orchestra.candidate-merge.changed.v1", snapshot: { version: 2, phase, operation: { operationId: "git-merge:2",
+        projectId: "project", candidateId: later.candidateId, repositoryId: "repo", repositoryGeneration: 1, commitSha: later.commitSha,
+        targetRef: "refs/heads/main", expectedTargetCommit: sha("a"), requestedAt: "2026-09-10T00:00:10.000Z" } } }, later);
+    const taskUndoEvent = (phase, fields = {}, sequence = 1, reversed = [later]) => event("orchestra.request-undo.changed.v1", "request_undo",
+      "request-undo:task", sequence, { type: "orchestra.request-undo.changed.v1", snapshot: { version: sequence, workItemId: "task", phase,
+        operation: { operationId: "request-undo:2", projectId: "project", repositoryId: "repo", repositoryGeneration: 1,
+          candidates: reversed.map(({ candidateId, commitSha }) => ({ candidateId, commitSha })), targetRef: "refs/heads/main",
+          expectedTargetCommit: sha("c"), title: "Add source", requestedAt: "2026-09-10T00:00:11.000Z" }, ...fields } });
+    const withLater = [...events, sealed(later), ledger("completed"), laterLedger("completed")];
+    const card = (extra, undoingTasks = new Set()) => projectGitChanges([...withLater, ...extra], { ...options, requests, undoingTasks })[0];
+    assert.equal(card([]).laterMerges, 1, "the Task's later merged result can be reversed by going back to this one");
+    assert.equal(projectGitChanges([...events, sealed(later), ledger("completed"), laterLedger("pending")], { ...options, requests })[0].laterMerges,
+      undefined, "an unmerged later result is nothing to go back from");
+    const wentBack = card([taskUndoEvent("completed", { keepCandidateId: candidate.candidateId, commitSha: sha("7") })]);
+    assert.deepEqual(wentBack.taskUndo, { status: "undone", recordedAt: "2026-09-10T00:00:02.000Z", commitSha: sha("7"),
+      keepCandidateId: candidate.candidateId });
+    assert.equal(wentBack.laterMerges, undefined, "after going back, the later result is reversed");
+    assert.equal(wentBack.revertedBy, undefined, "the kept result stays");
+    assert.equal(wentBack.undo, undefined, "a Task's undo is not its request's");
+    assert.deepEqual(requestGitCandidates([...withLater, taskUndoEvent("completed", { commitSha: sha("7") })],
+      { tenantId: "tenant", projectId: "project", workItemIds: new Set(["task"]), excludeReverted: true }),
+    [{ candidateId: candidate.candidateId, commitSha: candidate.commitSha }], "a later undo never reverses a result twice");
+    const undoneTask = card([taskUndoEvent("completed", { commitSha: sha("6") }, 1, [candidate, later])]);
+    assert.equal(undoneTask.revertedBy, sha("6"), "a reversed result names the undo that reversed it");
+    assert.equal(card([taskUndoEvent("pending")], new Set(["task"])).taskUndo.status, "undoing");
+    assert.deepEqual(card([taskUndoEvent("pending")]).taskUndo, { status: "blocked", recordedAt: "2026-09-10T00:00:02.000Z",
+      reasonCode: "PROJECT_GIT_UNDO_INTERRUPTED" });
+    assert.equal(card([taskUndoEvent("pending", { requestId: "request:one" })]).taskUndo, undefined, "a record naming both is neither");
+    assert.equal(card([taskUndoEvent("completed", { commitSha: sha("6"), operation: { projectId: "other" } })]).revertedBy, undefined);
+    for (const accepted of [card([]), wentBack, undoneTask]) validateGitChangeReferences([accepted]);
+    for (const bad of [{ laterMerges: 0 }, { laterMerges: 1, revertedBy: sha("6") }, { revertedBy: "not-a-commit" },
+      { taskUndo: { status: "undone", recordedAt: "2026-09-10T00:00:02.000Z", commitSha: sha("6"), keepCandidateId: "bad id" } },
+      { taskUndo: { status: "undone", recordedAt: "2026-09-10T00:00:02.000Z", commitSha: sha("6"), extra: true } }]) {
+      assert.throws(() => validateGitChangeReferences([{ ...card([]), ...bad }]), /COCKPIT_PROJECTION_INVALID/u, JSON.stringify(bad));
+    }
+
     // P10CHECKS-01/ADR-344: each card shows its result's checks from the recorded run, without command text or output.
     const checkRun = (phase, overrides = {}, sequence = 1) => event("orchestra.project-checks.run.v1", "project_check_run", "project-check-run:one", sequence,
       { type: "orchestra.project-checks.run.v1", snapshot: { version: sequence, runId: "project-check-run:1", projectId: "project",

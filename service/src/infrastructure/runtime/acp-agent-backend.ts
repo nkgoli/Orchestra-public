@@ -2,6 +2,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import {
+  isPlanUsageReport,
+  type PlanUsageReport,
   AGENT_BACKEND_PROTOCOL_VERSION,
   AgentBackendError,
   AgentBackendInvariantError,
@@ -88,6 +90,8 @@ export interface AcpAgentBackendOptions {
     readonly eventId?: string;
     readonly raw: unknown;
   }) => void;
+  /** ADR-496: observe the plan usage windows the agent reports for its account; never affects execution. */
+  readonly onPlanUsage?: (report: PlanUsageReport) => void;
   /** Exact configured model identity for usage attribution; falls back to the agent id. */
   readonly usageModel?: string;
   /** Read the human's saved provider request ceiling before a new turn; retained executions keep their initial ceiling. */
@@ -199,6 +203,7 @@ export class AcpAgentBackend implements AgentBackend {
   readonly #clock: ClockPort;
   readonly #ids: IdGeneratorPort;
   readonly #onUsage: AcpAgentBackendOptions["onUsage"];
+  readonly #onPlanUsage: AcpAgentBackendOptions["onPlanUsage"];
   readonly #usageModel: string | undefined;
   readonly #providerRequestLimit: AcpAgentBackendOptions["providerRequestLimit"];
   readonly #providerRequestLimitScope: AcpAgentBackendOptions["providerRequestLimitScope"];
@@ -233,6 +238,7 @@ export class AcpAgentBackend implements AgentBackend {
     this.#clock = options.clock ?? systemClock;
     this.#ids = options.ids ?? systemIds;
     this.#onUsage = options.onUsage;
+    this.#onPlanUsage = options.onPlanUsage;
     this.#usageModel = options.usageModel;
     this.#providerRequestLimit = options.providerRequestLimit;
     this.#providerRequestLimitScope = options.providerRequestLimitScope;
@@ -1130,6 +1136,13 @@ export class AcpAgentBackend implements AgentBackend {
     }
     // ADR-400: Claude, Codex and Muse compact natively and the host compacts OpenCode; either way the conversation no longer
     // holds the full prompt a later turn's delta patches.
+    // ADR-496: a plan's usage windows are an observation for the agent's card, never a turn event; a replay is older news.
+    if (event.type === "status" && event.tag === "plan_usage") {
+      if (!turn.state.replayed && isPlanUsageReport(event.planUsage)) {
+        try { this.#onPlanUsage?.(structuredClone(event.planUsage)); } catch { /* an observer never affects the turn */ }
+      }
+      return;
+    }
     if (event.type === "status" && event.tag === "compaction_completed") {
       this.#emit(turn.state, turn.receipt, { type: "ContextCompacted", inputId: turn.inputId });
       return;

@@ -183,6 +183,52 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("ADR-498/UI-175/NFR-SEC-001: the human reads an HTML screen's elements at the revision shown; a block design and a malformed request are refused", async () => {
+    const reads = [];
+    let failure;
+    const map = { name: "bakery", revision: 2, screenId: "home", width: 390, height: 844,
+      elements: [{ path: "main > button", tag: "button", text: "Order now", box: { x: 24, y: 600, width: 160, height: 44 } }] };
+    const build = (elements) => buildHttpServer({
+      authenticator: createLocalSessionAuthenticator({ sessionToken: TOKEN, tenantId: "tenant-1", subjectId: "user:owner" }),
+      requestIds: { nextId: () => "request-design-elements" },
+      correlationIds: { nextId: () => "correlation-design-elements" },
+      registerRoutes(instance) {
+        registerProjectDesignRoutes(instance, {
+          async read() { return undefined; }, async save() { return {}; }, async remove() { return { revision: 1 }; },
+          ...(elements ? { async elements(query) {
+            if (failure !== undefined) throw failure;
+            reads.push(query);
+            return map;
+          } } : {}),
+        });
+      },
+    });
+    const server = await build(true);
+    try {
+      const shown = await server.inject({ method: "GET", url: "/projects/project-1/designs/bakery/screens/home/elements?revision=2", headers });
+      assert.deepEqual([shown.statusCode, shown.headers["cache-control"], shown.json()], [200, "no-store", { elements: map }]);
+      assert.deepEqual(reads, [{ tenantId: "tenant-1", subjectId: "user:owner", projectId: "project-1", name: "bakery", screen: "home", revision: 2 }]);
+      for (const url of ["/projects/project-1/designs/bakery/screens/Home/elements", "/projects/project-1/designs/bakery/screens/home/elements?revision=0",
+        "/projects/project-1/designs/bakery/screens/home/elements?at=1"]) {
+        assert.equal((await server.inject({ method: "GET", url, headers })).statusCode, 400, url);
+      }
+      assert.equal((await server.inject({ method: "GET", url: "/projects/project-1/designs/bakery/screens/home/elements" })).statusCode, 401);
+      failure = new ProjectDesignImageError("DESIGN_ELEMENTS_UNSUPPORTED");
+      const blocks = await server.inject({ method: "GET", url: "/projects/project-1/designs/bakery/screens/home/elements", headers });
+      assert.equal(blocks.statusCode, 409);
+      assert.equal(reads.length, 1);
+    } finally {
+      await server.close();
+    }
+    const bare = await build(false);
+    try {
+      const response = await bare.inject({ method: "GET", url: "/projects/project-1/designs/bakery/screens/home/elements", headers });
+      assert.deepEqual([response.statusCode, response.json().code], [503, "DESIGN_RENDER_UNAVAILABLE"]);
+    } finally {
+      await bare.close();
+    }
+  });
+
   await assertContractCase("ADR-404/UI-175/NFR-SEC-001: the human's client gets a live view link for an HTML design's screen, uncached; typed refusals keep their meaning", async () => {
     const views = [];
     let failure;

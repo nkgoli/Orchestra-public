@@ -4,7 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import {
+import { PointedElementError, parseProjectPointedElement, parseProjectPreviewFocus, pointedElementNote,
   PROJECT_DESIGN_BLOCK_TYPES,
   PROJECT_DESIGN_DEFAULT_TOKENS,
   PROJECT_DESIGN_EVENT_SCHEMA,
@@ -727,5 +727,35 @@ export async function verifyContract() {
     assert.equal(projectDesignHasFocus(document, { ...focus, blockId: "score" }), false);
     assert.equal(projectDesignHasFocus(document, { name: "emberfall", revision: 2, screenId: "hud" }), true);
     assert.equal(projectDesignHasFocus(document, { name: "emberfall", revision: 2, screenId: "credits" }), false);
+  });
+
+  await assertContractCase("ADR-498/UI-175: a pointed element names its path, tag, words and label in one shape; a design focus holds it only on an HTML screen", () => {
+    const element = { path: "main > section:nth-of-type(2) > button", tag: "button", text: "Sign up", label: "Create an account" };
+    const focus = { name: "bakery", revision: 1, screenId: "home", element };
+    assert.deepEqual(parseProjectDesignFocus(focus), focus);
+    assert.deepEqual(parseProjectPointedElement({ path: "img", tag: "img" }), { path: "img", tag: "img" });
+    for (const invalid of [{ ...element, path: "main > a" }, { ...element, path: "main >button" }, { ...element, path: "Main > button" },
+      { ...element, path: "main > button:nth-of-type(0)" }, { ...element, path: `${"div > ".repeat(80)}button` }, { ...element, tag: "BUTTON" },
+      { ...element, text: "" }, { ...element, text: " Sign up" }, { ...element, text: "Sign\nup" }, { ...element, text: "s".repeat(121) },
+      { ...element, label: "a\u2028b" }, { ...element, extra: 1 }, { path: "button" }, null, "button"]) {
+      assert.throws(() => parseProjectPointedElement(invalid), (error) => error instanceof PointedElementError && error.code === "POINTED_ELEMENT_INVALID",
+        JSON.stringify(invalid)?.slice(0, 60));
+      rejects(() => parseProjectDesignFocus({ ...focus, element: invalid }), "DESIGN_FOCUS_INVALID");
+    }
+    // A block or an element, never both; an element only on an HTML design's screen.
+    rejects(() => parseProjectDesignFocus({ ...focus, blockId: "play" }), "DESIGN_FOCUS_INVALID");
+    assert.equal(projectDesignHasFocus(parseProjectDesignDocument(designs.htmlBakery()), focus), true);
+    assert.equal(projectDesignHasFocus(parseProjectDesignDocument(designs.htmlBakery()), { ...focus, screenId: "menu" }), false);
+    assert.equal(projectDesignHasFocus(parseProjectDesignDocument(designs.gameScreens()), { name: "emberfall", revision: 2, screenId: "title", element }), false);
+    // The running app's page is a path inside the Preview: no scheme, host, query, fragment or step up a folder.
+    const preview = { path: "/settings/profile", element };
+    assert.deepEqual(parseProjectPreviewFocus(preview), preview);
+    for (const path of ["settings", "//evil.example/x", "/a?b=1", "/a#top", "/a/../b", "/..", `/${"a".repeat(200)}`, "/a b", "http://127.0.0.1/"]) {
+      assert.throws(() => parseProjectPreviewFocus({ ...preview, path }), (error) => error instanceof PointedElementError && error.code === "PREVIEW_FOCUS_INVALID", path);
+    }
+    assert.throws(() => parseProjectPreviewFocus({ ...preview, extra: true }), PointedElementError);
+    assert.throws(() => parseProjectPreviewFocus({ path: "/" }), PointedElementError);
+    assert.equal(pointedElementNote(element), "the button element “Sign up” at `main > section:nth-of-type(2) > button`");
+    assert.equal(pointedElementNote({ path: "main > img", tag: "img", label: "A loaf" }), "the img element “A loaf” at `main > img`");
   });
 }

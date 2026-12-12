@@ -28,6 +28,8 @@ export interface ProjectDesignRouteDependencies {
   remove(command: ProjectDesignRouteQuery & { readonly expectedRevision: number; readonly idempotencyKey: string }): Promise<{ readonly revision: number }>;
   /** ADR-366: one screen's PNG at the latest revision or an earlier one, drawn once and kept. */
   image?(query: ProjectDesignRouteQuery & { readonly screen: string; readonly revision?: number }): Promise<{ readonly revision: number; readonly bytes: Uint8Array }>;
+  /** ADR-498: an HTML screen's elements placed on its picture, for pointing; absent when screens cannot be drawn. */
+  elements?(query: ProjectDesignRouteQuery & { readonly screen: string; readonly revision?: number }): Promise<object>;
   /** ADR-404: a design view link for one screen, the first by default, that expires; Design mode opens it only in its isolated view. */
   view?(query: ProjectDesignRouteQuery & { readonly screen?: string; readonly revision?: number }):
     Promise<{ readonly url: string; readonly expiresAtMs: number; readonly revision: number; readonly screen?: { readonly id: string }; readonly width: number }>;
@@ -99,6 +101,19 @@ export function registerProjectDesignRoutes(server: FastifyInstance, dependencie
       .header("Content-Security-Policy", "default-src 'none'")
       .header("X-Orchestra-Design-Revision", String(result.revision))
       .send(Buffer.from(result.bytes));
+  });
+  // ADR-498: the elements of an HTML screen at a revision, placed on the picture the image route draws, for pointing.
+  server.get("/projects/:projectId/designs/:name/screens/:screen/elements", async (request, reply) => {
+    const params = object(request.params);
+    exactKeys(params, ["projectId", "name", "screen"], []);
+    const query = object(request.query);
+    exactKeys(query, [], ["revision"]);
+    const revision = query["revision"] === undefined ? undefined : revisionNumber(query["revision"]);
+    const elements = dependencies.elements;
+    if (elements === undefined) throw Object.assign(new Error("DESIGN_RENDER_UNAVAILABLE"), { statusCode: 503, orchestraReasonCode: "DESIGN_RENDER_UNAVAILABLE" });
+    const map = await designCommand(() => elements({ ...coordinates(request, params), screen: designName(params["screen"]),
+      ...(revision === undefined ? {} : { revision }) }));
+    await reply.header("Cache-Control", "no-store").send({ elements: map });
   });
   // ADR-484: the service filters the catalog and resolves the design's suggestions; Design mode renders what it gets.
   server.get("/projects/:projectId/designs/:name/themes", async (request, reply) => {

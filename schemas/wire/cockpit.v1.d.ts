@@ -20,6 +20,23 @@ export type WorkspaceAgentReasoningEffort = "off" | "none" | "minimal" | "low" |
  */
 export type WorkspaceAgentSpeed = "standard" | "fast";
 /**
+ * ADR-496: how a Claude Code profile is billed. subscription is the person's usual Claude Code sign-in; anthropicApi a separate Claude Code sign-in to an Anthropic Console account; Bedrock and Vertex name only where to run, and their credentials stay in the person's own cloud configuration.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "WorkspaceAgentBilling".
+ */
+export type WorkspaceAgentBilling = {
+    readonly kind: "subscription" | "anthropicApi";
+} | {
+    readonly kind: "bedrock";
+    readonly region: string;
+    readonly awsProfile?: string;
+} | {
+    readonly kind: "vertex";
+    readonly region: string;
+    readonly projectId: string;
+};
+/**
  * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
  * via the `definition` "TeamPreset".
  */
@@ -437,6 +454,15 @@ export interface GitChangeReference {
      */
     readonly requestId?: string;
     readonly undo?: GitChangeUndo;
+    readonly taskUndo?: GitChangeTaskUndo;
+    /**
+     * ADR-497: the commit of the undo that reversed this result's merge, whichever undo it was.
+     */
+    readonly revertedBy?: string;
+    /**
+     * ADR-497: later results of the same Task that are merged and not reversed; going back to this result reverses them.
+     */
+    readonly laterMerges?: number;
     readonly checks?: GitChangeChecks;
 }
 /**
@@ -453,6 +479,25 @@ export interface GitChangeUndo {
      */
     readonly commitSha?: string;
     readonly reasonCode?: string;
+}
+/**
+ * ADR-497: where the human's undo of a result's Task, or its go-back to an earlier result, stands.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "GitChangeTaskUndo".
+ */
+export interface GitChangeTaskUndo {
+    readonly status: "undoing" | "undone" | "blocked";
+    readonly recordedAt: string;
+    /**
+     * The commit that reversed the Task's merges.
+     */
+    readonly commitSha?: string;
+    readonly reasonCode?: string;
+    /**
+     * The result a go-back kept; only the Task's results after it were reversed.
+     */
+    readonly keepCandidateId?: string;
 }
 /**
  * ADR-344: the project's checks on this result, without command text or output. waiting: an interrupted run runs again when the result settles.
@@ -626,6 +671,11 @@ export interface WorkspaceAgentBinding {
     readonly agentMerges?: boolean;
     readonly subagentRole?: "explorer" | "worker";
     readonly roleInstructions?: string;
+    readonly billing?: WorkspaceAgentBilling;
+    /**
+     * ADR-499: the work the human gives this subagent profile: the team's designs (designer) or each request's review (reviewer). Absent, any work. Only subagent profiles carry one.
+     */
+    readonly teamRole?: "designer" | "reviewer";
 }
 /**
  * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
@@ -661,6 +711,7 @@ export interface MessageEntry {
     readonly replyPreview?: ChatReplyPreview;
     readonly mentions?: readonly AgentMention[];
     readonly design?: MessageDesignFocus;
+    readonly preview?: MessagePreviewFocus;
     readonly addressedAgentIds?: readonly string[];
     readonly humanCommandReceipt?: {
         readonly status: "committed" | "rejected";
@@ -719,7 +770,7 @@ export interface AgentMention {
     readonly end: number;
 }
 /**
- * ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any.
+ * ADR-360 step 2: the design the human had in view in Design mode when they wrote: the design, the revision shown, the screen and the block selected, if any. ADR-498: or, on an HTML design's screen, the element they pointed at (never with a block).
  *
  * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
  * via the `definition` "MessageDesignFocus".
@@ -732,6 +783,29 @@ export interface MessageDesignFocus {
     readonly revision: number;
     readonly screenId: string;
     readonly blockId?: string;
+    readonly element?: PointedElement;
+}
+/**
+ * ADR-498: an element the human pointed at in a design's screen or the running app's Preview: its place in the page as a path of tags from the body (a tag repeated among its siblings carries its position), its tag, and the words and label it shows. Context for the Agent, never authority.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "PointedElement".
+ */
+export interface PointedElement {
+    readonly path: string;
+    readonly tag: string;
+    readonly text?: string;
+    readonly label?: string;
+}
+/**
+ * ADR-498: the running app's page the human had in view in the Preview, as a path inside the Preview (never its session capability), and the element they pointed at in it.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "MessagePreviewFocus".
+ */
+export interface MessagePreviewFocus {
+    readonly path: string;
+    readonly element: PointedElement;
 }
 /**
  * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
@@ -3104,6 +3178,67 @@ export interface AgentInputIntent {
     readonly agentId: string;
     readonly agentAttemptId: string;
     readonly expectedVersion: 1;
+}
+/**
+ * ADR-498: where an element sits in its picture, in the picture's own pixels.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "PointableBox".
+ */
+export interface PointableBox {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+}
+/**
+ * ADR-498: one element of a picture a person can point at, with its box in the picture.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "PointableElement".
+ */
+export interface PointableElement {
+    readonly path: string;
+    readonly tag: string;
+    readonly text?: string;
+    readonly label?: string;
+    readonly box: PointableBox;
+}
+/**
+ * ADR-498: the elements of one HTML design screen at a revision, placed on the screen's picture (the same drawing at the same width), in page order, at most 400.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "DesignScreenElements".
+ */
+export interface DesignScreenElements {
+    readonly name: string;
+    readonly revision: number;
+    readonly screenId: string;
+    readonly width: number;
+    readonly height: number;
+    /**
+     * @maxItems 400
+     */
+    readonly elements: readonly PointableElement[];
+}
+/**
+ * ADR-498: the running app's page drawn once in the packaged browser at the Preview's width: its path inside the Preview, the picture, and the elements a person can point at in it. It is the page as it loads at that address, not the live state of the person's view.
+ *
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "PreviewSnapshot".
+ */
+export interface PreviewSnapshot {
+    readonly path: string;
+    readonly width: number;
+    readonly height: number;
+    /**
+     * The picture as a PNG in base64.
+     */
+    readonly image: string;
+    /**
+     * @maxItems 400
+     */
+    readonly elements: readonly PointableElement[];
 }
 /**
  * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema

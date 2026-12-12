@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { writeCodexLauncher } from "./acp-adapter-profiles.js";
-import { Operation, SIGN_IN_METHODS, signIn, signOut } from "./agent-sign-in.js";
+import { expectedSignInMethod, Operation, signIn, signOut } from "./agent-sign-in.js";
 
 const PROTOCOL_VERSION = "orchestra.acp-runtime-host.v1";
 const MAX_FRAME_BYTES = 256 * 1024;
@@ -25,8 +25,11 @@ async function main() {
   const agent = process.env.ORCHESTRA_ACP_AGENT;
   const adapterEntry = process.env.ORCHESTRA_ACP_ADAPTER_ENTRY;
   const stateDir = process.env.ORCHESTRA_ACP_STATE_DIR;
-  const configured = SIGN_IN_METHODS[agent] !== undefined && typeof adapterEntry === "string" && isAbsolute(adapterEntry) &&
-    typeof stateDir === "string" && isAbsolute(stateDir);
+  // ADR-496: a separate account signs in with its own method, in its own absolute Claude Code folder.
+  const account = process.env.ORCHESTRA_ACP_SIGN_IN_ACCOUNT || undefined;
+  const configured = expectedSignInMethod(agent, account) !== undefined && typeof adapterEntry === "string" && isAbsolute(adapterEntry) &&
+    typeof stateDir === "string" && isAbsolute(stateDir) &&
+    (account === undefined || (typeof process.env.CLAUDE_CONFIG_DIR === "string" && isAbsolute(process.env.CLAUDE_CONFIG_DIR)));
   let operation;
   let closing = false;
   const send = (frame) => process.stdout.write(`${JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ...frame })}\n`);
@@ -53,7 +56,7 @@ async function main() {
     if (operation !== undefined) throw coded("AGENT_SIGN_IN_BUSY");
     operation = new Operation();
     try {
-      const input = { agent, adapterEntry, environment: await environment(), operation };
+      const input = { agent, account, adapterEntry, environment: await environment(), operation };
       return method === "auth.signIn" ? await signIn(input) : await signOut(input);
     } finally {
       operation = undefined;

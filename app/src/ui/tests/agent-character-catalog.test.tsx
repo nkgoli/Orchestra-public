@@ -10,7 +10,8 @@ import {
 } from "../agent-character-catalog.js";
 import { FactoryWorkspaceDialogs } from "../FactoryWorkspaceDialogs.js";
 import { FactoryTeamSetup } from "../FactoryTeamSetup.js";
-import { simpleTeam } from "../../core/project-team.js";
+import { selectManager, simpleTeam } from "../../core/project-team.js";
+import { parseWorkspaceTeam } from "@orchestra/schemas/wire/records";
 import { assertUICase } from "../../tests/scenario-case.js";
 
 let container: HTMLDivElement;
@@ -188,6 +189,57 @@ it("UI-157/NFR-MNT-001: agent-character-catalog scenario", async () => {
         expect(container.textContent).not.toContain("Delegate only");
         expect(container.textContent).not.toContain("Agent merges");
         expect(container.querySelector<HTMLTextAreaElement>("textarea[aria-label='Profile instructions']")!.value).toBe("Cite paths.");
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("ADR-499: a subagent profile's Role is Any work, Designer or Code reviewer; the Agent's profile has none", () => {
+        const onEditorChange = vi.fn();
+        const editor = { mode: "editConsultant" as const, agentId: "dev", name: "Dev", role: "Consultant", color: "#f49a91" };
+        const render = (shown: typeof editor & { readonly teamRole?: "designer" | "reviewer" }) => act(() => {
+          root.render(
+            <FactoryWorkspaceDialogs editor={shown} projectEditor={undefined} connectingAgent={undefined} autonomousObservations={[]}
+              connectionStatus="" onEditorChange={onEditorChange} onProjectEditorChange={() => undefined} onSaveEditor={() => undefined}
+              onSaveProject={() => undefined} onCloseEditor={() => undefined} onCloseProject={() => undefined}
+              onCloseConnection={() => undefined} onConnectManaged={() => undefined} />,
+          );
+        });
+        render({ ...editor, teamRole: "designer" });
+        const select = container.querySelector<HTMLSelectElement>("select[aria-label='Role']")!;
+        expect([...select.options].map(({ value, textContent }) => [value, textContent])).toEqual([["", "Any work"], ["designer", "Designer"],
+          ["reviewer", "Code reviewer"]]);
+        expect(select.value).toBe("designer");
+        act(() => {
+          select.value = "reviewer";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(onEditorChange).toHaveBeenLastCalledWith({ ...editor, teamRole: "reviewer" });
+        act(() => {
+          select.value = "";
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        expect(onEditorChange.mock.calls.at(-1)![0].teamRole).toBeUndefined();
+        render({ ...editor, mode: "editManager" as never, role: "Manager" });
+        expect(container.querySelector("select[aria-label='Role']")).toBeNull();
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("ADR-499: Team setup shows each profile's role beside its name, and a profile made the Agent leaves its role", () => {
+        const lead = { id: "lead", name: "Lead", role: "Manager", color: "#f49a91" };
+        const dev = { id: "dev", name: "Dev", role: "Consultant", color: "#7ea8ee", teamRole: "designer" as const };
+        const qa = { id: "qa", name: "Quinn", role: "Consultant", color: "#7ea8ee", teamRole: "reviewer" as const };
+        act(() => {
+          root.render(
+            <FactoryTeamSetup manager={lead} consultants={[dev, qa]} workspaceLaunched={false} teamStatus=""
+              onAddManager={() => undefined} onAddConsultant={() => undefined} onConnect={() => undefined}
+              onEditManager={() => undefined} onEditConsultant={() => undefined} onRemove={() => undefined}
+              onMakeManager={() => undefined} onLaunch={() => undefined} />,
+          );
+        });
+        expect([...container.querySelectorAll(".team-profile-row__team-role")].map(({ textContent }) => textContent)).toEqual(["Designer", "Code reviewer"]);
+        expect(container.querySelector("article[aria-label='Subagent profile, Designer, Dev']")).not.toBeNull();
+        const promoted = selectManager({ manager: lead, consultants: [dev, qa] }, "dev");
+        expect(promoted.manager).toEqual({ id: "dev", name: "Dev", role: "Manager", color: "#7ea8ee" });
+        expect(promoted.consultants.map(({ id, teamRole }) => [id, teamRole])).toEqual([["lead", undefined], ["qa", "reviewer"]]);
+        expect(parseWorkspaceTeam({ manager: lead, consultants: [dev] }).consultants[0]?.teamRole).toBe("designer");
+        expect(() => parseWorkspaceTeam({ manager: lead, consultants: [{ ...dev, teamRole: "manager" }] })).toThrow("PROJECT_REGISTRY_RESPONSE_INVALID");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("ADR-356: one way of working, so the Agents screen has no Conserve tokens setting and a save drops the retired settings", () => {

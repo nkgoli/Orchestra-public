@@ -55,6 +55,7 @@ export function useTeamEditor(
       role: mode === "addManager" || mode === "editManager" ? "Manager" : "Consultant",
       color: agent?.color ?? character.color,
       ...(agent?.roleInstructions === undefined ? {} : { roleInstructions: agent.roleInstructions }),
+      ...(agent?.teamRole === undefined ? {} : { teamRole: agent.teamRole }),
     });
   };
 
@@ -65,7 +66,7 @@ export function useTeamEditor(
     if (name.length === 0) return;
     const isManager = editor.mode === "addManager" || editor.mode === "editManager";
     const existing = [team.manager, ...team.consultants].find((agent) => agent?.id === editor.agentId);
-    const { roleInstructions: _instructions, ...kept } = existing ?? {};
+    const { roleInstructions: _instructions, teamRole: _teamRole, ...kept } = existing ?? {};
     const roleInstructions = editor.roleInstructions?.trim();
     const agent: WorkspaceAgent = {
       ...kept,
@@ -74,6 +75,8 @@ export function useTeamEditor(
       role: isManager ? "Manager" : "Consultant",
       color: editor.color,
       ...(roleInstructions ? { roleInstructions } : {}),
+      // ADR-499: only a subagent profile has a role.
+      ...(!isManager && editor.teamRole !== undefined ? { teamRole: editor.teamRole } : {}),
     };
     let next: ProjectWorkspaceTeam;
     if (editor.mode === "addManager") {

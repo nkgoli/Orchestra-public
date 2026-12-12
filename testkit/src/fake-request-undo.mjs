@@ -8,6 +8,13 @@ export class FakeRequestUndoGit {
   constructor(context) { this.snapshot = structuredClone(context); }
   /** Return the detached request context without observing Git. */
   context = async () => structuredClone(this.snapshot);
+  /** ADR-497: the Task contexts asked for, as [workItemId, keepCandidateId]. */
+  taskCalls = [];
+  /** ADR-497: a Task's context; the scripted `taskSnapshot` when set, else the request's snapshot. */
+  taskContext = async (_projectId, workItemId, keepCandidateId) => {
+    this.taskCalls.push([workItemId, keepCandidateId]);
+    return structuredClone(this.taskSnapshot ?? this.snapshot);
+  };
   /** Await the pre-revert hook and the authority guard, then apply a scripted undo commit or refusal. */
   revert = async (operation, validate) => {
     this.calls.push(structuredClone(operation));

@@ -31,6 +31,7 @@ import { DESIGN_SCREEN_LIMITS, DesignScreenBar } from "./DesignScreenBar.js";
 import { useDesignPictures } from "./use-design-pictures.js";
 import { DesignLookPanel } from "./DesignLookPanel.js";
 import { DesignHtmlView } from "./DesignHtmlView.js";
+import { pointedElement, pointedElementLabel, type PointableElement } from "../core/pointing.js";
 import { flowStarter } from "./flow-steps.js";
 import "./design-workspace.css";
 
@@ -227,6 +228,8 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
       images: async (...args) => (await load()).images!(...args),
       viewLink: async (...args) => (await load()).viewLink!(...args),
       screenImage: async (...args) => (await load()).screenImage!(...args),
+      // ADR-498: an HTML screen's elements to point at.
+      screenElements: async (...args) => (await load()).screenElements!(...args),
       // ADR-484: Design mode's Themes.
       themes: async (...args) => (await load()).themes!(...args),
       applyTheme: async (...args) => (await load()).applyTheme!(...args),
@@ -284,13 +287,19 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
   const screenImage = useMemo(() => client?.screenImage === undefined || openedName === undefined ? undefined
     : (request: { readonly revision: number; readonly screen: string }, signal: AbortSignal) => client.screenImage!(projectId, openedName, request, signal),
   [client, projectId, openedName]);
+  // ADR-498: an HTML screen's elements to point at, placed on its picture; the element pointed at names the next message.
+  const screenElements = useMemo(() => client?.screenElements === undefined || openedName === undefined ? undefined
+    : (request: { readonly revision: number; readonly screen: string }, signal: AbortSignal) => client.screenElements!(projectId, openedName, request, signal),
+  [client, projectId, openedName]);
+  const [pointing, setPointing] = useState(false);
+  const [pointed, setPointed] = useState<{ readonly key: string; readonly element: PointableElement }>();
   // ADR-389: Click through follows links between screens, read only, and the screens it came from lead back.
   // ADR-402: every design opens in it, so the canvas shows what the Agent made; turning it off brings the editing tools.
   const [clickThrough, setClickThrough] = useState(true);
   const [trail, setTrail] = useState<readonly string[]>([]);
   // ADR-402: the device the human previews the design's screens on, until another design opens; it changes nothing saved.
   const [previewDevice, setPreviewDevice] = useState<DesignPreviewDevice>();
-  useEffect(() => { setClickThrough(true); setTrail([]); setPreviewDevice(undefined); }, [openedName]);
+  useEffect(() => { setClickThrough(true); setTrail([]); setPreviewDevice(undefined); setPointing(false); setPointed(undefined); }, [openedName]);
   // ADR-389 stage B: a component open in the canvas instead of a screen.
   const [componentId, setComponentId] = useState<string>();
   const reading = useRef<AbortController | undefined>(undefined);
@@ -410,18 +419,22 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
   // While a component is open, it names the design and the screen last shown, without a block; ADR-402: a block is chosen only while editing.
   const blockInView = clickThrough || component !== undefined || screen === undefined || selectedBlock === undefined ? undefined
     : designScreenParts(screen).map((blocks) => findBlock(blocks, selectedBlock)).find((block) => block !== undefined);
+  // ADR-498: the element pointed at on this screen of this revision, if any; another screen or revision lets it go.
+  const pointedHere = pointed !== undefined && opened !== undefined && screen !== undefined
+    && pointed.key === `${opened.view.name}@${opened.view.revision}#${screen.id}` ? pointed.element : undefined;
   const prepare = useRef<DesignInView["prepare"]>(async () => ({ refused: "Open a design first." }));
   prepare.current = async () => {
     if (!editable || opened === undefined || screen === undefined) return { refused: "Open the latest revision of a design to talk about it." };
-    const block = blockInView === undefined ? {} : { blockId: blockInView.props.id };
+    const block = blockInView === undefined ? pointedHere === undefined ? {} : { element: pointedElement(pointedHere) } : { blockId: blockInView.props.id };
     if (draft === undefined) return { focus: { name: opened.view.name, revision: opened.view.revision, screenId: screen.id, ...block } };
     const saved = await save();
     return typeof saved === "string" ? { refused: `Your design edits were not saved, so the Agent can't see them yet. ${saved}` }
       : { focus: { name: saved.name, revision: saved.revision, screenId: screen.id, ...block } };
   };
-  const inViewKey = editable && opened !== undefined && screen !== undefined ? `${opened.view.name}:${screen.id}` : undefined;
-  const inViewLabel = inViewKey === undefined ? undefined : `${document!.title} › ${screen!.title}${blockInView === undefined ? ""
-    : ` › ${DESIGN_BLOCKS[blockInView.type].label} ${blockInView.props.id}`}`;
+  const inViewKey = editable && opened !== undefined && screen !== undefined
+    ? `${opened.view.name}:${screen.id}${pointedHere === undefined ? "" : `:${pointedHere.path}`}` : undefined;
+  const inViewLabel = inViewKey === undefined ? undefined : `${document!.title} › ${screen!.title}${blockInView !== undefined
+    ? ` › ${DESIGN_BLOCKS[blockInView.type].label} ${blockInView.props.id}` : pointedHere !== undefined ? ` › ${pointedElementLabel(pointedHere)}` : ""}`;
   useEffect(() => {
     onDesignInView?.(inViewKey === undefined || inViewLabel === undefined ? undefined : { key: inViewKey, label: inViewLabel, prepare: () => prepare.current() });
   }, [inViewKey, inViewLabel, onDesignInView]);
@@ -700,6 +713,13 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
             {component === undefined && <>
               {clickThrough && trail.length > 0 && <button type="button" className="design-workspace__back" onClick={back}>Back</button>}
               {/* ADR-404: an HTML design always follows its links in the isolated view; ask the Agent to change it. */}
+              {/* ADR-498: point at an element of an HTML screen, then say what to change; the message names it for the Agent. */}
+              {html && editable && screenElements !== undefined && screenImage !== undefined && (
+                <button type="button" className="design-workspace__point" aria-pressed={pointing}
+                  title={pointing ? "Back to the live design; the element you pointed at stays named in the message box"
+                    : "Point at a part of this screen, then say what to change in the message box"}
+                  onClick={() => setPointing((on) => !on)}>Point</button>
+              )}
               {html ? <span className="design-workspace__html" title="Written in HTML and CSS and shown in an isolated view. Ask the Agent to change it.">HTML</span> : (
                 <button type="button" className="design-workspace__follow" aria-pressed={clickThrough}
                   title={clickThrough ? "Links go to the screens they name. Turn this off to edit the screen yourself." : "Follow the links between screens, as a person would"}
@@ -750,7 +770,11 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
           <DesignHtmlView projectId={projectId} name={opened.view.name} revision={opened.view.revision} screen={screen} device={device}
             {...(viewLink === undefined ? {} : { link: viewLink })} {...(screenImage === undefined ? {} : { image: screenImage })}
             {...(designView === undefined ? {} : { webview: designView })} obscured={obscured || themesOpen || creating !== undefined} dockHidden={dock.hidden}
-            onFollow={followed} />
+            onFollow={followed}
+            {...(screenElements === undefined || !editable ? {} : { elements: screenElements, pointing, pointed: pointedHere?.path,
+              onPoint: (element: PointableElement | undefined) => setPointed(element === undefined ? undefined
+                : { key: `${opened.view.name}@${opened.view.revision}#${screen.id}`, element }),
+              onPointDone: () => setPointing(false) })} />
         ) : <Suspense fallback={<p className="workspace-tabs__state" role="status">Opening the canvas…</p>}>
           {component !== undefined ? (
             <DesignCanvas key={`${opened.view.name}:${opened.view.revision}:${opened.latest}:component:${component.id}:${canvasVisit}`}

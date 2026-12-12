@@ -7,7 +7,7 @@ import type {
 import { CollaborationServiceError } from "../application/index.js";
 import { ADJUSTABLE_LIMITS, ChannelInvariantError } from "../domain/index.js";
 import { parseAgentMentions, parseHumanChatCommand, parseNewHumanChatCommand, type AgentMention, type HumanChatCommand } from "../domain/index.js";
-import { parseAgentInputIntent, parseProjectDesignFocus, type ProjectDesignFocus } from "../domain/index.js";
+import { parseAgentInputIntent, parseProjectDesignFocus, parseProjectPreviewFocus, type ProjectDesignFocus, type ProjectPreviewFocus } from "../domain/index.js";
 import type { AgentInputIntent } from "@orchestra/schemas/wire";
 
 const MAX_MESSAGE_APPEND_ATTEMPTS = 4;
@@ -32,6 +32,8 @@ export interface CollaborationRouteDependencies {
     readonly agentInput?: AgentInputIntent;
     /** ADR-360 step 2: the design in view, checked against the project's designs. */
     readonly design?: ProjectDesignFocus;
+    /** ADR-498: the running app's page in the Preview and the element pointed at in it. */
+    readonly preview?: ProjectPreviewFocus;
   }) => Promise<void>;
   /**
    * Optional post-commit delivery hook. The route commits the source message
@@ -51,6 +53,7 @@ export interface CollaborationRouteDependencies {
     readonly humanCommand?: HumanChatCommand;
     readonly agentInput?: AgentInputIntent;
     readonly design?: ProjectDesignFocus;
+    readonly preview?: ProjectPreviewFocus;
     readonly attachments?: readonly {
       readonly attachmentId: string;
       readonly versionId: string;
@@ -91,25 +94,29 @@ export function registerCollaborationRoutes(
     const body = object(request.body);
     exactOptionalKeys(
       body,
-      ["projectId", "expectedVersion", "content", "attachmentIds", "idempotencyKey", "mentions", "humanCommand", "agentInput", "design"],
-      ["content", "attachmentIds", "mentions", "humanCommand", "agentInput", "design"],
+      ["projectId", "expectedVersion", "content", "attachmentIds", "idempotencyKey", "mentions", "humanCommand", "agentInput", "design", "preview"],
+      ["content", "attachmentIds", "mentions", "humanCommand", "agentInput", "design", "preview"],
     );
     const authority = await authorize(request, dependencies, identifier(body["projectId"]));
     const channelId = identifier(params["channelId"]);
-    let humanMetadata: { mentions?: readonly AgentMention[]; humanCommand?: HumanChatCommand; agentInput?: AgentInputIntent; design?: ProjectDesignFocus };
+    let humanMetadata: { mentions?: readonly AgentMention[]; humanCommand?: HumanChatCommand; agentInput?: AgentInputIntent; design?: ProjectDesignFocus;
+      preview?: ProjectPreviewFocus };
     try {
       humanMetadata = {
         ...(body.mentions === undefined ? {} : { mentions: parseAgentMentions(body.mentions, String(body.content ?? "")) }),
         ...(body.humanCommand === undefined ? {} : { humanCommand: parseHumanChatCommand(body.humanCommand) }),
         ...(body.agentInput === undefined ? {} : { agentInput: parseAgentInputIntent(body.agentInput) }),
         ...(body.design === undefined ? {} : { design: parseProjectDesignFocus(body.design) }),
+        ...(body.preview === undefined ? {} : { preview: parseProjectPreviewFocus(body.preview) }),
       };
       if (humanMetadata.agentInput !== undefined && humanMetadata.humanCommand !== undefined) throw invalid();
       // ADR-360 step 2: the design in view goes to the Agent, never with a direct Task command.
       if (humanMetadata.design !== undefined && humanMetadata.humanCommand !== undefined) throw invalid();
+      // ADR-498: so does the Preview's pointed element, and a message names a design or a Preview page, not both.
+      if (humanMetadata.preview !== undefined && (humanMetadata.humanCommand !== undefined || humanMetadata.design !== undefined)) throw invalid();
     } catch { throw invalid(); }
     if (humanMetadata.mentions !== undefined || humanMetadata.humanCommand !== undefined || humanMetadata.agentInput !== undefined ||
-      humanMetadata.design !== undefined) {
+      humanMetadata.design !== undefined || humanMetadata.preview !== undefined) {
       if (dependencies.validateHumanMessage === undefined) throw invalid();
       await dependencies.validateHumanMessage({ projectId: authority.projectId, channelId, ...humanMetadata });
     }
@@ -149,6 +156,7 @@ export function registerCollaborationRoutes(
         ...(committed.humanCommand === undefined ? {} : { humanCommand: committed.humanCommand }),
         ...(committed.agentInput === undefined ? {} : { agentInput: committed.agentInput }),
         ...(committed.design === undefined ? {} : { design: committed.design }),
+        ...(committed.preview === undefined ? {} : { preview: committed.preview }),
         ...(committed.body === undefined
           ? {}
           : { content: committed.body }),

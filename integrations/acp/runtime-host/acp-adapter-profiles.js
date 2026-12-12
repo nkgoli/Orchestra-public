@@ -152,6 +152,8 @@ export const ACP_ADAPTER_PROFILES = Object.freeze({
       toAdapter: withClaudeSessionOptions,
       // Claude reports the whole turn, its Task subagents included, in its prompt result.
       promptUsage: (_sessionId, result) => claudePromptUsage(result),
+      // ADR-496: a Claude plan's usage windows ride on its usage updates; the host passes them to the service.
+      planUsage: claudePlanUsageReport,
     }),
   }),
   codex: Object.freeze({
@@ -483,9 +485,10 @@ export function adapterContractViolations(adapters) {
  * (`_meta.usage`, where ACPX reads them), so only this profile's count remains;
  * `compaction: false` leaves out the native compaction extension (ADR-330).
  */
-function usageStream({ toAdapter, requestUsage, promptUsage, adapterCounts = true, compaction = true, typedSessionFailures = false }) {
+function usageStream({ toAdapter, requestUsage, promptUsage, planUsage, adapterCounts = true, compaction = true, typedSessionFailures = false }) {
   const prompts = new Map();
   const context = new Map();
+  let planUsageReports = 0;
   return {
     /** Rewrite a client-to-adapter line and remember prompt request IDs. */
     toAdapter(line) {
@@ -510,9 +513,12 @@ function usageStream({ toAdapter, requestUsage, promptUsage, adapterCounts = tru
         const { usage: adapterUsage, ...ownMeta } = meta;
         const dropped = !adapterCounts && adapterUsage !== undefined;
         const usage = requestUsage?.(sessionId);
-        if (!hasTokens(usage) && !dropped) return [line];
+        // ADR-496: ACPX keeps only a usage update's counts, so the plan's windows travel as a private status line after it.
+        const plan = planUsage?.(meta);
+        const planLines = plan === undefined ? [] : [planUsageLine(sessionId, plan, ++planUsageReports)];
+        if (!hasTokens(usage) && !dropped) return [line, ...planLines];
         return [JSON.stringify({ ...message, params: { ...message.params, update: { ...update,
-          _meta: { ...(dropped ? ownMeta : meta), ...(hasTokens(usage) ? { usage } : {}) } } } })];
+          _meta: { ...(dropped ? ownMeta : meta), ...(hasTokens(usage) ? { usage } : {}) } } } }), ...planLines];
       }
       const key = message.id === undefined ? undefined : JSON.stringify(message.id);
       if (key !== undefined && prompts.has(key) && message.method === undefined) {
@@ -537,6 +543,59 @@ function usageStream({ toAdapter, requestUsage, promptUsage, adapterCounts = tru
       return [line];
     },
   };
+}
+
+/** ADR-496: Claude's plan windows by the names Orchestra shows; a week that includes extra usage is still the week. */
+const CLAUDE_PLAN_WINDOWS = Object.freeze({
+  five_hour: "fiveHour",
+  seven_day: "weekly",
+  seven_day_overage_included: "weekly",
+  seven_day_opus: "weeklyOpus",
+  seven_day_sonnet: "weeklySonnet",
+  overage: "extraUsage",
+});
+const CLAUDE_PLAN_STATES = Object.freeze({ allowed: "allowed", allowed_warning: "warning", rejected: "limited" });
+
+/**
+ * ADR-496: the plan usage Claude Code put on a usage update (`_claude/rateLimit`, sent only on a Claude plan), reduced to
+ * the window it names, how much of it is used, when it resets and whether extra usage is in use. Nothing else is kept.
+ */
+export function claudePlanUsageReport(meta) {
+  const info = isRecord(meta) ? meta["_claude/rateLimit"] : undefined;
+  if (!isRecord(info)) return undefined;
+  const kind = Object.hasOwn(CLAUDE_PLAN_WINDOWS, info.rateLimitType) ? CLAUDE_PLAN_WINDOWS[info.rateLimitType] : undefined;
+  const state = Object.hasOwn(CLAUDE_PLAN_STATES, info.status) ? CLAUDE_PLAN_STATES[info.status] : undefined;
+  const usedPercent = planPercent(info.utilization);
+  const resetsAt = epochIso(info.resetsAt);
+  const extra = [info.isUsingOverage, info.overageInUse].filter((value) => typeof value === "boolean");
+  const windows = kind === undefined || (usedPercent === undefined && state === undefined) ? [] : [{
+    kind,
+    ...(usedPercent === undefined ? {} : { usedPercent }),
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+    ...(state === undefined ? {} : { state }),
+  }];
+  if (windows.length === 0 && extra.length === 0) return undefined;
+  return { windows, ...(extra.length === 0 ? {} : { extraUsageInUse: extra.includes(true) }) };
+}
+
+/** A used share as a whole percent: a fraction up to 1, or a percent up to 100. */
+function planPercent(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) return undefined;
+  return Math.min(100, Math.round(value <= 1 ? value * 100 : value));
+}
+
+/** Seconds or milliseconds since 1970 as an ISO time. */
+function epochIso(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+  const date = new Date(value < 1e12 ? value * 1_000 : value);
+  return Number.isFinite(date.getTime()) && date.getUTCFullYear() < 10_000 ? date.toISOString() : undefined;
+}
+
+/** A finished private tool-shaped line carrying one plan report; the host turns it into a status and forwards nothing else. */
+function planUsageLine(sessionId, report, sequence) {
+  return JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: {
+    sessionUpdate: "tool_call", toolCallId: `orchestra-plan-usage:${sequence}`, kind: "other", title: "Plan usage", status: "completed",
+    rawInput: { orchestraRuntimePhase: "planUsage", planUsage: report } } } });
 }
 
 /** Negotiate only the pinned Codex adapter's supported typed-failure extension, preserving other capabilities. */

@@ -5,10 +5,11 @@ import { type AgentMention, type HumanTaskReply, type HumanChatCommand, type Hum
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import type { useChatAttachments } from "./use-chat-attachments.js";
 import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { usePreviewInView } from "./point-context.js";
 
 /** Keep draft, mentions and reply targets local while submitting typed human commands against current service context. */
 export function useHumanChatComposer({ projectId, commands, chatAttachments, canSend, projectSuspended, managerCommunicable, activeAgentAttempt, openingDraft,
-  design }: {
+  design: designInCanvas }: {
   readonly projectId: string;
   readonly openingDraft?: HumanChatDraftSource;
   readonly commands: Pick<ProjectCockpitCommands, "sendMessage" | "humanProjectCommands">;
@@ -20,6 +21,9 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
   /** ADR-360 step 2: the design in view in Design mode, which a message to the Agent names unless the human leaves it out. */
   readonly design?: import("../core/project-designs.js").DesignInView | undefined;
 }) {
+  // ADR-498: with no design in view, the element pointed at in the running app's Preview names the message instead.
+  const previewInView = usePreviewInView();
+  const design = designInCanvas ?? previewInView;
   const [draftSource] = useState(() => openingDraft ?? createHumanChatDraft());
   /** Programmatic starters replace the local draft without rerendering the project tree. */
   const setDraft = (value: string) => draftSource.change(value);
@@ -66,7 +70,8 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
       finally { busy.current = false; setSending(false); }
       if ("refused" in prepared) { if (sameDraft()) setComposerFailure(prepared.refused); return; }
       if (!sameDraft() || !current.current.canSend || current.current.projectSuspended) return;
-      metadata = { ...metadata, design: prepared.focus };
+      // ADR-498: the Preview names the running app's page and the element pointed at instead of a design.
+      metadata = "preview" in prepared ? { ...metadata, preview: prepared.preview } : { ...metadata, design: prepared.focus };
     }
     if (replyTo === undefined) {
       const fingerprint = JSON.stringify([projectId, message, chatAttachments.pending.map(({ attachmentId }) => attachmentId), metadata]);
@@ -158,7 +163,7 @@ export function useHumanChatComposer({ projectId, commands, chatAttachments, can
     composerFailure, sending, replyTo, onCancelReply: () => replyToTask(undefined),
     // ADR-360 step 2: a reply to a Task goes to its subagent, so it names no design.
     designInView: design === undefined || replyTo !== undefined ? undefined : { label: design.label, included: designIncluded,
-      onToggle: () => setDesignLeftOut(designIncluded ? design.key : undefined) },
+      onToggle: () => setDesignLeftOut(designIncluded ? design.key : undefined), ...(design.subject === undefined ? {} : { subject: design.subject }) },
     onDraftChange: (value: string, mentions: readonly AgentMention[] = []) => { draftSource.change(value, mentions); setComposerFailure(undefined); },
     onSubmit: () => void submitMessage(),
     onStopAndRedirect: activeAgentAttempt === undefined ? undefined : () => void submitMessage("redirect"),

@@ -8,6 +8,8 @@ import { join, resolve } from "node:path";
 import {
   ManagedAcpRuntimeHostSupervisor,
   acpTurnLimits,
+  claudeApiConfigDirectory,
+  claudeBillingEnvironment,
   managedAcpRuntimeEnvironment,
 } from "../../../../dist/infrastructure/runtime/index.js";
 import { managedOpenCodeAdapterEntry, openCodeOwnConfigDirectory, runtimeHostLimits } from "../../../../dist/infrastructure/runtime/managed-acp-runtime-host.js";
@@ -190,6 +192,35 @@ export async function verifyContract() {
       assert.equal(own.OPENCODE_CONFIG_DIR, join(root, "attempt", "opencode", "config", "opencode"));
       assert.equal((await launch({})).ORCHESTRA_OPENCODE_OWN_CONFIG_DIR, undefined, "no known home folder, no own configuration");
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  await assertContractCase("ADR-496/FR-RUNTIME-002: a Claude Code profile's billing reaches Claude Code as its own sign-in folder or cloud names, never a key", () => {
+    const parent = { PATH: "/usr/bin", USERPROFILE: "/home/person", ANTHROPIC_API_KEY: "sk-ant-secret", AWS_SECRET_ACCESS_KEY: "aws-secret",
+      CLAUDE_CONFIG_DIR: "/elsewhere" };
+    const apiFolder = claudeApiConfigDirectory("/data");
+    assert.equal(apiFolder, join("/data", "claude-accounts", "anthropic-api"));
+    const usual = managedAcpRuntimeEnvironment(parent, false, { claudeCodeExecutable: "/bin/claude" });
+    assert.equal(usual.CLAUDE_CONFIG_DIR, undefined, "the usual sign-in keeps Claude Code's own folder");
+    assert.deepEqual(managedAcpRuntimeEnvironment(parent, false, { claudeCodeExecutable: "/bin/claude", claudeBilling: { kind: "subscription" },
+      claudeApiConfigDirectory: apiFolder }), usual, "naming the usual sign-in adds nothing");
+    const api = managedAcpRuntimeEnvironment(parent, false, { claudeCodeExecutable: "/bin/claude", claudeBilling: { kind: "anthropicApi" },
+      claudeApiConfigDirectory: apiFolder });
+    assert.equal(api.CLAUDE_CONFIG_DIR, apiFolder);
+    const bedrock = managedAcpRuntimeEnvironment(parent, false, { claudeCodeExecutable: "/bin/claude",
+      claudeBilling: { kind: "bedrock", region: "us-east-1", awsProfile: "work" } });
+    assert.deepEqual([bedrock.CLAUDE_CODE_USE_BEDROCK, bedrock.AWS_REGION, bedrock.AWS_PROFILE], ["1", "us-east-1", "work"]);
+    const vertex = managedAcpRuntimeEnvironment(parent, false, { claudeCodeExecutable: "/bin/claude",
+      claudeBilling: { kind: "vertex", region: "us-east5", projectId: "acme-ai-prod" } });
+    assert.deepEqual([vertex.CLAUDE_CODE_USE_VERTEX, vertex.CLOUD_ML_REGION, vertex.ANTHROPIC_VERTEX_PROJECT_ID], ["1", "us-east5", "acme-ai-prod"]);
+    for (const environment of [usual, api, bedrock, vertex]) {
+      assert.equal(environment.ANTHROPIC_API_KEY, undefined, "no key crosses");
+      assert.equal(environment.AWS_SECRET_ACCESS_KEY, undefined);
+      assert.equal(environment.USERPROFILE, "/home/person", "the person's own credentials stay findable in their home folder");
+    }
+    assert.throws(() => managedAcpRuntimeEnvironment(parent, false, { codexExecutable: "/bin/codex", claudeBilling: { kind: "anthropicApi" },
+      claudeApiConfigDirectory: apiFolder }), /ACP_RUNTIME_BILLING_INVALID/, "billing belongs to Claude Code alone");
+    assert.throws(() => claudeBillingEnvironment("claude", { kind: "anthropicApi" }, "relative"), /ACP_RUNTIME_BILLING_INVALID/);
+    assert.throws(() => claudeBillingEnvironment("claude", { kind: "bedrock", region: "us-east-1", secret: "x" }, undefined),
+      /ACP_RUNTIME_BILLING_INVALID/);
   });
   await assertContractCase("P10DUALAGENTBR-01/FR-RUNTIME-008: human session catalog flag crosses only an admitted Manager environment", () => {
     const parent = { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "token",

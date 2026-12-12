@@ -89,6 +89,8 @@ export type { CompositeAgentBackendOptions } from "./composite-agent-backend.js"
 export {
   ManagedAcpRuntimeHostSupervisor,
   managedAcpRuntimeEnvironment,
+  claudeApiConfigDirectory,
+  claudeBillingEnvironment,
 } from "./managed-acp-runtime-host.js";
 export type {
   ManagedAcpRuntimeHostLease,

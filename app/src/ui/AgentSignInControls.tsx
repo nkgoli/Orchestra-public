@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 
-import type { ProviderAccountClientPort } from "../client/provider-accounts.js";
+import type { AgentSignInAccount, ProviderAccountClientPort } from "../client/provider-accounts.js";
 import { ServiceRequestError } from "../client/service-request-error.js";
 import {
   AGENT_SIGN_IN_FAILURE_MESSAGES,
@@ -20,15 +20,18 @@ export interface AgentSignInControlsProps {
   readonly busy: boolean;
   readonly onBusy: (busy: boolean) => void;
   readonly onChange: (projection: ProviderAccountProjection) => void;
+  /** ADR-496: address the agent's separate account (Claude Code's Anthropic API sign-in) instead of its usual one. */
+  readonly account?: AgentSignInAccount;
 }
 
 /** Render the agent's sign-in state and its one action; nothing renders for an agent without connector sign-in. */
-export function AgentSignInControls({ runtime, client, busy, onBusy, onChange }: AgentSignInControlsProps) {
+export function AgentSignInControls({ runtime, client, busy, onBusy, onChange, account }: AgentSignInControlsProps) {
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const [failure, setFailure] = useState<string>();
-  const signIn = runtime.signIn;
+  const signIn = account === undefined ? runtime.signIn : runtime.apiAccount?.signIn;
   if (signIn === undefined) return null;
-  const name = runtime.displayName;
+  const name = account === undefined ? runtime.displayName : "the Anthropic API account";
+  const title = account === undefined ? name : "Anthropic API account";
 
   /** Send one action and adopt the saved projection it returns; a refusal says what happened without codes. */
   const send = async (action: (() => Promise<ProviderAccountProjection>) | undefined) => {
@@ -53,7 +56,7 @@ export function AgentSignInControls({ runtime, client, busy, onBusy, onChange }:
   const signOut = client.signOutAgent?.bind(client);
 
   return (
-    <div className="factory-settings__provider-actions" aria-label={`${name} sign-in`}>
+    <div className="factory-settings__provider-actions" aria-label={`${title} sign-in`}>
       {signIn.state === "inProgress" && signIn.operation === "signIn" && (
         <p className="factory-settings__provider-status" role="status">
           Finish signing in to {name} in your browser. Orchestra waits up to 15 minutes.
@@ -68,18 +71,24 @@ export function AgentSignInControls({ runtime, client, busy, onBusy, onChange }:
       {failure !== undefined && <p className="factory-settings__provider-status" role="alert">{failure}</p>}
       {signIn.actions.includes("signIn") && begin !== undefined && (
         <button type="button" className="factory-settings__provider-primary" disabled={busy}
-          onClick={() => void send(() => begin(runtime.runtimeKind))}>Sign in</button>
+          onClick={() => void send(() => begin(runtime.runtimeKind, ...(account === undefined ? [] : [account] as const)))}>
+          {account === undefined ? "Sign in" : "Sign in for API billing"}</button>
       )}
       {signIn.actions.includes("cancel") && cancel !== undefined && (
-        <button type="button" disabled={busy} onClick={() => void send(() => cancel(runtime.runtimeKind))}>Cancel sign-in</button>
+        <button type="button" disabled={busy}
+          onClick={() => void send(() => cancel(runtime.runtimeKind, ...(account === undefined ? [] : [account] as const)))}>Cancel sign-in</button>
       )}
       {signIn.actions.includes("signOut") && signOut !== undefined && (confirmingSignOut ? (
         <>
           <p className="factory-settings__provider-status">
-            Sign out of {name} on this computer? Agents that use {name} stop until you sign in again, and {name} is
-            signed out outside Orchestra too.
+            {account === undefined
+              ? <>Sign out of {name} on this computer? Agents that use {name} stop until you sign in again, and {name} is
+                signed out outside Orchestra too.</>
+              : <>Sign out of the Anthropic API account? Profiles billed to the API stop until you sign in again. Your usual
+                Claude Code sign-in stays as it is.</>}
           </p>
-          <button type="button" disabled={busy} onClick={() => void send(() => signOut(runtime.runtimeKind))}>Sign out</button>
+          <button type="button" disabled={busy}
+            onClick={() => void send(() => signOut(runtime.runtimeKind, ...(account === undefined ? [] : [account] as const)))}>Sign out</button>
           <button type="button" disabled={busy} onClick={() => setConfirmingSignOut(false)}>Keep signed in</button>
         </>
       ) : (
