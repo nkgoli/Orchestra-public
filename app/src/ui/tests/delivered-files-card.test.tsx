@@ -231,7 +231,9 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       expect(loadTaskDetail).not.toHaveBeenCalled();
       await act(async () => { container.querySelector<HTMLButtonElement>(".request-results__toggle")!.click(); });
       expect(loadTaskDetail).toHaveBeenCalledTimes(1);
-      await vi.waitFor(() => expect(container.textContent).toContain("Recorded build"));
+      // The Task detail starts a separate lazy import of the Git changes card.
+      await act(async () => { await vi.dynamicImportSettled(); });
+      expect(container.textContent).toContain("Recorded build");
       const press = async (label: string) => {
         const button = [...container.querySelectorAll("button")].find(b => b.textContent === label || b.getAttribute("aria-label") === label);
         expect(button, label).toBeDefined();
