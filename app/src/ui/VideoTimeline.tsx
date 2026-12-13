@@ -16,7 +16,8 @@ type Playback = { duration: number; time: number; seek: (seconds: number) => voi
 const startOf = (board: Storyboard, n: number) => board.durations.slice(0, n).reduce((sum, d) => sum + d, 0);
 
 function frames(seconds: number, fps: number) {
-  return Math.floor(seconds * fps + 1e-6);
+  // Chromium truncates seeks to microseconds. Apply the tolerance in seconds before converting to frames.
+  return Math.floor((seconds + 1e-6) * fps);
 }
 
 /** Frame zero starts the movie. Step within the inspected revision, even when the next cut is reordered. */
