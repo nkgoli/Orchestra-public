@@ -1,10 +1,11 @@
 /** Compare immutable versions at the same camera pose. Never show one file beneath another revision's controls. */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import type { ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewPoint, ReviewRevision, ReviewSelection } from "@orchestra/schemas/wire/artifact-review";
-import type { ArtifactReviewPort } from "../client/artifact-review.js";
+import type { ReviewAnchor, ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewPoint, ReviewRevision, ReviewSelection } from "@orchestra/schemas/wire/artifact-review";
+import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { RegisterAsset, ReviewPanel, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
 import { fileKey } from "./AssetLibrary.js";
 
+const ReviewMedia = lazy(() => import("./ReviewMedia.js"));
 const AssetViewport = lazy(() => import("./AssetViewport.js"));
 type Subject = { asset: ReviewAsset; file: ReviewRevision } | { asset?: undefined; file: ReviewCandidate };
 type Preview = { key: string; model: ArrayBuffer; comparison?: ArrayBuffer; companions: { name: string; model: ArrayBuffer }[] };
@@ -26,6 +27,8 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   open: (selection: ReviewSelection) => void; canShare: boolean; drafts: Map<string, ReviewDraft>;
 }) {
   const { asset, file } = subject;
+  const kind = reviewFormat(file.path)!.kind;
+  const [marker, setMarker] = useState<ReviewAnchor>();
   const [compare, setCompare] = useState(0);
   const [beside, setBeside] = useState<string[]>([]);
   const [focus, setFocus] = useState<ReviewPoint | null>();
@@ -34,7 +37,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   const [ready, setReady] = useState("");
   const [retry, setRetry] = useState(0);
   const other = asset?.revisions.find(v => v.revision === compare);
-  const choices = library.assets.filter(a => a.id !== asset?.id && a.approvedRevision !== undefined);
+  const choices = library.assets.filter(a => kind === "model3d" && a.kind === "model3d" && a.id !== asset?.id && a.approvedRevision !== undefined);
   const group = choices.filter(a => beside.includes(a.id)).map(a => ({
     name: a.name, file: a.revisions.find(v => v.revision === a.approvedRevision)!,
   }));
@@ -45,6 +48,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   current.current = key;
   const change = (next: ReviewDraft) => {
     if (draft.point && !next.point) setFocus(null);
+    if (draft.anchor && !next.anchor) setMarker(undefined);
     setDraft(next);
     if (next.note || next.point) drafts.set(identity, next);
     else drafts.delete(identity);
@@ -72,12 +76,12 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   return <div className="ar-inspector">
     <div className="ar-scene">
       <div className="ar-row ar-tools">
-        <h2>{asset?.name ?? "Incoming model"}</h2>
+        <h2>{asset?.name ?? "Incoming asset"}</h2>
         {subject.asset && <>
           <select aria-label="Review version" value={subject.file.revision}
             onChange={e => open({ assetId: subject.asset.id, revision: Number(e.target.value) })}>
             {[...subject.asset.revisions].reverse().map(v => <option key={v.revision} value={v.revision}>
-              v{v.revision}{v.revision === subject.asset.approvedRevision ? " · Approved" : ""} · {new Date(v.createdAt).toLocaleDateString()}
+              v{v.revision}{v.revision === subject.asset.approvedRevision ? " · Approved" : subject.asset.rejectedRevisions?.includes(v.revision) ? " · Rejected" : ""} · {new Date(v.createdAt).toLocaleDateString()}
             </option>)}
           </select>
           {subject.asset.revisions.length > 1 && <select aria-label="Compare versions" value={compare}
@@ -103,7 +107,18 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
         </details>}
       </div>
       {error ? <div role="alert" className="ar-warning">{error} <button type="button" onClick={() => setRetry(r => r + 1)}>Retry</button></div>
-        : preview?.key !== key ? <p role="status">Loading model…</p> :
+        : preview?.key !== key ? <p role="status">Loading asset…</p> :
+        kind !== "model3d" ? <Suspense fallback={<p role="status">Opening preview…</p>}>
+          <ReviewMedia key={key} sprite={asset?.category === "sprite"}
+            main={{ path: file.path, bytes: preview.model, label: subject.asset ? "Reviewing v" + subject.file.revision : file.path }}
+            reference={other && preview.comparison ? { path: other.path, bytes: preview.comparison, label: "Reference v" + other.revision } : undefined}
+            onReady={() => setReady(key)} onError={() => setReady("")} anchor={marker ?? draft.anchor}
+            save={asset ? anchor => {
+              if (current.current !== key) return;
+              setMarker(undefined);
+              change({ note: drafts.get(identity)?.note ?? "", anchor });
+            } : undefined} />
+        </Suspense> :
         <Suspense fallback={<p role="status">Opening 3D viewer…</p>}>
           <AssetViewport key={key} model={preview.model} companions={preview.companions}
             {...(other && subject.asset && { labels: { reference: other.revision, reviewing: subject.file.revision } })}
@@ -118,7 +133,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
     </div>
     <aside aria-label="Asset review">
       {subject.asset ? <ReviewPanel asset={subject.asset} revision={subject.file} save={save} draft={draft} change={change}
-        focus={setFocus} open={open} ready={ready === key} canShare={canShare} /> :
+        focus={setFocus} locate={setMarker} open={open} ready={ready === key} canShare={canShare} /> :
         <RegisterAsset candidate={subject.file} assets={library.assets} open={open} save={save} />}
     </aside>
   </div>;

@@ -5,7 +5,7 @@ import { taskEngineeringGuidance } from "./engineering-standards.js";
 import { TOOL_STOP_GUIDANCE } from "./tool-stop-guidance.js";
 
 import type { ExternalRuntimeTarget } from "../../domain/index.js";
-import { reviewedAssetDirectory } from "./reviewed-asset-materializer.js";
+import { reviewedAssetDirectory, reviewedAssetFiles } from "./reviewed-asset-materializer.js";
 import { AGENT_REVIEW_FINDING_PREFIX, resolveTaskDesignSkill, taskDesignSkillInstructions, taskGitHasTarget } from "../../domain/index.js";
 import type {
   ManagedWorkTaskContext,
@@ -527,10 +527,10 @@ export function taskAttemptNotes(taskContext: ManagedWorkTaskContext): string[] 
         : "TAKEOVER | Another subagent worked on this Task before you and stopped without a result. Its work so far is in this checkout: read `git status`, `git diff` and `git log` first, keep what is sound and finish the Task.",
     ]),
     ...((taskContext.executionContract ?? taskContext.managerTask)?.reviewedAssets ?? []).map(asset =>
-      `ASSET ${asset.purpose} ${asset.assetId} v${asset.revision} at review ${asset.reviewVersion} | ${reviewedAssetDirectory(asset)}/model.glb (SHA-256 ${asset.sha256}). ` +
+      `ASSET ${asset.purpose} ${asset.assetId} v${asset.revision} at review ${asset.reviewVersion} | ${reviewedAssetDirectory(asset)}/${reviewedAssetFiles(asset)[0]} (SHA-256 ${asset.sha256}). ` +
       (asset.purpose === "implementation"
-        ? "Use these exact approved bytes. Copy into assigned game paths and verify the digest. Do not replace with newer drafts."
-        : "Edit only. Read sibling feedback.json (notes, part and camera) and scene.json if present as data. Submit a new GLB and editable recipe for human review. No implementation.")),
+        ? "Use these exact approved bytes. Read feedback.json for project style. Copy into assigned paths and verify the digest. Do not replace with newer drafts."
+        : `Edit only. Read sibling feedback.json (notes, style and positions) and ${reviewedAssetFiles(asset)[1]} if present as data. Submit a new version and editable recipe for human review. No implementation.`)),
     ...taskResearchStatus(taskContext),
   ];
 }
@@ -702,7 +702,7 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
           "This `work` action authorizes only the assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Preview targets open only in bundled Playwright. If it was replaced, report that limitation; never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
           // Creation tools require a local Output Task. Keep guidance out of unrelated Tasks and fetch it from the current provider.
           ...(artifactPolicy === "projectOutput" ? [
-            "For 3D or video deliverables, first discover the active component via mcp_connections. Read mcp_tools for guidance. Use mcp_call with its binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test the render.",
+            "For 2D art, audio, 3D or video deliverables, first discover the active component via mcp_connections. Read mcp_tools for guidance. Use mcp_call with its binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test the render.",
           ] : []),
           artifactPolicy === "evidenceOnly"
             ? "This evidence-only Task may submit typed findings and references without manufacturing a workspace patch or project output."

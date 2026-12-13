@@ -10,6 +10,7 @@ import { ManagerHierarchyCommandJournalService, ManagerJiraCommandService, WorkI
   EventStoreWorkItemRelationshipAuthorizer, consultantRelatedWork, flatTaskRequests, flatTaskRequestFor, managerMergeRepairGuidance, managerToolFailure } from "../../../dist/application/index.js";
 import { buildHttpServer, registerManagerMcpRoutes } from "../../../dist/transport/index.js";
 import { buildDiagnosticRecord } from "../../../dist/infrastructure/diagnostics/diagnostic-record.js";
+import { pinReviewedAssets, reviewedAssetDetails } from "../../../dist/application/manager-reviewed-assets.js";
 import { reviewedAssetInput } from "../../../dist/application/reviewed-asset-input.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
 import { ManagerContextBridgeService } from "../../../dist/application/manager-context-bridge-service.js";
@@ -288,6 +289,27 @@ export async function verifyContract() {
       assert.equal(revision.outputRevision, source.outputRevision);
       return recipe;
     })).recipe, "{}");
+  });
+
+  await assertContractCase("A media handoff pins the sealed format, style, approval and feedback at assignment", async () => {
+    const assetId = "aca0664e-7d1c-47d7-9ea2-54e43340be78";
+    const style = { visual: "evening", audio: "bells" };
+    const source = { revision: 1, sha256: digest("chime"), path: "audio/chime/audio.wav", recipe: "audio/chime/audio.json" };
+    const note = { revision: 1, text: "Make this quieter", anchor: { kind: "time", seconds: 1 } };
+    const asset = { id: assetId, kind: "audio", revisions: [source], approvedRevision: 1, feedback: [note] };
+    const snapshot = { version: 3, style, assets: [asset] };
+    const assignment = { action: "work", kind: "design", artifactPolicy: "projectOutput" };
+    const args = { reviewedAssets: [{ assetId, revision: 1 }] };
+    const [pin] = pinReviewedAssets(snapshot, assignment, args);
+    assert.equal(pin.format, "wav");
+    assert.deepEqual(reviewedAssetDetails(snapshot, {}).style, style);
+    assert.deepEqual(reviewedAssetDetails(snapshot, { assetId }).feedback, [note]);
+    const read = async () => ({ sha256: source.sha256, content: Buffer.from("chime") });
+    const delivered = await reviewedAssetInput(snapshot, pin, read);
+    assert.deepEqual(JSON.parse(delivered.feedback).style, style);
+    await assert.rejects(reviewedAssetInput(snapshot, { ...pin, format: "png" }, read), /BINDING_INVALID/u);
+    assert.throws(() => pinReviewedAssets(snapshot, assignment, { reviewedAssets: [{ ...args.reviewedAssets[0], format: "png" }] }));
+    assert.throws(() => pinReviewedAssets({ ...snapshot, assets: [{ ...asset, approvedRevision: undefined }] }, assignment, args));
   });
 
   await assertContractCase("Explicit helper grants follow only the intended Task through dispatch and restart", async () => {

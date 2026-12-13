@@ -51,10 +51,10 @@
 .ar-tile:is(:hover,:focus-within) { border-color: var(--o-accent); }
 .ar-thumb { display: grid; place-items: center; aspect-ratio: 16/10; margin-bottom: 8px; color: var(--o-ink-muted); font-size: 20px;
   background: radial-gradient(ellipse at center, var(--ar-tint),var(--ar-soft)); }
-.ar-thumb img,.ar-snapshot { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.ar-thumb canvas,.ar-snapshot { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
 .ar-snapshot { max-height: 138px; border-radius: 8px; background: var(--ar-soft); }
 .ar-approved { color: var(--ar-green); font-weight: 600; }
-.ar-tile > :is(.ar-approved,.ar-check) { border-top: 1px solid var(--o-line); padding: 10px 14px; font-size: 13px; }
+.ar-tile > :is(.ar-approved,.ar-check,.ar-declined) { border-top: 1px solid var(--o-line); padding: 10px 14px; font-size: 13px; }
 .ar-check { cursor: pointer; flex-wrap: nowrap; }
 .ar-check input { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--o-accent); }
 .ar-batch { padding: 12px; background: var(--ar-tint); border-radius: 12px; }
@@ -82,6 +82,92 @@
 .ar-note p { margin-top: 6px; white-space: pre-wrap; }
 .ar-workspace .ar-form :is(button.ar-anchor,button.ar-link) { padding: 0; min-height: 26px; color: var(--o-accent); border: none; text-align: left; font-size: 13px; }
 .ar-anchor span { display: inline-grid; place-items: center; min-width: 21px; height: 21px; margin-right: 6px; border-radius: 12px; background: var(--o-accent); color: var(--o-bg); }
+.ar-media-tag { display: grid; justify-items: center; gap: 8px; font-size: 13px; letter-spacing: .06em; }
+.ar-media-tag svg { color: var(--o-accent); }
+.ar-declined { color: var(--o-ink-muted); }
+.ar-filters { gap: 4px; }
+.ar-workspace .ar-filters button { padding-inline: 14px; border-radius: 20px; border-color: transparent; }
+.ar-workspace .ar-filters button[aria-pressed=true] {
+  background: var(--ar-tint);
+  border-color: color-mix(in srgb,var(--o-accent) 42%,var(--o-line));
+  color: var(--o-accent);
+  font-weight: 600;
+}
+.ar-style { background: var(--ar-soft); border-radius: 12px; border: 1px solid var(--o-line); }
+.ar-style summary { padding: 12px 16px; font-weight: 600; }
+.ar-style form { padding: 0 16px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px,100%),1fr)); gap: 14px; }
+.ar-style form > div { grid-column: 1 / -1; }
+.ar-style label { display: grid; gap: 6px; font-size: 13px; }
+.ar-style textarea { resize: vertical; width: 100%; }
+.ar-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px,100%),1fr));
+  gap: 16px;
+  padding: 16px;
+  background: var(--ar-soft);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ar-media-pane {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--o-ink);
+}
+.ar-media-pane > strong { font-size: 13px; font-weight: 600; color: var(--o-ink-muted); }
+.ar-media-pane :is(audio,video) { width: 100%; max-height: 62cqh; }
+.ar-media-pane .ar-tools { padding: 0; border: none; }
+.ar-workspace .ar-waveform {
+  display: block;
+  width: 100%;
+  height: 110px;
+  padding: 8px;
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+  cursor: crosshair;
+  background: var(--o-surface);
+  color: var(--o-accent);
+}
+.ar-waveform svg { display: block; width: 100%; height: 100%; }
+.ar-image-window {
+  max-height: 66cqh;
+  overflow: auto;
+  background: var(--o-surface);
+  border: 1px solid var(--o-line);
+  border-radius: 10px;
+}
+.ar-image-window.ar-grid { background: repeating-conic-gradient(#e1e4e7 0 25%,#fff 0 50%) 0 0/24px 24px; }
+.ar-image-window.ar-white { background: white; }
+.ar-image-window.ar-black { background: #15191f; }
+.ar-workspace button.ar-image {
+  display: block;
+  position: relative;
+  max-width: none;
+  margin-inline: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: crosshair;
+  opacity: 1;
+  outline-offset: -3px;
+}
+.ar-workspace button.ar-image:disabled { cursor: default; }
+.ar-image img { display: block; width: 100%; }
+.ar-pin {
+  position: absolute;
+  pointer-events: none;
+  width: 18px;
+  height: 18px;
+  background: var(--o-accent);
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px #202836,0 2px 8px #20283670;
+  transform: translate(-50%, -50%);
+}
 @container (max-width: 810px) {
   .ar-inspector { display: flex; flex-direction: column; flex: 0 0 auto; min-height: auto; }
   .ar-scene { flex: none; min-height: 480px; }

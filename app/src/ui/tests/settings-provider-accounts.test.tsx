@@ -285,7 +285,7 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     };
     await act(async () => root.render(<SettingsMcpConnections client={client} />));
     const list = container.querySelector('[aria-label="Bundled MCP servers"]')!;
-    expect(list.querySelectorAll("li")).toHaveLength(7);
+    expect(list.querySelectorAll("li")).toHaveLength(9);
     const scene = list.querySelector<HTMLButtonElement>('[aria-label="3D Creation MCP"]')!;
     expect(scene.getAttribute("aria-checked")).toBe("false");
     expect(scene.closest("li")?.textContent).toContain("Blender, Godot, Three.js and FFmpeg");
@@ -306,6 +306,12 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     await act(async () => { scene.click(); });
     expect(client.change).toHaveBeenLastCalledWith("bundled:3d-creation", "enable", 1);
     expect(scene.getAttribute("aria-checked")).toBe("true");
+    for (const [name, component] of [["2D Art", "art"], ["Audio", "audio"]]) {
+      const control = list.querySelector<HTMLButtonElement>('[aria-label="' + name + ' Creation MCP"]')!;
+      expect(control.getAttribute("aria-checked")).toBe("false");
+      await act(async () => control.click());
+      expect(client.change).toHaveBeenLastCalledWith("bundled:" + component + "-creation", "enable", expect.any(Number));
+    }
     expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("false");
     expect(client.test).not.toHaveBeenCalled();
     await act(async () => root.render(<div />));
@@ -365,7 +371,7 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
       await act(async () => { selector().value = value; selector().dispatchEvent(new Event("change", { bubbles: true })); });
     };
     await act(async () => root.render(<SettingsMcpConnections client={client} />));
-    expect(container.querySelectorAll('[aria-label="Component providers"] select')).toHaveLength(8);
+    expect(container.querySelectorAll('[aria-label="Component providers"] select')).toHaveLength(10);
     expect(container.querySelector('select[aria-label="Provider for 3D creation"]')).not.toBeNull();
     expect(container.querySelector('select[aria-label="Provider for Project memory"]')).not.toBeNull();
     expect([...selector().options].map(option => option.value)).toEqual(["", provider.id]);

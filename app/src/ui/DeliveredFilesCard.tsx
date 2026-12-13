@@ -1,5 +1,6 @@
 /** Present the service delivery projection as an ordered Output file list with local disclosure controls; Git merge status belongs to the separate candidate view. */
 import { useContext, useId, useState } from "react";
+import { reviewFormat } from "../client/artifact-review.js";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
@@ -75,7 +76,9 @@ export function DeliveredFilesCard({
         <ul>
           {visible.map((path) => {
             const label = displayOutputPath(path);
-            const openFile = review && source && /\.glb$/iu.test(path)
+            const format = reviewFormat(path);
+            // Audio and 3D are available only in the sealed review viewer. The general preview rejects them.
+            const openFile = review && source && (format?.kind === "model3d" || format?.kind === "audio")
               ? () => review({ ...source, path }) : onOpenFile;
             const content = <>
               <FactoryIcon name="file" size={15} />
@@ -87,6 +90,8 @@ export function DeliveredFilesCard({
                   aria-label={`Open ${label}`} onClick={() => openFile(path)}>
                   {content}
                 </button>}
+              {review && source && format && format.kind !== "model3d" && <button type="button" className="delivered-files-card__review"
+                aria-label={"Review " + label} onClick={() => review({ ...source, path })}>Review</button>}
             </li>;
           })}
         </ul>

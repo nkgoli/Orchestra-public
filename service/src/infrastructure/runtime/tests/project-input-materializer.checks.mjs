@@ -30,6 +30,16 @@ export async function verifyContract() {
       await assert.rejects(materializeReviewedAssets(async () => ({ ...files, model: Buffer.from("wrong") }), input), /REVIEWED_ASSET_CHANGED/u);
       await assert.rejects(materializeReviewedAssets(async () => files, { ...input, assets: [{ ...binding, assetId: "../other" }] }),
         /REVIEWED_ASSET_BINDING_INVALID/u);
+      await assert.rejects(materializeReviewedAssets(async () => files, { ...input, assets: [{ ...binding, format: "../escape" }] }), /REVIEWED_ASSET_BINDING_INVALID/u);
+      let ledgerVersion = 20;
+      for (const [format, name, recipe] of [["png", "art.png", "art.json"], ["jpeg", "art.jpeg", "art.json"],
+        ["wav", "audio.wav", "audio.json"], ["ogg", "audio.ogg", "audio.json"], ["mp4", "video.mp4", "storyboard.json"]]) {
+        const item = { ...binding, format, reviewVersion: ++ledgerVersion };
+        await materializeReviewedAssets(async () => files, { ...input, assets: [item] });
+        const dir = join(workspace, reviewedAssetDirectory(item));
+        assert.deepEqual(await readFile(join(dir, name)), files.model);
+        assert.equal(await readFile(join(dir, recipe), "utf8"), files.recipe);
+      }
       await Promise.all([stage(), stage()]);
       const folder = join(workspace, reviewedAssetDirectory(binding));
       assert.deepEqual(await readFile(join(folder, "model.glb")), files.model);

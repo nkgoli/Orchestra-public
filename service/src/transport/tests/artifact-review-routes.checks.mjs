@@ -41,7 +41,7 @@ export async function verifyContract() {
     const task = { projectId, tenantId, id: source.workItemId, kind: "task", titleRef: "title:Scout robot", submissions:
       [source, second].map(({ submissionId: id, outputRevision: rev }, index) => ({ id,
         artifactRefs: ["artifact:project-output-revision:" + (index ? rev : rev.slice(0, 32))], submittedAt: "date" + index })) };
-    custody.stage(projectId, { revision: source.outputRevision, files: ["model.glb", "render.png", "scene.json", "notes.png", "godot/model.glb"], root });
+    custody.stage(projectId, { revision: source.outputRevision, files: ["model.glb", "render.png", "scene.json", "godot/model.glb"], root });
     custody.stage(projectId, { revision: second.outputRevision, files: ["new.glb", "new.json", "new.jpg"], root });
     const service = () => new ArtifactReviewService({ ...common, events, tenantId, manifests: custody,
       outputs: new ProjectOutputService({ ...common, events, custody, readTask: async (_tenant, _project, id) => id === task.id ? task : undefined }),
@@ -148,6 +148,81 @@ export async function verifyContract() {
       const race = await Promise.all(["first", "second"].map(clientRef => call({ ...note, clientRef, expectedVersion: 7 })));
       assert.deepEqual(race.map(reply => reply.statusCode).sort(), [200, 409]);
       assert.equal((await readArtifactReviews(events, tenantId, projectId)).version, 8);
+
+      // Discovery and approval use the same sealed revision for stills, audio and movies.
+      const mediaSource = fixture.media("art.png");
+      const box = (type, ...body) => {
+        const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(type), ...body]);
+        bytes.writeUInt32BE(bytes.length, 0);
+        return bytes;
+      };
+      const header = Buffer.alloc(84);
+      header.writeUInt32BE(65536, 76);
+      header.writeUInt32BE(65536, 80);
+      const mp4 = Buffer.concat([box("ftyp", Buffer.from("isom0000")),
+        box("moov", box("trak", box("tkhd", header), box("mdia", box("hdlr", Buffer.alloc(8), Buffer.from("vide"))))),
+        box("mdat", Buffer.from([1]))]);
+      const wav = Buffer.from("524946462600000057415645666d74201000000001000100401f0000803e00000200100064617461020000000000", "hex");
+      const ogg = Buffer.alloc(47);
+      ogg.write("OggS"); ogg[5] = 2; ogg[26] = 1; ogg[27] = 19; ogg.write("OpusHead", 28);
+      const files = { "art.png": Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex"),
+        "audio.wav": wav, "audio.ogg": ogg, "video.mp4": mp4, "art.json": "{}", "audio.json": "{}", "storyboard.json": "{}" };
+      for (const [name, content] of Object.entries(files)) await writeFile(join(root, name), content);
+      custody.stage(projectId, { revision: mediaSource.outputRevision, files: Object.keys(files), root });
+      task.submissions.push({ id: mediaSource.submissionId, submittedAt: "media",
+        artifactRefs: ["artifact:project-output-revision:" + mediaSource.outputRevision] });
+      const items = (await call()).json().candidates;
+      assert.deepEqual(items.slice(0, 4).map(item => [item.path, item.recipe]), [["art.png", "art.json"],
+        ["audio.wav", "audio.json"], ["audio.ogg", "audio.json"], ["video.mp4", "storyboard.json"]]);
+      assert.deepEqual(items.slice(0, 4).map(item => item.title),
+        ["Image 1 · Scout robot", "Audio 1 · Scout robot", "Audio 2 · Scout robot", "Video 1 · Scout robot"]);
+      for (const path of ["audio.wav", "audio.ogg"]) {
+        await assert.rejects(reader.readMedia(projectId, path, undefined, mediaSource), /FORMAT_UNSUPPORTED/);
+        await writeFile(join(root, path), Buffer.from("invalid"));
+        await assert.rejects(reader.readReviewFile(projectId, path, mediaSource), /FORMAT_UNSUPPORTED/);
+        await writeFile(join(root, path), files[path]);
+      }
+      assert.equal((await file(fixture.media("audio.ogg"))).headers["content-type"], "audio/ogg");
+      assert.equal((await file(fixture.media("audio.wav"))).headers["content-type"], "audio/wav");
+      assert.equal((await file(fixture.media("video.mp4"))).headers["content-type"], "video/mp4");
+      assert.equal((await file(fixture.media("art.json"))).statusCode, 400);
+      let version = 8;
+      const decision = async (command, expected = 200) => {
+        const response = await call({ ...command, expectedVersion: version, clientRef: "media-" + version });
+        assert.equal(response.statusCode, expected, response.payload);
+        if (expected === 200) version++;
+        return response.json();
+      };
+      const style = { visual: "Deep blue, warm light", audio: "Gentle chimes" };
+      await decision({ action: "style", style: { ...style, visual: "x".repeat(501) } }, 400);
+      assert.deepEqual((await decision({ action: "style", style })).style, style);
+      for (const [name, category, kind] of [["art.png", "sprite", "image"], ["audio.wav", "sound", "audio"], ["video.mp4", "video", "video"]]) {
+        const saved = (await decision({ action: "register", name, category, source: fixture.media(name) })).assets.at(-1);
+        assert.equal(saved.kind, kind);
+        const selection = { assetId: saved.id, revision: 1 };
+        const feedback = { action: "feedback", ...selection, text: "Softer" };
+        await decision({ ...feedback, anchor: { kind: "image", x: 1.5, y: 0 } }, 400);
+        await decision({ ...feedback, anchor: { kind: "time", seconds: -1 } }, 400);
+        await decision({ ...feedback, point: fixture.point() }, 400);
+        await decision({ ...feedback, anchor: kind === "image" ? { kind: "time", seconds: 0 } : { kind: "image", x: 0, y: 1 } }, 400);
+        const anchor = kind === "image" ? { kind: "image", x: .25, y: .7 } : { kind: "time", seconds: .137 };
+        assert.deepEqual((await decision({ ...feedback, anchor })).assets.at(-1).feedback[0].anchor, anchor);
+        await decision({ action: "revise", assetId: saved.id, source }, 400);
+        await decision({ action: "reject", ...selection });
+        await decision({ action: "approve", selections: [selection] }, 400);
+        await decision({ action: "restore", ...selection });
+        await decision({ action: "approve", selections: [{ ...selection, revision: 2 }] });
+        await decision({ action: "reject", ...selection, revision: 2 }, 400);
+      }
+      if (backend === "sqlite") { await events.close(); events = open(); }
+      const recovered = await readArtifactReviews(events, tenantId, projectId);
+      assert.equal(recovered.version, version);
+      assert.deepEqual(recovered.style, style);
+      assert.equal((await call()).json().candidates.find(item => item.path === "audio.ogg").title, "Audio 2 · Scout robot",
+        "saving the first sound keeps the second sound's label stable");
+      assert.equal((await readArtifactReviews(events, tenantId, projectId, 8)).style, undefined);
+      assert.deepEqual(recovered.assets.at(-1).rejectedRevisions, [1]);
+      assert.equal(recovered.assets.at(-1).approvedRevision, 2);
 
       // The discovery picker is bounded and cached. Exact lookups still work after a result has aged out of the picker.
       const active = service();

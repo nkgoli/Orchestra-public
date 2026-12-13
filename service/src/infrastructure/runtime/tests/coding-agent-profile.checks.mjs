@@ -23,7 +23,7 @@ import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
   await assertContractCase("FR-TOOL-001/004: creation discovery follows Output authority across providers and packet forms", () => {
-    const guide = /3D or video deliverables, first discover .*mcp_connections.*mcp_tools.*mcp_call.*denial, cancellation or uncertain result/u;
+    const guide = /2D art, audio, 3D or video deliverables, first discover .*mcp_connections.*mcp_tools.*mcp_call.*denial, cancellation or uncertain result/u;
     for (const [operation, policy] of [["work", "projectOutput"], ["work", "workspaceChanges"], ["work", "evidenceOnly"], ["verifyPreview", "projectOutput"]]) {
       const { task, resolved } = taskInstructionFixture(operation, policy);
       for (const provider of ["Codex", "Claude", "Muse", "Copilot", "Local model"]) {
@@ -49,6 +49,12 @@ export async function verifyContract() {
             assert.match(prompt, purpose === "revision" ? /feedback\.json .*scene\.json .*No implementation/u : /Use these exact approved bytes/u);
           }
         }
+      }
+      for (const [format, filename, recipe] of [["png", "art.png", "art.json"], ["wav", "audio.wav", "audio.json"], ["mp4", "video.mp4", "storyboard.json"]]) {
+        const assigned = { ...task, executionContract: { ...task.executionContract, reviewedAssets: [{ ...asset, format }] } };
+        const prompt = taskPrompt("Codex", assigned, resolved, 1);
+        assert.ok(prompt.includes("/" + filename + " (SHA-256"));
+        if (purpose === "revision") assert.ok(prompt.includes(recipe));
       }
       assert.doesNotMatch(taskPrompt("Codex", task, resolved), /inputs\/reviewed\//u);
     }

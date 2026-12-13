@@ -36,10 +36,13 @@ export function serveCreationTools({ name, cacheFolder, configurationError, tool
         const result = await call(params.name, params.arguments, extra.signal);
         // Keep previews out of the text transcript. Image-capable clients receive a bounded
         // contact sheet and text-only clients can still read job progress and scene timing.
-        const { previewJpeg, ...summary } = result;
+        const { previewJpeg, previewWav, ...summary } = result;
         const content = [{ type: "text", text: JSON.stringify(summary) }];
-        if (params.name === "video_status" && typeof previewJpeg === "string") {
+        if ((params.name === "video_status" || params.name === "art_status") && typeof previewJpeg === "string") {
           content.push({ type: "image", mimeType: "image/jpeg", data: previewJpeg });
+        }
+        if (params.name === "audio_status" && typeof previewWav === "string") {
+          content.push({ type: "audio", mimeType: "audio/wav", data: previewWav });
         }
         return { content, ...(result.code ? { isError: true } : {}) };
       });

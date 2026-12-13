@@ -81,6 +81,7 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
     };
   }, [refresh]);
   useEffect(() => {
+    setNotice("");
     setTarget(initial.source ? { ...initial.source, title: initial.source.path.split("/").at(-1)! } : undefined);
     if (!dock.hidden) dock.onHiddenChange(true);
   }, [initial]);
@@ -129,7 +130,8 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
       retry.current = undefined;
       setLibrary(result);
       const label = action.action === "approve" ? "Approval saved." : action.action === "feedback" ? "Feedback saved." :
-        action.action === "restore" ? "Restored as a new draft." : "Version saved for review.";
+        action.action === "restore" ? "Restored as a new draft." : action.action === "style" ? "Project style saved." :
+        action.action === "reject" ? "Draft rejected." : "Version saved for review.";
       if (notification) {
         const outcome = await tell(notification);
         if (outcome === "sent") setNotice(label + " Sent to the Manager in Chat.");
@@ -142,19 +144,19 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
       if (!controller.signal.aborted) { saving.current = undefined; setBusy(false); }
     }
   };
-  const open = (next?: Target) => { setTarget(next); setError(""); };
+  const open = (next?: Target) => { setTarget(next); setError(""); setNotice(""); };
   const subject = library && resolve(library, target);
-  return <section className="plan-workspace ar-workspace" aria-label="3D assets">
+  return <section className="plan-workspace ar-workspace" aria-label="Assets">
     <div className="ar-row ar-top">
       <button type="button" onClick={onBack} disabled={busy}>Design</button>
       <span aria-hidden="true">/</span>
-      {subject ? <button type="button" disabled={busy} onClick={() => open()}>3D assets</button> : <strong>3D assets</strong>}
+      {subject ? <button type="button" disabled={busy} onClick={() => open()}>Assets</button> : <strong>Assets</strong>}
       {subject && <span className="ar-crumb">/ &nbsp;{subject.asset?.name ?? subject.file.path.split("/").at(-1)}</span>}
       <span className="ar-grow" />
       <button type="button" disabled={busy} onClick={refresh}>{busy ? "Working…" : "Refresh"}</button>
       {onClose && <button type="button" aria-label="Close Design mode" disabled={busy} onClick={onClose}>×</button>}
     </div>
-    <h1 className="sr-only">3D asset library and reviews</h1>
+    <h1 className="sr-only">Project asset library and reviews</h1>
     {notice && <p className="ar-notice" role="status">{notice}</p>}
     {error && <p className="ar-warning" role="alert">{error}</p>}
     {pending && <div className="ar-warning ar-row" role="alert">
@@ -172,7 +174,7 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
           subject={subject} library={library} client={client} open={open} save={save} drafts={drafts}
           canShare={!!commands.uploadAttachment} />
         : <AssetLibrary library={library} client={client} open={open} inspect={open} save={save}
-          request={brief => send({ text: "Create a 3D asset for review in Design before game implementation. Return the model, a thumbnail and editable source in Task Output.\n\n" + brief })} />}
+          request={brief => send({ text: "Create the requested assets for review in Design. Use the saved project style in review_assets where relevant. Return the assets and editable sources in Task Output. Wait for my review before using them in implementation.\n\n" + brief })} />}
     </fieldset>
   </section>;
 }

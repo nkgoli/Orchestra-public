@@ -1,5 +1,5 @@
 /** The shared artifact review ledger. A decision points to an immutable version. New drafts never move an approval. */
-import type { ReviewAsset, ReviewCommand, ReviewPoint, ReviewRevision, ReviewSelection,
+import type { ReviewAnchor, ReviewAsset, ReviewKind, ReviewStyle, ReviewCommand, ReviewPoint, ReviewRevision, ReviewSelection,
   ReviewSource, Vec3 } from "@orchestra/schemas/wire";
 import { parseSubmittedOutputReference, type CommittedDomainEvent, type JsonObject } from "../domain/index.js";
 import type { EventStorePort } from "../ports/index.js";
@@ -51,6 +51,36 @@ function point(value: unknown): ReviewPoint {
   };
 }
 
+/** Limit style notes to plain text, including blank fields when the user clears a preference. */
+function direction(value: unknown) {
+  if (typeof value !== "string" || value.length > 500 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(value)) return invalid();
+  return value.trim();
+}
+
+function anchor(value: unknown): ReviewAnchor {
+  const fields = record(value);
+  const { x, y, seconds } = fields;
+  if (fields.kind === "image") {
+    exact(fields, ["kind", "x", "y"]);
+    if (typeof x === "number" && x >= 0 && x <= 1 && typeof y === "number" && y >= 0 && y <= 1)
+      return { kind: "image", x, y };
+  } else if (fields.kind === "time") {
+    exact(fields, ["kind", "seconds"]);
+    if (typeof seconds === "number" && seconds >= 0 && Number.isFinite(seconds))
+      return { kind: "time", seconds };
+  }
+  return invalid();
+}
+
+/** Derive review kind from the submitted filename, never a client-supplied media label. */
+export function reviewKind(path: string): ReviewKind | undefined {
+  if (!reviewPath(path)) return;
+  if (/\.glb$/iu.test(path)) return "model3d";
+  if (/\.(?:png|jpe?g)$/iu.test(path)) return "image";
+  if (/\.(?:wav|ogg)$/iu.test(path)) return "audio";
+  if (/\.mp4$/iu.test(path)) return "video";
+}
+
 /** Paths are exact Output-relative manifest keys. No separator aliases, drive names, streams or traversal. */
 export function reviewPath(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 1024 &&
@@ -80,17 +110,27 @@ export function parseReviewCommand(value: unknown): ReviewCommand {
       keys("name", "category", "source");
       const category = fields.category;
       if (category !== "character" && category !== "environment" && category !== "vehicle" &&
-          category !== "prop" && category !== "animation" && category !== "other") return invalid();
+          category !== "prop" && category !== "animation" && category !== "illustration" && category !== "sprite" &&
+          category !== "sound" && category !== "music" && category !== "voice" && category !== "video" && category !== "other") return invalid();
       return { ...base, action, name: text(fields.name, 80), category, source: parseReviewSource(fields.source) };
     }
     case "revise":
       keys("assetId", "source");
       return { ...base, action, assetId: id(fields.assetId), source: parseReviewSource(fields.source) };
+    case "style": {
+      keys("style");
+      const fieldsStyle = record(fields.style);
+      exact(fieldsStyle, ["visual", "audio"]);
+      return { ...base, action, style: { visual: direction(fieldsStyle.visual), audio: direction(fieldsStyle.audio) } };
+    }
     case "feedback": {
-      keys("assetId", "revision", "text", "point");
+      keys("assetId", "revision", "text", "point", "anchor");
+      if (fields.point !== undefined && fields.anchor !== undefined) return invalid();
       const body = fields.text;
       if (typeof body !== "string" || !body.trim() || body.length > 2000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(body)) return invalid();
-      return { ...base, action, ...selection(fields), text: body.trim(), ...(fields.point === undefined ? {} : { point: point(fields.point) }) };
+      return { ...base, action, ...selection(fields), text: body.trim(),
+        ...(fields.point === undefined ? {} : { point: point(fields.point) }),
+        ...(fields.anchor === undefined ? {} : { anchor: anchor(fields.anchor) }) };
     }
     case "approve": {
       keys("selections");
@@ -103,6 +143,7 @@ export function parseReviewCommand(value: unknown): ReviewCommand {
       if (new Set(selections.map(({ assetId }) => assetId)).size !== selections.length) invalid();
       return { ...base, action, selections };
     }
+    case "reject":
     case "restore":
       keys("assetId", "revision");
       return { ...base, action, ...selection(fields) };
@@ -128,10 +169,12 @@ export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCom
       if (!registration) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
       const { id: assetId, ...file } = registration;
       const existing = assets.get(assetId);
+      const kind = reviewKind(command.source.path);
+      if (!kind || (existing && existing.kind !== kind)) return invalid();
       if (command.action === "register" && (existing || [...assets.values()].some(item =>
         item.name.toLowerCase() === command.name.toLowerCase()))) reviewFailure("ARTIFACT_REVIEW_NAME_CONFLICT");
       const asset: ReviewAsset | undefined = command.action === "register"
-        ? { id: assetId, name: command.name, kind: "model3d", category: command.category, revisions: [], feedback: [] }
+        ? { id: assetId, name: command.name, kind, category: command.category, revisions: [], feedback: [] }
         : existing;
       if (!asset || command.action === "revise" && assetId !== command.assetId) reviewFailure("ARTIFACT_REVIEW_NOT_FOUND", 404);
       const next = { ...command.source, ...file, revision: asset.revisions.length + 1, createdAt };
@@ -146,13 +189,23 @@ export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCom
     }
     case "feedback": {
       const { asset } = selectedRevision(assets, command);
-      const feedback = { revision: command.revision, text: command.text, createdAt, ...(command.point && { point: command.point }) };
+      if ((command.point && asset.kind !== "model3d") || (command.anchor && (asset.kind === "model3d" ||
+        command.anchor.kind !== (asset.kind === "image" ? "image" : "time")))) return invalid();
+      const feedback = { revision: command.revision, text: command.text, createdAt, ...(command.point && { point: command.point }),
+        ...(command.anchor && { anchor: command.anchor }) };
       assets.set(asset.id, { ...asset, feedback: [...asset.feedback, feedback] });
+      break;
+    }
+    case "reject": {
+      const { asset } = selectedRevision(assets, command);
+      if (asset.approvedRevision === command.revision || asset.rejectedRevisions?.includes(command.revision)) return invalid();
+      assets.set(asset.id, { ...asset, rejectedRevisions: [...asset.rejectedRevisions ?? [], command.revision] });
       break;
     }
     case "approve":
       for (const pair of command.selections) {
         const { asset } = selectedRevision(assets, pair);
+        if (asset.rejectedRevisions?.includes(pair.revision)) return invalid();
         assets.set(asset.id, { ...asset, approvedRevision: pair.revision });
       }
   }
@@ -176,7 +229,8 @@ function replay(assets: Map<string, ReviewAsset>, event: CommittedDomainEvent) {
       ...(data.thumbnail !== undefined && { thumbnail: reviewPath(data.thumbnail) ? data.thumbnail : invalid() }),
       ...(data.recipe !== undefined && { recipe: reviewPath(data.recipe) ? data.recipe : invalid() }),
     });
-  } else applyReview(assets, command, event.occurredAt);
+  } else if (command.action === "style") return command.style;
+  else applyReview(assets, command, event.occurredAt);
 }
 
 /** Rehydrate either today's decisions or exactly the version pinned to an earlier Task. Never open project files. */
@@ -187,12 +241,13 @@ export async function readArtifactReviews(events: EventStorePort, tenantId: stri
   }
   const history = maxVersion === undefined ? all : all.slice(0, maxVersion);
   const assets = new Map<string, ReviewAsset>();
+  let style: ReviewStyle | undefined;
   try {
     for (const [index, event] of history.entries()) {
       if (event.schema !== REVIEW_SCHEMA || event.aggregate.sequence !== index + 1 || event.projectFeed?.projectId !== projectId ||
         event.tenantId !== tenantId || event.aggregate.id !== projectId || event.actor.kind !== "human") reviewFailure("ARTIFACT_REVIEW_DAMAGED");
-      replay(assets, event);
+      style = replay(assets, event) ?? style;
     }
   } catch { reviewFailure("ARTIFACT_REVIEW_DAMAGED"); }
-  return { version: history.length, assets: [...assets.values()] };
+  return { version: history.length, assets: [...assets.values()], ...(style && { style }) };
 }

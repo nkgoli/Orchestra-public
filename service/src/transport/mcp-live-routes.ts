@@ -6,20 +6,22 @@ import { isMcpComponentProvider, mcpError, type McpConfiguration } from "../doma
 import type { McpConnectionPort, McpRequestContext, McpTransportConnection, OperationalDiagnosticsPort } from "../ports/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
 
-// This is a launch recovery policy. New tools, cancellations and paid operations are excluded by default.
+// Only a failed host launch can be retried. Cancellation and paid operations are excluded.
 const transientLaunchErrors = new Set(["MCP_BUNDLED_START_FAILED", "MCP_BUNDLED_PROCESS_EXITED", "MCP_BUNDLED_START_TIMEOUT"]);
-const recoverableCreationTools = new Set(["scene_create", "scene_update", "scene_get", "scene_preview", "scene_export", "scene_status"]);
-
-// Use fixed stage labels to distinguish a real local render from listing tools or checking a job.
-// Never copy arbitrary tool names, arguments, file names or responses into diagnostic records.
-const sceneStages = new Map([
-  ["scene_create", "liveMcp.scene_create"], ["scene_update", "liveMcp.scene_update"],
-  ["scene_preview", "liveMcp.scene_preview"], ["scene_export", "liveMcp.scene_export"],
-  ["scene_status", "liveMcp.scene_status"], ["scene_get", "liveMcp.scene_get"],
-]);
+// Only fixed, local stages can be traced or retried before dispatch. Never log a supplied tool name.
+const creationStages = new Map<string, ReadonlyMap<string, string>>(
+  ([["3d-creation", "scene"], ["art-creation", "art"], ["audio-creation", "audio"]] as const).map(([component, prefix]) => [
+    component, new Map(["create", "update", "preview", "export", "status", "get"].map(operation => {
+      const tool = prefix + "_" + operation;
+      return [tool, "liveMcp." + tool] as const;
+    })),
+  ] as const),
+);
 
 /** Only opted-in built-ins advertise guidance. An external provider owns its own tool names and schemas. */
 const creationGuidance: Partial<Record<McpComponentId, string>> = {
+  "art-creation": "Create 2D illustrations, icons and sprites in a local projectOutput Task. Read mcp_tools, check art_preview, then use art_export.",
+  "audio-creation": "Make sound effects, melodies, loops and narration in a local projectOutput Task. Read mcp_tools, check audio_preview, then use audio_export.",
   "video-creation": "Use one local projectOutput Task. Read the video guide in mcp_tools. Review privately with video_preview before video_export. Use format mp4 for one finished movie.",
   "3d-creation": "For 3D work the Manager gives one owner the outcome and constraints in a local Task with artifactPolicy projectOutput. The owner reads mcp_tools for this component's guide, uses scene_export and verifies the result. Paid scene_request_asset needs explicit human approval each time.",
 };
@@ -37,12 +39,28 @@ const threeDCreationGuide = [
   "Work locally in a projectOutput Task. Use mcp_call with this component, connectionId and tool catalog revision. Keep sceneId and scene revision inside arguments. Orchestra downloads and verifies required free engines on demand. Respect installation restrictions.",
   "Use the project's visual direction or choose one from the brief. Plan a focal point, silhouette, scale and depth. Use directional light, contrasting materials and a deliberate palette. Frame the subject with room for motion.",
   "Resume with scene_get to reuse drafts and jobs. Use scene_create for new work. Save the recipe and revision. Stay in one session. Inspect scene_preview for framing, shadows and overlaps. Refine with scene_update.",
-  "For game assets or 3D reviews, export glb and png. Submit model.glb, render.png and scene.json together. Direct the human to Design > 3D assets. For a revision load the supplied scene.json with scene_create, preserve object IDs, address each comment and deliver a new revision. Use only the approved models in implementation Tasks.",
+  "For game assets or 3D reviews, export glb and png. Submit model.glb, render.png and scene.json together. Direct the human to Design > Assets. For a revision load the supplied scene.json with scene_create, preserve object IDs, address each comment and deliver a new revision. Use only the approved models in implementation Tasks.",
   "Run one job at a time. Poll scene_status with waitSeconds while running. Request only needed formats in scene_export. For interactive web work, extend a copy of the exported Three.js viewer. Keep the embedded model, modules and license. Add responsive controls and motion appropriate to the subject.",
   "Open the actual deliverable. For web, use managed Preview for browser checks. Also verify offline behavior, inspect desktop and phone layouts, exercise pointer, touch and keyboard controls and respect reduced motion. Fix issues before submitting verified Output files.",
   "Orchestra retries a transient local startup once before dispatch. If startup still fails with notDispatched, report it and preserve saved work. After refusal, cancellation or an uncertain outcome, never switch routes or replay. Check existing jobs and report any unresolved blocker.",
   "Never use a paid fallback. Use scene_request_asset only when the human requests paid Tripo generation. Each request requires explicit human approval and a fal API key in the native prompt. Never request keys in chat.",
 ].join("\n");
+
+// Return only the selected renderer's instructions. Draft revisions are separate from MCP configuration revisions.
+const creationGuides = new Map<string, string>([
+  ["3d-creation", threeDCreationGuide], ["video-creation", videoCreationGuide],
+  ...(["art", "audio"] as const).map(kind => [kind + "-creation", [
+    "Use one local projectOutput Task. Respect the project style and any approved reference files. Keep the mcp_call connection and catalog revision. Pass the draft ID and draft revision inside arguments.",
+    kind === "art"
+      ? "Use art_create for layered vector art or pixel sprites. Give layers a coherent palette, readable silhouettes and an intentional background. Use transparent surroundings for reusable sprites. Inspect art_preview for clipping, contrast and alignment. Only use an ai background if explicitly requested and the human has configured local SDXL. Never change opt-in, install models or retry an uncertain request."
+      : "Use audio_create for synthesized effects, note tracks or narration. Use playback loop for music beds. Inspect audio_preview at the beginning and end, check levels and loop seams. Report what you could measure separately from what you heard.",
+    "For edits load the saved " + kind + ".json as data, preserve unaffected layers or tracks and use " + kind + "_update. Check the revised preview. Call " + kind + "_export once. Poll " + kind + "_status with jobId and waitSeconds 10 until state completed after preview or export. After interruption check " + kind + "_get before retrying.",
+    kind === "art"
+      ? "Deliver art.png, art.svg and art.json together. Use the PNG in Design > Assets. Never execute imported SVG or load external resources."
+      : "Deliver audio.wav and audio.json together. Request OGG or MIDI only when needed. Check duration and clipping. Use the WAV in Design > Assets.",
+    "Submit the returned Output files directly. Use only approved versions in implementation. Never switch to paid generation or repeat an uncertain export.",
+  ].join("\n")] as const),
+]);
 
 /** Existing sessions keep their native catalog; these stable tools reach newly saved endpoints without replacing it. */
 export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
@@ -107,12 +125,13 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       if (controller.signal.aborted) throw mcpError("MCP_REQUEST_CANCELLED", 409);
     };
     // Retry only the local host launch. Once a request enters the transport, its effects may be uncertain.
+    const stages = typeof component === "string" && id === "bundled:" + component ? creationStages.get(component) : undefined;
+    const toolStage = method === "tools/call" && typeof params.name === "string" ? stages?.get(params.name) : undefined;
     const openBuiltin = async () => {
       const start = () => dependencies.openBuiltin(request.orchestraAuth, id, authority, sessionId);
       try { return await start(); }
       catch (error) {
-        if (id !== "bundled:3d-creation" || component !== "3d-creation" || controller.signal.aborted ||
-          !(method === "tools/list" || typeof params.name === "string" && recoverableCreationTools.has(params.name)) ||
+        if (!stages || controller.signal.aborted || !(method === "tools/list" || toolStage) ||
           !(error instanceof Error) || !transientLaunchErrors.has(error.message) ||
           !("orchestraReasonCode" in error && error.orchestraReasonCode === error.message && "statusCode" in error && error.statusCode === 503)) throw error;
         await recheckBuiltin();
@@ -152,7 +171,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
           return invoke(signal);
         }) : await invoke(controller.signal);
       await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded", result.isError === true);
-      const guide = component === "3d-creation" ? threeDCreationGuide : component === "video-creation" ? videoCreationGuide : undefined;
+      const guide = typeof component === "string" ? creationGuides.get(component) : undefined;
       const includeGuide = builtin && guide && method === "tools/list" && params.cursor === undefined;
       return { ...result, connectionId: id, revision: connection.revision, ...(includeGuide ? { guidance: guide } : {}) };
     } catch (error) {
@@ -160,13 +179,11 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       throw error;
     }
     async function trace(code: string, outcome: "succeeded" | "failed", toolError = false) {
-      const sceneStage = id === "bundled:3d-creation" && method === "tools/call" && typeof params.name === "string"
-        ? sceneStages.get(params.name) : undefined;
       const { workspaceRoot: _workspaceRoot, ...coordinates } = authority;
       await dependencies.diagnostics?.record({ ...coordinates, correlationId: context.correlationId, severity: outcome === "failed" ? "warning" : "info",
-        subsystem: "toolGateway", stage: sceneStage ?? "liveMcp", code, outcome, instanceId: id,
+        subsystem: "toolGateway", stage: toolStage ?? "liveMcp", code, outcome, instanceId: id,
         counters: { configurationVersion: configuration.version, connectionRevision: connection.revision,
-          ...(sceneStage && { toolErrors: Number(toolError) }) } }).catch(() => undefined);
+          ...(toolStage && { toolErrors: Number(toolError) }) } }).catch(() => undefined);
     }
   };
   server.get("/agent/v1/mcp/live/:connectionId/tools", async (request, reply) => {

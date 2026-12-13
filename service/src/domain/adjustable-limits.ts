@@ -108,7 +108,7 @@ export const ADJUSTABLE_LIMITS = {
   attachmentMegabytes: settings("files", "Attachment size",
     "The largest file a message can carry.", "MiB", "MiB", 30, 1, 200),
   outputMediaMegabytes: settings("files", "Output media size",
-    "The largest image, PDF or submitted MP4 that Orchestra shows.", "MiB", "MiB", 30, 1, 128),
+    "The largest image, PDF, recording, video or 3D model Orchestra can preview.", "MiB", "MiB", 30, 1, 128),
   previewAssetMegabytes: settings("files", "Preview file size",
     "The largest single file a Preview serves.", "MiB", "MiB", 32, 1, 512),
   taskCheckoutRetentionHours: settings("files", "Keep unused Task checkouts",

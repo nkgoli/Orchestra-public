@@ -5,6 +5,8 @@ import { expect, vi } from "vitest";
 import type { ReviewAsset, ReviewCommand, ReviewLibrary, ReviewRevision } from "@orchestra/schemas/wire/artifact-review";
 import { artifactReviewClient, type ArtifactReviewPort } from "../../client/artifact-review.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import { AssetLibrary } from "../AssetLibrary.js";
+import { ArtifactInspector } from "../ArtifactInspector.js";
 import ArtifactReviewWorkspace from "../ArtifactReviewWorkspace.js";
 import { reviewSource, revisionMessage } from "../ArtifactReviewPanel.js";
 import { OpenAssetReview } from "../CanvasModePanes.js";
@@ -32,7 +34,13 @@ export async function checkArtifactReview() {
       headers: { "X-Orchestra-Session": bootstrap.sessionAuthorization } });
     fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), { headers: { "Content-Type": "model/gltf-binary" } }));
     expect(new Uint8Array(await client.file(file, signal))).toEqual(new Uint8Array([1, 2]));
-    const query = new URL(String(fetcher.mock.calls.at(-1)![0])).searchParams;
+    for (const [path, type] of [["art.png", "image/png"], ["audio.wav", "audio/wav"], ["audio.ogg", "audio/ogg"], ["video.mp4", "video/mp4"]]) {
+      fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1]), { headers: { "Content-Type": type } }));
+      expect((await client.file({ ...file, path }, signal)).byteLength).toBe(1);
+    }
+    fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1]), { headers: { "Content-Type": "audio/ogg" } }));
+    await expect(client.file({ ...file, path: "video.mp4" }, signal)).rejects.toThrow(/incomplete/u);
+    const query = new URL(String(fetcher.mock.calls[1][0])).searchParams;
     expect(Object.fromEntries(query)).toEqual(reviewSource(file));
     fetcher.mockResolvedValueOnce(new Response("not a model", { headers: { "Content-Type": "text/html" } }));
     await expect(client.file(file, signal)).rejects.toThrow(/incomplete/u);
@@ -52,11 +60,136 @@ export async function checkArtifactReview() {
       expect(open).toHaveBeenCalledWith(reviewSource(file));
       await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label*="beacon.glb"]')!.click());
       expect(open).toHaveBeenLastCalledWith({ ...output, path: "beacon.glb" });
+      await act(async () => root.render(<OpenAssetReview.Provider value={open}>
+        <DeliveredFilesCard delivery={{ title: "Snow", output, summary: "Delivered", files: ["art.png", "audio.wav", "video.mp4"], fileCount: 3 }} />
+      </OpenAssetReview.Provider>));
+      for (const path of ["art.png", "audio.wav", "video.mp4"]) {
+        await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label="Review ' + path + '"]')!.click());
+        expect(open).toHaveBeenLastCalledWith({ ...output, path });
+      }
+      await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label="Open audio.wav"]')!.click());
+      expect(open).toHaveBeenLastCalledWith({ ...output, path: "audio.wav" });
       const image = new Blob(["image"]);
       const draft = { note: "Wider visor", image };
       expect(revisionMessage(robot, 1, draft).image).toBeUndefined();
       expect(revisionMessage(robot, 1, { ...draft, share: true })).toMatchObject({ text: expect.stringContaining("Scout robot"), image });
     } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
+  await assertUICase("UI-160: cap visible thumbnails and release queued, decoding and offscreen images", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const observers: ((visible: boolean) => void)[] = [];
+    const disconnect = vi.fn(), drawImage = vi.fn(), close = vi.fn();
+    const observe = class {
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        observers.push(visible => notify([{ isIntersecting: visible }]));
+      }
+      observe() {}
+      disconnect = disconnect;
+    };
+    const pending: { signal: AbortSignal; resolve: (value: ArrayBuffer) => void }[] = [];
+    const decode: ((value: unknown) => void)[] = [];
+    const client: ArtifactReviewPort = { list: vi.fn(), decide: vi.fn(), file: vi.fn((_file, signal) =>
+      new Promise<ArrayBuffer>(resolve => pending.push({ signal, resolve }))) };
+    const bitmap = { width: 4096, height: 1024, close };
+    const candidates = ["a", "b", "c", "d"].map(title => ({ ...file, title, path: title + ".png", thumbnail: title + ".png" }));
+    const oldObserver = globalThis.IntersectionObserver, oldBitmap = globalThis.createImageBitmap;
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    Object.assign(globalThis, { IntersectionObserver: observe,
+      createImageBitmap: () => new Promise(resolve => decode.push(resolve)) });
+    try {
+      await act(async () => root.render(<AssetLibrary library={{ candidates, assets: [], version: 0 }} client={client}
+        open={vi.fn()} inspect={vi.fn()} request={vi.fn()} save={vi.fn()} />));
+      expect(client.file).not.toHaveBeenCalled();
+      await act(async () => { observers.forEach(visible => visible(true)); });
+      expect(client.file).toHaveBeenCalledTimes(2);
+      await act(async () => { observers[3](false); observers[0](false); pending[0].resolve(new ArrayBuffer(1)); });
+      expect(pending[0].signal.aborted).toBe(true);
+      expect(client.file).toHaveBeenCalledTimes(3);
+      expect(decode).toHaveLength(0);
+      await act(async () => { pending[1].resolve(new ArrayBuffer(1)); pending[2].resolve(new ArrayBuffer(1)); });
+      await act(async () => { observers[2](false); decode.forEach(done => done(bitmap)); });
+      expect(client.file).toHaveBeenCalledTimes(3);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 512, 128);
+      const visible = element.querySelector<HTMLCanvasElement>(".ar-thumb canvas:not([hidden])")!;
+      expect(visible.width).toBe(512);
+      await act(async () => observers[1](false));
+      expect([visible.width, visible.height, visible.hidden]).toEqual([0, 0, true]);
+      await act(async () => { observers[1](true); observers[1](true); });
+      expect(client.file).toHaveBeenCalledTimes(4);
+    } finally {
+      await act(async () => root.unmount());
+      context.mockRestore();
+      Object.assign(globalThis, { IntersectionObserver: oldObserver, createImageBitmap: oldBitmap });
+    }
+    expect(disconnect).toHaveBeenCalledTimes(4);
+    expect(pending[3].signal.aborted).toBe(true);
+  }, fixtures);
+
+  await assertUICase("UI-160: artwork, audio and video feedback is bound to the inspected revision and releases preview URLs", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+    const dispose = vi.fn();
+    URL.createObjectURL = vi.fn(() => "blob:fixture");
+    URL.revokeObjectURL = dispose;
+    const save = vi.fn();
+    const button = (label: string) => [...element.querySelectorAll("button")].find(item => item.textContent?.startsWith(label))!;
+    const bytes = new ArrayBuffer(2);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    try {
+      for (const kind of ["image", "audio", "video"] as const) {
+        const path = kind === "image" ? "art.png" : kind === "audio" ? "audio.wav" : "video.mp4";
+        const revision = { ...file, path, sha256, revision: 2 };
+        const asset = { ...robot, id: kind, kind, revisions: [{ ...revision, revision: 1 }, revision], approvedRevision: 1 };
+        await act(async () => root.render(<ArtifactInspector key={kind} subject={{ asset, file: revision }}
+          library={{ assets: [asset, robot], candidates: [], version: 3 }} canShare={false}
+          client={{ list: vi.fn(), decide: vi.fn(), file: async () => bytes.slice(0) }}
+          drafts={new Map()} save={save} open={vi.fn()} />));
+        await vi.waitFor(async () => {
+          await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+          expect(element.querySelector(".ar-media-pane [src]")).toBeTruthy();
+        });
+        expect(element.querySelector(".ar-beside")).toBeNull();
+        if (kind === "image") {
+          const image = element.querySelector<HTMLButtonElement>(".ar-image")!;
+          image.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+          await act(async () => { image.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true, clientX: 50, clientY: 75 })); });
+          expect(element.querySelector(".ar-pin")).toBeTruthy();
+        } else {
+          const player = element.querySelector<HTMLMediaElement>(kind)!;
+          player.pause = vi.fn();
+          Object.defineProperty(player, "duration", { value: 4 });
+          player.currentTime = 1.25;
+          await act(async () => { player.dispatchEvent(new Event("loadedmetadata")); });
+          await act(async () => button("Mark time").click());
+          expect(player.pause).toHaveBeenCalled();
+          await act(async () => element.querySelector<HTMLInputElement>(".ar-media-pane input")!.click());
+          expect(player.loop).toBe(true);
+        }
+        const textarea = element.querySelector("textarea")!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Try softer");
+          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => button("Save note").click());
+        expect(save).toHaveBeenLastCalledWith({ action: "feedback", assetId: kind, revision: 2, text: "Try softer",
+          anchor: kind === "image" ? { kind, x: .25, y: .75 } : { kind: "time", seconds: 1.25 } }, undefined);
+        const compare = element.querySelector<HTMLSelectElement>('select[aria-label="Compare versions"]')!;
+        await act(async () => { compare.value = "1"; compare.dispatchEvent(new Event("change", { bubbles: true })); });
+        await vi.waitFor(async () => {
+          await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+          expect(element.querySelectorAll(".ar-media-pane")).toHaveLength(2);
+        });
+      }
+    } finally {
+      await act(async () => root.unmount());
+      URL.createObjectURL = create;
+      URL.revokeObjectURL = revoke;
+    }
+    expect(dispose).toHaveBeenCalledTimes(9);
   }, fixtures);
 
   await assertUICase("UI-160: collection approval is explicit, exact and reconciled separately from Manager notification", async () => {
@@ -84,7 +217,7 @@ export async function checkArtifactReview() {
       await click("Confirm and notify Manager");
       expect(decide.mock.calls[0][0]).toEqual(decide.mock.calls[1][0]);
       expect(decide.mock.calls[1][0]).toMatchObject({ action: "approve", expectedVersion: 3, selections: [{ assetId: "scout", revision: 1 }] });
-      expect(element.textContent).toContain("Approved for game");
+      expect(element.textContent).toContain("✓ Approved");
       expect(sendMessage).toHaveBeenCalledTimes(1);
       await click("Retry message");
       expect(sendMessage).toHaveBeenCalledTimes(2);

@@ -1,4 +1,4 @@
-/** Synthetic submitted model and decisions for durable review tests. No render engines or user files required. */
+/** Synthetic submitted assets and decisions for durable review tests. No render engines or user files required. */
 export class FakeArtifactReviewFactory {
   /** An editable project-scope candidate with a reference to one sealed Task submission. */
   source(overrides = {}) {
@@ -10,6 +10,11 @@ export class FakeArtifactReviewFactory {
   register(overrides = {}) {
     return { action: "register", expectedVersion: 0, clientRef: "save-scout", source: this.source(),
       name: "Scout", category: "character", ...overrides };
+  }
+
+  /** A local audio or image draft delivered with its editable recipe. */
+  media(path, overrides = {}) {
+    return this.source({ outputRevision: "c".repeat(64), submissionId: "submission:media", path, ...overrides });
   }
 
   /** A surface annotation with intentionally fractional camera coordinates and playback time. */

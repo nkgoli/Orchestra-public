@@ -4564,7 +4564,8 @@
         "revision": { "type": "integer", "minimum": 1 },
         "purpose": { "type": "string", "enum": ["implementation", "revision"] },
         "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-        "reviewVersion": { "type": "integer", "minimum": 1 }
+        "reviewVersion": { "type": "integer", "minimum": 1 },
+        "format": { "type": "string", "enum": ["png", "jpg", "jpeg", "wav", "ogg", "mp4"] }
       },
       "additionalProperties": false,
       "required": ["assetId", "revision", "purpose", "sha256", "reviewVersion"]
