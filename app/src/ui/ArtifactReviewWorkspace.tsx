@@ -7,6 +7,7 @@ import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import { AssetLibrary, fileKey } from "./AssetLibrary.js";
 import { ArtifactInspector } from "./ArtifactInspector.js";
 import type { Message, ReviewDraft, SaveReview } from "./ArtifactReviewPanel.js";
+import type { BoardDraft } from "./video-storyboard.js";
 import "./artifact-review.css";
 
 interface Props {
@@ -22,6 +23,11 @@ interface Props {
 }
 
 type Target = ReviewCandidate | ReviewSelection;
+type PendingMessage = { message: Message; attempted: boolean; draft?: BoardDraft };
+
+// Only the summary is saved as feedback. Retain one unconfirmed request per project
+// across visits to Assets in this app session. Never write scene data to browser storage.
+const pendingVideos = new WeakMap<ConnectionBootstrap, Map<string, PendingMessage>>();
 
 function resolve(library: ReviewLibrary, target: Target | undefined) {
   if (!target) return;
@@ -49,8 +55,14 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [pending, setPending] = useState<{ message: Message; attempted: boolean }>();
-  const [drafts] = useState(() => new Map<string, ReviewDraft>());
+  const [pending, setPending] = useState<PendingMessage | undefined>(() => pendingVideos.get(bootstrap)?.get(projectId));
+  const drafts = useMemo(() => new Map<string, ReviewDraft>(), [client, projectId]);
+  const storyboards = useMemo(() => {
+    const saved = pendingVideos.get(bootstrap)?.get(projectId);
+    const boards = new Map<string, BoardDraft>();
+    if (saved?.draft && saved.message.storyboard) boards.set(saved.message.storyboard.identity, saved.draft);
+    return boards;
+  }, [client, projectId]);
   const retry = useRef<{ token: string; command: ReviewCommand } | undefined>(undefined);
   const reading = useRef<AbortController | undefined>(undefined);
   const saving = useRef<AbortController | undefined>(undefined);
@@ -103,13 +115,33 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
     } catch { return attempted ? "uncertain" : "unsent"; }
   }
 
+  function hold(item: Message, attempted: boolean) {
+    const next: PendingMessage = { message: item, attempted };
+    if (item.storyboard) {
+      next.draft = storyboards.get(item.storyboard.identity);
+      const projectRequests = pendingVideos.get(bootstrap) ?? new Map<string, PendingMessage>();
+      projectRequests.set(projectId, next);
+      pendingVideos.set(bootstrap, projectRequests);
+    }
+    setPending(next);
+  }
+
+  function finishPending(sent: boolean) {
+    const key = pending?.message.storyboard?.identity;
+    if (key && pending) {
+      pendingVideos.get(bootstrap)?.delete(projectId);
+      if (sent && pending.draft) storyboards.set(key, { ...pending.draft, submitted: true });
+    }
+    setPending(undefined);
+  }
+
   const send = async (item: Message) => {
     if (saving.current || reading.current) return false;
     setBusy(true); setError(""); setNotice("");
     const outcome = await tell(item);
     if (active.current) {
-      if (outcome === "sent") { setPending(undefined); setNotice("Sent to the Manager in Chat."); }
-      else if (pending) setPending({ message: item, attempted: pending.attempted || outcome === "uncertain" });
+      if (outcome === "sent") { finishPending(true); setNotice("Sent to the Manager in Chat."); }
+      else if (pending) hold(item, pending.attempted || outcome === "uncertain");
       else setError(outcome === "unsent" ? "Message not sent. Try again when Project Chat is ready."
         : "Chat did not confirm delivery. Check Chat before retrying.");
       setBusy(false);
@@ -135,7 +167,12 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
       if (notification) {
         const outcome = await tell(notification);
         if (outcome === "sent") setNotice(label + " Sent to the Manager in Chat.");
-        else { setNotice(label); setPending({ message: notification, attempted: outcome === "uncertain" }); }
+        else {
+          setNotice(label);
+          hold(notification, outcome === "uncertain");
+          // The storyboard editor marks a request sent only after the full edits reach Chat.
+          if (notification.storyboard) return;
+        }
       } else setNotice(label);
       return result;
     } catch (reason) {
@@ -160,18 +197,22 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
     {notice && <p className="ar-notice" role="status">{notice}</p>}
     {error && <p className="ar-warning" role="alert">{error}</p>}
     {pending && <div className="ar-warning ar-row" role="alert">
+      {pending.message.storyboard && <strong>{pending.message.storyboard.label}</strong>}
       {pending.attempted ? "Manager notification unconfirmed. Check Chat before retrying."
+        : pending.message.storyboard ? "Only the summary is saved. Send the edits when Project Chat is ready."
         : "Message not sent. Send it when Project Chat is ready or keep the saved decision only."}
       <button type="button" disabled={!canNotify || busy} onClick={() => void send(pending.message)}>
         {pending.attempted ? "Retry message" : "Send message"}
       </button>
-      <button type="button" disabled={busy} onClick={() => setPending(undefined)}>Keep decision only</button>
+      <button type="button" disabled={busy} onClick={() => finishPending(false)}>
+        {pending.message.storyboard ? "Discard pending message" : "Keep decision only"}
+      </button>
     </div>}
     <fieldset className="ar-body" disabled={busy || !!pending} aria-busy={busy}>
       <legend className="sr-only">Artifact review</legend>
       {!library ? <p role="status">{busy ? "Opening saved assets…" : "Refresh to open the library."}</p>
         : subject ? <ArtifactInspector key={subject.asset ? subject.asset.id + "/" + subject.file.revision : fileKey(subject.file)}
-          subject={subject} library={library} client={client} open={open} save={save} drafts={drafts}
+          subject={subject} library={library} client={client} open={open} save={save} drafts={drafts} storyboards={storyboards}
           canShare={!!commands.uploadAttachment} />
         : <AssetLibrary library={library} client={client} open={open} inspect={open} save={save}
           request={brief => send({ text: "Create the requested assets for review in Design. Use the saved project style in review_assets where relevant. Return the assets and editable sources in Task Output. Wait for my review before using them in implementation.\n\n" + brief })} />}

@@ -46,4 +46,4 @@ listed above. Each component retains its own license.
 | --- | --- | --- |
 | Blender portable | 4.5.17 LTS | [GNU GPL and bundled licenses](https://www.blender.org/about/license/), [official archive checksums](https://download.blender.org/release/Blender4.5/blender-4.5.17.sha256) |
 | Godot Engine | 4.8 stable | [MIT and third-party notices](https://godotengine.org/license/), [release](https://github.com/godotengine/godot/releases/tag/4.8-stable) |
-| Three.js and glTF loader modules | 0.187.0 | [MIT](https://github.com/mrdoob/three.js/blob/r187/LICENSE), [npm package](https://www.npmjs.com/package/three/v/0.187.0). The viewer includes the upstream license. |
+| Three.js and glTF loader modules | 0.187.0 | [MIT](https://github.com/mrdoob/three.js/blob/r187/LICENSE), [npm package](https://www.npmjs.com/package/three/v/0.187.0). The viewer includes the upstream license. The offline video renderer also ships these modules and their license in launchers/video-three.LICENSE. |

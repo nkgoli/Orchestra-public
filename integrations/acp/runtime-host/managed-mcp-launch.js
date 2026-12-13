@@ -67,6 +67,8 @@ export async function launchManagedMcp(config) {
       ...inherited,
       // Wrappers consume and erase this before upstream tools can spawn children.
       ORCHESTRA_MCP_BEARER_TOKEN: config.bearerToken,
+      ...(config.id === "bundled:video-creation" && config.hasWorkspaceRoot && config.videoInputs?.length
+        ? { ORCHESTRA_REVIEWED_VIDEO_INPUTS: JSON.stringify(config.videoInputs) } : {}),
       ...Object.fromEntries(
         Object.entries({ ...manifest.environment, ...descriptor.environment }).map(([key, value]) => [
           key,

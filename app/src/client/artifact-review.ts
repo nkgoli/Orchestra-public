@@ -1,9 +1,11 @@
 /** Bind review reads and decisions to the current authenticated project. Model files stay inert until the isolated viewer parses them. */
-import type { ReviewAnchor, ReviewCommand, ReviewKind, ReviewLibrary, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import type { ReviewAnchor, ReviewCommand, ReviewKind, ReviewLibrary, ReviewRevision, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import { ProjectOutputClient } from "./project-output.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 
 /** Reviewers can access exact submitted bytes. A display path alone never authorizes a read. */
 export interface ArtifactReviewPort {
+  storyboard?(source: ReviewRevision, signal: AbortSignal): Promise<unknown>;
   list(signal: AbortSignal): Promise<ReviewLibrary>;
   decide(command: ReviewCommand, signal: AbortSignal): Promise<ReviewLibrary>;
   file(source: ReviewSource, signal: AbortSignal): Promise<ArrayBuffer>;
@@ -111,6 +113,17 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
   return {
     list: signal => library(signal),
     decide: (body, signal) => library(signal, body),
+    async storyboard(source, signal) {
+      // Only a same-directory companion selected by the sealed review manifest is editable.
+      const { path, recipe, workItemId, submissionId, outputRevision } = source;
+      const root = path.slice(0, path.lastIndexOf("/") + 1);
+      if (!recipe || !sourceValid(source) || reviewFormat(path)?.kind !== "video" ||
+          (recipe !== root + "storyboard.json" && recipe !== path.slice(0, -4) + ".json")) throw bad();
+      const result = await new ProjectOutputClient(bootstrap, fetcher).read(project, recipe, signal, undefined,
+        { workItemId, submissionId, outputRevision });
+      if (!("content" in result) || result.truncated || result.relativePath !== recipe || result.content.length > 262144) throw bad();
+      return JSON.parse(result.content);
+    },
     async file({ workItemId, submissionId, outputRevision, path: file }, signal) {
       const url = new URL(path + "/file", base);
       url.search = new URLSearchParams({ workItemId, submissionId, outputRevision, path: file }).toString();

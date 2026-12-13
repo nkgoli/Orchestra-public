@@ -34,3 +34,4 @@ export { runMcpOAuthAdapter } from "./runtime/mcp-oauth-adapter.js";
 export { ManagedMcpSupervisor } from "./runtime/managed-mcp-supervisor.js";
 export { BundledMcpInventoryStore } from "./runtime/bundled-mcp-inventory-store.js";
 export { operatorAuthorityDigest } from "./runtime/operator-continuation-record.js";
+export { reviewedVideoInputs } from "./runtime/reviewed-asset-materializer.js";

@@ -269,6 +269,16 @@ it("UI-157/NFR-MNT-001: project-output scenario", async () => {
       return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "video/mp4", "content-length": "3" } });
     });
     await expect(videos.read("project:one", path, undefined, undefined, output)).resolves.toMatchObject({ kind: "media", mediaType: "video/mp4", relativePath: path });
+    const model = new ProjectOutputClient(bootstrap, async (input, init) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe("/projects/output-file/media");
+      expect(Object.fromEntries(url.searchParams)).toEqual({ projectId: "project:one", relativePath: "model.stl", ...output });
+      expect(new Headers(init?.headers).get("Accept")).toBe("model/stl");
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "model/stl", "content-length": "3" } });
+    });
+    await expect(model.read("project:one", "model.stl", undefined, undefined, output)).resolves.toMatchObject({ mediaType: "model/stl" });
+    await expect(model.read("project:one", "model.stl")).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
+    await expect(model.read("project:one", "model.stl", undefined, "attempt:one")).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
     await expect(videos.read("project:one", path)).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
     await expect(videos.read("project:one", path, undefined, "attempt:current")).rejects.toThrow("PROJECT_OUTPUT_REFERENCE_INVALID");
   }, { before: [], after: [] });

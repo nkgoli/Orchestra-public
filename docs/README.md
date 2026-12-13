@@ -44,6 +44,7 @@ Orchestra is a Windows desktop app for building software with a team of AI codin
 - [Design mode](guides/design-mode.md): templates, themes, Click through, devices, pointing and pictures.
 - [Plans and review](guides/plans-and-review.md): read, edit and approve plans; review each phase.
 - [Review and ship](guides/review-and-ship.md): checks and their order, line notes, changes and undo, Preview and Annotate, deliverables and GitHub.
+- [Create interactive lessons, reports, presentations and printable models](guides/tools-and-mcp.md#create-a-lesson-document-deck-dashboard-workflow-or-printable-model) with the optional Studio tools.
 - [Review project assets](guides/review-game-assets.md) explains image, audio, video and 3D feedback, comparison and approval before implementation.
 - [Tools and MCP](guides/tools-and-mcp.md): bundled tools, your own MCP servers and the agents' own tools.
 - [Phone access](guides/phone-access.md): use Project Chat from your phone.

@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReviewAnchor, ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewPoint, ReviewRevision, ReviewSelection } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { RegisterAsset, ReviewPanel, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
+import type { BoardDraft } from "./video-storyboard.js";
 import { fileKey } from "./AssetLibrary.js";
 
 const ReviewMedia = lazy(() => import("./ReviewMedia.js"));
@@ -22,12 +23,14 @@ async function readModel(client: ArtifactReviewPort, file: ReviewRevision | Revi
 }
 
 /** A saved part can be restored even on a newer model. Original feedback always stays on the original version. */
-export function ArtifactInspector({ subject, library, save, client, open, canShare, drafts }: {
+export function ArtifactInspector({ subject, library, save, client, open, canShare, drafts, storyboards }: {
+  storyboards?: Map<string, BoardDraft>;
   subject: Subject; library: ReviewLibrary; save: SaveReview; client: ArtifactReviewPort;
   open: (selection: ReviewSelection) => void; canShare: boolean; drafts: Map<string, ReviewDraft>;
 }) {
   const { asset, file } = subject;
   const kind = reviewFormat(file.path)!.kind;
+  const localBoards = useRef(new Map<string, BoardDraft>());
   const [marker, setMarker] = useState<ReviewAnchor>();
   const [compare, setCompare] = useState(0);
   const [beside, setBeside] = useState<string[]>([]);
@@ -50,7 +53,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
     if (draft.point && !next.point) setFocus(null);
     if (draft.anchor && !next.anchor) setMarker(undefined);
     setDraft(next);
-    if (next.note || next.point) drafts.set(identity, next);
+    if (next.note || next.point || next.anchor) drafts.set(identity, next);
     else drafts.delete(identity);
   };
 
@@ -110,13 +113,15 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
         : preview?.key !== key ? <p role="status">Loading asset…</p> :
         kind !== "model3d" ? <Suspense fallback={<p role="status">Opening preview…</p>}>
           <ReviewMedia key={key} sprite={asset?.category === "sprite"}
+            motion={kind === "video" && subject.asset ? { source: subject.file, assetId: subject.asset.id, assets: library.assets,
+              identity, drafts: storyboards ?? localBoards.current, saveReview: save, client } : undefined}
             main={{ path: file.path, bytes: preview.model, label: subject.asset ? "Reviewing v" + subject.file.revision : file.path }}
             reference={other && preview.comparison ? { path: other.path, bytes: preview.comparison, label: "Reference v" + other.revision } : undefined}
             onReady={() => setReady(key)} onError={() => setReady("")} anchor={marker ?? draft.anchor}
-            save={asset ? anchor => {
+            save={asset ? (anchor, frame) => {
               if (current.current !== key) return;
               setMarker(undefined);
-              change({ note: drafts.get(identity)?.note ?? "", anchor });
+              change({ note: drafts.get(identity)?.note ?? "", anchor, frame });
             } : undefined} />
         </Suspense> :
         <Suspense fallback={<p role="status">Opening 3D viewer…</p>}>

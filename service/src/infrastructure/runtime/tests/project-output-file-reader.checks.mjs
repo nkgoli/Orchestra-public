@@ -10,6 +10,41 @@ import {
 } from "../../../../dist/infrastructure/runtime/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
+/** Studio CAD can be retrieved as a sealed attachment only. A file extension alone is insufficient. */
+async function checkStudioStl(reader, root) {
+  const output = { workItemId: "task:cad", submissionId: "submission:cad", outputRevision: "a".repeat(64) };
+  const path = "src/model.stl";
+  const file = join(root, path);
+  const stl = Buffer.alloc(84 + 2 * 50);
+  stl.write("Orchestra Studio | dimensions in mm");
+  stl.writeUInt32LE(2, 80);
+  for (const face of [84, 134]) {
+    stl.writeFloatLE(1, face + 8);
+    stl.writeFloatLE(500, face + 24);
+    stl.writeFloatLE(12, face + 40);
+  }
+  await writeFile(file, stl);
+  const read = () => reader.readMedia("project:one", path, undefined, output);
+  const unsupported = { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" };
+  assert.deepEqual(await read(), { content: stl, mediaType: "model/stl" });
+  await assert.rejects(reader.readMedia("project:one", path), unsupported);
+  await assert.rejects(reader.readMedia("project:one", path, "attempt:current"), unsupported);
+  await assert.rejects(reader.readMedia("project:one", path, "attempt:current", output), { code: "OUTPUT_FILE_PATH_REFUSED" });
+  await assert.rejects(reader.read("project:one", path, undefined, output), unsupported);
+  await assert.rejects(reader.readReviewFile("project:one", path, output), unsupported);
+  const change = edit => { const bytes = Buffer.from(stl); edit(bytes); return bytes; };
+  for (const malformed of [Buffer.from("solid ascii"), stl.subarray(0, 83), stl.subarray(0, -1),
+    Buffer.concat([stl, Buffer.alloc(1)]), change(b => b.write("foreign")), change(b => b.writeUInt8(1, 79)),
+    change(b => b.writeUInt32LE(3, 80)), change(b => b.writeFloatLE(NaN, 134)),
+    change(b => b.writeFloatLE(Infinity, 134 + 44)), change(b => b.writeFloatLE(501, 134 + 40)),
+    change(b => b.writeUInt16LE(1, 134 + 48))]) {
+    await writeFile(file, malformed);
+    await assert.rejects(read(), unsupported);
+  }
+  await writeFile(file, Buffer.alloc(84 + 56_833 * 50));
+  await assert.rejects(read(), { code: "OUTPUT_FILE_TOO_LARGE" });
+}
+
 /** Exercises temporary output files and a junction escape without opening an installed project workspace. */
 export async function verifyContract() {
   await assertContractCase("ADR-075: project output file reads are bounded and project-relative", async () => {
@@ -69,6 +104,7 @@ export async function verifyContract() {
         assert.deepEqual(file.content, bytes);
         await assert.rejects(reader.read("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
       }
+      await checkStudioStl(reader, root);
       // MP4 preview admits only submitted video. The synthetic headers exercise the boundary, not a decoder.
       const output = { workItemId: "task:one", submissionId: "submission:one", outputRevision: "a".repeat(64) };
       const box = (type, ...parts) => {

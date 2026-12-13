@@ -1,5 +1,6 @@
 /** Route typed workspace tabs to file, Git, governance, canvas and browser views. Service ports own data access and commands; native browser visibility follows tab and dialog state. */
 import "./workspace-browser-start.css";
+import { StudioDownload } from "./StudioDownload.js";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { projectRelativePath, validateProjectWorkspaceDirectory, type ProjectWorkspaceFileLocation, type ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
@@ -620,6 +621,7 @@ function WorkspaceFileView({
         <span>{state.file.relativePath}</span>
         <small>{state.file.byteLength.toLocaleString()} bytes</small>
       </header>}
+      {output && state.file.relativePath === relativePath && <StudioDownload file={state.file} />}
       {breadcrumbProjectName !== undefined && !("kind" in state.file) && <WorkspaceFileBreadcrumb
         projectName={breadcrumbProjectName} relativePath={state.file.relativePath} />}
       {"kind" in state.file ? (

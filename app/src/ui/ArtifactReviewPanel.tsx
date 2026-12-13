@@ -9,9 +9,12 @@ export const categories: Record<ReviewCategory, string> = { character: "Characte
   vehicle: "Vehicles", prop: "Props", animation: "Animations", illustration: "Illustrations",
   sprite: "Sprites", sound: "Sound effects", music: "Music", voice: "Voice", video: "Videos", other: "Other" };
 
-export type Message = { text: string; image?: Blob; attachmentId?: string };
+export type Message = {
+  text: string; image?: Blob; attachmentId?: string;
+  storyboard?: { identity: string; label: string };
+};
 export type SaveReview = (action: ReviewAction, message?: Message) => Promise<ReviewLibrary | undefined>;
-export type ReviewDraft = { note: string; point?: ReviewPoint; anchor?: ReviewAnchor; image?: Blob; share?: boolean };
+export type ReviewDraft = { note: string; frame?: string; point?: ReviewPoint; anchor?: ReviewAnchor; image?: Blob; share?: boolean };
 
 /** The submission fields alone identify one sealed file, regardless of library metadata. */
 export function reviewSource({ workItemId, submissionId, outputRevision, path }: ReviewSource): ReviewSource {
@@ -37,7 +40,7 @@ export function anchorLabel(anchor: ReviewAnchor) {
 /** Treat asset labels and provider-authored node names as quoted data in the human's review request. */
 export function revisionMessage(asset: ReviewAsset, revision: number, draft: ReviewDraft): Message {
   const selected = draft.point ? " · " + JSON.stringify(draft.point.objectId) :
-    draft.anchor ? " · " + anchorLabel(draft.anchor) : "";
+    draft.anchor ? " · " + (draft.frame ?? anchorLabel(draft.anchor)) : "";
   return { text: "Please revise " + JSON.stringify(asset.name) + " v" + revision + selected + ". " +
     "Keep the approved asset unchanged. Use the saved feedback and source for asset " + asset.id +
     " (reviewedAssets with purpose revision) and return a new version for review.\n\n" + draft.note.trim(),
@@ -78,6 +81,7 @@ export function RegisterAsset({ candidate, assets, save, open }: {
     <h2>Save to library</h2>
     <p>{candidate.title}</p>
     <small>{candidate.path}</small>
+    {kind === "video" && <small>Save for review to mark frames{candidate.recipe && " and edit the storyboard"}. This leaves approvals unchanged.</small>}
     {matching.length > 0 && <label>Save as<select value={existing} onChange={e => setExisting(e.target.value)}>
       <option value="">New asset</option>
       {matching.map(asset => <option key={asset.id} value={asset.id}>New version of {asset.name}</option>)}
@@ -106,8 +110,9 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
   const [confirm, setConfirm] = useState(false);
   const [history, setHistory] = useState(false);
   const notes = [...asset.feedback].reverse();
+  const feedback = (draft.frame ? draft.frame + " · " : "") + draft.note.trim();
   const send = async (request: boolean) => {
-    const next = await save({ action: "feedback", ...selected, text: draft.note.trim(), ...(draft.point && { point: draft.point }),
+    const next = await save({ action: "feedback", ...selected, text: feedback, ...(draft.point && { point: draft.point }),
       ...(draft.anchor && { anchor: draft.anchor }) },
       request ? revisionMessage(asset, current, draft) : undefined);
     if (next) change({ note: "" });
@@ -127,8 +132,8 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
         <p>{text}</p>
       </article>)}
     {notes.length > 3 && <button type="button" onClick={() => setHistory(!history)}>{history ? "Show recent notes" : "Show all " + notes.length + " notes"}</button>}
-    <label>Comment on {draft.point ? draft.point.objectId === "@scene" ? "view" : draft.point.objectId : draft.anchor ? anchorLabel(draft.anchor) : asset.name} · v{current}
-      <textarea rows={3} maxLength={2000} placeholder="What should change?" value={draft.note}
+    <label>Comment on {draft.point ? draft.point.objectId === "@scene" ? "view" : draft.point.objectId : draft.anchor ? draft.frame ?? anchorLabel(draft.anchor) : asset.name} · v{current}
+      <textarea rows={3} maxLength={draft.frame ? 2000 - draft.frame.length - 3 : 2000} placeholder="What should change?" value={draft.note}
         onChange={e => change({ ...draft, note: e.target.value })} />
     </label>
     {(draft.point || draft.anchor) && <button type="button" className="ar-link" onClick={() => change({ note: draft.note })}>Remove selection</button>}
@@ -137,9 +142,10 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
       <label className="ar-check"><input type="checkbox" checked={draft.share === true}
         onChange={e => change({ ...draft, share: e.target.checked })} />Attach view to change request</label>
     </>}
+    {feedback.length > 2000 && <small role="alert">Shorten the note to include the frame number.</small>}
     <div className="ar-row">
-      <button type="button" disabled={!draft.note.trim()} onClick={() => void send(false)}>Save note</button>
-      <button type="button" disabled={!draft.note.trim()} onClick={() => void send(true)}>Request changes</button>
+      <button type="button" disabled={!draft.note.trim() || feedback.length > 2000} onClick={() => void send(false)}>Save note</button>
+      <button type="button" disabled={!draft.note.trim() || feedback.length > 2000} onClick={() => void send(true)}>Request changes</button>
     </div>
     <div className="ar-use">
       {approved ? <strong>✓ Approved · v{current}</strong> : rejected ? <small>Rejected · v{current}</small> : <>

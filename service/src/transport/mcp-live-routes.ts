@@ -18,8 +18,17 @@ const creationStages = new Map<string, ReadonlyMap<string, string>>(
   ] as const),
 );
 
+creationStages.set("video-creation", new Map([
+  "video_create", "video_storyboard", "video_edit_scene", "video_preview", "video_export", "video_status",
+].map(tool => [tool, "liveMcp." + tool])));
+
+creationStages.set("studio-creation", new Map([
+  "lesson_create", "document_create", "presentation_create", "dashboard_create", "workflow_create", "cad_create", "studio_get",
+].map(tool => [tool, "liveMcp." + tool])));
+
 /** Only opted-in built-ins advertise guidance. An external provider owns its own tool names and schemas. */
 const creationGuidance: Partial<Record<McpComponentId, string>> = {
+  "studio-creation": "Create interactive lessons, documents, slides, dashboards, report workflows or printable CAD models. Read mcp_tools for this local projectOutput Task. Use lesson_create for a quiz.",
   "art-creation": "Create 2D illustrations, icons and sprites in a local projectOutput Task. Read mcp_tools, check art_preview, then use art_export.",
   "audio-creation": "Make sound effects, melodies, loops and narration in a local projectOutput Task. Read mcp_tools, check audio_preview, then use audio_export.",
   "video-creation": "Use one local projectOutput Task. Read the video guide in mcp_tools. Review privately with video_preview before video_export. Use format mp4 for one finished movie.",
@@ -30,7 +39,8 @@ const creationGuidance: Partial<Record<McpComponentId, string>> = {
 const videoCreationGuide = [
   "Use this built-in in a local Task with artifactPolicy projectOutput. Use the catalog revision for mcp_call, and keep the videoId and draft revision inside arguments. Stay on one connection. Required tools install on the first render.",
   "Choose visuals that show the action. In video_create use visual process for ordered steps, particles for motion in liquid, or snow-globe for a winter globe. Sequence motion rest, stir, settle, rest for a demonstration. Use math for equations. Keep on-screen words brief and match them to the narration.",
-  "Choose format mp4 for a single movie with visible captions. Use bundle only when the storyboard and separate caption files are wanted. Keep the same format for preview and export.",
+  "Use approved implementation bindings only. For each scene use layers with assetId and revision for images, sprite sheets or a GLB model. Use audio with the pinned assetId and revision for music and effects. Never pass file paths. Preserve unaffected scenes when revising from storyboard edits or timed feedback.",
+  "Choose format mp4 for a single movie with visible captions. Use bundle for editable videos. Submit storyboard.json beside the MP4 so the human can revise the timeline. Keep the same format for preview and export.",
   "Use video_preview on the full draft or one scene. Poll video_status with waitSeconds 10 until done. Review the sampled frames for motion, readability and timing. Revise with video_edit_scene. Previews stay private to the session and unchanged scenes are reusable.",
   "Once ready, call video_export once and poll video_status. Submit the returned Output directly. No staging, renaming, deleting drafts or Git commit is needed. Check playback, duration and any narration. If interrupted, check video_storyboard and the job status before another export.",
 ].join("\n");
@@ -48,6 +58,12 @@ const threeDCreationGuide = [
 
 // Return only the selected renderer's instructions. Draft revisions are separate from MCP configuration revisions.
 const creationGuides = new Map<string, string>([
+  ["studio-creation", [
+    "Use one local Task with artifactPolicy projectOutput. Use mcp_call with the catalog revision. No paid engines, arbitrary scripts, remote resources or background installations.",
+    "Choose lesson_create for a quiz, document_create for books, guides and reports, presentation_create for slides, or dashboard_create for chart data. Set pdf true for an additional printable copy. Verify the actual HTML offline and exercise the controls.",
+    "Use workflow_create for local scheduled summaries while its page stays open. No system schedule is installed. Use cad_create for a solid in millimeters. Check dimensions and printability in a slicer before printing.",
+    "Each call saves a new Output with editable recipe.json. Submit all returned files. After an interruption check studio_get and saved Output before starting another export.",
+  ].join("\n")],
   ["3d-creation", threeDCreationGuide], ["video-creation", videoCreationGuide],
   ...(["art", "audio"] as const).map(kind => [kind + "-creation", [
     "Use one local projectOutput Task. Respect the project style and any approved reference files. Keep the mcp_call connection and catalog revision. Pass the draft ID and draft revision inside arguments.",
@@ -179,7 +195,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       throw error;
     }
     async function trace(code: string, outcome: "succeeded" | "failed", toolError = false) {
-      const { workspaceRoot: _workspaceRoot, ...coordinates } = authority;
+      const { workspaceRoot: _workspaceRoot, videoInputs: _videoInputs, ...coordinates } = authority;
       await dependencies.diagnostics?.record({ ...coordinates, correlationId: context.correlationId, severity: outcome === "failed" ? "warning" : "info",
         subsystem: "toolGateway", stage: toolStage ?? "liveMcp", code, outcome, instanceId: id,
         counters: { configurationVersion: configuration.version, connectionRevision: connection.revision,

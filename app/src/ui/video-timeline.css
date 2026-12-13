@@ -1,0 +1,112 @@
+/* A movie remains the source of truth. Coloured lanes describe the requested cut, independent of the playback element. */
+.ar-media-grid:has(.vt-studio) {
+  align-items: start;
+  flex: none;
+  overflow: visible;
+}
+.ar-media-pane:has(.vt-studio) video { max-height: min(40cqh, 410px); background: var(--o-ink); border-radius: 10px; }
+@container (min-width: 811px) {
+  .ar-inspector:has(.vt-studio) aside { position: sticky; top: 0; align-self: start; }
+}
+.ar-form.vt-studio {
+  container-type: inline-size;
+  background: var(--o-surface);
+  border: 1px solid var(--o-line);
+  border-radius: 14px;
+  padding: 14px;
+  gap: 12px;
+  font-size: 13px;
+  min-width: 0;
+}
+.vt-studio .vt-playback { padding-bottom: 12px; border-bottom: 1px solid var(--o-line); font-variant-numeric: tabular-nums; }
+.ar-form.vt-studio .ar-row button { flex: none; }
+.ar-form.vt-studio .vt-playback button[aria-label] {
+  font: 500 22px/1 system-ui;
+  padding: 0;
+  width: 34px;
+}
+.vt-studio .vt-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--o-line);
+  border-radius: 10px;
+}
+.vt-tracks {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  font-size: 12px;
+  background: var(--ar-soft);
+  padding-bottom: 3px;
+}
+.vt-axis {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-left: 9px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  background: var(--ar-soft);
+  border-right: 1px solid var(--o-line);
+}
+.vt-lane { display: grid; min-width: 0; }
+.vt-ruler {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--o-ink-muted);
+}
+.vt-ruler span { padding: 6px 4px; white-space: nowrap; overflow: hidden; }
+.vt-cell { position: relative; min-width: 0; border-left: 1px dashed var(--o-line); overflow: hidden; }
+.vt-cell[data-selected=true] { background: var(--ar-tint); }
+.vt-cell i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+  border-left: 2px solid var(--o-accent);
+  box-shadow: 0 0 0 1px var(--o-surface);
+}
+.vt-lane-0 { --clip: var(--o-accent); }
+.vt-lane-1 { --clip: #9659be; }
+.vt-lane-2 { --clip: #e58a43; }
+.vt-lane-3 { --clip: var(--ar-green); }
+.vt-lane-4 { --clip: #be5282; }
+.ar-workspace .vt-lane .vt-cell button {
+  position: absolute;
+  text-align: left;
+  padding: 2px 6px;
+  border-radius: 5px;
+  min-height: 26px;
+  height: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--clip) 16%, var(--o-surface));
+  border-color: color-mix(in srgb, var(--clip) 30%, var(--o-surface));
+  outline-offset: -2px;
+}
+.ar-workspace .vt-lane .vt-cell button:is([aria-pressed=true],:hover) {
+  border-color: var(--clip);
+  background: color-mix(in srgb, var(--clip) 24%, var(--o-surface));
+}
+.ar-workspace .vt-lane-0 .vt-cell button[aria-pressed=true] { background: var(--o-accent); color: var(--o-surface); }
+.vt-pair,.vt-copy,.vt-fields { display: grid; gap: 10px; min-width: 0; }
+.vt-pair { grid-template-columns: minmax(0, 1fr) 110px; }
+.vt-copy { grid-template-columns: repeat(auto-fit,minmax(min(220px, 100%),1fr)); }
+.vt-fields { grid-template-columns: repeat(auto-fit,minmax(min(96px, 100%),1fr)); align-items: end; }
+.vt-studio .vt-order select { flex: 1 1 175px; }
+.vt-group select { text-overflow: ellipsis; }
+.vt-clip { min-width: 0; margin: 0; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--o-line); }
+.vt-clip legend { font-weight: 600; padding: 0 4px; max-width: 95%; }
+.vt-studio .vt-clip :is(input,select) { width: 100%; }
+.vt-layers,.vt-group,.vt-request { display: grid; gap: 10px; min-width: 0; }
+.vt-group { padding-top: 10px; border-top: 1px solid var(--o-line); }
+.vt-request { padding: 12px; background: var(--ar-tint); border-radius: 10px; }
+.vt-request button { justify-self: start; }
+@container (max-width: 420px) {
+  .vt-studio .vt-order select { flex-basis: 100%; }
+  .ar-form.vt-studio .vt-order button { flex: 1; }
+}
+@container (max-width: 330px) {
+  .vt-pair { grid-template-columns: 1fr; }
+}

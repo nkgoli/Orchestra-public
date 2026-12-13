@@ -3,7 +3,7 @@
 Agents can use tools from three sources.
 
 1. **Their own tools.** Claude Code, Codex and the other agents come with their own tools for web search and reading, desktop control and Windows automation. They use these first.
-2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning, browser work, artwork, sound, video and 3D creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
+2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning, browser work, artwork, sound, video, 3D and Studio creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
 3. **Your servers.** HTTP MCP servers you connect, such as Supabase or Render, give agents your own services.
 
 All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Manage them in **Settings → MCP** and **Settings → Own tools**.
@@ -32,7 +32,8 @@ flowchart LR
 | **3D Creation MCP** | [Build local 3D scenes, interactive viewers and orbit videos](#create-a-3d-scene). Off by default. |
 | **2D Art Creation MCP** | [Draw layered illustrations, icons and sprite sheets](#create-artwork-and-sound). Off by default. |
 | **Audio Creation MCP** | [Make effects, music and narration](#create-artwork-and-sound). Off by default. |
-| **Video Creation MCP** | Create narrated explainers and animated math lessons. Off by default. |
+| **Video Creation MCP** | [Create narrated videos and animate approved assets](#create-a-video). Off by default. |
+| **Studio Creation MCP** | [Create lessons, documents, slides, dashboards, workflows and printable models](#create-a-lesson-document-deck-dashboard-workflow-or-printable-model). Off by default. |
 
 On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
 
@@ -78,12 +79,33 @@ Ordinary illustrations and sprites work without a diffusion model. The optional 
 
 Ask for a local SDXL background. The agent can include an `ai` prompt and seed in a single 1024 × 1024 draft. Preview first. Export reuses that session’s preview. The prompt and seed are part of the editable recipe and may remain in ComfyUI history. Keep sensitive information out of prompts. Stopping a preview stops Orchestra waiting. Check local history before starting another job if the outcome is uncertain.
 
+## Create a lesson, document, deck, dashboard, workflow or printable model
+
+In **Settings → MCP → Component providers**, switch on **Creative studio**. Choose the built-in **Studio Creation MCP** to work locally. It starts off, uses the browser already bundled with Orchestra for PDFs and needs no separate account. As with any Task, your chosen agent provider may charge for its work.
+
+Describe the outcome in Chat. You can use these examples without naming a tool. The last column identifies the built-in tool for anyone inspecting the run.
+
+| Ask the Manager | What to open in Task Output | Tool |
+| --- | --- | --- |
+| Teach me how to compare fractions with a step-by-step example and a short practice quiz. | The interactive lesson reveals steps, scores answers and explains each choice. | `lesson_create` |
+| Turn our project notes into a field guide with chapters and a printable copy. | Open the linked contents in HTML or print the PDF. | `document_create` |
+| Prepare a six-slide pitch with speaker notes. Include a PDF for the audience. | Use the arrow keys to present. The slide PDF omits speaker notes. | `presentation_create` |
+| Chart monthly orders and returns. Let me compare the two series. | Switch between bars, lines and the data table in the dashboard. | `dashboard_create` |
+| Group sales by region and total them every 15 minutes while I work. | Open the report and choose **Start schedule**. | `workflow_create` |
+| Make a 90 × 42 × 5 mm mounting plate with two rows of three 4 mm holes. | Check the SVG plan, then open the STL in a slicer set to millimetres. | `cad_create` |
+
+Open a Studio file in Task Output and choose **Download**. For interactive controls, open a trusted **index.html** in a browser. Orchestra displays its source without running it. The first four formats also support a tagged PDF. All six exports include **recipe.json** with the original structured inputs. Give the Manager that recipe and the change you want to make a new version. Earlier results stay in their original folders.
+
+**Scheduled reports.** The report initially calculates the embedded data. In a supported browser, choose **Connect JSON file** to read fresh rows each time. Use an array such as `[{"group":"North","value":4},{"group":"North","value":8}]`. The report can count rows, add values or take their average after applying a minimum value. **Run now** refreshes once. **Pause schedule** stops automatic runs. Keep the page open and the device awake. Inactive tabs can delay updates. **Save history** downloads up to 32 results before you close or reload the page. No system job is installed.
+
+**Printing.** The first two shapes are rectangular plates and round spacers, with optional through-holes. Dimensions range from 1 to 500 mm. Each hole leaves at least 1 mm to the edge of its grid cell. Check slicer units, fit, material and printer tolerances before printing.
+
 ## Create a video
 
 1. In **Settings → MCP → Component providers**, switch on **Video creation**. This applies across projects. Leave the built-in provider selected for local rendering.
 2. In Project Chat, try “Make a 30-second narrated SAT lesson showing why a 20% rise followed by a 20% drop leaves $100 at $96. Show each step and return the video, captions and storyboard.”
 3. Open the **Watch** link in Chat or select **video.mp4** in the Task result. A single movie opens paused in the right panel. For a video bundle, **All files** also lists the storyboard and any caption file. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
-4. Ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json** if you asked for a bundle. Each export gets a new folder.
+4. [Edit the storyboard in Assets](review-game-assets.md#edit-a-video-storyboard) or ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json** if you asked for a bundle. Each export gets a new folder.
 
 Enabling the server, listing tools and drafting scenes do not install video engines. First render needs internet access for verified downloads. Allow about 40 MB for silent title cards or up to 304 MB for a narrated lesson with math, plus space for installed tools, working files and exports. It uses Windows x64, the Windows archive utility, the Visual C++ runtime and Orchestra's Chromium. No system Python, HeyGen account or video API key is needed. Your chosen agent provider can still charge for its work.
 

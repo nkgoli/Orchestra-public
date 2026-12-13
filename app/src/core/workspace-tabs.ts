@@ -168,7 +168,7 @@ export interface OutputFileClientPort {
 export interface OutputMediaContent {
   readonly kind: "media";
   readonly relativePath: string;
-  readonly mediaType: "image/png" | "image/jpeg" | "image/gif" | "application/pdf" | "video/mp4";
+  readonly mediaType: "image/png" | "image/jpeg" | "image/gif" | "application/pdf" | "video/mp4" | "model/stl";
   readonly bytes: Uint8Array<ArrayBuffer>;
   readonly byteLength: number;
   readonly truncated: false;

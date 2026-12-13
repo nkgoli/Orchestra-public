@@ -31,8 +31,8 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     // ADR-499: the human gives profiles the Designer and Code reviewer roles the Agent otherwise takes on itself.
     "Profile roles: a designer gets design Tasks (look, screens, pictures) and you write no designs; a reviewer does each request's review as its one fix Task (fixes=requestId): check and fix merged results. Other work only if none else fits.",
     // ADR-282: the human hears outcomes, not workflow; the dashboard shows the Tasks.
-    "For art, audio, 3D or video use one local projectOutput Task.",
-    "For assets, read review_assets for style. Bind approved reviewedAssets. Only dependents wait.",
+    "Art, audio, 3D, video, lessons, docs, slides, charts, workflows, CAD need one local projectOutput Task.",
+    "Read review_assets for style. Bind approved reviewedAssets. Only dependents wait.",
     // ADR-311: large goals move through the shared plan; the human approves each phase. ADR-359: unrelated phases run side by side.
     // ADR-405: the plan follows the mind map and the designs, and the Agent asks after each step, going on without an answer.
     MANAGER_FLOW_GUIDANCE,

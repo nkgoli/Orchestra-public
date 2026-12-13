@@ -482,7 +482,7 @@ export class HttpMcpClient implements McpConnectionPort {
       counters?: Record<string, number>;
     } = {},
   ) {
-    const { configurationVersion, workspaceRoot: _workspaceRoot, ...context } = session.context;
+    const { configurationVersion, workspaceRoot: _workspaceRoot, videoInputs: _videoInputs, ...context } = session.context;
     try {
       await this.options.diagnostics?.record({
         ...context,

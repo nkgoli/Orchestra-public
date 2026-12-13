@@ -6,6 +6,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { mountLayers } from "./layers.mjs";
 import { illustration, prepareMotion } from "./visuals.mjs";
 
 // @hyperframes/core/runtime (Apache-2.0). Hash the decoded bytes of the same file in the official npm tarball.
@@ -63,12 +64,12 @@ async function loadRuntime(cache, signal, progress) {
 }
 
 /** Load the verified runtime on demand and constrain the browser's environment to the render workspace. */
-export async function prepareHyperframes({ cache, scratch, chrome, ffmpeg, playwrightCore, signal, progress }) {
+export async function prepareHyperframes({ cache, scratch, chrome, ffmpeg, playwrightCore, signal, progress, html = true }) {
   signal.throwIfAborted();
   if (![cache, scratch, chrome, ffmpeg, playwrightCore].every(p => typeof p === "string" && path.isAbsolute(p))) {
     throw new Error("HYPERFRAMES_RUNTIME_PATH_INVALID");
   }
-  const script = await loadRuntime(cache, signal, progress);
+  const script = html ? await loadRuntime(cache, signal, progress) : undefined;
   const { chromium } = createRequire(import.meta.url)(playwrightCore);
   const env = { HOME: scratch, USERPROFILE: scratch, TMP: scratch, TEMP: scratch, TMPDIR: scratch,
     APPDATA: scratch, LOCALAPPDATA: scratch };
@@ -85,15 +86,26 @@ async function* capture(context, page, frames, signal) {
     await page.evaluate(async ({ seconds, position }) => {
       await window.__player.renderSeek(seconds);
       window.__drawIllustration?.(position);
+      window.__drawLayers?.(seconds, false);
     }, { seconds: (frame + FRAME_EPSILON) / FPS, position: frame / Math.max(1, frames - 1) });
     const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
     yield Buffer.from(data, "base64");
   }
 }
 
-async function encode(runtime, output, images, signal) {
+// Layer-only canvases can go straight to the encoder, preserving alpha for a Manim underlay.
+async function* canvasFrames(page, frames, signal) {
+  for (let i = 0; i < frames; i++) {
+    signal.throwIfAborted();
+    const data = await page.evaluate(seconds => window.__drawLayers(seconds, true), i / FPS);
+    yield Buffer.from(data, "base64");
+  }
+}
+
+async function encode(runtime, output, images, signal, underlay) {
   const encoder = spawn(runtime.ffmpeg, [
     "-nostdin", "-v", "error", "-n", "-f", "image2pipe", "-framerate", String(FPS), "-c:v", "png", "-i", "pipe:0",
+    ...(underlay ? ["-i", underlay, "-filter_complex", "[1:v]fps=30,scale=1280:720,tpad=stop_mode=clone:stop_duration=1[base];[base][0:v]overlay=shortest=1"] : []),
     "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", "-threads", "4",
     "-movflags", "+faststart", "-f", "mp4", output,
   ], { env: runtime.env, cwd: runtime.scratch, windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
@@ -112,7 +124,7 @@ async function encode(runtime, output, images, signal) {
 }
 
 /** Capture one local scene at 30 fps. Abort closes Chromium and stops encoding the private clip. */
-export async function renderHyperframe(runtime, { scene, output, signal }) {
+export async function renderHyperframe(runtime, { scene, output, signal, grants, underlay }) {
   signal.throwIfAborted();
   const frames = Math.round(scene.duration * FPS);
   if (!Number.isSafeInteger(frames) || frames < 1 || frames > 60 * FPS || !path.isAbsolute(output)) {
@@ -132,6 +144,11 @@ export async function renderHyperframe(runtime, { scene, output, signal }) {
     });
     await context.route("**/*", route => route.abort());
     const page = await context.newPage();
+    if (scene.backdrop || underlay) {
+      await mountLayers(page, scene, grants, signal);
+      await encode(runtime, output, canvasFrames(page, frames, signal), signal, underlay);
+      return;
+    }
     await page.setContent(composition(scene.visual));
     await page.evaluate(typeset, {
       cover: scene.kind === "title", title: scene.title, lines: scene.lines, visual: scene.visual,
@@ -143,6 +160,7 @@ export async function renderHyperframe(runtime, { scene, output, signal }) {
     const count = await page.evaluate(() => window.__clipManifest.durationInFrames);
     if (count !== frames) throw new Error("HYPERFRAMES_DURATION_INVALID");
     if (scene.visual) await page.evaluate(prepareMotion, { visual: scene.visual, motion: scene.motion });
+    if (scene.layers) await mountLayers(page, scene, grants, signal);
     await encode(runtime, output, capture(context, page, count, signal), signal);
   } finally {
     signal.removeEventListener("abort", stop);

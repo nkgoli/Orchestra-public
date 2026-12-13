@@ -2,12 +2,14 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { renderVideo } from "./render.mjs";
+import { normalizeTracks, sceneTracks } from "./tracks.mjs";
 
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
 const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required, additionalProperties: false });
 const scene = object({
   kind: { type: "string", enum: ["title", "explain", "math"], description: "HyperFrames title or explanation, or a Manim equation sequence." },
   title: text(68),
+  ...sceneTracks,
   lines: { type: "array", items: text(72), maxItems: 4, description: "Plain text, one step per line. Required except on title cards. Use Unicode math, no markup." },
   visual: { type: "string", enum: ["snow-globe", "particles", "process"],
     description: "Optional on title or explain. Animate a winter globe, particles in a liquid, or a process with 2–4 ordered steps in lines." },
@@ -26,7 +28,7 @@ const tool = (name, description, inputSchema, readOnlyHint = false) => ({
 });
 
 export const videoTools = [
-  tool("video_create", "Draft an explainer in a local projectOutput Task. Use visual and motion to demonstrate the subject. Review with video_preview, then video_status on the same connection. Export only the final cut.",
+  tool("video_create", "Draft an explainer in a local projectOutput Task. Animate approved PNG/JPEG sprites or GLB layers and mix approved WAV/OGG clips. Use visual and motion for diagrams. Review with video_preview, then video_status on the same connection. Export only the final cut.",
     object({ title: text(100), scenes: { type: "array", minItems: 1, maxItems: 16, items: scene } })),
   tool("video_storyboard", "Read a draft and its current revision. Omit videoId to list drafts and recent jobs.",
     object({ videoId }, []), true),
@@ -58,11 +60,13 @@ function validate(schema, value) {
     if (typeof value !== "string" || (schema.enum && !schema.enum.includes(value)) ||
         value.trim().length < (schema.minLength ?? 0) || [...value].length > schema.maxLength ||
         /[\u0000-\u001F\u007F-\u009F\u2028\u2029]/u.test(value)) invalid();
+  } else if (schema.type === "boolean") {
+    if (typeof value !== "boolean") invalid();
   } else if (!Number.isFinite(value) || (schema.type === "integer" && !Number.isSafeInteger(value)) ||
       value < schema.minimum || value > (schema.maximum ?? Number.MAX_SAFE_INTEGER)) invalid();
 }
 
-function normalize(input) {
+function normalize(input, grants) {
   const lines = input.lines?.map(line => line.trim()) ?? [];
   if (!lines.length && input.kind !== "title") throw new Error("VIDEO_SCENE_NEEDS_LINES");
   const { visual, motion } = input;
@@ -70,12 +74,17 @@ function normalize(input) {
   if (visual === "process" && lines.length < 2) throw new Error("VIDEO_PROCESS_NEEDS_STEPS");
   return {
     kind: input.kind, title: input.title.trim(), lines, duration: input.duration ?? 5, narration: input.narration?.trim() ?? "",
+    ...normalizeTracks(input, grants),
     ...(visual ? { visual } : {}),
     ...(visual === "snow-globe" || visual === "particles" ? { motion: motion ?? "cycle" } : {}),
   };
 }
 
 const explanations = {
+  VIDEO_ASSET_BUDGET: "Use at most 64 MiB per input and 128 MiB across all tracks in a scene.",
+  VIDEO_ASSET_UNAVAILABLE: "Use the exact approved implementation asset ID and revision bound to this Task. Check the format and source integrity.",
+  VIDEO_LAYER_INVALID: "Check the image grid and dimensions or use a self-contained uncompressed GLB.",
+  VIDEO_MIX_FAILED: "Check the WAV or OGG source, clip timing and offset.",
   VIDEO_PROCESS_NEEDS_STEPS: "Supply two to four short steps in lines for a process visual.",
   VIDEO_TASK_OUTPUT_REQUIRED: "Use a local Task with artifactPolicy projectOutput and a writable Output folder.",
   VIDEO_REVISION_CHANGED: "Read video_storyboard and use its current revision.",
@@ -142,7 +151,7 @@ export function createVideoTools(options, render = renderVideo) {
       if (name === "video_create") {
         if (drafts.size >= 32) throw new Error("VIDEO_SESSION_FULL");
         const videoId = randomUUID();
-        const draft = { videoId, revision: 1, title: args.title.trim(), scenes: args.scenes.map(normalize) };
+        const draft = { videoId, revision: 1, title: args.title.trim(), scenes: args.scenes.map(scene => normalize(scene, options.reviewedAssets)) };
         drafts.set(videoId, draft);
         return { videoId, revision: 1, sceneCount: draft.scenes.length, canExport: Boolean(options.outputRoot) };
       }
@@ -164,7 +173,7 @@ export function createVideoTools(options, render = renderVideo) {
       if (args.number > draft.scenes.length) invalid();
       if (name === "video_edit_scene") {
         const scenes = draft.scenes.slice();
-        scenes[args.number - 1] = normalize(args.scene);
+        scenes[args.number - 1] = normalize(args.scene, options.reviewedAssets);
         const revision = draft.revision + 1;
         drafts.set(args.videoId, { ...draft, revision, scenes });
         return { videoId: draft.videoId, revision, number: args.number };

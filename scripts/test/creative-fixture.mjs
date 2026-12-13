@@ -10,7 +10,7 @@ import { registerLiveMcpRoutes } from "../../service/dist/transport/mcp-live-rou
 import { HttpMcpClient } from "../../service/dist/infrastructure/runtime/http-mcp-client.js";
 
 /** Exercise the same discovery, schema and call flow as a local Task. Only fixture services hold the test credentials. */
-export async function withCreativeFixture(work) {
+export async function withCreativeFixture(work, servers = ["bundled:art-creation", "bundled:audio-creation"], videoInputs = []) {
   const root = resolve(import.meta.dirname, "../..");
   const runtimeRoot = join(root, "app/src-tauri/resources/agent-runtime");
   const { liveMcpToolResult } = await import(pathToFileURL(join(runtimeRoot, "mcp-connections.mjs")));
@@ -24,14 +24,14 @@ export async function withCreativeFixture(work) {
   const token = randomBytes(32).toString("hex");
   const execution = { projectId: "village", workspaceRoot: output, workItemId: "task:winter", attemptId: "attempt:one", correlationId: "fixture" };
   const subject = { subjectId: "task", tenantId: "local", method: "agentAttempt" };
-  const allowed = new Set(["bundled:art-creation", "bundled:audio-creation"]);
+  const allowed = new Set(servers);
   const configuration = { version: 1, connections: [], bundledServers: bundledMcpSettings().map(s => ({ ...s, enabled: allowed.has(s.id) })) };
   const children = [], client = new HttpMcpClient(), sessions = new Map(), stages = [];
   async function openBuiltin(_, id) {
     assert.ok(allowed.has(id));
     if (sessions.has(id)) return sessions.get(id);
     const bearerToken = randomBytes(32).toString("hex");
-    const { child, url } = await launchManagedMcp({ id, bearerToken, runtimeRoot,
+    const { child, url } = await launchManagedMcp({ id, bearerToken, runtimeRoot, videoInputs,
       stateRoot: join(run, id.split(":")[1]), temporaryRoot: join(run, "scratch"), workspaceRoot: output, hasWorkspaceRoot: true });
     children.push(child);
     assert.equal((await fetch(url, { method: "POST" })).status, 401);

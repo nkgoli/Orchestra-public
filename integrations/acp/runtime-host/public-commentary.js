@@ -13,7 +13,7 @@ const CHROME_DEVTOOLS_TOOL_NAMES = new Set([
   "performance_start_trace", "performance_stop_trace", "resize_page", "screencast_start", "screencast_stop", "select_page",
   "set_logpoints", "take_screenshot", "take_snapshot", "wait_for",
 ]);
-const CREATION_SERVERS = new Set(["mcp_bundled_3d_creation", "mcp_bundled_video_creation", "mcp_bundled_art_creation", "mcp_bundled_audio_creation"]);
+const CREATION_SERVERS = new Set(["mcp_bundled_3d_creation", "mcp_bundled_video_creation", "mcp_bundled_art_creation", "mcp_bundled_audio_creation", "mcp_bundled_studio_creation"]);
 /** Only these exact tools may use the managed MCP path instead of native file or command approval. */
 const MANAGED_SERVERS = new Map([
   // Renderers may fetch pinned engines. The service rechecks opt-in, Task ownership and the Output
@@ -22,6 +22,7 @@ const MANAGED_SERVERS = new Map([
   ["mcp_bundled_video_creation", (tool) => tool === "video_preview" || tool === "video_export"],
   ["mcp_bundled_art_creation", (tool) => tool === "art_preview" || tool === "art_export"],
   ["mcp_bundled_audio_creation", (tool) => tool === "audio_preview" || tool === "audio_export"],
+  ["mcp_bundled_studio_creation", (tool) => /^(?:lesson|document|presentation|dashboard|workflow|cad)_create$/u.test(tool)],
   [PLAYWRIGHT_SERVER_NAME, (tool) => /^browser_[A-Za-z0-9_]+$/u.test(tool)],
   [CHROME_DEVTOOLS_SERVER_NAME, (tool) => CHROME_DEVTOOLS_TOOL_NAMES.has(tool)],
 ]);

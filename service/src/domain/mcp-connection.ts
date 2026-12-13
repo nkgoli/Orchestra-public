@@ -1,7 +1,7 @@
 /** Validate MCP registry state against the mcp-configuration.v1 schema contract; no executable paths or secret values belong in this domain model. */
 /** FR-TOOL-001/002, ADR-239/246: HTTP connections and bundled switches; no executable configuration. */
 /** Stable component keys accepted in the persisted MCP registry. */
-export const MCP_COMPONENT_IDS = ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging", "video-creation", "3d-creation", "art-creation", "audio-creation"] as const;
+export const MCP_COMPONENT_IDS = ["memory", "desktop", "code-navigation", "code-scanning", "browser-automation", "browser-debugging", "video-creation", "3d-creation", "art-creation", "audio-creation", "studio-creation"] as const;
 export type McpComponentId = typeof MCP_COMPONENT_IDS[number];
 type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
 

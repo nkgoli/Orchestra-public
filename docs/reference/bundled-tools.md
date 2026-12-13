@@ -1,6 +1,6 @@
 # Bundled tools
 
-Orchestra ships five MCP servers enabled by default and four optional servers for artwork, audio, video and 3D creation. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
+Orchestra ships five MCP servers enabled by default and five optional servers for artwork, audio, video, 3D and Studio creation. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
 
 | Server | Version | What agents use it for |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ Orchestra ships five MCP servers enabled by default and four optional servers fo
 | **3D Creation MCP** | Blender 4.5.17 LTS, Godot 4.8, Three.js 0.187.0 and FFmpeg 9.0.2 | [Local 3D scenes, web viewers and orbit videos](../guides/tools-and-mcp.md#create-a-3d-scene) |
 | **2D Art Creation MCP** | 1.0.0, with the bundled Chromium | [Layered SVG, PNG and pixel art](../guides/tools-and-mcp.md#create-artwork-and-sound) |
 | **Audio Creation MCP** | 1.0.0, with optional Kokoro and FFmpeg | [Effects, music and voice](../guides/tools-and-mcp.md#create-artwork-and-sound) |
+| **Studio Creation MCP** | 1.0.0, with local Chromium for PDFs | [Lessons, guides, slides, dashboards, report workflows and printable models](../guides/tools-and-mcp.md#create-a-lesson-document-deck-dashboard-workflow-or-printable-model) |
 | **Video Creation MCP** | HyperFrames 0.10.39, Manim 0.22.1, Kokoro ONNX 0.6.1 and FFmpeg 9.0.2 | [Narrated videos and animated lessons](../guides/tools-and-mcp.md#create-a-video) |
 
 Versions and download hashes are pinned. Video and 3D tools download on first use and are verified before use.
@@ -40,7 +41,8 @@ Server-specific protections:
 | 3D Creation MCP | Structured local scenes and writable local Task Output only. Optional Tripo generation through fal requires a separate native approval and API key for each asset. |
 | 2D Art Creation MCP | Renders structured drawings offline. Optional local SDXL generation needs [separate setup and consent](../guides/tools-and-mcp.md#optional-local-sdxl-backgrounds). |
 | Audio Creation MCP | Synthesizes local scores and effects. Only narration or Ogg export needs the corresponding tools from the video cache. |
-| Video Creation MCP | Accepts structured scenes only. The renderer accepts no user-supplied script, URL or file inputs. Exports require writable local Task Output. |
+| Video Creation MCP | Accepts structured scenes with approved, Task-bound images, 3D models and sound. Agents cannot provide paths, scripts or URLs. |
+| Studio Creation MCP | Writes to local Task Output. Report schedules run only in an open browser page after the reader starts them. |
 
 ## Previews
 

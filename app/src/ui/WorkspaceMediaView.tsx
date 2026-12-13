@@ -6,6 +6,10 @@ const WorkspacePdfView = lazy(() => import("./WorkspacePdfView.js"));
 
 /** UI-160: only selected-file bytes reach the view; browser credentials and native APIs do not. */
 export default function WorkspaceMediaView({ file }: { readonly file: OutputMediaContent }) {
+  if (file.mediaType === "model/stl") return <div className="workspace-tabs__state">
+    <strong>3D printing model</strong>
+    <p>Open the downloaded STL in a slicer set to millimetres. See drawing.svg for dimensions.</p>
+  </div>;
   if (file.mediaType === "video/mp4") return <WorkspaceVideoView file={file} />;
   return file.mediaType === "application/pdf" ? (
     <Suspense fallback={<div className="workspace-tabs__state" role="status">Loading PDF viewer...</div>}>
