@@ -407,8 +407,11 @@ export async function verifyOperatorRetryJourney() {
             assert.equal(humanTaskRetryCapability(before, taskRetryObservations(ordered).get(`${id}:2`)), undefined,
               "a later pending start suppresses an older failed start regardless of journal version or feed order");
           }
-          const cockpit = (await (await fetch(`${base}/client/cockpit?projectId=${projectId}`, { headers })).json()).projection;
-          assert.deepEqual(cockpit.agentActivity.agents.flatMap(entry => entry.tasks).find(task => task.id === id).retry, capability);
+          // The cockpit offers Retry only once the failed attempt no longer counts as running, queued or recovering. That can trail
+          // the failed activation journal read above, so wait (bounded) for the capability, then compare it exactly.
+          const retry = await until(async () => (await (await fetch(`${base}/client/cockpit?projectId=${projectId}`, { headers })).json())
+            .projection.agentActivity.agents.flatMap(entry => entry.tasks).find(task => task.id === id)?.retry);
+          assert.deepEqual(retry, capability);
         }
         assert.throws(() => parseManagerTurnDecision(JSON.stringify(decision)), /INVALID|REJECTED|unsupported|Unexpected/i);
         const send = (key, value = decision, auth = headers) => fetch(`${base}/phase10/projects/${projectId}/commands`, { method: "POST", headers: auth,
