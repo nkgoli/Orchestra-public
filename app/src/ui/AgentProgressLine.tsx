@@ -81,6 +81,7 @@ export function AgentProgressLine({
   entries,
   fallback,
   recovering = false,
+  waitingForApproval = false,
   activity,
   since,
   taskTitle,
@@ -93,6 +94,7 @@ export function AgentProgressLine({
   /** What the line says before the Agent reports a step. */
   readonly fallback: string;
   readonly recovering?: boolean;
+  readonly waitingForApproval?: boolean;
   /** The service-authored purpose of this live turn, independent of its latest tool step. */
   readonly activity?: ManagerCommunicationProjection["activity"];
   /** When the reply started, as the service observed it. */
@@ -105,8 +107,8 @@ export function AgentProgressLine({
 }) {
   const [open, setOpen] = useState(false);
   const stepsId = useId();
-  const reviewing = activity === "reviewingCompletedWork";
-  const step = agentProgressStep(entries, reviewing ? "Reviewing completed work" : fallback);
+  const reviewing = !waitingForApproval && activity === "reviewingCompletedWork";
+  const step = waitingForApproval ? "Waiting for approval" : agentProgressStep(entries, reviewing ? "Reviewing completed work" : fallback);
   // A tool group shows once, as its summary row.
   const rows = entries.filter((entry) => entry.toolGroupId === undefined || entry.toolGroup !== undefined);
   const expanded = open && rows.length > 0;
@@ -125,9 +127,9 @@ export function AgentProgressLine({
         </div>
       )}
       <div className="chat-progress__line">
-        <span className="chat-progress__spinner" aria-hidden="true" />
+        {!waitingForApproval && <span className="chat-progress__spinner" aria-hidden="true" />}
         <span id="manager-communication-status" className="sr-only" role="status" aria-live="polite">
-          {`${agentName} is ${reviewing ? "reviewing completed work" : recovering ? "recovering" : "working"}`}
+          {`${agentName} is ${waitingForApproval ? "waiting for approval" : reviewing ? "reviewing completed work" : recovering ? "recovering" : "working"}`}
         </span>
         <strong className="chat-progress__agent">{agentName}</strong>
         <span key={step} className="chat-progress__step" title={step}>{step}</span>
@@ -142,7 +144,7 @@ export function AgentProgressLine({
         {hold !== undefined && <AgentPauseControl agentName={agentName} hold={hold} />}
       </div>
       {reviewing && entries.length > 0 && <small className="chat-progress__task">Reviewing completed work</small>}
-      {taskTitle !== undefined && entries.length > 0 && <small className="chat-progress__task">Working on {taskTitle}</small>}
+      {!waitingForApproval && taskTitle !== undefined && entries.length > 0 && <small className="chat-progress__task">Working on {taskTitle}</small>}
       {hold?.failure === true && <small className="chat-progress__hold-failure" role="alert">The pause could not be sent. Try again.</small>}
     </section>
   );

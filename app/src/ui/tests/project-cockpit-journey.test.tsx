@@ -728,6 +728,43 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
     expect(api.sendMessage).not.toHaveBeenCalled();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+  await assertUICase("UI-120/159: Chat keeps submitted files when the right panel switches from Work to a file", async () => {
+    const observe = vi.fn<NonNullable<ProjectCockpitCommands["observeReadViews"]>>();
+    const api = commands({ observeReadViews: observe });
+    const compact: ProjectCockpitProjection = { ...projection([]), loadedViews: [],
+      workspaceTeam: { manager: workspaceManager, consultants: [workspaceConsultant] },
+      workHierarchy: { asOfPosition: "17", closedTaskCount: 1, truncated: false, items: [] } };
+    const receipt: MessageEntry = { ...managerMessage, taskUpdate: {
+      kind: "submission", workItemId: "task:example", summary: "Video and notes delivered." } };
+    const output = { workItemId: "task:example", submissionId: "submission:example", outputRevision: "f".repeat(64) };
+    const read = vi.fn(async () => ({ relativePath: "notes.txt", content: "Test notes", mediaType: "text/plain",
+      language: "text", byteLength: 10, truncated: false }));
+    const renderView = async (view: ProjectCockpitProjection) => {
+      await act(async () => { renderCockpit({ projection: view, commands: api, outputFiles: { read },
+        initialWorkspacePresentation: workspacePresentation }); await vi.dynamicImportSettled(); });
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    await renderView(compact);
+    expect(observe.mock.lastCall?.[1]).not.toContain("output");
+    await renderView({ ...compact, committed: [receipt] });
+    expect(observe.mock.lastCall?.[1]).toContain("output");
+    expect(observe.mock.lastCall?.[1]).not.toContain("workHistory");
+    const loaded: ProjectCockpitProjection = { ...compact, committed: [receipt], loadedViews: ["output"],
+      taskOutputSummaries: [{ output, sourceMessageId: receipt.messageId, title: "Explainer", summary: "Ready",
+        files: ["movie.mp4", "notes.txt"], fileCount: 2 }] };
+    await renderView(loaded);
+    act(() => button("Open Work").click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(observe.mock.lastCall?.[1]).toContain("workHistory");
+    act(() => button("Open notes.txt").click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(observe.mock.lastCall?.[1]).toContain("output");
+    expect(observe.mock.lastCall?.[1]).not.toContain("workHistory");
+    expect(read).toHaveBeenCalledWith("project-1", "notes.txt", expect.any(AbortSignal), undefined, output);
+    act(() => button("Hide right panel").click());
+    expect(observe.mock.lastCall?.[1]).toContain("output");
+    expect(container.querySelector(".delivered-files-card")?.textContent).toContain("movie.mp4");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("UI-120/133/157: Work, Plan and agent activity request their histories when opened", async () => {
     const observe = vi.fn<NonNullable<ProjectCockpitCommands["observeReadViews"]>>();
     const api = commands({ observeReadViews: observe });

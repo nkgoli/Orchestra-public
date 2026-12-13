@@ -366,7 +366,7 @@ import {
   type AgentActivityProjectionInput,
 } from "./project-registry-projection.js";
 import { projectCanvasProjections } from "./project-canvas-projection.js";
-import { projectDeliverySummary, projectSubmittedOutputSummaries } from "./project-delivery-summary.js";
+import { projectDeliverySummary, projectOutputTaskIds, projectSubmittedOutputSummaries } from "./project-delivery-summary.js";
 import { CockpitMemoryCommandPort } from "./cockpit-memory-command.js";
 
 const TENANT_ID = "local";
@@ -10124,6 +10124,7 @@ export async function startSidecar(
       requirementReview: _storedRequirementReview,
       planReview: _storedPlanReview,
       taskOutputSummaries: _storedTaskOutputs,
+      deliverySummary: _storedDeliverySummary,
       ...projection
     } = storedProjection;
     const page = await readSnapshotEvents({ projectId });
@@ -10263,14 +10264,17 @@ export async function startSidecar(
           : { workItemKey: workItem.key, workItemTitle: workItem.title }),
       };
     });
-    const submittedOutputs = projectOutputs === undefined || !requestedViews.has("output") ? undefined : await cockpitReadModels.read(projectId, "output", outputRevision, () => projectOutputs.context(TENANT_ID, projectId,
-      jira.items.filter(({ level }) => level === "task").map(({ id }) => id)));
+    const submittedOutputs = projectOutputs === undefined || !requestedViews.has("output") ? undefined :
+      await cockpitReadModels.read(projectId, "output", outputRevision, () =>
+        projectOutputs.context(TENANT_ID, projectId, projectOutputTaskIds(jira)));
     const taskOutputSummaries = submittedOutputs === undefined ? undefined : projectSubmittedOutputSummaries(jira, submittedOutputs,
       projectSubmissionMessageCoordinates(page.events, projectId, channels));
-    const deliverySummary = submittedOutputs !== undefined
-      ? taskOutputSummaries?.find(({ output }) => output?.submissionId === submittedOutputs.current.result?.submissionId &&
-        output?.workItemId === submittedOutputs.current.result?.workItemId)
-      : projectDeliverySummary({ jira, submissionMessages: projectSubmissionMessageCoordinates(page.events, projectId, channels) });
+    // A scoped read that omitted Output has no inventory yet. Only adapters
+    // without Output custody need the legacy "file list not recorded" fallback.
+    const deliverySummary = projectOutputs === undefined
+      ? projectDeliverySummary({ jira, submissionMessages: projectSubmissionMessageCoordinates(page.events, projectId, channels) })
+      : taskOutputSummaries?.find(({ output }) => output?.submissionId === submittedOutputs?.current.result?.submissionId &&
+        output?.workItemId === submittedOutputs?.current.result?.workItemId);
     // Acceptance previews recheck current authority/policy; do not cache authorization.
     const requirementReview = !requestedViews.has("review") ? undefined : await projectRequirementReview(project, page.events);
     const planReview = !requestedViews.has("review") ? undefined : await projectPlanReview(project, page.events);

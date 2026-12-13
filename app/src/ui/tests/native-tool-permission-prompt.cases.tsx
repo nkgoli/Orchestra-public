@@ -2,6 +2,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, vi } from "vitest";
 import NativeToolPermissionPrompt from "../NativeToolPermissionPrompt.js";
+import type { ProjectCockpitProjection, AgentActivityProjection, AgentActivityTask } from "@orchestra/schemas/wire";
+import { AgentActivityRail } from "../AgentActivityRail.js";
+import { ChatAgentWork } from "../ChatAgentWork.js";
+import FactoryLiveAgents from "../FactoryLiveAgents.js";
+import { ReportToolWaits, usePermissionActivity } from "../tool-permission-activity.js";
+import { taskExecutionGroup } from "../task-execution.js";
 import type { ConnectionBootstrap } from "../../shell/ports.js";
 
 export async function verifyNativeToolPermissionContract(): Promise<void> {
@@ -121,9 +127,86 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     await act(async () => button("Stop project approval")!.click());
     expect(posts()[1]![1]?.body).toBe(JSON.stringify({ enabled: false, expectedVersion: 1 }));
     expect(step.querySelector("section")).toBeNull();
+    await verifyPermissionWaits(root, step, { ...bootstrap, sessionAuthorization: "s".repeat(48) });
   } finally {
     await act(async () => root.unmount());
     step.remove();
     vi.unstubAllGlobals();
   }
+}
+
+/** The same active request labels the exact Task in Chat, Work and agent activity. */
+async function verifyPermissionWaits(root: ReturnType<typeof createRoot>, step: HTMLElement, bootstrap: ConnectionBootstrap) {
+  const owner = "codex.sub-aaaaaaaaaaaa";
+  const sibling = "codex.sub-bbbbbbbbbbbb";
+  const makeTask = (id: string, agentId: string): AgentActivityTask => ({
+    id, key: id, title: "Produce " + id, state: "IN_PROGRESS", attention: "NORMAL", execution: "running",
+    executionAgentId: agentId, control: { agentId, agentAttemptId: id + "-attempt", version: 1 },
+    currentActivity: { label: "Running commands", occurredAt: "2026-11-20T23:59:58.000Z" },
+  });
+  const task = makeTask("task:a", owner);
+  const activity: AgentActivityProjection = {
+    asOfPosition: "1", rosterCount: 1, activeAgentCount: 1,
+    agents: [{ agent: { id: "codex", name: "Sleepy Pixel", role: "Developer", color: "#123456" },
+      status: "working", responsibility: "consultant", activeTaskCount: 2,
+      control: { ...task.control!, workItemId: task.id },
+      tasks: [makeTask("task:b", sibling), task], narrative: [], narrativeTruncated: false }],
+  };
+  const source = { loadedProjectId: "p", scope: { authorizationGeneration: "1" }, agentActivity: activity } as ProjectCockpitProjection;
+  function Workspace({ chat = false }: { chat?: boolean }) {
+    const { projection, report } = usePermissionActivity(source, bootstrap.instanceId, true);
+    const current = projection.agentActivity!;
+    const active = current.agents[0]!.tasks[1]!;
+    return <ReportToolWaits.Provider value={report}>
+      <FactoryLiveAgents agents={current.agents} onSelectAgent={() => {}} />
+      <ChatAgentWork projection={current} />
+      <span data-work>{taskExecutionGroup(active)}</span>
+      {chat ? <NativeToolPermissionPrompt projectId="p" bootstrap={bootstrap} agents={[current.agents[0]!.agent]} />
+        : <AgentActivityRail projection={current} selectedAgentId="codex" projectId="p" bootstrap={bootstrap} />}
+    </ReportToolWaits.Provider>;
+  }
+  const prompt = { tool: "Command", agentId: owner, workItemId: task.id,
+    expiresAt: new Date(Date.now() + 600_000).toISOString() };
+  const first = { ...prompt, permissionId: "24dc9f97-0d42-4a6d-98fe-6df77dc3eb52", command: "Verify export" };
+  const second = { ...prompt, permissionId: "996ce6aa-59cc-4ca9-9097-a652e5c32292", command: "Copy movie" };
+  const old = { ...prompt, permissionId: "e638bc88-11dd-46b6-8281-f9dbc74a95f1", command: "Other owner", agentId: sibling };
+  let requests = [old, first, second];
+  const read = vi.fn(async (url: URL, init?: RequestInit) => {
+    if (!url.pathname.includes("/tool-permissions")) return new Response(null, { status: 404 });
+    if (init?.method === "POST") return Response.json({ status: "stale" });
+    return Response.json(requests);
+  });
+  vi.stubGlobal("fetch", read);
+  const button = (label: string) => [...step.querySelectorAll("button")].find(item => item.textContent === label);
+  const refresh = async () => { await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); };
+  const strip = () => step.querySelector(".chat-agent-work__strip")!;
+  await act(async () => root.render(<Workspace />));
+  expect(step.querySelector(".agent-activity-rail__status")?.textContent).toContain("Waiting for approval");
+  expect(step.querySelector(".agent-activity-rail__turn-control")?.textContent).toContain("is waiting for approval");
+  expect(step.querySelector(".agent-activity-rail__status.is-running")).toBeNull();
+  expect(step.querySelector('[aria-label="Sleepy Pixel, Waiting for approval"]')).not.toBeNull();
+  expect(step.querySelector("pre")?.textContent).toBe(first.command);
+  expect(read.mock.calls.filter(([url]) => url.pathname.endsWith("/tool-permissions"))).toHaveLength(1);
+  expect(step.textContent).toContain("1 of 2");
+  expect(strip().textContent).toContain("Waiting for approval");
+  expect(strip().textContent).not.toContain("Running commands");
+  expect(strip().querySelector(".chat-progress__spinner")).toBeNull();
+  expect(step.querySelector("[data-work]")?.textContent).toBe("waitingOnYou");
+  expect(step.querySelector('[aria-label="Agent work"]')?.textContent).toContain("Produce task:b — Working");
+  await act(async () => button("Allow once")!.click());
+  expect(step.querySelector("pre")?.textContent).toBe(second.command);
+  expect(strip().textContent).toContain("Waiting for approval");
+  requests = [old];
+  await refresh();
+  expect(step.querySelector("pre")).toBeNull();
+  expect(strip().textContent).toContain("Running commands");
+  expect(step.querySelector(".agent-activity-rail__status.is-running")).not.toBeNull();
+  expect(step.querySelector("[data-work]")?.textContent).toBe("running");
+  requests = [first];
+  await act(async () => root.render(<Workspace chat />));
+  expect(strip().textContent).toContain("Waiting for approval");
+  requests = [];
+  await refresh();
+  expect(strip().textContent).toContain("Working");
+  expect(read.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 }

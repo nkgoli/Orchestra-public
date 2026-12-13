@@ -135,6 +135,8 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
       });
     }
   }
+  // Preserve pending publication and merge attempts even before a receipt exists.
+  const attempted = new Set(intents.keys());
   // ADR-298/300: a merge is integrated once its ledger records completion, which happens only
   // after Git confirmed the candidate in the project branch, so the card keeps its merged state
   // without a live repository read. A blocked merge shows its reason until a retry starts.
@@ -146,6 +148,7 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
     const candidate = typeof operation?.candidateId === "string" ? candidates.get(operation.candidateId) : undefined;
     if (operation?.projectId !== options.projectId || candidate === undefined || operation.commitSha !== candidate.commitSha ||
         statuses.get(candidate.candidateId)?.status === "integrated") continue;
+    attempted.add(candidate.candidateId);
     const target = typeof operation.targetRef === "string" ? { integrationRef: operation.targetRef } : {};
     if (snapshot?.phase === "completed") {
       statuses.set(candidate.candidateId, { status: "integrated", statusRecordedAt: event.recordedAt, ...target });
@@ -167,15 +170,23 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
   return options.messages.flatMap((message) => {
     const update = message.consultantUpdate;
     if (message.authorKind !== "agent" || message.tombstone !== undefined || update?.kind !== "submission") return [];
+    const outputOnly = update.repositoryDelivery === undefined && update.artifactRefs?.some(ref =>
+      /^artifact:project-output-revision:[a-f0-9]{32}(?:[a-f0-9]{32})?$/u.test(ref));
     return [...new Set(update.artifactRefs ?? [])].flatMap((reference) => {
       if (!reference.startsWith("artifact:git-candidate:")) return [];
       const candidate = candidates.get(reference.slice("artifact:git-candidate:".length));
       if (candidate === undefined || candidate.agentId !== message.authorId || candidate.workItemId !== update.workItemId ||
           message.committedAt < candidate.sealedAt) return [];
-      // Output delivery is independent of committed Git changes. An unchanged
-      // ordinary-work snapshot is not a mergeable change, including old reports.
-      if (candidate.changedPaths?.length === 0 && candidate.git.operation === "work" &&
-          !taskGitHasTarget(candidate.git) && !statuses.has(candidate.candidateId)) return [];
+      // An Output-only Task can inherit a target even when it submits the
+      // untouched checkout. Do not promise a future merge for that snapshot.
+      // Keep explicit Git work, history changes, checks and real merge outcomes.
+      if (candidate.changedPaths?.length === 0 && candidate.git.operation === "work" && !statuses.has(candidate.candidateId)) {
+        if (!taskGitHasTarget(candidate.git)) return [];
+        if (outputOnly && candidate.commitSha === candidate.baseCommit && candidate.baseCommit === candidate.git.baseCommit &&
+            candidate.git.expectedTargetCommit === candidate.baseCommit && !candidate.git.sourceCandidates?.length &&
+            !candidate.git.baseCandidate && !candidate.git.upstreamSource && candidate.git.historyPolicy !== "rewrite" &&
+            !attempted.has(candidate.candidateId) && !checks.has(candidate.candidateId) && !options.checking?.has(candidate.candidateId)) return [];
+      }
       const requestId = options.requests?.get(candidate.workItemId);
       const undo = requestId === undefined ? undefined : undos.get(requestId);
       const status = statuses.get(candidate.candidateId) ?? { status: "candidateSubmitted" as const, statusRecordedAt: candidate.sealedAt };

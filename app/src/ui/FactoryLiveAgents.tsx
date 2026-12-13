@@ -6,6 +6,7 @@ import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.
 import { AgentStatusAvatar } from "./AgentStatusAvatar.js";
 import { displayOutputPath } from "./DeliveredFilesCard.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
+import { permissionTool } from "./tool-permission-activity.js";
 import { activityStatusLabel } from "./agent-status-presentation.js";
 
 /** P10UXFIX-01: the docked rail's strip shows this many faces; the rest are a count that opens the rail. */
@@ -52,9 +53,10 @@ export default function FactoryLiveAgents({
       <h2 id="live-agents-title">Agents</h2>
       <ul>
         {shown.map((entry) => {
+          const waiting = entry.tasks.some(permissionTool);
           const label = projectSuspended
             ? "Paused"
-            : activityStatusLabel(entry);
+            : waiting ? "Waiting for approval" : activityStatusLabel(entry);
           const workingOutput = entry.workingOutput;
           const activeAttemptId = workingOutput?.agentAttemptId ??
             entry.control?.agentAttemptId;
@@ -89,12 +91,12 @@ export default function FactoryLiveAgents({
                 >
                   <AgentStatusAvatar
                     agent={entry.agent}
-                    status={entry.status}
+                    status={waiting ? "attention" : entry.status}
                     unavailable={projectSuspended}
                   />
                   <span className="factory-rail__agent-copy">
                     <strong>{entry.agent.name}</strong>
-                    {projectSuspended && <small>Paused</small>}
+                    {(projectSuspended || waiting) && <small>{label}</small>}
                   </span>
                 </button>
                 {canDisclose && (

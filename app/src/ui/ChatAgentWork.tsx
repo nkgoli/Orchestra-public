@@ -6,6 +6,7 @@ import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-a
 import { AgentFace } from "./FactoryWorkspaceShared.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { ProjectResetRequest } from "../core/project-reset.js";
+import { permissionTool } from "./tool-permission-activity.js";
 import { prerequisiteText, TaskAge, taskLine, taskStatus, taskTone, WAIT_FOR } from "./task-execution.js";
 import "./chat-agent-work.css";
 
@@ -16,11 +17,12 @@ const STRIP_OWNERS = 5;
 const OWNER_DOTS = 6;
 
 /**
- * P10COMPOSER-01: the strip names one Task: the first blocked one, else the first that asked the Agent, else the first running one,
+ * A live approval appears first. Otherwise the strip names a blocker, question or running Task,
  * in the service's order. The list keeps the service's order.
  */
 function spotlight(rows: readonly Row[]): Row {
-  return rows.find(({ task }) => taskTone(task) === "blocked") ?? rows.find(({ task }) => taskTone(task) === "asked")
+  return rows.find(({ task }) => permissionTool(task))
+    ?? rows.find(({ task }) => taskTone(task) === "blocked") ?? rows.find(({ task }) => taskTone(task) === "asked")
     ?? rows.find(({ task }) => taskTone(task) === "working") ?? rows[0]!;
 }
 
@@ -146,7 +148,7 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
         {rows.map(({ entry, task }) => {
           const line = taskLine(task);
           return <li key={`${entry.agent.id}:${task.id}`}
-            className="chat-agent-work__row" data-execution={task.execution ?? "assigned"} data-tone={taskTone(task)}>
+            className="chat-agent-work__row" data-execution={permissionTool(task) ? "waiting" : task.execution ?? "assigned"} data-tone={taskTone(task)}>
             <AgentFace agent={entry.agent} />
             <div className="chat-agent-work__copy">
               <div className="chat-agent-work__identity">

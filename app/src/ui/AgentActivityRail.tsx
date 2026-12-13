@@ -1,6 +1,8 @@
 /** Display the selected agent live stream, exact-attempt interruption and explicit Manager retry. Runtime status, Task state and tool outcomes retain their separate projected meanings. */
 import { AgentExecutionControls } from "./AgentExecutionControls.js";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -29,6 +31,9 @@ import {
 } from "./FactoryWorkspaceShared.js";
 import { formatObservedDuration } from "./ObservedActivityCapsule.js";
 import { FailedTaskRetry } from "./FailedTaskRetry.js";
+import { permissionTool } from "./tool-permission-activity.js";
+
+const NativeToolPermissionPrompt = lazy(() => import("./NativeToolPermissionPrompt.js"));
 
 const STATUS_LABELS: Record<AgentActivityStatus, string> = {
   idle: "No active Task",
@@ -200,8 +205,12 @@ export function AgentActivityRail({
     );
   }
 
+  const waiting = entry.tasks.some(permissionTool);
+  // A profile can own several Tasks. The Stop button belongs to the observed attempt only.
+  const controlWaiting = waiting && entry.tasks.some(task => permissionTool(task) &&
+    (entry.control?.workItemId === task.id || entry.control?.agentAttemptId === task.control?.agentAttemptId));
   const receiptRecovery = entry.status === "failed" && isReceiptRecoveryReason(entry.reasonCode);
-  const status = projectSuspended ? "Paused" : receiptRecovery ? "Recovery needed"
+  const status = projectSuspended ? "Paused" : waiting ? "Waiting for approval" : receiptRecovery ? "Recovery needed"
     : entry.status === "recovering" ? activityStatusLabel(entry) : observedLabel(entry.observed) ?? activityStatusLabel(entry);
   const model = runtimeModelLabel(entry.agent.configuredModel);
   const runtime =
@@ -225,7 +234,7 @@ export function AgentActivityRail({
     agentRoleLabel(entry.agent.role),
     runtimeIdentity || entry.responsibility,
   ].filter(Boolean).join(" · ");
-  const animated = !projectSuspended && ["recovering", "starting", "responding", "working", "checking"].includes(
+  const animated = !projectSuspended && !waiting && ["recovering", "starting", "responding", "working", "checking"].includes(
     entry.status,
   );
   const projectedStream: readonly AgentLiveStreamEntry[] =
@@ -238,7 +247,7 @@ export function AgentActivityRail({
       source: note.source,
         ...(note.workItemId === undefined ? {} : { workItemId: note.workItemId }),
       }));
-  const statusClassName = `agent-activity-card__status agent-activity-card--${projectSuspended ? "quiet" : statusTone(entry.status)}${animated ? " is-running" : ""}`;
+  const statusClassName = `agent-activity-card__status agent-activity-card--${projectSuspended ? "quiet" : waiting ? "attention" : statusTone(entry.status)}${animated ? " is-running" : ""}`;
 
   return (
     <section className="agent-activity-rail agent-activity-rail--primary" aria-labelledby="agent-activity-title">
@@ -267,7 +276,7 @@ export function AgentActivityRail({
             <strong key={status} className="agent-activity-card__status-copy">
               {status}
             </strong>
-            {!projectSuspended && entry.observed?.elapsedMs !== undefined && (
+            {!projectSuspended && !waiting && entry.observed?.elapsedMs !== undefined && (
               <span>{formatObservedDuration(entry.observed.elapsedMs)}</span>
             )}
           </p>
@@ -351,12 +360,22 @@ export function AgentActivityRail({
         selectedAgentId={entry.agent.id}
       />}
 
+      {!projectSuspended && !projectControlsUnavailable && bootstrap && projectId &&
+        projection.agents.some(owner => owner.tasks.some(task => task.execution === "running")) && (
+        <Suspense fallback={null}>
+          <NativeToolPermissionPrompt key={JSON.stringify([bootstrap.instanceId, projectId, entry.agent.id])}
+            activityOwner={entry} bootstrap={bootstrap} projectId={projectId} agents={[entry.agent]} tasks={entry.tasks} />
+        </Suspense>
+      )}
+
       {!projectSuspended && entry.control !== undefined && (
         <div className="agent-activity-rail__turn-control" role="status">
           <span>
             <strong>
               {interruptingAttemptId === entry.control.agentAttemptId
                 ? "Stopping current turn..."
+                : controlWaiting ? `${entry.agent.name} is waiting for approval`
+                : waiting ? "Another turn is running"
                 : `${entry.agent.name} is working`}
             </strong>
             <small>

@@ -45,7 +45,8 @@ export default function LinkedProjectReport({ projectId, client, target, ...open
       () => { if (!abort.signal.aborted) setResult({ key, value: null }); });
     return () => abort.abort();
   }, [client, projectId, kind, reference, path, attempt, key]);
-  const title = loaded?.kind === "artifact" ? path ?? ("read" in loaded.preview ? loaded.preview.read.artifact.title : "Artifact preview")
+  const title = loaded?.kind === "artifact" ? path ?? ("read" in loaded.preview
+    ? loaded.preview.videoPath ?? loaded.preview.read.artifact.title : "Artifact preview")
     : loaded?.kind === "savedFile" ? loaded.file.relativePath.split("/").at(-1) ?? "Saved report"
       : kind === "savedFile" ? reference.split("/").at(-1) ?? "Saved report" : path ?? "Artifact";
   return (
@@ -57,7 +58,7 @@ export default function LinkedProjectReport({ projectId, client, target, ...open
         : loaded === null ? <p role="alert">Couldn’t open this file. <button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry</button></p>
           : loaded.kind === "artifact" ? ("media" in loaded.preview
             ? <Suspense fallback={<p role="status">Opening file…</p>}><WorkspaceMediaView file={loaded.preview.media} /></Suspense>
-            : <ArtifactContent read={loaded.preview.read}
+            : <ArtifactContent preview={loaded.preview} client={client} projectId={projectId}
               markdown={(path === undefined ? loaded.preview.read.artifact.mediaType : loaded.preview.read.mediaType) === "text/markdown"}
               onOpenFile={(file) => openers.onOpenArtifact?.({ id: reference, path: file })} {...openers} />)
             : <>

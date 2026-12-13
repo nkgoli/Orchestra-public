@@ -11,6 +11,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { ReportToolWaits, usePermissionActivity } from "./tool-permission-activity.js";
 import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
@@ -137,7 +138,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const {
     openingDraft,
     outgoingMessages,
-    projection,
     commands,
     projectSuspended = false,
     projectControlsUnavailable = false,
@@ -155,6 +155,8 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     initialPresentation,
     onPresentationChange,
   } = props;
+  const { projection, report } = usePermissionActivity(props.projection, commands.b?.instanceId,
+    !projectSuspended && !projectControlsUnavailable);
   const [screen, setScreen] = useState<"setup" | "workspace">(
     initialPresentation?.screen ??
       (projection.workspaceTeam?.manager === undefined ? "setup" : "workspace"),
@@ -186,7 +188,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   );
   const [projectDraft] = useState(() => openingDraft ?? createHumanChatDraft());
   const chatAttachments = useChatAttachments(projectDraft, commands.uploadAttachment, projection.attachmentsPerMessage, projection.attachmentMaxBytes);
-  const { project, projectName, ...overview } = useProjectOverview(props, activeChannel);
+  const { project, projectName, ...overview } = useProjectOverview({ ...props, projection }, activeChannel);
   // ADR-368: Use on phone; the sheet's "Open phone access settings" lands on that category.
   const phone = usePhoneAccessSheet(providerAccountBootstrap, project, projectName, () => openAppSettings("phone"));
   const workspaceTabs = useWorkspaceTabs(project);
@@ -520,6 +522,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   }
 
   return (
+    <ReportToolWaits.Provider value={report}>
     <ApplicationMenuBar actions={menuActions} extra={artifacts} disabled={otherDialogOpen} onOpenChange={setMenuOpen}>
     <div
       className={`factory-workspace${
@@ -732,5 +735,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       {phone.dialog}
     </div>
     </ApplicationMenuBar>
+    </ReportToolWaits.Provider>
   );
 }

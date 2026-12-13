@@ -11,7 +11,9 @@
   border-radius: 14px;
 }
 
-.factory-workspace .factory-chat:has(> .native-tool-permission) .factory-chat__timeline { flex-basis: 0; }
+/* Long histories scroll in the space left after reserving the live decision card. */
+.factory-workspace .factory-chat:has(> .native-tool-permission) .factory-chat__timeline,
+.agent-activity-rail--primary:has(> .native-tool-permission) .agent-work-narrative__stream-shell { flex-basis: 0; }
 .native-tool-permission > * { flex: none; }
 
 .native-tool-permission__command {

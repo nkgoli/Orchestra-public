@@ -34,7 +34,14 @@ export function serveCreationTools({ name, cacheFolder, configurationError, tool
       server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
       server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
         const result = await call(params.name, params.arguments, extra.signal);
-        return { content: [{ type: "text", text: JSON.stringify(result) }], ...(result.code ? { isError: true } : {}) };
+        // Keep previews out of the text transcript. Image-capable clients receive a bounded
+        // contact sheet and text-only clients can still read job progress and scene timing.
+        const { previewJpeg, ...summary } = result;
+        const content = [{ type: "text", text: JSON.stringify(summary) }];
+        if (params.name === "video_status" && typeof previewJpeg === "string") {
+          content.push({ type: "image", mimeType: "image/jpeg", data: previewJpeg });
+        }
+        return { content, ...(result.code ? { isError: true } : {}) };
       });
       response.once("close", () => { void server.close().catch(() => undefined); });
       await server.connect(transport);
