@@ -160,15 +160,16 @@ const PRIVATE_OPERATION_TOOL_NAMES = [
   "ask_human", // ADR-323: the Agent's questions to the human.
 ];
 
-for (const [server, prefix] of [["mcp_bundled_3d_creation", "scene"], ["mcp_bundled_video_creation", "video"], ["mcp_bundled_art_creation", "art"], ["mcp_bundled_audio_creation", "audio"]]) {
+for (const [server, prefix] of [["mcp_bundled_3d_creation", "scene"], ["mcp_bundled_video_creation", "video"], ["mcp_bundled_art_creation", "art"], ["mcp_bundled_audio_creation", "audio"], ["mcp_bundled_studio_creation", "studio"]]) {
   test("FR-TOOL-001/UI-160: only the configured Task renderer can preview or export via " + server, async () => {
-    const preview = prefix + "_preview", exportTool = prefix + "_export";
+    const preview = prefix === "studio" ? "lesson_create" : prefix + "_preview";
+    const exportTool = prefix === "studio" ? "cad_create" : prefix + "_export";
     const mcpServers = [{ name: server }];
     const publicCommentary = createPublicCommentaryController({ role: "consultant", mcpServers });
     const decide = createAcpPermissionHandler({ publicCommentary, workspaceAccess: "readWrite", checkWorkspace() {},
       toolPermissions: { request: async () => ({ decision: "deny", reasonCode: "ACP_PERMISSION_PREVIEW_UNAVAILABLE" }) } });
     const sessionId = prefix + "-owner";
-    for (const tool of [preview, exportTool]) {
+    for (const tool of prefix === "studio" ? [preview, exportTool, "dashboard_create", "presentation_create", "document_create", "workflow_create"] : [preview, exportTool]) {
       const identity = { title: "Call MCP tool", rawInput: { server, tool, arguments: {} } };
       const call = { type: "tool_call", toolCallId: tool, ...identity };
       const request = { sessionId, inferredKind: "execute", raw: { toolCall: call } };

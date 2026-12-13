@@ -1,5 +1,5 @@
 /** Typed catalog and switch projections shared by the renderer and service composition; launch commands stay in the native manifest. */
-export type McpComponentId = "memory" | "desktop" | "code-navigation" | "code-scanning" | "browser-automation" | "browser-debugging" | "video-creation" | "3d-creation" | "art-creation" | "audio-creation";
+export type McpComponentId = "memory" | "desktop" | "code-navigation" | "code-scanning" | "browser-automation" | "browser-debugging" | "video-creation" | "3d-creation" | "art-creation" | "audio-creation" | "studio-creation";
 export type McpComponentProviders = Readonly<Partial<Record<McpComponentId, string>>>;
 export const MCP_COMPONENTS: readonly {
   readonly id: McpComponentId;

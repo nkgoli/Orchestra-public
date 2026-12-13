@@ -13,8 +13,12 @@ export function serveCreationTools({ name, cacheFolder, configurationError, tool
   if (![state, scratch, chrome, playwrightCore, ...(outputRoot ? [outputRoot] : [])].every(p => p && isAbsolute(p)) ||
       !/^\d{1,5}$/u.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error(configurationError);
 
+  const inputs = process.env.ORCHESTRA_REVIEWED_VIDEO_INPUTS;
+  delete process.env.ORCHESTRA_REVIEWED_VIDEO_INPUTS;
+  const reviewedAssets = name === "orchestra-video-creation" && outputRoot && inputs ? JSON.parse(inputs) : [];
+  if (!Array.isArray(reviewedAssets) || reviewedAssets.length > 16) throw new Error(configurationError);
   process.chdir(state);
-  const call = createTools({ cache: join(dirname(state), cacheFolder), scratch, chrome, playwrightCore, outputRoot });
+  const call = createTools({ cache: join(dirname(state), cacheFolder), scratch, chrome, playwrightCore, outputRoot, reviewedAssets });
   const listener = createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, async (request, response) => {
     const stop = status => { response.writeHead(status, { Connection: "close" }); response.end(); };
     if (request.url !== "/mcp" || request.headers.host !== "127.0.0.1:" + port || request.headers.origin) return stop(403);

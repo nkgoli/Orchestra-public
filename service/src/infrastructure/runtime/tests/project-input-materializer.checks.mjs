@@ -9,7 +9,7 @@ import {
   materializeProjectInputs,
   projectInputMaterializationOperationId,
 } from "../../../../dist/infrastructure/index.js";
-import { materializeReviewedAssets, reviewedAssetDirectory } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
+import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 /** Verifies idempotent copies, local Git exclusion, bounded diagnostic identities, and rejection of corrupt or invalid inputs. */
@@ -20,6 +20,11 @@ export async function verifyContract() {
     const binding = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 1, reviewVersion: 3,
       purpose: "revision", sha256: createHash("sha256").update(files.model).digest("hex") };
     const projectId = "game";
+    const approved = { ...binding, purpose: "implementation" };
+    const pins = reviewedVideoInputs(workspace, [binding, { ...approved, format: "mp4" }, approved]);
+    assert.deepEqual(pins, [{ assetId: approved.assetId, revision: 1, sha256: approved.sha256, format: "glb",
+      path: join(workspace, reviewedAssetDirectory(approved), "model.glb") }], "only approved layers are granted");
+    assert.throws(() => reviewedVideoInputs(workspace, [{ ...approved, assetId: "../escape" }]), /BINDING_INVALID/u);
     const input = { projectId, workspace, assets: [binding] };
     const stage = () => materializeReviewedAssets(async (project, selected) => {
       assert.equal(project, projectId);

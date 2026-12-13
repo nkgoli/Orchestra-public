@@ -1,4 +1,4 @@
-/** Bounded local art/audio sessions with revision checks, replayable job receipts and atomic Task Output. */
+/** Bounded local creative sessions with revision checks, replayable job receipts and atomic Task Output. */
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { SceneInputError, validateInput } from "./three-d/scene.mjs";
 
 const filesByKind = {
+  studio: ["index.html", "document.pdf", "lesson.pdf", "dashboard.pdf", "presentation.pdf", "model.stl", "drawing.svg", "recipe.json"],
   art: ["art.png", "art.svg", "art.json"],
   audio: ["audio.wav", "audio.json", "melody.mid", "audio.ogg"],
 };

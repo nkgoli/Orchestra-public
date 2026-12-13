@@ -7,7 +7,7 @@ import test from "node:test";
 import { ArtifactReviewService, ProjectOutputService, reviewedAssetInput } from "../../service/dist/application/index.js";
 import { pinReviewedAssets, reviewedAssetDetails } from "../../service/dist/application/manager-reviewed-assets.js";
 import { ProjectOutputFileReader } from "../../service/dist/infrastructure/runtime/index.js";
-import { materializeReviewedAssets, reviewedAssetDirectory } from "../../service/dist/infrastructure/runtime/reviewed-asset-materializer.js";
+import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../service/dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { FakeEventStore, FakeProjectOutputCustody } from "../../testkit/src/index.mjs";
 import { withCreativeFixture } from "./creative-fixture.mjs";
 
@@ -128,6 +128,25 @@ test("Windows: winter artwork and chime keep their approved bytes through an iso
       const bytes = await readFile(join(workspace, reviewedAssetDirectory(assets[i]), filename));
       assert.equal(digest(bytes), [lantern, softer][i].files.find(file => file.path.endsWith(filename)).sha256);
     }
+    // A separate video Task receives only the pinned implementation inputs. The model cannot supply paths.
+    await withCreativeFixture(async ({ mcp: video, stages: videoStages }) => {
+      const [{ component, connectionId }] = (await video("connections")).builtinComponents;
+      const { revision } = await video("tools", { component, connectionId });
+      const request = (name, args) => video("call", { component, connectionId, revision, name, arguments: args });
+      const scene = { kind: "title", title: "Frostlight", duration: 3, backdrop: true,
+        layers: [{ ...selections[0], animation: "float" }], audio: [{ ...revised, role: "effect" }] };
+      const created = await request("video_create", { title: "Winter light", scenes: [scene] });
+      assert.equal(created.canExport, true);
+      const board = await request("video_storyboard", { videoId: created.videoId });
+      assert.equal(board.scenes[0].layers[0].assetId, selections[0].assetId);
+      assert.equal(board.scenes[0].audio[0].revision, 2);
+      assert.ok(videoStages.includes("liveMcp.video_create"));
+      assert.ok(videoStages.includes("liveMcp.video_storyboard"));
+      assert.ok(!JSON.stringify(board).includes("inputs/reviewed"));
+      await assert.rejects(request("video_create", { title: "Earlier draft", scenes: [
+        { ...scene, audio: [{ ...selections[1], role: "music" }] },
+      ] }), /VIDEO_ASSET_UNAVAILABLE/);
+    }, ["bundled:video-creation"], reviewedVideoInputs(workspace, assets));
     assert.equal(stages.filter(stage => stage === "liveMcp.art_export").length, 1);
     assert.equal(stages.filter(stage => stage === "liveMcp.audio_export").length, 2);
   });

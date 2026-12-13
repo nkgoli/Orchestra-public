@@ -23,7 +23,7 @@ import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
   await assertContractCase("FR-TOOL-001/004: creation discovery follows Output authority across providers and packet forms", () => {
-    const guide = /2D art, audio, 3D or video deliverables, first discover .*mcp_connections.*mcp_tools.*mcp_call.*denial, cancellation or uncertain result/u;
+    const guide = /art, audio, 3D, video, lessons, documents, slides, dashboards, workflows or CAD, first discover .*mcp_connections.*mcp_tools.*mcp_call.*denial, cancellation or uncertain result/u;
     for (const [operation, policy] of [["work", "projectOutput"], ["work", "workspaceChanges"], ["work", "evidenceOnly"], ["verifyPreview", "projectOutput"]]) {
       const { task, resolved } = taskInstructionFixture(operation, policy);
       for (const provider of ["Codex", "Claude", "Muse", "Copilot", "Local model"]) {

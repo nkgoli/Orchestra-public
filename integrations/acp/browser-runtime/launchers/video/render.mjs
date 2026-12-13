@@ -5,6 +5,8 @@ import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { captions, openCaptions } from "./captions.mjs";
+import { checkSceneBudget, grantsFor } from "./tracks.mjs";
+import { mixAudio } from "./mix.mjs";
 
 export { captions };
 
@@ -41,10 +43,11 @@ function ffmpeg(executable, cwd, args, signal, code) {
 // Normalize both engines, pad each voice individually and encode one continuous audio track.
 async function assemble(runtime, clips, dir, signal, captioned) {
   const args = [], filters = [], streams = [];
+  const channels = clips.some(clip => clip.mix) ? "stereo" : "mono";
   for (const [index, clip] of clips.entries()) {
     const vi = index * 2, ai = vi + 1, d = clip.scene.duration.toFixed(6);
     args.push("-threads", "2", "-i", clip.video);
-    if (clip.voice) args.push("-i", clip.voice);
+    if (clip.mix || clip.voice) args.push("-i", clip.mix ?? clip.voice);
     else args.push("-f", "lavfi", "-t", d, "-i", "anullsrc=r=48000:cl=mono");
     // Animated diagrams reserve a caption area. Fit older cards and math into the space
     // above it so even a full four-line lesson remains readable in a standalone MP4.
@@ -52,7 +55,7 @@ async function assemble(runtime, clips, dir, signal, captioned) {
     const layout = captioned && clip.voice && !clip.scene.visual ? "scale=1088:612,pad=1280:720:96:0:" + fill : "scale=1280:720";
     filters.push("[" + vi + ":v]fps=30," + layout + ",setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1," +
       "trim=duration=" + d + ",setpts=PTS-STARTPTS[v" + index + "]");
-    filters.push("[" + ai + ":a]aresample=48000,aformat=channel_layouts=mono,apad,atrim=duration=" + d +
+    filters.push("[" + ai + ":a]aresample=48000,aformat=channel_layouts=" + channels + ",apad,atrim=duration=" + d +
       ",asetpts=PTS-STARTPTS[a" + index + "]");
     streams.push("[v" + index + "][a" + index + "]");
   }
@@ -127,18 +130,22 @@ export async function renderVideo(options, recipe, { signal, progress }) {
   await ordinary(outputRoot);
   const math = recipe.scenes.some(s => s.kind === "math");
   const narration = recipe.scenes.some(s => s.narration);
-  const useHtml = recipe.scenes.some(s => s.kind !== "math");
+  const useHtml = recipe.scenes.some(s => s.kind !== "math" && !s.backdrop);
+  const useBrowser = useHtml || recipe.scenes.some(s => s.layers);
+  const bindings = recipe.scenes.map(scene => grantsFor(scene, options.reviewedAssets));
+  for (const grants of bindings) if (grants.length) await checkSceneBudget(grants);
   const { preparePython, renderMath, narrate } = await import("./python.mjs");
   const runtime = await preparePython({ ...options, signal, progress, math, narration });
-  const hf = useHtml ? await import("./hyperframes.mjs") : undefined;
-  const web = await hf?.prepareHyperframes({ ...options, signal, progress, ffmpeg: runtime.ffmpeg });
+  const hf = useBrowser ? await import("./hyperframes.mjs") : undefined;
+  const web = await hf?.prepareHyperframes({ ...options, html: useHtml, signal, progress, ffmpeg: runtime.ffmpeg });
   const dir = await mkdtemp(join(scratch, "mix-"));
   const clips = [];
   let reused = 0;
   try {
     for (const [i, input] of recipe.scenes.entries()) {
       signal.throwIfAborted();
-      const key = fingerprint(input);
+      const grants = bindings[i];
+      const key = fingerprint([input, grants.map(asset => asset.sha256)]);
       if (options.clips.has(key)) {
         clips.push(options.clips.get(key));
         reused++;
@@ -159,9 +166,16 @@ export async function renderVideo(options, recipe, { signal, progress }) {
         if (duration > 60) fail("VIDEO_NARRATION_TOO_LONG");
         const scene = { ...input, duration };
         progress(input.kind === "math" ? "animating_math" : "animating", i + 1);
-        if (input.kind === "math") await renderMath(runtime, { scene, output: video, signal });
-        else await hf.renderHyperframe(web, { scene, output: video, signal });
+        const underlay = input.kind === "math" && scene.layers ? join(base, "math.mp4") : undefined;
+        if (input.kind === "math") await renderMath(runtime, { scene, output: underlay ?? video, signal });
+        if (input.kind !== "math" || scene.layers) {
+          await hf.renderHyperframe(web, { scene, output: video, signal, grants, underlay });
+        }
         const clip = { base, video, voice, seconds, scene };
+        if (scene.audio) {
+          progress("mixing_audio", i + 1);
+          clip.mix = await mixAudio(ffmpeg, runtime, clip, grants.slice(scene.layers?.length ?? 0), signal);
+        }
         options.clips.set(key, clip);
         clips.push(clip);
       } catch (error) {
@@ -181,7 +195,7 @@ export async function renderVideo(options, recipe, { signal, progress }) {
     }
     const files = [];
     if (!standalone) {
-      await writeFile(join(dir, "storyboard.json"), JSON.stringify(recipe, null, 2) + "\n", { signal });
+      await writeFile(join(dir, "storyboard.json"), JSON.stringify({ ...recipe, renderedDurations: clips.map(c => c.scene.duration) }, null, 2) + "\n", { signal });
       files.push("storyboard.json");
       if (narration) {
         await writeFile(join(dir, "captions.vtt"), captions(clips), { signal });

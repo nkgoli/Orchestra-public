@@ -34,6 +34,11 @@ export interface McpRequestContext {
   readonly configurationVersion: number;
   /** Exact server-derived execution checkout; never accepted from tool arguments. */
   readonly workspaceRoot?: string;
+  /** Private launch input for the bundled renderer only. Excluded from transport diagnostics. */
+  readonly videoInputs?: readonly {
+    readonly assetId: string; readonly revision: number; readonly sha256: string;
+    readonly format: "glb" | "png" | "jpg" | "jpeg" | "wav" | "ogg"; readonly path: string;
+  }[];
 }
 
 /** Own discovery, protocol requests and session disposal independently of server process launch. */

@@ -71,6 +71,7 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
       context.configurationVersion,
       context.workspaceRoot,
       context.projectId,
+      ...(id === "bundled:video-creation" ? [context.attemptId, context.videoInputs] : []),
     ]);
     // A host session stays bound to the launch it first used for each server.
     for (const [previous, sessions] of this.holders) {
@@ -264,6 +265,8 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
             temporaryRoot,
             workspaceRoot,
             hasWorkspaceRoot: context.workspaceRoot !== undefined,
+            ...(id === "bundled:video-creation" && context.workspaceRoot && context.videoInputs?.length
+              ? { videoInputs: context.videoInputs } : {}),
             showBrowserWindow,
             listenTimeoutMs: startTimeoutMs - 5_000,
           }) + "\n",
@@ -336,7 +339,7 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
     reasonCode?: string,
     discoveryCounters?: Readonly<Record<string, number>>,
   ) {
-    const { workspaceRoot: _workspaceRoot, configurationVersion, ...identity } = context;
+    const { workspaceRoot: _workspaceRoot, videoInputs: _videoInputs, configurationVersion, ...identity } = context;
     await this.options.diagnostics
       ?.record({
         ...identity,

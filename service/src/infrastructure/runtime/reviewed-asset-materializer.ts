@@ -99,3 +99,13 @@ export async function materializeReviewedAssets(read: ReadReviewedAsset, input: 
     await install(input.workspace, reviewedAssetDirectory(binding), files);
   }
 }
+
+/** Only approved implementation pins can become video layers. Never take names or paths from a model. */
+export function reviewedVideoInputs(workspace: string, assets: readonly ReviewedAssetBinding[]) {
+  return assets.flatMap(asset => {
+    if (asset.purpose !== "implementation" || asset.format === "mp4") return [];
+    const { assetId, revision, sha256 } = asset;
+    return [{ assetId, revision, sha256, format: asset.format ?? "glb" as const,
+      path: join(workspace, reviewedAssetDirectory(asset), reviewedAssetFiles(asset)[0]) }];
+  });
+}

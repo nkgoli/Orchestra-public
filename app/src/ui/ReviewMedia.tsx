@@ -1,14 +1,18 @@
 /** Inspect verified local bytes with native image and media decoders. Feedback belongs to the right-hand version. */
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReviewAnchor } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat } from "../client/artifact-review.js";
 
+import type { MotionSession } from "./VideoTimeline.js";
+
+const VideoTimeline = lazy(() => import("./VideoTimeline.js"));
 type Props = {
+  motion?: MotionSession;
   bytes: ArrayBuffer;
   path: string;
   label: string;
   anchor?: ReviewAnchor;
-  save?: (value: ReviewAnchor) => void;
+  save?: (value: ReviewAnchor, frame?: string) => void;
   onReady?: () => void;
   onError?: () => void;
   pixelated: boolean;
@@ -52,7 +56,7 @@ function Waveform({ bytes, duration, time, seek }: { bytes: ArrayBuffer; duratio
   </button>;
 }
 
-function MediaPane({ bytes, path, label, anchor, save, onReady, onError, zoom, pixelated, background, playing }: Props) {
+function MediaPane({ motion, bytes, path, label, anchor, save, onReady, onError, zoom, pixelated, background, playing }: Props) {
   const { kind, mime } = reviewFormat(path)!;
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
@@ -80,6 +84,7 @@ function MediaPane({ bytes, path, label, anchor, save, onReady, onError, zoom, p
     const element = player.current;
     if (!element || !duration) return;
     element.currentTime = Math.min(duration, Math.max(0, value));
+    setTime(element.currentTime);
   }
   const props = {
     controls: true, loop, src: url, preload: "metadata" as const,
@@ -96,6 +101,8 @@ function MediaPane({ bytes, path, label, anchor, save, onReady, onError, zoom, p
       playing.current = player.current;
     },
     onTimeUpdate: () => setTime(player.current?.currentTime ?? 0),
+    onSeeked: () => setTime(player.current?.currentTime ?? 0),
+    onPause: () => setTime(player.current?.currentTime ?? 0),
     ref: (node: HTMLMediaElement | null) => { player.current = node; },
   };
   return <section className="ar-media-pane" aria-label={label}>
@@ -129,6 +136,12 @@ function MediaPane({ bytes, path, label, anchor, save, onReady, onError, zoom, p
             save({ kind: "time", seconds: element.currentTime });
           }}>Mark time · {time.toFixed(2)}s</button>}
         </div>
+        {motion && save && duration > 0 && <Suspense fallback={<small>Opening timeline…</small>}>
+          <VideoTimeline session={motion} playback={{
+            duration, time, seek: seconds => { player.current?.pause(); seek(seconds); },
+            mark: (seconds, label) => { player.current?.pause(); seek(seconds); save({ kind: "time", seconds }, label); },
+          }} />
+        </Suspense>}
         {anchor?.kind === "time" && duration > 0 && anchor.seconds > duration &&
           <small>This note is past the end of this version.</small>}
       </>}
@@ -138,9 +151,9 @@ function MediaPane({ bytes, path, label, anchor, save, onReady, onError, zoom, p
 type Media = { path: string; bytes: ArrayBuffer; label: string };
 
 /** Compare two revisions without autoplay. Selecting an old note can locate a point without changing the draft. */
-export default function ReviewMedia({ main, reference, onReady, onError, anchor, save, sprite }: {
-  sprite?: boolean; main: Media; reference?: Media; onReady: () => void; onError: () => void;
-  anchor?: ReviewAnchor; save?: (anchor: ReviewAnchor) => void;
+export default function ReviewMedia({ motion, main, reference, onReady, onError, anchor, save, sprite }: {
+  motion?: MotionSession; sprite?: boolean; main: Media; reference?: Media; onReady: () => void; onError: () => void;
+  anchor?: ReviewAnchor; save?: Props["save"];
 }) {
   const [zoom, setZoom] = useState(100);
   const [pixelated, setPixelated] = useState(!!sprite);
@@ -159,7 +172,7 @@ export default function ReviewMedia({ main, reference, onReady, onError, anchor,
     </div>}
     <div className="ar-media-grid">
       {reference && <MediaPane {...reference} {...view} />}
-      <MediaPane {...main} {...view} anchor={anchor} save={save} onReady={onReady} onError={onError} />
+      <MediaPane motion={motion} {...main} {...view} anchor={anchor} save={save} onReady={onReady} onError={onError} />
     </div>
   </>;
 }

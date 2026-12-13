@@ -3,6 +3,7 @@
  * The browser-runtime lock and installed manifest define the bytes shipped to users.
  */
 
+import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -48,6 +49,8 @@ const sourceDigest = await digestSources([
   path.join(sourceRoot, "launchers", "creation-session.mjs"),
   ...await allFiles(path.join(sourceRoot, "launchers", "art")),
   ...await allFiles(path.join(sourceRoot, "launchers", "audio")),
+  ...await allFiles(path.join(sourceRoot, "launchers", "studio")),
+  path.join(repositoryRoot, "package-lock.json"),
   path.join(sourceRoot, "launchers", "design-render.mjs"),
   // ADR-475: the Chrome DevTools audit server's launcher.
   path.join(sourceRoot, "launchers", "chrome-devtools.mjs"),
@@ -94,6 +97,14 @@ await cp(
   path.join(preparedRoot, "launchers"),
   { recursive: true },
 );
+// Only a scene with a reviewed 3D model loads this local WebGL renderer. No CDN or agent script.
+await build({
+  stdin: { contents: "import * as THREE from 'three'; export { THREE }; export { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';",
+    resolveDir: appRoot, sourcefile: "video-three" },
+  format: "iife", globalName: "OrchestraVideo", platform: "browser", bundle: true, minify: true,
+  outfile: path.join(preparedRoot, "launchers", "video-three.js"),
+});
+await cp(path.join(repositoryRoot, "node_modules", "three", "LICENSE"), path.join(preparedRoot, "launchers", "video-three.LICENSE"));
 await cp(designRenderOutput, path.join(preparedRoot, "design-render"), { recursive: true });
 await access(path.join(preparedRoot, "design-render", "design-render.html"));
 await cp(

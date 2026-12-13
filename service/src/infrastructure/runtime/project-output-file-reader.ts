@@ -9,6 +9,10 @@ const MEDIA_TYPES = new Map([
   [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"],
   [".gif", "image/gif"], [".webp", "image/webp"], [".pdf", "application/pdf"], [".mp4", "video/mp4"],
 ]);
+// Studio CAD emits at most 12 × 12 cells with a 64-segment bore and 16 segments per outer cell edge.
+const MAX_STUDIO_STL_BYTES = 84 + 50 * (12 * 12 * 64 * 6 + 4 * 12 * 16 * 2);
+const STUDIO_STL_HEADER = Buffer.alloc(80);
+STUDIO_STL_HEADER.write("Orchestra Studio | dimensions in mm");
 const ALLOWED_EXTENSIONS: ReadonlyMap<string, readonly [string, string]> =
   new Map([
     [".css", ["text/css", "css"]],
@@ -98,7 +102,7 @@ export class ProjectOutputFileReader {
     return this.#readBoundedMedia(projectId, relativePath, attemptId, output);
   }
 
-  /** Model and audio reads require sealed submission custody. Keep the legacy Output preview allowlist unchanged. */
+  /** Only reviewable media may enter the asset library. In particular, Studio CAD files are download-only. */
   async readReviewFile(projectId: string, relativePath: string, output: SubmittedOutputReference) {
     if (!output || !/\.(?:glb|png|jpe?g|wav|ogg|mp4)$/iu.test(relativePath)) throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
     return this.#readBoundedMedia(projectId, relativePath, undefined, output, true);
@@ -107,7 +111,8 @@ export class ProjectOutputFileReader {
   async #readBoundedMedia(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference, review = false) {
     const { resolved, metadata: admitted } = await this.#resolve(projectId, relativePath, attemptId, output);
     const extension = extname(resolved).toLowerCase();
-    const mediaType = review && extension === ".glb" ? "model/gltf-binary" :
+    const mediaType = output && !review && extension === ".stl" ? "model/stl" :
+      review && extension === ".glb" ? "model/gltf-binary" :
       review && extension === ".wav" ? "audio/wav" : review && extension === ".ogg" ? "audio/ogg" : MEDIA_TYPES.get(extension);
     // Video decoding is reserved for a sealed Task submission, never a live attempt or legacy project root.
     if (mediaType === undefined || (mediaType === "video/mp4" && output === undefined)) {
@@ -120,7 +125,8 @@ export class ProjectOutputFileReader {
       if (metadata.ino !== admitted.ino || metadata.dev !== admitted.dev) {
         throw new ProjectOutputFileError("OUTPUT_FILE_CHANGED");
       }
-      if (metadata.size > limitAmount(this.#limits, "outputMediaMegabytes")) {
+      if (metadata.size > limitAmount(this.#limits, "outputMediaMegabytes") ||
+          (mediaType === "model/stl" && metadata.size > MAX_STUDIO_STL_BYTES)) {
         throw new ProjectOutputFileError("OUTPUT_FILE_TOO_LARGE");
       }
       // Read one extra byte: an actively written file must never become a truncated preview.
@@ -192,9 +198,25 @@ function matchesMedia(bytes: Buffer, mediaType: string): boolean {
     case "audio/wav": return waveAudio(bytes);
     case "audio/ogg": return oggAudio(bytes);
     case "model/gltf-binary": return selfContainedModel(bytes);
+    case "model/stl": return studioStl(bytes);
     case "application/pdf": return /^%PDF-\d\.\d/u.test(bytes.subarray(0, 8).toString("ascii"));
     default: return false;
   }
+}
+
+/** Match Studio’s fixed binary STL layout, including the zero-padded header and unused attribute words. */
+function studioStl(bytes: Buffer): boolean {
+  if (bytes.length < 134 || !bytes.subarray(0, 80).equals(STUDIO_STL_HEADER) ||
+      bytes.length !== 84 + bytes.readUInt32LE(80) * 50) return false;
+  for (let face = 84; face < bytes.length; face += 50) {
+    if (bytes.readUInt16LE(face + 48) !== 0) return false;
+    // A unit normal followed by three vertices in the positive 500 mm construction volume.
+    for (let offset = 0; offset < 48; offset += 4) {
+      const value = bytes.readFloatLE(face + offset);
+      if (!Number.isFinite(value) || (offset < 12 ? Math.abs(value) > 1 : value < 0 || value > 500)) return false;
+    }
+  }
+  return true;
 }
 
 /** Inspect the declared audio format without decoding untrusted sample data or accepting a renamed non-audio file. */

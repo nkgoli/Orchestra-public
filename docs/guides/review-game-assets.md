@@ -46,6 +46,16 @@ The Manager uses `review_assets` to find IDs and approvals. It can request a spe
 - For an edit, use `purpose: "revision"` on a local design Task with `artifactPolicy: "projectOutput"`. The owner gets the draft and its feedback, plus the editable recipe when available. Return the new version in Task Output for review.
 - Only dependent work needs to wait for approval. Ordinary Tasks without asset bindings can proceed. Publishing still requires separate authorization.
 
+## Edit a video storyboard
+
+1. Ask for an editable video bundle. Keep **video.mp4** and **storyboard.json** in the same Task Output folder. Save the movie for review and open the saved revision in **Design → Assets**.
+2. Select a clip in the timeline to seek in the delivered movie. Each lane shows a scene, voice, art and models, music or effects. A storyboard from an older export can show approximate scene positions when narration extended a scene.
+3. Step backward or forward by one frame and choose **Mark frame** to attach a note. Frame numbering starts at zero. Standalone MP4s also support frame notes. Choose the frame rate of the source movie when there is no storyboard.
+4. Select a scene. Adjust the title, words, narration and minimum duration, or move the scene earlier or later. Add approved images, sprite sheets and GLB models in **Art & 3D**. Set positions as percentages of the frame. For sprites, set columns, rows, frames and playback rate. In **Audio**, music repeats and effects play once.
+5. Give the scene a direction or mark it for regeneration. Choose **Request new draft** before leaving Assets. The request goes to the Manager with the original scene numbers, requested order and exact asset revisions. Unsent edits stay in this open Assets view. The player keeps showing the delivered movie while the next version is prepared.
+
+Each scene supports up to four visual layers and four audio clips. A single request can include the source movie and up to 15 distinct approved assets. If an approval changes, remove the outdated clip and select the newly approved version. A new draft needs its own review.
+
 ## File support and recovery
 
 The library accepts PNG, JPEG, WAV, OGG (Opus or Vorbis), MP4 and self-contained GLB. Playback depends on the installed browser codecs. Short recordings up to five minutes can show a waveform. The native player remains available for longer audio. The maximum preview size is set under **Settings → Limits → Output media size**.

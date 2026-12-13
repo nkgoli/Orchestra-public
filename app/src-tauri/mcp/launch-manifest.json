@@ -173,6 +173,20 @@
       "environment": {},
       "workspaceArguments": ["${WORKSPACE}"]
     },
+    "bundled:studio-creation": {
+      "command": "${NODE}",
+      "arguments": [
+        "${ROOT}/browser-runtime/launchers/studio/server.mjs",
+        "${STATE}",
+        "${PORT}",
+        "${TEMP}",
+        "${ROOT}/browser-runtime/browsers/chromium-1255/chrome-win64/chrome.exe",
+        "${ROOT}/node_modules/playwright-core"
+      ],
+      "endpoint": "/mcp",
+      "environment": {},
+      "workspaceArguments": ["${WORKSPACE}"]
+    },
     "bundled:chrome-devtools": {
       "command": "${NODE}",
       "arguments": [

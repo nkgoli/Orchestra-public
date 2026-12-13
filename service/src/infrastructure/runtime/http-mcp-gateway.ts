@@ -81,7 +81,7 @@ export class HttpMcpGateway implements McpHttpGatewayPort {
           )
             ? cause
             : "MCP_REQUEST_REJECTED";
-          const { configurationVersion, workspaceRoot: _workspaceRoot, ...context } = input.context;
+          const { configurationVersion, workspaceRoot: _workspaceRoot, videoInputs: _videoInputs, ...context } = input.context;
           await this.diagnostics
             ?.record({
               ...context,

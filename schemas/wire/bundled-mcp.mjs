@@ -10,6 +10,7 @@ export const MCP_COMPONENTS = Object.freeze([
   Object.freeze({ id: "3d-creation", name: "3D creation", defaultName: "3D Creation MCP", bundledId: "bundled:3d-creation" }),
   Object.freeze({ id: "art-creation", name: "2D art", defaultName: "2D Art Creation MCP", bundledId: "bundled:art-creation" }),
   Object.freeze({ id: "audio-creation", name: "Audio creation", defaultName: "Audio Creation MCP", bundledId: "bundled:audio-creation" }),
+  Object.freeze({ id: "studio-creation", name: "Creative studio", defaultName: "Studio Creation MCP", bundledId: "bundled:studio-creation" }),
 ]);
 
 /** Stable release-owned identities; saved settings contain switches, never commands. */
@@ -42,7 +43,7 @@ export function isMcpComponentProvider(connection) {
  */
 export const BUNDLED_MCP_WINDOW_SERVERS = Object.freeze(["bundled:playwright"]);
 /** Opt-in renderers receive a writable local Task Output grant or no workspace argument. */
-export const BUNDLED_MCP_CREATION_SERVERS = Object.freeze(["bundled:video-creation", "bundled:3d-creation", "bundled:art-creation", "bundled:audio-creation"]);
+export const BUNDLED_MCP_CREATION_SERVERS = Object.freeze(["bundled:video-creation", "bundled:3d-creation", "bundled:art-creation", "bundled:audio-creation", "bundled:studio-creation"]);
 /**
  * Create release defaults or validate at most one boolean switch per known server, restoring release-owned names and order.
  * Older registries use each release default. All creation components are opt-in, including after an upgrade.

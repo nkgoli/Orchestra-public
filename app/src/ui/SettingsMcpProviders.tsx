@@ -71,7 +71,7 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
           {unavailable && <small className="settings-mcp__hint">Choose another provider or restore the built-in to use this capability.</small>}
           {server?.id === "bundled:video-creation" && useBuiltIn && <small className="settings-mcp__hint">
             Optional. Render narrated videos in Task Output on this PC. The first render downloads the tools it needs.
-            Math animation and speech install only when used.
+            Mix approved artwork, 3D models and sound. Math animation and speech install only when used.
           </small>}
           {server?.id === "bundled:3d-creation" && useBuiltIn && <small className="settings-mcp__hint">
             Create 3D scenes locally in Task Output. Blender, Godot, Three.js and FFmpeg download only when needed.
@@ -82,6 +82,9 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
           </small>}
           {server?.id === "bundled:audio-creation" && useBuiltIn && <small className="settings-mcp__hint">
             Make sound effects and musical loops locally. Narration and OGG export download free tools on first use.
+          </small>}
+          {server?.id === "bundled:studio-creation" && useBuiltIn && <small className="settings-mcp__hint">
+            Make lessons, documents, slides, dashboards, report workflows and printable models locally. No account or downloads required.
           </small>}
           {component?.id === "memory" && <small className="settings-mcp__hint">New notes and queries go to this provider. Existing notes stay with their original provider. Task and chat history stay in Orchestra.</small>}
         </li>;
