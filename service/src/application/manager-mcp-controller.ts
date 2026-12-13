@@ -15,7 +15,7 @@ import { projectDesignTokensRead } from "./project-design-tokens.js";
 import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
 import { pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
-import { projectInputCitations } from "./project-artifact-catalog.js";
+import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
 import { isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
   ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanStageReview, projectPlanStageStatus,
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
@@ -975,6 +975,18 @@ export class ManagerMcpController {
     const state = await this.dependencies.workItems.read(workItemId, workAuthority);
     if (!state || state.projectId !== project.id) throw managerToolFailure("MANAGER_TOOL_WORK_ITEM_NOT_FOUND", 404);
     if (command === "get_work") {
+      const latest = state.submissions.at(-1);
+      // A Git candidate and a sealed Output can coexist. Only the latter has a catalog ID.
+      // Give the same read coordinates alongside both the compact and the detailed receipt.
+      const access = latest === undefined ? {} : {
+        artifactId: submittedArtifactId(state.id, latest.artifactRefs),
+        ...(latest.artifactRefs.some(ref => ref.startsWith("artifact:git-candidate:")) && {
+          repositoryRead: { tool: "read_project_context", section: "repository",
+            guidance: "Use the repository record for the project branch and get_work(section=checkout) for this Task's checkout. " +
+              "artifactRefs are receipts. Never pass them to artifact_read. Only use artifactId for Task Output. " +
+              "git_inspect is limited to your own assigned workspace." },
+        }),
+      };
       if (args.section !== undefined) {
         const section = managerToolText(args.section, "section", 32);
         if (section === "checkout") {
@@ -983,13 +995,13 @@ export class ManagerMcpController {
           return managerToolJson(managerContextDocument(checkout ?? { status: "unavailable", reasonCode: "TASK_CHECKOUT_OBSERVATION_UNAVAILABLE" },
             `${project.id}:${state.id}:checkout`, this.dependencies.digest, args.cursor, this.#limits));
         }
-        const sections: Record<string, unknown> = { contract: state.executionContract, submission: state.submissions.at(-1),
+        const sections: Record<string, unknown> = { contract: state.executionContract,
+          submission: latest === undefined ? undefined : { ...access, ...latest },
           resolution: state.resolutions.at(-1), history: state };
         if (!Object.hasOwn(sections, section)) throw managerToolFailure("MANAGER_CONTEXT_SECTION_INVALID");
         return managerToolJson(managerContextDocument(sections[section], `${project.id}:${state.id}:${section}`, this.dependencies.digest, args.cursor, this.#limits));
       }
       if (args.cursor !== undefined) throw managerToolFailure("MANAGER_CONTEXT_SECTION_REQUIRED");
-      const latest = state.submissions.at(-1);
       return managerToolJson({ work: summarizeWork(state), execution: await this.#execution(state),
         supersedes: state.links.filter(link => link.kind === "supersedes").map(link => link.targetId),
         ...(state.lifecycle === "CLOSED" && state.resolutions.at(-1)?.code === "WONT_DO" ? {
@@ -1004,7 +1016,7 @@ export class ManagerMcpController {
             return { restarts: { usedByYou: restarts, limit: this.#limits.value("taskRestarts") },
               recovery: { ...step, ifStalled: taskRecoveryInstruction(step) } };
           })() : {}),
-        submission: latest === undefined ? undefined : { id: latest.id, summary: latest.summaryRef.slice(0, 500) },
+        submission: latest === undefined ? undefined : { id: latest.id, summary: latest.summaryRef.slice(0, 500), ...access },
         details: { tool: "get_work", workItemId: state.id, sections: ["contract", "submission", "resolution", "history", "checkout"] } });
     }
     /** Read operations end above; the remaining commands require explicit Task version and respect human-directed policy. */

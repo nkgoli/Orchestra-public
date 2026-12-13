@@ -1229,6 +1229,39 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
         expect(inits.filter((_, index) => urls[index] === permissionList).every((init) => (init?.method ?? "GET") === "GET")).toBe(true);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("ADR-408: ending the Agent's progress line never replays earlier tool outcomes", async () => {
+        const observedAt = "2026-10-14T09:00:00.000Z";
+        const old: TeamActivityEntry = { activityId: "old", agentId: manager.id, agentName: manager.name,
+          kind: "tool", label: "Artifact read failed", status: "failed", occurredAt: "2026-10-14T08:00:00.000Z" };
+        const retry: TeamActivityEntry = { ...old, activityId: "retry", label: "Reading a project artifact", status: "working", occurredAt: observedAt };
+        const render = async (entries: readonly TeamActivityEntry[], responding: boolean) => {
+          const agentActivity: AgentActivityProjection = {
+            asOfPosition: "runtime:41", rosterCount: 1, activeAgentCount: responding ? 1 : 0,
+            agents: [{ agent: manager, responsibility: "manager", status: responding ? "responding" : "ready",
+              activeTaskCount: 0, tasks: [], narrative: [], narrativeTruncated: false,
+              liveStream: responding ? [{ streamId: retry.activityId, committedAt: observedAt, kind: "toolActivity",
+                body: retry.label, source: "runtime", status: "working" }] : [] }],
+            teamActivity: { projectId: "project-1", truncated: false, entries },
+          };
+          await act(async () => {
+            root.render(cloneElement(chat([humanMessage], []), {
+              managerCommunication: { state: responding ? "responding" : "ready", observedAt }, agentActivity,
+              liveActivity: { projectId: "project-1", enabled: true, visible: true, onEnabledChange: vi.fn() },
+            }));
+            await vi.dynamicImportSettled();
+          });
+        };
+        await render([old], false);
+        expect(container.querySelector("[data-activity-id]")).toBeNull();
+        await render([old, retry], true);
+        expect(container.querySelector(".chat-progress__step")?.textContent).toBe(retry.label);
+        expect(container.querySelector("[data-activity-id]")).toBeNull();
+        // The service delivers the retry's outcome in the first idle snapshot. It is still new.
+        await render([old, { ...retry, status: "succeeded", label: "Read a project artifact" }], false);
+        expect(container.querySelector(".team-activity-status__label")?.textContent).toBe("Read a project artifact");
+        expect(container.textContent).not.toContain(old.label);
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("shows observed work once in the normal manager status lane", async () => {
         await act(async () => {
           root.render(chat([humanMessage], [streaming], undefined, [], { state: "responding", observedAt: "2026-07-30T20:00:00.000Z" }));
@@ -2406,6 +2439,22 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
       expect(hidden()).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
       render();
+      expect(hidden()).toBe(true);
+
+      // While the Agent has its own progress line, the window can swap one completed call for
+      // another without changing its length. Only the subagent's new outcome belongs on this line.
+      const prior = entry("prior", "failed");
+      const covered = { ...entry("covered", "failed"), agentId: prior.agentId };
+      const teammate = entry("teammate", "working");
+      entries = [prior, teammate];
+      render({ agentWithOwnLine: prior.agentId });
+      expect(displayed()?.dataset.activityId).toBe("teammate");
+      entries = [covered, teammate];
+      render({ agentWithOwnLine: prior.agentId });
+      entries = [covered, entry("teammate", "succeeded")];
+      render();
+      expect(displayed()?.dataset.activityId).toBe("teammate");
+      advance(4_000);
       expect(hidden()).toBe(true);
 
       const hostile = '<img src="https://hostile.invalid/track"> [link](https://hostile.invalid)';

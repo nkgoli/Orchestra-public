@@ -444,13 +444,8 @@ export function FactoryWorkspaceChat({
   } satisfies AgentProgressHold;
   // ADR-408: a paused Agent's line takes the progress line's place; so does a pause taking effect with no step showing.
   const agentHeld = !sending && (holdState === "paused" || (holdState === "pausing" && !managerExecutionVisible));
-  // ADR-408: while the Agent's own line shows (its progress or its hold), the team activity line leaves its entries out.
-  const agentLineShown = managerExecutionVisible || agentHeld;
-  const teamActivity = agentActivity?.teamActivity;
-  const shownTeamActivity = useMemo(() => teamActivity === undefined || !agentLineShown || manager === undefined
-    ? teamActivity
-    : { ...teamActivity, entries: teamActivity.entries.filter((entry) => entry.agentId !== manager.id) },
-  [teamActivity, agentLineShown, manager?.id]);
+  // ADR-408: let the team line track the full activity window even while the Agent has its own line.
+  const agentWithOwnLine = managerExecutionVisible || agentHeld ? manager?.id : undefined;
   return (
     <section className="factory-chat" aria-label={channelTitle}>
       <h1 className="sr-only">{channelTitle}</h1>
@@ -656,7 +651,7 @@ export function FactoryWorkspaceChat({
       </Suspense>}
       {liveActivity !== undefined && !(canSend && !directRecipient && agentActivity?.agents.some((entry) => entry.responsibility === "consultant" && entry.tasks.length > 0)) && <Suspense fallback={null}>
         <TeamActivityStatus key={liveActivity.projectId} projectId={liveActivity.projectId}
-          projection={shownTeamActivity} enabled={liveActivity.enabled}
+          projection={agentActivity?.teamActivity} agentWithOwnLine={agentWithOwnLine} enabled={liveActivity.enabled}
           visible={liveActivity.visible} suspended={projectSuspended || projectControlsUnavailable}
           {...(onSelectAgent === undefined ? {} : { onSelectAgent })} />
       </Suspense>}

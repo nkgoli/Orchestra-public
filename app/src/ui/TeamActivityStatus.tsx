@@ -1,5 +1,5 @@
 /** UI-120/121/162, ADR-162: bounded display cursor over service-ordered observations. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TeamActivityEntry, TeamActivityProjection } from "../core/agent-activity.js";
 
 interface Presentation {
@@ -21,6 +21,7 @@ const NO_ENTRIES: readonly TeamActivityEntry[] = [];
 export function TeamActivityStatus({
   projectId,
   projection,
+  agentWithOwnLine,
   enabled = true,
   visible = true,
   suspended = false,
@@ -28,12 +29,16 @@ export function TeamActivityStatus({
 }: {
   readonly projectId: string;
   readonly projection: TeamActivityProjection | undefined;
+  /** Keep this agent off the team line while its own progress or hold is visible. */
+  readonly agentWithOwnLine?: string;
   readonly enabled?: boolean;
   readonly visible?: boolean;
   readonly suspended?: boolean;
   readonly onSelectAgent?: (agentId: string) => void;
 }) {
-  const entries = projection?.projectId === projectId ? projection.entries : NO_ENTRIES;
+  const windowEntries = projection?.projectId === projectId ? projection.entries : NO_ENTRIES;
+  const entries = useMemo(() => agentWithOwnLine === undefined ? windowEntries
+    : windowEntries.filter((entry) => entry.agentId !== agentWithOwnLine), [windowEntries, agentWithOwnLine]);
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState !== "hidden");
   const available = enabled && visible && documentVisible && !suspended;
   const [presentation, setPresentation] = useState(() => baseline(entries));
@@ -65,19 +70,23 @@ export function TeamActivityStatus({
     // Nothing is retained outside the bounded current service window. Absence is
     // not completion, and hidden/disabled views do not accumulate terminal replay.
     for (const id of announced.current.keys()) {
-      if (!entries.some((entry) => entry.activityId === id)) announced.current.delete(id);
+      if (!windowEntries.some((entry) => entry.activityId === id)) announced.current.delete(id);
     }
 
     setPresentation((previous) => {
-      if (changedProject || firstProjection || !available) return baseline(entries);
-      const dismissed = previous.dismissed.filter((id) => entries.some((entry) => entry.activityId === id));
-      const activeId = entries.some((entry) => entry.activityId === previous.activeId && !dismissed.includes(entry.activityId))
-        ? previous.activeId
+      const current = changedProject || firstProjection || !available ? baseline(entries) : previous;
+      // A tool outcome already present while the Agent has its own line must not replay when that
+      // line closes. A working tool may still report a new outcome in the first idle snapshot.
+      const dismissed = windowEntries.filter((entry) => current.dismissed.includes(entry.activityId) ||
+        (entry.agentId === agentWithOwnLine && entry.kind === "tool" && entry.status !== "working"))
+        .map((entry) => entry.activityId);
+      const activeId = entries.some((entry) => entry.activityId === current.activeId && !dismissed.includes(entry.activityId))
+        ? current.activeId
         : entries.find((entry) => !dismissed.includes(entry.activityId))?.activityId;
-      return activeId === previous.activeId && dismissed.length === previous.dismissed.length
-        ? previous : { activeId, dismissed };
+      return activeId === previous.activeId && dismissed.length === previous.dismissed.length &&
+        dismissed.every((id, index) => id === previous.dismissed[index]) ? previous : { activeId, dismissed };
     });
-  }, [entries, available, projectId, projection?.projectId]);
+  }, [entries, windowEntries, agentWithOwnLine, available, projectId, projection?.projectId]);
 
   const active = available && scope.current === projectId
     ? entries.find((entry) => entry.activityId === presentation.activeId)

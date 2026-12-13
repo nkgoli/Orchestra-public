@@ -10,6 +10,14 @@ import type { AuthenticatedSubject } from "./auth.js";
 const transientLaunchErrors = new Set(["MCP_BUNDLED_START_FAILED", "MCP_BUNDLED_PROCESS_EXITED", "MCP_BUNDLED_START_TIMEOUT"]);
 const recoverableCreationTools = new Set(["scene_create", "scene_update", "scene_get", "scene_preview", "scene_export", "scene_status"]);
 
+// Use fixed stage labels to distinguish a real local render from listing tools or checking a job.
+// Never copy arbitrary tool names, arguments, file names or responses into diagnostic records.
+const sceneStages = new Map([
+  ["scene_create", "liveMcp.scene_create"], ["scene_update", "liveMcp.scene_update"],
+  ["scene_preview", "liveMcp.scene_preview"], ["scene_export", "liveMcp.scene_export"],
+  ["scene_status", "liveMcp.scene_status"], ["scene_get", "liveMcp.scene_get"],
+]);
+
 /** Only opted-in built-ins advertise guidance. An external provider owns its own tool names and schemas. */
 const creationGuidance: Partial<Record<McpComponentId, string>> = {
   "video-creation": "Use one local projectOutput Task. Read the video guide in mcp_tools. Review privately with video_preview before video_export. Use format mp4 for one finished movie.",
@@ -143,7 +151,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
           await checkCurrentBinding();
           return invoke(signal);
         }) : await invoke(controller.signal);
-      await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded");
+      await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded", result.isError === true);
       const guide = component === "3d-creation" ? threeDCreationGuide : component === "video-creation" ? videoCreationGuide : undefined;
       const includeGuide = builtin && guide && method === "tools/list" && params.cursor === undefined;
       return { ...result, connectionId: id, revision: connection.revision, ...(includeGuide ? { guidance: guide } : {}) };
@@ -151,11 +159,14 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       await trace("MCP_LIVE_REQUEST_FAILED", "failed");
       throw error;
     }
-    async function trace(code: string, outcome: "succeeded" | "failed") {
+    async function trace(code: string, outcome: "succeeded" | "failed", toolError = false) {
+      const sceneStage = id === "bundled:3d-creation" && method === "tools/call" && typeof params.name === "string"
+        ? sceneStages.get(params.name) : undefined;
       const { workspaceRoot: _workspaceRoot, ...coordinates } = authority;
       await dependencies.diagnostics?.record({ ...coordinates, correlationId: context.correlationId, severity: outcome === "failed" ? "warning" : "info",
-        subsystem: "toolGateway", stage: "liveMcp", code, outcome, instanceId: id,
-        counters: { configurationVersion: configuration.version, connectionRevision: connection.revision } }).catch(() => undefined);
+        subsystem: "toolGateway", stage: sceneStage ?? "liveMcp", code, outcome, instanceId: id,
+        counters: { configurationVersion: configuration.version, connectionRevision: connection.revision,
+          ...(sceneStage && { toolErrors: Number(toolError) }) } }).catch(() => undefined);
     }
   };
   server.get("/agent/v1/mcp/live/:connectionId/tools", async (request, reply) => {

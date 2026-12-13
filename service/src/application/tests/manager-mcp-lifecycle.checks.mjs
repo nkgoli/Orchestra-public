@@ -170,6 +170,33 @@ export async function verifyContract() {
     assert.ok(individual.includes(closed[2]));
     assert.ok(!individual.includes(closed[0]));
   });
+  await assertContractCase("PM-125: get_work distinguishes the deliverable ID from a receipt and unrelated evidence", async () => {
+    const output = `artifact:project-output-revision:${digest("model")}`;
+    const git = "artifact:git-candidate:git-candidate:abc";
+    for (const artifactRefs of [[output], [git], [git, output], ["artifact:result"]]) {
+      const f = fixture();
+      const { taskIds: [workItemId] } = await f.delegate([assignment("asset", "worker-a", {
+        kind: "design", artifactPolicy: artifactRefs.includes(git) ? "workspaceChanges" : "projectOutput",
+      })]);
+      await f.submit(workItemId, { artifactRefs });
+      const service = f.service();
+      const { submission } = await service.command(authority, turn, "get_work",
+        { requestId: "read-submission", arguments: { workItemId } });
+      const detail = await service.command(authority, turn, "get_work",
+        { requestId: "read-submission-detail", arguments: { workItemId, section: "submission" } });
+      assert.deepEqual(detail.data.artifactRefs, artifactRefs);
+      for (const result of [submission, detail.data]) {
+        assert.match(result.id, /^submission:/u);
+        assert.equal(result.artifactId, artifactRefs.includes(output) ? `deliverable:${workItemId}` : undefined);
+        if (artifactRefs.includes(git)) {
+          assert.equal(result.repositoryRead.tool, "read_project_context");
+          assert.equal(result.repositoryRead.section, "repository");
+          assert.match(result.repositoryRead.guidance, /Never pass them to artifact_read/u);
+        } else assert.equal(result.repositoryRead, undefined);
+      }
+    }
+  });
+
   await assertContractCase("Reviewed game assets bind approval and feedback on new work only, even through restart", async () => {
     const id = "aca0664e-7d1c-47d7-9ea2-54e43340be78";
     const selection = { assetId: id, revision: 1 };
