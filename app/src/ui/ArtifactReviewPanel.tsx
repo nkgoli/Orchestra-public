@@ -7,7 +7,7 @@ import { REVIEW_CATEGORIES } from "@orchestra/schemas/wire/artifact-review";
 
 export const categories: Record<ReviewCategory, string> = { character: "Characters", environment: "Environments",
   vehicle: "Vehicles", prop: "Props", animation: "Animations", illustration: "Illustrations",
-  sprite: "Sprites", sound: "Sound effects", music: "Music", voice: "Voice", video: "Videos", other: "Other" };
+  sprite: "Sprites", sound: "Sound effects", music: "Music", voice: "Voice", video: "Videos", studio: "Studio recipes", other: "Other" };
 
 export type Message = {
   text: string; image?: Blob; attachmentId?: string;
@@ -24,7 +24,8 @@ export function reviewSource({ workItemId, submissionId, outputRevision, path }:
 /** Pin selections from visible revision numbers, including when approving several different assets at once. */
 export function approvalMessage(assets: readonly ReviewAsset[], selections: readonly ReviewSelection[]): Message {
   const labels = selections.map(({ assetId, revision }) => {
-    const name = assets.find(asset => asset.id === assetId)!.name;
+    const asset = assets.find(a => a.id === assetId)!;
+    const name = asset.kind === "studio" ? "Studio recipe " + JSON.stringify(asset.name) : asset.name;
     return name + " v" + revision + " (" + assetId + ")";
   });
   return { text: "I approved " + labels.join(", ") + " for this project. Use these exact reviewed versions in the work already requested. " +
@@ -58,14 +59,15 @@ function NoteImage({ image }: { image: Blob }) {
 }
 
 /** Let the human decide which deliverables are versions of the same asset. Never infer a replacement from a filename. */
-export function RegisterAsset({ candidate, assets, save, open }: {
+export function RegisterAsset({ candidate, assets, save, open, studioTitle }: {
+  studioTitle?: string;
   candidate: ReviewCandidate; assets: readonly ReviewAsset[]; save: SaveReview; open: (selection: ReviewSelection) => void;
 }) {
   const kind = reviewFormat(candidate.path)!.kind;
   const matching = assets.filter(asset => asset.kind === kind);
   const basename = candidate.path.split("/").at(-1)?.replace(/\.[^.]+$/u, "") ?? "";
-  const [name, setName] = useState((/^(?:asset|model|scene|art|audio|video)$/iu.test(basename) ? candidate.title : basename).slice(0, 80));
-  const [category, setCategory] = useState<ReviewCategory>(kind === "audio" ? "sound" : kind === "image" ? "illustration" : kind === "video" ? "video" : "prop");
+  const [name, setName] = useState((studioTitle || (/^(?:asset|model|scene|art|audio|video)$/iu.test(basename) ? candidate.title : basename)).replace(/\s+/gu, " ").trim().slice(0, 80));
+  const [category, setCategory] = useState<ReviewCategory>(kind === "studio" ? "studio" : kind === "audio" ? "sound" : kind === "image" ? "illustration" : kind === "video" ? "video" : "prop");
   const [existing, setExisting] = useState("");
   const duplicate = !existing && assets.some(asset => asset.name.toLowerCase() === name.trim().toLowerCase());
   const submit = async () => {
@@ -80,7 +82,7 @@ export function RegisterAsset({ candidate, assets, save, open }: {
   return <form className="ar-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
     <h2>Save to library</h2>
     <p>{candidate.title}</p>
-    <small>{candidate.path}</small>
+    {kind === "studio" ? <small>Save this recipe to leave feedback and compare versions.</small> : <small>{candidate.path}</small>}
     {kind === "video" && <small>Save for review to mark frames{candidate.recipe && " and edit the storyboard"}. This leaves approvals unchanged.</small>}
     {matching.length > 0 && <label>Save as<select value={existing} onChange={e => setExisting(e.target.value)}>
       <option value="">New asset</option>
@@ -89,9 +91,9 @@ export function RegisterAsset({ candidate, assets, save, open }: {
     {!existing ? <>
       <label>Asset name<input maxLength={80} required value={name} onChange={e => setName(e.target.value)} /></label>
       {duplicate && <p role="alert">This name is in use. Choose a new version above or change the name.</p>}
-      <label>Category<select value={category} onChange={e => setCategory(e.target.value as ReviewCategory)}>
-        {REVIEW_CATEGORIES.map(key => <option key={key} value={key}>{categories[key]}</option>)}
-      </select></label>
+      {kind !== "studio" && <label>Category<select value={category} onChange={e => setCategory(e.target.value as ReviewCategory)}>
+        {REVIEW_CATEGORIES.filter(key => key !== "studio").map(key => <option key={key} value={key}>{categories[key]}</option>)}
+      </select></label>}
     </> : <small>The approved version stays in use until you approve a replacement.</small>}
     <button className="ar-primary" disabled={!!duplicate || (!existing && !name.trim())}>{existing ? "Save new version" : "Save for review"}</button>
   </form>;
@@ -119,7 +121,8 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
   };
   return <div className="ar-form">
     <h2>Feedback</h2>
-    {!notes.length && <small>{asset.kind === "model3d" ? "Pick a part or a camera view to anchor your note." :
+    {!notes.length && <small>{asset.kind === "studio" ? "Describe what to change in this recipe, including the section or item." :
+      asset.kind === "model3d" ? "Pick a part or a camera view to anchor your note." :
       asset.kind === "image" ? "Select a spot on the image to pin your note." : "Pause at a moment and choose Mark time to pin your note."}</small>}
     {(history ? notes : notes.slice(0, 3)).map(({ revision: v, point, anchor, text, createdAt }, index) =>
       <article className="ar-note" key={createdAt + index}>
@@ -148,6 +151,7 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
       <button type="button" disabled={!draft.note.trim() || feedback.length > 2000} onClick={() => void send(true)}>Request changes</button>
     </div>
     <div className="ar-use">
+      {asset.kind === "studio" && <small>Approval lets Tasks reuse this recipe. It does not approve the exported files.</small>}
       {approved ? <strong>✓ Approved · v{current}</strong> : rejected ? <small>Rejected · v{current}</small> : <>
         <button type="button" disabled={!ready || !!draft.note.trim()} className="ar-primary" onClick={() =>
           void save({ action: "approve", selections: [selected] }, approvalMessage([asset], [selected]))}>Approve v{current}</button>
@@ -165,7 +169,7 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
         const restored = next?.assets.find(value => value.id === asset.id)?.revisions.at(-1);
         if (restored) open({ assetId: asset.id, revision: restored.revision });
       }}>Restore v{current} as a new draft</button>}
-      <small>{revision.recipe ? "Editable recipe saved" : "Export only"} · SHA-256 {revision.sha256.slice(0, 12)}</small>
+      <small>{asset.kind === "studio" || revision.recipe ? "Editable recipe saved" : "Export only"} · SHA-256 {revision.sha256.slice(0, 12)}</small>
     </div>
   </div>;
 }

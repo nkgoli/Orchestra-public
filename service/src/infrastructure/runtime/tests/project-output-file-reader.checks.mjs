@@ -1,6 +1,7 @@
 /** Checks project-relative text and media reads, attempt selection, and traversal/format limits. */
 
 import assert from "node:assert/strict";
+import { STUDIO_RECIPE_BYTES } from "@orchestra/schemas/wire/artifact-review";
 import { mkdtemp, mkdir, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -105,8 +106,17 @@ export async function verifyContract() {
         await assert.rejects(reader.read("project:one", name), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
       }
       await checkStudioStl(reader, root);
-      // MP4 preview admits only submitted video. The synthetic headers exercise the boundary, not a decoder.
       const output = { workItemId: "task:one", submissionId: "submission:one", outputRevision: "a".repeat(64) };
+      // The review reader checks the exact Studio source name and file size before reading any JSON.
+      const recipeDir = "studio/aca0664e-7d1c-47d7-9ea2-54e43340be78";
+      const recipePath = recipeDir + "/recipe.json";
+      await mkdir(join(root, recipeDir), { recursive: true });
+      await writeFile(join(root, recipePath), Buffer.alloc(STUDIO_RECIPE_BYTES + 1));
+      await assert.rejects(reader.readReviewFile("project:one", recipePath, output), { code: "OUTPUT_FILE_TOO_LARGE" });
+      await assert.rejects(reader.readReviewFile("project:one", recipePath), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      await assert.rejects(reader.readMedia("project:one", recipePath, undefined, output), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      await assert.rejects(reader.readReviewFile("project:one", "recipe.json", output), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+      // MP4 preview admits only submitted video. The synthetic headers exercise the boundary, not a decoder.
       const box = (type, ...parts) => {
         const value = Buffer.concat([Buffer.alloc(4), Buffer.from(type), ...parts]);
         value.writeUInt32BE(value.length);

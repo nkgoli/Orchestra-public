@@ -1,5 +1,5 @@
 /** Immutable creative assets. The Manager picks asset revisions. Only the review ledger supplies their digests. */
-export const reviewedMediaFormats = ["png", "jpg", "jpeg", "wav", "ogg", "mp4"] as const;
+export const reviewedMediaFormats = ["png", "jpg", "jpeg", "wav", "ogg", "mp4", "studio"] as const;
 export interface ReviewedAssetBinding {
   /** Absent for the original GLB contract, preserving existing Task inputs on retry. */
   readonly format?: typeof reviewedMediaFormats[number];

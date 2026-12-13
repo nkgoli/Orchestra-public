@@ -16,20 +16,30 @@ interface Dependencies {
   readonly manifests: Pick<ProjectOutputCustodyPort, "recordedRevision">;
   readonly tasks: (projectId: string) => Promise<readonly WorkItemState[]>;
   readonly readFile: (projectId: string, root: string, source: ReviewSource) =>
-    Promise<{ readonly content: Uint8Array; readonly mediaType: string }>;
+    Promise<{ readonly content: Uint8Array; readonly mediaType: string; readonly studioFiles?: readonly string[] }>;
 }
 
 function model(path: string) { return reviewPath(path) && /\.glb$/iu.test(path); }
 // Bound the library picker like Output context. Older deliveries can be registered directly by their exact source.
 const PICKER_LIMIT = 128;
 function key(source: ReviewSource) {
+  // A Studio bundle can be cited by several receipts. Collapse only the picker entry, never a saved source.
+  if (reviewKind(source.path) === "studio") return JSON.stringify([source.outputRevision, source.path]);
   return JSON.stringify([source.workItemId, source.submissionId, source.outputRevision, source.path]);
+}
+
+function studioBundle(path: string, files: ReadonlySet<string>, names?: readonly string[]) {
+  const root = path.slice(0, path.lastIndexOf("/") + 1);
+  const has = (name: string) => files.has(root + name);
+  // Discovery uses names only. Opening a recipe checks its actual tool and requested outputs.
+  return names ? names.every(has) : has("index.html") || (has("model.stl") && has("drawing.svg"));
 }
 
 function companions(path: string, files: ReadonlySet<string>) {
   const root = path.slice(0, path.lastIndexOf("/") + 1);
   const stem = path.slice(root.length, path.lastIndexOf("."));
   const kind = reviewKind(path);
+  if (kind === "studio") return {};
   const sibling = (filenames: readonly string[]) => filenames.map(name => root + name)
     .find(file => files.has(file) && reviewPath(file));
   const thumbnail = kind === "image" ? path : kind === "audio" ? undefined : sibling([stem, "render", "preview"].flatMap(name => [name + ".png", name + ".jpg", name + ".jpeg"]));
@@ -48,7 +58,8 @@ export class ArtifactReviewService {
   /** Recheck exact submission and file identity on every preview, approval, restore and Task handoff. */
   async file(projectId: string, source: ReviewSource) {
     const { path } = source;
-    if (!reviewKind(path)) reviewFailure("ARTIFACT_REVIEW_FILE_INVALID", 400);
+    const kind = reviewKind(path);
+    if (!kind) reviewFailure("ARTIFACT_REVIEW_FILE_INVALID", 400);
     const output = await this.deps.outputs.read(this.deps.tenantId, projectId, source).catch((error: unknown) => {
       // Custody verifies the entire sealed revision, including its recipe. A changed or missing
       // bundle must not turn into an opaque transport failure or fall back to working files.
@@ -61,8 +72,13 @@ export class ArtifactReviewService {
     });
     if (output.revision !== source.outputRevision || !output.files.includes(path)) reviewFailure("ARTIFACT_REVIEW_FILE_NOT_FOUND", 404);
     const files = new Set(output.files);
-    const file = await this.deps.readFile(projectId, output.root, source);
-    return { ...file, sha256: this.deps.digest(file.content), ...companions(path, files) };
+    const { content, mediaType, studioFiles } = await this.deps.readFile(projectId, output.root, source);
+    if (kind === "studio") {
+      // Only the reader of the exact bytes can derive the expected filenames from the validated recipe.
+      if (!studioFiles?.length || mediaType !== "application/json") reviewFailure("OUTPUT_FILE_FORMAT_UNSUPPORTED", 415);
+      if (!studioBundle(path, files, studioFiles)) reviewFailure("ARTIFACT_REVIEW_FILE_NOT_FOUND", 404);
+    }
+    return { content, mediaType, sha256: this.deps.digest(content), ...companions(path, files) };
   }
 
   /** Resolve older submissions by manifest as well as the latest one, independent of Chat and Work pagination. */
@@ -96,7 +112,8 @@ export class ArtifactReviewService {
           if (cover) covers.add(cover);
         }
         for (const path of files) {
-          if (!reviewKind(path) || covers.has(path)) continue;
+          const kind = reviewKind(path);
+          if (!kind || covers.has(path) || (kind === "studio" && !studioBundle(path, files))) continue;
           // The managed Godot export carries a private copy of its sibling model, not a second design.
           if (/(?:^|\/)godot\/model\.glb$/u.test(path) && files.has(path.slice(0, -"godot/model.glb".length) + "model.glb")) continue;
           found.push({ path, outputRevision: entry.revision, ...companions(path, files) });
@@ -109,8 +126,8 @@ export class ArtifactReviewService {
       if (models.length > PICKER_LIMIT) truncated = true;
       // Number each medium in manifest order, before filtering saved assets. Otherwise the
       // next sound in a multi-file delivery would keep inheriting the name of the first one.
-      const ordinals = { image: 0, audio: 0, video: 0, model3d: 0 };
-      const labels = { image: "Image", audio: "Audio", video: "Video", model3d: "3D model" };
+      const ordinals = { image: 0, audio: 0, video: 0, model3d: 0, studio: 0 };
+      const labels = { image: "Image", audio: "Audio", video: "Video", model3d: "3D model", studio: "Studio" };
       for (const entry of models) {
         const kind = reviewKind(entry.path)!;
         const ordinal = ++ordinals[kind];

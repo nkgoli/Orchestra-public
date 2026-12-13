@@ -1,6 +1,7 @@
 /** Match explicit Manager asset selections to project-local immutable review records, never to a title or a moving Output head. */
 import type { ReviewLibrary } from "@orchestra/schemas/wire";
 import { reviewedMediaFormats, validReviewedAssets, type ReviewedAssetBinding } from "../domain/index.js";
+import { reviewKind } from "./artifact-review-ledger.js";
 import { managerToolFailure, managerToolObject } from "./manager-mcp-commands.js";
 
 export type ReviewedAssetSnapshot = Pick<ReviewLibrary, "version" | "assets" | "style">;
@@ -13,9 +14,10 @@ const invalid = () => managerToolFailure("MANAGER_TOOL_ASSET_SELECTION_INVALID",
 
 /** Use the sealed path only to select a known file format. Never copy a path from an agent into the workspace. */
 export function reviewedFormat(path: string): ReviewedAssetBinding["format"] {
+  if (reviewKind(path) === "studio") return "studio";
   const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   if (extension === "glb") return undefined;
-  const format = reviewedMediaFormats.find(candidate => candidate === extension);
+  const format = reviewedMediaFormats.find(candidate => candidate !== "studio" && candidate === extension);
   if (!format) throw invalid();
   return format;
 }
@@ -64,6 +66,6 @@ export function reviewedAssetDetails(snapshot: ReviewedAssetSnapshot, args: Reco
   return { ...(snapshot.style && { style: snapshot.style }), assetId: asset.id, name: asset.name, kind: asset.kind, category: asset.category, revision: revision.revision,
     approvedRevision: asset.approvedRevision ?? null, approved: revision.revision === asset.approvedRevision,
     ...(asset.rejectedRevisions?.includes(revision.revision) && { rejected: true }),
-    editableRecipe: !!revision.recipe, sha256: revision.sha256, workItemId: revision.workItemId,
+    editableRecipe: asset.kind === "studio" || !!revision.recipe, sha256: revision.sha256, workItemId: revision.workItemId,
     feedback: asset.feedback.filter(note => note.revision === revision.revision) };
 }

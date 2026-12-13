@@ -2,6 +2,7 @@
 import { act } from "react";
 import { checkArtifactReview } from "./artifact-review.cases.js";
 import { checkVideoTimeline } from "./video-timeline.cases.js";
+import { checkStudioReview } from "./studio-review.cases.js";
 import { checkStudioDownload } from "./studio-download.cases.js";
 import { checkAssetViewport } from "./asset-viewport.cases.js";
 import { createRoot, type Root } from "react-dom/client";
@@ -664,6 +665,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
   await checkArtifactReview();
   await checkVideoTimeline();
   await checkStudioDownload();
+  await checkStudioReview();
   await checkAssetViewport();
   await assertUICase("UI-120/133/157/159: Ctrl+K searches this project's history, opens messages, Tasks and files, and never sends", async () => {
     const files = new FakeProjectWorkspaceFiles(projectWorkspaceDirectoryFixture(projection().loadedProjectId));

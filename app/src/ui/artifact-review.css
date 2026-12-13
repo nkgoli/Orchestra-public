@@ -181,3 +181,19 @@
   .ar-crumb { display: none; }
   .ar-form,.ar-tools { padding-inline: 12px; }
 }
+
+/* Studio titles distinguish exports from a single Task without exposing a path as their name. */
+.ar-thumb.ar-studio-cover {
+  --studio-color: var(--o-accent);
+  padding: 16px;
+  grid-template-rows: auto 1fr auto;
+  place-items: start;
+  gap: 9px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--studio-color) 12%, var(--o-surface)), var(--ar-soft));
+}
+.ar-studio-cover[data-tool="lesson_create"], .ar-studio-cover[data-tool="workflow_create"] { --studio-color: var(--ar-green); }
+.ar-studio-cover[data-tool="presentation_create"], .ar-studio-cover[data-tool="cad_create"] { --studio-color: #be692c; }
+.ar-studio-type, .ar-studio-count { font-size: 13px; color: var(--o-ink-muted); }
+.ar-studio-type { display: flex; align-items: center; gap: 8px; color: var(--o-ink); font-weight: 600; }
+.ar-studio-type svg { color: var(--studio-color); }
+.ar-studio-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 18px; font-weight: 650; color: var(--o-ink); line-height: 1.24; }

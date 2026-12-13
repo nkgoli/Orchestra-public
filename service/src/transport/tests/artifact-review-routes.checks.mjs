@@ -1,10 +1,11 @@
 /** Review routing, sealed-file authorization, exact approval and persistence using the real service and disposable GLBs. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ArtifactReviewService, ProjectOutputService, readArtifactReviews } from "../../../dist/application/index.js";
+import { ArtifactReviewService, ProjectOutputService, readArtifactReviews, reviewedAssetInput } from "../../../dist/application/index.js";
+import { pinReviewedAssets, reviewedAssetDetails, reviewedFormat } from "../../../dist/application/manager-reviewed-assets.js";
 import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
 import { ProjectOutputFileReader } from "../../../dist/infrastructure/runtime/index.js";
 import { buildHttpServer, registerArtifactReviewRoutes } from "../../../dist/transport/index.js";
@@ -43,9 +44,10 @@ export async function verifyContract() {
         artifactRefs: ["artifact:project-output-revision:" + (index ? rev : rev.slice(0, 32))], submittedAt: "date" + index })) };
     custody.stage(projectId, { revision: source.outputRevision, files: ["model.glb", "render.png", "scene.json", "godot/model.glb"], root });
     custody.stage(projectId, { revision: second.outputRevision, files: ["new.glb", "new.json", "new.jpg"], root });
+    const tasks = [task];
     const service = () => new ArtifactReviewService({ ...common, events, tenantId, manifests: custody,
-      outputs: new ProjectOutputService({ ...common, events, custody, readTask: async (_tenant, _project, id) => id === task.id ? task : undefined }),
-      tasks: async () => [task], async readFile(project, dir, actual) {
+      outputs: new ProjectOutputService({ ...common, events, custody, readTask: async (_tenant, _project, id) => tasks.find(item => item.id === id) }),
+      tasks: async () => tasks, async readFile(project, dir, actual) {
         reads++;
         return new ProjectOutputFileReader(() => dir).readReviewFile(project, actual.path, actual);
       } });
@@ -224,6 +226,8 @@ export async function verifyContract() {
       assert.deepEqual(recovered.assets.at(-1).rejectedRevisions, [1]);
       assert.equal(recovered.assets.at(-1).approvedRevision, 2);
 
+      await checkStudioReviews({ tasks, root, custody, file, call, decision, service: service(), readCount: () => reads });
+
       // The discovery picker is bounded and cached. Exact lookups still work after a result has aged out of the picker.
       const active = service();
       for (let i = 0; i < 129; i++) {
@@ -247,4 +251,90 @@ export async function verifyContract() {
       await rm(root, { force: true, recursive: true });
     }
   });
+}
+
+/** A bundle's only review input is the immutable recipe. No helper creates an actual HTML, PDF, SVG or STL file. */
+async function checkStudioReviews({ tasks, root, custody, file, call, decision, service, readCount }) {
+  const folder = "studio/aca0664e-7d1c-47d7-9ea2-54e43340be78/";
+  const cad = folder.replace("aca0", "bca0"), orphan = folder.replace("aca0", "cca0");
+  const path = folder + "recipe.json";
+  const source = fixture.source({ path, submissionId: "first", outputRevision: digest("studio") });
+  const ref = "artifact:project-output-revision:" + source.outputRevision;
+  tasks[0].submissions.push({ id: source.submissionId, artifactRefs: [ref], submittedAt: "new-a" });
+  tasks.push({ ...tasks[0], id: "task:again", titleRef: "title:Shared delivery",
+    submissions: [{ id: "later", artifactRefs: [ref.slice(0, -32)], submittedAt: "new-b" }] });
+  custody.stage(projectId, { revision: source.outputRevision, root, files: [path, folder + "index.html", folder + "document.pdf",
+    cad + "recipe.json", cad + "model.stl", cad + "drawing.svg", orphan + "recipe.json", orphan + "model.stl", "recipe.json"] });
+  const before = readCount();
+  const pending = (await call()).json().candidates.filter(item => item.outputRevision === source.outputRevision);
+  assert.deepEqual(pending.map(item => [item.path, item.submissionId, item.title]), [
+    [path, "later", "Studio 1 · Shared delivery"], [cad + "recipe.json", "later", "Studio 2 · Shared delivery"],
+  ]);
+  assert.equal(readCount(), before, "discovery consults only the sealed manifest");
+  for (const invalid of ["recipe.json", "output/" + path, path.replace("aca0", "ACA0"), folder + "index.html",
+    folder + "document.pdf", cad + "drawing.svg", cad + "model.stl", "file.studio"]) {
+    assert.equal((await file({ ...source, path: invalid })).statusCode, 400);
+    assert.throws(() => reviewedFormat(invalid));
+  }
+  assert.equal((await file({ ...source, submissionId: "later" })).statusCode, 404);
+  for (const dir of [folder, cad, orphan]) await mkdir(join(root, dir), { recursive: true });
+  const model = JSON.stringify({ tool: "cad_create", arguments: { title: "Pad", shape: "plate", width: 20, depth: 10, height: 3 } });
+  const document = JSON.stringify({ tool: "document_create", arguments: {
+    title: "Guide", pdf: true, sections: [{ heading: "Intro", body: "First steps" }] } }, null, 2) + "\n";
+  await writeFile(join(root, orphan, "recipe.json"), model);
+  assert.equal((await file({ ...source, path: orphan + "recipe.json" })).statusCode, 404, "a drawing from another folder cannot qualify");
+  const primary = join(root, path);
+  const register = { action: "register", name: "Guide", category: "studio", source };
+  for (const bad of ["{}", Buffer.from([255]), JSON.stringify({ tool: "document_create", arguments: { title: "Missing sections" } })]) {
+    await writeFile(primary, bad);
+    await assert.rejects(service.save(projectId, "human", { ...register, expectedVersion: (await service.library(projectId)).version,
+      clientRef: "bad-studio" }), { code: "OUTPUT_FILE_FORMAT_UNSUPPORTED" });
+  }
+  await writeFile(primary, model);
+  await decision(register, 404);
+  await writeFile(primary, JSON.stringify({ tool: "presentation_create", arguments: {
+    title: "Guide", pdf: true, slides: [{ heading: "Intro", body: "Welcome" }] } }));
+  await decision(register, 404); // A different tool's PDF cannot satisfy a requested slides export.
+  await writeFile(primary, document);
+  await writeFile(join(root, cad, "recipe.json"), model);
+  assert.equal((await file({ ...source, path: cad + "recipe.json" })).payload, model);
+  const reply = await file(source);
+  assert.match(reply.headers["content-type"], /^application\/json(?:;|$)/u);
+  assert.equal(reply.headers["content-disposition"], "attachment");
+  assert.equal(reply.payload, document, "preserve the exact submitted whitespace and bytes");
+  const saved = await decision(register);
+  const asset = saved.assets.at(-1);
+  assert.equal(asset.kind, "studio");
+  assert.equal(asset.category, "studio");
+  assert.equal(asset.revisions[0].submissionId, "first", "direct registration preserves the earlier receipt");
+  assert.equal(asset.revisions[0].recipe, undefined);
+  assert.equal(asset.revisions[0].sha256, digest(document));
+  assert.ok(!saved.candidates.some(item => item.path === path));
+  const selected = { assetId: asset.id, revision: 1 };
+  const feedback = { action: "feedback", ...selected, text: "Shorten the intro" };
+  await decision({ ...feedback, point: fixture.point() }, 400);
+  await decision({ ...feedback, anchor: { kind: "time", seconds: 0 } }, 400);
+  await decision({ ...feedback, anchor: { kind: "image", x: 0, y: 0 } }, 400);
+  const draft = await decision(feedback);
+  const assignment = { action: "work", kind: "design", artifactPolicy: "projectOutput" };
+  const pin = (state, purpose) => pinReviewedAssets(state, assignment, { reviewedAssets: [{ ...selected, purpose }] })[0];
+  assert.throws(() => pin(draft, "implementation"));
+  const approve = { action: "approve", selections: [selected] };
+  await writeFile(primary, document.replace("Guide", "Changed"));
+  await decision(approve, 409);
+  await writeFile(primary, document);
+  const approved = await decision(approve);
+  assert.equal(reviewedAssetDetails(approved, selected).editableRecipe, true);
+  for (const [state, purpose] of [[draft, "revision"], [approved, "implementation"]]) {
+    const binding = pin(state, purpose);
+    assert.equal(binding.format, "studio");
+    const delivered = await reviewedAssetInput(state, binding, item => service.file(projectId, item),
+      () => assert.fail("no separate editing file for a Studio recipe"));
+    assert.deepEqual(delivered.model, Buffer.from(document));
+    assert.equal(delivered.recipe, undefined);
+    assert.equal(JSON.parse(delivered.feedback).feedback[0].text, feedback.text);
+  }
+  await writeFile(primary, document + " ");
+  await assert.rejects(reviewedAssetInput(approved, pin(approved, "implementation"), item => service.file(projectId, item)),
+    /REVIEWED_ASSET_CHANGED/u);
 }

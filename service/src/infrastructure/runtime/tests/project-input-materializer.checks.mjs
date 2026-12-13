@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,7 +21,7 @@ export async function verifyContract() {
       purpose: "revision", sha256: createHash("sha256").update(files.model).digest("hex") };
     const projectId = "game";
     const approved = { ...binding, purpose: "implementation" };
-    const pins = reviewedVideoInputs(workspace, [binding, { ...approved, format: "mp4" }, approved]);
+    const pins = reviewedVideoInputs(workspace, [binding, { ...approved, format: "mp4" }, { ...approved, format: "studio" }, approved]);
     assert.deepEqual(pins, [{ assetId: approved.assetId, revision: 1, sha256: approved.sha256, format: "glb",
       path: join(workspace, reviewedAssetDirectory(approved), "model.glb") }], "only approved layers are granted");
     assert.throws(() => reviewedVideoInputs(workspace, [{ ...approved, assetId: "../escape" }]), /BINDING_INVALID/u);
@@ -44,6 +44,19 @@ export async function verifyContract() {
         const dir = join(workspace, reviewedAssetDirectory(item));
         assert.deepEqual(await readFile(join(dir, name)), files.model);
         assert.equal(await readFile(join(dir, recipe), "utf8"), files.recipe);
+      }
+      const model = Buffer.from(JSON.stringify({ tool: "cad_create", arguments: {
+        title: "Plate", shape: "plate", width: 10, depth: 10, height: 1 } }) + "\n");
+      const studio = { model, feedback: files.feedback };
+      for (const purpose of ["revision", "implementation"]) {
+        const item = { ...binding, purpose, format: "studio", reviewVersion: ++ledgerVersion,
+          sha256: createHash("sha256").update(model).digest("hex") };
+        const selected = { ...input, assets: [item] };
+        await assert.rejects(materializeReviewedAssets(async () => ({ ...studio, recipe: "overwrite" }), selected), /BINDING_INVALID/u);
+        await materializeReviewedAssets(async () => studio, selected);
+        const dir = join(workspace, reviewedAssetDirectory(item));
+        assert.deepEqual((await readdir(dir)).sort(), ["feedback.json", "recipe.json"]);
+        assert.deepEqual(await readFile(join(dir, "recipe.json")), model);
       }
       await Promise.all([stage(), stage()]);
       const folder = join(workspace, reviewedAssetDirectory(binding));

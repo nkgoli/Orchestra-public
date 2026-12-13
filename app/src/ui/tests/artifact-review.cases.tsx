@@ -34,7 +34,8 @@ export async function checkArtifactReview() {
       headers: { "X-Orchestra-Session": bootstrap.sessionAuthorization } });
     fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), { headers: { "Content-Type": "model/gltf-binary" } }));
     expect(new Uint8Array(await client.file(file, signal))).toEqual(new Uint8Array([1, 2]));
-    for (const [path, type] of [["art.png", "image/png"], ["audio.wav", "audio/wav"], ["audio.ogg", "audio/ogg"], ["video.mp4", "video/mp4"]]) {
+    for (const [path, type] of [["art.png", "image/png"], ["audio.wav", "audio/wav"], ["audio.ogg", "audio/ogg"], ["video.mp4", "video/mp4"],
+      ["studio/01234567-89ab-4cde-8fab-0123456789ab/recipe.json", "application/json; charset=utf-8"]]) {
       fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1]), { headers: { "Content-Type": type } }));
       expect((await client.file({ ...file, path }, signal)).byteLength).toBe(1);
     }
@@ -69,6 +70,20 @@ export async function checkArtifactReview() {
       }
       await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label="Open audio.wav"]')!.click());
       expect(open).toHaveBeenLastCalledWith({ ...output, path: "audio.wav" });
+      const folder = "studio/01234567-89ab-4cde-8fab-0123456789ab/";
+      const recipe = folder + "recipe.json";
+      const html = folder + "index.html";
+      await act(async () => root.render(<OpenAssetReview.Provider value={open}>
+        <DeliveredFilesCard delivery={{ title: "Slides", output, summary: "Delivered", files: [html, recipe, "other/recipe.json"], fileCount: 3 }} />
+      </OpenAssetReview.Provider>));
+      const reviews = element.querySelectorAll<HTMLButtonElement>('button[aria-label^="Review recipe for "]');
+      expect(reviews).toHaveLength(2);
+      await act(async () => reviews[0].click());
+      expect(open).toHaveBeenLastCalledWith({ ...output, path: recipe });
+      await act(async () => root.render(<OpenAssetReview.Provider value={open}>
+        <DeliveredFilesCard delivery={{ title: "Slides", output, summary: "Delivered", files: [html, "studio/eeeeeeee-aaaa-4bbb-8ccc-dddddddddddd/recipe.json"], fileCount: 2 }} />
+      </OpenAssetReview.Provider>));
+      expect(element.querySelector('button[aria-label^="Review recipe for "]')).toBeNull();
       const image = new Blob(["image"]);
       const draft = { note: "Wider visor", image };
       expect(revisionMessage(robot, 1, draft).image).toBeUndefined();

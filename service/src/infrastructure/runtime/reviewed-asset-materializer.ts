@@ -73,11 +73,12 @@ async function install(workspace: string, relative: string, files: ReadonlyMap<s
 }
 
 /** Map only fixed, validated formats to well-known input names, including legacy 3D assignments. */
-export function reviewedAssetFiles(asset: ReviewedAssetBinding): readonly [string, string] {
+export function reviewedAssetFiles(asset: ReviewedAssetBinding): readonly [string, string?] {
   switch (asset.format) {
     case "png": case "jpg": case "jpeg": return ["art." + asset.format, "art.json"];
     case "wav": case "ogg": return ["audio." + asset.format, "audio.json"];
     case "mp4": return ["video.mp4", "storyboard.json"];
+    case "studio": return ["recipe.json"];
     case undefined: return ["model.glb", "scene.json"];
     default: throw new Error("REVIEWED_ASSET_BINDING_INVALID");
   }
@@ -95,7 +96,11 @@ export async function materializeReviewedAssets(read: ReadReviewedAsset, input: 
     if (createHash("sha256").update(model).digest("hex") !== binding.sha256) throw new Error("REVIEWED_ASSET_CHANGED");
     const [name, recipeName] = reviewedAssetFiles(binding);
     const files = new Map<string, Uint8Array>([[name, model], ["feedback.json", Buffer.from(feedback)]]);
-    if (recipe !== undefined) files.set(recipeName, Buffer.from(recipe));
+    if (recipe !== undefined) {
+      // The pinned Studio bytes are already the recipe. A second copy could replace the verified input.
+      if (!recipeName) throw new Error("REVIEWED_ASSET_BINDING_INVALID");
+      files.set(recipeName, Buffer.from(recipe));
+    }
     await install(input.workspace, reviewedAssetDirectory(binding), files);
   }
 }
@@ -103,7 +108,7 @@ export async function materializeReviewedAssets(read: ReadReviewedAsset, input: 
 /** Only approved implementation pins can become video layers. Never take names or paths from a model. */
 export function reviewedVideoInputs(workspace: string, assets: readonly ReviewedAssetBinding[]) {
   return assets.flatMap(asset => {
-    if (asset.purpose !== "implementation" || asset.format === "mp4") return [];
+    if (asset.purpose !== "implementation" || asset.format === "mp4" || asset.format === "studio") return [];
     const { assetId, revision, sha256 } = asset;
     return [{ assetId, revision, sha256, format: asset.format ?? "glb" as const,
       path: join(workspace, reviewedAssetDirectory(asset), reviewedAssetFiles(asset)[0]) }];

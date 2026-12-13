@@ -1,5 +1,6 @@
 /** Bind review reads and decisions to the current authenticated project. Model files stay inert until the isolated viewer parses them. */
 import type { ReviewAnchor, ReviewCommand, ReviewKind, ReviewLibrary, ReviewRevision, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import { isStudioRecipePath, STUDIO_RECIPE_BYTES } from "@orchestra/schemas/wire/artifact-review";
 import { ProjectOutputClient } from "./project-output.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 
@@ -14,6 +15,7 @@ export interface ArtifactReviewPort {
 /** Only render formats validated by the review file endpoint. Do not infer a MIME type from an arbitrary response. */
 export function reviewFormat(path: string): { kind: ReviewKind; mime: string } | undefined {
   if (typeof path !== "string") return;
+  if (isStudioRecipePath(path)) return { kind: "studio", mime: "application/json" };
   if (/\.glb$/iu.test(path)) return { kind: "model3d", mime: "model/gltf-binary" };
   if (/\.png$/iu.test(path)) return { kind: "image", mime: "image/png" };
   if (/\.jpe?g$/iu.test(path)) return { kind: "image", mime: "image/jpeg" };
@@ -131,7 +133,7 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
       const type = response.headers.get("content-type")?.split(";")[0];
       const format = reviewFormat(file);
       if (!format || (type !== format.mime && !(format.kind === "model3d" && type === "application/octet-stream"))) throw bad();
-      return receive(response, 128 * 1024 * 1024);
+      return receive(response, format.kind === "studio" ? STUDIO_RECIPE_BYTES : 128 * 1024 * 1024);
     },
   };
 }

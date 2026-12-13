@@ -1,6 +1,16 @@
 # Review project assets
 
-Open **Design → Assets** or **Artifacts → Assets** to review images, audio, video and 3D models. The project library keeps the version you approve available for future Tasks. You can try changes without replacing that version.
+Open **Design → Assets** or **Artifacts → Assets** to review images, audio, video, 3D models and Studio recipes. The project library keeps the version you approve available for future Tasks. You can try changes without replacing that version.
+
+## Review a Studio recipe
+
+1. Choose **Review recipe** beside a file in the Chat delivery. You can also choose **Studio** in **Design → Assets** and open a card under **From Task Output**. You can review existing recipes with the creation tool switched off.
+2. Try a lesson question, page through a document, inspect speaker notes, switch chart series, check a workflow’s grouped results or inspect a model’s top and front views. Orchestra builds the preview from the saved inputs. It runs no exported scripts and starts no scheduled work.
+3. Choose **Save for review**. Use **Save note** for a reminder or **Request changes** to ask the Manager for a revision. Name the part to change, for example “On slide 2, show how four letters fit in each mailbox.”
+4. Open the replacement and choose **New version of** the original asset under **Save as**. Use **Compare versions** to check both. Notes stay with the version you reviewed.
+5. Approve the version you want future Tasks to use. Ask the Manager to reuse that asset by name. The Task receives the exact recipe and its saved feedback. Later drafts leave your approval in place until you choose a replacement.
+
+Approval covers the recipe only. Check the final HTML, PDF, drawing or printable model separately in Task Output before sharing it.
 
 ## Try an image and a sound together
 

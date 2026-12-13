@@ -94,7 +94,9 @@ Describe the outcome in Chat. You can use these examples without naming a tool. 
 | Group sales by region and total them every 15 minutes while I work. | Open the report and choose **Start schedule**. | `workflow_create` |
 | Make a 90 × 42 × 5 mm mounting plate with two rows of three 4 mm holes. | Check the SVG plan, then open the STL in a slicer set to millimetres. | `cad_create` |
 
-Open a Studio file in Task Output and choose **Download**. For interactive controls, open a trusted **index.html** in a browser. Orchestra displays its source without running it. The first four formats also support a tagged PDF. All six exports include **recipe.json** with the original structured inputs. Give the Manager that recipe and the change you want to make a new version. Earlier results stay in their original folders.
+Choose **Review recipe** on a delivery or open **Design → Assets → Studio** to [preview the saved inputs, compare versions and approve a recipe](review-game-assets.md#review-a-studio-recipe). Each export includes an editable `recipe.json`. Ask the Manager for a change by asset name to reuse the approved version.
+
+To use the exported file, open it in Task Output and choose **Download**. Open a trusted **index.html** in a browser for the full interactive experience. Orchestra displays its source without running it. The first four formats also support a tagged PDF.
 
 **Scheduled reports.** The report initially calculates the embedded data. In a supported browser, choose **Connect JSON file** to read fresh rows each time. Use an array such as `[{"group":"North","value":4},{"group":"North","value":8}]`. The report can count rows, add values or take their average after applying a minimum value. **Run now** refreshes once. **Pause schedule** stops automatic runs. Keep the page open and the device awake. Inactive tabs can delay updates. **Save history** downloads up to 32 results before you close or reload the page. No system job is installed.
 
