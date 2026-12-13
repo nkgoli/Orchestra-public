@@ -59,7 +59,7 @@ For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `vi
 ## Create a 3D scene
 
 1. On Windows x64, go to **Settings → MCP → Component providers**, choose **3D Creation MCP (built-in)** for **3D creation** and switch it on. It starts off for both new and existing projects.
-2. Ask the Agent for a local Task with a preview and the files you want. For example, “Build a miniature harbor with a striped lighthouse, rocks and trees. Check the PNG, then give me an interactive web page and a four-second orbit video. Keep it local.”
+2. Describe the result you want. For example, “Create an interactive 3D harbor at sunset.” The Manager can assign this directly. The owner discovers the selected tools, checks the rendered result and delivers the files. Name a format only if it matters to you.
 3. Open the completed Task's **Output**. Each render has its own folder under `output/three-d/`. Keep the whole `godot` folder together if you copy the project.
 
 | Output | How to use it |
@@ -68,12 +68,12 @@ For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `vi
 | `scene.blend` | Open the editable scene and camera in Blender. |
 | `model.glb` | Import the modeled objects into a 3D editor. The viewers supply their own ground and lighting. |
 | `godot/project.godot` | Import this project in Godot 4.8 and run it. |
-| `index.html` | Open in a browser with WebGL 2. The Three.js viewer works offline. |
+| `index.html` | Open in Orchestra Preview or a browser with WebGL 2. The single file includes the model and Three.js and works offline. |
 | `orbit.mp4` | Play the camera orbit, encoded locally with FFmpeg. |
 
-In either interactive view, drag to orbit, scroll to zoom, press Space to play or pause, and press R to reset.
+In the original interactive viewers, drag to orbit, scroll to zoom, press Space to play or pause, and press R to reset. Custom experiences may have their own controls.
 
-Drafting, editing and listing tools do not install dependencies. The first preview downloads Blender (about 398 MB). The full export also downloads Godot, Three.js and FFmpeg. Allow room for temporary frames, the downloaded archives and the extracted tools. Orchestra verifies and reuses its private copies. A local failure never triggers a paid generation. Your configured agent provider may still charge for the conversation.
+Drafting, editing and listing tools do not install dependencies. The first preview downloads Blender (about 398 MB). The full export also downloads Godot, Three.js and FFmpeg. Allow room for temporary frames, the downloaded archives and the extracted tools. Orchestra verifies and reuses its private copies. When the built-in 3D component has a temporary startup failure, Orchestra can retry the launch once before sending the operation. This recovery never repeats a dispatched operation or retries a paid request. A local failure never triggers a paid generation. Your configured agent provider may still charge for the conversation.
 
 ### Optional paid 3D asset
 

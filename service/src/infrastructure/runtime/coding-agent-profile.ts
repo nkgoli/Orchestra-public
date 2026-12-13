@@ -694,13 +694,17 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
           // ADR-305: the Agent's instructions carry its findings; confirm them rather than rediscover them.
           "The Agent's Task instructions carry what it already found. Start from the files and cause they name, confirm them, and search only for what they leave out.",
           "This `work` action authorizes only the assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Preview targets open only in bundled Playwright. If it was replaced, report that limitation; never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
+          // Creation tools require a local Output Task. Keep guidance out of unrelated Tasks and fetch it from the current provider.
+          ...(artifactPolicy === "projectOutput" ? [
+            "For 3D or video deliverables, first discover the active component via mcp_connections. Read mcp_tools for guidance. Use mcp_call with its binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test the render.",
+          ] : []),
           artifactPolicy === "evidenceOnly"
             ? "This evidence-only Task may submit typed findings and references without manufacturing a workspace patch or project output."
             : artifactPolicy === "workspaceChanges"
               ? executionContract?.git !== undefined
                 ? "This Git Task reports its observed committed result and the required self-check evidence. Verification, an explicit push or already-applied work may leave an unchanged tree. Populate output/ only when the objective requires a managed Preview deliverable."
                 : "This Task must leave a reviewable workspace change; it does not need to populate output/ unless its objective also requires a managed Preview deliverable."
-              : "This Task must populate the complete `output/` handoff before submission. When the criteria require managed Preview, prove the artifact-specific declaration from current workspace facts, publish it through the typed Preview command, and perform the bounded semantic checks required by the criteria.",
+              : "Complete `output/` before submission. If managed Preview is required, verify the declaration against local files, publish via the typed Preview command and test the required behavior.",
         ]
       : []),
     ...(action === "publishPreview"

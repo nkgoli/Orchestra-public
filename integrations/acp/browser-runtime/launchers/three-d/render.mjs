@@ -106,29 +106,56 @@ async function encode(exe, scene, dir, signal) {
     dir, signal, "THREE_D_DECODE_FAILED");
 }
 
+// Resolve only the five pinned files verified by ensureEngine. The output is also opened
+// from disk, where imports from local files are blocked, and in Preview, which forbids data: scripts.
+const viewerModules = new Map([
+  ["three", "three.module.js"],
+  ["three/loader", "GLTFLoader.js"],
+  ["./three.core.js", "three.core.js"],
+  ["../utils/BufferGeometryUtils.js", "BufferGeometryUtils.js"],
+  ["../utils/SkeletonUtils.js", "SkeletonUtils.js"],
+]);
+
+/** Bundle trusted viewer code before inserting scene data. Never resolve imports against a Task checkout. */
+async function bundleViewer(three, signal) {
+  const { build } = await import("esbuild");
+  const entry = await readFile(join(import.meta.dirname, "viewer.mjs"), { encoding: "utf8", signal });
+  const result = await build({
+    stdin: { contents: entry, sourcefile: "viewer.mjs" },
+    platform: "browser", format: "esm", target: "es2022", bundle: true, write: false,
+    supported: { "inline-script": true }, logLevel: "silent",
+    plugins: [{
+      name: "verified-three",
+      setup(builder) {
+        builder.onResolve({ filter: /.*/ }, ({ path }) => {
+          const file = viewerModules.get(path);
+          if (!file) throw new Error("THREE_D_VIEWER_IMPORT_UNSUPPORTED");
+          return { path: file, namespace: "verified-three" };
+        });
+        builder.onLoad({ filter: /.*/, namespace: "verified-three" }, async ({ path }) => ({
+          contents: await readFile(join(three, path), { encoding: "utf8", signal }),
+        }));
+      },
+    }],
+  }).catch(() => {
+    signal.throwIfAborted();
+    fail("THREE_D_VIEWER_BUNDLE_FAILED");
+  });
+  signal.throwIfAborted();
+  return result.outputFiles[0].text;
+}
+
 /**
  * Write an offline, single-file Three.js viewer from verified modules and a scratch GLB.
  * User data travels only as base64 bytes. Aborting can leave a partial page in private scratch.
  */
 export async function writeViewer(three, dir, view, signal) {
-  // Data modules can open from file:// without a local server. Resolve the pinned release's
-  // relative imports to bare names, then use an import map shared by the five modules.
-  const imports = {};
-  for (const [key, file] of Object.entries({
-    three: "three.module.js", "three/core": "three.core.js", "three/geometry": "BufferGeometryUtils.js",
-    "three/skeleton": "SkeletonUtils.js", "three/loader": "GLTFLoader.js",
-  })) {
-    const source = (await readFile(join(three, file), { encoding: "utf8", signal }))
-      .replaceAll("'./three.core.js'", "'three/core'")
-      .replaceAll("'../utils/BufferGeometryUtils.js'", "'three/geometry'")
-      .replaceAll("'../utils/SkeletonUtils.js'", "'three/skeleton'");
-    imports[key] = "data:text/javascript;base64," + Buffer.from(source).toString("base64");
-  }
+  const script = await bundleViewer(three, signal);
   const license = await readFile(join(three, "LICENSE"), { encoding: "utf8", signal });
   const model = await readFile(join(dir, "model.glb"), { signal });
   const html = (await readFile(join(import.meta.dirname, "viewer.html"), { encoding: "utf8", signal }))
     .replace("THREE_LICENSE", () => license)
-    .replace("THREE_IMPORTS", () => JSON.stringify({ imports }))
+    .replace("VIEWER_SCRIPT", () => script)
     .replace("VIEW_DATA", Buffer.from(view).toString("base64"))
     .replace("MODEL_DATA", model.toString("base64"));
   await writeFile(join(dir, "index.html"), html, { signal, flag: "wx" });

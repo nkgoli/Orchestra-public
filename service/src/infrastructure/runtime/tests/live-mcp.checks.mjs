@@ -18,6 +18,74 @@ import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/run
 import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-004: only the first page of the active built-in 3D tool catalog includes the creative workflow", async () => {
+    const connectionId = "bundled:3d-creation", component = "3d-creation";
+    const bundledServers = bundledMcpSettings().map(server => server.id === connectionId ? { ...server, enabled: true } : server);
+    const managed = { async start(id) {
+      return { id, revision: 18, enabled: true, url: "http://127.0.0.1:9000/mcp",
+        discovery: { name: "Local 3D", capabilities: { tools: true }, tools: 8 } };
+    }, async closeSession() {} };
+    const fixture = await setup({ bundledServers, managed });
+    const client = await owned("task", fixture);
+    const list = async args => json(await client.callTool({ name: "mcp_tools", arguments: { component, connectionId, ...args } }));
+    try {
+      const catalog = json(await client.callTool({ name: "mcp_connections", arguments: {} }));
+      assert.ok(!JSON.stringify(catalog).includes("managed Preview"));
+      assert.equal(fixture.calls.length, 0);
+      const first = await list({});
+      assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
+      assert.equal(first.revision, 18);
+      assert.equal((await list({ cursor: "next" })).guidance, undefined);
+      const external = await fixture.save();
+      await fixture.select(component, external.id);
+      assert.equal((await list({ connectionId: external.id })).guidance, undefined);
+    } finally { await client.close(); await fixture.close(); }
+  });
+
+  await assertContractCase("FR-TOOL-004: a transient creative host failure retries startup once, never an effect or a refused operation", async () => {
+    const id = "bundled:3d-creation", component = "3d-creation";
+    const bundledServers = bundledMcpSettings().map(server => server.id === id ? { ...server, enabled: true } : server);
+    let starts = 0, failures = 1, code = "MCP_BUNDLED_PROCESS_EXITED", change;
+    const managed = { async start(server) {
+      starts++;
+      if (change) await change();
+      if (failures-- > 0) throw mcpError(code);
+      return { id: server, revision: 18, enabled: true, url: "http://127.0.0.1:9000/mcp",
+        discovery: { name: "Local 3D", capabilities: { tools: true }, tools: 8 } };
+    }, async closeSession() {} };
+    const fixture = await setup({ bundledServers, managed });
+    const path = "/agent/v1/mcp/live/" + id;
+    const call = (name = "scene_export") => fixture.fetch(path + "/call", "task", { component, revision: 18, name, arguments: {} });
+    try {
+      assert.equal((await call()).statusCode, 200);
+      assert.equal(starts, 2);
+      assert.equal(fixture.calls.length, 1);
+      assert.equal(fixture.diagnostics.filter(entry => entry.code === "MCP_CREATION_START_RETRY").length, 1);
+      starts = 0; failures = 3; code = "MCP_BUNDLED_START_FAILED";
+      const unavailable = await fixture.fetch(path + "/tools?component=" + component, "task");
+      assert.equal(unavailable.headers["x-orchestra-mcp-delivery"], "notDispatched");
+      assert.equal(starts, 2);
+      for (const [reason, tool] of [["MCP_BUNDLED_PROCESS_EXITED", "scene_request_asset"], ["MCP_BUNDLED_PROCESS_EXITED", "scene_cancel"],
+        ["MCP_BUNDLED_RUNTIME_CLOSED", "scene_export"], ["MCP_EXECUTION_AUTHORITY_REQUIRED", "scene_preview"]]) {
+        starts = 0; failures = 1; code = reason;
+        assert.equal((await call(tool)).json().code, reason);
+        assert.equal(starts, 1);
+      }
+      assert.equal(fixture.calls.length, 1);
+      starts = 0; failures = 0; fixture.failure = id;
+      const uncertain = await call();
+      assert.equal(uncertain.headers["x-orchestra-mcp-delivery"], undefined);
+      assert.equal(fixture.calls.length, 2);
+      assert.equal(starts, 1);
+      const replacement = await fixture.save();
+      starts = 0; failures = 1; code = "MCP_BUNDLED_START_TIMEOUT";
+      change = () => fixture.select(component, replacement.id);
+      assert.equal((await call()).json().code, "MCP_COMPONENT_PROVIDER_CHANGED");
+      assert.equal(starts, 1);
+      assert.equal(fixture.calls.length, 2);
+    } finally { await fixture.close(); }
+  });
+
   await assertContractCase("MEM-103/FR-TOOL-004: retained memory tools identify the selected provider without forwarding a query or note", async () => {
     const fixture = await setup();
     const managedBridge = fixture.bridge;

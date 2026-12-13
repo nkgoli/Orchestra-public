@@ -1,14 +1,16 @@
 /** Session-local draft revisions, cancellable jobs and one-shot paid requests for 3D creation. */
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { normalizeScene, sceneTools, validateInput } from "./scene.mjs";
+import { normalizeScene, SceneInputError, sceneTools, validateInput } from "./scene.mjs";
 
 const fail = code => { throw new Error(code); };
 const explanations = {
   THREE_D_TASK_OUTPUT_REQUIRED: "Render in a local Task with artifactPolicy projectOutput and writable Output.",
   THREE_D_INPUT_INVALID: "Check fields, bounded dimensions, colors, bevels and coordinates against the tool schema.",
+  THREE_D_SCENE_NOT_FOUND: "List drafts with scene_get without arguments. Check saved Task Output before restoring a recipe in a new session.",
+  THREE_D_JOB_NOT_FOUND: "List recent jobs with scene_get without arguments and check existing Task Output before considering a new render. Never repeat a potentially billed request.",
   THREE_D_REVISION_CHANGED: "Read scene_get and apply edits to the current revision.",
-  THREE_D_RENDER_BUSY: "One job is running. Check scene_status before starting another.",
+  THREE_D_RENDER_BUSY: "Use scene_get without arguments to find the running job, then wait with scene_status before starting another.",
   THREE_D_RENDER_TIMEOUT: "This render timed out. Try a shorter duration, lower resolution or fewer formats.",
   THREE_D_SESSION_FULL: "This session has reached its draft or paid request limit.",
   THREE_D_REQUEST_USED: "A previous session reserved this request. Check fal history and the original Task. Never resubmit automatically.",
@@ -21,6 +23,7 @@ const explanations = {
 };
 function errorFor(error, fallback = "THREE_D_RENDER_FAILED") {
   // Avoid exposing paths, external response text or tool arguments through job receipts.
+  if (error instanceof SceneInputError) return { code: error.message, message: error.hint };
   const code = /^THREE_D_[A-Z0-9_]{1,55}$/u.test(error?.message) ? error.message : fallback;
   return { code, message: explanations[code] ?? (/DOWNLOAD|DIGEST|INTEGRITY|INSTALL|CACHE/u.test(code)
     ? "A local engine could not be installed or verified. Check disk space and network access."

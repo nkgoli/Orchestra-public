@@ -1,5 +1,12 @@
 /** Public scene vocabulary and deterministic Z-up render settings. Only data, never executable content. */
-const invalid = () => { throw new Error("THREE_D_INPUT_INVALID"); };
+/** A constraint hint built from the public tool schema, never raw supplied values. */
+export class SceneInputError extends Error {
+  constructor(path, rule) {
+    super("THREE_D_INPUT_INVALID");
+    this.hint = path + " " + rule + ".";
+  }
+}
+const invalid = (path, rule) => { throw new SceneInputError(path, rule); };
 const bounded = (minimum, maximum) => ({ type: "number", minimum, maximum });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
 const color = { type: "string", pattern: "^#[a-fA-F0-9]{6}$", maxLength: 7 };
@@ -38,41 +45,54 @@ const tool = (name, description, inputSchema, readOnlyHint = false, openWorldHin
 
 /** Describe every field consumed by the implementation, including billing and output boundaries. */
 export const sceneTools = [
-  tool("scene_create", "Draft a local 3D scene, Z up. No installs. Use scene_preview, then scene_status in the same session. Rendering requires a local projectOutput Task.", object(properties, ["title", "objects"])),
-  tool("scene_get", "Read a draft and revision, or omit sceneId to list drafts and recent jobs.", object({ sceneId }, []), true),
-  tool("scene_update", "Replace the specified fields at the current revision. Supply the complete object list if changing geometry. Completed files stay intact.",
+  tool("scene_create", "Draft a local Z-up scene with 1 to 64 solid objects. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
+  tool("scene_get", "Omit sceneId to find drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable scene recipe. Save the recipe in Task Output if it must survive the session.", object({ sceneId }, []), true),
+  tool("scene_update", "Edit this draft using its current revision. Send only changed fields, replacing the entire objects list for geometry changes. Use the returned revision for subsequent calls. Older exports remain intact.",
     object({ sceneId, revision, changes: { ...object(properties, []), minProperties: 1 } })),
-  tool("scene_preview", "Render a local PNG for inspection. Downloads Blender on first use. Poll scene_status.", object({ sceneId, revision }), false, true),
-  tool("scene_export", "Export locally. Default includes Blender, GLB, Godot project, interactive Three.js page, PNG and orbit MP4 via FFmpeg. Select formats to install only what's needed. Poll scene_status before citing Task Output.",
+  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Wait with scene_status before exporting. Inspect framing and lighting, then refine with scene_update if needed.", object({ sceneId, revision }), false, true),
+  tool("scene_export", "Choose formats for the requested result. Use web for an offline interactive Three.js HTML viewer with the model embedded. Add glb for a reusable model, png for a still, blend for editing, godot for a project or mp4 for an orbit video via FFmpeg. Omitting formats builds all six. Free local engines are verified and cached on demand. Poll scene_status.",
     object({ sceneId, revision, formats: { type: "array", minItems: 1, maxItems: formats.length, uniqueItems: true, items: { type: "string", enum: formats } } }, ["sceneId", "revision"]), false, true),
-  tool("scene_status", "Check an active or completed job. Wait up to 10 seconds per call. Cite returned files only after completion.",
+  tool("scene_status", "Use the returned jobId to follow setup and rendering. Set waitSeconds to 10 while running. On completion inspect and cite the returned Task Output files. Check scene_get for recent jobs if the receipt was lost.",
     object({ jobId, waitSeconds: { type: "integer", minimum: 0, maximum: 10 } }, ["jobId"]), true),
   tool("scene_cancel", "Cancel local work or dismiss a pending approval. A submitted paid request may still be charged.", object({ jobId })),
-  tool("scene_request_asset", "Only if the human asks for paid cloud generation. Request one separate Tripo GLB from fal. Requires fresh native approval and key. No project files sent. Use a new UUID per request, reuse it on retries. Never send secrets or personal data. Never retry a potentially billed request.",
+  tool("scene_request_asset", "Only for a paid cloud asset explicitly requested by the human. Each Tripo GLB from fal requires fresh native approval and a key in the native prompt. No paid fallback. Use a unique UUID per request. Never send secrets or personal data. Check status instead of repeating a potentially billed request.",
     object({ requestId: { ...text(36), pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
       prompt: { ...text(400), description: "Plain description of a single 3D asset for the human to review." } }), false, true),
 ];
 
-/** Validate raw calls as well as clients which have already applied the discovery schema. */
-export function validateInput(schema, value) {
+/** Validate raw calls using only schema names and numeric indices to locate invalid fields. */
+export function validateInput(schema, value, path = "arguments") {
   if (schema.type === "object") {
-    if (!value || Array.isArray(value) || typeof value !== "object" ||
-        !schema.required.every(key => Object.hasOwn(value, key)) ||
-        Object.keys(value).length < (schema.minProperties ?? 0)) invalid();
+    if (!value || Array.isArray(value) || typeof value !== "object") invalid(path, "must be an object");
+    for (const key of schema.required) {
+      if (!Object.hasOwn(value, key)) invalid(path + "." + key, "is required");
+    }
+    if (Object.keys(value).length < (schema.minProperties ?? 0)) invalid(path, "must include a field to change");
     for (const [key, field] of Object.entries(value)) {
-      if (!Object.hasOwn(schema.properties, key)) invalid();
-      validateInput(schema.properties[key], field);
+      // An unrecognized key might contain sensitive text. Only identify its validated parent.
+      if (!Object.hasOwn(schema.properties, key)) invalid(path, "allows only " + Object.keys(schema.properties).join(", "));
+      validateInput(schema.properties[key], field, path + "." + key);
     }
   } else if (schema.type === "array") {
-    if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems ||
-        (schema.uniqueItems && new Set(value).size !== value.length)) invalid();
-    for (const entry of value) validateInput(schema.items, entry);
+    if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) {
+      const count = schema.minItems === schema.maxItems ? "exactly " + schema.minItems : schema.minItems + " to " + schema.maxItems;
+      invalid(path, "must be an array with " + count + " entries");
+    }
+    if (schema.uniqueItems && new Set(value).size !== value.length) invalid(path, "must contain distinct values");
+    for (const [index, entry] of value.entries()) validateInput(schema.items, entry, path + "[" + index + "]");
   } else if (schema.type === "string") {
-    if (typeof value !== "string" || (schema.enum && !schema.enum.includes(value)) ||
-        !value.trim() || [...value].length > schema.maxLength || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value) ||
-        (schema.pattern && !new RegExp(schema.pattern, "u").test(value))) invalid();
+    if (schema.enum && !schema.enum.includes(value)) invalid(path, "must be one of " + schema.enum.join(", "));
+    if (typeof value !== "string" || !value.trim() || [...value].length > schema.maxLength || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value))
+      invalid(path, "must be a nonblank line of plain text up to " + schema.maxLength + " characters");
+    if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) {
+      if (path.endsWith(".requestId")) invalid(path, "must be a lowercase version 4 UUID");
+      invalid(path, "must be a #RRGGBB color" + (path.endsWith(".ground") ? " or none" : ""));
+    }
   } else if (!Number.isFinite(value) || (schema.type === "integer" && !Number.isSafeInteger(value)) ||
-      value < schema.minimum || value > (schema.maximum ?? Number.MAX_SAFE_INTEGER)) invalid();
+      value < schema.minimum || value > (schema.maximum ?? Number.MAX_SAFE_INTEGER)) {
+    const type = schema.type === "integer" ? "an integer" : "a number";
+    invalid(path, "must be " + type + " from " + schema.minimum + " to " + (schema.maximum ?? Number.MAX_SAFE_INTEGER));
+  }
 }
 
 const palette = ["#319E99", "#F4A354", "#596BBB", "#DB5963", "#85B68B", "#EFE3C8"];
@@ -82,7 +102,8 @@ export function normalizeScene(input) {
   const [width, height] = (input.resolution ?? "960x540").split("x").map(Number);
   const objects = input.objects.map((part, index) => {
     const size = part.size ?? [1, 1, 1];
-    if ((part.bevel ?? 0) > Math.min(...size) / 4) invalid();
+    if ((part.bevel ?? 0) > Math.min(...size) / 4)
+      invalid("objects[" + index + "].bevel", "must not exceed a quarter of the shortest size dimension");
     return {
       shape: part.shape, name: part.name?.trim() ?? part.shape + " " + (index + 1),
       position: part.position, size, rotation: part.rotation ?? [0, 0, 0],

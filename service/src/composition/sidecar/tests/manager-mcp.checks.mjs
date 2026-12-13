@@ -542,8 +542,26 @@ async function verifyCreationOutput() {
           acceptanceCriteria: task.acceptanceCriteriaRefs, decisionsAndSources: task.decisionAndSourceRefs } },
       { workspaceRoot: root, ...(writable ? { creationOutput: async () => output } : {}) });
       try {
-        await post(endpoint("mcp/live/bundled:3d-creation/call"), auth(session), { jsonrpc: "2.0", id: 1, method: "tools/call",
+        if (writable) {
+          const launches = managedMcp.starts.length;
+          const catalog = await fetch(endpoint("mcp/live/connections"), { headers: auth(session) });
+          assert.equal(catalog.status, 200);
+          const component = (await catalog.json()).builtinComponents.find(entry => entry.component === "3d-creation");
+          assert.match(component.guidance, /projectOutput.*mcp_tools/);
+          assert.doesNotMatch(component.guidance, /scene_update|scene_status/);
+          assert.equal(managedMcp.starts.length, launches, "reading the catalog never launches creation tools");
+          const schema = await fetch(endpoint("mcp/live/bundled:3d-creation/tools?component=3d-creation"), { headers: auth(session) });
+          assert.equal(schema.status, 200);
+          const { guidance, connectionId, revision } = await schema.json();
+          assert.equal(connectionId, component.connectionId);
+          assert.equal(revision, 1);
+          for (const term of ["scene_get", "scene_preview", "scene_update", "scene_status", "scene_export",
+            "Three.js", "offline", "notDispatched", "explicit human approval"]) assert.ok(guidance.includes(term), term);
+          assert.match(guidance, /never switch routes or replay/);
+        }
+        const result = await post(endpoint("mcp/live/bundled:3d-creation/call"), auth(session), { jsonrpc: "2.0", id: 1, method: "tools/call",
           component: "3d-creation", revision: 1, params: { name: "scene_create", arguments: {} } });
+        assert.equal(result.guidance, undefined, "tool call replies do not repeat the creative guide");
         const launch = managedMcp.starts.at(-1);
         assert.equal(launch.context.attemptId, assignment.attemptId);
         assert.equal(launch.context.workspaceRoot, writable ? output : undefined);

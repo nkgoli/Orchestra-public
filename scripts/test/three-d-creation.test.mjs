@@ -29,6 +29,42 @@ test("3D is opt-in on upgrades, independent of video, with Task Output bound at 
   assert.equal(new Set(sceneTools.map(tool => tool.name)).size, 8);
 });
 
+test("tool discovery teaches a local render without assuming a paid request or a full export", () => {
+  const byName = Object.fromEntries(sceneTools.map(tool => [tool.name, tool]));
+  assert.match(byName.scene_create.description, /projectOutput/u);
+  assert.match(byName.scene_get.description, /recent jobs/u);
+  assert.match(byName.scene_preview.description, /verified Blender/u);
+  assert.match(byName.scene_export.description, /web.*offline.*Three\.js/u);
+  assert.match(byName.scene_export.description, /scene_status/u);
+  assert.match(byName.scene_request_asset.description, /fresh native approval/u);
+  assert.equal(byName.scene_request_asset.annotations.openWorldHint, true);
+});
+
+test("validation identifies the failing constraint without echoing supplied data or changing a draft", async () => {
+  const call = createSceneTools(grant, () => assert.fail("invalid input must not render"));
+  for (const [change, expected] of [
+    [{ objects: [{ ...part, position: [0, 250, 0] }] }, /objects\[0\]\.position\[1\].*-100.*100/u],
+    [{ objects: [{ ...part, shape: "private" }] }, /objects\[0\]\.shape.*sphere/u],
+    [{ objects: [{ ...part, color: "private" }] }, /objects\[0\]\.color.*#RRGGBB/u],
+    [{ objects: [part, { shape: "box" }] }, /objects\[1\]\.position.*required/u],
+    [{ objects: Array(65).fill(part) }, /objects.*64/u],
+    [{ camera: { private: "data" } }, /camera.*target/u],
+  ]) {
+    const result = await call("scene_create", { ...recipe, ...change });
+    assert.equal(result.code, "THREE_D_INPUT_INVALID");
+    assert.match(result.message, expected);
+    assert.doesNotMatch(result.message, /private|data/u);
+  }
+  assert.deepEqual((await call("scene_get")).drafts, []);
+  const ref = identity(await call("scene_create", recipe));
+  const invalid = await call("scene_update", { ...ref, changes: { objects: [{ ...part, bevel: 0.5 }] } });
+  assert.match(invalid.message, /objects\[0\]\.bevel.*quarter/u);
+  assert.deepEqual(await call("scene_get", { sceneId: ref.sceneId }), { ...ref, scene: recipe });
+  const missing = await call("scene_status", { jobId: randomUUID() });
+  assert.match(missing.message, /scene_get/u);
+  assert.match(missing.message, /Output/u);
+});
+
 test("drafts are offline and all rendering, including paid assets, needs Task Output", async () => {
   let starts = 0;
   const touch = () => { starts++; };

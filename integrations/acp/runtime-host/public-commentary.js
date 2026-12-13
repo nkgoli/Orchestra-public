@@ -13,8 +13,12 @@ const CHROME_DEVTOOLS_TOOL_NAMES = new Set([
   "performance_start_trace", "performance_stop_trace", "resize_page", "screencast_start", "screencast_stop", "select_page",
   "set_logpoints", "take_screenshot", "take_snapshot", "wait_for",
 ]);
-/** ADR-470/475: Orchestra's bundled browsers and the exact tools each admits for headless approval. */
-const BROWSER_SERVERS = new Map([
+const CREATION_SERVER_NAME = "mcp_bundled_3d_creation";
+/** Only these exact tools may use the managed MCP path instead of native file or command approval. */
+const MANAGED_SERVERS = new Map([
+  // Both may fetch pinned engines. The service rechecks opt-in, Task ownership and the Output
+  // binding on dispatch. A paid asset request must never inherit a local render's admission.
+  [CREATION_SERVER_NAME, (tool) => tool === "scene_preview" || tool === "scene_export"],
   [PLAYWRIGHT_SERVER_NAME, (tool) => /^browser_[A-Za-z0-9_]+$/u.test(tool)],
   [CHROME_DEVTOOLS_SERVER_NAME, (tool) => CHROME_DEVTOOLS_TOOL_NAMES.has(tool)],
 ]);
@@ -168,8 +172,8 @@ export function createManagedPublicCommentaryController(environment, mcpServers)
 
 /**
  * Admit only Orchestra's exact progress, continuity, and terminal tools in
- * headless sessions, plus bundled Playwright and Chrome DevTools for the Manager's
- * project session and assigned subagents when their managed catalog includes them.
+ * headless sessions, plus configured browsers for the project Agent and assigned
+ * subagents. Only assigned subagents may request local 3D preview and export.
  * Every workspace, command, network, and unrelated MCP permission returns no
  * decision and continues through the configured fail-closed ACP mode.
  */
@@ -177,18 +181,19 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
   const humanSession = role === "manager" && sessionKind === "human";
   const pendingToolCalls = new Map();
   // The descriptor array is populated in place if initial discovery was unavailable.
-  const browserEnabled = (server) => (role === "consultant" || role === "manager" && !humanSession) &&
-    BROWSER_SERVERS.has(server) && mcpServers.some(({ name }) => name === server);
-  /** Recognize browser identity only for an eligible session with the managed descriptor. */
-  const browserCall = (value) => {
+  const managedEnabled = (server) => (role === "consultant" ||
+    (server !== CREATION_SERVER_NAME && role === "manager" && !humanSession)) &&
+    MANAGED_SERVERS.has(server) && mcpServers.some(({ name }) => name === server);
+  /** Recognize an eligible session only while the managed descriptor is present. */
+  const managedCall = (value) => {
     if (!isRecord(value) || value.type !== "tool_call" || !optionalText(value.toolCallId) || !isRecord(value.rawInput)) return undefined;
-    const identity = browserToolIdentity(optionalText(value.title), value.rawInput);
-    return identity === undefined || !browserEnabled(identity.server) ? undefined : { toolCallId: value.toolCallId, ...identity };
+    const identity = managedToolIdentity(optionalText(value.title), value.rawInput);
+    return identity === undefined || !managedEnabled(identity.server) ? undefined : { toolCallId: value.toolCallId, ...identity };
   };
   return {
     /** Remember an admitted call within its session; only explicit progress becomes public text. */
     observe(value, sessionId) {
-      const tool = normalizeOrchestraToolEvent(value) ?? browserCall(value);
+      const tool = normalizeOrchestraToolEvent(value) ?? managedCall(value);
       if (!tool) return undefined;
       if (humanSession && !HUMAN_TOOL_NAMES.has(tool.toolName)) return undefined;
       const scopedSessionId = optionalText(sessionId);
@@ -224,14 +229,14 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
         const name = rawInput === undefined ? orchestraToolName(title, {}) : undefined;
         if (name === undefined || !HUMAN_TOOL_NAMES.has(name)) return { outcome: "reject_once" };
       }
-      const browser = rawInput ? browserToolIdentity(title, rawInput) : undefined;
-      if (browser !== undefined && browserEnabled(browser.server)) {
+      const managed = rawInput ? managedToolIdentity(title, rawInput) : undefined;
+      if (managed !== undefined && managedEnabled(managed.server)) {
         return { outcome: "allow_once" };
       }
       const titleOnlyOrchestra = rawInput === undefined ? orchestraToolName(title, {}) : undefined;
-      const titleOnlyBrowser = rawInput === undefined ? browserToolIdentity(title, {}) : undefined;
+      const titleOnlyManaged = rawInput === undefined ? managedToolIdentity(title, {}) : undefined;
       const partialIdentity = titleOnlyOrchestra !== undefined ? { server: SERVER_NAME, toolName: titleOnlyOrchestra }
-        : titleOnlyBrowser !== undefined && browserEnabled(titleOnlyBrowser.server) ? titleOnlyBrowser : undefined;
+        : titleOnlyManaged !== undefined && managedEnabled(titleOnlyManaged.server) ? titleOnlyManaged : undefined;
       // Correlation fills in omitted identity only. An explicit conflicting or
       // foreign identity cannot borrow a prior call's one-shot admission.
       if (rawInput?.server !== undefined || rawInput?.tool !== undefined ||
@@ -247,7 +252,7 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
       }
       const tracked = await consumeTrackedCall(pendingToolCalls,
         trackedCallKey(sessionId, toolCallId), context.signal, partialIdentity);
-      if (!tracked || (BROWSER_SERVERS.has(tracked.server) && !browserEnabled(tracked.server))) return undefined;
+      if (!tracked || (MANAGED_SERVERS.has(tracked.server) && !managedEnabled(tracked.server))) return undefined;
       if (humanSession && (tracked.server !== SERVER_NAME || !HUMAN_TOOL_NAMES.has(tracked.toolName))) return { outcome: "reject_once" };
       return { outcome: "allow_once" };
     },
@@ -262,18 +267,20 @@ function commandBridgeToolName(call, input) {
   return COMMANDS_TOOL_NAMES.has(tool) && (input?.tool === undefined || input.tool === tool) ? tool : undefined;
 }
 
-/** Match an exact managed browser server and one of its admitted tools, refusing conflicting identity fields and lookalike names. */
-function browserToolIdentity(title, rawInput) {
-  if (rawInput.server !== undefined && !BROWSER_SERVERS.has(rawInput.server)) return undefined;
-  for (const [server, admits] of BROWSER_SERVERS) {
+/** Match an exact managed server and one of its admitted tools, refusing conflicting identity fields and lookalike names. */
+function managedToolIdentity(title, rawInput) {
+  if (rawInput.server !== undefined && !MANAGED_SERVERS.has(rawInput.server)) return undefined;
+  for (const [server, admits] of MANAGED_SERVERS) {
     if (rawInput.server !== undefined && rawInput.server !== server) continue;
-    const titled = title === undefined ? undefined : [`mcp.${server}.`, `mcp__${server}__`, `${server}_`]
+    const prefixes = [`mcp.${server}.`, `mcp__${server}__`, `${server}_`];
+    if (server === CREATION_SERVER_NAME) prefixes.push(server + ".");
+    const titled = title === undefined ? undefined : prefixes
       .map((prefix) => title.startsWith(prefix) ? title.slice(prefix.length) : undefined)
       .find((tool) => tool !== undefined && admits(tool));
     if (titled !== undefined && (rawInput.tool === undefined || rawInput.tool === titled)) return { server, toolName: titled };
   }
   if (title && /^(?:mcp\.|mcp__|mcp_)/u.test(title)) return undefined;
-  const admits = BROWSER_SERVERS.get(rawInput.server);
+  const admits = MANAGED_SERVERS.get(rawInput.server);
   return admits !== undefined && typeof rawInput.tool === "string" && admits(rawInput.tool)
     ? { server: rawInput.server, toolName: rawInput.tool } : undefined;
 }

@@ -22,6 +22,19 @@ import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-001/004: creation discovery follows Output authority across providers and packet forms", () => {
+    const guide = /3D or video deliverables, first discover .*mcp_connections.*mcp_tools.*mcp_call.*denial, cancellation or uncertain result/u;
+    for (const [operation, policy] of [["work", "projectOutput"], ["work", "workspaceChanges"], ["work", "evidenceOnly"], ["verifyPreview", "projectOutput"]]) {
+      const { task, resolved } = taskInstructionFixture(operation, policy);
+      for (const provider of ["Codex", "Claude", "Muse", "Copilot", "Local model"]) {
+        for (const limit of [1, undefined]) {
+          const prompt = taskPrompt(provider, task, resolved, limit);
+          assert.equal(guide.test(prompt), operation === "work" && policy === "projectOutput");
+          assert.doesNotMatch(prompt, /scene_export|scene_create/u, "the provider owns its tool names");
+        }
+      }
+    }
+  });
   await assertContractCase("UI-175/ADR-474: UI Tasks receive only their selected guide on every runtime and packet form", () => {
     const { task, resolved } = taskInstructionFixture();
     const providers = ["Codex", "Claude", "Copilot", "Muse", "Local model"];
