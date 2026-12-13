@@ -31,7 +31,7 @@ Key facts:
 - [Design mode](docs/guides/design-mode.md): HTML designs, templates, themes, devices, pointing and pictures
 - [Plans and review](docs/guides/plans-and-review.md): phases, plan editing, approval and phase reviews
 - [Review and ship](docs/guides/review-and-ship.md): checks and their order, the Changes card, line notes and undo, Preview, pointing and Annotate, request results, deliverables and GitHub
-- [Review game assets](docs/guides/review-game-assets.md) covers 3D reviews, exact approvals and Task inputs
+- [Review project assets](docs/guides/review-game-assets.md) covers image, audio, video and 3D reviews, exact approvals and Task inputs
 - [Tools and MCP](docs/guides/tools-and-mcp.md): bundled tools, your own MCP servers and agents' own tools
 - [Phone access](docs/guides/phone-access.md): deploy the gateway and pair a phone
 - [Remote machines](docs/guides/remote-machines.md): share agents between Orchestra computers

@@ -160,7 +160,7 @@ const PRIVATE_OPERATION_TOOL_NAMES = [
   "ask_human", // ADR-323: the Agent's questions to the human.
 ];
 
-for (const [server, prefix] of [["mcp_bundled_3d_creation", "scene"], ["mcp_bundled_video_creation", "video"]]) {
+for (const [server, prefix] of [["mcp_bundled_3d_creation", "scene"], ["mcp_bundled_video_creation", "video"], ["mcp_bundled_art_creation", "art"], ["mcp_bundled_audio_creation", "audio"]]) {
   test("FR-TOOL-001/UI-160: only the configured Task renderer can preview or export via " + server, async () => {
     const preview = prefix + "_preview", exportTool = prefix + "_export";
     const mcpServers = [{ name: server }];

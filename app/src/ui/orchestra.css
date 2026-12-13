@@ -4101,6 +4101,7 @@ button {
 }
 
 .delivered-files-card__files li {
+  display: flex;
   min-width: 0;
   border-top: 1px solid var(--o-shell-line);
 }
@@ -4116,6 +4117,13 @@ button {
   padding: 10px 14px;
   background: transparent;
   text-align: left;
+}
+
+.delivered-files-card__files li > button.delivered-files-card__review {
+  flex: none;
+  width: auto;
+  color: var(--o-accent);
+  font-size: var(--o-type-ui);
 }
 
 .delivered-files-card__files li .factory-icon {

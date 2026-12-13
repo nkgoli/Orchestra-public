@@ -1,4 +1,4 @@
-/** Deliver exact reviewed files into the assigned local checkout. Drafts and game inputs have disjoint directories. */
+/** Deliver exact reviewed files into the assigned local checkout. Drafts and approved inputs have disjoint directories. */
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -72,6 +72,17 @@ async function install(workspace: string, relative: string, files: ReadonlyMap<s
   }
 }
 
+/** Map only fixed, validated formats to well-known input names, including legacy 3D assignments. */
+export function reviewedAssetFiles(asset: ReviewedAssetBinding): readonly [string, string] {
+  switch (asset.format) {
+    case "png": case "jpg": case "jpeg": return ["art." + asset.format, "art.json"];
+    case "wav": case "ogg": return ["audio." + asset.format, "audio.json"];
+    case "mp4": return ["video.mp4", "storyboard.json"];
+    case undefined: return ["model.glb", "scene.json"];
+    default: throw new Error("REVIEWED_ASSET_BINDING_INVALID");
+  }
+}
+
 /** Copy sealed inputs serially to bound peak memory. Never repair an altered input by overwriting its holder's work. */
 export async function materializeReviewedAssets(read: ReadReviewedAsset, input: {
   readonly projectId: string; readonly workspace: string; readonly gitWorktree?: BoundGitWorktree;
@@ -82,8 +93,9 @@ export async function materializeReviewedAssets(read: ReadReviewedAsset, input: 
   for (const binding of input.assets) {
     const { model, recipe, feedback } = await read(input.projectId, binding);
     if (createHash("sha256").update(model).digest("hex") !== binding.sha256) throw new Error("REVIEWED_ASSET_CHANGED");
-    const files = new Map<string, Uint8Array>([["model.glb", model], ["feedback.json", Buffer.from(feedback)]]);
-    if (recipe !== undefined) files.set("scene.json", Buffer.from(recipe));
+    const [name, recipeName] = reviewedAssetFiles(binding);
+    const files = new Map<string, Uint8Array>([[name, model], ["feedback.json", Buffer.from(feedback)]]);
+    if (recipe !== undefined) files.set(recipeName, Buffer.from(recipe));
     await install(input.workspace, reviewedAssetDirectory(binding), files);
   }
 }

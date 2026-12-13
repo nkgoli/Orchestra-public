@@ -18,7 +18,7 @@ import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/run
 import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 
 export async function verifyContract() {
-  for (const component of ["3d-creation", "video-creation"]) {
+  for (const component of ["3d-creation", "video-creation", "art-creation", "audio-creation"]) {
     await assertContractCase("FR-TOOL-004: only the active built-in " + component + " catalog includes its guide on page one", async () => {
       const connectionId = "bundled:" + component;
       const bundledServers = bundledMcpSettings().map(server => server.id === connectionId ? { ...server, enabled: true } : server);
@@ -35,7 +35,11 @@ export async function verifyContract() {
         assert.equal(fixture.calls.length, 0);
         const first = await list({});
         if (component === "3d-creation") assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
-        else {
+        else if (component === "art-creation" || component === "audio-creation") {
+          const prefix = component.split("-")[0];
+          for (const action of ["create", "preview", "export", "status", "update"]) assert.ok(first.guidance.includes(prefix + "_" + action));
+          assert.ok(!first.guidance.includes(prefix === "art" ? "audio_create" : "art_create"));
+        } else {
           assert.doesNotMatch(JSON.stringify(catalog), /video_edit_scene/u);
           assert.match(first.guidance, /visual process.*particles.*snow-globe/u);
           assert.match(first.guidance, /format mp4[\s\S]+video_preview[\s\S]+video_edit_scene[\s\S]+video_export/u);
@@ -169,7 +173,7 @@ export async function verifyContract() {
     try {
       const slots = MCP_COMPONENTS.map(({ id }) => id);
       const defaults = bundledMcpSettings().filter(server => server.enabled).map(server => server.id);
-      for (const [id, name] of [["bundled:video-creation", "video_export"], ["bundled:3d-creation", "scene_export"]]) {
+      for (const [id, name] of [["bundled:video-creation", "video_export"], ["bundled:3d-creation", "scene_export"], ["bundled:art-creation", "art_export"], ["bundled:audio-creation", "audio_export"]]) {
         assert.ok(!defaults.includes(id), "Creation requires an explicit opt-in");
         const active = async () => (await live()).builtinComponents.find(item => item.connectionId === id);
         assert.equal(await active(), undefined);

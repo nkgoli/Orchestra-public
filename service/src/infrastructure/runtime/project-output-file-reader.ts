@@ -98,16 +98,17 @@ export class ProjectOutputFileReader {
     return this.#readBoundedMedia(projectId, relativePath, attemptId, output);
   }
 
-  /** Review-only model reads require sealed submission custody. The ordinary Output media route still rejects GLB. */
+  /** Model and audio reads require sealed submission custody. Keep the legacy Output preview allowlist unchanged. */
   async readReviewFile(projectId: string, relativePath: string, output: SubmittedOutputReference) {
-    if (!output || !/\.(?:glb|png|jpe?g)$/iu.test(relativePath)) throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
+    if (!output || !/\.(?:glb|png|jpe?g|wav|ogg|mp4)$/iu.test(relativePath)) throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
     return this.#readBoundedMedia(projectId, relativePath, undefined, output, true);
   }
 
   async #readBoundedMedia(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference, review = false) {
     const { resolved, metadata: admitted } = await this.#resolve(projectId, relativePath, attemptId, output);
     const extension = extname(resolved).toLowerCase();
-    const mediaType = review && extension === ".glb" ? "model/gltf-binary" : MEDIA_TYPES.get(extension);
+    const mediaType = review && extension === ".glb" ? "model/gltf-binary" :
+      review && extension === ".wav" ? "audio/wav" : review && extension === ".ogg" ? "audio/ogg" : MEDIA_TYPES.get(extension);
     // Video decoding is reserved for a sealed Task submission, never a live attempt or legacy project root.
     if (mediaType === undefined || (mediaType === "video/mp4" && output === undefined)) {
       throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
@@ -188,10 +189,41 @@ function matchesMedia(bytes: Buffer, mediaType: string): boolean {
       && boundedDimensions(bytes.readUInt16LE(6), bytes.readUInt16LE(8));
     case "image/webp": return boundedWebp(bytes);
     case "video/mp4": return boundedMp4(bytes);
+    case "audio/wav": return waveAudio(bytes);
+    case "audio/ogg": return oggAudio(bytes);
     case "model/gltf-binary": return selfContainedModel(bytes);
     case "application/pdf": return /^%PDF-\d\.\d/u.test(bytes.subarray(0, 8).toString("ascii"));
     default: return false;
   }
+}
+
+/** Inspect the declared audio format without decoding untrusted sample data or accepting a renamed non-audio file. */
+function waveAudio(bytes: Buffer): boolean {
+  if (bytes.length < 44 || bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.readUInt32LE(4) !== bytes.length - 8 ||
+    bytes.toString("latin1", 8, 12) !== "WAVE") return false;
+  let format = false;
+  for (let start = 12, chunks = 0; start + 8 <= bytes.length && chunks < 1024; chunks++) {
+    const kind = bytes.toString("latin1", start, start + 4), length = bytes.readUInt32LE(start + 4);
+    start += 8;
+    if (start + length > bytes.length) return false;
+    if (kind === "fmt ") {
+      if (length < 16 || ![1, 3, 65534].includes(bytes.readUInt16LE(start))) return false;
+      const channels = bytes.readUInt16LE(start + 2), rate = bytes.readUInt32LE(start + 4);
+      format = channels >= 1 && channels <= 8 && rate >= 8000 && rate <= 192000;
+    }
+    if (kind === "data") return format && length > 0;
+    start += length + (length % 2);
+  }
+  return false;
+}
+
+/** Only admit an audio identification packet at the start of a Vorbis or Opus stream. */
+function oggAudio(bytes: Buffer): boolean {
+  if (bytes.length < 36 || bytes.toString("latin1", 0, 4) !== "OggS" || bytes[4] !== 0 || bytes[5] !== 2 || !bytes[26]) return false;
+  const packet = 27 + bytes[26];
+  if (packet + bytes[27]! > bytes.length) return false;
+  return (bytes[27]! >= 19 && bytes.toString("latin1", packet, packet + 8) === "OpusHead") ||
+    (bytes[27]! >= 30 && bytes[packet] === 1 && bytes.toString("latin1", packet + 1, packet + 7) === "vorbis");
 }
 
 /**

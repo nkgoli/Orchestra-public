@@ -4955,17 +4955,17 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       expect(fetchPort.mock.calls.map(([url]) => new URL(String(url))).filter(({ pathname }) => pathname === "/projects/project-1/artifacts")
         .map(({ searchParams }) => searchParams.get("type"))).toEqual([null, "research"]);
       await act(async () => document.querySelector<HTMLButtonElement>("dialog.project-artifacts button[aria-label='Close']")!.click());
-      // Opening the menu does not load 3D data. The dedicated action must work even with no previous screen designs.
+      // Opening the menu does not load asset data. The dedicated action must work even with no previous screen designs.
       expect(paths()).not.toContain("/projects/project-1/artifact-reviews");
       await act(async () => {
         [...container.querySelectorAll<HTMLButtonElement>("[role='menubar'] > button")].find(({ textContent }) => textContent === "Artifacts")!.click();
         await vi.dynamicImportSettled();
       });
       await act(async () => {
-        container.querySelector<HTMLButtonElement>("[role='menu'] [aria-label='3D assets']")!.click();
+        container.querySelector<HTMLButtonElement>("[role='menu'] [aria-label='Assets']")!.click();
         await vi.dynamicImportSettled();
       });
-      await vi.waitFor(() => expect(container.querySelector(".ar-workspace")?.textContent).toContain("What would you like to see in 3D?"));
+      await vi.waitFor(() => expect(container.querySelector(".ar-workspace")?.textContent).toContain("What would you like to create?"));
       expect(paths().filter(path => path.endsWith("/artifact-reviews"))).toHaveLength(1);
       await act(async () => container.querySelector<HTMLButtonElement>(".ar-workspace [aria-label='Close Design mode']")!.click());
       await act(async () => { button("Settings").click(); await vi.dynamicImportSettled(); });

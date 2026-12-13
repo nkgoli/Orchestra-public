@@ -77,6 +77,12 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
             Create 3D scenes locally in Task Output. Blender, Godot, Three.js and FFmpeg download only when needed.
             Paid assets from Tripo via fal are optional. Each paid request needs your approval and fal API key. Orchestra never switches to a paid service automatically.
           </small>}
+          {server?.id === "bundled:art-creation" && useBuiltIn && <small className="settings-mcp__hint">
+            Create illustrations, icons and sprites on this PC. Save a PNG, editable SVG and project file together. Local AI backgrounds need separate ComfyUI setup.
+          </small>}
+          {server?.id === "bundled:audio-creation" && useBuiltIn && <small className="settings-mcp__hint">
+            Make sound effects and musical loops locally. Narration and OGG export download free tools on first use.
+          </small>}
           {component?.id === "memory" && <small className="settings-mcp__hint">New notes and queries go to this provider. Existing notes stay with their original provider. Task and chat history stay in Orchestra.</small>}
         </li>;
       })}

@@ -1,5 +1,5 @@
 /** Bind review reads and decisions to the current authenticated project. Model files stay inert until the isolated viewer parses them. */
-import type { ReviewCommand, ReviewLibrary, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import type { ReviewAnchor, ReviewCommand, ReviewKind, ReviewLibrary, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 
 /** Reviewers can access exact submitted bytes. A display path alone never authorizes a read. */
@@ -9,31 +9,52 @@ export interface ArtifactReviewPort {
   file(source: ReviewSource, signal: AbortSignal): Promise<ArrayBuffer>;
 }
 
+/** Only render formats validated by the review file endpoint. Do not infer a MIME type from an arbitrary response. */
+export function reviewFormat(path: string): { kind: ReviewKind; mime: string } | undefined {
+  if (typeof path !== "string") return;
+  if (/\.glb$/iu.test(path)) return { kind: "model3d", mime: "model/gltf-binary" };
+  if (/\.png$/iu.test(path)) return { kind: "image", mime: "image/png" };
+  if (/\.jpe?g$/iu.test(path)) return { kind: "image", mime: "image/jpeg" };
+  if (/\.wav$/iu.test(path)) return { kind: "audio", mime: "audio/wav" };
+  if (/\.ogg$/iu.test(path)) return { kind: "audio", mime: "audio/ogg" };
+  if (/\.mp4$/iu.test(path)) return { kind: "video", mime: "video/mp4" };
+}
+
+function validAnchor(anchor: ReviewAnchor, kind: ReviewKind) {
+  return anchor && (anchor.kind === "image" ? kind === "image" &&
+    [anchor.x, anchor.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) :
+    anchor.kind === "time" && (kind === "audio" || kind === "video") && Number.isFinite(anchor.seconds) && anchor.seconds >= 0);
+}
+
 const bad = () => new Error("The review response is incomplete. Refresh the library.");
 const id = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,127}$/u.test(value);
 const digest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
 const coordinate = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:@-]{0,511}$/u.test(value);
 const sourceValid = (value: ReviewSource) => value && coordinate(value.workItemId) && coordinate(value.submissionId) &&
-  digest(value.outputRevision) && typeof value.path === "string" && /\.glb$/iu.test(value.path);
+  digest(value.outputRevision) && !!reviewFormat(value.path);
 const vector = (values: unknown) => Array.isArray(values) && values.length === 3 && values.every(Number.isFinite);
 
 function parse(value: unknown): ReviewLibrary {
   const library = value as ReviewLibrary;
   if (!library || !Number.isSafeInteger(library.version) || library.version < 0 ||
     !Array.isArray(library.assets) || !Array.isArray(library.candidates)) throw bad();
+  if (library.style !== undefined && (!library.style || typeof library.style.visual !== "string" ||
+    typeof library.style.audio !== "string")) throw bad();
   for (const candidate of library.candidates) {
     if (!sourceValid(candidate) || typeof candidate.title !== "string") throw bad();
   }
   for (const asset of library.assets) {
-    if (!asset || !id(asset.id) || typeof asset.name !== "string" || asset.kind !== "model3d" ||
+    if (!asset || !id(asset.id) || typeof asset.name !== "string" || (asset.rejectedRevisions !== undefined &&
+        (!Array.isArray(asset.rejectedRevisions) || !asset.rejectedRevisions.every(Number.isSafeInteger))) ||
         !Array.isArray(asset.revisions) || !asset.revisions.length || !Array.isArray(asset.feedback)) throw bad();
     for (const revision of asset.revisions) {
-      if (!sourceValid(revision) || !digest(revision.sha256) || !Number.isSafeInteger(revision.revision)) throw bad();
+      if (!sourceValid(revision) || asset.kind !== reviewFormat(revision.path)?.kind || !digest(revision.sha256) || !Number.isSafeInteger(revision.revision)) throw bad();
     }
     for (const note of asset.feedback) {
       const point = note?.point;
       if (!note || typeof note.text !== "string" || !Number.isSafeInteger(note.revision) ||
-        (point !== undefined && (!point || typeof point.objectId !== "string" || !vector(point.position) ||
+        (note.anchor !== undefined && !validAnchor(note.anchor, asset.kind)) ||
+        (point !== undefined && (asset.kind !== "model3d" || !point || typeof point.objectId !== "string" || !vector(point.position) ||
           !vector(point.camera) || !vector(point.target)))) throw bad();
     }
   }
@@ -76,6 +97,7 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
     if (!response.ok) {
       if (response.status === 409) throw new Error("Review changed. Refresh the library and check the version before continuing.");
       if (response.status === 413) throw new Error("This file exceeds the preview limit. Check Output media size in Settings.");
+      if (response.status === 415) throw new Error("This file is not a supported review format. Ask for a fresh export.");
       if (response.status === 404) throw new Error("This project or file is unavailable. Refresh the library.");
       if (response.status === 400 || response.status === 422) throw new Error("Check the asset name, version and selected file.");
       throw new Error("The review service did not confirm this request. Check the connection and retry.");
@@ -94,9 +116,9 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
       url.search = new URLSearchParams({ workItemId, submissionId, outputRevision, path: file }).toString();
       const response = await request(url, signal);
       const type = response.headers.get("content-type")?.split(";")[0];
-      const model = /\.glb$/iu.test(file);
-      if (!type || !(model ? ["model/gltf-binary", "application/octet-stream"] : ["image/png", "image/jpeg", "image/webp"]).includes(type)) throw bad();
-      return receive(response, (model ? 128 : 16) * 1024 * 1024);
+      const format = reviewFormat(file);
+      if (!format || (type !== format.mime && !(format.kind === "model3d" && type === "application/octet-stream"))) throw bad();
+      return receive(response, 128 * 1024 * 1024);
     },
   };
 }

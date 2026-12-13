@@ -2064,6 +2064,7 @@ export interface ReviewedAssetPin {
     readonly purpose: "implementation" | "revision";
     readonly sha256: string;
     readonly reviewVersion: number;
+    readonly format?: "png" | "jpg" | "jpeg" | "wav" | "ogg" | "mp4";
 }
 /**
  * ADR-354: the research run a Task carries: its method, objective and limits.

@@ -596,13 +596,13 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
     setNotice(undefined);
   };
 
-  // Keep any unsaved screen in memory while the human inspects submitted models.
-  if (review?.reviewing && commands.b) return <Suspense fallback={<p role="status">Opening 3D assets…</p>}>
+  // Keep any unsaved screen in memory while the human inspects submitted assets.
+  if (review?.reviewing && commands.b) return <Suspense fallback={<p role="status">Opening assets…</p>}>
     <ArtifactReviewWorkspace key={projectId} projectId={projectId} bootstrap={commands.b} initial={review.reviewing}
       dock={dock} onBack={review.closeReview} onClose={onClose} canNotify={canNotify === true} commands={commands} />
   </Suspense>;
   const assetButton = commands.b && review && <button type="button" className="design-workspace__new"
-    onClick={() => review.review()}>3D assets</button>;
+    onClick={() => review.review()}>Assets</button>;
   const close = onClose === undefined ? undefined
     : <button type="button" className="planning-board__close" aria-label="Close Design mode" title="Close Design mode" onClick={onClose}>×</button>;
   const by = savedByWords;

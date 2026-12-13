@@ -2,7 +2,7 @@
 
 Design mode holds the project's screens. The Agent designs them with you, and subagents build the product from them. Open it with the **Design** pill in the top bar. [Project flow](../concepts/project-flow.md) shows where design fits.
 
-For games, open **3D assets** to [inspect models, request edits and approve versions for implementation](review-game-assets.md).
+Open **Assets** to [review images, audio, video and 3D models, request edits and approve versions for implementation](review-game-assets.md).
 
 ## What a design is
 

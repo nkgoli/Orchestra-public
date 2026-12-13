@@ -3,7 +3,7 @@
 Agents can use tools from three sources.
 
 1. **Their own tools.** Claude Code, Codex and the other agents come with their own tools for web search and reading, desktop control and Windows automation. They use these first.
-2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning, browser work, video creation and 3D creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
+2. **Component providers.** Orchestra supplies defaults for memory, desktop control, code navigation, scanning, browser work, artwork, sound, video and 3D creation. You can assign a connected server to any of these capabilities. Private Preview and design links require the corresponding bundled browser.
 3. **Your servers.** HTTP MCP servers you connect, such as Supabase or Render, give agents your own services.
 
 All three speak the [Model Context Protocol](https://modelcontextprotocol.io) (MCP). Manage them in **Settings → MCP** and **Settings → Own tools**.
@@ -30,6 +30,8 @@ flowchart LR
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
 | **3D Creation MCP** | [Build local 3D scenes, interactive viewers and orbit videos](#create-a-3d-scene). Off by default. |
+| **2D Art Creation MCP** | [Draw layered illustrations, icons and sprite sheets](#create-artwork-and-sound). Off by default. |
+| **Audio Creation MCP** | [Make effects, music and narration](#create-artwork-and-sound). Off by default. |
 | **Video Creation MCP** | Create narrated explainers and animated math lessons. Off by default. |
 
 On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
@@ -37,6 +39,44 @@ On first use or after a runtime update, Orchestra may start a bundled server to 
 When a built-in server is selected under **Settings → MCP → Component providers**, you can switch it on or off. Its launch preference applies when a project next starts or resumes. Playwright's browsers run hidden unless you turn on **Show browser windows**. Chrome DevTools always runs hidden, in a throwaway browser profile.
 
 The desktop is shared: an agent takes it before using Windows-MCP and gives it back when it's done, and the hold ends with its turn at the latest. See [Bundled tools](../reference/bundled-tools.md) for versions and protections.
+
+## Create artwork and sound
+
+Open **Settings → MCP → Component providers** and turn on **2D Art Creation MCP** or **Audio Creation MCP**. Both start off. Leave the built-in providers selected to render on this PC. The switches apply across projects. An active agent can discover them on its next tool lookup.
+
+Try this in Chat.
+
+> Make a small winter village with a courier, a fox, music and two sound effects. Let me review the pictures and sounds before you build the game.
+
+Open **Review** next to a delivered image or recording, or go to **Design → Assets**. Set the project's visual and sound preferences there. Pin a note to a spot on an image or a time in a recording. Ask for changes, compare versions and approve the versions you want used. See [Review project assets](review-game-assets.md).
+
+| Result | What to keep |
+| --- | --- |
+| Illustration, icon or sprite sheet | Review `art.png`. Keep `art.json` for another Task to edit and `art.svg` for an external editor. |
+| Music, narration or sound effect | Review `audio.wav` or request an Ogg Opus file. Keep `audio.json` for revisions. A MIDI export carries the score only. |
+| Manual editing | Open a copy of the PNG in an image editor such as Krita, or the WAV in Audacity. Attach the edited file to your next request. Changes in other editors do not rewrite the saved recipe. |
+
+Drawing and synthesizing audio require no new account, paid model or installer. The local drawing tool uses Orchestra’s existing Chromium. For audio, simple notes, stereo mixes and MIDI need no extra downloads. English narration uses Kokoro and compressed Ogg export uses FFmpeg. These tools download on first use and share the verified video cache. An agent provider may still charge for the conversation.
+
+### Details for agents
+
+Use one local Task with `artifactPolicy: "projectOutput"` for a standalone creative outcome. Read `review_assets` for the project's style, notes and approvals. Use `mcp_connections` and `mcp_tools` to discover the selected providers. The following names apply only to the built-ins.
+
+- Use `art_create` with shapes, text, paths or pixel layers. Give important layers stable IDs. A palette lets you recolor multiple layers together. For a sprite sheet, specify frames and columns. Crop and resize operate per frame. You can adjust brightness, contrast and saturation. Review clipped edges and transparent areas.
+- Use `audio_create` with timed note tracks, gains and stereo positions. Use `playback: "loop"` for repeating music. Preview the beginning and ending. Inspect the reported duration, waveform and peak. An audio preview is a short excerpt of the mix.
+- Keep one connection per component. Use the provider's catalog revision for `mcp_call` and the draft's revision inside its arguments. Use `art_preview` or `audio_preview`, then poll the matching status tool with the job ID. Edit with `art_update` or `audio_update`. Export the draft with `art_export` or `audio_export` and submit the returned files together. Exporting a draft for review does not approve it.
+- A session's drafts are temporary. Reopen the saved JSON with the matching create tool for later revisions. Keep unchanged parts intact. A cancellation can stop a render before saving. Check existing job receipts and Output before retrying interrupted work.
+
+### Optional local SDXL backgrounds
+
+Ordinary illustrations and sprites work without a diffusion model. The optional background adapter expects an existing trusted [ComfyUI server](https://docs.comfy.org/development/comfyui-server/comms_routes) running on this computer. Orchestra does not install ComfyUI, accept licenses, download model weights or use a cloud fallback. Review [the SDXL 1.0 license and its use restrictions](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md) before opting in.
+
+1. Check that your server reports at least 12 GiB of system RAM and a primary CUDA device with 8 GiB of video memory and 4 GiB available. These are Orchestra's minimums for this adapter.
+2. In the Orchestra data directory, create `managed-mcp/art-cache/checkpoints`. Place a regular copy of the [SDXL 1.0 base checkpoint](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/sd_xl_base_1.0.safetensors) there as `orchestra-sdxl-31e35c80.safetensors`. The adapter checks the full SHA-256 before dispatch.
+3. Add that checkpoints directory to [ComfyUI’s model paths](https://github.com/Comfy-Org/ComfyUI/blob/master/extra_model_paths.yaml.example). Keep this filename unique in the server's search paths. Start ComfyUI on `127.0.0.1:8188` with trusted nodes only.
+4. To allow local requests, create `managed-mcp/art-cache/enable-local-sdxl.txt` as plain UTF-8 with the single line `enable-sdxl-1.0`. Remove it to disable the integration. Only the user should change this setting.
+
+Ask for a local SDXL background. The agent can include an `ai` prompt and seed in a single 1024 × 1024 draft. Preview first. Export reuses that session’s preview. The prompt and seed are part of the editable recipe and may remain in ComfyUI history. Keep sensitive information out of prompts. Stopping a preview stops Orchestra waiting. Check local history before starting another job if the outcome is uncertain.
 
 ## Create a video
 

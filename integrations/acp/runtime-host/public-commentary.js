@@ -13,13 +13,15 @@ const CHROME_DEVTOOLS_TOOL_NAMES = new Set([
   "performance_start_trace", "performance_stop_trace", "resize_page", "screencast_start", "screencast_stop", "select_page",
   "set_logpoints", "take_screenshot", "take_snapshot", "wait_for",
 ]);
-const CREATION_SERVERS = new Set(["mcp_bundled_3d_creation", "mcp_bundled_video_creation"]);
+const CREATION_SERVERS = new Set(["mcp_bundled_3d_creation", "mcp_bundled_video_creation", "mcp_bundled_art_creation", "mcp_bundled_audio_creation"]);
 /** Only these exact tools may use the managed MCP path instead of native file or command approval. */
 const MANAGED_SERVERS = new Map([
-  // Both may fetch pinned engines. The service rechecks opt-in, Task ownership and the Output
+  // Renderers may fetch pinned engines. The service rechecks opt-in, Task ownership and the Output
   // binding on dispatch. A paid asset request must never inherit a local render's admission.
   ["mcp_bundled_3d_creation", (tool) => tool === "scene_preview" || tool === "scene_export"],
   ["mcp_bundled_video_creation", (tool) => tool === "video_preview" || tool === "video_export"],
+  ["mcp_bundled_art_creation", (tool) => tool === "art_preview" || tool === "art_export"],
+  ["mcp_bundled_audio_creation", (tool) => tool === "audio_preview" || tool === "audio_export"],
   [PLAYWRIGHT_SERVER_NAME, (tool) => /^browser_[A-Za-z0-9_]+$/u.test(tool)],
   [CHROME_DEVTOOLS_SERVER_NAME, (tool) => CHROME_DEVTOOLS_TOOL_NAMES.has(tool)],
 ]);
@@ -175,7 +177,7 @@ export function createManagedPublicCommentaryController(environment, mcpServers)
 /**
  * Admit only Orchestra's exact progress, continuity, and terminal tools in
  * headless sessions, plus configured browsers for the project Agent and assigned
- * subagents. Only assigned subagents may request local 3D and video preview or export.
+ * subagents. Only assigned subagents may request local media preview or export.
  * Every workspace, command, network, and unrelated MCP permission returns no
  * decision and continues through the configured fail-closed ACP mode.
  */

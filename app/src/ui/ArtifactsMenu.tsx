@@ -137,7 +137,7 @@ function ArtifactsMenuItems({ work, open, close, catalog, onRead, onChoose }: {
     group("Mind map", diagrams.filter(({ kind }) => kind === "mindmap").map(({ name, title }) =>
       item(`diagram:${name}`, title, undefined, open && (() => open.startPlan("mindmap", { kind: "mindmap", name }))))),
     group("Design", [
-      ...(open?.review ? [item("assets", "3D assets", undefined, open.review)] : []),
+      ...(open?.review ? [item("assets", "Assets", undefined, open.review)] : []),
       ...(work?.designs ?? []).map(({ name, title, screens }) =>
       item(`design:${name}`, title, `${screens} ${screens === 1 ? "screen" : "screens"}`, open && (() => open.openDesign(name))))]),
     group("Plan", [

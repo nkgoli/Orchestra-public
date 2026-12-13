@@ -1,5 +1,8 @@
-/** Immutable game inputs. The Manager picks asset revisions. Only the review ledger supplies their digests. */
+/** Immutable creative assets. The Manager picks asset revisions. Only the review ledger supplies their digests. */
+export const reviewedMediaFormats = ["png", "jpg", "jpeg", "wav", "ogg", "mp4"] as const;
 export interface ReviewedAssetBinding {
+  /** Absent for the original GLB contract, preserving existing Task inputs on retry. */
+  readonly format?: typeof reviewedMediaFormats[number];
   readonly assetId: string;
   readonly revision: number;
   readonly purpose: "implementation" | "revision";
@@ -12,6 +15,7 @@ export interface ReviewedAssetBinding {
 export function validReviewedAssets(value: unknown): value is readonly ReviewedAssetBinding[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 16 &&
     value.every(item => item !== null && typeof item === "object" &&
+      (item.format === undefined || reviewedMediaFormats.includes(item.format)) &&
       typeof item.assetId === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(item.assetId) &&
       Number.isSafeInteger(item.revision) && item.revision > 0 &&
       Number.isSafeInteger(item.reviewVersion) && item.reviewVersion > 0 &&

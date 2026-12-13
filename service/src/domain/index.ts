@@ -1,5 +1,5 @@
 /** Domain exports: aggregate rules, value types and pure projections, independent of runtime and storage adapters. */
-export { validReviewedAssets, type ReviewedAssetBinding } from "./reviewed-asset.js";
+export { validReviewedAssets, reviewedMediaFormats, type ReviewedAssetBinding } from "./reviewed-asset.js";
 export type {
   ActorRef,
   AggregateRef,
