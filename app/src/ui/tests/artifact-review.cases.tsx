@@ -207,6 +207,64 @@ export async function checkArtifactReview() {
     expect(dispose).toHaveBeenCalledTimes(9);
   }, fixtures);
 
+  await assertUICase("UI-160: library search uses metadata only, preserves selections, and opens the approved version", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const open = vi.fn(), inspect = vi.fn(), request = vi.fn(async () => true), save = vi.fn();
+    const client: ArtifactReviewPort = { list: vi.fn(), decide: vi.fn(), file: vi.fn() };
+    const candidate = { ...file, path: "tunes/soft-chime.wav", title: "Collect mailbox sounds" };
+    const second = { ...file, path: "next/model.glb", revision: 2, submissionId: "s2" };
+    const saved = { ...robot, approvedRevision: 1, revisions: [file, second] };
+    const render = async (library: ReviewLibrary) => act(async () => root.render(
+      <AssetLibrary library={library} client={client} open={open} inspect={inspect} request={request} save={save} />,
+    ));
+    const field = async (selector: string, value: string) => {
+      const input = element.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      });
+    };
+    const click = (label: string) => act(async () => {
+      [...element.querySelectorAll("button")].find(button => button.textContent === label)!.click();
+    });
+    const search = 'input[type="search"]', status = 'select[aria-label="Review status"]';
+    try {
+      // Form submission via the button requires a connected document in browsers and jsdom.
+      document.body.append(element);
+      await render({ version: 0, assets: [], candidates: [] });
+      await click("3D model");
+      const brief = element.querySelector<HTMLTextAreaElement>('[aria-label="Asset brief"]')!;
+      expect(brief.value).toContain("lantern");
+      await field('[aria-label="Asset brief"]', "Keep my wording.");
+      await click("Sound");
+      expect(brief.value).toMatch(/^Keep my wording\.\nMake a soft/u);
+      expect(request).not.toHaveBeenCalled();
+      const text = brief.value;
+      await click("Ask the Manager");
+      expect(request).toHaveBeenCalledExactlyOnceWith(text);
+
+      await render({ version: 1, assets: [saved], candidates: [candidate] });
+      await act(async () => element.querySelector<HTMLInputElement>('.ar-tile input')!.click());
+      await field(search, "mailbox CHIME");
+      expect(element.querySelectorAll(".ar-tile")).toHaveLength(1);
+      expect(element.textContent).toContain("1 hidden by filters");
+      await act(async () => element.querySelector<HTMLButtonElement>(".ar-tile button")!.click());
+      expect(inspect).toHaveBeenCalledWith(candidate);
+      await field(search, "scout draft/");
+      expect(element.textContent).toContain("No assets match");
+      await field(status, "approved");
+      await act(async () => element.querySelector<HTMLButtonElement>(".ar-tile button")!.click());
+      expect(open).toHaveBeenLastCalledWith({ assetId: saved.id, revision: 1 });
+      await click("Reset filters");
+      expect(element.querySelector<HTMLInputElement>(".ar-tile input")!.checked).toBe(true);
+      await field(status, "draft");
+      await act(async () => element.querySelector<HTMLButtonElement>(".ar-tile button")!.click());
+      expect(open).toHaveBeenLastCalledWith({ assetId: saved.id, revision: 2 });
+      expect(client.file).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  }, fixtures);
+
   await assertUICase("UI-160: collection approval is explicit, exact and reconciled separately from Manager notification", async () => {
     const element = document.createElement("div"), root = createRoot(element);
     const sendMessage = vi.fn(async () => true).mockResolvedValueOnce(false);

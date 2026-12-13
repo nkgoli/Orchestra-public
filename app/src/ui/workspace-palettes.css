@@ -1,0 +1,155 @@
+/* Desktop palette details. Native chrome and editor syntax use data-theme, which
+   remains light for both Graphite and Paper. Project content keeps its own styling. */
+:root[data-palette="graphite"] {
+  --graphite-rail: #242523;
+  --graphite-rule: #3c3d39;
+  --graphite-mark: #f0bf64;
+  --graphite-accent: #f4ca80;
+  --graphite-selected: #41423d;
+  --graphite-gold: #f7d58a;
+
+  & .factory-workspace .factory-rail {
+    background: var(--graphite-rail);
+    border-color: var(--graphite-rail);
+  }
+
+  /* Limit inverted colors to the navigation controls. Recents and the decision
+     inbox mount inside the nav and must keep the ordinary dialog palette. */
+  & .factory-rail > :is(.factory-rail__project-brand, .workspace-sidebar-panel, footer),
+  & .factory-rail__utility > button,
+  & .factory-rail__utility > .factory-recents > button,
+  & .factory-settings--refined .factory-settings__sidebar {
+    --o-reading-rail: var(--graphite-rail);
+    --o-reading-ink: #f2f2ed;
+    --o-reading-muted: #c0c1b9;
+    --o-reading-line: var(--graphite-rule);
+    --o-reading-selected: var(--graphite-selected);
+    --o-ink: var(--o-reading-ink);
+    --o-ink-muted: var(--o-reading-muted);
+    --o-rail-ink: var(--o-reading-ink);
+    --o-rail-ink-muted: var(--o-reading-muted);
+    --o-accent: var(--graphite-mark);
+    --o-accent-strong: var(--graphite-accent);
+    --o-accent-soft: var(--graphite-selected);
+    --o-focus: var(--graphite-accent);
+    --o-bg: var(--graphite-rail);
+    --o-nav: var(--graphite-rail);
+    --o-surface: #30312e;
+    --o-surface-soft: #32332f;
+    --o-line: #444540;
+    --o-line-strong: #696b64;
+    --o-shell-line: var(--o-line);
+    --o-positive: #76cd9b;
+    --o-warning: #f6c978;
+    --o-danger: #ff978b;
+    --o-hover-surface: #333430;
+    --o-selected-surface: var(--graphite-selected);
+    --o-control-surface: var(--o-surface);
+    --settings-line: var(--o-line);
+    --settings-line-strong: var(--o-line-strong);
+    --settings-field: var(--o-surface);
+    --settings-hover: var(--o-hover-surface);
+    --settings-emphasis: var(--graphite-accent);
+    color: var(--o-reading-ink);
+  }
+  & .factory-rail .factory-rail__utility { border-color: var(--graphite-rule); }
+  & .factory-workspace .factory-rail button[aria-current="page"] {
+    background: var(--graphite-selected);
+    color: var(--o-reading-ink);
+  }
+  & .factory-workspace .factory-rail button[aria-current="page"] svg { color: var(--graphite-accent); }
+  & .factory-workspace .factory-rail .factory-rail__mark { color: var(--graphite-mark); }
+  & .factory-rail__agent-select .agent-status-avatar--working { --agent-status-color: var(--graphite-mark); }
+  & .factory-workspace .factory-rail .factory-rail__channels [aria-keyshortcuts] { box-shadow: none; }
+  & .factory-workspace .factory-message--human {
+    background: #f1f1ef;
+    border-radius: 12px;
+  }
+  & .factory-workspace .factory-message .conversation-markdown { font-size: 15px; line-height: 1.62; }
+  & .factory-workspace .factory-chat__composer { border-radius: 14px; }
+  & .factory-workspace .factory-chat__composer:not(:focus-within) {
+    box-shadow: 0 2px 6px rgb(28 28 25 / 6%);
+    border-color: #cececa;
+  }
+  & .workspace-toolbar, & .factory-workspace .workspace-tabs__bar { background: var(--o-nav); }
+  & .workspace-view-tabs button { border-radius: 6px; }
+  & .workspace-view-tabs button[aria-selected="true"] { background: transparent; }
+  & .workspace-view-tabs button[aria-selected="true"]::before {
+    content: "";
+    position: absolute;
+    inset-inline: 8px;
+    bottom: -4px;
+    height: 2px;
+    background: currentColor;
+  }
+  --welcome-title: 640 clamp(24px, 3vw, 41px)/1.18 var(--o-font-display);
+  --welcome-spacing: -.045em;
+  --welcome-radius: 7px;
+  --welcome-shadow: none;
+  & .work-hierarchy .work-heading h1 { font-size: 20px; letter-spacing: -.03em; }
+  & .project-illustration, & .project-sketch { --o-accent-soft: var(--graphite-gold); }
+}
+
+:root[data-palette="paper"] {
+  --o-reading-bg: #fcfaf5;
+  --o-reading-rail: #f2eee5;
+  --o-reading-line: #e3ded3;
+  --o-reading-ink: #312c26;
+  --o-reading-muted: #6d6258;
+  --o-reading-selected: #e9e3d7;
+  --o-bg: #fffefa;
+  --o-surface: #fffefa;
+  --o-nav: #f6f3ec;
+  --o-surface-soft: #f6f3ec;
+  --o-ink: #302a24;
+  --o-ink-muted: #6c6358;
+  --o-line: #e4ded3;
+  --o-line-strong: #b8ada0;
+  --o-accent: #a14728;
+  --o-accent-strong: #8e391f;
+  --o-accent-soft: #f5e4d6;
+  --o-focus: #994323;
+  --o-danger: #af2825;
+  --o-hover-surface: #ebe5da;
+  --o-shell-line: var(--o-reading-line);
+
+  & .factory-workspace .factory-message--human { background: #f1eadf; }
+  & .factory-workspace .factory-message:not(.factory-message--human) .conversation-markdown {
+    font: 17px/1.58 var(--o-font-reading);
+    color: var(--o-ink);
+  }
+  & .factory-workspace .factory-message header strong { font-size: 14px; }
+  & .factory-workspace .factory-chat__composer:not(:focus-within) {
+    box-shadow: 0 2px 4px rgb(81 49 24 / 3%), 0 6px 20px rgb(92 57 19 / 5%);
+    border-color: #d8cebf;
+  }
+  & .factory-workspace .factory-rail .factory-rail__channels [aria-keyshortcuts] { box-shadow: none; }
+  & .factory-workspace .factory-rail button[aria-current="page"] { color: #702d17; background: #ebddcd; }
+  & .factory-workspace .factory-rail__agents h2, & .factory-workspace .factory-rail__channels h2 {
+    letter-spacing: .07em;
+    font-weight: 600;
+  }
+  & .workspace-view-tabs button[aria-selected="true"] { background: #f0e5d8; color: #7c3519; border-radius: 8px; }
+  & .factory-empty-project { background: var(--o-reading-bg); }
+  --welcome-title: 400 clamp(29px, 3.3vw, 44px)/1.16 var(--o-font-reading);
+  --welcome-spacing: -.047em;
+  --welcome-radius: 22px;
+  & .factory-empty-project h1 {
+    font: var(--welcome-title);
+    letter-spacing: -.047em;
+    color: #2e251e;
+  }
+  & .project-sketch { --o-accent-soft: #e5c99a; }
+  & .work-hierarchy .work-heading h1 { font: 400 25px/1.2 var(--o-font-reading); letter-spacing: -.035em; }
+  & .ar-workspace .ar-library .ar-brief h2 { font: 400 34px/1.2 var(--o-font-reading); letter-spacing: -.035em; }
+  & .factory-dialog.factory-settings.factory-settings--refined { --settings-emphasis: #8e391f; }
+}
+
+/* Keep the existing dark workspace and the floating chat's compact layout. */
+:root:is([data-palette="graphite"], [data-palette="paper"]) {
+  & .workspace-view-tabs { border: 0; background: transparent; }
+  & .workspace-view-tabs button { font-size: 13px; }
+  & .workspace-view-tabs button[aria-selected="true"] { box-shadow: none; }
+  & .factory-workspace .workspace-tabs { border-inline-start: 1px solid var(--o-line); }
+  & .work-tree .work-tree__title { font-size: 14px; }
+}

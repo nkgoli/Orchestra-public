@@ -73,6 +73,7 @@ const scenarioFixture0 = () => {
   window.localStorage.clear();
   new ProjectResumeStore(window.localStorage).beginPresentation();
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.palette;
   document.documentElement.style.colorScheme = "";
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -84,6 +85,7 @@ const scenarioFixture1 = () => {
   act(() => root.unmount());
   container.remove();
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.palette;
   document.documentElement.style.colorScheme = "";
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -3330,13 +3332,16 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(document.documentElement.dataset.theme).toBe("dark");
         expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe("dark");
 
-        const lightTheme = container.querySelector<HTMLInputElement>(
-          'input[name="orchestra-appearance"][value="light"]',
-        )!;
-
-        act(() => lightTheme.click());
-        expect(document.documentElement.dataset.theme).toBe("light");
-        expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe("light");
+        for (const palette of ["paper", "graphite"]) {
+          const theme = container.querySelector<HTMLInputElement>(
+            `input[name="orchestra-appearance"][value="${palette}"]`,
+          )!;
+          act(() => theme.click());
+          expect(theme.checked).toBe(true);
+          expect(document.documentElement.dataset.theme).toBe("light");
+          expect(document.documentElement.dataset.palette).toBe(palette);
+          expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe(palette);
+        }
 
         const systemTheme = container.querySelector<HTMLInputElement>(
           'input[name="orchestra-appearance"][value="system"]',
@@ -3345,6 +3350,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         act(() => systemTheme.click());
         expect(systemTheme.checked).toBe(true);
         expect(window.localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe("system");
+        expect(document.documentElement.dataset.palette).toBe("graphite");
         expect(document.documentElement.dataset.theme).toBe("light");
 
         act(() => dataTab.click());
@@ -3658,7 +3664,15 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           initialWorkspacePresentation: workspacePresentation,
         });
 
-        expect(container.querySelector("#live-agents-title")?.textContent).toBe("Agents");
+        const roster = container.querySelector<HTMLButtonElement>("#live-agents-title button")!;
+        expect(roster.textContent).toBe("Agents 2");
+        const agentList = container.querySelector<HTMLElement>("#workspace-agent-list")!;
+        expect(roster.getAttribute("aria-controls")).toBe(agentList.id);
+        act(() => roster.click());
+        expect(roster.getAttribute("aria-expanded")).toBe("false");
+        expect(agentList.hidden).toBe(true);
+        act(() => roster.click());
+        expect(agentList.hidden).toBe(false);
         expect(button("Project Chat").getAttribute("aria-current")).toBe("page");
 
         act(() => button("C1, Working").click());
@@ -4036,8 +4050,10 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const titles = () =>
           [...container.querySelectorAll(".work-tree__title")].map((node) => node.textContent);
         expect(titles()).toEqual([request.title, task.title]);
+        // Work opens beside the active conversation. Only the conversation is the current page.
         expect(button("Project Chat").getAttribute("aria-current")).toBe("page");
-        expect(button("Work").getAttribute("aria-current")).toBe("page");
+        expect(button("Work").getAttribute("aria-expanded")).toBe("true");
+        expect(button("Work").hasAttribute("aria-current")).toBe(false);
 
         act(() => container
           .querySelector<HTMLButtonElement>(`[data-request="${request.requestId}"] .work-tree__disclosure`)!
@@ -4050,6 +4066,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
 
         act(() => button("Close Work").click());
         expect(container.querySelector("[aria-label='Contextual workspace']")).toBeNull();
+        expect(button("Project Chat").getAttribute("aria-current")).toBe("page");
+        expect(button("Work").getAttribute("aria-expanded")).toBe("false");
 
         act(() => button("Work").click());
         // Expansion is deliberately per-session and not persisted: reopening the pane
@@ -4265,11 +4283,11 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const tab = (name: string) => tabs().find((candidate) => candidate.textContent === name)!;
         // ADR-405: until the human first writes to the Agent, the conversation invites them to start with a
         // mind map: a title line, one line of text and a row of starters.
-        expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
-        expect(card()?.querySelector("p")?.textContent).toBe("Map your idea with the Agent, design its screens, then plan and build it phase by phase.");
+        expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
+        expect(card()?.querySelector("p")?.textContent).toBe("Describe your idea in chat, or choose a starting point for a mind map.");
         expect([...card()!.querySelectorAll(".factory-chat__welcome-starter")].map((starter) => [starter.textContent, starter.getAttribute("title")]))
-          .toEqual([["Plan and execute a game", "Mind map a game idea with a …"], ["Plan and execute an app", "Mind map an app idea for …"],
-            ["Plan and execute research", "Mind map a research question about …"]]);
+          .toEqual([["Plan a game", "Mind map a game idea with a …"], ["Plan an app", "Mind map an app idea for …"],
+            ["Plan a video", "Mind map a video about …"], ["Plan research", "Mind map a research question about …"]]);
         expect(container.textContent).not.toContain("No committed activity in this conversation yet.");
         // After Chat, the top bar's pills list the flow's steps in order, each with its own icon (ADR-409).
         expect(tabs().map((candidate) => `${candidate.textContent}${candidate.getAttribute("aria-selected") === "true" ? "*" : ""}`))
@@ -4303,21 +4321,23 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(composer().value).toBe("");
 
         // A starter opens the Mind map step and leaves its first words in the docked chat to finish.
-        await act(async () => button("Plan and execute a game").click()); await flush();
+        await act(async () => button("Plan a game").click()); await flush();
         expect(mapView()).not.toBeNull();
         expect(composer().value).toBe("Mind map a game idea with a ");
         expect(document.activeElement).toBe(composer());
         // In the step's dock the card keeps only the starters; another starter replaces words left as they were.
-        expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
+        expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
         expect(card()?.querySelector("p")?.textContent).toBe("Pick one, then finish the sentence in the message box and send it.");
         expect(card()?.textContent).not.toContain("Open the mind map");
-        await act(async () => button("Plan and execute an app").click()); await flush();
+        await act(async () => button("Plan a video").click()); await flush();
+        expect(composer().value).toBe("Mind map a video about ");
+        await act(async () => button("Plan an app").click()); await flush();
         expect(composer().value).toBe("Mind map an app idea for ");
         // The human's own words stay, and a starter brings the Mind map step back from Plan mode.
         act(() => setTextArea(composer(), "Mind map an app idea for booking dog walkers"));
         await act(async () => tab("Plan").click()); await flush();
         expect(shown()).toBe("Phases");
-        await act(async () => button("Plan and execute research").click()); await flush();
+        await act(async () => button("Plan research").click()); await flush();
         expect(mapView()).not.toBeNull();
         expect(planView()).toBeNull();
         expect(composer().value).toBe("Mind map an app idea for booking dog walkers");
@@ -4403,8 +4423,8 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         const survey = { key: "plan:code-survey", title: "Code survey", owner: "team" as const, doneWhen: "", after: [], planTaskId: "code-survey" };
         for (const next of [opened({ ...planned, version: 1, phases: [{ ...planned.phases[0]!, nodes: [survey] }] }, "existingFolder"), opened(blankWorkPlan())]) {
           await act(async () => { renderCockpit({ projection: next, commands: commands({ sendMessage, decideProjectPlan }) }); await vi.dynamicImportSettled(); });
-          expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
-          expect(starters().map((starter) => starter.textContent)).toEqual(["Plan and execute a game", "Plan and execute an app", "Plan and execute research"]);
+          expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
+          expect(starters().map((starter) => starter.textContent)).toEqual(["Plan a game", "Plan an app", "Plan a video", "Plan research"]);
         }
         expect(decideProjectPlan).toHaveBeenCalledTimes(2);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
@@ -4974,6 +4994,13 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       await vi.waitFor(() => expect(container.querySelector(".ar-workspace")?.textContent).toContain("What would you like to create?"));
       expect(paths().filter(path => path.endsWith("/artifact-reviews"))).toHaveLength(1);
       await act(async () => container.querySelector<HTMLButtonElement>(".ar-workspace [aria-label='Close Design mode']")!.click());
+      // The rail opens the same library without routing through the menu.
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(".factory-rail [data-tip='Assets']")!.click();
+        await vi.dynamicImportSettled();
+      });
+      await vi.waitFor(() => expect(container.querySelector(".ar-workspace")?.textContent).toContain("What would you like to create?"));
+      await act(async () => container.querySelector<HTMLButtonElement>(".ar-workspace [aria-label='Close Design mode']")!.click());
       await act(async () => { button("Settings").click(); await vi.dynamicImportSettled(); });
       await act(async () => {
         [...container.querySelectorAll<HTMLButtonElement>("[role='tab']")].find(({ textContent }) => textContent === "Remote machines")!.click();
@@ -5369,7 +5396,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       await act(async () => { finishRegistry!(registry); await vi.dynamicImportSettled(); });
       if (selected === "deleted-native" || selected === "unavailable-native") {
         expect(load).not.toHaveBeenCalled();
-        expect(container.textContent).toContain("No project selected");
+        expect(container.querySelector("#empty-project-title")?.textContent).toBe("Projects");
         expect(navigation.writes).toEqual([]);
         expect(activate).not.toHaveBeenCalled();
         return;
@@ -6972,16 +6999,16 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           await Promise.resolve();
         });
 
-        expect(container.textContent).toContain("No project selected");
-        expect(container.textContent).toContain("Nothing runs until you resume a project.");
+        expect(container.querySelector("#empty-project-title")?.textContent).toBe("Projects");
+        expect(container.textContent).toContain("Choose Resume to continue agent work.");
         expect(container.querySelector(".factory-empty-project__card")).not.toBeNull();
         // The opening screen lists the projects, each to open or resume.
         const recents = container.querySelector<HTMLElement>(".factory-empty-project__recents")!;
-        expect(recents.querySelector("h2")?.textContent).toBe("Your projects");
+        expect(recents.querySelector("h2")?.textContent).toBe("Recent projects");
         expect([...recents.querySelectorAll(".factory-empty-project__open")].map((open) => open.textContent)).toEqual(["Project Alpha"]);
         expect(recents.querySelector<HTMLButtonElement>('[aria-label="Resume Project Alpha"]')?.disabled).toBe(false);
         expect(recents.querySelector(".factory-empty-project__all")).toBeNull();
-        expect(container.textContent).toContain("Open a project to look around, or resume it to let its agents work.");
+        expect(container.textContent).toContain("Open a project to look around.");
         expect(container.querySelector(".factory-empty-project__actions")?.textContent)
           .toContain("New project");
         expect(container.querySelector(".factory-empty-project__actions")?.textContent)
@@ -7907,7 +7934,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(loadProject).toHaveBeenCalledTimes(selected ? 1 : 0);
         expect(activate).not.toHaveBeenCalled();
         expect(resume.selectedProjectId()).toBeUndefined();
-        expect(container.textContent).toContain("No project selected");
+        expect(container.querySelector("#empty-project-title")?.textContent).toBe("Projects");
         expect(container.textContent).not.toContain("Project Alpha");
         expect(container.querySelector("dialog")?.open).toBe(true);
         expect(container.querySelectorAll(".factory-recents__card")).toHaveLength(remaining ? 1 : 0);

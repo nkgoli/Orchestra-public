@@ -6,7 +6,7 @@
 .factory-workspace {
   --factory-muted: var(--o-reading-muted);
   --factory-line: var(--o-reading-line);
-  --factory-chat-content-max-width: 680px;
+  --factory-chat-content-max-width: 776px;
   --factory-chat-content-inline-gutter: 24px;
   background: var(--o-reading-bg);
 }
@@ -33,9 +33,8 @@
   --o-line-strong: var(--o-reading-muted);
   --o-ink: var(--o-reading-ink);
   --o-ink-muted: var(--o-reading-muted);
-  --o-accent: var(--o-reading-ink);
   min-width: 0;
-  max-width: 680px;
+  max-width: var(--factory-chat-content-max-width);
   margin: 8px 0 14px 42px;
   border-radius: 14px;
 }
@@ -64,8 +63,10 @@
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  gap: 9px;
-  padding: 8px 14px;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--o-reading-line);
+  margin-bottom: 6px;
 }
 .factory-rail__project-brand > svg { flex: none; color: var(--o-reading-muted); }
 /* ADR-328: the project's name is a quiet button that turns into a field to rename it; both reach into
@@ -105,7 +106,7 @@
 .factory-rail__project-brand strong {
   min-width: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -131,7 +132,7 @@
   margin: 0;
   padding: 8px 9px;
   font-family: var(--o-font-text);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 650;
   letter-spacing: .09em;
   text-transform: uppercase;
@@ -140,24 +141,101 @@
 .factory-workspace .factory-rail__channels button,
 .factory-workspace .factory-rail__agent-select,
 .factory-workspace .factory-rail__utility button {
-  min-height: 30px;
-  gap: 8px;
+  min-height: 34px;
+  gap: 10px;
   margin-block: 1px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  font-size: 12px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 13px;
   color: var(--o-reading-ink);
   box-shadow: none;
 }
-.factory-workspace .factory-rail__agent-copy strong { font-size: 12px; font-weight: 400; }
+.factory-workspace .factory-rail__agent-copy strong { font-size: 13px; font-weight: 500; }
 .factory-workspace .factory-rail__agent-select .agent-status-avatar,
-.factory-workspace .factory-rail__agent-select .factory-agent-face { width: 22px; height: 22px; flex-basis: 22px; }
-.factory-workspace .factory-rail button[aria-current="page"],
-:root[data-theme="dark"] .factory-workspace .factory-rail button[aria-current="page"],
+.factory-workspace .factory-rail__agent-select .factory-agent-face { width: 25px; height: 25px; flex-basis: 25px; }
 .factory-workspace .factory-rail button:hover:not(:disabled) {
   background: var(--o-reading-selected);
   color: var(--o-reading-ink);
   box-shadow: none;
+}
+/* Keep the primary destinations above the roster even when more agents join. */
+.factory-workspace .factory-rail .factory-rail__mark { color: var(--o-accent); }
+.factory-workspace .factory-rail__agents > h2 button {
+  width: 100%;
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  background: none;
+  cursor: pointer;
+}
+.factory-rail__agents > h2 button > span { font-weight: 500; letter-spacing: normal; }
+.factory-rail__agents > h2 button > svg { margin-inline-start: auto; }
+.factory-rail__agents > h2 button[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.factory-workspace .factory-rail__agents > ul[hidden] { display: none; }
+.factory-workspace .factory-rail__channels [aria-keyshortcuts] kbd {
+  margin-inline-start: auto;
+  border: 1px solid var(--o-reading-line);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 500 11px/1.45 var(--o-font-text);
+  color: var(--o-reading-muted);
+  white-space: nowrap;
+}
+.factory-rail__panel-open { display: inline-flex; margin-inline-start: auto; }
+.factory-workspace .factory-rail__channels > button[aria-expanded="true"] .factory-rail__panel-open svg { color: var(--o-accent-strong); }
+.factory-rail[data-minimized] :is([aria-keyshortcuts] kbd, .factory-rail__panel-open) { display: none; }
+@media (min-width: 601px) {
+  .factory-workspace .factory-rail:not([data-minimized]) .factory-rail__channels [aria-keyshortcuts] {
+    border: 1px solid var(--o-reading-line);
+    color: var(--o-reading-muted);
+    background: var(--o-surface);
+    margin-bottom: 8px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+  }
+  .factory-workspace .factory-rail__channels [aria-keyshortcuts]:hover { border-color: var(--o-line-strong); }
+  .factory-workspace .factory-rail__agents { border-block-start: 1px solid var(--o-reading-line); }
+  .factory-workspace .factory-rail:not([data-minimized]) .factory-rail__agent-select { min-height: 38px; }
+  .factory-workspace .factory-rail__agent-copy { flex: 1; }
+}
+.factory-workspace .factory-rail .factory-rail__agent-copy small { font-size: 11.5px; line-height: 1.3; }
+.factory-rail__agent-copy small:is([data-state="working"],[data-state="responding"],[data-state="checking"]) { color: var(--o-accent-strong); }
+.factory-rail__agent-copy small[data-state="attention"] { color: var(--o-warning); }
+.factory-rail__agent-copy small[data-state="failed"] { color: var(--o-danger); }
+/* A stationary presence dot keeps the whole face visible. Status text and accessible names carry the meaning. */
+.factory-rail__agent-select .agent-status-avatar::before { display: none; }
+.factory-rail__agent-select .agent-status-avatar::after {
+  inset: auto -2px -1px auto;
+  width: 7px;
+  height: 7px;
+  border: 2px solid var(--o-reading-rail);
+  background: var(--agent-status-color);
+  box-sizing: content-box;
+  box-shadow: none;
+  animation: none;
+  z-index: 1;
+}
+.factory-rail__agent-select .agent-status-avatar .factory-agent-face { animation: none; box-shadow: none; border: 0; }
+.factory-rail__agent-select .agent-status-avatar--working { --agent-status-color: var(--o-accent); }
+.factory-rail__agent-select [data-agent-status="idle"] { --agent-status-color: var(--o-line-strong); }
+.factory-workspace .factory-rail__channels > button:not([aria-current]) svg,
+.factory-workspace .factory-rail__utility > button:not([aria-current]) svg { color: var(--o-reading-muted); }
+.factory-workspace .factory-rail button[aria-current="page"],
+:root[data-theme="dark"] .factory-workspace .factory-rail button[aria-current="page"] {
+  color: var(--o-accent-strong);
+  background: color-mix(in srgb,var(--o-accent) 11%,var(--o-reading-rail));
+  font-weight: 600;
+}
+.factory-workspace .factory-rail button[aria-current="page"] .factory-rail__agent-copy strong { font-weight: 650; }
+@media (forced-colors: active) {
+  .factory-workspace .factory-rail button[aria-current="page"] { outline: 1px solid Highlight; outline-offset: -2px; }
+  .factory-rail__agent-select .agent-status-avatar::after { display: none; }
 }
 .factory-workspace .factory-rail__utility { padding: 8px 9px; border-top: 1px solid var(--o-reading-line); }
 .factory-workspace .factory-rail > footer { padding: 10px 16px; font-size: 12px; border-top: 1px solid var(--o-reading-line); }
@@ -174,13 +252,14 @@
   align-items: center;
   justify-content: flex-start;
   flex: 0 0 auto;
-  min-height: 44px;
-  padding: 4px var(--workspace-toolbar-gutter, 14px);
+  min-height: 56px;
+  padding: 6px var(--workspace-toolbar-gutter, 16px);
+  border-bottom: 1px solid var(--o-reading-line);
   gap: 4px 16px;
   background: var(--o-reading-bg);
   color: var(--o-reading-muted);
   font-family: var(--o-font-text);
-  font-size: 11.5px;
+  font-size: 12.5px;
 }
 .workspace-toolbar__breadcrumb { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .workspace-toolbar__breadcrumb > svg { flex: none; }
@@ -210,9 +289,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
   gap: 5px;
   padding: 0;
   border: 0;
@@ -240,28 +319,43 @@
 .factory-workspace .factory-chat__timeline > li { width: 100%; max-width: var(--factory-chat-content-max-width); margin-inline: auto; }
 .factory-workspace .factory-chat__timeline > li + li { margin-top: 20px; }
 .factory-workspace .factory-chat__timeline > li.factory-chat__timeline-item--continuation { margin-top: 8px; }
-.factory-workspace .factory-message { gap: 10px; }
+.factory-workspace .factory-message { gap: 12px; padding-block-start: 3px; }
 .factory-workspace .factory-message--team > div,
-.factory-workspace .factory-message--manager > div { padding-bottom: 12px; border-bottom: 0; }
-.factory-workspace .factory-message header { margin-bottom: 7px; }
-.factory-workspace .factory-message header strong { font-weight: 500; font-size: 11.5px; color: var(--o-reading-muted); }
+.factory-workspace .factory-message--manager > div { padding-bottom: 2px; border-bottom: 0; }
+.factory-workspace .factory-message header { margin-bottom: 5px; }
+.factory-workspace .factory-message header strong { font-weight: 650; font-size: 13.5px; color: var(--o-reading-ink); }
 .factory-workspace .factory-message time { font-size: 11px; color: var(--o-reading-muted); }
 .factory-workspace .factory-message > div > p,
 .factory-workspace .factory-message .conversation-markdown,
 .factory-workspace .agent-activity-rail--primary .conversation-markdown,
 :root[data-theme="dark"] .factory-workspace .factory-message .conversation-markdown {
-  font-family: var(--o-font-reading);
-  font-size: 15px;
-  line-height: 1.5;
+  font-family: var(--o-font-text);
+  font-size: 15.5px;
+  line-height: 1.58;
   letter-spacing: 0;
   color: var(--o-reading-ink);
 }
 .factory-workspace .factory-message--human,
 :root[data-theme="dark"] .factory-workspace .factory-message--human {
-  padding: 10px 14px;
-  border-radius: 14px;
-  border-color: var(--o-reading-line);
-  background: var(--o-reading-selected);
+  padding: 11px 16px;
+  border-radius: 16px 16px 4px 16px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--o-accent) 8%, var(--o-surface));
+}
+/* Keep the copy control alongside a short message, with room below for clipboard feedback. */
+.factory-workspace .factory-message--human .conversation-markdown:has(> .expandable-text + .message-copy) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
+  & > .message-copy { display: contents; }
+  & > .message-copy > button { margin: -3px -6px -3px 0; }
+  & .message-copy__status {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    text-align: right;
+    color: var(--o-reading-muted);
+  }
 }
 /*
  * P10COMPOSER-01: empty, the message box is one line of text above its toolbar, and the text grows as it is
@@ -274,14 +368,14 @@
   grid-template-columns: 32px minmax(0, 1fr) auto 32px;
   align-items: end;
   width: min(var(--factory-chat-content-max-width), calc(100% - var(--factory-chat-content-inline-gutter) - var(--factory-chat-content-inline-gutter)));
-  margin: 6px auto 14px;
-  padding: 10px 10px 8px;
-  border: 1px solid var(--o-reading-line);
-  border-radius: 20px;
+  margin: 8px auto 20px;
+  padding: 12px 12px 10px;
+  border: 1px solid color-mix(in srgb, var(--o-line-strong) 46%, var(--o-reading-line));
+  border-radius: 18px;
   background: var(--o-surface);
-  box-shadow: 0 2px 5px rgb(0 0 0 / 4%);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 6%);
 }
-.factory-workspace .factory-chat__composer:focus-within { border-color: var(--o-line-strong); box-shadow: 0 0 0 2px color-mix(in srgb, var(--o-focus) 12%, transparent); }
+.factory-workspace .factory-chat__composer:focus-within { border-color: var(--o-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--o-focus) 12%, transparent); }
 .factory-workspace .factory-chat__composer-row, .factory-chat__approval-slot { display: contents; }
 .factory-workspace .factory-chat__composer .factory-chat__context {
   grid-column: 1 / -1;
@@ -361,7 +455,7 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
 .factory-workspace .factory-chat__composer .factory-chat__send-button { grid-row: 4; min-width: 32px; width: 32px; height: 32px; min-height: 32px; border-radius: 50%; align-self: center; }
 .factory-workspace .factory-chat__composer .factory-chat__attach-button { grid-column: 1; color: var(--o-reading-muted); }
 .factory-workspace .factory-chat__composer .factory-chat__attach-button:hover:not(:disabled) { background: var(--o-hover-surface); color: var(--o-reading-ink); }
-.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-column: 4; background: var(--o-reading-ink); color: var(--o-reading-bg); }
+.factory-workspace .factory-chat__composer .factory-chat__send-button { grid-column: 4; background: var(--o-accent); color: var(--o-bg); }
 .factory-workspace .factory-chat__send-button:not([aria-busy="true"]) > svg { transform: rotate(-90deg); }
 .factory-workspace .factory-chat__composer .factory-chat__send-button:disabled { background: var(--o-surface-soft); color: var(--o-ink-muted); }
 /* Keep the approval control and folder picker beside Attach, independent of the message draft. */
@@ -385,12 +479,15 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
 }
 @media (max-width: 600px) {
   .factory-workspace { --factory-chat-content-inline-gutter: 16px; }
-  .factory-workspace .factory-rail { max-height: 28dvh; padding: 0 6px; }
+  .factory-workspace .factory-rail { padding: 0 6px; }
   .factory-rail__project-brand { min-height: 40px; padding-block: 4px; }
   .factory-workspace .factory-rail__agents { padding-bottom: 4px; }
   .factory-workspace .factory-rail__agents > ul { display: flex; flex-wrap: wrap; }
   .factory-workspace .factory-rail__channels { padding-bottom: 4px; }
-  .factory-workspace .factory-rail__channels h2 { width: 100%; }
+  .factory-workspace .factory-rail__channels h2,
+  .factory-workspace .factory-rail [aria-keyshortcuts] kbd { display: none; }
+  .factory-workspace .factory-rail__channels > button { padding-inline: 7px; gap: 5px; }
+  .factory-workspace .factory-rail { max-height: min(28dvh, 126px); }
   .factory-workspace .factory-rail__utility { padding: 4px 9px; }
   .workspace-toolbar { min-height: 42px; gap: 4px; }
   .workspace-toolbar__actions { margin-left: auto; }
@@ -414,6 +511,14 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
 }
 .workspace-toolbar__overview span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-toolbar__overview svg { flex-shrink: 0; }
+.workspace-toolbar__overview-label { display: none; }
+/* The expanded sidebar already names the project. Keep its name in the toolbar when the sidebar is folded. */
+@media (min-width: 841px) {
+  .factory-workspace:has(> .factory-rail:not([data-minimized])) .workspace-toolbar__overview {
+    & span:first-child { display: none; }
+    & .workspace-toolbar__overview-label { display: inline-block; }
+  }
+}
 .factory-chat__tools .factory-chat__workflows { flex: none; width: 32px; }
 .workspace-toolbar .workspace-toolbar__overview:hover, .factory-chat__tools .factory-chat__workflows:hover { color: var(--o-ink); background: var(--o-hover-surface); }
 @media (max-width: 840px) { .workspace-toolbar__overview span { display: none; } }

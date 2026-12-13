@@ -1286,7 +1286,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
 
     await assertUICase("REQ-1 aligns transient status with the responsive Project Chat content column", () => {
         const workspace = cssRule(workspaceAppearanceStyles, ".factory-workspace");
-        expect(workspace).toContain("--factory-chat-content-max-width: 680px");
+        expect(workspace).toContain("--factory-chat-content-max-width: 776px");
         expect(workspace).toContain("--factory-chat-content-inline-gutter: 24px");
 
         const sharedStatus = cssRule(
@@ -2637,7 +2637,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render(manager);
     expect(card()?.querySelector("h2")?.textContent).toBe("Connect your Agent");
     expect(card()?.querySelector("p")?.textContent).toBe("It needs a model before it can work. Choose one, then tell it what to build.");
-    expect(container.textContent).not.toContain("Start with a mind map");
+    expect(container.textContent).not.toContain("What would you like to make?");
     // The card says what to do, so the retrying start's line and code stay out of the way.
     expect(container.querySelector("#manager-communication-status")).toBeNull();
     expect(container.textContent).not.toContain("PROJECT_RUNTIME_BINDING_MISSING");
@@ -2652,10 +2652,10 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render(manager, { selectedAgent: eng1 });
     expect(container.textContent).not.toContain("Connect your Agent");
     await render(manager, { onConnectAgent: undefined });
-    expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
+    expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
     // With a model chosen, the starters come back and the runtime line speaks for itself.
     await render({ ...manager, runtimeKind: "codex-cli" });
-    expect(card()?.querySelector("h2")?.textContent).toBe("Start with a mind map");
+    expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
     expect(container.querySelector("#manager-communication-status")?.textContent).toContain("Maya's runtime is not ready");
     expect(connect).toHaveBeenCalledOnce();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
@@ -2698,7 +2698,8 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render({ ...settled, waitingOnYou: [] });
     expect(container.querySelector('.action-flyout[aria-label="Waiting on you"]')).toBeNull();
     expect(container.querySelector(".action-flyout--welcome .factory-chat__welcome-card")).not.toBeNull();
-    expect(container.querySelector(".action-flyout--welcome svg")).toBeNull();
+    expect(container.querySelector(".action-flyout--welcome .project-sketch")?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelectorAll('.action-flyout--welcome svg:not([aria-hidden="true"])')).toHaveLength(0);
     // ADR-311 step 3: the human's open tasks are asked one at a time and answered with one typed edit each.
     decide.mockClear();
     await render({ ...settled, waitingOnYou: ["Choose: Pick the art style", "Your task: Read the design"], yourTasks: [

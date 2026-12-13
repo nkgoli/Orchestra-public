@@ -6,6 +6,7 @@ import { FactoryWorkspaceRail, type FactoryWorkspaceRailProps } from "../Factory
 import { DecisionNavigation } from "../decision-navigation.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
 import type { ConnectionBootstrap } from "../../shell/ports.js";
+import { EmptyProjectWorkspace } from "../EmptyProjectWorkspace.js";
 import { RecentProjects } from "../RecentProjects.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import workspaceStyles from "../orchestra.css?inline";
@@ -536,4 +537,52 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
     expect(container.textContent).toContain("no longer waiting");
     expect(container.textContent).not.toContain("Question q1");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("UI-106/157: project search finds older entries and Enter only opens one result without resuming", async () => {
+    const projects = Array.from({ length: 8 }, (_, index) => ({
+      id: "project-" + index, name: "Project " + index, organization: "Sample", environment: "Local",
+      dataClassification: "internal", definitionSchemaVersion: 1, team: { consultants: [] }, revision: 1,
+      createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+    }));
+    const registry = { id: "projects:local", subjectId: "human", tenantId: "local", version: 2, projects };
+    const onSelectProject = vi.fn(), onResumeProject = vi.fn();
+    window.localStorage.setItem("orchestra.rail.recentProjectIds", JSON.stringify(["removed", "project-7"]));
+    await act(async () => {
+      root.render(<EmptyProjectWorkspace registry={registry} onSelectProject={onSelectProject} onResumeProject={onResumeProject}
+        onCreateProject={vi.fn()} onImportProject={vi.fn()} onDeleteProject={vi.fn()} />);
+    });
+    expect([...container.querySelectorAll(".factory-empty-project__open")].map(el => el.textContent))
+      .toEqual(["Project 7", "Project 0", "Project 1", "Project 2", "Project 3"]);
+    const type = (input: HTMLInputElement, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const key = (input: HTMLInputElement, name: string) => act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+    });
+    const landing = container.querySelector<HTMLInputElement>('main input[type="search"]')!;
+    type(landing, " Project ");
+    key(landing, "Enter");
+    expect(onSelectProject).not.toHaveBeenCalled();
+    type(landing, "pROJECT 6");
+    key(landing, "Enter");
+    expect(onSelectProject).toHaveBeenCalledExactlyOnceWith("project-6");
+    key(landing, "Escape");
+    expect(landing.value).toBe("");
+    await act(async () => { await vi.dynamicImportSettled(); });
+    act(() => button("See all 8 projects").click());
+    const sheet = container.querySelector<HTMLInputElement>('dialog input[type="search"]')!;
+    type(sheet, "missing");
+    expect(container.querySelector("dialog")!.textContent).toContain("No projects match your search.");
+    key(sheet, "Escape");
+    expect(sheet.value).toBe("");
+    type(sheet, "Project 5");
+    act(() => sheetButton("Delete Project 5").click());
+    expect(sheet.disabled).toBe(true);
+    act(() => sheetButton("Cancel").click());
+    key(sheet, "Enter");
+    expect(onSelectProject).toHaveBeenLastCalledWith("project-5");
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(onResumeProject).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
 }, 120_000);

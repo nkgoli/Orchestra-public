@@ -1,7 +1,6 @@
 /* File: app/src/ui/settings-workspace.css. The Settings workspace: sheet, sidebar, page header and Personalization. */
 
-/* UI-157/NFR-UX-001/002, P10SETTINGSDESIGN-01: Settings uses Project Chat's reading palette: a warm canvas,
-   a quiet sidebar and light cards. Panel controls live in settings-panels.css. */
+/* UI-157/NFR-UX-001/002, P10SETTINGSDESIGN-01: Settings follows the workspace palette. Panel controls live in settings-panels.css. */
 .factory-selection-sheet.factory-settings-sheet {
   position: fixed;
   inset: var(--o-window-bar-height, 0px) 0 0;
@@ -44,10 +43,10 @@
   --settings-card: var(--o-reading-rail);
   --settings-line: var(--o-reading-line);
   --settings-line-strong: color-mix(in srgb, var(--o-reading-muted) 42%, var(--o-reading-line));
-  --settings-field: #fffefb;
+  --settings-field: var(--o-reading-bg);
   --settings-hover: color-mix(in srgb, var(--o-reading-ink) 5%, transparent);
   --settings-shadow: 0 1px 2px rgb(57 59 53 / 6%);
-  --settings-emphasis: #345d4c;
+  --settings-emphasis: var(--o-reading-ink);
   --settings-switch-off: color-mix(in srgb, var(--o-reading-muted) 82%, var(--o-reading-line));
   --settings-knob: #ffffff;
   width: 100%;
@@ -207,7 +206,7 @@
   background: transparent;
   box-shadow: none;
 }
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options .factory-settings__theme-card {
   position: relative;
   display: flex;
@@ -232,34 +231,51 @@
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-card:has(input:focus-visible) { outline: 2px solid var(--o-focus); outline-offset: 3px; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options input { position: absolute; width: 1px; height: 1px; margin: 0; clip-path: inset(50%); overflow: hidden; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview {
-  --preview-sky: #f5e7cc;
-  --preview-hills: #d1d6b9;
-  --preview-forest: #9fae94;
-  --preview-page: #f4f1ea;
-  --preview-rail: #fffefb;
-  --preview-tint: #dce4d4;
-  --preview-ink: #454d40;
-  --preview-accent: #b5683b;
+  /* The samples remain recognizable when the surrounding palette changes. */
+  --preview-sky: #ebeae6;
+  --preview-hills: #c8c9c2;
+  --preview-forest: #aaaca5;
+  --preview-page: #fff;
+  --preview-rail: #242523;
+  --preview-rail-ink: #f2f2ed;
+  --preview-selection: #41423d;
+  --preview-tint: #e9e9e5;
+  --preview-ink: #20211f;
+  --preview-accent: #ba8322;
   position: relative;
   aspect-ratio: 220 / 142;
   overflow: hidden;
   border-radius: 9px;
   background: var(--preview-sky);
 }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview[data-preview-theme="paper"] {
+  --preview-sky: #f4e5cd;
+  --preview-hills: #e0bf98;
+  --preview-forest: #b98962;
+  --preview-page: #fcfaf5;
+  --preview-rail: #f2eee5;
+  --preview-rail-ink: #312c26;
+  --preview-selection: #ebddcd;
+  --preview-tint: #f1eadf;
+  --preview-ink: #312c26;
+  --preview-accent: #a14728;
+}
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview[data-preview-theme="dark"] {
+  --preview-rail-ink: #e6e6dd;
+  --preview-selection: #3a4236;
   --preview-sky: #464963;
   --preview-hills: #363e51;
   --preview-forest: #262e3d;
   --preview-page: #20221f;
-  --preview-rail: #30332e;
+  --preview-rail: #262823;
   --preview-tint: #454f3d;
   --preview-ink: #ecece1;
-  --preview-accent: #efbe87;
+  --preview-accent: #a8bd71;
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview svg { display: block; width: 100%; height: 100%; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__preview-window { filter: drop-shadow(0 3px 4px rgb(27 32 24 / 22%)); }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview--half { position: absolute; inset: 0; clip-path: polygon(64% 0, 100% 0, 100% 100%, 36% 100%); }
-.factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption { display: flex; align-items: center; gap: 8px; padding: 13px 7px 8px; }
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption { display: flex; align-items: flex-start; gap: 8px; padding: 13px 7px 8px; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption > span:first-child { flex: 1; min-width: 0; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption strong { display: block; color: var(--o-reading-ink); font-size: 14px; font-weight: 600; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--o-reading-muted); white-space: normal; overflow: visible; text-overflow: clip; }
@@ -274,11 +290,14 @@
   color: transparent;
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-card:has(input:checked) .factory-settings__theme-check { border-color: var(--settings-emphasis); background: var(--settings-emphasis); color: var(--o-reading-rail); }
-@container appearance (max-width: 610px) {
-  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+@container appearance (max-width: 740px) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options .factory-settings__theme-card { flex-direction: row; align-items: center; gap: 12px; }
-  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-card > .factory-settings__theme-preview { flex: 0 0 clamp(74px, 27cqi, 114px); }
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-card > .factory-settings__theme-preview { flex: 0 0 clamp(74px, 16cqi, 104px); }
   .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-caption { flex: 1; padding: 4px 7px 4px 0; }
+}
+@container appearance (max-width: 585px) {
+  .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-options { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 @media (forced-colors: active) {
   .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview { forced-color-adjust: none; }

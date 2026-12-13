@@ -718,10 +718,11 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
           "#factory-settings-panel-personalization",
         )!;
         expect(personalizationPanel).not.toBeNull();
-        // P10SETTINGSDESIGN-01: three theme cards; Match system sketches both palettes.
+        // P10SETTINGSDESIGN-01: the system preview pairs the two palettes it can select.
         expect([...personalizationPanel.querySelectorAll(".factory-settings__theme-card")].map((card) =>
           [...card.querySelectorAll("[data-preview-theme]")].map((preview) => preview.getAttribute("data-preview-theme"))))
-          .toEqual([["light", "dark"], ["light"], ["dark"]]);
+          .toEqual([["graphite"], ["paper"], ["dark"], ["graphite", "dark"]]);
+        expect(personalizationPanel.querySelector<HTMLInputElement>('input[name="orchestra-appearance"]:checked')?.value).toBe("graphite");
         expect(container.querySelector("#factory-settings-panel-remote-machines")).toBeNull();
         expect(fetchPort).not.toHaveBeenCalled();
 

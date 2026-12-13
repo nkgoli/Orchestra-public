@@ -46,7 +46,7 @@ export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, w
       <FactoryIcon name="folder" size={14} />
       {onOverview && actions ? <button className="workspace-toolbar__overview" type="button" onClick={onOverview}
         aria-haspopup="dialog" aria-label={"Project overview for " + projectName} title="Project health, knowledge, releases and workflows">
-        <span>{projectName}</span><FactoryIcon name="chevronDown" size={13} />
+        <span>{projectName}</span><span className="workspace-toolbar__overview-label">Overview</span><FactoryIcon name="chevronDown" size={13} />
       </button> : <span title={projectName}>{projectName}</span>}
       {projectSuspended && onResumeProject !== undefined && <button type="button"
         className="workspace-toolbar__resume" onClick={() => onResumeProject()}

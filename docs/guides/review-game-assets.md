@@ -1,6 +1,8 @@
 # Review project assets
 
-Open **Design → Assets** or **Artifacts → Assets** to review images, audio, video, 3D models and Studio recipes. The project library keeps the version you approve available for future Tasks. You can try changes without replacing that version.
+Select **Assets** in the sidebar or open **Artifacts → Assets** to review images, audio, video, 3D models and Studio recipes. The project library keeps the version you approve available for future Tasks. You can try changes without replacing that version.
+
+Search by asset name, Task title or file path. Choose **Approved versions** to open the exact version you approved, even when a newer draft exists. **Reset filters** returns to the full library.
 
 ## Review a Studio recipe
 

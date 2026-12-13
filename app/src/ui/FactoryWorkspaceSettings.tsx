@@ -135,11 +135,11 @@ function ThemePreviewSketch() {
     <g className="factory-settings__preview-window">
       <rect x="20" y="20" width="180" height="104" rx="7" fill="var(--preview-page)" />
       <path d="M27 20H65V124H27Q20 124 20 117V27Q20 20 27 20" fill="var(--preview-rail)" />
-      <g fill="var(--preview-ink)" opacity=".5">
+      <g fill="var(--preview-rail-ink)" opacity=".5">
         <circle cx="29" cy="29" r="1.7" /><circle cx="35" cy="29" r="1.7" /><circle cx="41" cy="29" r="1.7" />
       </g>
-      <rect x="25" y="41" width="35" height="10" rx="3" fill="var(--preview-tint)" />
-      <path d="M30 46H53M30 58H49M30 69H52M30 80H46" stroke="var(--preview-ink)" strokeWidth="2.5" strokeLinecap="round" opacity=".54" />
+      <rect x="25" y="41" width="35" height="10" rx="3" fill="var(--preview-selection)" />
+      <path d="M30 46H53M30 58H49M30 69H52M30 80H46" stroke="var(--preview-rail-ink)" strokeWidth="2.5" strokeLinecap="round" opacity=".54" />
       <rect x="125" y="33" width="63" height="16" rx="6" fill="var(--preview-tint)" />
       <circle cx="82" cy="62" r="5" fill="var(--preview-accent)" />
       <path d="M82 58Q82 62 78 62Q82 62 82 66Q82 62 86 62Q82 62 82 58" fill="var(--preview-page)" />
@@ -147,10 +147,10 @@ function ThemePreviewSketch() {
         <path d="M94 62H131" />
         <path d="M133 41H173M94 71H179M94 79H154" opacity=".44" />
       </g>
-      <rect x="77" y="94" width="111" height="19" rx="6" fill="var(--preview-rail)" stroke="var(--preview-tint)" />
+      <rect x="77" y="94" width="111" height="19" rx="6" fill="var(--preview-page)" stroke="var(--preview-tint)" />
       <path d="M83 104H89M86 101V107" stroke="var(--preview-ink)" />
       <circle cx="178" cy="103.5" r="5" fill="var(--preview-ink)" />
-      <path d="M178 106V101M176 103L178 101L180 103" stroke="var(--preview-rail)" fill="none" />
+      <path d="M178 106V101M176 103L178 101L180 103" stroke="var(--preview-page)" fill="none" />
     </g>
   </svg>;
 }
@@ -219,7 +219,7 @@ function FactoryWorkspaceSettingsView({
       label: "Personalization",
       group: "Personal",
       summary: "Follow your device’s theme or choose a fixed appearance.",
-      searchTerms: "personalization appearance editor theme light dark mode colors system",
+      searchTerms: "personalization appearance editor theme graphite paper light dark mode colors system",
     },
     ...(hasAgentSettings
       ? [{
@@ -488,9 +488,10 @@ function FactoryWorkspaceSettingsView({
                 aria-labelledby="factory-settings-appearance-title"
               >
                 {([
+                  ["graphite", "Graphite", "Charcoal and white"],
+                  ["paper", "Paper", "Warm ivory, serif replies"],
+                  ["dark", "Dark", "Soft olive on charcoal"],
                   ["system", "Match system", "Follows your device"],
-                  ["light", "Light", "Warm, light canvas"],
-                  ["dark", "Dark", "Low-light canvas"],
                 ] as const).map(([theme, label, description]) => <label className="factory-settings__theme-card" key={theme}>
                   <input
                     type="radio"
@@ -501,7 +502,7 @@ function FactoryWorkspaceSettingsView({
                     checked={appearance === theme}
                     onChange={() => setAppearance(theme)}
                   />
-                  <span className="factory-settings__theme-preview" data-preview-theme={theme === "system" ? "light" : theme} aria-hidden="true">
+                  <span className="factory-settings__theme-preview" data-preview-theme={theme === "system" ? "graphite" : theme} aria-hidden="true">
                     <ThemePreviewSketch />
                     {/* Match system shows both palettes, split on a diagonal. */}
                     {theme === "system" && <span className="factory-settings__theme-preview factory-settings__theme-preview--half" data-preview-theme="dark">
@@ -514,7 +515,7 @@ function FactoryWorkspaceSettingsView({
                   </span>
                 </label>)}
               </div>
-              <p className="factory-settings__theme-note">Changes apply immediately across all projects.</p>
+              <p className="factory-settings__theme-note">Graphite is the default. Your choice applies immediately to all projects on this device.</p>
             </section>
             </div>
           )}

@@ -48,10 +48,15 @@ export default function FactoryLiveAgents({
     setExpandedAgentId(undefined);
   }, [deliverySummary?.agentId, outputRevision, workingAttemptRevision]);
 
+  const [folded, setFolded] = useState(false);
   return (
     <section className="factory-rail__agents" aria-labelledby="live-agents-title">
-      <h2 id="live-agents-title">Agents</h2>
-      <ul>
+      <h2 id="live-agents-title">
+        <button type="button" aria-expanded={!folded} aria-controls="workspace-agent-list" onClick={() => setFolded(!folded)}>
+          Agents <span aria-hidden="true">{agents.length}</span><FactoryIcon name="chevronDown" size={14} />
+        </button>
+      </h2>
+      <ul id="workspace-agent-list" hidden={!compact && folded}>
         {shown.map((entry) => {
           const waiting = entry.tasks.some(permissionTool);
           const label = projectSuspended
@@ -96,7 +101,8 @@ export default function FactoryLiveAgents({
                   />
                   <span className="factory-rail__agent-copy">
                     <strong>{entry.agent.name}</strong>
-                    {(projectSuspended || waiting) && <small>{label}</small>}
+                    {(projectSuspended || waiting || (entry.status !== "ready" && entry.status !== "idle")) &&
+                      <small data-state={projectSuspended ? "paused" : waiting ? "attention" : entry.status}>{label}</small>}
                   </span>
                 </button>
                 {canDisclose && (

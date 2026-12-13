@@ -1,5 +1,5 @@
 /** Present one immutable Git candidate and its service-recorded merge state. File counts require an explicit detail load; neither narrative text nor Output artifacts establish committed changes. ADR-343: a merged card can undo its whole request. ADR-497: or its Task, or go back to this result of its Task. */
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { GitChangeReference, GitChangesSummary, ProjectCheckRun, ProjectGitChangesPort, TaskUndoPreview } from "../core/project-git-changes.js";
 import { validateGitChangesSummary } from "../client/project-git-changes.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
@@ -30,10 +30,13 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
   // ADR-344: the result's check output, loaded on request and fenced to this card's identity and recorded run.
   const [checkOutput, setCheckOutput] = useState<{ readonly key: string; readonly run?: ProjectCheckRun; readonly error?: string }>();
   const fileListId = useId();
+  const checksId = useId();
+  const actionsRef = useRef<HTMLElement>(null);
+  const [disclosure, setDisclosure] = useState<{ key: string; open: boolean }>();
 
   useEffect(() => {
     const abort = new AbortController();
-    setState({ key }); setRows(3); setCopy("idle");
+    setState({ key }); setRows(3); setOpen(true); setCopy("idle");
     if (load?.key !== key) {
       if (load !== undefined) setLoad(undefined);
       return () => abort.abort();
@@ -133,6 +136,11 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
   const laterMerges = change.laterMerges ?? 0;
 
   const checksKey = JSON.stringify([key, change.checks?.status, change.checks?.recordedAt]);
+  // A completed run needs a line. Make a newly failed run visible even if a previous one was collapsed.
+  const showChecks = disclosure?.key === checksKey ? disclosure.open : change.checks?.status === "failed";
+  const showUndo = canUndo || canUndoTask;
+  const outcome = undoneCommit !== undefined || revertedCommit !== undefined ? "undone" : undoing || taskUndoing ? "undoing" : change.status;
+  const loading = load?.key === key && data === undefined && !error;
   const output = checkOutput?.key === checksKey ? checkOutput : undefined;
   /** Load each check's command and the end of its output for this result. */
   const showCheckOutput = async () => {
@@ -150,39 +158,100 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     catch { setCopy("failed"); }
   };
   return <section className="git-changes-card" aria-label={`Git changes ${change.commitSha.slice(0, 8)}`}>
-    <header><strong>Changes</strong><span className="git-changes-card__status"
-      data-status={undoneCommit !== undefined || revertedCommit !== undefined ? "undone" : undoing || taskUndoing ? "undoing" : change.status}>{status}</span></header>
+    <header>
+      <strong>Changes</strong>
+      <span className="git-changes-card__status" data-status={outcome}>
+        <FactoryIcon name={outcome === "integrated" ? "check" : outcome === "blocked" ? "x" : outcome === "undone" ? "arrowLeft" : "clock"} size={14} />
+        <bdi>{status}</bdi>
+      </span>
+    </header>
     <dl className="git-changes-card__attribution">
-      <dt>Submitted by</dt><dd title={change.agentId}><bdi>{authorName ?? change.agentId}</bdi></dd>
-      <dt>Task</dt><dd title={change.workItemId}>
+      <div><dt>Submitted by</dt><dd title={change.agentId}><bdi>{authorName ?? change.agentId}</bdi></dd></div>
+      <div><dt>Task</dt><dd title={change.workItemId}>
         <bdi>{taskKey ?? taskTitle ?? change.workItemId}</bdi>
         {taskKey && taskTitle && <> · <bdi>{taskTitle}</bdi></>}
-      </dd>
+      </dd></div>
     </dl>
     {change.status === "blocked" && <div className="git-changes-card__blocked">
       <p>{blockedExplanation(change)}</p>
-      {change.mergeReasonCode !== undefined && <details><summary>Details</summary><code>{change.mergeReasonCode}</code></details>}
+      {change.mergeReasonCode !== undefined && <details><summary>Error code</summary><code>{change.mergeReasonCode}</code></details>}
     </div>}
     {change.checks !== undefined && <div className="git-changes-card__checks" data-status={change.checks.status}>
-      <p><strong>{checksSummary(change.checks)}</strong>{change.checks.held === true
-        ? " These changes are held and have not merged." : ""}</p>
-      <ul>{change.checks.results.map((check) => <li key={check.name} data-status={check.status}>
-        <span>{check.name}</span><span className="git-changes-card__check-status">{checkStatus(check)}</span>
-      </li>)}</ul>
-      {client?.readChecks !== undefined && (change.checks.status === "passed" || change.checks.status === "failed") && output?.run === undefined &&
-        <button type="button" className="git-changes-card__more" disabled={output !== undefined && output.error === undefined}
-          onClick={() => void showCheckOutput()}>{output?.error === undefined ? "Show check output" : "Retry check output"}</button>}
-      {output?.error !== undefined && <p role="alert">{output.error}</p>}
-      {output?.run !== undefined && <div className="git-changes-card__check-output">
-        {output.run.checks.map((check) => <details key={check.name} open={check.status !== "passed" && check.status !== "skipped"}>
-          <summary>{check.name}: {checkStatus(check)}{check.durationMs === undefined ? "" : ` · ${Math.max(1, Math.round(check.durationMs / 1000))} s`}</summary>
-          {check.command !== undefined && <code className="git-changes-card__check-command">{check.command}</code>}
-          {check.reasonCode !== undefined && <p>{checkReason(check.reasonCode)} <code>{check.reasonCode}</code></p>}
-          {check.output !== undefined ? <pre>{check.outputTruncated ? "…\n" : ""}{check.output}</pre>
-            : check.reasonCode === undefined && <p>{check.status === "skipped" ? "Not run, because an earlier check did not pass." : "No output."}</p>}
-        </details>)}
-      </div>}
+      <p><button type="button" className="git-changes-card__check-toggle" aria-controls={checksId} aria-expanded={showChecks}
+        onClick={() => setDisclosure({ key: checksKey, open: !showChecks })}>
+        <FactoryIcon name="chevronDown" size={14} /><strong>{checksSummary(change.checks)}</strong>
+      </button>{change.checks.held === true ? " These changes are held and have not merged." : ""}</p>
+      <div id={checksId} hidden={!showChecks}>
+        <ul>{change.checks.results.map((check) => <li key={check.name} data-status={check.status}>
+          <span>{check.name}</span><span className="git-changes-card__check-status">{checkStatus(check)}</span>
+        </li>)}</ul>
+        {client?.readChecks !== undefined && (change.checks.status === "passed" || change.checks.status === "failed") && output?.run === undefined &&
+          <button type="button" className="git-changes-card__more" disabled={output !== undefined && output.error === undefined}
+            onClick={() => void showCheckOutput()}>{output?.error === undefined ? "Show check output" : "Retry check output"}</button>}
+        {output?.error !== undefined && <p role="alert">{output.error}</p>}
+        {output?.run !== undefined && <div className="git-changes-card__check-output">
+          {output.run.checks.map((check) => <details key={check.name} open={check.status !== "passed" && check.status !== "skipped"}>
+            <summary>{check.name}: {checkStatus(check)}{check.durationMs === undefined ? "" : ` · ${Math.max(1, Math.round(check.durationMs / 1000))} s`}</summary>
+            {check.command !== undefined && <code className="git-changes-card__check-command">{check.command}</code>}
+            {check.reasonCode !== undefined && <p>{checkReason(check.reasonCode)} <code>{check.reasonCode}</code></p>}
+            {check.output !== undefined ? <pre>{check.outputTruncated ? "…\n" : ""}{check.output}</pre>
+              : check.reasonCode === undefined && <p>{check.status === "skipped" ? "Not run, because an earlier check did not pass." : "No output."}</p>}
+          </details>)}
+        </div>}
+      </div>
     </div>}
+    <footer>
+      <button type="button" className="git-changes-card__summary" disabled={client === undefined && !data}
+        aria-expanded={!!data && open} aria-controls={fileListId} aria-disabled={loading} aria-busy={loading}
+        onClick={() => { if (data) setOpen(value => !value); else if (!loading) loadChanges(); }}>
+        <FactoryIcon name="chevronDown" size={14} />
+        {data ? <>
+          <span>{data.filesChanged} {data.filesChanged === 1 ? "file" : "files"} changed</span>
+          <span className="git-changes-card__added" aria-label={`${data.additions} lines added`}>+{data.additions}</span>
+          <span className="git-changes-card__removed" aria-label={`${data.deletions} lines removed`}>−{data.deletions}</span>
+        </> : loading ? "Loading changes…" : error ? "Retry changes" : "Show changed files"}
+      </button>
+      <button type="button" className="git-changes-card__review" disabled={client === undefined || onReview === undefined}
+        onClick={() => onReview?.(change)}><FactoryIcon name="code" size={15} />Review changes</button>
+      <details key={key} className="git-changes-card__metadata">
+        <summary ref={actionsRef}>{showUndo ? "Details & undo" : "Details"}<FactoryIcon name="chevronDown" size={14} /></summary>
+        <div className="git-changes-card__destination">
+          <span>Submitted changes: <bdi>{branch}</bdi> · <code title={change.commitSha}>{change.commitSha.slice(0, 8)}</code></span>
+          <time className="git-changes-card__asof" dateTime={change.statusRecordedAt}>Recorded {new Date(change.statusRecordedAt).toLocaleString()}</time>
+          <button type="button" className="git-changes-card__copy" title="Copy full candidate, commit and branch identifiers" onClick={() => void copyIdentifiers()}>
+            <FactoryIcon name="copy" size={14} />{copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy identifiers"}
+          </button>
+        </div>
+        {showUndo && !choosingTaskAction && local?.phase !== "confirming" && <div className="git-changes-card__undo-actions">
+          {canUndo && change.requestId !== undefined && <button type="button" className="git-changes-card__undo-button"
+            title="Reverse every merge of this request with one new commit"
+            onClick={() => setUndo({ key, requestId: change.requestId!, phase: "confirming" })}>{undoReason === undefined ? "Undo request" : "Try undo again"}</button>}
+          {canUndoTask && <button type="button" className="git-changes-card__undo-button"
+            title="Reverse this Task's merges with one new commit"
+            onClick={() => startTaskAction("undoTask")}>Undo Task</button>}
+          {canGoBack && <button type="button" className="git-changes-card__undo-button"
+            title="Keep this result and reverse this Task's later merges with one new commit"
+            onClick={() => startTaskAction("goBack")}>Go back to this result</button>}
+        </div>}
+      </details>
+    </footer>
+    {error && <p role="alert" className="git-changes-card__error">{error}</p>}
+    <div id={fileListId} hidden={!data || !open} className="git-changes-card__files">
+      {data && <>
+        {data.binaryFiles > 0 && <p className="git-changes-card__binary">{data.binaryFiles} binary {data.binaryFiles === 1 ? "file" : "files"}. Line counts cover text changes.</p>}
+        <ul>{data.files.slice(0, rows).map((file) => <li key={file.path}>
+          <button type="button" disabled={onReview === undefined} title={file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`}
+            aria-label={`Review ${file.path}`} onClick={() => onReview?.(change, file.path)}>
+            <FactoryIcon name="file" size={15} /><code><bdi>{file.path}</bdi></code>
+            <span className="git-changes-card__file-status">{file.status === "typeChanged" ? "type changed" : file.status}</span>
+            {file.binary ? <span>Binary</span> : <span className="git-changes-card__file-counts"><span className="git-changes-card__added">+{file.additions}</span> <span className="git-changes-card__removed">−{file.deletions}</span></span>}
+          </button>
+          {file.previousPath !== undefined && <small>Renamed from <bdi>{file.previousPath}</bdi></small>}
+        </li>)}</ul>
+        {rows < data.files.length && <button type="button" className="git-changes-card__more" onClick={() => setRows((value) => value + 200)}>Show more files</button>}
+        {rows > 3 && <button type="button" className="git-changes-card__more" onClick={() => setRows(3)}>Show fewer files</button>}
+      </>}
+    </div>
     {undoneCommit !== undefined && <p className="git-changes-card__undo" role="status">
       This request was undone in commit <code title={undoneCommit}>{undoneCommit.slice(0, 8)}</code>. History keeps both the merge and the undo.
     </p>}
@@ -196,7 +265,7 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     {taskUndoing && undoneCommit === undefined && <p className="git-changes-card__undo" role="status">Undoing this Task's merges…</p>}
     {task?.phase === "previewing" && <div className="git-changes-card__undo">
       <p role="status">Checking which files would change…</p>
-      <button type="button" className="git-changes-card__undo-cancel" onClick={() => setTaskAction(undefined)}>Cancel</button>
+      <button type="button" className="git-changes-card__undo-cancel" autoFocus onClick={() => { setTaskAction(undefined); actionsRef.current?.focus(); }}>Cancel</button>
     </div>}
     {task?.phase === "confirming" && <div className="git-changes-card__undo" role="group"
       aria-label={task.kind === "undoTask" ? "Undo this Task" : "Go back to this result"}>
@@ -214,9 +283,9 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
           {task.preview.taskCount > task.preview.tasks.length && <p>Showing the first {task.preview.tasks.length} Tasks.</p>}
         </>}
       </div>}
-      <button type="button" className="git-changes-card__undo-confirm" onClick={() => void confirmTaskAction(task.kind)}>
+      <button type="button" className="git-changes-card__undo-confirm" onClick={() => { actionsRef.current?.focus(); void confirmTaskAction(task.kind); }}>
         {task.kind === "undoTask" ? "Undo Task" : "Go back"}</button>
-      <button type="button" className="git-changes-card__undo-cancel" onClick={() => setTaskAction(undefined)}>Cancel</button>
+      <button type="button" className="git-changes-card__undo-cancel" autoFocus onClick={() => { setTaskAction(undefined); actionsRef.current?.focus(); }}>Cancel</button>
     </div>}
     {taskReason !== undefined && !choosingTaskAction && <div className="git-changes-card__undo git-changes-card__undo--blocked" role="alert">
       <p>{taskUndoExplanation(taskReason)}</p>
@@ -226,55 +295,13 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
     {local?.phase === "confirming" && <div className="git-changes-card__undo" role="group" aria-label="Undo this request">
       <p>Undo this request? Orchestra adds one commit that reverses every merge of this request's changes on the project branch.
         History keeps the merges, and the request's Tasks stay as they are.</p>
-      <button type="button" className="git-changes-card__undo-confirm" onClick={() => void confirmUndo()}>Undo request</button>
-      <button type="button" className="git-changes-card__undo-cancel" onClick={() => setUndo(undefined)}>Cancel</button>
+      <button type="button" className="git-changes-card__undo-confirm" onClick={() => { actionsRef.current?.focus(); void confirmUndo(); }}>Undo request</button>
+      <button type="button" className="git-changes-card__undo-cancel" autoFocus onClick={() => { setUndo(undefined); actionsRef.current?.focus(); }}>Cancel</button>
     </div>}
     {undoReason !== undefined && local?.phase !== "confirming" && <div className="git-changes-card__undo git-changes-card__undo--blocked" role="alert">
       <p>{undoExplanation(undoReason)}</p>
       <details><summary>Details</summary><code>{undoReason}</code></details>
     </div>}
-    {data === undefined ? load?.key !== key ? <button type="button" className="git-changes-card__summary" disabled={client === undefined} onClick={loadChanges}>Show changed files</button>
-      : error === undefined ? <p role="status">Loading changes…</p> : <div role="alert" className="git-changes-card__error">
-      <p>{error}</p>{client !== undefined && <button type="button" onClick={loadChanges}>Retry changes</button>}
-    </div> : <>
-      <button type="button" className="git-changes-card__summary" aria-expanded={open} aria-controls={fileListId} onClick={() => setOpen((value) => !value)}>
-        <span>{data.filesChanged} {data.filesChanged === 1 ? "file" : "files"} changed</span>
-        <span className="git-changes-card__added" aria-label={`${data.additions} lines added`}>+{data.additions}</span>
-        <span className="git-changes-card__removed" aria-label={`${data.deletions} lines removed`}>−{data.deletions}</span>
-        <FactoryIcon name="chevronDown" size={14} />
-      </button>
-      {data.binaryFiles > 0 && <p className="git-changes-card__binary">{data.binaryFiles} binary {data.binaryFiles === 1 ? "file" : "files"}; line counts cover text changes.</p>}
-      <div id={fileListId} hidden={!open} className="git-changes-card__files">
-        <ul>{data.files.slice(0, rows).map((file) => <li key={file.path}>
-          <button type="button" disabled={onReview === undefined} title={file.previousPath === undefined ? file.path : `${file.previousPath} → ${file.path}`}
-            aria-label={`Review ${file.path}`} onClick={() => onReview?.(change, file.path)}>
-            <FactoryIcon name="file" size={15} /><code><bdi>{file.path}</bdi></code>
-            <span className="git-changes-card__file-status">{file.status === "typeChanged" ? "type changed" : file.status}</span>
-            {file.binary ? <span>Binary</span> : <span className="git-changes-card__file-counts"><span className="git-changes-card__added">+{file.additions}</span> <span className="git-changes-card__removed">−{file.deletions}</span></span>}
-          </button>
-          {file.previousPath !== undefined && <small>Renamed from <bdi>{file.previousPath}</bdi></small>}
-        </li>)}</ul>
-        {rows < data.files.length && <button type="button" className="git-changes-card__more" onClick={() => setRows((value) => value + 200)}>Show more files</button>}
-        {rows > 3 && <button type="button" className="git-changes-card__more" onClick={() => setRows(3)}>Show fewer files</button>}
-      </div>
-    </>}
-    <div className="git-changes-card__destination">
-      <span>Submitted changes: <bdi>{branch}</bdi> · <code title={change.commitSha}>{change.commitSha.slice(0, 8)}</code></span>
-    </div>
-    <footer>
-      <button type="button" className="git-changes-card__review" disabled={client === undefined || onReview === undefined} onClick={() => onReview?.(change)}><FactoryIcon name="code" size={15} />Review changes</button>
-      {canUndo && !choosingTaskAction && local?.phase !== "confirming" && change.requestId !== undefined && <button type="button" className="git-changes-card__undo-button"
-        title="Reverse every merge of this request with one new commit"
-        onClick={() => setUndo({ key, requestId: change.requestId!, phase: "confirming" })}>{undoReason === undefined ? "Undo request" : "Try undo again"}</button>}
-      {canUndoTask && !choosingTaskAction && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
-        title="Reverse this Task's merges with one new commit"
-        onClick={() => startTaskAction("undoTask")}>Undo Task</button>}
-      {canGoBack && !choosingTaskAction && local?.phase !== "confirming" && <button type="button" className="git-changes-card__undo-button"
-        title="Keep this result and reverse this Task's later merges with one new commit"
-        onClick={() => startTaskAction("goBack")}>Go back to this result</button>}
-      <button type="button" className="git-changes-card__copy" title="Copy full candidate, commit and branch identifiers" onClick={() => void copyIdentifiers()}>{copy === "copied" ? "Copied" : copy === "failed" ? "Copy failed" : "Copy identifiers"}</button>
-    </footer>
-    <time className="git-changes-card__asof" dateTime={change.statusRecordedAt}>Recorded {new Date(change.statusRecordedAt).toLocaleString()}</time>
   </section>;
 }
 

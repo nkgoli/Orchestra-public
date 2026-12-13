@@ -8,6 +8,7 @@ import { resolveShellPorts } from "./shell/runtime.js";
 import { WindowChromeContext } from "./ui/window-chrome-context.js";
 import "./ui/orchestra.css";
 import "./ui/workspace-appearance.css";
+import "./ui/workspace-palettes.css";
 
 const root = document.getElementById("root");
 if (root === null) {

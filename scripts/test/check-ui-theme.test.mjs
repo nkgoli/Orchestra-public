@@ -192,8 +192,8 @@ test("P10UX-24/31: native bubble inputs, bounded dialogs, and pane-local layout 
       assert.equal(styleOf('[role="option"]').color, rgb(values["--o-ink"]), `${theme}: readable mention choices`);
       const send = document.querySelector('button[type="submit"]');
       assert.equal(getComputedStyle(send).display, "inline-flex");
-      assert.equal(getComputedStyle(send).backgroundColor, rgb(values["--o-reading-ink"]), `${theme}: enabled Send`);
-      assert.equal(getComputedStyle(send).color, rgb(values["--o-reading-bg"]));
+      assert.equal(getComputedStyle(send).backgroundColor, rgb(values["--o-accent"]), `${theme}: enabled Send`);
+      assert.equal(getComputedStyle(send).color, rgb(values["--o-bg"]));
       send.disabled = true;
       assert.equal(getComputedStyle(send).backgroundColor, rgb(values["--o-surface-soft"]), `${theme}: disabled Send`);
       assert.equal(getComputedStyle(send).color, rgb(values["--o-ink-muted"]));
@@ -302,15 +302,45 @@ test("P10UX-24/31: native bubble inputs, bounded dialogs, and pane-local layout 
   assert.match(css, /@media \(pointer: coarse\)\s*\{\s*[^{}]*\.application-menu-bar__popup > button\s*(?:,\s*[^{}]+)?\{[^}]*min-height:\s*44px;/u);
 });
 
-test("the approved professional editor workspace passes", () => {
+const graphiteRoot = `:root {
+  color-scheme: only light;
+  --o-bg: #ffffff;
+  --o-ink: #20211f;
+  --o-accent: #292a27;
+  --o-focus: #52564f;
+}`;
+
+test("UI-157: desktop loads the Graphite sidebar and Paper reading styles after shared workspace rules", () => {
+  const entry = readFileSync(new URL("../../app/src/main.tsx", import.meta.url), "utf8");
+  assert.match(entry, /import "\.\/ui\/workspace-appearance\.css";\s*import "\.\/ui\/workspace-palettes\.css";/u);
+  const palettes = readFileSync(new URL("../../app/src/ui/workspace-palettes.css", import.meta.url), "utf8");
+  assert.match(palettes, /:root\[data-palette="graphite"\]\s*\{[^}]*--graphite-rail:\s*#242523;[^}]*\.factory-rail\s*\{\s*background:\s*var\(--graphite-rail\);/u);
+  assert.match(palettes, /:root\[data-palette="paper"\]\s*\{[^}]*--o-reading-bg:\s*#fcfaf5;/u);
+  assert.match(palettes, /\.factory-message:not\(\.factory-message--human\) \.conversation-markdown\s*\{[^}]*var\(--o-font-reading\)/u);
+});
+
+test("Graphite defaults cannot be supplied by a swatch or another palette", () => {
+  for (const [name, value, wrong] of [
+    ["color-scheme", "only light", "dark"],
+    ["--o-bg", "#ffffff", "#fafafa"],
+    ["--o-ink", "#20211f", "#aabbcc"],
+    ["--o-accent", "#292a27", "#0969da"],
+    ["--o-focus", "#52564f", "#292a27"],
+  ]) {
+    const changed = graphiteRoot.replace(value, wrong);
+    const failures = inspectWorkspaceTheme(`
+      ${changed}
+      :root[data-palette="paper"] { ${name}: ${value}; }
+      .preview { ${name}: ${value}; }
+    `);
+    assert.ok(failures.includes(`Graphite requires ${value} for ${name} in the default palette.`));
+  }
+});
+
+test("the approved Graphite workspace passes", () => {
   assert.deepEqual(
     inspectWorkspaceTheme(`
-      :root {
-        color-scheme: only light;
-        --o-bg: #ffffff;
-        --o-accent: #0969da;
-        --o-ink: #202124;
-      }
+      ${graphiteRoot}
       :root[data-theme="dark"] {
         color-scheme: dark;
         --o-bg: #1b1e19;
@@ -589,11 +619,7 @@ test("an incomplete agent lifecycle palette fails", () => {
 
 test("unbounded primary live-output surfaces fail", () => {
   const failures = inspectWorkspaceTheme(`
-    :root {
-      color-scheme: only light;
-      --o-bg: #ffffff;
-      --o-accent: #0969da;
-    }
+    ${graphiteRoot}
     .factory-rail {
       height: 100%;
       margin: 0;
@@ -629,11 +655,7 @@ test("unbounded primary live-output surfaces fail", () => {
 
 test("a floating navigation rail fails", () => {
   const failures = inspectWorkspaceTheme(`
-    :root {
-      color-scheme: only light;
-      --o-bg: #ffffff;
-      --o-accent: #0969da;
-    }
+    ${graphiteRoot}
     .factory-rail {
       height: calc(100% - 16px);
       margin: 8px;
@@ -682,7 +704,7 @@ test("the former playful accent and floating panels fail", () => {
   `);
   assert.ok(
     failures.includes(
-      "The professional editor accent must remain the restrained action blue.",
+      "Graphite requires #292a27 for --o-accent in the default palette.",
     ),
   );
   assert.ok(
@@ -699,11 +721,7 @@ test("the former playful accent and floating panels fail", () => {
 
 test("a purple floating startup shell fails", () => {
   const failures = inspectWorkspaceTheme(`
-    :root {
-      color-scheme: only light;
-      --o-bg: #ffffff;
-      --o-accent: #0969da;
-    }
+    ${graphiteRoot}
     .service-startup {
       color: #292534;
       background: #f7f4fb;
@@ -719,18 +737,14 @@ test("a purple floating startup shell fails", () => {
   `);
   assert.ok(
     failures.includes(
-      "The startup shell must use neutral editor surfaces with only the restrained action-blue accent.",
+      "The startup shell must use the editor surface and accent tokens.",
     ),
   );
 });
 
 test("boxed conversation and live-output streams fail", () => {
   const failures = inspectWorkspaceTheme(`
-    :root {
-      color-scheme: only light;
-      --o-bg: #ffffff;
-      --o-accent: #0969da;
-    }
+    ${graphiteRoot}
     :root[data-theme="dark"] {
       color-scheme: dark;
       --o-bg: #1b1e19;
@@ -793,13 +807,7 @@ test("boxed conversation and live-output streams fail", () => {
 });
 
 test("a flattened human message fails", () => {
-  const failures = inspectWorkspaceTheme(`
-    :root {
-      color-scheme: only light;
-      --o-bg: #ffffff;
-      --o-accent: #0969da;
-    }
-  `);
+  const failures = inspectWorkspaceTheme(graphiteRoot);
   assert.ok(
     failures.includes(
       "Human Project Chat turns must retain their restrained light and dark message bubble.",

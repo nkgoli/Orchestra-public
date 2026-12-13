@@ -3,10 +3,58 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { REVIEW_CATEGORIES, type ReviewAsset, type ReviewCandidate, type ReviewKind, type ReviewLibrary, type ReviewStyle,
   type ReviewRevision, type ReviewSelection, type ReviewSource } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
+import { FactoryIcon } from "./FactoryWorkspaceShared.js";
+import "./asset-library.css";
 import { approvalMessage, categories, type SaveReview } from "./ArtifactReviewPanel.js";
 
 const StudioCover = lazy(() => import("./StudioCover.js"));
 const kinds: Record<ReviewKind, string> = { studio: "Studio", image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
+
+const glyphs: Record<ReviewKind, string> = {
+  image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M15 8a1 1 0 1 1 2 0 1 1 0 1 1-2 0",
+  audio: "M3 10v4M7 6v12M12 3v18M17 7v10M21 10v4",
+  video: "M4 4h16v16H4zM10 8l6 4-6 4Z",
+  model3d: "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
+  studio: "M3 5q4-2 9 1 5-3 9-1v14q-4-2-9 1-5-3-9-1zM12 6v14",
+};
+
+function AssetIcon({ kind, size }: { kind: ReviewKind; size: number }) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.7"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={glyphs[kind]} /></svg>;
+}
+
+const examples = [
+  ["image", "Artwork", "Illustrate a snowy village at dusk with amber windows and blue shadows."],
+  ["audio", "Sound", "Make a soft two-note bell chime for a new message. Keep it under two seconds."],
+  ["video", "Video", "Make a 20-second introduction to this project with three scenes and captions."],
+  ["model3d", "3D model", "Build a low-poly lantern with a brass handle and frosted glass. Show the model from all sides."],
+  ["studio", "Studio lesson", "Teach equal sharing with a worked example and three interactive practice questions."],
+] as const;
+const briefLimit = 1600;
+
+function AssetBrief({ value, change, submit }: {
+  value: string; change: (text: string) => void; submit: (text: string) => Promise<void>;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  return <form className="ar-brief" onSubmit={e => { e.preventDefault(); if (value.trim()) void submit(value.trim()); }}>
+    <h2>What would you like to create?</h2>
+    <p>Describe your idea or start with an example. Review the result here before it goes into your project.</p>
+    <div className="ar-row ar-examples" role="group" aria-label="Add an example to your brief">
+      {examples.map(([kind, label, example]) => {
+        // Switch examples freely until the user adds their own wording. Always preserve those edits.
+        const next = !value || examples.some(([,, text]) => text === value) ? example : value + "\n" + example;
+        return <button key={label} type="button" disabled={next.length > briefLimit} title={example} data-current={value === example || undefined}
+          onClick={() => { change(next); field.current?.focus(); }}><AssetIcon kind={kind} size={16} />{label}</button>;
+      })}
+    </div>
+    <textarea ref={field} rows={4} aria-label="Asset brief" placeholder="Describe the subject, style and how you’ll use it…"
+      value={value} maxLength={briefLimit} onChange={e => change(e.target.value)} />
+    <div className="ar-row ar-brief__footer">
+      <small>Creation tools are in Settings → MCP.</small>
+      <button type="submit" className="ar-primary" disabled={!value.trim()}>Ask the Manager</button>
+    </div>
+  </form>;
+}
 
 function StyleForm({ style, save }: { style?: ReviewStyle; save: SaveReview }) {
   const [visual, setVisual] = useState(style?.visual ?? "");
@@ -103,19 +151,15 @@ function Thumbnail({ file, client, queue }: {
     observer.observe(element.current);
     return () => { disposed = true; observer.disconnect(); release(); };
   }, [client, key, path, queue]);
-  if (reviewFormat(file.path)?.kind === "studio") return <Suspense fallback={<span className="ar-thumb">Studio recipe</span>}>
+  const format = reviewFormat(file.path);
+  if (format?.kind === "studio") return <Suspense fallback={<span className="ar-thumb">Studio recipe</span>}>
     <StudioCover file={file} client={client} queue={queue} />
   </Suspense>;
   return <span className="ar-thumb" ref={element}>
     <canvas ref={canvas} aria-hidden="true" hidden={!ready} width={0} height={0} />
     {!ready && <span className="ar-media-tag">
-    {reviewFormat(file.path)?.kind === "audio" && <svg viewBox="0 0 40 32" width="40" height="32" aria-hidden="true">
-      <path d="M4 12v8M12 6v20M20 2v28M28 9v14M36 13v6" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-    </svg>}
-    {reviewFormat(file.path)?.kind === "video" && <svg viewBox="0 0 40 32" width="40" height="32" aria-hidden="true">
-      <path d="M10 2 33 16 10 30Z" fill="currentColor" />
-    </svg>}
-    {file.path.split(".").at(-1)?.toUpperCase()}</span>}</span>;
+      {format && <AssetIcon kind={format.kind} size={32} />}
+      {file.path.split(".").at(-1)?.toUpperCase()}</span>}</span>;
 }
 
 /** Select the latest draft explicitly for each asset. A refresh never shifts a pending selection to a different revision. */
@@ -130,8 +174,31 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
   const [creating, setCreating] = useState(false);
   const [brief, setBrief] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const visible = library.assets.filter(asset => (!kind || asset.kind === kind) && (!category || asset.category === category));
-  const incoming = library.candidates.filter(file => !kind || reviewFormat(file.path)?.kind === kind);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
+  const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
+  // Search only the delivered metadata. Studio recipes and other previews stay on the visible-only queue.
+  const matches = (title: string, file: ReviewSource) => {
+    if (!terms.length) return true;
+    const text = [title, file.path, file.workItemId].join(" ").toLowerCase();
+    return terms.every(term => text.includes(term));
+  };
+  const visible = library.assets.flatMap(asset => {
+    if (status === "incoming" || (kind && asset.kind !== kind) || (category && asset.category !== category)) return [];
+    // The approved revision can be older than the latest draft. Show and open the same exact version.
+    const revision = status === "approved" ? asset.revisions.find(r => r.revision === asset.approvedRevision) : asset.revisions.at(-1);
+    if (!revision || !matches(asset.name, revision)) return [];
+    const approved = asset.approvedRevision === revision.revision;
+    const rejected = asset.rejectedRevisions?.includes(revision.revision);
+    if ((status === "draft" && (approved || rejected)) || (status === "rejected" && !rejected)) return [];
+    return [{ asset, revision, approved, rejected }];
+  });
+  const incoming = (status && status !== "incoming") || category ? [] :
+    library.candidates.filter(file => (!kind || reviewFormat(file.path)?.kind === kind) && matches(file.title, file));
+  const filtered = !!(kind || category || status || query);
+  const reset = () => { setKind(""); setCategory(""); setStatus(""); setQuery(""); searchField.current?.focus(); };
+  const hidden = selected.filter(s => !visible.some(v => v.asset.id === s.assetId && v.revision.revision === s.revision)).length;
   const title = (s: ReviewSelection) => library.assets.find(a => a.id === s.assetId)?.name + " v" + s.revision;
   const choose = (asset: ReviewAsset, revision: number) => {
     setConfirm(false);
@@ -140,35 +207,56 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
   };
   const empty = !library.candidates.length && !library.assets.length;
   return <div className="ar-library">
-    <div className="ar-row">
+    <div className="ar-row ar-library__header">
       <h2>Project library</h2>
+      {!empty && <small role="status">{visible.length} saved · {incoming.length} incoming</small>}
       <span className="ar-grow" />
-      {!!library.assets.length && <select aria-label="Asset category" value={category} onChange={e => setCategory(e.target.value)}>
-        <option value="">All categories</option>
-        {REVIEW_CATEGORIES.map(value => <option value={value} key={value}>{categories[value]}</option>)}
-      </select>}
-      {!empty && <button type="button" onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "New asset"}</button>}
+      {!empty && <button type="button" className={creating ? undefined : "ar-primary"} aria-expanded={creating}
+        onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "New asset"}</button>}
     </div>
+    {(creating || empty) && <AssetBrief value={brief} change={setBrief} submit={async value => {
+      if (await request(value)) { setBrief(""); setCreating(false); }
+    }} />}
     <StyleForm key={JSON.stringify(library.style)} style={library.style} save={save} />
-    {!empty && <div role="group" aria-label="Filter by type" className="ar-row ar-filters">
-      <button type="button" aria-pressed={!kind} onClick={() => setKind("")}>All</button>
-      {(Object.keys(kinds) as ReviewKind[]).map(key => <button type="button" key={key}
-        aria-pressed={key === kind} onClick={() => setKind(key)}>{kinds[key]}</button>)}
-    </div>}
-    {(creating || empty) && <form className="ar-brief" onSubmit={async e => {
-      e.preventDefault();
-      if (brief.trim() && await request(brief.trim())) { setBrief(""); setCreating(false); }
-    }}>
-      <h2>What would you like to create?</h2>
-      <p>Ask for artwork, audio, video, 3D models or a Studio creation. Review the result here before using it in your project.</p>
-      <textarea rows={3} aria-label="Asset brief" placeholder="A snowy village with warmly lit cottages and a soft bell chime…"
-        value={brief} maxLength={1600} onChange={e => setBrief(e.target.value)} />
-      <button className="ar-primary" disabled={!brief.trim()}>Ask the Manager</button>
-      <small>Enable creation tools in Settings → MCP. Review media files and editable Studio recipes here.</small>
-    </form>}
+    {!empty && <>
+      <div className="ar-row ar-find">
+        <label className="ar-search">
+          <FactoryIcon name="search" size={16} />
+          <input type="search" ref={searchField} placeholder="Find by asset name, Task title or path"
+            aria-label="Search by asset name, Task title or path" value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Escape" && query && !e.nativeEvent.isComposing) {
+                e.preventDefault(); e.stopPropagation(); setQuery("");
+              }
+            }} />
+        </label>
+        {!!library.assets.length && <>
+          <select aria-label="Review status" value={status} onChange={e => {
+            setStatus(e.target.value);
+            if (e.target.value === "incoming") setCategory("");
+          }}>
+            <option value="">All statuses</option>
+            <option value="incoming">From Task Output</option>
+            <option value="draft">Ready for review</option>
+            <option value="approved">Approved versions</option>
+            <option value="rejected">Rejected drafts</option>
+          </select>
+          {status !== "incoming" && <select aria-label="Asset category" value={category} onChange={e => setCategory(e.target.value)}>
+            <option value="">All categories</option>
+            {REVIEW_CATEGORIES.map(value => <option value={value} key={value}>{categories[value]}</option>)}
+          </select>}
+        </>}
+        {filtered && <button type="button" onClick={reset}>Reset filters</button>}
+      </div>
+      <div role="group" aria-label="Filter by type" className="ar-row ar-filters">
+        <button type="button" aria-pressed={!kind} onClick={() => setKind("")}>All</button>
+        {(Object.keys(kinds) as ReviewKind[]).map(key => <button type="button" key={key}
+          aria-pressed={key === kind} onClick={() => setKind(key)}>{kinds[key]}</button>)}
+      </div>
+    </>}
     {!!selected.length && <div className="ar-batch">
       <div className="ar-row">
-        <strong>{selected.length} selected</strong>
+        <strong>{selected.length} selected{hidden > 0 && " · " + hidden + " hidden by filters"}</strong>
         <button type="button" onClick={() => { setSelected([]); setConfirm(false); }}>Clear</button>
         <button type="button" className="ar-primary" onClick={async () => {
           if (!confirm) { setConfirm(true); return; }
@@ -180,22 +268,19 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
         {selected.some(s => library.assets.some(a => a.id === s.assetId && a.kind === "studio")) &&
           " Studio approval covers only the editable recipe."}</p>}
     </div>}
-    {!empty && !visible.length && !incoming.length && <p>No assets match these filters.</p>}
+    {!empty && !visible.length && !incoming.length && <p className="ar-missing">No assets match these filters. Try another name or reset the filters.</p>}
     {!!visible.length && <>
       <div className="ar-gallery">
-        {visible.map(asset => {
-          const latest = asset.revisions.at(-1)!;
-          const approved = asset.approvedRevision === latest.revision;
-          const rejected = asset.rejectedRevisions?.includes(latest.revision);
+        {visible.map(({ asset, revision: latest, approved, rejected }) => {
           const chosen = selected.find(s => s.assetId === asset.id);
-          return <article className="ar-tile" key={asset.id}>
+          return <article className="ar-tile" key={asset.id} data-selected={!!chosen && !approved && !rejected || undefined}>
             <button type="button" onClick={() => open({ assetId: asset.id, revision: latest.revision })}>
               <Thumbnail file={latest} client={client} queue={queue} />
               <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}</small>
             </button>
             {approved ? <span className="ar-approved">✓ Approved</span> :
               rejected ? <span className="ar-declined">Rejected{asset.approvedRevision && " · v" + asset.approvedRevision + " in use"}</span> :
-              <label className="ar-check"><input type="checkbox" checked={!!chosen} onChange={() => choose(asset, latest.revision)} />
+              <label className="ar-check"><input type="checkbox" aria-label={"Select " + asset.name + " v" + (chosen?.revision ?? latest.revision)} checked={!!chosen} onChange={() => choose(asset, latest.revision)} />
                 {chosen ? "Selected v" + chosen.revision : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
           </article>;
         })}
