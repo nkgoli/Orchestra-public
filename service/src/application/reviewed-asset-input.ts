@@ -13,7 +13,9 @@ export async function reviewedAssetInput(
   const asset = snapshot.assets.find(item => item.id === binding.assetId);
   const source = asset?.revisions.find(item => item.revision === binding.revision);
   if (!validReviewedAssets([binding]) || !asset || snapshot.version !== binding.reviewVersion ||
-      !source || reviewedFormat(source.path) !== binding.format || source.sha256 !== binding.sha256 || (binding.purpose === "implementation" && source.revision !== asset.approvedRevision)) {
+      !source || reviewedFormat(source.path) !== binding.format || source.sha256 !== binding.sha256 ||
+      (binding.format === "studio" && source.recipe !== undefined) ||
+      (binding.purpose === "implementation" && source.revision !== asset.approvedRevision)) {
     throw new Error("REVIEWED_ASSET_BINDING_INVALID");
   }
   const file = await model(source);

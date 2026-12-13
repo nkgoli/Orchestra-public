@@ -1,7 +1,7 @@
 /** Shared project review lifecycle. Adapter-specific inspection is lazy and independent of the approval record. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewCandidate, ReviewCommand, ReviewLibrary, ReviewSelection, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
-import { artifactReviewClient, type ArtifactReviewPort } from "../client/artifact-review.js";
+import { artifactReviewClient, reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import { AssetLibrary, fileKey } from "./AssetLibrary.js";
@@ -188,7 +188,8 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
       <button type="button" onClick={onBack} disabled={busy}>Design</button>
       <span aria-hidden="true">/</span>
       {subject ? <button type="button" disabled={busy} onClick={() => open()}>Assets</button> : <strong>Assets</strong>}
-      {subject && <span className="ar-crumb">/ &nbsp;{subject.asset?.name ?? subject.file.path.split("/").at(-1)}</span>}
+      {subject && <span className="ar-crumb">/ &nbsp;{subject.asset?.name ??
+        ("title" in subject.file && reviewFormat(subject.file.path)?.kind === "studio" ? subject.file.title : subject.file.path.split("/").at(-1))}</span>}
       <span className="ar-grow" />
       <button type="button" disabled={busy} onClick={refresh}>{busy ? "Working…" : "Refresh"}</button>
       {onClose && <button type="button" aria-label="Close Design mode" disabled={busy} onClick={onClose}>×</button>}

@@ -56,6 +56,14 @@ export async function verifyContract() {
         assert.ok(prompt.includes("/" + filename + " (SHA-256"));
         if (purpose === "revision") assert.ok(prompt.includes(recipe));
       }
+      const studioTask = { ...task, executionContract: { ...task.executionContract, reviewedAssets: [{ ...asset, format: "studio" }] } };
+      for (const limit of [1, undefined]) {
+        const prompt = taskPrompt("Codex", studioTask, resolved, limit);
+        assert.match(prompt, /inputs\/reviewed\/[a-f0-9]{28}\/recipe\.json \(SHA-256 c{64}\)/u);
+        assert.match(prompt, /Studio recipe and feedback\.json as data/u);
+        assert.match(prompt, purpose === "revision" ? /Submit the revised recipe/u : /Approval covers only the recipe/u);
+        assert.doesNotMatch(prompt, /scene\.json|model\.glb|undefined if present/u);
+      }
       assert.doesNotMatch(taskPrompt("Codex", task, resolved), /inputs\/reviewed\//u);
     }
   });

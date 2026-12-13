@@ -6,6 +6,7 @@ import { RegisterAsset, ReviewPanel, type ReviewDraft, type SaveReview } from ".
 import type { BoardDraft } from "./video-storyboard.js";
 import { fileKey } from "./AssetLibrary.js";
 
+const StudioReview = lazy(() => import("./StudioReview.js"));
 const ReviewMedia = lazy(() => import("./ReviewMedia.js"));
 const AssetViewport = lazy(() => import("./AssetViewport.js"));
 type Subject = { asset: ReviewAsset; file: ReviewRevision } | { asset?: undefined; file: ReviewCandidate };
@@ -38,6 +39,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState("");
   const [ready, setReady] = useState("");
+  const [studioTitle, setStudioTitle] = useState("");
   const [retry, setRetry] = useState(0);
   const other = asset?.revisions.find(v => v.revision === compare);
   const choices = library.assets.filter(a => kind === "model3d" && a.kind === "model3d" && a.id !== asset?.id && a.approvedRevision !== undefined);
@@ -79,7 +81,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   return <div className="ar-inspector">
     <div className="ar-scene">
       <div className="ar-row ar-tools">
-        <h2>{asset?.name ?? "Incoming asset"}</h2>
+        <h2>{asset?.name ?? (kind === "studio" ? "Studio preview" : "Incoming asset")}</h2>
         {subject.asset && <>
           <select aria-label="Review version" value={subject.file.revision}
             onChange={e => open({ assetId: subject.asset.id, revision: Number(e.target.value) })}>
@@ -111,6 +113,17 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
       </div>
       {error ? <div role="alert" className="ar-warning">{error} <button type="button" onClick={() => setRetry(r => r + 1)}>Retry</button></div>
         : preview?.key !== key ? <p role="status">Loading asset…</p> :
+        kind === "studio" ? <Suspense fallback={<p role="status">Opening Studio preview…</p>}>
+          <StudioReview key={key}
+            main={{ bytes: preview.model, label: subject.asset ? "Reviewing v" + subject.file.revision : "Draft" }}
+            reference={other && preview.comparison ? { bytes: preview.comparison, label: "Reference v" + other.revision } : undefined}
+            onReady={recipe => {
+              if (current.current !== key) return;
+              setStudioTitle(recipe.arguments.title);
+              setReady(key);
+            }}
+            onError={() => { if (current.current === key) setReady(""); }} />
+        </Suspense> :
         kind !== "model3d" ? <Suspense fallback={<p role="status">Opening preview…</p>}>
           <ReviewMedia key={key} sprite={asset?.category === "sprite"}
             motion={kind === "video" && subject.asset ? { source: subject.file, assetId: subject.asset.id, assets: library.assets,
@@ -139,7 +152,8 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
     <aside aria-label="Asset review">
       {subject.asset ? <ReviewPanel asset={subject.asset} revision={subject.file} save={save} draft={draft} change={change}
         focus={setFocus} locate={setMarker} open={open} ready={ready === key} canShare={canShare} /> :
-        <RegisterAsset candidate={subject.file} assets={library.assets} open={open} save={save} />}
+        kind === "studio" && ready !== key ? <p className="ar-form">Review the recipe before saving it.</p> :
+        <RegisterAsset candidate={subject.file} studioTitle={studioTitle} assets={library.assets} open={open} save={save} />}
     </aside>
   </div>;
 }

@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseStudioRecipe, STUDIO_RECIPE_BYTES, studioFiles, studioRecipeForFile } from "../../schemas/wire/studio-recipe.mjs";
 import { createStudioTools, studioTools } from "../../integrations/acp/browser-runtime/launchers/studio/tools.mjs";
 import { renderCad } from "../../integrations/acp/browser-runtime/launchers/studio/cad.mjs";
 import { renderWorkflow, summarize } from "../../integrations/acp/browser-runtime/launchers/studio/workflow.mjs";
@@ -98,4 +99,32 @@ test("Printable mesh has closed outward faces, consistent units and real holes",
     const measured = verifyStl(files["model.stl"]);
     assert.ok(Math.abs(measured - volume) < volume * 0.002);
   }
+});
+
+test("UI-160 Studio review accepts only bounded recipes and exact export paths", () => {
+  const folder = "studio/01234567-89ab-4cde-8fab-0123456789ab/";
+  const path = folder + "recipe.json";
+  for (const name of ["recipe.json", "index.html", "dashboard.pdf", "drawing.svg", "model.stl"])
+    assert.equal(studioRecipeForFile(folder + name), path);
+  for (const other of [path + "\n", path + ".old", folder + "media.mp4", "recipe.json", "other/" + path, folder + "../recipe.json"])
+    assert.equal(studioRecipeForFile(other), undefined);
+  const parse = (tool, args) => parseStudioRecipe(Buffer.from(JSON.stringify({ tool, arguments: args })));
+  const lesson = { title: "Halves", sections: [{ heading: "Try it", body: "Share\n\nequally." }],
+    questions: [{ prompt: "Half of two?", options: ["1", "2"], answer: 0, explanation: "A pair makes two." }], pdf: true };
+  assert.deepEqual(studioFiles(parse("lesson_create", lesson)), ["index.html", "lesson.pdf"]);
+  assert.deepEqual(studioFiles(parse("workflow_create", flow)), ["index.html"]);
+  assert.deepEqual(studioFiles(parse("cad_create", plate)), ["model.stl", "drawing.svg"]);
+  const dashboard = { title: "Count", labels: ["One", "Two"], series: [{ name: "Total", values: [1, 2] }] };
+  assert.deepEqual(parse("dashboard_create", dashboard).arguments, dashboard);
+  for (const [tool, args] of [
+    ["studio_get", {}], ["workflow_create", { ...flow, script: "untrusted" }],
+    ["workflow_create", { ...flow, title: "Two\nlines" }], ["lesson_create", { ...lesson, title: " " }],
+    ["lesson_create", { ...lesson, subtitle: "\u202e" }], ["lesson_create", { ...lesson, questions: [{ ...lesson.questions[0], answer: 2 }] }],
+    ["lesson_create", { ...lesson, questions: [{ ...lesson.questions[0], options: ["é", " e\u0301"] }] }],
+    ["cad_create", { ...plate, shape: "cylinder" }], ["cad_create", { ...plate, holes: { columns: 3, rows: 2, diameter: 16 } }],
+    ["dashboard_create", { ...dashboard, labels: ["One", "Two", "Three"] }],
+    ["dashboard_create", { ...dashboard, labels: ["One", " One "] }],
+  ]) assert.throws(() => parse(tool, args), /STUDIO_RECIPE_INVALID/u);
+  for (const bytes of [new Uint8Array(), Buffer.from([255]), Buffer.from("{"), Buffer.alloc(STUDIO_RECIPE_BYTES + 1)])
+    assert.throws(() => parseStudioRecipe(bytes), /STUDIO_RECIPE_INVALID/u);
 });

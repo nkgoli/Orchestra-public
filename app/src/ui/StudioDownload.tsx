@@ -1,11 +1,12 @@
 /** UI-160. Offer complete Studio files from a sealed submission without navigating the app to agent HTML. */
+import { studioRecipeForFile } from "@orchestra/schemas/wire/artifact-review";
 import type { OutputFileContent, OutputMediaContent } from "../core/workspace-tabs.js";
 
 /** Only exact exported filenames are offered. Active content stays inert until opened separately by the user. */
 export function StudioDownload({ file }: { readonly file: OutputFileContent | OutputMediaContent }) {
-  const match = /^(?:output\/)?studio\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(index\.html|drawing\.svg|model\.stl|recipe\.json|(?:document|lesson|presentation|dashboard)\.pdf)$/u.exec(file.relativePath);
-  const name = match?.[1];
-  if (!name || file.truncated) return null;
+  const path = file.relativePath.replace(/^output\//u, "");
+  if (file.truncated || !studioRecipeForFile(path)) return null;
+  const name = path.split("/").at(-1)!;
   const active = name === "index.html" || name === "drawing.svg";
   const download = () => {
     const bytes = "kind" in file ? file.bytes : new TextEncoder().encode(file.content);

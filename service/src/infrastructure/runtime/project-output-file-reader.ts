@@ -1,4 +1,5 @@
 /** Read bounded text/media previews beneath a caller-authorized project, attempt or submitted-output root. Resolve path containment and reject unsupported file formats before returning content. */
+import { isStudioRecipePath, parseStudioRecipe, STUDIO_RECIPE_BYTES, studioFiles } from "@orchestra/schemas/wire/artifact-review";
 import { lstat, open, realpath } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type SubmittedOutputReference } from "../../domain/index.js";
@@ -102,9 +103,11 @@ export class ProjectOutputFileReader {
     return this.#readBoundedMedia(projectId, relativePath, attemptId, output);
   }
 
-  /** Only reviewable media may enter the asset library. In particular, Studio CAD files are download-only. */
+  /** A sealed Studio recipe is the only JSON review input. CAD and active documents stay download-only. */
   async readReviewFile(projectId: string, relativePath: string, output: SubmittedOutputReference) {
-    if (!output || !/\.(?:glb|png|jpe?g|wav|ogg|mp4)$/iu.test(relativePath)) throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
+    if (!output || (!isStudioRecipePath(relativePath) && !/\.(?:glb|png|jpe?g|wav|ogg|mp4)$/iu.test(relativePath))) {
+      throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
+    }
     return this.#readBoundedMedia(projectId, relativePath, undefined, output, true);
   }
 
@@ -112,6 +115,7 @@ export class ProjectOutputFileReader {
     const { resolved, metadata: admitted } = await this.#resolve(projectId, relativePath, attemptId, output);
     const extension = extname(resolved).toLowerCase();
     const mediaType = output && !review && extension === ".stl" ? "model/stl" :
+      review && isStudioRecipePath(relativePath) ? "application/json" :
       review && extension === ".glb" ? "model/gltf-binary" :
       review && extension === ".wav" ? "audio/wav" : review && extension === ".ogg" ? "audio/ogg" : MEDIA_TYPES.get(extension);
     // Video decoding is reserved for a sealed Task submission, never a live attempt or legacy project root.
@@ -126,6 +130,7 @@ export class ProjectOutputFileReader {
         throw new ProjectOutputFileError("OUTPUT_FILE_CHANGED");
       }
       if (metadata.size > limitAmount(this.#limits, "outputMediaMegabytes") ||
+          (mediaType === "application/json" && metadata.size > STUDIO_RECIPE_BYTES) ||
           (mediaType === "model/stl" && metadata.size > MAX_STUDIO_STL_BYTES)) {
         throw new ProjectOutputFileError("OUTPUT_FILE_TOO_LARGE");
       }
@@ -142,6 +147,11 @@ export class ProjectOutputFileReader {
         throw new ProjectOutputFileError("OUTPUT_FILE_CHANGED");
       }
       const content = bytes.subarray(0, length);
+      if (mediaType === "application/json") {
+        // Derive only the required basenames from the exact reviewed bytes. The service checks the sealed manifest.
+        try { return { content, mediaType, studioFiles: studioFiles(parseStudioRecipe(content)) }; }
+        catch { throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED"); }
+      }
       if (!matchesMedia(content, mediaType)) {
         throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
       }

@@ -75,6 +75,8 @@ function anchor(value: unknown): ReviewAnchor {
 /** Derive review kind from the submitted filename, never a client-supplied media label. */
 export function reviewKind(path: string): ReviewKind | undefined {
   if (!reviewPath(path)) return;
+  // Match the sealed Studio path during manifest discovery and ledger replay, before any file read.
+  if (/^studio\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/recipe\.json$/u.test(path)) return "studio";
   if (/\.glb$/iu.test(path)) return "model3d";
   if (/\.(?:png|jpe?g)$/iu.test(path)) return "image";
   if (/\.(?:wav|ogg)$/iu.test(path)) return "audio";
@@ -111,7 +113,8 @@ export function parseReviewCommand(value: unknown): ReviewCommand {
       const category = fields.category;
       if (category !== "character" && category !== "environment" && category !== "vehicle" &&
           category !== "prop" && category !== "animation" && category !== "illustration" && category !== "sprite" &&
-          category !== "sound" && category !== "music" && category !== "voice" && category !== "video" && category !== "other") return invalid();
+          category !== "sound" && category !== "music" && category !== "voice" && category !== "video" &&
+          category !== "studio" && category !== "other") return invalid();
       return { ...base, action, name: text(fields.name, 80), category, source: parseReviewSource(fields.source) };
     }
     case "revise":
@@ -171,6 +174,8 @@ export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCom
       const existing = assets.get(assetId);
       const kind = reviewKind(command.source.path);
       if (!kind || (existing && existing.kind !== kind)) return invalid();
+      // Studio reviews pin the recipe itself. No sibling is ever read as a thumbnail or a second editing input.
+      if (kind === "studio" && (file.recipe !== undefined || file.thumbnail !== undefined)) return invalid();
       if (command.action === "register" && (existing || [...assets.values()].some(item =>
         item.name.toLowerCase() === command.name.toLowerCase()))) reviewFailure("ARTIFACT_REVIEW_NAME_CONFLICT");
       const asset: ReviewAsset | undefined = command.action === "register"
@@ -189,7 +194,7 @@ export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCom
     }
     case "feedback": {
       const { asset } = selectedRevision(assets, command);
-      if ((command.point && asset.kind !== "model3d") || (command.anchor && (asset.kind === "model3d" ||
+      if ((command.point && asset.kind !== "model3d") || (command.anchor && (asset.kind === "model3d" || asset.kind === "studio" ||
         command.anchor.kind !== (asset.kind === "image" ? "image" : "time")))) return invalid();
       const feedback = { revision: command.revision, text: command.text, createdAt, ...(command.point && { point: command.point }),
         ...(command.anchor && { anchor: command.anchor }) };

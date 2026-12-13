@@ -1,11 +1,12 @@
 /** Project library and incoming media. Read thumbnails only when their tiles are visible. */
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { REVIEW_CATEGORIES, type ReviewAsset, type ReviewCandidate, type ReviewKind, type ReviewLibrary, type ReviewStyle,
   type ReviewRevision, type ReviewSelection, type ReviewSource } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { approvalMessage, categories, type SaveReview } from "./ArtifactReviewPanel.js";
 
-const kinds: Record<ReviewKind, string> = { image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
+const StudioCover = lazy(() => import("./StudioCover.js"));
+const kinds: Record<ReviewKind, string> = { studio: "Studio", image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
 
 function StyleForm({ style, save }: { style?: ReviewStyle; save: SaveReview }) {
   const [visual, setVisual] = useState(style?.visual ?? "");
@@ -102,6 +103,9 @@ function Thumbnail({ file, client, queue }: {
     observer.observe(element.current);
     return () => { disposed = true; observer.disconnect(); release(); };
   }, [client, key, path, queue]);
+  if (reviewFormat(file.path)?.kind === "studio") return <Suspense fallback={<span className="ar-thumb">Studio recipe</span>}>
+    <StudioCover file={file} client={client} queue={queue} />
+  </Suspense>;
   return <span className="ar-thumb" ref={element}>
     <canvas ref={canvas} aria-hidden="true" hidden={!ready} width={0} height={0} />
     {!ready && <span className="ar-media-tag">
@@ -156,11 +160,11 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
       if (brief.trim() && await request(brief.trim())) { setBrief(""); setCreating(false); }
     }}>
       <h2>What would you like to create?</h2>
-      <p>Ask for artwork, audio, a video or a 3D model. Review the result here before using it in your project.</p>
+      <p>Ask for artwork, audio, video, 3D models or a Studio creation. Review the result here before using it in your project.</p>
       <textarea rows={3} aria-label="Asset brief" placeholder="A snowy village with warmly lit cottages and a soft bell chime…"
         value={brief} maxLength={1600} onChange={e => setBrief(e.target.value)} />
       <button className="ar-primary" disabled={!brief.trim()}>Ask the Manager</button>
-      <small>Enable creation tools in Settings → MCP. Supported Task files include PNG, JPEG, WAV, OGG, MP4 and GLB.</small>
+      <small>Enable creation tools in Settings → MCP. Review media files and editable Studio recipes here.</small>
     </form>}
     {!!selected.length && <div className="ar-batch">
       <div className="ar-row">
@@ -172,7 +176,9 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
           setConfirm(false);
         }}>{confirm ? "Confirm and notify Manager" : "Approve collection"}</button>
       </div>
-      {confirm && <p>Approve {selected.map(title).join(", ")} for this project? These become the versions for new Tasks.</p>}
+      {confirm && <p>Approve {selected.map(title).join(", ")} for this project? These become the versions for new Tasks.
+        {selected.some(s => library.assets.some(a => a.id === s.assetId && a.kind === "studio")) &&
+          " Studio approval covers only the editable recipe."}</p>}
     </div>}
     {!empty && !visible.length && !incoming.length && <p>No assets match these filters.</p>}
     {!!visible.length && <>
@@ -185,7 +191,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
           return <article className="ar-tile" key={asset.id}>
             <button type="button" onClick={() => open({ assetId: asset.id, revision: latest.revision })}>
               <Thumbnail file={latest} client={client} queue={queue} />
-              <strong>{asset.name}</strong><small>{kinds[asset.kind]} · {categories[asset.category]} · v{latest.revision}</small>
+              <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}</small>
             </button>
             {approved ? <span className="ar-approved">✓ Approved</span> :
               rejected ? <span className="ar-declined">Rejected{asset.approvedRevision && " · v" + asset.approvedRevision + " in use"}</span> :
@@ -202,7 +208,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
         {incoming.map(file => <article className="ar-tile" key={fileKey(file)}>
           <button type="button" onClick={() => inspect(file)}>
             <Thumbnail file={file} client={client} queue={queue} />
-            <strong>{file.title}</strong><small>{file.path}</small>
+            <strong>{file.title}</strong><small>{reviewFormat(file.path)?.kind === "studio" ? "Review recipe" : file.path}</small>
           </button>
         </article>)}
       </div>

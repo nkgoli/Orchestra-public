@@ -1,5 +1,6 @@
 /** Present the service delivery projection as an ordered Output file list with local disclosure controls; Git merge status belongs to the separate candidate view. */
-import { useContext, useId, useState } from "react";
+import { useContext, useId, useMemo, useState } from "react";
+import { studioRecipeForFile } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat } from "../client/artifact-review.js";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.js";
@@ -30,6 +31,7 @@ export function DeliveredFilesCard({
   const [expanded, setExpanded] = useState(() => returning !== undefined &&
     delivery.files.indexOf(returning.path) >= (delivery.filePreview?.collapsedFiles.length ?? COLLAPSED_FILE_LIMIT));
   const fileListId = useId();
+  const names = useMemo(() => new Set(delivery.files), [delivery.files]);
   if (delivery.files.length === 0 && !delivery.filesUnavailable) return null;
   // Older services have the same authoritative ordered list, without card counts.
   // Slicing is presentation-only; never deduplicate, reorder or invent totals here.
@@ -76,7 +78,13 @@ export function DeliveredFilesCard({
         <ul>
           {visible.map((path) => {
             const label = displayOutputPath(path);
-            const format = reviewFormat(path);
+            const recipe = studioRecipeForFile(path);
+            const root = recipe?.slice(0, recipe.lastIndexOf("/") + 1);
+            const reviewPath = recipe ?? path;
+            // A partial projection can omit companions. The service checks the complete sealed manifest.
+            const bundle = root && names.has(reviewPath) && (listIsPartial || names.has(root + "index.html") ||
+              (names.has(root + "model.stl") && names.has(root + "drawing.svg")));
+            const format = !recipe || bundle ? reviewFormat(reviewPath) : undefined;
             // Audio and 3D are available only in the sealed review viewer. The general preview rejects them.
             const openFile = review && source && (format?.kind === "model3d" || format?.kind === "audio")
               ? () => review({ ...source, path }) : onOpenFile;
@@ -91,7 +99,8 @@ export function DeliveredFilesCard({
                   {content}
                 </button>}
               {review && source && format && format.kind !== "model3d" && <button type="button" className="delivered-files-card__review"
-                aria-label={"Review " + label} onClick={() => review({ ...source, path })}>Review</button>}
+                aria-label={(recipe ? "Review recipe for " : "Review ") + label}
+                onClick={() => review({ ...source, path: reviewPath })}>{recipe ? "Review recipe" : "Review"}</button>}
             </li>;
           })}
         </ul>

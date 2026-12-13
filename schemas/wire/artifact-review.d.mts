@@ -11,12 +11,12 @@ export interface ReviewPoint {
   readonly view?: string;
   readonly light?: "Studio" | "Daylight" | "Sunset";
 }
-export type ReviewKind = "model3d" | "image" | "audio" | "video";
+export type ReviewKind = "model3d" | "image" | "audio" | "video" | "studio";
 /** Pixel-independent point or offset in seconds on the inspected revision. */
 export type ReviewAnchor = { readonly kind: "image"; readonly x: number; readonly y: number }
   | { readonly kind: "time"; readonly seconds: number };
 export interface ReviewStyle { readonly visual: string; readonly audio: string }
-export type ReviewCategory = "character" | "environment" | "vehicle" | "prop" | "animation" | "illustration" | "sprite" | "sound" | "music" | "voice" | "video" | "other";
+export type ReviewCategory = "character" | "environment" | "vehicle" | "prop" | "animation" | "illustration" | "sprite" | "sound" | "music" | "voice" | "video" | "studio" | "other";
 export declare const REVIEW_CATEGORIES: readonly ReviewCategory[];
 export interface ReviewSource {
   readonly workItemId: string;
@@ -70,3 +70,16 @@ export type ReviewAction =
   | { readonly action: "approve"; readonly selections: readonly ReviewSelection[] }
   | ({ readonly action: "restore" } & ReviewSelection);
 export type ReviewCommand = ReviewAction & { readonly expectedVersion: number; readonly clientRef: string };
+
+import type { StudioRecipe } from "./studio-recipe.v1.js";
+export type { StudioRecipe };
+/** Maximum byte size of the pretty-printed source, before decoding. */
+export declare const STUDIO_RECIPE_BYTES: number;
+/** Restrict review reads to an exact Studio source filename. */
+export declare function isStudioRecipePath(path: string): boolean;
+/** Look up the corresponding sibling for a known export, preserving the sealed directory. */
+export declare function studioRecipeForFile(path: string): string | undefined;
+/** Validate complete, bounded UTF-8 Studio inputs before displaying or handing them off. */
+export declare function parseStudioRecipe(bytes: Uint8Array): StudioRecipe;
+/** Require all declared exports in the same manifest as the recipe. */
+export declare function studioFiles(recipe: StudioRecipe): readonly string[];

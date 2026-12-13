@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { withCreativeFixture } from "./creative-fixture.mjs";
+import { verifyStudioReview } from "./studio-review-fixture.mjs";
 
 const sections = [
   { heading: "Read the route", body: "Frostlight Post carries letters from the station to three cabins. Each sled holds four letters.",
@@ -28,19 +29,20 @@ const cases = {
   cad_create: { title: "Sled rack mounting plate", shape: "plate", width: 90, depth: 42, height: 5, holes: { diameter: 4, rows: 2, columns: 3 } },
 };
 
-test("FR-TOOL-001: Studio delivers six offline exports and its workflow schedules only while open", async () => {
-  await withCreativeFixture(async ({ mcp, run, stages }) => {
+test("FR-TOOL-001: Studio delivers six offline exports and its workflow schedules only while open", async t => {
+  await withCreativeFixture(async ({ mcp, run, output, stages }) => {
     const { builtinComponents } = await mcp("connections");
     const [{ component, connectionId }] = builtinComponents;
     assert.equal(component, "studio-creation");
     const list = await mcp("tools", { component, connectionId });
     assert.ok(list.guidance.includes("studio_get"));
     const call = (name, args) => mcp("call", { name, component, connectionId, revision: list.revision, arguments: args });
-    const pages = [];
+    const pages = [], receipts = [];
     for (const [tool, args] of Object.entries(cases)) {
       const receipt = await call(tool, args);
       assert.equal(receipt.state, "completed");
       assert.equal(receipt.title, args.title);
+      receipts.push(receipt);
       assert.ok(stages.includes("liveMcp." + tool));
       for (const { path, sha256 } of receipt.files) {
         assert.match(path, /^output\/studio\/[0-9a-f-]{36}\//u);
@@ -84,5 +86,7 @@ test("FR-TOOL-001: Studio delivers six offline exports and its workflow schedule
       }
       assert.deepEqual(errors, []);
     } finally { await browser.close(); }
+    await t.test("Studio revisions keep the exact approved recipe and feedback across Task handoffs", () =>
+      verifyStudioReview({ run, output, receipts, call }));
   }, ["bundled:studio-creation"]);
 });
