@@ -206,7 +206,23 @@ export async function verifyContract() {
         const missing = await client.callTool({ name: "artifact_read", arguments: { id: "report:missing" } });
         // Not found reads alike for every resource, as the transport's envelope keeps it.
         assert.deepEqual([missing.isError, missing.content[0].text], [true, "RESOURCE_NOT_FOUND"]);
-        assert.equal((await client.callTool({ name: "artifact_read", arguments: { id: "Artifacts/report:1" } })).isError, true);
+        // A Manager can use the overview's citation directly without losing the scoped catalog check.
+        const citation = JSON.parse(listing.content[0].text).artifacts[0].cite;
+        const cited = await client.callTool({ name: "artifact_read", arguments: { id: citation } });
+        assert.deepEqual(cited.content, opened.content);
+        const task = "task:84bf7e78-ac47-4235-8998-5e1dccd02006";
+        for (const id of [`deliverable:${task}`, `Artifacts/deliverable:${task}`]) {
+          const model = await client.callTool({ name: "artifact_read", arguments: { id, path: "scene.json" } });
+          assert.equal(model.isError, undefined);
+          assert.deepEqual(artifactCalls.at(-1).slice(2), [`deliverable:${task}`, { path: "scene.json" }]);
+          assert.equal(artifactCalls.at(-1)[1].projectId, "project:one");
+        }
+        const beforeInvalid = artifactCalls.length;
+        for (const id of [task, "submission:123", "Artifacts/Artifacts/report:1", "Artifacts/../report:1",
+          "Artifacts/deliverable:task:123/model.glb", "Artifacts/report:1?x=1", "asset:1"]) {
+          assert.equal((await client.callTool({ name: "artifact_read", arguments: { id } })).isError, true, id);
+        }
+        assert.equal(artifactCalls.length, beforeInvalid, "invalid aliases never reach the catalog");
         context.revoke(reader.subjectId);
         const revoked = await client.callTool({ name: "read_trace", arguments: { workItemId: "task:one" } });
         assert.equal(revoked.isError, undefined);

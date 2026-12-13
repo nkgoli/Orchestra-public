@@ -84,6 +84,65 @@ export async function verifyContract() {
     assert.ok(api.runtime.profile("openrouter-api"));
     assert.equal(api.runtime.profile("nvidia-kimi-api"), undefined);
   });
+  await assertContractCase("UI-157/FR-RUNTIME-008: a restart discovers saved local Managers once without delaying the listener", { timeout: 20_000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-startup-manager-"));
+    const calls = [];
+    const kinds = ["codex-cli", "claude-code-cli", "muse-code-cli", "openrouter-api"];
+    let complete;
+    const deferred = createDeferredInstalledAcpAgentRuntime(kinds.map(kind => observation(kind, kind, "notInstalled")), {
+      selectedRuntime: async kind => {
+        calls.push(kind);
+        if (kind !== "codex-cli") throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+        return new Promise(resolve => { complete = () => resolve({
+          readiness: { snapshot: () => [observation(kind, "Codex", "available")] },
+          async close() {},
+        }); });
+      },
+    });
+    let sidecar;
+    t.after(async () => {
+      complete?.();
+      await sidecar?.close();
+      await deferred.runtime.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    });
+    const { startSidecar } = await import("../../../../dist/composition/sidecar/runtime.js");
+    const codingAgentReadiness = deferred.runtime.readiness;
+    sidecar = await startSidecar({ dataRoot: root, codingAgentReadiness });
+    const api = async (path, body) => {
+      const response = await fetch("http://127.0.0.1:" + sidecar.port + path, {
+        method: body ? "POST" : "GET", headers: { "x-orchestra-session": sidecar.sessionToken,
+          ...(body && { "content-type": "application/json" }) }, ...(body && { body: JSON.stringify(body) }),
+      });
+      assert.ok(response.ok, path + " status " + response.status);
+      return response.json();
+    };
+    const status = () => api("/runtime/coding-agents");
+    assert.equal((await status()).discovering, false, "empty installation stays idle");
+    const agent = (id, runtimeKind) => ({ id, name: id, runtimeKind, role: "Designer", color: "#aabbcc" });
+    for (const [i, kind] of ["codex-cli", "codex-cli", "claude-code-cli", undefined].entries()) {
+      await api("/projects", { expectedVersion: i + 1, idempotencyKey: "add-project-" + i,
+        project: { id: "studio-" + i, name: "Studio " + i, organization: "Local", environment: "Development",
+          dataClassification: "local", definitionSchemaVersion: 1,
+          team: { manager: agent("lead-" + i, kind), consultants: [agent("artist-" + i, "muse-code-cli")] } } });
+    }
+    assert.deepEqual(calls, [], "saving preferences does not start a provider");
+    await sidecar.close();
+    sidecar = await startSidecar({ dataRoot: root, codingAgentReadiness });
+    const pending = await status();
+    assert.equal(pending.discovering, true);
+    assert.deepEqual(pending.runtimes.map(row => row.discoveryState), ["checking", "checked", "notChecked", "notChecked"]);
+    const activation = codingAgentReadiness.ensureReady("codex-cli");
+    assert.deepEqual(calls, ["codex-cli", "claude-code-cli"], "activation shares the pending Manager probe");
+    complete();
+    await activation;
+    const settled = await status();
+    assert.equal(settled.discovering, false);
+    assert.equal(settled.runtimes[0].state, "available");
+    assert.equal(settled.runtimes[1].state, "unavailable", "one failed check cannot suppress the ready Manager");
+    assert.equal(calls.length, 2, "status reads do not rediscover providers");
+  });
+
   await assertContractCase("ADR-301/FR-RUNTIME-008/009: lazy provider joins are independent, bounded and preserve selected routes", async () => {
     const kinds = ["codex-cli", "claude-code-cli", "openrouter-api", "github-copilot-cli", "muse-code-cli"];
     const admissions = []; const closes = []; const opens = []; const added = []; let releaseClaude; let expire;

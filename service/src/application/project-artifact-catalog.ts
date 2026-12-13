@@ -101,6 +101,15 @@ function deliverables(outputs: ProjectOutputContext | undefined): readonly { rea
   });
 }
 
+/** Resolve a bare filename only within a complete, single-revision manifest. Preserve exact paths and custody checks. */
+function submittedFilePath(latest: ProjectOutputSubmission, requested: string): string {
+  if (latest.filesUnavailable || latest.fileCount !== latest.files.length || /[/\\:]/u.test(requested) ||
+      requested === "." || latest.files.includes(requested)) return requested;
+  const matches = latest.files.filter(file => file.endsWith(`/${requested}`));
+  // Never guess between two exports. With a partial manifest a second match might be out of view.
+  return matches.length === 1 ? matches[0]! : requested;
+}
+
 /**
  * The files the human gave the project: each attachment of a human message committed to one of
  * its conversations, once, from the message that first sent it. A file uploaded to a draft and
@@ -196,8 +205,14 @@ export function projectArtifactCounts(entries: readonly ProjectArtifactEntry[]):
   return counts;
 }
 
+/** Only a sealed output reference identifies a Task deliverable. Submission receipts are not catalog IDs. */
+export function submittedArtifactId(workItemId: string, refs: readonly string[]): string | undefined {
+  const id = `deliverable:${workItemId}`;
+  return ID.test(id) && refs.some(ref => /^artifact:project-output-revision:(?:[a-f0-9]{32}|[a-f0-9]{64})$/u.test(ref)) ? id : undefined;
+}
+
 /** How the Agent finds, reads, cites and hands over artifacts. */
-export const PROJECT_ARTIFACT_GUIDANCE = "artifact_list lists artifacts and artifact_read reads one; cite one as Artifacts/<id>. " +
+export const PROJECT_ARTIFACT_GUIDANCE = "artifact_list gives IDs. artifact_read accepts id or cite (Artifacts/<id>). " +
   "A Task that cites an input (Artifacts/input:<id>) receives that file, so cite each image or file the human gave that a Task needs.";
 
 /** ADR-420: an Input's artifact path, as a Task cites it. */
@@ -381,28 +396,29 @@ export class ProjectArtifactCatalog<Authority> {
     const latest = deliverables(sources.outputs).find(({ latest: submission }) => submission.workItemId === key)?.latest;
     if (latest === undefined) throw new ProjectArtifactError("ARTIFACT_NOT_FOUND");
     if (options.path === undefined) {
-      const files = this.#limits.value("filesPerArtifact");
-      return { artifact, files: latest.files.slice(0, files), ...(latest.files.length > files || latest.filesUnavailable === true
-        ? { filesOmitted: Math.max(0, latest.fileCount - files) } : {}) };
+      const files = latest.files.slice(0, this.#limits.value("filesPerArtifact"));
+      return { artifact, files, ...(latest.fileCount > files.length || latest.filesUnavailable === true
+        ? { filesOmitted: Math.max(0, latest.fileCount - files.length) } : {}) };
     }
     if (options.path.length === 0 || options.path.length > 512 || options.path.startsWith("/") || options.path.split(/[\\/]/u).includes("..")) {
       throw new ProjectArtifactError("ARTIFACT_PATH_INVALID");
     }
+    const path = submittedFilePath(latest, options.path);
     let file: { readonly content: string; readonly mediaType: string; readonly truncated: boolean };
     try {
       file = await this.#dependencies.readOutputFile(scope.projectId,
-        { workItemId: latest.workItemId, submissionId: latest.submissionId, outputRevision: latest.outputRevision }, options.path);
+        { workItemId: latest.workItemId, submissionId: latest.submissionId, outputRevision: latest.outputRevision }, path);
     } catch (error) {
       // ADR-316 step 2: the Output reader's refusals keep their meaning; a file that is not text, such as an archive, is named rather than read.
       const code = (error as { readonly code?: unknown } | undefined)?.code;
       if (code === "OUTPUT_FILE_NOT_FOUND") throw new ProjectArtifactError("ARTIFACT_NOT_FOUND");
       if (code === "OUTPUT_FILE_PATH_REFUSED") throw new ProjectArtifactError("ARTIFACT_PATH_INVALID");
       if (code === "OUTPUT_FILE_FORMAT_UNSUPPORTED") {
-        return { artifact, path: options.path, note: "This delivered file is not text, so it is not read here. A Task finds it in the delivered Output." };
+        return { artifact, path, note: "This delivered file is not text, so it is not read here. A Task finds it in the delivered Output." };
       }
       throw error;
     }
-    return { artifact, path: options.path, content: file.content, mediaType: file.mediaType, ...(file.truncated ? { truncated: true } : {}) };
+    return { artifact, path, content: file.content, mediaType: file.mediaType, ...(file.truncated ? { truncated: true } : {}) };
   }
 
   /**

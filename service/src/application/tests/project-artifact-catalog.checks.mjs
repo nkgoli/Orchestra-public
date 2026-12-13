@@ -103,10 +103,10 @@ export async function verifyContract() {
   });
 
   /** A catalog over the scripted sources, recording which reads it made. */
-  function catalog() {
+  function catalog(records = sources) {
     const calls = [];
     const service = new ProjectArtifactCatalog({
-      sources: async (projectId) => { calls.push(["sources", projectId]); return sources; },
+      sources: async (projectId) => { calls.push(["sources", projectId]); return records; },
       readInput: async (projectId, attachmentId) => {
         calls.push(["readInput", attachmentId]);
         return attachmentId === brief.attachmentId ? new TextEncoder().encode("# Brief\nA rental app.") : new TextEncoder().encode("{}".padEnd(70_000, " "));
@@ -119,6 +119,27 @@ export async function verifyContract() {
     return { service, calls };
   }
   const agent = { tenantId: "tenant-1", projectId: "project-1", inputs: "all", authority: "authority:agent" };
+
+  await assertContractCase("UI-173: a short filename only expands inside one complete submitted manifest", async () => {
+    const full = "three-d/export/scene.json";
+    const id = "deliverable:task-7";
+    for (const [files, flags, expected] of [
+      [[full, "other/file.txt"], {}, full],
+      [[full, "scene.json"], {}, "scene.json"],
+      [[full, "second/scene.json"], {}, "scene.json"],
+      [[full], { fileCount: 201 }, "scene.json"],
+      [[full], { filesUnavailable: true }, "scene.json"],
+    ]) {
+      const latest = { ...outputs.submissions[0], files, fileCount: files.length, ...flags };
+      const { service, calls } = catalog({ ...sources, outputs: { ...outputs, submissions: [latest, outputs.submissions[1]] } });
+      const result = await service.read(agent, id, { path: "scene.json" });
+      assert.deepEqual(calls.at(-1), ["readOutputFile", "sub-2", expected]);
+      assert.equal(result.path, expected);
+      if (flags.fileCount) assert.equal((await service.read(agent, id)).filesOmitted, 200);
+      await service.read(agent, id, { path: "unknown/scene.json" });
+      assert.deepEqual(calls.at(-1), ["readOutputFile", "sub-2", "unknown/scene.json"]);
+    }
+  });
 
   await assertContractCase("UI-173: a list pages metadata by type and text, and counts every type", async () => {
     const { service } = catalog();

@@ -49,6 +49,35 @@ export async function verifyContract() {
     });
   }
 
+  await assertContractCase("FR-TOOL-004: trace built-in 3D calls without treating discovery, tool errors or external calls as successful exports", async () => {
+    const id = "bundled:3d-creation", component = "3d-creation";
+    const bundledServers = bundledMcpSettings().map(server => server.id === id ? { ...server, enabled: true } : server);
+    const managed = { async start() {
+      return { id, revision: 18, enabled: true, url: "http://127.0.0.1:9000/mcp",
+        discovery: { name: "3D", capabilities: { tools: true }, tools: 8 } };
+    }, async closeSession() {} };
+    const fixture = await setup({ bundledServers, managed });
+    const path = "/agent/v1/mcp/live/";
+    const call = (name, target = id, revision = 18) => fixture.fetch(path + target + "/call", "task",
+      { component, revision, name, arguments: { private: "sensitive-data" } });
+    try {
+      assert.equal((await fixture.fetch(path + id + "/tools?component=" + component, "task")).statusCode, 200);
+      assert.equal((await call("scene_export")).statusCode, 200);
+      assert.equal((await call("private-tool")).statusCode, 200);
+      const request = fixture.transport.request;
+      fixture.transport.request = async () => ({ isError: true, content: [{ type: "text", text: "private-message" }] });
+      assert.equal((await call("scene_export")).statusCode, 200);
+      fixture.transport.request = request;
+      const external = await fixture.save();
+      await fixture.select(component, external.id);
+      assert.equal((await call("scene_export", external.id, external.revision)).statusCode, 200);
+      const events = fixture.diagnostics.filter(event => event.code === "MCP_LIVE_REQUEST_COMPLETED");
+      assert.deepEqual(events.map(event => event.stage), ["liveMcp", "liveMcp.scene_export", "liveMcp", "liveMcp.scene_export", "liveMcp"]);
+      assert.deepEqual([events[1].counters.toolErrors, events[3].counters.toolErrors], [0, 1]);
+      assert.doesNotMatch(JSON.stringify(events), /private-tool|sensitive-data|private-message/u);
+    } finally { await fixture.close(); }
+  });
+
   await assertContractCase("FR-TOOL-004: a transient creative host failure retries startup once, never an effect or a refused operation", async () => {
     const id = "bundled:3d-creation", component = "3d-creation";
     const bundledServers = bundledMcpSettings().map(server => server.id === id ? { ...server, enabled: true } : server);

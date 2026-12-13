@@ -96,7 +96,7 @@ import { parseLibraryItems } from "@orchestra/schemas/wire/project-library";
 import { ProjectLibrary, ProjectToolApproval, readTaskExecution, TaskHelpers } from "../../application/index.js";
 import { registerManagerMcpRoutes } from "../../transport/index.js";
 import { ManagerMcpService, ManagerMcpController, isTaskRetryPreflightRejection, isTaskRepairPreflightRejection, managerToolFailure, managerToolText, managerFailureSection, type ManagerContextSection, ManagedTaskLifecycleService, ManagedTaskActivationService, dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "../../application/index.js";
-import { localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
+import { isLaunchableRuntimeKind, localModelEndpointKey, taskTokenBudgetContinueAssignmentId } from "../../domain/index.js";
 import { ACP_RUNTIME_BACKEND_ID, LocalTaskHelperWorkspace, OLLAMA_DEFAULT_BASE_URL } from "../../infrastructure/index.js";
 import { ProjectWorkspaceService, createTaskGitUpstreamAuthority } from "../../application/index.js";
 import { LocalProjectWorkspaceSelections } from "../../infrastructure/index.js";
@@ -1448,6 +1448,9 @@ export async function startSidecar(
     eventIds: { nextId: () => `event-${randomUUID()}` },
     digest: (value) => createHash("sha256").update(value, "utf8").digest("hex"),
   });
+  // The first desktop GET can race the registry read after the listener is published.
+  // Keep it on the existing startup subscription until the selected checks have begun.
+  let managerDiscoveryPending = options.codingAgentReadiness?.ensureReady !== undefined;
   const managerReadinessTransitions =
     options.codingAgentReadiness === undefined
       ? undefined
@@ -11238,7 +11241,8 @@ export async function startSidecar(
           {
             snapshot: () => sourceReadiness.snapshot(),
             starting: (kind) => sourceReadiness.starting?.(kind) ?? false,
-            discovering: () => sourceReadiness.discovering?.() ?? sourceReadiness.starting?.("codex-cli") ?? false,
+            discovering: () => managerDiscoveryPending ||
+              (sourceReadiness.discovering?.() ?? sourceReadiness.starting?.("codex-cli") ?? false),
 
             /** Refresh readiness observations and recover pending Manager attention only for runtimes that became ready. */
             async refresh() {
@@ -12517,7 +12521,27 @@ export async function startSidecar(
     });
     options.onListenerReady?.();
     // Begin owned-state recovery only after the listener and its rendezvous record are available.
-    startupRecovery.start((await loadRegistry()).projects.map(project => project.id));
+    const startupProjects = (await loadRegistry()).projects;
+    const readiness = options.codingAgentReadiness;
+    if (readiness?.ensureReady) {
+      // A saved local Manager is a startup selection. Share its bounded admission with
+      // concurrent activation, without starting sessions or probing idle subagents.
+      const kinds = new Set(startupProjects.flatMap(({ team: { manager } }) =>
+        manager && (!manager.executionBackendId || manager.executionBackendId === ACP_RUNTIME_BACKEND_ID)
+          ? [manager.runtimeKind] : []));
+      for (const { runtimeKind, discoveryState, executionBackendId } of readiness.snapshot()) {
+        if (discoveryState !== "notChecked" || !kinds.has(runtimeKind) ||
+            !runtimeKind.endsWith("-cli") || !isLaunchableRuntimeKind(runtimeKind) ||
+            (executionBackendId !== undefined && executionBackendId !== ACP_RUNTIME_BACKEND_ID)) continue;
+        kinds.delete(runtimeKind);
+        void readiness.ensureReady(runtimeKind).catch(error => recordDiagnostic(options.diagnostics, {
+          severity: "warning", code: "CODING_AGENT_RUNTIME_DISCOVERY_FAILED", subsystem: "runtime",
+          stage: "startupManager:" + runtimeKind, processId, reasonCode: safeReasonCode(error), retryable: true,
+        }));
+      }
+    }
+    managerDiscoveryPending = false;
+    startupRecovery.start(startupProjects.map(project => project.id));
     checkoutMaintenance.start();
     return {
       port: listener.port,

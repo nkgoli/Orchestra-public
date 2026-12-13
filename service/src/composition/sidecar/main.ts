@@ -564,7 +564,7 @@ async function startReadySidecar() {
           stage: "remote-chat", processId: process.pid, retryable: false }).catch(() => undefined);
       });
     }
-    // ADR-301: ordinary launch discovers nothing. Previously enabled sharing remains a standing service.
+    // Saved local Managers start discovery independently. Only opted-in sharing needs remote readiness here.
     remoteReady = retirementPromise.then(async () => {
       await Promise.all(remoteExecution.startupRuntimeKinds().map(kind => codingAgentReadiness.ensureReady!(kind).catch(() => undefined)));
       await remoteExecution.attachRuntime(acpAgentRuntime);
