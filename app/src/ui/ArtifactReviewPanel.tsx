@@ -1,0 +1,141 @@
+/** A single revision's decisions, notes and saved viewpoints. Only an explicit human action can approve or request work. */
+import { useEffect, useState } from "react";
+import type { ReviewAction, ReviewAsset, ReviewCandidate, ReviewCategory, ReviewLibrary, ReviewPoint,
+  ReviewRevision, ReviewSelection, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import { REVIEW_CATEGORIES } from "@orchestra/schemas/wire/artifact-review";
+
+export const categories: Record<ReviewCategory, string> = { character: "Characters", environment: "Environments",
+  vehicle: "Vehicles", prop: "Props", animation: "Animations", other: "Other" };
+
+export type Message = { text: string; image?: Blob; attachmentId?: string };
+export type SaveReview = (action: ReviewAction, message?: Message) => Promise<ReviewLibrary | undefined>;
+export type ReviewDraft = { note: string; point?: ReviewPoint; image?: Blob; share?: boolean };
+
+/** The submission fields alone identify one sealed file, regardless of library metadata. */
+export function reviewSource({ workItemId, submissionId, outputRevision, path }: ReviewSource): ReviewSource {
+  return { workItemId, submissionId, outputRevision, path };
+}
+
+/** Pin selections from visible revision numbers, including when approving several different assets at once. */
+export function approvalMessage(assets: readonly ReviewAsset[], selections: readonly ReviewSelection[]): Message {
+  const labels = selections.map(({ assetId, revision }) => {
+    const name = assets.find(asset => asset.id === assetId)!.name;
+    return name + " v" + revision + " (" + assetId + ")";
+  });
+  return { text: "I approved " + labels.join(", ") + " for game use. Use these exact reviewed versions in the work already requested. " +
+    "Check review_assets for the approved revisions and bind them with reviewedAssets on dependent Tasks. Keep any other holds in place." };
+}
+
+/** Treat asset labels and provider-authored node names as quoted data in the human's review request. */
+export function revisionMessage(asset: ReviewAsset, revision: number, draft: ReviewDraft): Message {
+  const selected = draft.point ? " · " + JSON.stringify(draft.point.objectId) : "";
+  return { text: "Please revise " + JSON.stringify(asset.name) + " v" + revision + selected + ". " +
+    "Keep the approved game asset unchanged. Use the saved feedback and source for asset " + asset.id +
+    " (reviewedAssets with purpose revision) and return a new model for review.\n\n" + draft.note.trim(),
+    ...(draft.share && draft.image ? { image: draft.image } : {}) };
+}
+
+function NoteImage({ image }: { image: Blob }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const value = URL.createObjectURL(image);
+    setUrl(value);
+    return () => URL.revokeObjectURL(value);
+  }, [image]);
+  return url ? <img className="ar-snapshot" alt="View selected for feedback" src={url} /> : null;
+}
+
+/** Let the human decide which deliverables are versions of the same asset. Never infer a replacement from a filename. */
+export function RegisterAsset({ candidate, assets, save, open }: {
+  candidate: ReviewCandidate; assets: readonly ReviewAsset[]; save: SaveReview; open: (selection: ReviewSelection) => void;
+}) {
+  const basename = candidate.path.split("/").at(-1)?.replace(/\.glb$/iu, "") ?? "";
+  const [name, setName] = useState((/^(?:asset|model|scene)$/iu.test(basename) ? candidate.title : basename).slice(0, 80));
+  const [category, setCategory] = useState<ReviewCategory>("prop");
+  const [existing, setExisting] = useState("");
+  const duplicate = !existing && assets.some(asset => asset.name.toLowerCase() === name.trim().toLowerCase());
+  const submit = async () => {
+    const source = reviewSource(candidate);
+    const state = await save(existing ? { action: "revise", assetId: existing, source }
+      : { action: "register", category, name: name.trim(), source });
+    const asset = state?.assets.find(a => existing ? a.id === existing : a.name === name.trim());
+    const revision = asset?.revisions.find(v => v.path === source.path && v.outputRevision === source.outputRevision &&
+      v.submissionId === source.submissionId && v.workItemId === source.workItemId);
+    if (asset && revision) open({ assetId: asset.id, revision: revision.revision });
+  };
+  return <form className="ar-form" onSubmit={e => { e.preventDefault(); void submit(); }}>
+    <h2>Save to library</h2>
+    <p>{candidate.title}</p>
+    <small>{candidate.path}</small>
+    {assets.length > 0 && <label>Save as<select value={existing} onChange={e => setExisting(e.target.value)}>
+      <option value="">New asset</option>
+      {assets.map(asset => <option key={asset.id} value={asset.id}>New version of {asset.name}</option>)}
+    </select></label>}
+    {!existing ? <>
+      <label>Asset name<input maxLength={80} required value={name} onChange={e => setName(e.target.value)} /></label>
+      {duplicate && <p role="alert">This name is in use. Choose a new version above or change the name.</p>}
+      <label>Category<select value={category} onChange={e => setCategory(e.target.value as ReviewCategory)}>
+        {REVIEW_CATEGORIES.map(key => <option key={key} value={key}>{categories[key]}</option>)}
+      </select></label>
+    </> : <small>The approved version stays in use until you approve a replacement.</small>}
+    <button className="ar-primary" disabled={!!duplicate || (!existing && !name.trim())}>{existing ? "Save new version" : "Save for review"}</button>
+  </form>;
+}
+
+/** Feedback is always bound to the shown version. A pin can also be inspected against the next draft. */
+export function ReviewPanel({ asset, revision, save, draft, change, focus, open, canShare, ready }: {
+  asset: ReviewAsset; revision: ReviewRevision; save: SaveReview; draft: ReviewDraft; change: (draft: ReviewDraft) => void;
+  focus: (point: ReviewPoint) => void; open: (selection: ReviewSelection) => void; canShare: boolean; ready: boolean;
+}) {
+  const current = revision.revision;
+  const selected = { assetId: asset.id, revision: current };
+  const approved = asset.approvedRevision === current;
+  const [history, setHistory] = useState(false);
+  const notes = [...asset.feedback].reverse();
+  const send = async (request: boolean) => {
+    const next = await save({ action: "feedback", ...selected, text: draft.note.trim(), ...(draft.point && { point: draft.point }) },
+      request ? revisionMessage(asset, current, draft) : undefined);
+    if (next) change({ note: "" });
+  };
+  return <div className="ar-form">
+    <h2>Feedback</h2>
+    {!notes.length && <small>Pick a part or a camera view to anchor your note.</small>}
+    {(history ? notes : notes.slice(0, 3)).map(({ revision: v, point, text, createdAt }, index) =>
+      <article className="ar-note" key={createdAt + index}>
+        {point ? <button type="button" className="ar-anchor" onClick={() => focus({ ...point })}>
+          <span>{notes.length - index}</span>{point.objectId === "@scene" ? "View" : point.objectId} · v{v}
+          {point.clip && " · " + point.clip + " " + (point.time ?? 0).toFixed(1) + "s"}
+        </button> : <small>Whole asset · v{v}</small>}
+        <p>{text}</p>
+      </article>)}
+    {notes.length > 3 && <button type="button" onClick={() => setHistory(!history)}>{history ? "Show recent notes" : "Show all " + notes.length + " notes"}</button>}
+    <label>Comment on {draft.point ? draft.point.objectId === "@scene" ? "view" : draft.point.objectId : asset.name} · v{current}
+      <textarea rows={3} maxLength={2000} placeholder="What should change?" value={draft.note}
+        onChange={e => change({ ...draft, note: e.target.value })} />
+    </label>
+    {draft.point && <button type="button" className="ar-link" onClick={() => change({ note: draft.note })}>Remove selection</button>}
+    {draft.image && canShare && <>
+      <NoteImage image={draft.image} />
+      <label className="ar-check"><input type="checkbox" checked={draft.share === true}
+        onChange={e => change({ ...draft, share: e.target.checked })} />Attach view to change request</label>
+    </>}
+    <div className="ar-row">
+      <button type="button" disabled={!draft.note.trim()} onClick={() => void send(false)}>Save note</button>
+      <button type="button" disabled={!draft.note.trim()} onClick={() => void send(true)}>Request changes</button>
+    </div>
+    <div className="ar-use">
+      {approved ? <strong>✓ Approved for game · v{current}</strong> : <>
+        <button type="button" disabled={!ready || !!draft.note.trim()} className="ar-primary" onClick={() =>
+          void save({ action: "approve", selections: [selected] }, approvalMessage([asset], [selected]))}>Approve v{current} for game</button>
+        {asset.approvedRevision && <small>v{asset.approvedRevision} stays approved until you choose a replacement.</small>}
+      </>}
+      <small>Requests and approvals notify the Manager in Chat. Save note adds feedback without sending a message.</small>
+      {current !== asset.revisions.at(-1)?.revision && <button type="button" onClick={async () => {
+        const next = await save({ action: "restore", ...selected });
+        const restored = next?.assets.find(value => value.id === asset.id)?.revisions.at(-1);
+        if (restored) open({ assetId: asset.id, revision: restored.revision });
+      }}>Restore v{current} as a new draft</button>}
+      <small>{revision.recipe ? "Editable recipe saved" : "Model only"} · SHA-256 {revision.sha256.slice(0, 12)}</small>
+    </div>
+  </div>;
+}

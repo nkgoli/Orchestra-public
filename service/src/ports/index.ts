@@ -1,4 +1,5 @@
 /** Public application dependency contracts. Re-exports keep transport and domain consumers independent of concrete infrastructure adapters. */
+export type { ReadReviewedAsset } from "./reviewed-asset.js";
 export type * from "./task-helper-workspace.js";
 export type {
   AggregateHistoryResult,

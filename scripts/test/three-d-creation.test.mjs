@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { bundledMcpSettings, MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
 import { createSceneTools } from "../../integrations/acp/browser-runtime/launchers/three-d/tools.mjs";
-import { sceneTools } from "../../integrations/acp/browser-runtime/launchers/three-d/scene.mjs";
+import { normalizeScene, sceneTools } from "../../integrations/acp/browser-runtime/launchers/three-d/scene.mjs";
 import { requestAsset } from "../../integrations/acp/browser-runtime/launchers/three-d/paid-asset.mjs";
 
 const part = { shape: "sphere", position: [0, 0, 1] };
@@ -63,6 +63,21 @@ test("validation identifies the failing constraint without echoing supplied data
   const missing = await call("scene_status", { jobId: randomUUID() });
   assert.match(missing.message, /scene_get/u);
   assert.match(missing.message, /Output/u);
+});
+
+test("3D part IDs survive recipe handoff and reordering, and duplicates cannot misdirect feedback", async () => {
+  const input = { ...recipe, objects: [{ ...part, name: "Glass dome" }, { ...part, id: "highlight" }, { ...part, name: "Glass dome" }] };
+  const original = normalizeScene(input);
+  assert.deepEqual(original.objects.map(obj => obj.id), ["glass-dome", "highlight", "glass-dome-2"]);
+  const updated = input.objects.map((object, i) => ({ ...object, id: original.objects[i].id })).reverse();
+  const call = createSceneTools(grant);
+  const saved = await call("scene_create", { ...recipe, objects: updated });
+  const { scene } = await call("scene_get", { sceneId: saved.sceneId });
+  assert.deepEqual(normalizeScene(scene).objects.map(obj => obj.id), ["glass-dome-2", "highlight", "glass-dome"]);
+  for (const objects of [[updated[0], updated[0]], [{ ...part, id: "../file" }]]) {
+    assert.equal((await call("scene_update", { ...identity(saved), changes: { objects } })).code, "THREE_D_INPUT_INVALID");
+  }
+  assert.deepEqual((await call("scene_get", { sceneId: saved.sceneId })).scene, scene);
 });
 
 test("drafts are offline and all rendering, including paid assets, needs Task Output", async () => {

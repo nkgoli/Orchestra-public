@@ -762,7 +762,7 @@ test("P10MANAGERHOST-03/FR-RUNTIME-008: aborted MCP lifecycle and discovery cann
   await writeFile(legacyPath, legacyReceipt);
   const retainedEffect = await effectReceipts();
   for (const command of ["get_project_context", "list_work", "read_project_context", "get_work", "plan_read", "get_playbook", "diagram_list", "diagram_read", "design_list", "design_read",
-    "design_themes", "design_templates"]) {
+    "design_themes", "design_templates", "review_assets"]) {
     const path = `/agent/v1/manager/${command}`;
     const response = await request(path);
     assert.equal(response.status, 503);

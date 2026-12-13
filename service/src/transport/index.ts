@@ -60,6 +60,7 @@ export type {
   ProjectLeadRouteDependencies,
 } from "./project-lead-routes.js";
 export { registerProjectOutputRoutes } from "./project-output-routes.js";
+export { registerArtifactReviewRoutes } from "./artifact-review-routes.js";
 export type {
   ProjectOutputRouteAuthorizer,
   ProjectOutputRouteDependencies,

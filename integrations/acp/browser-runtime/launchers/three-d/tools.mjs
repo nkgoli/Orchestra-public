@@ -78,7 +78,8 @@ export function createSceneTools(options, render = localRender, requestAsset = c
       status.stage = stage;
       last = now;
     };
-    const context = { progress, mode, formats, signal: controller.signal };
+    const context = { progress, mode, formats, signal: controller.signal,
+      ...(paid ? {} : { recipe: draft.recipe }) };
     job.done = Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
       return paid ? requestAsset(options, args, context) : render(options, draft.scene, context);

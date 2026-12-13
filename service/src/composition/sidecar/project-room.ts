@@ -1257,6 +1257,7 @@ const ORCHESTRA_TOOL_LABELS = new Map<string, readonly [string, string, string]>
   ["design_remove", ["Removing a design", "Removed a design", "Design removal failed"]],
   ["design_themes", ["Looking through design themes", "Looked through design themes", "Design theme list failed"]],
   ["design_theme_write", ["Choosing a design's look", "Chose a design's look", "Design look save failed"]],
+  ["review_assets", ["Checking asset reviews", "Checked asset reviews", "Asset review lookup failed"]],
   ["design_templates", ["Looking through design templates", "Looked through design templates", "Design template list failed"]],
   ["design_from_template", ["Starting a design from a template", "Started a design from a template", "Design template start failed"]],
   ["diagram_list", ["Looking through diagrams", "Looked through diagrams", "Diagram list failed"]],

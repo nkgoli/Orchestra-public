@@ -1,5 +1,6 @@
 /** Present the service delivery projection as an ordered Output file list with local disclosure controls; Git merge status belongs to the separate candidate view. */
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
+import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 
@@ -20,6 +21,10 @@ export function DeliveredFilesCard({
   onOpenFile,
   returning,
 }: DeliveredFilesCardProps) {
+  const review = useContext(OpenAssetReview);
+  const source = delivery.output;
+  const model = delivery.files.find(path => /\.glb$/iu.test(path) && !/(^|\/)godot\/model\.glb$/iu.test(path))
+    ?? delivery.files.find(path => /\.glb$/iu.test(path));
   const [open, setOpen] = useState(true);
   const [expanded, setExpanded] = useState(() => returning !== undefined &&
     delivery.files.indexOf(returning.path) >= (delivery.filePreview?.collapsedFiles.length ?? COLLAPSED_FILE_LIMIT));
@@ -53,6 +58,8 @@ export function DeliveredFilesCard({
           <strong>{countLabel}</strong>
           <FactoryIcon name="chevronDown" size={16} />
         </button>
+        {review && model && source && <button className="delivered-files-card__open" type="button"
+          onClick={() => review({ ...source, path: model })}>Review in 3D</button>}
         {onOpenPreview !== undefined && <button
           type="button"
           className="delivered-files-card__open"
@@ -68,14 +75,16 @@ export function DeliveredFilesCard({
         <ul>
           {visible.map((path) => {
             const label = displayOutputPath(path);
+            const openFile = review && source && /\.glb$/iu.test(path)
+              ? () => review({ ...source, path }) : onOpenFile;
             const content = <>
               <FactoryIcon name="file" size={15} />
               <code dir="rtl"><bdi dir="auto">{label}</bdi></code>
             </>;
             return <li key={path} title={label}>
-              {onOpenFile === undefined ? <span>{content}</span> :
+              {openFile === undefined ? <span>{content}</span> :
                 <button type="button" ref={returning?.path === path ? returning.restore : undefined}
-                  aria-label={`Open ${label}`} onClick={() => onOpenFile(path)}>
+                  aria-label={`Open ${label}`} onClick={() => openFile(path)}>
                   {content}
                 </button>}
             </li>;

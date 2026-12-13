@@ -121,6 +121,7 @@ export { FakeProjectGitHubPublicationGateway } from "./fake-project-github-publi
 export { FakeAgentProcessOwnership } from "./fake-agent-process-ownership.mjs";
 export { FakeTaskRuntimeRecoveryStore } from "./fake-task-runtime-recovery-store.mjs";
 export { FakeProjectOutputCustody } from "./fake-project-output-custody.mjs";
+export { FakeArtifactReviewFactory } from "./fake-artifact-review.mjs";
 export { FAKE_GENERATED_PNG, FakeOpenRouterImages, FakeProviderModelBrowser } from "./fake-openrouter-images.mjs";
 export { FakeProjectReadContextBridge } from "./fake-project-read-context-bridge.mjs";
 export { FakeCustomModelDiscovery } from "./fake-custom-model-discovery.mjs";

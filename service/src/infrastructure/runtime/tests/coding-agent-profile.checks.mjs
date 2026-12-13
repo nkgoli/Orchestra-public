@@ -35,6 +35,24 @@ export async function verifyContract() {
       }
     }
   });
+  await assertContractCase("A reviewed 3D Task names its pinned local input on every provider, including compact packets", () => {
+    for (const purpose of ["implementation", "revision"]) {
+      const { task, resolved } = taskInstructionFixture("work", purpose === "revision" ? "projectOutput" : "workspaceChanges");
+      const asset = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 2, reviewVersion: 8, purpose, sha256: "c".repeat(64) };
+      for (const field of ["executionContract", "managerTask"]) {
+        const assigned = { ...task, executionContract: undefined, [field]: { ...task.executionContract, reviewedAssets: [asset] } };
+        for (const provider of ["Codex", "Claude", "Muse", "Copilot", "Local model"]) {
+          for (const limit of [1, undefined]) {
+            const prompt = taskPrompt(provider, assigned, resolved, limit);
+            assert.ok(prompt.includes("ASSET " + purpose + " " + asset.assetId + " v2 at review 8 | inputs/reviewed/"));
+            assert.match(prompt, /inputs\/reviewed\/[a-f0-9]{28}\/model\.glb \(SHA-256 c{64}\)/u);
+            assert.match(prompt, purpose === "revision" ? /feedback\.json .*scene\.json .*No implementation/u : /Use these exact approved bytes/u);
+          }
+        }
+      }
+      assert.doesNotMatch(taskPrompt("Codex", task, resolved), /inputs\/reviewed\//u);
+    }
+  });
   await assertContractCase("UI-175/ADR-474: UI Tasks receive only their selected guide on every runtime and packet form", () => {
     const { task, resolved } = taskInstructionFixture();
     const providers = ["Codex", "Claude", "Copilot", "Muse", "Local model"];

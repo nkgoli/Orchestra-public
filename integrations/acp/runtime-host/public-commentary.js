@@ -68,6 +68,7 @@ const NON_PUBLIC_TOOL_NAMES = new Set([
   "design_theme_write",
   // ADR-485: the design templates, and a new design the Agent starts from one.
   "design_templates",
+  "review_assets",
   "design_from_template",
   // ADR-366: read-only views of a design for every role, the Agent included.
   "design_screenshot",

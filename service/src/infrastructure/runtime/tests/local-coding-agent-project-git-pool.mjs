@@ -9,6 +9,7 @@ import { dirname, join, relative, isAbsolute, delimiter } from "node:path";
 import { LocalProjectGitWorkspace, LocalCodingAgentWorkspacePool, LocalCodingAgentWorkExecutor,
   AgentBackendPersistentSessionFactory, captureTaskGitEvidence } from "../../../../dist/infrastructure/runtime/index.js";
 import { hardenedGitArguments, hardenedGitEnvironment } from "../../../../dist/infrastructure/runtime/hardened-git.js";
+import { reviewedAssetDirectory } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
 
 // FR-GIT-001–004/FR-RUNTIME-004: deterministic commit and recovery timestamps.
@@ -259,11 +260,14 @@ try {
     const attachment = { attachmentId, versionId: attachmentId + ":v1", safeName: "brief.txt",
       detectedMediaType: "text/plain", byteLength: attachmentBytes.length,
       contentDigest: "sha256:" + createHash("sha256").update(attachmentBytes).digest("hex") };
+    const approvedModel = Buffer.from("fixture GLB");
+    const reviewedAsset = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 2, reviewVersion: 9,
+      purpose: "implementation", sha256: createHash("sha256").update(approvedModel).digest("hex") };
     const workItemId = "task:" + name;
     const managerTask = { assignedByAgentId: "manager", kind: "implementation", action: "work", artifactPolicy,
       summary: "Perform the exact provider-free smoke fixture", acceptanceCriteria: ["Fixture commit is captured"],
       evidenceRequirements: ["Real Git commit and exact workspace"], stopCondition: "Return after fixture capture",
-      ...(name === "work" ? { inputAttachments: [attachment] } : {}),
+      ...(name === "work" ? { inputAttachments: [attachment], reviewedAssets: [reviewedAsset] } : {}),
       git: { repositoryId: binding.repositoryId, repositoryGeneration: 1, baseCommit: binding.initialCommit,
         ...(name === "rewrite" ? { historyPolicy: "rewrite" } : {}),
         operation: source ? "integration" : "work",
@@ -313,12 +317,15 @@ try {
       assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig, "bridge must not alter fenced Git config");
       assert.equal(git(lease.path, ["status", "--porcelain=v2", "--untracked-files=all"]), "", "bridge/output files stay excluded");
       if (name === "work") {
+        assert.ok(join(lease.path, reviewedAssetDirectory(reviewedAsset), "feedback.json").length < 260);
+        assert.deepEqual(await readFile(join(lease.path, reviewedAssetDirectory(reviewedAsset), "model.glb")), approvedModel);
         // ADR-076: each input copy has an ID-derived name that keeps its extension.
         assert.deepEqual(await readFile(join(lease.path, "inputs", encodeURIComponent(attachmentId), `brief-${"a".repeat(64)}.txt`)), attachmentBytes);
         assert.match(await readFile(join(lease.gitAttempt.gitCommonDirectory, "info", "exclude"), "utf8"), /^\/inputs\/$/mu);
       }
       const packet = JSON.parse(await readFile(join(lease.path, ".orchestra", "TASK.json"), "utf8"));
       assert.deepEqual(packet.task.managerTask.git, managerTask.git);
+      assert.deepEqual(packet.task.managerTask.reviewedAssets, managerTask.reviewedAssets);
       if (name === "work" && process.platform === "win32") {
         // Run the provisioned launcher's offline help path at the installed directory depth.
         const environment = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -392,6 +399,13 @@ try {
     let authorityCurrent = name !== "work";
     const executor = new LocalCodingAgentWorkExecutor({ agentId: "agent:" + name, lineageId: "lineage:" + name,
       executorId: "executor:" + name, workspace: pool, now: () => NOW, parentEnvironment: {}, executionBackendId: "fixture",
+      async readReviewedAsset(projectId, selected) {
+        assert.equal(name, "work");
+        assert.equal(projectId, "project");
+        assert.equal(authorityCurrent, true);
+        assert.deepEqual(selected, reviewedAsset);
+        return { model: approvedModel, feedback: "[]" };
+      },
       projectInputAttachments: { /** Return only the fixture attachment requested by its admitted ID. */
       async readBytes(request) { assert.equal(request.attachmentId, attachmentId); return attachmentBytes; } },
       profile: { runtimeKind: "codex-cli", program: "unused-no-provider",
@@ -432,6 +446,7 @@ try {
         await assert.rejects(lstat(join(lease.path, ".orchestra", "TASK.json")), { code: "ENOENT" });
         await assert.rejects(lstat(join(lease.path, "output")), { code: "ENOENT" });
         assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig);
+        await assert.rejects(lstat(join(lease.path, reviewedAssetDirectory(reviewedAsset))), { code: "ENOENT" });
         assert.equal(manifest, undefined, "revoked queued Task cannot launch a provider");
         authorityCurrent = true;
       }

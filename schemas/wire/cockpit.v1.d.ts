@@ -1858,6 +1858,163 @@ export interface WorkExecutionContractProjection {
     readonly designSkill?: "interface-design" | "frontend-design" | "impeccable";
     /**
      * @minItems 1
+     * @maxItems 16
+     */
+    readonly reviewedAssets?: [
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ] | [
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin,
+        ReviewedAssetPin
+    ];
+    /**
+     * @minItems 1
      * @maxItems 3
      */
     readonly helperProfileIds?: [
@@ -1896,6 +2053,17 @@ export interface WorkExecutionContractProjection {
     readonly gitUpstreamRefresh?: ReviewProjectGitUpstreamRefreshCommand;
     readonly reviewTask?: ReviewReviewTaskContract;
     readonly remoteExecution?: ReviewRemoteTaskExecutionPlacement;
+}
+/**
+ * This interface was referenced by `ProjectCockpitProjection`'s JSON-Schema
+ * via the `definition` "ReviewedAssetPin".
+ */
+export interface ReviewedAssetPin {
+    readonly assetId: string;
+    readonly revision: number;
+    readonly purpose: "implementation" | "revision";
+    readonly sha256: string;
+    readonly reviewVersion: number;
 }
 /**
  * ADR-354: the research run a Task carries: its method, objective and limits.

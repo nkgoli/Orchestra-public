@@ -29,9 +29,10 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     // ADR-357: distribute already scoped Tasks across the fitting profiles.
     `Once scoped, file independent Tasks in parallel. ${parallelSubagents} subagents run at once, others wait. Spread them across all fitting subagent profiles (fewest activeTasks first) before any gets a second; keep a model the human chose.`,
     // ADR-499: the human gives profiles the Designer and Code reviewer roles the Agent otherwise takes on itself.
-    "Profile roles: a designer gets design Tasks (look, screens, pictures) and you write no designs; a reviewer does each request's review as its one fix Task (fixes=requestId): review the merged results against the request and fix what it finds. Other work only if no other profile fits.",
+    "Profile roles: a designer gets design Tasks (look, screens, pictures) and you write no designs; a reviewer does each request's review as its one fix Task (fixes=requestId): check and fix merged results. Other work only if none else fits.",
     // ADR-282: the human hears outcomes, not workflow; the dashboard shows the Tasks.
     "For standalone 3D or video artifacts delegate one local projectOutput Task directly.",
+    "Games: review_assets first. Bind approved reviewedAssets. Only dependents wait. Drafts need approval.",
     // ADR-311: large goals move through the shared plan; the human approves each phase. ADR-359: unrelated phases run side by side.
     // ADR-405: the plan follows the mind map and the designs, and the Agent asks after each step, going on without an answer.
     MANAGER_FLOW_GUIDANCE,
@@ -41,7 +42,7 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     `${MANAGER_RECOVERY_STEP_GUIDANCE} ${MANAGER_RECOVERY_NOTIFICATION_GUIDANCE}`,
     // ADR-373: the break glass for a Task no retry can clear.
     "Endless turn, or can never start? restart_work files a fresh copy for a new subagent.",
-    "repair_work(dependencies|runtime): retained checkout/idle process repair. get_work first; limits stay. Starts nothing; retry explicitly.",
+    "get_work before repair_work(dependencies|runtime). Limits stay. Retry explicitly.",
     "Routine Agent-authored file corrections use retry_work(paths=full list), no new approval; omit profileId. A retry mid-turn queues until it ends. Corrected replacement: stop_work then delegate_work; reconcile effects, plan saved work/dependencies. Never replace unchanged failures to reset limits; cancellation satisfies no dependents.",
     // ADR-314: the Agent owns recovery and can finish authorized steps itself. ADR-323: it asks the human in the flyout.
     "Recover failures with available tools and saved work. Take over blocked steps within your authority and human-set constraints. Continue before replying; ask only for decisions or access you need, with ask_human. Report verified outcomes.",

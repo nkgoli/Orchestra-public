@@ -6,7 +6,7 @@ import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeF
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 const godotFiles = ["godot/project.godot", "godot/main.tscn", "godot/orbit.gd", "godot/model.glb", "godot/view.json"];
-const deliverables = new Set(["asset.glb", "scene.blend", "model.glb", "render.png", "preview.png",
+const deliverables = new Set(["asset.glb", "scene.blend", "model.glb", "scene.json", "render.png", "preview.png",
   "orbit.mp4", "index.html", ...godotFiles]);
 const fail = code => { throw new Error(code); };
 
@@ -229,7 +229,7 @@ async function game(exe, dir, view, signal) {
  * Build a normalized Z-up scene with Blender. Only the selected formats install additional engines.
  * Cancellation stops the active child, discards scratch and preserves all previous exports.
  */
-export async function renderScene(options, scene, { signal, progress, mode, formats }) {
+export async function renderScene(options, scene, { signal, progress, mode, formats, recipe }) {
   const { outputRoot, scratch } = options;
   signal.throwIfAborted();
   await ordinary(outputRoot);
@@ -257,7 +257,16 @@ export async function renderScene(options, scene, { signal, progress, mode, form
       names.push("preview.png");
     } else if (formats.includes("png")) names.push("render.png");
     if (formats.includes("blend")) names.push("scene.blend");
-    if (formats.includes("glb")) names.push("model.glb");
+    if (formats.includes("glb")) {
+      names.push("model.glb");
+      if (recipe) {
+        // Only the validated scene_create inputs are editable source. Do not persist
+        // service grants, engine settings, local paths or job metadata.
+        const objects = recipe.objects.map((part, index) => ({ ...part, id: scene.objects[index].id }));
+        await writeFile(join(dir, "scene.json"), JSON.stringify({ ...recipe, objects }), { signal, flag: "wx" });
+        names.push("scene.json");
+      }
+    }
     const { title, camera, ground, background, duration, width, height } = scene;
     const view = JSON.stringify({ title, camera, ground, background, duration, width, height });
     if (godot) {

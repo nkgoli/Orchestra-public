@@ -10,6 +10,7 @@ import { ManagerHierarchyCommandJournalService, ManagerJiraCommandService, WorkI
   EventStoreWorkItemRelationshipAuthorizer, consultantRelatedWork, flatTaskRequests, flatTaskRequestFor, managerMergeRepairGuidance, managerToolFailure } from "../../../dist/application/index.js";
 import { buildHttpServer, registerManagerMcpRoutes } from "../../../dist/transport/index.js";
 import { buildDiagnosticRecord } from "../../../dist/infrastructure/diagnostics/diagnostic-record.js";
+import { reviewedAssetInput } from "../../../dist/application/reviewed-asset-input.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
 import { ManagerContextBridgeService } from "../../../dist/application/manager-context-bridge-service.js";
 import { ManagerMcpController, keptCheckAcceptances, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, queuedAgentDecisions } from "../../../dist/application/manager-mcp-controller.js";
@@ -67,6 +68,7 @@ function fixture(contextOverride = {}, retryFailure, { execution, checkout } = {
   };
   const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, execution, checkout, ...(mergeResult === undefined ? {} : { mergeResult }),
     ...(limits === undefined ? {} : { limits }),
+    reviewedAssets: contextOverride.reviewedAssets,
     ...(repairWork === undefined ? {} : { repairWork }),
     ...(repairReceipt === undefined ? {} : { repairReceipt }),
     ...(queueBehindTurn === undefined ? {} : { queueBehindTurn }),
@@ -168,6 +170,99 @@ export async function verifyContract() {
     assert.ok(individual.includes(closed[2]));
     assert.ok(!individual.includes(closed[0]));
   });
+  await assertContractCase("Reviewed game assets bind approval and feedback on new work only, even through restart", async () => {
+    const id = "aca0664e-7d1c-47d7-9ea2-54e43340be78";
+    const selection = { assetId: id, revision: 1 };
+    const source = { revision: 1, sha256: digest("scout"), path: "model.glb", recipe: "scene.json",
+      workItemId: "task:draft", submissionId: "submission:draft", outputRevision: "r1" };
+    const next = { ...source, revision: 2, outputRevision: "r2", sha256: digest("scout2") };
+    const note = { revision: 1, text: "Raise the hand", point: { position: [0.5, 0, 0], camera: [1, 1, 2], target: [0, 0, 0], objectId: "Arm" } };
+    const asset = { id, name: "Scout", category: "character", kind: "model3d", revisions: [source, next],
+      feedback: [note, { revision: 2, text: "A different draft" }] };
+    let version = 4, reads = 0;
+    const f = fixture({ reviewedAssets: async projectId => {
+      reads++;
+      assert.equal(projectId, authority.projectId);
+      return { version, assets: [structuredClone(asset)] };
+    } });
+    const review = args => f.service().command(authority, turn, "review_assets", { requestId: "asset-read", arguments: args });
+    const requested = assignment("use-scout", "worker-a", { reviewedAssets: [selection] });
+    const rejected = await f.delegate([requested], "blocked");
+    assert.equal(rejected.code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED", JSON.stringify(rejected));
+    assert.equal(f.activations.length, 0);
+    assert.deepEqual(await f.allWork(), []);
+    const before = reads;
+    const independent = await f.delegate([assignment("independent", "worker-b")], "other");
+    assert.equal(independent.status, "committed");
+    assert.equal(reads, before, "unrelated work never loads an asset snapshot");
+    assert.equal((await review({})).data.assets[0].approvedRevision, null);
+    const notes = (await review(selection)).data;
+    assert.deepEqual(notes.feedback, [note]);
+    assert.equal(notes.editableRecipe, true);
+    const draft = { ...selection, purpose: "revision" };
+    for (const [i, bad] of [[draft], [selection, selection], [{ ...selection, approved: true }]].entries()) {
+      const result = await f.delegate([assignment("bad", "worker-a", { reviewedAssets: bad })], "invalid-" + i);
+      assert.notEqual(result.status, "committed");
+    }
+    const edits = await f.delegate([assignment("revise", "worker-b", { kind: "design", artifactPolicy: "projectOutput",
+      reviewedAssets: [draft] })], "edit");
+    assert.equal(edits.status, "committed", JSON.stringify(edits));
+    assert.equal(f.activations.at(-1).activation.taskContext.executionContract.reviewedAssets[0].purpose, "revision");
+    asset.approvedRevision = 1;
+    version++;
+    const approved = await f.delegate([requested], "game");
+    assert.equal(approved.status, "committed", JSON.stringify(approved));
+    const [taskId] = approved.taskIds;
+    const state = await f.workItems.read(taskId, workAuthority);
+    const pinned = [{ ...selection, sha256: source.sha256, purpose: "implementation", reviewVersion: version }];
+    assert.deepEqual(state.executionContract.reviewedAssets, pinned);
+    const first = f.activations.at(-1).activation;
+    assert.deepEqual(first.taskContext.executionContract.reviewedAssets, pinned);
+    assert.deepEqual(first.dispatch.managerTask.reviewedAssets, pinned);
+    asset.approvedRevision = 2;
+    version++;
+    assert.deepEqual((await f.delegate([requested], "game")).taskIds, [taskId]);
+    const copy = await f.service().command(authority, turn, "restart_work", { requestId: "restart-game", arguments: {
+      workItemId: taskId, expectedVersion: state.version, profileId: "worker-a", reason: "Continue the same build." } });
+    assert.equal(copy.status, "restarted", JSON.stringify(copy));
+    assert.deepEqual((await f.workItems.read(copy.replacementId, workAuthority)).executionContract.reviewedAssets, pinned);
+    assert.deepEqual(f.activations.at(-1).activation.taskContext.executionContract.reviewedAssets, pinned);
+    assert.equal((await f.delegate([requested], "stale")).code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
+  });
+
+  await assertContractCase("Prepared game inputs require approved history and the exact sealed model, editing also requires a complete recipe", async () => {
+    const assetId = "aca0664e-7d1c-47d7-9ea2-54e43340be78";
+    const source = { revision: 1, sha256: digest("scout"), path: "model.glb", recipe: "scene.json",
+      workItemId: "task:draft", submissionId: "submission:draft", outputRevision: "r1" };
+    const asset = { id: assetId, revisions: [source], approvedRevision: 1, feedback: [
+      { revision: 1, text: "Use a blue coat" }, { revision: 2, text: "Other draft" }] };
+    const snapshot = { version: 3, assets: [asset] };
+    const binding = { assetId, revision: 1, sha256: source.sha256, purpose: "implementation", reviewVersion: 3 };
+    const model = async revision => {
+      assert.deepEqual(revision, source);
+      return { sha256: revision.sha256, content: Buffer.from("scout"), recipe: revision.recipe };
+    };
+    const data = await reviewedAssetInput(snapshot, binding, model, () => assert.fail("an implementation needs no draft recipe"));
+    assert.deepEqual(JSON.parse(data.feedback).feedback, [asset.feedback[0]]);
+    assert.equal(data.model.toString(), "scout");
+    for (const invalid of [{ ...snapshot, version: 4 }, { ...snapshot, assets: [{ ...asset, approvedRevision: 2 }] }]) {
+      await assert.rejects(reviewedAssetInput(invalid, binding, model), /REVIEWED_ASSET_BINDING_INVALID/u);
+    }
+    await assert.rejects(reviewedAssetInput(snapshot, binding, async () => ({ sha256: digest("newer") })), /REVIEWED_ASSET_CHANGED/u);
+    const edit = { ...binding, purpose: "revision" };
+    await assert.rejects(reviewedAssetInput(snapshot, edit, async () => ({ sha256: source.sha256, recipe: "other.json" })),
+      /REVIEWED_ASSET_CHANGED/u);
+    const recipe = { content: "{}", byteLength: 2, truncated: false };
+    for (const partial of [{ ...recipe, truncated: true }, { ...recipe, byteLength: 5 }]) {
+      await assert.rejects(reviewedAssetInput(snapshot, edit, model, async () => partial), /REVIEWED_ASSET_RECIPE_INCOMPLETE/u);
+    }
+    assert.equal((await reviewedAssetInput(snapshot, edit, model, async (revision, path) => {
+      assert.equal(path, source.recipe);
+      assert.equal(revision.outputRevision, source.outputRevision);
+      return recipe;
+    })).recipe, "{}");
+  });
+
   await assertContractCase("Explicit helper grants follow only the intended Task through dispatch and restart", async () => {
     const f = fixture();
     const result = await f.delegate([assignment("improve-search", "worker-a", { helperProfileIds: ["worker-b"] })]);

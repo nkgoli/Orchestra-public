@@ -34,6 +34,8 @@ export interface ProjectJourneyInput {
   readonly go: (view: JourneyView) => void;
   /** Opens a design in Design mode. */
   readonly openDesign: (name: string) => void;
+  /** Explicit review navigation temporarily takes precedence over the guided screen and its automatic landing. */
+  readonly reviewingAsset?: boolean;
   /** Shows the conversation floating over the step. */
   readonly openChat: () => void;
   /** Minimizes the floating conversation, so a step screen has the canvas when the journey opens it. */
@@ -69,12 +71,13 @@ export interface ProjectJourney {
 export function useWorkspaceJourney({ sidebar, designTalk, onResumeProject, connect, ...rest }: Omit<ProjectJourneyInput, "view" | "go" | "openDesign" |
   "openChat" | "closeChat" | "onResume" | "onConnect"> & {
   readonly sidebar: ReturnType<typeof useWorkspaceSidebar>;
-  readonly designTalk: { readonly open: (name: string) => void };
+  readonly designTalk: { readonly open: (name: string) => void; readonly reviewing?: object | undefined };
   readonly onResumeProject?: ((projectId?: string) => void) | undefined;
   readonly connect: (agentId: string) => void;
 }): ProjectJourney {
   const { manager } = rest;
-  return useProjectJourney({ ...rest, view: sidebar.views.view, go: sidebar.views.onViewChange, openDesign: designTalk.open,
+  return useProjectJourney({ ...rest, reviewingAsset: sidebar.designActive && !!designTalk.reviewing,
+    view: sidebar.views.view, go: sidebar.views.onViewChange, openDesign: designTalk.open,
     openChat: () => { if (sidebar.canvasMode) sidebar.plan.dock.onHiddenChange(false); else sidebar.showChat(); },
     closeChat: () => sidebar.plan.dock.onHiddenChange(true),
     onResume: onResumeProject === undefined ? undefined : () => onResumeProject(),
@@ -149,14 +152,14 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   useEffect(() => {
     const seen = seenDesigns.current;
     seenDesigns.current = { projectId, count: designCount };
-    if (seen.projectId !== projectId || seen.count !== 0 || designCount === 0) return;
+    if (input.reviewingAsset || seen.projectId !== projectId || seen.count !== 0 || designCount === 0) return;
     if (record?.status === "active" && record.requested?.step === "home" && flow?.design.latest !== undefined) input.openDesign(flow.design.latest.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [designCount, projectId]);
 
   // A journey begun at creation or import opens its step once, as soon as the project's flow is read.
   useEffect(() => {
-    if (record?.status !== "active" || record.land !== true || flow === undefined || stage === undefined) return;
+    if (input.reviewingAsset || record?.status !== "active" || record.land !== true || flow === undefined || stage === undefined) return;
     // Only the automatic first landing changes. A guide opened by hand keeps its place.
     if (projection.codeOrigin === "existingFolder" && stage === "idea" && !record.requested && !record.skipped.length) {
       writeJourney(projectId, undefined);
@@ -181,7 +184,7 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     };
   }, [input.designs, commands.b, projectId]);
 
-  if (flow === undefined) return { active: false };
+  if (input.reviewingAsset || flow === undefined) return { active: false };
   const fresh = flow.mindmap.mindMaps === 0 && flow.design.designs === 0 && flow.plan.state === "notStarted";
   const start = record?.status !== "active" && fresh ? (): void => {
     if (record === undefined) writeJourney(projectId, { status: "active", skipped: [] });

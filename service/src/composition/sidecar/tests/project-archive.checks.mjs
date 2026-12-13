@@ -15,6 +15,7 @@ import {
 } from "@orchestra/schemas/wire/project-archive";
 import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
 import { LocalProjectGitWorkspace } from "../../../../dist/infrastructure/runtime/local-project-git-workspace.js";
+import { readOutputManifest, recordOutputManifest } from "../../../../dist/infrastructure/runtime/recorded-output-manifest.js";
 import { FakeOperationalDiagnostics, FakeProjectPlanFactory } from "../../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
@@ -182,6 +183,12 @@ export async function verifyContract() {
     const ready = await a.call("GET", "/projects/moving/archive/readiness");
     assert.deepEqual(parseProjectArchiveReadiness(ready.body, "moving"), { projectId: "moving", ready: true, blockers: [] });
 
+    // A closed Task can retain a short revision reference. Discovery on arrival needs the matching file list.
+    const outputStore = root => join(root, "project-output", createHash("sha256").update("moving").digest("hex"));
+    const revision = "f".repeat(64);
+    const files = ["scout/model.glb", "scout/scene.json"];
+    await recordOutputManifest(outputStore(rootA), revision, files);
+
     // Export through a native file grant; the renderer never sees the path.
     const target = join(carried, "Moving day.orchestra-project");
     for (const protectedFolder of [rootA, join(carried, ".codex")]) {
@@ -200,8 +207,8 @@ export async function verifyContract() {
     assert.equal(exported.status, 200, JSON.stringify(exported.body));
     assert.equal(parseProjectArchiveExportReceipt(exported.body, "moving").fileLabel, "Moving day.orchestra-project");
     assert.deepEqual(exported.body.repository, { branch: "main", commit: head }, "the receipt names what to push; the file never holds the code");
-    // The attachment store keeps each file's metadata beside its bytes.
-    assert.ok(exported.body.counts.events > 0 && exported.body.counts.measurements === 2 && exported.body.counts.files === 2, JSON.stringify(exported.body));
+    // The attachment's bytes and metadata, plus one Output manifest.
+    assert.ok(exported.body.counts.events > 0 && exported.body.counts.measurements === 2 && exported.body.counts.files === 3, JSON.stringify(exported.body));
     assert.deepEqual((await a.call("POST", "/projects/moving/archive/export", { selectionId: grant.body.selectionId, idempotencyKey: "export-1" },
       { "idempotency-key": "export-1" })).body, exported.body, "a replayed export returns the first outcome");
     assert.equal((await a.call("POST", "/projects/moving/archive/export", { selectionId: grant.body.selectionId, idempotencyKey: "export-2" },
@@ -263,6 +270,8 @@ export async function verifyContract() {
       "no copy of the code is made in Orchestra's folders");
     const inputs = (root) => readdir(join(root, "project-inputs", createHash("sha256").update("moving").digest("hex")));
     assert.deepEqual((await inputs(rootB)).sort(), (await inputs(rootA)).sort(), "the attachment's store arrives");
+    assert.deepEqual(await readOutputManifest(outputStore(rootB), revision.slice(0, 32)), { revision, files },
+      "the short reference still resolves without scanning the project or Task workspace");
     const team = (await b.call("GET", "/projects")).body.registry.projects.find(({ id }) => id === "moving");
     assert.ok(team !== undefined);
     const trust = JSON.parse(await readFile(join(rootB, "context-trust.json"), "utf8"));

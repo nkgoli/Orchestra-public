@@ -5,6 +5,7 @@ import { validHelperProfileIds } from "./subagent.js";
 
 import type { ActorRef } from "./platform-event.js";
 import { parseTaskWorkReport, requireReportedChecks } from "./task-work-report.js";
+import { validReviewedAssets } from "./reviewed-asset.js";
 import { validateHumanTaskDirection } from "./human-project-command.js";
 import { taskReportNeedsWork, parseTaskSelfCheckReport, requireHumanTaskSelfChecks, type TaskSelfCheckReport } from "./task-self-check.js";
 import { commandAcceptsLifecycle, WORK_ITEM_COMMAND_STATE } from "./work-item-command-state.js";
@@ -124,6 +125,7 @@ export interface WorkItemExecutionContract {
   readonly designSkill?: TaskDesignSkill;
   /** Additional helper profiles the human explicitly requested for this Task. Does not change the owner. */
   readonly helperProfileIds?: readonly string[];
+  readonly reviewedAssets?: readonly import("./reviewed-asset.js").ReviewedAssetBinding[];
   /** Manager/consultant-authored browser-operation budget, subject to the surfaced platform ceiling. */
   readonly previewOperationBudget?: number;
   /** Exact external effects granted by the Lead for this Task; omission is read-only. */
@@ -1647,6 +1649,12 @@ export function validateWorkItemExecutionContract(
   }
   if (contract.designSkill !== undefined && !isTaskDesignSkill(contract.designSkill)) {
     throw new WorkItemInvariantError("execution contract design skill is invalid");
+  }
+  if (contract.reviewedAssets !== undefined && (!validReviewedAssets(contract.reviewedAssets) ||
+      contract.action !== "work" || contract.remoteExecution !== undefined ||
+      (contract.artifactPolicy !== "workspaceChanges" && contract.artifactPolicy !== "projectOutput") ||
+      (contract.artifactPolicy !== "projectOutput" && contract.reviewedAssets.some(item => item.purpose === "revision")))) {
+    throw new WorkItemInvariantError("execution contract reviewed assets are invalid");
   }
   if (contract.helperProfileIds !== undefined && !validHelperProfileIds(contract.helperProfileIds)) {
     throw new WorkItemInvariantError("execution contract helper profiles are invalid");

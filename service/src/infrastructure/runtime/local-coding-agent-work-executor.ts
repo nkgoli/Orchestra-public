@@ -83,6 +83,7 @@ import {
   materializeProjectInputs,
   projectInputMaterializationOperationId,
 } from "./project-input-materializer.js";
+import { materializeReviewedAssets } from "./reviewed-asset-materializer.js";
 import { imagePromptAttachments } from "./agent-prompt-attachments.js";
 import { installOrchestraAgentSkills } from "./orchestra-agent-skills.js";
 import { unknownOutcomeNotice } from "./runtime-service-recovery-receipts.js";
@@ -1177,6 +1178,7 @@ export interface LocalCodingAgentWorkExecutorOptions {
   readonly agentBridgeEndpoint?: () => string;
   readonly taskWorkingSetContinuity?: TaskWorkingSetContinuityPort;
   readonly taskContext?: CodingAgentTaskContextPort;
+  readonly readReviewedAsset?: import("../../ports/index.js").ReadReviewedAsset;
   readonly projectInputAttachments?: Pick<
     ProjectInputAttachmentStorePort,
     "readBytes"
@@ -1518,6 +1520,17 @@ export class LocalCodingAgentWorkExecutor
     const unknownOutcomes = predecessorAttemptId === undefined || predecessorAttemptId === assignment.attemptId ? 0
       : this.#options.unknownOperationOutcomes === undefined ? undefined
       : await step("readPredecessorOutcomes", () => this.#options.unknownOperationOutcomes!(predecessorAttemptId)).catch(() => undefined);
+    // A reconnect follows an active execution and must not touch any input in use.
+    const reviewedAssets = (taskContext.executionContract ?? taskContext.managerTask)?.reviewedAssets;
+    if (reviewedAssets && input.recovery !== "reconnect") {
+      const readAsset = this.#options.readReviewedAsset;
+      if (!readAsset) throw new Error("REVIEWED_ASSET_STORE_UNAVAILABLE");
+      await step("materializeReviewedAssets", () => materializeReviewedAssets(readAsset, {
+        projectId: input.projectId, workspace: lease.path, assets: reviewedAssets,
+        ...(lease.gitAttempt?.gitDirectory === undefined || lease.gitAttempt.gitCommonDirectory === undefined ? {}
+          : { gitWorktree: { gitDirectory: lease.gitAttempt.gitDirectory, gitCommonDirectory: lease.gitAttempt.gitCommonDirectory } }),
+      }));
+    }
     const assignedInputAttachments = taskContext.managerTask?.inputAttachments ?? [];
     if (
       assignedInputAttachments.length > 0 &&

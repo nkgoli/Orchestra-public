@@ -483,6 +483,7 @@ async function startReadySidecar() {
         refreshTaskContext: context.refreshTaskContext,
         taskContext: context.taskContext,
         projectInputAttachments: context.projectInputAttachments,
+        readReviewedAsset: context.readReviewedAsset,
         loadProject: context.loadProject,
         profile: (runtimeKind) =>
           runtimeKind === undefined

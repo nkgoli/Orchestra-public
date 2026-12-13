@@ -152,10 +152,12 @@ def build(recipe, formats, preview):
         # Keep user-facing names in Blender, and use stable neutral labels for interchange.
         for index, obj in enumerate(models):
             obj.name = f"Part_{index + 1:02d}"
+            # Preserve part identity for review without using user text as an engine node name.
+            obj["orchestraId"] = recipe["objects"][index]["id"]
             obj.data.materials[0].name = f"Finish_{index + 1:02d}"
             obj.select_set(True)
         bpy.ops.export_scene.gltf(filepath=str(Path("model.glb").resolve()), export_format="GLB",
-                                  use_selection=True, export_apply=True, export_yup=True)
+                                  use_selection=True, export_apply=True, export_yup=True, export_extras=True)
         for obj, spec in zip(models, recipe["objects"]):
             obj.name = spec["name"]
             obj.data.materials[0].name = obj.name

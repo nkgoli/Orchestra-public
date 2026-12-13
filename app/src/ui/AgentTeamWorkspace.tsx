@@ -16,6 +16,7 @@ import { useDecisionNavigation } from "./decision-navigation.js";
 import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
 import { useWorkspaceConversation } from "./use-workspace-conversation.js";
+import { OpenAssetReview } from "./CanvasModePanes.js";
 import { CodeReviewContext, ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
 import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
@@ -328,7 +329,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
   const artifacts = useArtifactsMenu(project, projection.workHierarchy, workspaceFiles,
-    manager && { startPlan, openDesign: designTalk.open, phases: sidebar.phasesLayout }, openBrowserLink,
+    manager && { startPlan, openDesign: designTalk.open, ...(commands.b && { review: designTalk.review }), phases: sidebar.phasesLayout }, openBrowserLink,
     (target) => openDetailTab(linkedDocumentTab(target)));
   const { draftSource, setDraft, sending, replyToTask, composerProps } = useHumanChatComposer({ projectId: project, commands, chatAttachments,
       canSend, projectSuspended, managerCommunicable, openingDraft: projectDraft, consultants,
@@ -522,6 +523,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   }
 
   return (
+    <OpenAssetReview.Provider value={commands.b ? designTalk.review : undefined}>
     <ReportToolWaits.Provider value={report}>
     <ApplicationMenuBar actions={menuActions} extra={artifacts} disabled={otherDialogOpen} onOpenChange={setMenuOpen}>
     <div
@@ -544,6 +546,8 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
             commands={commands} workspaceFiles={workspaceFiles} onOpenTab={openDetailTab} onClose={sidebar.mapActive ? openMap : openPlan}
             {...sidebar.plan} onOpenCode={sidebar.openCode} onAskAgent={setDraft} />}
           {sidebar.designActive && <DesignModePane talk={designTalk} cockpit={projection} commands={commands} onClose={openDesign} dock={sidebar.plan.dock}
+            canNotify={!!manager && managerCommunicable && !projectControlsUnavailable && !sending &&
+              projection.channels.some(channel => channel.id === projection.selectedChannelId && channel.kind === "projectRoom")}
             onAskAgent={setDraft} {...(designView === undefined ? {} : { designView })} obscured={dialogOpen} />}
         </>}
         <CodeReviewContext.Provider value={{ projectId: project, changes: projection.gitChanges, ...reviews,
@@ -736,5 +740,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     </div>
     </ApplicationMenuBar>
     </ReportToolWaits.Provider>
+    </OpenAssetReview.Provider>
   );
 }
