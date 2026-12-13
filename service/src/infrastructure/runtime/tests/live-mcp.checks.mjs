@@ -18,6 +18,30 @@ import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/run
 import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-004: only the first page of the active built-in 3D tool catalog includes the creative workflow", async () => {
+    const connectionId = "bundled:3d-creation", component = "3d-creation";
+    const bundledServers = bundledMcpSettings().map(server => server.id === connectionId ? { ...server, enabled: true } : server);
+    const managed = { async start(id) {
+      return { id, revision: 18, enabled: true, url: "http://127.0.0.1:9000/mcp",
+        discovery: { name: "Local 3D", capabilities: { tools: true }, tools: 8 } };
+    }, async closeSession() {} };
+    const fixture = await setup({ bundledServers, managed });
+    const client = await owned("task", fixture);
+    const list = async args => json(await client.callTool({ name: "mcp_tools", arguments: { component, connectionId, ...args } }));
+    try {
+      const catalog = json(await client.callTool({ name: "mcp_connections", arguments: {} }));
+      assert.ok(!JSON.stringify(catalog).includes("managed Preview"));
+      assert.equal(fixture.calls.length, 0);
+      const first = await list({});
+      assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
+      assert.equal(first.revision, 18);
+      assert.equal((await list({ cursor: "next" })).guidance, undefined);
+      const external = await fixture.save();
+      await fixture.select(component, external.id);
+      assert.equal((await list({ connectionId: external.id })).guidance, undefined);
+    } finally { await client.close(); await fixture.close(); }
+  });
+
   await assertContractCase("FR-TOOL-004: a transient creative host failure retries startup once, never an effect or a refused operation", async () => {
     const id = "bundled:3d-creation", component = "3d-creation";
     const bundledServers = bundledMcpSettings().map(server => server.id === id ? { ...server, enabled: true } : server);

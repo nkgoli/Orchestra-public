@@ -68,7 +68,7 @@ For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `vi
 | `scene.blend` | Open the editable scene and camera in Blender. |
 | `model.glb` | Import the modeled objects into a 3D editor. The viewers supply their own ground and lighting. |
 | `godot/project.godot` | Import this project in Godot 4.8 and run it. |
-| `index.html` | Open in a browser with WebGL 2. The Three.js viewer works offline. |
+| `index.html` | Open in Orchestra Preview or a browser with WebGL 2. The single file includes the model and Three.js and works offline. |
 | `orbit.mp4` | Play the camera orbit, encoded locally with FFmpeg. |
 
 In the original interactive viewers, drag to orbit, scroll to zoom, press Space to play or pause, and press R to reset. Custom experiences may have their own controls.

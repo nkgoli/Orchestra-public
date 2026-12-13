@@ -143,14 +143,22 @@ try {
     const page = await browser.newPage({ viewport: { width: 960, height: 540 }, offline: true });
     const errors = [];
     page.on("pageerror", error => errors.push(error.name));
-    await page.goto(pathToFileURL(join(run, "task", viewer.path)).href);
-    await page.locator("p").waitFor({ state: "detached", timeout: 15_000 });
-    assert.equal(await page.title(), "Harbor Light • 3D");
-    await page.click("#play");
-    assert.equal(await page.getAttribute("#play", "aria-pressed"), "true");
-    await page.click("#reset");
-    assert.equal(await page.getAttribute("#play", "aria-pressed"), "false");
-    assert.deepEqual(errors, []);
+    const file = join(run, "task", viewer.path);
+    // Replay the same bytes under the managed Preview script policy. No external connection is needed.
+    const preview = "https://preview.test/index.html";
+    await page.route(preview, route => route.fulfill({
+      path: file, contentType: "text/html", headers: { "Content-Security-Policy": "script-src 'self' 'unsafe-inline'" },
+    }));
+    for (const target of [pathToFileURL(file).href, preview]) {
+      await page.goto(target);
+      await page.locator("p").waitFor({ state: "detached", timeout: 15_000 });
+      assert.equal(await page.title(), "Harbor Light • 3D");
+      await page.click("#play");
+      assert.equal(await page.getAttribute("#play", "aria-pressed"), "true");
+      await page.click("#reset");
+      assert.equal(await page.getAttribute("#play", "aria-pressed"), "false");
+      assert.deepEqual(errors, []);
+    }
     await page.screenshot({ path: join(run, "viewer.png") });
   } finally {
     await browser.close();

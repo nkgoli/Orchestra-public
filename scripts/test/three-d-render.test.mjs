@@ -79,9 +79,9 @@ test("the offline viewer embeds local modules, model and license, keeping user t
   const { scratch, other, signal } = await fixture(t);
   const title = "</script><img src='https://invalid.example/'>", view = JSON.stringify({ title });
   for (const [file, body] of [
-    ["three.module.js", "export * from './three.core.js';"], ["three.core.js", "export const x = 1;"],
+    ["three.module.js", "export * from './three.core.js';"], ["three.core.js", "console.log('fixture module </script>'); export const x = 1;"],
     ["BufferGeometryUtils.js", "import 'three';"], ["SkeletonUtils.js", "import 'three';"],
-    ["GLTFLoader.js", "import '../utils/BufferGeometryUtils.js'; import '../utils/SkeletonUtils.js';"],
+    ["GLTFLoader.js", "import '../utils/BufferGeometryUtils.js'; import '../utils/SkeletonUtils.js'; export class GLTFLoader {}"],
     ["LICENSE", "fixture license"],
   ]) await writeFile(join(other, file), body);
   const mesh = Buffer.from([0x67, 0x6c, 0x54, 0x46, 0xff]);
@@ -91,10 +91,21 @@ test("the offline viewer embeds local modules, model and license, keeping user t
   assert.ok(!page.includes(title) && !page.includes("invalid.example"));
   assert.ok(page.includes(Buffer.from(view).toString("base64")) && page.includes(mesh.toString("base64")));
   assert.ok(page.includes("fixture license") && page.includes("default-src 'none'"));
-  const { imports } = JSON.parse(page.match(/<script type="importmap">(.+)<\/script>/u)[1]);
-  assert.equal(Object.keys(imports).length, 5);
-  for (const module of Object.values(imports)) {
-    assert.match(module, /^data:text\/javascript;base64,/u);
-    assert.doesNotMatch(Buffer.from(module.split(",")[1], "base64").toString(), /\.\//u);
-  }
+  assert.match(page, /script-src 'unsafe-inline';/u);
+  assert.doesNotMatch(page, /type="importmap"|data:text\/javascript|<script[^>]*\bsrc=/iu);
+  assert.equal(page.match(/<script\b/giu).length, 1);
+  assert.equal(page.match(/<\/script>/giu).length, 1);
+  assert.match(page, /fixture module/u);
+  assert.doesNotMatch(page, /VIEWER_SCRIPT|MODEL_DATA|VIEW_DATA|import ['"]three/u);
+});
+
+test("viewer rejects imports outside the pinned engine files without writing a partial page", async t => {
+  const { scratch, other, signal } = await fixture(t);
+  await writeFile(join(other, "three.module.js"), "import './unlisted.js';");
+  await writeFile(join(other, "unlisted.js"), "export const x = 1;");
+  await writeFile(join(other, "GLTFLoader.js"), "export class GLTFLoader {}");
+  await writeFile(join(other, "LICENSE"), "fixture license");
+  await writeFile(join(scratch, "model.glb"), "glTF");
+  await assert.rejects(writeViewer(other, scratch, "{}", signal), /THREE_D_VIEWER_BUNDLE_FAILED/u);
+  assert.deepEqual(await readdir(scratch), ["model.glb"]);
 });
