@@ -9,28 +9,34 @@ const scene = object({
   kind: { type: "string", enum: ["title", "explain", "math"], description: "HyperFrames title or explanation, or a Manim equation sequence." },
   title: text(68),
   lines: { type: "array", items: text(72), maxItems: 4, description: "Plain text, one step per line. Required except on title cards. Use Unicode math, no markup." },
+  visual: { type: "string", enum: ["snow-globe", "particles", "process"],
+    description: "Optional on title or explain. Animate a winter globe, particles in a liquid, or a process with 2–4 ordered steps in lines." },
+  motion: { type: "string", enum: ["rest", "stir", "settle", "cycle"],
+    description: "Snow-globe or particles only. Default cycle shows all stages. Use rest, stir, settle on successive scenes for continuous motion." },
   narration: { type: "string", maxLength: 440, description: "Optional English voiceover. Spell out symbols as spoken words." },
   duration: { type: "number", minimum: 3, maximum: 60, description: "Minimum seconds, defaults to 5. Extends to fit speech." },
 }, ["kind", "title"]);
 const videoId = text(36), jobId = text(36);
 const number = { type: "integer", minimum: 1, maximum: 16, description: "Scene number, starting at 1." };
 const revision = { type: "integer", minimum: 1 };
+const format = { type: "string", enum: ["mp4", "bundle"],
+  description: "Use mp4 for one standalone movie with visible narration captions. Use bundle (default) for the MP4, storyboard and separate captions." };
 const tool = (name, description, inputSchema, readOnlyHint = false) => ({
   name, description, inputSchema, annotations: { readOnlyHint, destructiveHint: false, openWorldHint: name === "video_export" || name === "video_preview" },
 });
 
 export const videoTools = [
-  tool("video_create", "Draft an explainer in this session from plain text. No downloads. Use a local projectOutput Task for rendering. Next call video_export, then video_status on that same connection.",
+  tool("video_create", "Draft an explainer in a local projectOutput Task. Use visual and motion to demonstrate the subject. Review with video_preview, then video_status on the same connection. Export only the final cut.",
     object({ title: text(100), scenes: { type: "array", minItems: 1, maxItems: 16, items: scene } })),
   tool("video_storyboard", "Read a draft and its current revision. Omit videoId to list drafts and recent jobs.",
     object({ videoId }, []), true),
   tool("video_edit_scene", "Replace one scene at the current revision. Previous exports stay intact. Unchanged scenes can reuse rendered clips.",
     object({ videoId, revision, number, scene })),
-  tool("video_preview", "Render one scene to a new Task Output MP4. Downloads required tools on first use. Poll video_status for the result.",
-    object({ videoId, revision, number })),
-  tool("video_export", "Render the complete video locally to Task Output. Downloads missing engines on first use. Wait for video_status to return completed and cite its output paths. Do not commit generated files.",
-    object({ videoId, revision })),
-  tool("video_status", "Read render progress or final output paths. Use waitSeconds 10 between updates. Remain on the same connection until complete.",
+  tool("video_preview", "Privately render one numbered scene or omit number to review the whole draft. First use downloads missing engines. Poll video_status for sampled frames. Nothing is added to Task Output.",
+    object({ videoId, revision, number, format }, ["videoId", "revision"])),
+  tool("video_export", "Save the final draft to Task Output. Choose format mp4 for a single video. Reuses previewed clips. Poll video_status until completed and submit the returned paths. Do not commit generated files.",
+    object({ videoId, revision, format }, ["videoId", "revision"])),
+  tool("video_status", "Read progress, preview frames or final output paths. Use waitSeconds 10 between updates. Remain on the same connection until complete.",
     object({ jobId, waitSeconds: { type: "integer", minimum: 0, maximum: 10 } }, ["jobId"]), true),
   tool("video_cancel", "Stop this session's active render. Previously finished exports remain untouched.", object({ jobId })),
 ];
@@ -59,10 +65,18 @@ function validate(schema, value) {
 function normalize(input) {
   const lines = input.lines?.map(line => line.trim()) ?? [];
   if (!lines.length && input.kind !== "title") throw new Error("VIDEO_SCENE_NEEDS_LINES");
-  return { kind: input.kind, title: input.title.trim(), lines, duration: input.duration ?? 5, narration: input.narration?.trim() ?? "" };
+  const { visual, motion } = input;
+  if ((visual && input.kind === "math") || (motion && visual !== "snow-globe" && visual !== "particles")) invalid();
+  if (visual === "process" && lines.length < 2) throw new Error("VIDEO_PROCESS_NEEDS_STEPS");
+  return {
+    kind: input.kind, title: input.title.trim(), lines, duration: input.duration ?? 5, narration: input.narration?.trim() ?? "",
+    ...(visual ? { visual } : {}),
+    ...(visual === "snow-globe" || visual === "particles" ? { motion: motion ?? "cycle" } : {}),
+  };
 }
 
 const explanations = {
+  VIDEO_PROCESS_NEEDS_STEPS: "Supply two to four short steps in lines for a process visual.",
   VIDEO_TASK_OUTPUT_REQUIRED: "Use a local Task with artifactPolicy projectOutput and a writable Output folder.",
   VIDEO_REVISION_CHANGED: "Read video_storyboard and use its current revision.",
   VIDEO_NARRATION_TOO_LONG: "Shorten the voiceover or split this scene, then export the updated draft.",
@@ -80,19 +94,21 @@ const errorFor = error => {
     : "Check the reported step and the current draft before retrying.") };
 };
 
+/** Bind validated requests to this session's drafts. Only a final export can publish files. */
 export function createVideoTools(options, render = renderVideo) {
   const drafts = new Map(), jobs = new Map(), clips = new Map();
   let active;
   const view = job => ({ ...job.status });
-  function start(draft, number) {
+  function start(draft, preview, { number, format = "bundle" }) {
     if (!options.outputRoot) throw new Error("VIDEO_TASK_OUTPUT_REQUIRED");
     const { videoId, revision, title, scenes } = draft;
     const same = [...jobs.values()].find(job => job.status.videoId === videoId && job.status.revision === revision &&
-      job.status.number === number && ["running", "completed"].includes(job.status.state));
+      job.status.preview === preview && job.status.format === format && job.status.number === number &&
+      ["running", "completed"].includes(job.status.state));
     if (same) return view(same);
     if (active) return { code: "VIDEO_RENDER_BUSY", activeJobId: active.status.jobId, next: "Wait for video_status before starting another render." };
     const selected = number ? [scenes[number - 1]] : scenes;
-    const status = { jobId: randomUUID(), videoId, revision, ...(number ? { number } : {}),
+    const status = { jobId: randomUUID(), videoId, revision, preview, format, ...(number ? { number } : {}),
       state: "running", stage: "preparing", sceneCount: selected.length };
     const controller = new AbortController();
     const job = { status, controller };
@@ -104,10 +120,12 @@ export function createVideoTools(options, render = renderVideo) {
       status.stage = stage;
       if (sceneNumber) status.currentScene = sceneNumber;
     };
-    job.done = Promise.resolve().then(() => render({ ...options, clips }, { title, scenes: selected }, {
+    job.done = Promise.resolve().then(() => render({ ...options, clips, preview, format }, { title, scenes: selected }, {
       signal: controller.signal, progress,
-    })).then(result => {
-      Object.assign(status, { state: "completed", stage: "saved", ...result });
+    })).then(({ previewJpeg, ...result }) => {
+      // Return the image only for this job's status call. Never put media in the draft list.
+      if (preview) job.previewJpeg = previewJpeg;
+      Object.assign(status, { state: "completed", stage: preview ? "review" : "saved", ...result });
     }).catch(error => {
       const reason = controller.signal.reason ?? error;
       if (reason?.message === "VIDEO_CANCELLED") status.state = "cancelled";
@@ -135,7 +153,7 @@ export function createVideoTools(options, render = renderVideo) {
           job.controller.abort(new Error("VIDEO_CANCELLED"));
         if (active === job && (args.waitSeconds || name === "video_cancel"))
           await Promise.race([job.done, delay((args.waitSeconds ?? 3) * 1000, undefined, { signal, ref: false })]);
-        return view(job);
+        return name === "video_status" && job.previewJpeg ? { ...view(job), previewJpeg: job.previewJpeg } : view(job);
       }
       if (!args.videoId) return { drafts: [...drafts.values()].map(({ videoId, revision, title }) => ({ videoId, revision, title })),
         jobs: [...jobs.values()].slice(-8).map(view) };
@@ -151,7 +169,7 @@ export function createVideoTools(options, render = renderVideo) {
         drafts.set(args.videoId, { ...draft, revision, scenes });
         return { videoId: draft.videoId, revision, number: args.number };
       }
-      return start(draft, args.number);
+      return start(draft, name === "video_preview", args);
     } catch (error) { return errorFor(error); }
   };
 }

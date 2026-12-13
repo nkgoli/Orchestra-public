@@ -1,6 +1,8 @@
 /** Display native requests as inert text and expose turn and project approval controls. */
 import type { DecisionTarget } from "./decision-navigation.js";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { AgentActivityEntry } from "../core/agent-activity.js";
+import { ownsRequest, ReportToolWaits } from "./tool-permission-activity.js";
 import { createPortal } from "react-dom";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import type { ProjectToolApproval, ProjectToolAutoApproval, ProjectToolPermission, ToolPermissionDecision } from "@orchestra/schemas/wire/tool-permissions";
@@ -14,7 +16,8 @@ import "./native-tool-permission.css";
 const EMPTY: readonly ProjectToolPermission[] = [];
 const NO_AUTO_APPROVALS: readonly ProjectToolAutoApproval[] = [];
 
-export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks, approvalSlot, projectName, focusRequest }: {
+export default function NativeToolPermissionPrompt({ bootstrap, projectId, agents, tasks, approvalSlot, projectName, focusRequest, activityOwner }: {
+  readonly activityOwner?: AgentActivityEntry;
   readonly focusRequest?: DecisionTarget | undefined;
   readonly approvalSlot?: HTMLDivElement | null;
   readonly projectName?: string | undefined;
@@ -29,9 +32,20 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   const [checked, setChecked] = useState<DecisionTarget>();
   const [supported, setSupported] = useState(true);
   const focusRef = useRef(focusRequest);
-  const [requests, setRequests] = useState(EMPTY);
-  const [autoApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
-  const [projectApproval, setProjectApproval] = useState<ProjectToolApproval>();
+  const [allRequests, setRequests] = useState(EMPTY);
+  const [allApprovals, setAutoApprovals] = useState(NO_AUTO_APPROVALS);
+  const [projectGrant, setProjectApproval] = useState<ProjectToolApproval>();
+  const report = useContext(ReportToolWaits);
+  useLayoutEffect(() => {
+    report?.(allRequests.map(({ agentId, workItemId, tool }) => ({ agentId, workItemId, tool })));
+    return () => report?.([]);
+  }, [report, allRequests]);
+
+  // The agent page and Project Chat are mutually exclusive. Show only this profile's
+  // live Task prompts there, keeping project-wide switches in Chat and Settings.
+  const requests = activityOwner ? allRequests.filter(request => ownsRequest(activityOwner, request)) : allRequests;
+  const autoApprovals = activityOwner ? allApprovals.filter(item => ownsRequest(activityOwner, item)) : allApprovals;
+  const projectApproval = activityOwner ? undefined : projectGrant;
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [sending, setSending] = useState<string>();
@@ -70,6 +84,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
           previous.every((approval, index) => approval.permissionId === approvals[index]?.permissionId) ? previous : approvals);
         setRequests(previous => previous.length === visible.length &&
           previous.every((request, index) => request.permissionId === visible[index]?.permissionId &&
+            request.agentId === visible[index]?.agentId && request.workItemId === visible[index]?.workItemId &&
             request.autoApproveAt === visible[index]?.autoApproveAt &&
             request.approveForTurn === visible[index]?.approveForTurn) ? previous : visible);
       } catch {
@@ -126,18 +141,16 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
       const result = await (decision === "stopAutoApproval" ? client.stopAutoApproval(permissionId, signal)
         : client.decide(permissionId, decision, signal));
       if (controller.signal.aborted) return;
-      if (result === "stale") {
-        setError("This request’s Task is no longer current.");
-        return;
-      }
       if (decision === "stopAutoApproval") {
+        if (result === "stale") setError("This request’s Task is no longer current.");
         setAutoApprovals(previous => previous.filter(approval => approval.permissionId !== permissionId));
         return;
       }
       answered.current.add(permissionId);
       if (answered.current.size > 128) answered.current.delete(answered.current.values().next().value!);
       setRequests(previous => previous.filter(item => item.permissionId !== permissionId));
-      if (result !== "recorded") setError("That request is no longer waiting for your decision.");
+      if (result === "stale") setError("This request’s Task is no longer current.");
+      else if (result !== "recorded") setError("That request is no longer waiting for your decision.");
     } catch {
       if (!controller.signal.aborted) setError("Orchestra couldn’t confirm your choice. Check the current request before trying again.");
     } finally {

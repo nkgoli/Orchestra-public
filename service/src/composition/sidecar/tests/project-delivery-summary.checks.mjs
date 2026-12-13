@@ -1,6 +1,6 @@
 // Verifies the project delivery summary projected by the composed sidecar.
 import assert from "node:assert/strict";
-import { projectDeliverySummary, projectSubmittedOutputSummaries } from "../../../../dist/composition/sidecar/project-delivery-summary.js";
+import { projectDeliverySummary, projectOutputTaskIds, projectSubmittedOutputSummaries } from "../../../../dist/composition/sidecar/project-delivery-summary.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
@@ -53,6 +53,14 @@ export async function verifyContract() {
     const ambiguous = { ...outputs, submissions: [...outputs.submissions, { ...base, submissionId: latest.id }] };
     assert.equal(projectSubmittedOutputSummaries(jira([task("task-1", [old, latest])]), ambiguous, legacy)[0].sourceMessageId, undefined);
     assert.equal(projectSubmittedOutputSummaries(jira([task("task-1", [old, latest])]), outputs, [...legacy, { ...legacy[0], messageId: "duplicate" }])[0].sourceMessageId, undefined);
+  });
+  await assertContractCase("UI-159/169: Chat only requests custody for Tasks with submitted Output", () => {
+    const saved = submission("result", "2026-09-17T01:00:00Z");
+    const output = { ...saved, artifactRefs: [`artifact:project-output-revision:${"a".repeat(64)}`] };
+    const short = { ...saved, artifactRefs: [`artifact:project-output-revision:${"b".repeat(32)}`] };
+    const items = [task("video", [output, short]), task("code", [saved]), task("pending", []),
+      { ...task("feature", [output]), level: "feature" }, task("legacy", [short])];
+    assert.deepEqual(projectOutputTaskIds(jira(items)), ["video", "legacy"]);
   });
   await assertContractCase("UI-105/UI-159: delivery summary requires both a typed submission and accepted output", () => {
     const saved = { ...submission("saved", "2026-09-17T01:00:00Z"), artifactRefs: [`artifact:project-output-revision:${"a".repeat(64)}`] };

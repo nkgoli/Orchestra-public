@@ -1,3 +1,4 @@
+/** Offline integrity, input and seek checks for the local HyperFrames renderer. */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -5,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { JSDOM } from "jsdom";
+import { createVideoTools } from "../../integrations/acp/browser-runtime/launchers/video/tools.mjs";
+import { illustration, prepareMotion } from "../../integrations/acp/browser-runtime/launchers/video/visuals.mjs";
 import { prepareHyperframes, renderHyperframe } from "../../integrations/acp/browser-runtime/launchers/video/hyperframes.mjs";
 
 test("HyperFrames never trusts a cache entry or a replacement download by size alone", async t => {
@@ -77,3 +80,75 @@ test("scene text stays literal, the composition rounds to the correct frame and 
   assert.deepEqual([Math.ceil(Number(duration) * Number(fps)), fps, width, height], [124, "30", "1280", "720"]);
   assert.equal(closed && blocked, true);
 });
+
+test("video recipes declare only built-in illustrations and reject ignored motion and unsupported scene combinations", async () => {
+  const call = createVideoTools({});
+  const title = { kind: "title", title: "Follow the motion" };
+  const process = { ...title, kind: "explain", visual: "process", lines: ["Start", "End"] };
+  const { videoId, revision } = await call("video_create", {
+    title: title.title,
+    scenes: [title, { ...title, visual: "particles" }, { ...title, visual: "snow-globe", motion: "stir" }, process],
+  });
+  const { scenes } = await call("video_storyboard", { videoId });
+  assert.deepEqual(scenes.map(s => [s.visual, s.motion]), [
+    [undefined, undefined], ["particles", "cycle"], ["snow-globe", "stir"], ["process", undefined],
+  ]);
+  const edit = scene => call("video_edit_scene", { videoId, revision, number: 2, scene });
+  for (const invalid of [
+    { ...title, motion: "rest" }, { ...title, visual: "https://invalid.example" },
+    { ...title, visual: "particles", motion: "<script>throw 0</script>" },
+    { ...process, motion: "cycle" }, { ...process, kind: "math" }, { ...process, svg: "<svg/>" },
+  ]) assert.equal((await edit(invalid)).code, "VIDEO_INPUT_INVALID");
+  assert.equal((await edit({ ...process, lines: ["One"] })).code, "VIDEO_PROCESS_NEEDS_STEPS");
+  for (const motion of ["rest", "stir", "settle", "cycle"]) {
+    const result = await call("video_create", { title: title.title, scenes: [{ ...title, visual: "particles", motion }] });
+    assert.equal(result.sceneCount, 1);
+  }
+  assert.deepEqual((await call("video_storyboard", { videoId })).scenes, scenes);
+});
+
+function draw(t, visual, motion) {
+  const dom = new JSDOM(visual === "process" ? "<ol><li>Start</li><li>Middle</li><li>End</li></ol>" : illustration(visual));
+  const { window } = dom;
+  t.after(() => window.close());
+  runInNewContext("(" + prepareMotion.toString() + ")(options)", {
+    window, document: window.document, options: { visual, motion },
+  });
+  return time => {
+    window.__drawIllustration(time);
+    return window.document;
+  };
+}
+
+test("the process marker follows the requested frame, including seeks back from the final step", t => {
+  const diagram = draw(t, "process");
+  assert.equal(diagram(1).querySelector("li.current").textContent, "End");
+  assert.equal(diagram(.5).querySelector("li.current").textContent, "Middle");
+  assert.equal(diagram(.5).querySelectorAll("li.visited").length, 1);
+  assert.equal(diagram(0).querySelectorAll("li.visited").length, 0);
+  assert.equal(diagram(0).querySelector("li.current").textContent, "Start");
+});
+
+for (const visual of ["particles", "snow-globe"]) {
+  test(visual + " animation disperses and settles with continuous poses at scene boundaries and reproducible seeks", t => {
+    const scene = motion => {
+      const at = draw(t, visual, motion);
+      return time => Array.from(at(time).querySelectorAll("#specks circle"), node =>
+        ["cx", "cy"].map(axis => Math.round(Number(node.getAttribute(axis)) * 100) / 100));
+    };
+    const rest = scene("rest"), stir = scene("stir"), settle = scene("settle"), cycle = scene("cycle");
+    const bottom = rest(0), suspended = stir(1);
+    assert.ok(bottom.length > 0 && bottom.every(([, y]) => y > 360));
+    assert.ok(suspended.some(([, y]) => y < 220));
+    assert.deepEqual(stir(0), bottom);
+    assert.deepEqual(settle(0), suspended);
+    assert.deepEqual(settle(1), bottom);
+    assert.deepEqual(cycle(1), bottom);
+    assert.deepEqual(cycle(.42), suspended);
+    assert.deepEqual(cycle(0), bottom);
+    const midway = settle(.5);
+    assert.ok(midway.every(([, y], i) => y >= suspended[i][1] && y <= bottom[i][1]));
+    assert.deepEqual(settle(1), bottom);
+    assert.deepEqual(settle(.5), midway);
+  });
+}

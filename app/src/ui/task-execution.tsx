@@ -1,6 +1,7 @@
 /** Chat and Work describe one projected Task. Only the elapsed labels subscribe to the shared display clock. */
 import { useMemo, useSyncExternalStore } from "react";
 import type { AgentActivityTask } from "../core/agent-activity.js";
+import { permissionTool } from "./tool-permission-activity.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 
 const ATTENTION: Record<AgentActivityTask["attention"], string> = {
@@ -87,6 +88,7 @@ const PHASES = {
  * Task need not be running, and a stopped one says why (P10AGENTWORK-01).
  */
 export function taskStatus(task: AgentActivityTask): string {
+  if (permissionTool(task)) return "Waiting for approval";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][0];
   // A recorded blocker can outlive the turn that reported it. Current execution takes precedence.
   if (task.execution === "running") return "Working";
@@ -103,6 +105,7 @@ export function taskStatus(task: AgentActivityTask): string {
 
 /** Plan and Work group the same activity Chat displays. A held slot is not a running turn. */
 export function taskExecutionGroup(task: AgentActivityTask) {
+  if (permissionTool(task)) return "waitingOnYou";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][2];
   if (task.execution !== undefined) return task.execution;
   if (task.wait?.kind === "USER_INPUT" || task.wait?.kind === "APPROVAL") return "waitingOnYou";
@@ -116,6 +119,7 @@ export function taskExecutionGroup(task: AgentActivityTask) {
 
 /** The status's tone: a running Task spins; a blocker is urgent, a question asks, everything else waits. */
 export function taskTone(task: AgentActivityTask): "working" | "blocked" | "asked" | "waiting" {
+  if (permissionTool(task)) return "waiting";
   if (task.executionPhase === "needsYou") return "blocked";
   if (task.executionPhase !== undefined) return "waiting";
   if (task.execution === "running") return "working";
@@ -131,6 +135,8 @@ export function prerequisiteText(prerequisite: Prerequisite): string {
 
 /** The Task's second line: the running step, or why a stopped Task is not running. */
 export function taskLine(task: AgentActivityTask): string | undefined {
+  const tool = permissionTool(task);
+  if (tool) return `Tool request · ${tool}`;
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][1];
   if (task.execution === "running") return task.currentActivity?.label;
   if (task.execution === "queued") return "Waiting for a free subagent slot";

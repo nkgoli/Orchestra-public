@@ -42,19 +42,19 @@ The desktop is shared: an agent takes it before using Windows-MCP and gives it b
 
 1. In **Settings → MCP → Component providers**, switch on **Video creation**. This applies across projects. Leave the built-in provider selected for local rendering.
 2. In Project Chat, try “Make a 30-second narrated SAT lesson showing why a 20% rise followed by a 20% drop leaves $100 at $96. Show each step and return the video, captions and storyboard.”
-3. After submission, open **video.mp4** in the Task result or Artifacts menu. Playback starts paused. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
-4. Ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json**. Each export gets a new folder.
+3. Open the **Watch** link in Chat or select **video.mp4** in the Task result. A single movie opens paused in the right panel. For a video bundle, **All files** also lists the storyboard and any caption file. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
+4. Ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json** if you asked for a bundle. Each export gets a new folder.
 
 Enabling the server, listing tools and drafting scenes do not install video engines. First render needs internet access for verified downloads. Allow about 40 MB for silent title cards or up to 304 MB for a narrated lesson with math, plus space for installed tools, working files and exports. It uses Windows x64, the Windows archive utility, the Visual C++ runtime and Orchestra's Chromium. No system Python, HeyGen account or video API key is needed. Your chosen agent provider can still charge for its work.
 
-The built-in provider renders locally. The Agent and its configured provider still receive your request. **captions.vtt** is a separate file. Cue times follow scene audio with approximate phrase timing. The player does not automatically load captions.
+The built-in provider renders locally. Your configured agent receives the request and can review sample frames. Ask for a standalone MP4 to keep the captions visible in the movie. Ask for a bundle to get **video.mp4**, **storyboard.json** and a separate **captions.vtt** for narrated scenes. The player does not automatically load separate captions. Cue times follow scene audio with approximate phrase timing.
 
-For agents, use a local Task with `artifactPolicy: "projectOutput"`. Look up `video-creation` in `mcp_connections` and use the selected provider's tools. With the built-in server:
+For agents, use one local Task with `artifactPolicy: "projectOutput"`. Check `mcp_connections` and read the selected provider’s tools with `mcp_tools`. With the built-in server, follow these steps.
 
 - `video_create` takes a title and 1–16 scenes. Use `title` or `explain` for motion graphics and `math` for up to four lines of text or Unicode equations. Each scene accepts optional English narration and a duration of 3–60 seconds. Longer speech extends a scene up to 60 seconds.
-- `video_storyboard` reads drafts. `video_edit_scene` replaces one numbered scene. Keep the returned revision.
-- `video_preview` renders a single scene and `video_export` renders the full draft. Keep the same connection open and poll `video_status` with the job ID and a wait of up to ten seconds until finished. `video_cancel` stops a render before saving.
-- Check and submit the returned files from `output/videos/`. Drafts and unfinished renders end with the session. Completed exports stay in Task Output. Nothing is posted or deployed.
+- Add `visual: "process"` to show two to four ordered steps, `"particles"` to show grains in liquid, or `"snow-globe"` to illustrate snowfall. For particles and globes, choose `motion` from `rest`, `stir`, `settle` or `cycle`. Visuals work on title and explanation scenes.
+- Review with `video_preview`. Omit `number` for the whole draft. Poll `video_status` with the job ID and a wait of up to ten seconds. A completed preview returns sampled frames to the agent and leaves Task Output untouched. Keep the same connection for editing and rendering. `video_storyboard` lists drafts and jobs. `video_edit_scene` replaces one numbered scene and returns a new revision.
+- Use the same `format` for preview and export. Choose `mp4` for a standalone movie or `bundle` (the default) for companion files. Call `video_export` on the final revision, wait for `video_status` to finish, check playback and submit the returned files in `output/videos/`. No manual file move is needed. `video_cancel` stops a render before saving. Completed exports stay intact. Nothing is posted or deployed.
 
 ## Create a 3D scene
 

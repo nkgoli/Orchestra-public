@@ -6,6 +6,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { illustration, prepareMotion } from "./visuals.mjs";
 
 // @hyperframes/core/runtime (Apache-2.0). Hash the decoded bytes of the same file in the official npm tarball.
 const VERSION = "0.10.39";
@@ -61,6 +62,7 @@ async function loadRuntime(cache, signal, progress) {
   return bytes.toString("utf8");
 }
 
+/** Load the verified runtime on demand and constrain the browser's environment to the render workspace. */
 export async function prepareHyperframes({ cache, scratch, chrome, ffmpeg, playwrightCore, signal, progress }) {
   signal.throwIfAborted();
   if (![cache, scratch, chrome, ffmpeg, playwrightCore].every(p => typeof p === "string" && path.isAbsolute(p))) {
@@ -80,7 +82,10 @@ async function* capture(context, page, frames, signal) {
   const cdp = await context.newCDPSession(page);
   for (let frame = 0; frame < frames; frame++) {
     signal.throwIfAborted();
-    await page.evaluate(seconds => window.__player.renderSeek(seconds), (frame + FRAME_EPSILON) / FPS);
+    await page.evaluate(async ({ seconds, position }) => {
+      await window.__player.renderSeek(seconds);
+      window.__drawIllustration?.(position);
+    }, { seconds: (frame + FRAME_EPSILON) / FPS, position: frame / Math.max(1, frames - 1) });
     const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
     yield Buffer.from(data, "base64");
   }
@@ -106,6 +111,7 @@ async function encode(runtime, output, images, signal) {
   }
 }
 
+/** Capture one local scene at 30 fps. Abort closes Chromium and stops encoding the private clip. */
 export async function renderHyperframe(runtime, { scene, output, signal }) {
   signal.throwIfAborted();
   const frames = Math.round(scene.duration * FPS);
@@ -126,15 +132,17 @@ export async function renderHyperframe(runtime, { scene, output, signal }) {
     });
     await context.route("**/*", route => route.abort());
     const page = await context.newPage();
-    await page.setContent(composition);
+    await page.setContent(composition(scene.visual));
     await page.evaluate(typeset, {
-      cover: scene.kind === "title", title: scene.title, lines: scene.lines, duration: (frames - FRAME_EPSILON) / FPS,
+      cover: scene.kind === "title", title: scene.title, lines: scene.lines, visual: scene.visual,
+      duration: (frames - FRAME_EPSILON) / FPS,
     });
     await page.addScriptTag({ content: runtime.script });
     await page.waitForFunction(() => window.__renderReady && typeof window.__player?.renderSeek === "function",
       null, { timeout: 10_000, polling: 50 });
     const count = await page.evaluate(() => window.__clipManifest.durationInFrames);
     if (count !== frames) throw new Error("HYPERFRAMES_DURATION_INVALID");
+    if (scene.visual) await page.evaluate(prepareMotion, { visual: scene.visual, motion: scene.motion });
     await encode(runtime, output, capture(context, page, count, signal), signal);
   } finally {
     signal.removeEventListener("abort", stop);
@@ -144,11 +152,12 @@ export async function renderHyperframe(runtime, { scene, output, signal }) {
 
 // Executed inside Chromium before the HyperFrames runtime discovers the composition and its CSS timelines.
 // Text always enters the document through textContent. No supplied markup, script or resource URL runs.
-function typeset({ cover, title, lines, duration }) {
+function typeset({ cover, title, lines, visual, duration }) {
   window.__HF_RENDER_CAPTURE_MODE = true;
   const main = document.querySelector("main");
   main.dataset.duration = String(duration);
-  main.className = cover ? "cover" : "detail";
+  const diagram = visual === "process";
+  main.className = visual ? (diagram ? "illustrated diagram" : "illustrated") : (cover ? "cover" : "detail");
   main.style.setProperty("--span", duration + "s");
   const heading = document.querySelector("h1");
   const list = document.querySelector("ol");
@@ -156,7 +165,7 @@ function typeset({ cover, title, lines, duration }) {
   for (const [index, text] of lines.entries()) {
     const item = document.createElement("li");
     const marker = document.createElement("b");
-    marker.textContent = cover ? "" : String(index + 1).padStart(2, "0");
+    marker.textContent = cover && !visual ? "" : String(index + 1).padStart(2, "0");
     const copy = document.createElement("span");
     copy.textContent = text;
     item.style.setProperty("--delay", 0.16 + index * 0.12 + "s");
@@ -171,7 +180,13 @@ function typeset({ cover, title, lines, duration }) {
     }
     throw new Error("HYPERFRAMES_TEXT_OVERFLOW");
   }
-  if (cover) {
+  if (diagram) {
+    fit(heading, 74, 502);
+    fit(list, lines.length <= 2 ? 44 : 36, 515);
+  } else if (visual) {
+    fit(heading, cover ? 82 : 71, lines.length > 2 ? 173 : 265);
+    fit(list, lines.length <= 2 ? 36 : 30, 500 - heading.offsetHeight);
+  } else if (cover) {
     fit(heading, 102, lines.length > 2 ? 233 : 342);
     fit(list, 36, 554 - heading.offsetHeight);
   } else {
@@ -180,7 +195,9 @@ function typeset({ cover, title, lines, duration }) {
   }
 }
 
-const composition = `<!doctype html>
+// Only predefined artwork and style rules are interpolated here. Scene copy stays in typeset.
+function composition(visual) {
+  return `<!doctype html>
 <meta charset="utf-8">
 <style>
 * { box-sizing:border-box; margin:0; padding:0 }
@@ -213,6 +230,33 @@ li span { min-width:0; text-wrap:pretty }
 .orbit { transform-origin:50% 50%; animation:orbit var(--span) cubic-bezier(.23,.61,.32,.98) both }
 .rule { position:absolute; bottom:0; width:100%; height:6px; background:var(--mint);
         animation:grow var(--span) linear both; transform-origin:left }
+.illustrated { background:radial-gradient(ellipse at 74% 45%,#164552,#0d273a 47%,#0b1b30 78%);
+               color:var(--paper); padding-bottom:108px }
+.illustrated article { width:546px; margin:0 0 0 76px }
+.illustrated header { width:68px; height:5px; margin-bottom:24px; background:#ecc990 }
+.illustrated h1 { font-family:Georgia,'Times New Roman',serif; font-weight:500; line-height:1.08; letter-spacing:-.026em }
+.illustrated ol { color:#d9eafa; line-height:1.23 }
+.illustrated li { padding-top:14px; column-gap:16px }
+.illustrated li:first-child { padding-top:26px }
+.illustrated b { color:#72e9d5; font:700 .76em/1 Consolas,monospace; flex:none }
+.illustrated li:only-child b { display:none }
+.experiment { position:absolute; width:560px; height:560px; right:69px; top:34px }
+.diagram article { display:grid; grid-template-columns:410px 638px; column-gap:80px;
+                   align-items:center; width:1128px }
+.diagram header { display:none }
+.diagram li { padding:18px 0; gap:27px; align-items:center; position:relative }
+.diagram li:first-child { padding-top:18px }
+.diagram li:not(:last-child)::after, .diagram li:not(:first-child)::before {
+  content:""; position:absolute; left:31px; height:50%; width:2px; background:#557584; z-index:-1
+}
+.diagram li::before { top:0 }
+.diagram li::after { bottom:0 }
+.diagram li.visited::before, .diagram li.current::before, .diagram li.visited::after { background:#72e9d5 }
+.diagram b { display:grid; place-items:center; background:#102d40; color:#d9eafa;
+             width:64px; height:64px; border:2px solid #7694a2; border-radius:50%; font-size:25px }
+.diagram li.visited b { border-color:#72e9d5; color:#72e9d5 }
+.diagram li.current b { border-color:#ffdc97; color:#0b2233; background:#ffdc97; box-shadow:0 0 0 9px #ffdc971a }
+.diagram li.current span { color:#ffedc8 }
 @keyframes rise { from { opacity:.80; transform:translateY(23px) } }
 @keyframes enter { from { opacity:0; transform:translateX(-25px) } }
 @keyframes rotate { from { transform:rotate(-20deg) } to { transform:rotate(38deg) } }
@@ -220,7 +264,7 @@ li span { min-width:0; text-wrap:pretty }
 @keyframes grow { from { transform:scaleX(0) } }
 </style>
 <main data-composition-id="instruction" data-start="0" data-width="1280" data-height="720" data-fps="30">
-  <svg class="figure" viewBox="0 0 600 600" fill="none" stroke="currentColor">
+  ${visual ? illustration(visual) : `<svg class="figure" viewBox="0 0 600 600" fill="none" stroke="currentColor">
     <circle cx="300" cy="300" r="284" stroke-dasharray="2 10" stroke-width="2"/>
     <circle cx="300" cy="300" r="217" opacity=".52"/>
     <g class="orbit">
@@ -230,7 +274,8 @@ li span { min-width:0; text-wrap:pretty }
     </g>
     <circle cx="300" cy="300" r="65" fill="currentColor" stroke="none"/>
     <circle cx="16" cy="300" r="13" fill="var(--accent)" stroke="none"/>
-  </svg>
+  </svg>`}
   <article><header></header><h1></h1><ol></ol></article>
   <div class="rule"></div>
 </main>`;
+}

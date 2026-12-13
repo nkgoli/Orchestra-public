@@ -12,11 +12,19 @@ const recoverableCreationTools = new Set(["scene_create", "scene_update", "scene
 
 /** Only opted-in built-ins advertise guidance. An external provider owns its own tool names and schemas. */
 const creationGuidance: Partial<Record<McpComponentId, string>> = {
-  "video-creation": "For a requested video use one local Task with artifactPolicy projectOutput. Draft scenes with video_create, call video_export and wait for video_status before checking and submitting the returned Output files.",
+  "video-creation": "Use one local projectOutput Task. Read the video guide in mcp_tools. Review privately with video_preview before video_export. Use format mp4 for one finished movie.",
   "3d-creation": "For 3D work the Manager gives one owner the outcome and constraints in a local Task with artifactPolicy projectOutput. The owner reads mcp_tools for this component's guide, uses scene_export and verifies the result. Paid scene_request_asset needs explicit human approval each time.",
 };
 
 /** Return the detailed workflow only with the selected built-in's schema, never in unrelated catalog reads. */
+const videoCreationGuide = [
+  "Use this built-in in a local Task with artifactPolicy projectOutput. Use the catalog revision for mcp_call, and keep the videoId and draft revision inside arguments. Stay on one connection. Required tools install on the first render.",
+  "Choose visuals that show the action. In video_create use visual process for ordered steps, particles for motion in liquid, or snow-globe for a winter globe. Sequence motion rest, stir, settle, rest for a demonstration. Use math for equations. Keep on-screen words brief and match them to the narration.",
+  "Choose format mp4 for a single movie with visible captions. Use bundle only when the storyboard and separate caption files are wanted. Keep the same format for preview and export.",
+  "Use video_preview on the full draft or one scene. Poll video_status with waitSeconds 10 until done. Review the sampled frames for motion, readability and timing. Revise with video_edit_scene. Previews stay private to the session and unchanged scenes are reusable.",
+  "Once ready, call video_export once and poll video_status. Submit the returned Output directly. No staging, renaming, deleting drafts or Git commit is needed. Check playback, duration and any narration. If interrupted, check video_storyboard and the job status before another export.",
+].join("\n");
+
 const threeDCreationGuide = [
   "Work locally in a projectOutput Task. Use mcp_call with this component, connectionId and tool catalog revision. Keep sceneId and scene revision inside arguments. Orchestra downloads and verifies required free engines on demand. Respect installation restrictions.",
   "Use the project's visual direction or choose one from the brief. Plan a focal point, silhouette, scale and depth. Use directional light, contrasting materials and a deliberate palette. Frame the subject with room for motion.",
@@ -135,8 +143,9 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
           return invoke(signal);
         }) : await invoke(controller.signal);
       await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded");
-      const includeGuide = builtin && component === "3d-creation" && method === "tools/list" && params.cursor === undefined;
-      return { ...result, connectionId: id, revision: connection.revision, ...(includeGuide ? { guidance: threeDCreationGuide } : {}) };
+      const guide = component === "3d-creation" ? threeDCreationGuide : component === "video-creation" ? videoCreationGuide : undefined;
+      const includeGuide = builtin && guide && method === "tools/list" && params.cursor === undefined;
+      return { ...result, connectionId: id, revision: connection.revision, ...(includeGuide ? { guidance: guide } : {}) };
     } catch (error) {
       await trace("MCP_LIVE_REQUEST_FAILED", "failed");
       throw error;

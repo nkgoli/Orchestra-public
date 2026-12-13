@@ -96,6 +96,7 @@ function ReportLinks({ client, projectId = "project:one", web }: { readonly clie
   const artifacts = useArtifactsMenu(projectId, undefined, client, undefined, openWeb, (target) => tabs.open(linkedDocumentTab(target)));
   return <ApplicationMenuBar extra={artifacts}>
     <button onClick={() => artifacts.openArtifact?.({ id: market.id })}>Open report</button>
+    <button onClick={() => artifacts.openArtifact?.({ id: landing.id })}>Watch delivery</button>
     <button onClick={() => artifacts.openArtifact?.({ id: landing.id, path: "guide.md" })}>Open delivered file</button>
     <button onClick={() => artifacts.openSavedFile?.(SAVED_REPORT)}>Open saved file</button>
     {tabs.activeTabId !== undefined && <WorkspaceTabPane projectId={projectId} tabs={tabs.tabs} activeTabId={tabs.activeTabId}
@@ -210,6 +211,72 @@ export async function verifyArtifactsMenuContract(): Promise<void> {
     expect(preview().querySelector(".project-artifacts__files")?.textContent).toContain("guide.md");
     await click("guide.md", preview());
     expect(container.querySelectorAll('[role="tab"][title="guide.md"]')).toHaveLength(1);
+  }, fixtures);
+  await assertUICase("UI-160/173: an exact single MP4 opens from the chat link without an extra file picker", async () => {
+    const create = vi.fn(() => "blob:single-video"), revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const client = catalog(), path = "How it works.MP4";
+    client.artifactReads = new Map([...client.artifactReads,
+      [landing.id, { artifact: { ...landing, files: 1 }, files: [path] }],
+      [`${landing.id}#${path}`, { kind: "media", relativePath: path, mediaType: "video/mp4", bytes: new Uint8Array([1, 2, 3]), byteLength: 3, truncated: false }],
+    ]);
+    await act(async () => root.render(<ReportLinks client={client} />));
+    expect(client.artifactMediaRequests).toHaveLength(0);
+    await click("Watch delivery", container);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    const preview = container.querySelector<HTMLElement>("aside.workspace-tabs .workspace-document")!;
+    expect(preview.querySelector(".project-artifacts__files")).toBeNull();
+    expect(preview.querySelector("h2")?.textContent).toBe(path);
+    expect(client.artifactReadRequests).toHaveLength(1);
+    expect(client.artifactMediaRequests).toHaveLength(1);
+    expect(client.artifactMediaRequests[0]).toMatchObject({ projectId: "project:one", id: landing.id, path });
+    const video = preview.querySelector("video")!;
+    expect(video.getAttribute("src")).toBe("blob:single-video");
+    expect(video.controls).toBe(true);
+    expect(video.autoplay).toBe(false);
+  }, fixtures);
+  await assertUICase("UI-160/173: a video bundle opens the player alongside its complete file list", async () => {
+    const create = vi.fn(() => "blob:video-bundle"), revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const client = catalog(), path = "videos/example/video.mp4", story = "videos/example/storyboard.json";
+    const files = ["videos/example/captions.vtt", story, path];
+    const artifact = { ...landing, files: files.length };
+    client.artifactReads = new Map([...client.artifactReads,
+      [landing.id, { artifact, files }],
+      [`${landing.id}#${story}`, { artifact, path: story, content: "Scene titles", mediaType: "application/json" }],
+      [`${landing.id}#${path}`, { kind: "media", relativePath: path, mediaType: "video/mp4", bytes: new Uint8Array([1, 2, 3]), byteLength: 3, truncated: false }],
+    ]);
+    await act(async () => root.render(<ReportLinks client={client} />));
+    await click("Watch delivery", container);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    const preview = () => container.querySelector<HTMLElement>("aside.workspace-tabs .workspace-document")!;
+    expect(preview().querySelector("video")?.getAttribute("src")).toBe("blob:video-bundle");
+    const disclosure = preview().querySelector("summary")!;
+    expect(disclosure.textContent).toBe("All files");
+    act(() => disclosure.click());
+    expect([...preview().querySelectorAll(".project-artifacts__files button")].map(button => button.textContent)).toEqual(files);
+    await click(story, preview());
+    expect(preview().textContent).toContain("Scene titles");
+    expect(client.artifactMediaRequests).toHaveLength(1);
+    expect(revoke).toHaveBeenCalledWith("blob:video-bundle");
+  }, fixtures);
+  await assertUICase("UI-160/173: a truncated delivery with one visible MP4 still offers the file picker", async () => {
+    const client = catalog(), path = "video.mp4";
+    client.artifactReads = new Map([...client.artifactReads,
+      [landing.id, { artifact: landing, files: [path], filesOmitted: 1 }],
+    ]);
+    await act(async () => root.render(<ReportLinks client={client} />));
+    await click("Watch delivery", container);
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+    expect(container.querySelector(".project-artifacts__files")?.textContent).toContain(path);
+    expect(client.artifactMediaRequests).toHaveLength(0);
   }, fixtures);
   await assertUICase("UI-160/173: a selected delivered video plays only from a revocable blob in the right panel", async () => {
     const create = vi.fn((_blob: Blob) => "blob:submitted-mp4"), revoke = vi.fn();

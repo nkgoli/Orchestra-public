@@ -122,22 +122,40 @@ export default function ProjectArtifactList({ projectId, client, folder, onClose
 }
 
 /** What an opened artifact reads as: its content or selected media. */
-export type ArtifactPreviewContent = { readonly read: ProjectArtifactRead } | { readonly media: OutputMediaContent };
+export type ArtifactPreviewContent = { readonly read: ProjectArtifactRead; readonly videoPath?: string } | { readonly media: OutputMediaContent };
 
-/** Read the addressed file through the catalog's existing text or media route. */
+/** Only a complete inventory can identify a standalone film or the renderer’s exact bundle. */
+function primaryVideo(read: ProjectArtifactRead): string | undefined {
+  const { files, artifact } = read;
+  if (artifact.type !== "deliverable" || files === undefined || read.filesOmitted || artifact.files !== files.length) return;
+  if (files.length === 1 && /\.mp4$/iu.test(files[0]!)) return files[0];
+  // The bundled renderer always writes a storyboard next to video.mp4 and
+  // optionally captions. Other attachments or another film need a chooser.
+  const movie = files.find(file => /^videos\/[^/]+\/video\.mp4$/u.test(file));
+  if (movie === undefined) return;
+  const folder = movie.slice(0, movie.lastIndexOf("/") + 1);
+  const storyboard = folder + "storyboard.json";
+  return files.includes(storyboard) && files.every(file => file === movie || file === storyboard || file === folder + "captions.vtt")
+    ? movie : undefined;
+}
+
+/** Read the addressed file through the catalog. A complete, single-video delivery has no file choice to make. */
 export async function readArtifactPreview(client: ProjectWorkspaceFilesPort, projectId: string, citation: ProjectArtifactCitation,
   signal: AbortSignal, inputMediaType?: string): Promise<ArtifactPreviewContent | null> {
   const request = { projectId, ...citation, signal };
   const isInput = citation.id.startsWith("input:");
   const media = async () => {
     const file = await client.readArtifactMedia?.(request);
+    signal.throwIfAborted();
     return file === undefined ? null : { media: file };
   };
   if (citation.path !== undefined ? previewsAsMedia(citation.path) : isInput && PREVIEW_MEDIA.has(inputMediaType ?? "")) return media();
   const read = await client.readArtifact?.(request);
   signal.throwIfAborted();
   if (read === undefined) return null;
-  return isInput && PREVIEW_MEDIA.has(read.artifact.mediaType ?? "") ? media() : { read };
+  if (isInput && PREVIEW_MEDIA.has(read.artifact.mediaType ?? "")) return media();
+  const videoPath = citation.path === undefined && read.artifact.id === citation.id ? primaryVideo(read) : undefined;
+  return videoPath === undefined ? { read } : { read, videoPath };
 }
 
 /** Reads an artifact, or one file a deliverable holds, while it is open: undefined while reading, null when it cannot be read. */
@@ -162,7 +180,7 @@ function ArtifactPreview({ projectId, client, artifact, onClose, ...openers }: R
   readonly onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  // A deliverable opens on its files; one of them opens in place.
+  // Files open in place, with their inventory one step back.
   const [path, setPath] = useState<string>();
   const { loaded, retry } = useArtifactContent(client, projectId, artifact, path);
   useEffect(() => {
@@ -185,15 +203,35 @@ function ArtifactPreview({ projectId, client, artifact, onClose, ...openers }: R
           <Suspense fallback={<p role="status">Opening…</p>}>
             <WorkspaceMediaView file={{ ...loaded.media, relativePath: path ?? artifact.title }} />
           </Suspense>
-        ) : <ArtifactContent read={loaded.read} markdown={(path === undefined ? artifact.mediaType : loaded.read.mediaType) === "text/markdown"} onOpenFile={setPath} {...openers} />}
+        ) : <ArtifactContent preview={loaded} client={client} projectId={projectId}
+          markdown={(path === undefined ? artifact.mediaType : loaded.read.mediaType) === "text/markdown"} onOpenFile={setPath} {...openers} />}
     </dialog>
   );
 }
 
-/** An artifact's text, files or note, as the service read it. */
-export function ArtifactContent({ read, markdown, onOpenFile, ...openers }: ReportLinkOpeners & { readonly read: ProjectArtifactRead; readonly markdown: boolean; readonly onOpenFile: (path: string) => void }) {
+/** Read media only after the catalog confirmed the movie. A failed download leaves the sidecars accessible. */
+function DeliveryVideo({ client, projectId, artifact, path }: {
+  readonly client: ProjectWorkspaceFilesPort;
+  readonly projectId: string;
+  readonly artifact: ProjectArtifactEntry;
+  readonly path: string;
+}) {
+  const { loaded, retry } = useArtifactContent(client, projectId, artifact, path);
+  if (loaded === undefined) return <p role="status">Opening video…</p>;
+  if (!loaded || !("media" in loaded)) return <p role="alert">Couldn’t open this video. <button type="button" onClick={retry}>Retry</button></p>;
+  return <Suspense fallback={<p role="status">Opening video…</p>}><WorkspaceMediaView file={loaded.media} /></Suspense>;
+}
+
+/** An artifact's text, files, movie or note, as the service read it. */
+export function ArtifactContent({ preview: { read, videoPath }, markdown, onOpenFile, client, projectId, ...openers }: ReportLinkOpeners & {
+  readonly preview: Extract<ArtifactPreviewContent, { readonly read: ProjectArtifactRead }>;
+  readonly client: ProjectWorkspaceFilesPort;
+  readonly projectId: string;
+  readonly markdown: boolean;
+  readonly onOpenFile: (path: string) => void;
+}) {
   if (read.files !== undefined) {
-    return (
+    const list = (
       <>
         <ul className="project-artifacts__files">
           {read.files.map((file) => <li key={file}><button type="button" onClick={() => onOpenFile(file)}>{file}</button></li>)}
@@ -201,6 +239,11 @@ export function ArtifactContent({ read, markdown, onOpenFile, ...openers }: Repo
         {read.filesOmitted !== undefined && <p>{read.filesOmitted} more {read.filesOmitted === 1 ? "file is" : "files are"} not listed.</p>}
       </>
     );
+    if (videoPath === undefined) return list;
+    return <>
+      {read.files.length > 1 && <details><summary className="project-artifacts__back">All files</summary>{list}</details>}
+      <DeliveryVideo client={client} projectId={projectId} artifact={read.artifact} path={videoPath} />
+    </>;
   }
   if (read.content !== undefined) {
     return (

@@ -1,3 +1,4 @@
+/** Subscribe to the data each visible workspace surface needs without loading unrelated history. */
 import { useEffect } from "react";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import type { ChannelSelection } from "./FactoryWorkspaceShared.js";
@@ -34,6 +35,12 @@ export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceT
   const scoped = closedCount !== undefined;
   const workHistory = scoped && (searching === true || results || (workspace && sidebar.planActive));
   const conversation = workspace && !sidebar.chatHidden && !(sidebar.canvasMode && sidebar.plan.dock.hidden);
+  // Delivery cards belong to the conversation, even after a file replaces
+  // Work in the right panel. Look at typed messages, never at the optional
+  // output response itself, so an empty result cannot toggle its own request.
+  const output = cards || results || (conversation && channel !== "chatroom" && channel !== "agent" &&
+    (projection.committed.some(entry => entry.kind === "message" && entry.taskUpdate?.kind === "submission") ||
+      projection.teamConversations?.some(thread => thread.messages.some(message => message.taskUpdate?.kind === "submission")) === true));
   const activity = channel === "agent" || channel === "pair" || (showProvisional && (channel === "team" || channel === "command"));
   const agentHistory = scoped && (teamSetup || (conversation && activity));
 
@@ -41,11 +48,11 @@ export function useWorkspaceReadViews({ projection, observe, sidebar, workspaceT
     observe?.(project, [
       ...(memory ? ["memory" as const] : []),
       ...(review ? ["review" as const] : []),
-      ...(cards || results ? ["output" as const] : []),
+      ...(output ? ["output" as const] : []),
       ...(workHistory ? ["workHistory" as const] : []),
       ...(agentHistory ? ["agentHistory" as const] : []),
     ]);
-  }, [project, memory, cards, review, results, workHistory, agentHistory, observe]);
+  }, [project, memory, output, review, workHistory, agentHistory, observe]);
 
   return {
     loadingClosedTasks: (closedCount ?? 0) > 0 && !projection.loadedViews?.some(view => view === "workHistory"),

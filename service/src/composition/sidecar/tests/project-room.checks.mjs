@@ -110,6 +110,23 @@ export async function verifyContract() {
       event("orchestra.projectGit.publication.v1", "project_git_publication", selected.candidateId, 2, { phase: "completed", receipt: {
         ...request, status, ...(status === "conflict" ? { actualTargetCommit: sha("e") } : { previousCommit: sha("a"), commitSha: selected.commitSha }) } }, selected)];
     };
+    const untouched = { ...unchanged, git: { ...unchanged.git, targetRef: summary.integrationRef, expectedTargetCommit: sha("a") } };
+    const output = { ...submission.consultantUpdate, artifactRefs: [...submission.consultantUpdate.artifactRefs,
+      `artifact:project-output-revision:${"d".repeat(64)}`] };
+    const outputCards = (selected = untouched, extra = [], update = output) => projectGitChanges([binding, sealed(selected), ...extra],
+      { ...options, messages: [{ ...submission, consultantUpdate: update }] });
+    assert.deepEqual(outputCards(), [], "an unchanged Output submission has no pending Git delivery");
+    for (const selected of [
+      { ...untouched, changedPaths: undefined }, { ...untouched, changedPaths: ["changed.md"] },
+      { ...untouched, commitSha: sha("b") }, { ...untouched, git: { ...untouched.git, expectedTargetCommit: sha("c") } },
+      { ...untouched, git: { ...untouched.git, operation: "integration" } },
+      { ...untouched, git: { ...untouched.git, sourceCandidates: integration.git.sourceCandidates } },
+    ]) assert.equal(outputCards(selected).length, 1, "only confirmed unchanged ordinary work can hide a target-bound card");
+    assert.equal(outputCards(untouched, [], { ...output, repositoryDelivery: "committed" }).length, 1);
+    assert.equal(outputCards(untouched, [], { ...output, repositoryDelivery: "uncommitted" }).length, 1);
+    assert.equal(outputCards(untouched, publication(untouched, "applied").slice(1, 2)).length, 1, "keep pending publication");
+    assert.equal(outputCards(untouched, publication(untouched, "applied").slice(1))[0].status, "integrated");
+    assert.equal(outputCards(untouched, publication(untouched, "conflict").slice(1))[0].status, "blocked");
     const applied = publication(integration, "applied");
     const result = projectGitChanges([...events, ...applied], options)[0];
     assert.equal(result.status, "integrated"); assert.equal(result.publicationCandidateId, integration.candidateId);
@@ -141,6 +158,9 @@ export async function verifyContract() {
         projectId: "project", candidateId: candidate.candidateId, repositoryId: "repo", repositoryGeneration: 1,
         commitSha: candidate.commitSha, targetRef: "refs/heads/main", expectedTargetCommit: sha("a"),
         requestedAt: "2026-09-10T00:00:04.000Z", ...overrides } } });
+    for (const phase of ["pending", "blocked", "completed"]) {
+      assert.equal(outputCards(untouched, [ledger(phase, { commitSha: untouched.commitSha })]).length, 1, "keep recorded merge activity");
+    }
     const merged = projectGitChanges([...events, ledger("completed")], options)[0];
     assert.equal(merged.status, "integrated"); assert.equal(merged.integrationRef, "refs/heads/main");
     assert.equal(merged.statusRecordedAt, ledger("completed").recordedAt); assert.equal(merged.publicationCandidateId, undefined);
@@ -251,6 +271,7 @@ export async function verifyContract() {
         candidateId: candidate.candidateId, workItemId: "task", commitSha: candidate.commitSha, phase, startedAt: "2026-09-10T00:00:05.000Z",
         checks: phase === "running" ? [{ name: "Tests", status: "pending" }, { name: "Lint", status: "pending" }]
           : [{ name: "Tests", status: "failed", exitCode: 1 }, { name: "Lint", status: "skipped" }], ...overrides } });
+    assert.equal(outputCards(untouched, [checkRun("completed", { passed: false })])[0].checks.status, "failed");
     const checked = (extra, checking = new Set()) => projectGitChanges([...events, ...extra], { ...options, checking })[0].checks;
     assert.equal(checked([]), undefined, "no run, no checks on the card");
     assert.deepEqual(checked([checkRun("running")], new Set([candidate.candidateId])), { status: "running", recordedAt: "2026-09-10T00:00:02.000Z",

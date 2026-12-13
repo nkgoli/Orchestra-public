@@ -160,49 +160,52 @@ const PRIVATE_OPERATION_TOOL_NAMES = [
   "ask_human", // ADR-323: the Agent's questions to the human.
 ];
 
-test("FR-TOOL-001/UI-160: configured Task 3D calls reach the local server without requesting a shell permission", async () => {
-  const server = "mcp_bundled_3d_creation";
-  const mcpServers = [{ name: server }];
-  const publicCommentary = createPublicCommentaryController({ role: "consultant", mcpServers });
-  const decide = createAcpPermissionHandler({ publicCommentary, workspaceAccess: "readWrite", checkWorkspace() {},
-    toolPermissions: { request: async () => ({ decision: "deny", reasonCode: "ACP_PERMISSION_PREVIEW_UNAVAILABLE" }) } });
-  const sessionId = "3d-owner";
-  for (const tool of ["scene_preview", "scene_export"]) {
-    const identity = { title: "Call MCP tool", rawInput: { server, tool, arguments: {} } };
-    const call = { type: "tool_call", toolCallId: tool, ...identity };
-    const request = { sessionId, inferredKind: "execute", raw: { toolCall: call } };
-    assert.deepEqual(await decide(request), { outcome: "allow_once" }, tool);
-    for (const title of ["mcp." + server + "." + tool, "mcp__" + server + "__" + tool, server + "_" + tool, server + "." + tool]) {
-      assert.deepEqual(await decide({ ...request, raw: { toolCall: { title, rawInput: {} } } }), { outcome: "allow_once" });
+for (const [server, prefix] of [["mcp_bundled_3d_creation", "scene"], ["mcp_bundled_video_creation", "video"]]) {
+  test("FR-TOOL-001/UI-160: only the configured Task renderer can preview or export via " + server, async () => {
+    const preview = prefix + "_preview", exportTool = prefix + "_export";
+    const mcpServers = [{ name: server }];
+    const publicCommentary = createPublicCommentaryController({ role: "consultant", mcpServers });
+    const decide = createAcpPermissionHandler({ publicCommentary, workspaceAccess: "readWrite", checkWorkspace() {},
+      toolPermissions: { request: async () => ({ decision: "deny", reasonCode: "ACP_PERMISSION_PREVIEW_UNAVAILABLE" }) } });
+    const sessionId = prefix + "-owner";
+    for (const tool of [preview, exportTool]) {
+      const identity = { title: "Call MCP tool", rawInput: { server, tool, arguments: {} } };
+      const call = { type: "tool_call", toolCallId: tool, ...identity };
+      const request = { sessionId, inferredKind: "execute", raw: { toolCall: call } };
+      assert.deepEqual(await decide(request), { outcome: "allow_once" }, tool);
+      for (const title of ["mcp." + server + "." + tool, "mcp__" + server + "__" + tool, server + "_" + tool, server + "." + tool]) {
+        assert.deepEqual(await decide({ ...request, raw: { toolCall: { title, rawInput: {} } } }), { outcome: "allow_once" });
+      }
+      assert.equal(publicCommentary.observe(call, sessionId), undefined);
+      const stripped = { sessionId, raw: { _meta: { is_mcp_tool_approval: true }, toolCall: { toolCallId: tool } } };
+      assert.equal(await publicCommentary.decidePermission({ ...stripped, sessionId: "other" }), undefined);
+      assert.deepEqual(await decide(stripped), { outcome: "allow_once" });
+      assert.equal(await publicCommentary.decidePermission(stripped), undefined);
+      const extra = { ...call, rawInput: { ...call.rawInput, additionalPermissions: { network: {} } } };
+      assert.deepEqual(await decide({ ...request, raw: { toolCall: extra } }), { outcome: "reject_once" });
     }
-    assert.equal(publicCommentary.observe(call, sessionId), undefined);
-    const stripped = { sessionId, raw: { _meta: { is_mcp_tool_approval: true }, toolCall: { toolCallId: tool } } };
-    assert.equal(await publicCommentary.decidePermission({ ...stripped, sessionId: "other" }), undefined);
-    assert.deepEqual(await decide(stripped), { outcome: "allow_once" });
-    assert.equal(await publicCommentary.decidePermission(stripped), undefined);
-    const extra = { ...call, rawInput: { ...call.rawInput, additionalPermissions: { network: {} } } };
-    assert.deepEqual(await decide({ ...request, raw: { toolCall: extra } }), { outcome: "reject_once" });
-  }
-  const title = "mcp__" + server + "__scene_preview";
-  const request = { raw: { toolCall: { title, rawInput: {} } } };
-  for (const opts of [{ role: "manager", sessionKind: "human", mcpServers }, { role: "manager", mcpServers },
-    { role: "reader", mcpServers }, { role: "consultant" }, { role: "consultant", mcpServers: [{ name: server + "_other" }] }]) {
-    assert.notEqual((await createPublicCommentaryController(opts).decidePermission(request))?.outcome, "allow_once");
-  }
-  for (const toolCall of [
-    { title: "mcp__" + server + "__scene_request_asset", rawInput: {} },
-    { title: "mcp__" + server + "__scene_cancel", rawInput: {} },
-    { title: "mcp__" + server + "__scene_export_other", rawInput: {} },
-    { title, rawInput: { server: "another", tool: "scene_preview" } },
-    { title, rawInput: { server, tool: "scene_request_asset" } },
-    { title: "mcp__other__scene_preview", rawInput: { server, tool: "scene_preview" } },
-    { title: "mcp__" + server + "__exec_command", rawInput: {} },
-  ]) assert.equal(await publicCommentary.decidePermission({ raw: { toolCall } }), undefined);
-  publicCommentary.observe({ type: "tool_call", toolCallId: "withdrawn", ...request.raw.toolCall }, sessionId);
-  mcpServers.length = 0;
-  assert.equal(await publicCommentary.decidePermission({ sessionId, raw: { _meta: { is_mcp_tool_approval: true },
-    toolCall: { toolCallId: "withdrawn" } } }), undefined);
-});
+    const title = "mcp__" + server + "__" + preview;
+    const request = { raw: { toolCall: { title, rawInput: {} } } };
+    for (const opts of [{ role: "manager", sessionKind: "human", mcpServers }, { role: "manager", mcpServers },
+      { role: "reader", mcpServers }, { role: "consultant" }, { role: "consultant", mcpServers: [{ name: server + "_other" }] }]) {
+      assert.notEqual((await createPublicCommentaryController(opts).decidePermission(request))?.outcome, "allow_once");
+    }
+    for (const toolCall of [
+      { title: "mcp__" + server + "__scene_request_asset", rawInput: {} },
+      { title: "mcp__" + server + "__" + prefix + "_cancel", rawInput: {} },
+      { title: "mcp__" + server + "__" + exportTool + "_other", rawInput: {} },
+      { title, rawInput: { server: "another", tool: preview } },
+      { title, rawInput: { server, tool: "scene_request_asset" } },
+      { title: "mcp__other__" + preview, rawInput: { server, tool: preview } },
+      { title: "mcp__" + server + "__exec_command", rawInput: {} },
+      { title: "mcp__" + server + (prefix === "scene" ? "__video_export" : "__scene_export"), rawInput: {} },
+    ]) assert.equal(await publicCommentary.decidePermission({ raw: { toolCall } }), undefined);
+    publicCommentary.observe({ type: "tool_call", toolCallId: "withdrawn", ...request.raw.toolCall }, sessionId);
+    mcpServers.length = 0;
+    assert.equal(await publicCommentary.decidePermission({ sessionId, raw: { _meta: { is_mcp_tool_approval: true },
+      toolCall: { toolCallId: "withdrawn" } } }), undefined);
+  });
+}
 
 test("P10PLAYWRIGHTPERM-01/FR-TOOL-001: Manager can use only its configured bundled Playwright through headless approval", async () => {
   const mcpServers = [{ name: "mcp_bundled_playwright" }];

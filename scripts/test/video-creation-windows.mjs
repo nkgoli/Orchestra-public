@@ -46,17 +46,24 @@ try {
   const tools = await client.request(connection, context, "tools/list", {});
   assert.equal(tools.tools.length, 7);
   const call = async (name, args) => {
+    // The server returns review frames as MCP images, never in the text or in Task Output.
     const result = await client.request(connection, context, "tools/call", { name, arguments: args });
     const parsed = JSON.parse(result.content[0].text);
     assert.ok(!result.isError, parsed.code);
+    if (name === "video_status" && parsed.state === "completed" && parsed.preview) {
+      assert.equal(parsed.previewJpeg, undefined);
+      assert.equal(result.content[1]?.mimeType, "image/jpeg");
+      const sheet = Buffer.from(result.content[1].data, "base64");
+      assert.equal(sheet.readUInt16BE(0), 0xffd8);
+      assert.ok(sheet.length < 384 * 1024);
+      await writeFile(join(run, "review.jpg"), sheet);
+    }
     return parsed;
   };
   const { videoId, revision, canExport } = await call("video_create", recipe);
   assert.ok(canExport);
   assert.deepEqual(await inventory(), before);
   console.log("Authenticated discovery, draft and no install before first use passed");
-  const start = await call("video_export", { videoId, revision });
-  assert.equal((await call("video_export", { videoId, revision })).jobId, start.jobId);
   async function wait(job) {
     const { jobId } = job;
     while (job.state === "running") {
@@ -66,6 +73,23 @@ try {
     assert.equal(job.state, "completed", job.code);
     return job;
   }
+  const single = { videoId, revision, format: "mp4" };
+  const review = await wait(await call("video_preview", single));
+  assert.deepEqual(review.outputs, []);
+  assert.ok(review.sampleTimes.length >= recipe.scenes.length);
+  assert.deepEqual(await readdir(output), [], "a preview must not require cleanup in Task Output");
+  const movie = await wait(await call("video_export", single));
+  assert.notEqual(movie.jobId, review.jobId);
+  assert.equal(movie.reusedScenes, recipe.scenes.length);
+  assert.equal(movie.outputs.length, 1);
+  assert.equal(movie.outputs[0].path.endsWith("/video.mp4"), true);
+  assert.equal((await call("video_export", single)).jobId, movie.jobId);
+  assert.deepEqual(await readdir(join(output, "videos")), [movie.outputs[0].path.split("/")[2]]);
+  assert.deepEqual(await readdir(join(run, "task", movie.outputs[0].path, "..")), ["video.mp4"]);
+  console.log("Private review and standalone export passed", join(run, "task", movie.outputs[0].path));
+  const start = await call("video_export", { videoId, revision });
+  assert.notEqual(start.jobId, movie.jobId);
+  assert.equal((await call("video_export", { videoId, revision })).jobId, start.jobId);
   const result = await wait(start);
   const file = result.outputs.find(item => item.path.endsWith("video.mp4"));
   assert.ok(file.bytes > 1000);

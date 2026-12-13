@@ -21,6 +21,12 @@ export interface ProjectDeliverySummaryProjection {
   };
 }
 
+/** Only Tasks citing a saved Output can supply a file card. Avoid re-reading unrelated Task histories for Chat. */
+export function projectOutputTaskIds(jira: ProjectJiraProjection): readonly string[] {
+  return jira.items.filter(item => item.level === "task" && item.submissions.some(submission =>
+    submission.artifactRefs.some(ref => ref.startsWith("artifact:project-output-revision:")))).map(item => item.id);
+}
+
 /** Each card uses an exact committed submission, including before current-output selection. */
 export function projectSubmittedOutputSummaries(jira: ProjectJiraProjection, outputs: ProjectOutputContext,
   messages: readonly ProjectSubmissionMessageCoordinate[]): readonly ProjectDeliverySummaryProjection[] {

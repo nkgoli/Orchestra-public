@@ -58,6 +58,10 @@ export async function verifyAgentProgressLineContract(): Promise<void> {
       entry("visible", "assistantVisible", "Tests: 12 passed", { truncated: true }),
       entry("test", "toolActivity", "Running npm test -- settings", { status: "working", durationMs: 400 }),
     ];
+    act(() => root.render(<AgentProgressLine agentName="Maya" entries={entries}
+      waitingForApproval fallback="Working on your request" />));
+    expect(container.querySelector(".chat-progress__spinner")).toBeNull();
+    expect(container.querySelector(".chat-progress__step")?.textContent).toBe("Waiting for approval");
     act(() => root.render(<AgentProgressLine agentName="Maya" entries={entries} fallback="Working on your request"
       since="2026-10-04T09:00:00.000Z" onOpenActivity={onOpenActivity} />));
     const line = container.querySelector<HTMLElement>(".chat-progress")!;

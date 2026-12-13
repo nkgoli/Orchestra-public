@@ -75,7 +75,7 @@ In **Project Chat**, select **Approve for me** next to **+** to open the **Appro
 
 Project approval is off by default. Turning it on immediately approves eligible pending and future tool requests from all agents working on Tasks in this project, including the Agent when it runs a Task. It stays on across restarts and respects previous denials and turns where you stopped automatic approval. Release approvals stay with you.
 
-When a tool needs your permission, the request shows the tool and any command or working folder provided. Choose **Deny**, **Allow once** or, when offered, **Allow this turn**. The last option covers that agent for the rest of its current Task turn. Turning off project approval leaves existing turn approvals in place. Use **Stop auto-approval** to end one.
+When a Task needs permission, Chat and Work show **Waiting for approval**. Open the agent’s activity or **Project Chat** to see the tool and any command or working folder provided. The agent view shows only that agent’s requests. Choose **Deny**, **Allow once** or, when offered, **Allow this turn**. The last option covers that agent for the rest of its current Task turn. Turning off project approval leaves existing turn approvals in place. Use **Stop auto-approval** to end one.
 
 Orchestra monitors active Tasks even when you switch projects or minimize the app. With project approval off, eligible unanswered requests default to **Allow this turn** after the wait in **Settings → Limits → Decide by default after** (10 minutes by default). A paused Task or a change of owner prevents a pending automatic approval from going through.
 

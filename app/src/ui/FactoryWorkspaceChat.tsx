@@ -45,6 +45,7 @@ import type { ProjectDeliverySummaryProjection } from "../core/delivery-summary.
 import type { GitChangeReference } from "../core/project-git-changes.js";
 import type { AgentActivityProjection } from "../core/agent-activity.js";
 import { useAgentExecutionControl } from "./AgentExecutionControls.js";
+import { permissionTool } from "./tool-permission-activity.js";
 import { AgentHoldLine, AgentProgressLine, currentManagerExecution, type AgentProgressHold } from "./AgentProgressLine.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { ProjectPreviewLaunchProps } from "./ProjectPreviewLaunch.js";
@@ -424,6 +425,8 @@ export function FactoryWorkspaceChat({
     ((managerActivity?.control?.workItemId !== undefined &&
       (managerActivity.status === "working" || managerActivity.status === "checking")) ||
       managerActivity?.status === "recovering");
+  const managerWaiting = managerTaskActive && managerActivity?.tasks.some(task =>
+    task.id === managerActivity.control?.workItemId && permissionTool(task));
   const managerExecutionVisible = managerExecution.length > 0 || managerTaskActive;
   const managerPending = canSend && !directRecipient && !projectSuspended &&
     !sending && !managerExecutionVisible &&
@@ -687,6 +690,7 @@ export function FactoryWorkspaceChat({
             <AgentProgressLine
               agentName={manager?.name ?? "Agent"}
               entries={managerExecution}
+              waitingForApproval={managerWaiting}
               fallback={managerActivity?.status === "recovering"
                 ? managerTaskTitle === undefined ? "Recovering automatically" : `Recovering ${managerTaskTitle}`
                 : managerTaskTitle === undefined ? "Working on your request" : `Working on ${managerTaskTitle}`}
