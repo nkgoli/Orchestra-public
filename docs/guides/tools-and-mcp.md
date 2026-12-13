@@ -66,7 +66,8 @@ For agents, use one local Task with `artifactPolicy: "projectOutput"`. Check `mc
 | --- | --- |
 | `preview.png` or `render.png` | Inspect a quick preview or the final still. |
 | `scene.blend` | Open the editable scene and camera in Blender. |
-| `model.glb` | Import the modeled objects into a 3D editor. The viewers supply their own ground and lighting. |
+| `model.glb` | [Review the model in Design](review-game-assets.md) or import the objects into a 3D editor. |
+| `scene.json` | Reopen the editable scene with `scene_create`. Keep this recipe with the GLB for revision Tasks. |
 | `godot/project.godot` | Import this project in Godot 4.8 and run it. |
 | `index.html` | Open in Orchestra Preview or a browser with WebGL 2. The single file includes the model and Three.js and works offline. |
 | `orbit.mp4` | Play the camera orbit, encoded locally with FFmpeg. |
@@ -88,7 +89,7 @@ Use one local Task with `artifactPolicy: "projectOutput"`. Discover `3d-creation
 - `scene_create` accepts a title and 1–64 objects. Use box, sphere, cone, cylinder, torus or icosphere primitives. Positions use XYZ coordinates with Z up. Dimensions are full local sizes, angles are degrees and colors use six-digit hex. The camera frames the objects automatically unless you override it.
 - `scene_get` reads a draft or lists the session. `scene_update` replaces the supplied fields at the specified revision. To change one object, send the full revised object list.
 - Call `scene_preview` with the scene ID and revision. Check the PNG before exporting. `scene_export` produces all six local formats by default. Set `formats` to a subset of `blend`, `glb`, `godot`, `web`, `mp4` and `png` to avoid unused dependencies. Orbit clips run for 1–12 seconds at 24 fps.
-- Poll `scene_status` with the job ID and a wait of up to 10 seconds. Use `scene_cancel` before the final save. Check the completed file list and cite the paths. Drafts and unfinished jobs end with the session.
+- Poll `scene_status` with the job ID and a wait of up to 10 seconds. Use `scene_cancel` before the final save. Check the completed file list and cite the paths. Unexported drafts and unfinished jobs end with the session. For review, export `glb` and `png`, deliver the model, recipe and thumbnail together, and preserve object IDs across edits.
 - Only when the human specifically requests paid generation, call `scene_request_asset` with a fresh UUID v4 request ID and a plain description. Keep that ID on retries. The local tools cache retains a content-free record of used request IDs to prevent repeat purchases. Never retry a refusal or uncertain charge automatically.
 
 ## Replace a built-in component

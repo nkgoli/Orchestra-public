@@ -2,6 +2,7 @@
 
 export { MCP_COMPONENTS, parseMcpComponentProviders, isMcpComponentProvider, type McpComponentId, type McpComponentProviders } from './bundled-mcp.mjs';
 export type * from './cockpit.v1.js';
+export type * from './artifact-review.mjs';
 export type { KnowledgeFact, PlanningItem, ProjectIntelligenceView } from './project-intelligence.mjs';
 export type { ProjectBudgetView } from './project-budget.v1.js';
 export type { LibraryCollections, LibraryKind, LibraryView } from './project-library.mjs';

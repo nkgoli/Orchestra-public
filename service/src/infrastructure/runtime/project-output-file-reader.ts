@@ -95,8 +95,19 @@ export class ProjectOutputFileReader {
 
   /** Read complete bounded media with file-identity/change checks and validate its signature/dimensions. */
   async readMedia(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference) {
+    return this.#readBoundedMedia(projectId, relativePath, attemptId, output);
+  }
+
+  /** Review-only model reads require sealed submission custody. The ordinary Output media route still rejects GLB. */
+  async readReviewFile(projectId: string, relativePath: string, output: SubmittedOutputReference) {
+    if (!output || !/\.(?:glb|png|jpe?g)$/iu.test(relativePath)) throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
+    return this.#readBoundedMedia(projectId, relativePath, undefined, output, true);
+  }
+
+  async #readBoundedMedia(projectId: string, relativePath: string, attemptId?: string, output?: SubmittedOutputReference, review = false) {
     const { resolved, metadata: admitted } = await this.#resolve(projectId, relativePath, attemptId, output);
-    const mediaType = MEDIA_TYPES.get(extname(resolved).toLowerCase());
+    const extension = extname(resolved).toLowerCase();
+    const mediaType = review && extension === ".glb" ? "model/gltf-binary" : MEDIA_TYPES.get(extension);
     // Video decoding is reserved for a sealed Task submission, never a live attempt or legacy project root.
     if (mediaType === undefined || (mediaType === "video/mp4" && output === undefined)) {
       throw new ProjectOutputFileError("OUTPUT_FILE_FORMAT_UNSUPPORTED");
@@ -177,6 +188,7 @@ function matchesMedia(bytes: Buffer, mediaType: string): boolean {
       && boundedDimensions(bytes.readUInt16LE(6), bytes.readUInt16LE(8));
     case "image/webp": return boundedWebp(bytes);
     case "video/mp4": return boundedMp4(bytes);
+    case "model/gltf-binary": return selfContainedModel(bytes);
     case "application/pdf": return /^%PDF-\d\.\d/u.test(bytes.subarray(0, 8).toString("ascii"));
     default: return false;
   }
@@ -223,6 +235,26 @@ function boundedMp4(bytes: Buffer): boolean {
     video = true;
   }
   return video;
+}
+
+/** The review viewer accepts GLB 2 only. External buffers, image URLs and embedded URI handlers are never needed. */
+function selfContainedModel(bytes: Buffer): boolean {
+  if (bytes.length < 24 || bytes.readUInt32LE(0) !== 0x46546c67 || bytes.readUInt32LE(4) !== 2 ||
+      bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) return false;
+  const end = 20 + bytes.readUInt32LE(12);
+  if (end > bytes.length || end % 4 !== 0) return false;
+  if (end < bytes.length && (end + 8 > bytes.length || bytes.readUInt32LE(end + 4) !== 0x004e4942 ||
+    bytes.readUInt32LE(end) !== bytes.length - end - 8 || bytes.length % 4 !== 0)) return false;
+  try {
+    const model = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(20, end)), (key, value: unknown) => {
+      if (key === "uri") throw new Error("External resources are not available");
+      return value;
+    }) as { asset?: { version?: string }; meshes?: unknown[]; nodes?: unknown[] };
+    return model.asset?.version === "2.0" && Array.isArray(model.meshes) && model.meshes.length > 0 &&
+      Array.isArray(model.nodes) && model.nodes.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /** Cap frame width, height and total pixels before exposing a preview. */

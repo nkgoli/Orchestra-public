@@ -1,0 +1,111 @@
+/* The viewport is the only flexible region. Controls wrap at the width of the review pane. */
+.asset-viewport {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 370px;
+  color: var(--o-ink);
+  font-size: var(--o-type-ui, 13px);
+  line-height: 1.45;
+  background: var(--o-surface);
+}
+.asset-viewport :is(.av-actions,.av-controls,.av-player,.av-details) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  padding: 10px 14px;
+}
+.asset-viewport :is(label,[role="group"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.asset-viewport :is(button,select) {
+  max-width: 100%;
+  min-height: 32px;
+  box-sizing: border-box;
+  border: 1px solid var(--o-line);
+  border-radius: 8px;
+  padding: 4px 9px;
+  color: var(--o-ink);
+  background: var(--o-surface);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 550;
+}
+.asset-viewport :is(button,select):hover { border-color: var(--o-accent); }
+.asset-viewport button[aria-pressed="true"] {
+  color: var(--o-accent);
+  border-color: color-mix(in srgb, var(--o-accent) 42%, var(--o-line));
+  background: color-mix(in srgb, var(--o-accent) 9%, var(--o-surface));
+}
+.asset-viewport .av-controls { border-bottom: 1px solid var(--o-line); }
+.asset-viewport .av-mark { margin-inline-start: auto; color: var(--o-accent); }
+.asset-viewport .av-area {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: clamp(245px, 45cqw, 490px);
+  background: radial-gradient(ellipse at 54% 38%, var(--o-surface), color-mix(in srgb, #789daf 23%, var(--o-surface)));
+}
+.asset-viewport :is(.av-stage,.av-stage canvas,.av-loading,.av-labels) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.asset-viewport .av-loading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  padding: 15px;
+  gap: 12px;
+  box-sizing: border-box;
+}
+.asset-viewport .av-stage canvas:first-child { cursor: grab; touch-action: none; }
+.asset-viewport .av-stage canvas:first-child:active { cursor: grabbing; }
+.asset-viewport :is(.av-stage canvas+canvas,.av-labels) { pointer-events: none; }
+.asset-viewport .av-labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  text-align: center;
+  color: var(--o-ink-muted);
+}
+.asset-viewport .av-labels span { padding-top: 8px; }
+.asset-viewport .av-labels span + span { border-inline-start: 1px solid var(--o-line-strong); }
+.asset-viewport .av-actions {
+  justify-content: space-between;
+  color: var(--o-ink-muted);
+  border-top: 1px solid var(--o-line);
+}
+.asset-viewport .av-actions button[aria-label] { font-size: 17px; padding: 2px; min-width: 32px; }
+.asset-viewport :is(.av-player,.av-details) {
+  font-variant-numeric: tabular-nums;
+  color: var(--o-ink-muted);
+  border-top: 1px solid var(--o-line);
+}
+.asset-viewport .av-details span { flex: 1 1 145px; overflow-wrap: anywhere; }
+.asset-viewport .av-details select { max-width: min(220px, 72cqw); }
+.asset-viewport .av-context {
+  padding: 0 14px 10px;
+  color: var(--o-ink-muted);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.asset-viewport input[type="range"] { flex: 1 0 80px; min-width: 0; accent-color: var(--o-accent); }
+.asset-viewport .av-player select { max-width: min(200px, 90cqw); }
+@container (max-width:540px) {
+  .asset-viewport :is(.av-actions,.av-controls,.av-player,.av-details) { gap: 6px; padding: 8px; }
+  .asset-viewport .av-mark { margin-inline-start: 0; }
+}
+@media (pointer:coarse) {
+  .asset-viewport :is(button,select) { min-height: 42px; min-width: 42px; }
+}

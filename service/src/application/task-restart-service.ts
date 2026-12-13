@@ -224,6 +224,7 @@ export class TaskRestartService {
       action: contract.action,
       ...(contract.designSkill === undefined ? {} : { designSkill: contract.designSkill }),
       ...(contract.helperProfileIds === undefined ? {} : { helperProfileIds: [...contract.helperProfileIds] }),
+      ...(contract.reviewedAssets === undefined ? {} : { reviewedAssets: structuredClone(contract.reviewedAssets) }),
       ...(contract.artifactPolicy === undefined ? {} : { artifactPolicy: contract.artifactPolicy }),
       ...(contract.previewOperationBudget === undefined ? {} : { previewOperationBudget: contract.previewOperationBudget }),
       // The same Git contract keeps the request's shared checkout, so the copy continues from the work already there (ADR-290).

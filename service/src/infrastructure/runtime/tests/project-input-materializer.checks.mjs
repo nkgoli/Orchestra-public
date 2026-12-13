@@ -2,17 +2,56 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   materializeProjectInputs,
   projectInputMaterializationOperationId,
 } from "../../../../dist/infrastructure/index.js";
+import { materializeReviewedAssets, reviewedAssetDirectory } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 /** Verifies idempotent copies, local Git exclusion, bounded diagnostic identities, and rejection of corrupt or invalid inputs. */
 export async function verifyContract() {
+  await assertContractCase("Only intact sealed 3D inputs are reused in a shared Task workspace", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "review-assets-"));
+    const files = { model: Buffer.from("scout"), recipe: "{}", feedback: "[]" };
+    const binding = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 1, reviewVersion: 3,
+      purpose: "revision", sha256: createHash("sha256").update(files.model).digest("hex") };
+    const projectId = "game";
+    const input = { projectId, workspace, assets: [binding] };
+    const stage = () => materializeReviewedAssets(async (project, selected) => {
+      assert.equal(project, projectId);
+      assert.deepEqual(selected, binding);
+      return files;
+    }, input);
+    try {
+      await assert.rejects(materializeReviewedAssets(async () => ({ ...files, model: Buffer.from("wrong") }), input), /REVIEWED_ASSET_CHANGED/u);
+      await assert.rejects(materializeReviewedAssets(async () => files, { ...input, assets: [{ ...binding, assetId: "../other" }] }),
+        /REVIEWED_ASSET_BINDING_INVALID/u);
+      await Promise.all([stage(), stage()]);
+      const folder = join(workspace, reviewedAssetDirectory(binding));
+      assert.deepEqual(await readFile(join(folder, "model.glb")), files.model);
+      assert.equal(await readFile(join(folder, "feedback.json"), "utf8"), files.feedback);
+      assert.equal(await readFile(join(folder, "scene.json"), "utf8"), files.recipe);
+      await stage();
+      await writeFile(join(folder, "scene-stale.json"), "unreviewed");
+      await assert.rejects(stage(), /REVIEWED_ASSET_INPUT_CONFLICT/u);
+      await rm(join(folder, "scene-stale.json"));
+      await writeFile(join(folder, "model.glb"), "edits");
+      await assert.rejects(stage(), /REVIEWED_ASSET_INPUT_CONFLICT/u);
+      assert.equal(await readFile(join(folder, "model.glb"), "utf8"), "edits");
+      const game = { ...binding, purpose: "implementation" };
+      assert.notEqual(reviewedAssetDirectory(binding), reviewedAssetDirectory(game));
+      await symlink(folder, join(workspace, reviewedAssetDirectory(game)), "junction");
+      await assert.rejects(materializeReviewedAssets(async () => files, { ...input, assets: [game] }), /REVIEWED_ASSET_INPUT_CONFLICT/u);
+      assert.equal(await readFile(join(folder, "model.glb"), "utf8"), "edits");
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   const bytes = Buffer.from("user supplied project input", "utf8");
   const attachmentId = `attachment:${"a".repeat(64)}`;
   const reference = {

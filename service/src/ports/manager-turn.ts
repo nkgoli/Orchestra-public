@@ -661,6 +661,7 @@ export interface ManagerFeatureAssignment {
   readonly designSkill?: TaskDesignSkill;
   /** Only additional profiles explicitly requested as helpers by the human. */
   readonly helperProfileIds?: readonly string[];
+  readonly reviewedAssets?: readonly import("../domain/index.js").ReviewedAssetBinding[];
   readonly previewOperationBudget?: number;
   readonly githubOperations?: readonly import("../domain/index.js").GitHubWriteOperation[];
   /** Exact Lead-authored local-source capture command; no shell or integration grant. */

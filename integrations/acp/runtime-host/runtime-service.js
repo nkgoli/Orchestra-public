@@ -15,6 +15,7 @@ import { acceptedTerminalReceipt, terminalRequestIdentity, managerRequestIdentit
 import { ShellCommandDeadlines, SHELL_TOOL_TIMEOUT, SHELL_CANCELLATION_GRACE_MS } from "./shell-command-deadline.js";
 import { OPEN_CODE_PROVIDERS, selectedOpenCodeProvider } from "./open-code-providers.js";
 import { runtimeLimits } from "./runtime-limits.js";
+import { AGENT_READ_COMMANDS } from "./agent-session-tools.js";
 import { sessionPreparationReason } from "./session-preparation-diagnostics.js";
 import { ActivityDeadline, ModelStreamActivity } from "./activity-deadline.js";
 import { AcpModelIdle, portableModelIdleApplies } from "./acp-model-idle.js";
@@ -38,8 +39,7 @@ const MCP_RUNTIME_SESSION_HEADER = "X-Orchestra-MCP-Runtime-Session";
 
 /** Only these service-owned endpoints are reads; external tool hints never waive effect custody. */
 const OWNED_READ_ROUTES = new Set([
-  ...["get_project_context", "list_work", "read_project_context", "get_work", "plan_read", "get_playbook",
-    "diagram_list", "diagram_read", "design_list", "design_read", "design_themes", "design_templates"].map(command => `POST /agent/v1/manager/${command}`),
+  ...AGENT_READ_COMMANDS.map(command => `POST /agent/v1/manager/${command}`),
   "GET /agent/v1/task/context", "GET /agent/v1/task/related",
   // P10OWNEDREADRECOVERY-01: SDK retrievals run no project commands. Corpus reads retain
   // idempotent retrieval evidence; repository-reference creates a selected record and stays fenced.

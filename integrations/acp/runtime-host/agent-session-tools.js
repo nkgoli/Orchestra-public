@@ -8,7 +8,7 @@ export const AGENT_READ_COMMANDS = Object.freeze([
   "get_project_context", "list_work", "read_project_context", "get_work", "plan_read", "get_playbook",
   "diagram_list", "diagram_read", "design_list", "design_read",
   // ADR-484: the design theme catalog; ADR-485: the design templates.
-  "design_themes", "design_templates",
+  "design_themes", "design_templates", "review_assets",
 ]);
 
 /** The human session reads project facts and forwards the human's intent; every other tool belongs to project coordination. */

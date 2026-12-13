@@ -73,6 +73,10 @@
       "types": "./wire/project-design.d.mts",
       "import": "./wire/project-design.mjs"
     },
+    "./wire/artifact-review": {
+      "types": "./wire/artifact-review.d.mts",
+      "import": "./wire/artifact-review.mjs"
+    },
     "./wire/artifacts": {
       "types": "./wire/project-artifacts.d.mts",
       "import": "./wire/project-artifacts.mjs"

@@ -1,0 +1,175 @@
+/** Review routing, sealed-file authorization, exact approval and persistence using the real service and disposable GLBs. */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ArtifactReviewService, ProjectOutputService, readArtifactReviews } from "../../../dist/application/index.js";
+import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
+import { ProjectOutputFileReader } from "../../../dist/infrastructure/runtime/index.js";
+import { buildHttpServer, registerArtifactReviewRoutes } from "../../../dist/transport/index.js";
+import { FakeEventStore, FakeProjectOutputCustody, FakeArtifactReviewFactory } from "../../../../testkit/src/index.mjs";
+import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
+
+function triangle(uri, name = "Scout") {
+  const json = JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength: 36, uri }],
+    bufferViews: [{ buffer: 0, byteLength: 36 }], accessors: [{ componentType: 5126, count: 3, type: "VEC3",
+      bufferView: 0, min: [0, 0, 0], max: [1, 1, 0] }], nodes: [{ name, mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], scene: 0, scenes: [{ nodes: [0] }] });
+  const length = Math.ceil(json.length / 4) * 4;
+  const bytes = Buffer.alloc(length + 64);
+  bytes.write("glTF"); bytes.writeUInt32LE(2, 4); bytes.writeUInt32LE(bytes.length, 8);
+  bytes.writeUInt32LE(length, 12); bytes.write("JSON", 16); bytes.write(json.padEnd(length), 20);
+  bytes.writeUInt32LE(36, 20 + length); bytes.write("BIN", 24 + length);
+  bytes.writeFloatLE(1, 28 + length + 12); bytes.writeFloatLE(1, 28 + length + 28);
+  return bytes;
+}
+const digest = data => createHash("sha256").update(data).digest("hex");
+const projectId = "game", tenantId = "local", fixture = new FakeArtifactReviewFactory();
+
+/** Check project authorization, one history across restarts, atomic approvals, and isolation from untrusted files. */
+export async function verifyContract() {
+  for (const backend of ["fake", "sqlite"]) await assertContractCase("UI-160/FR-TOOL-004: artifact reviews " + backend, async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-artifact-reviews-"));
+    const open = () => backend === "fake" ? new FakeEventStore() : new SqliteEventStore({ dbPath: join(root, "reviews.db") });
+    const custody = new FakeProjectOutputCustody();
+    let events = open(), ordinal = 0, reads = 0, changes = 0;
+    const common = { clock: { now: () => "2026-12-12T00:00:00.000Z" },
+      ids: { nextId: () => "00000000-0000-4000-8000-" + String(++ordinal).padStart(12, "0") }, digest };
+    const source = fixture.source({ path: "model.glb" });
+    const second = fixture.source({ path: "new.glb", outputRevision: "b".repeat(64), submissionId: "submission:update" });
+    const task = { projectId, tenantId, id: source.workItemId, kind: "task", titleRef: "title:Scout robot", submissions:
+      [source, second].map(({ submissionId: id, outputRevision: rev }, index) => ({ id,
+        artifactRefs: ["artifact:project-output-revision:" + (index ? rev : rev.slice(0, 32))], submittedAt: "date" + index })) };
+    custody.stage(projectId, { revision: source.outputRevision, files: ["model.glb", "render.png", "scene.json", "notes.png", "godot/model.glb"], root });
+    custody.stage(projectId, { revision: second.outputRevision, files: ["new.glb", "new.json", "new.jpg"], root });
+    const service = () => new ArtifactReviewService({ ...common, events, tenantId, manifests: custody,
+      outputs: new ProjectOutputService({ ...common, events, custody, readTask: async (_tenant, _project, id) => id === task.id ? task : undefined }),
+      tasks: async () => [task], async readFile(project, dir, actual) {
+        reads++;
+        return new ProjectOutputFileReader(() => dir).readReviewFile(project, actual.path, actual);
+      } });
+    const server = await buildHttpServer({
+      authenticator: { async authenticate({ localSessionHeader: method }) {
+        return method ? { status: "authenticated", subject: { method, tenantId, subjectId: "human" } } : { status: "denied" };
+      } }, requestIds: { nextId: () => "request:review" }, correlationIds: { nextId: () => "correlation:review" },
+      registerRoutes(instance) {
+        registerArtifactReviewRoutes(instance, { get reviews() { return service(); }, changed() { changes++; },
+          authorize: async (_, id) => id === projectId });
+      },
+    });
+    const call = (payload, suffix = "", method = "localSession", id = projectId) => server.inject({
+      method: payload ? "POST" : "GET", url: "/projects/" + id + "/artifact-reviews" + suffix,
+      headers: method ? { "x-orchestra-session": method } : {}, ...(payload && { payload }),
+    });
+    const file = (overrides = {}, method) => call(null, "/file?" + new URLSearchParams({ ...source, ...overrides }), method);
+    const register = fixture.register({ source });
+    try {
+      const original = triangle();
+      await writeFile(join(root, source.path), original);
+      await writeFile(join(root, second.path), triangle(undefined, "Second"));
+      await writeFile(join(root, "render.png"), Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001", "hex"));
+      assert.equal((await call(null, "", "")).statusCode, 401);
+      for (const method of ["agentAttempt", "agentRead", "oidc"]) {
+        assert.notEqual((await call(register, "", method)).statusCode, 200);
+        assert.notEqual((await file({}, method)).statusCode, 200);
+      }
+      assert.equal((await call(register, "", "localSession", "other")).statusCode, 404);
+      assert.equal((await call({ ...register, actor: "human" })).statusCode, 400);
+      assert.equal((await file({ path: "../model.glb" })).statusCode, 400);
+      assert.equal((await file({ path: "notes.png" })).statusCode, 404);
+      assert.equal((await file({ path: "missing.glb" })).statusCode, 404);
+      assert.equal((await file({ submissionId: second.submissionId })).statusCode, 404);
+      const listing = (await call()).json();
+      assert.equal(listing.version, 0);
+      assert.deepEqual(listing.candidates.map(item => [item.path, item.recipe, item.thumbnail]),
+        [["new.glb", "new.json", "new.jpg"], ["model.glb", "scene.json", "render.png"]]);
+      assert.equal(reads, 0, "discovery and malformed requests never read the model");
+      custody.failNext("revision", "PROJECT_OUTPUT_REVIEW_REVISION_UNAVAILABLE");
+      assert.equal((await file()).statusCode, 404);
+      custody.failNext("revision", "PROJECT_OUTPUT_REVISION_CHANGED");
+      assert.equal((await file()).statusCode, 409);
+      const media = await file();
+      assert.deepEqual(media.rawPayload, original);
+      assert.match(media.headers["content-type"], /model\/gltf-binary/u);
+      assert.equal(media.headers["x-content-type-options"], "nosniff");
+      assert.equal((await file({ path: "render.png" })).headers["content-type"], "image/png");
+      const reader = new ProjectOutputFileReader(() => root);
+      await assert.rejects(reader.readMedia(projectId, source.path, undefined, source), /FORMAT_UNSUPPORTED/);
+      await assert.rejects(reader.readReviewFile(projectId, source.path), /FORMAT_UNSUPPORTED/);
+      await writeFile(join(root, source.path), triangle("https://unavailable.invalid/model"));
+      await assert.rejects(reader.readReviewFile(projectId, source.path, source), /FORMAT_UNSUPPORTED/);
+      await writeFile(join(root, source.path), original);
+      const one = (await call(register)).json();
+      assert.equal(one.version, 1);
+      assert.equal(one.candidates.length, 1);
+      assert.equal(one.assets[0].revisions[0].sha256, digest(original));
+      const assetId = one.assets[0].id;
+      assert.equal(changes, 1);
+      const readCount = reads;
+      assert.deepEqual((await call(register)).json(), one);
+      assert.equal(reads, readCount, "lost acknowledgement does not repeat a sealed read");
+      assert.equal((await call({ ...register, name: "Other" })).statusCode, 409);
+      assert.equal((await call({ ...register, clientRef: "stale" })).statusCode, 409);
+      const pair = { assetId, revision: 1 };
+      const note = { ...pair, action: "feedback", point: fixture.point(), text: "Widen visor", expectedVersion: 1, clientRef: "note" };
+      assert.equal((await call({ ...note, point: fixture.point({ camera: ["bad", 1, 2] }) })).statusCode, 400);
+      assert.equal((await call({ ...note, point: fixture.point({ location: "extra" }) })).statusCode, 400);
+      assert.equal((await call({ ...note, point: fixture.point({ light: "unknown" }) })).statusCode, 400);
+      assert.deepEqual((await call(note)).json().assets[0].feedback[0].point, fixture.point());
+      const approval = { action: "approve", selections: [pair], expectedVersion: 2, clientRef: "approve" };
+      assert.equal((await call({ ...approval, selections: [pair, pair] })).statusCode, 400);
+      assert.equal((await call({ ...approval, selections: [pair, { ...pair, assetId: "missing" }] })).statusCode, 404);
+      await writeFile(join(root, source.path), triangle(undefined, "Tampered"));
+      assert.equal((await call(approval)).statusCode, 409);
+      await writeFile(join(root, source.path), original);
+      assert.equal((await call(approval)).json().assets[0].approvedRevision, 1);
+      assert.equal((await call({ action: "revise", assetId, expectedVersion: 3, clientRef: "new", source: second })).statusCode, 200);
+      if (backend === "sqlite") { await events.close(); events = open(); }
+      const durable = await readArtifactReviews(events, tenantId, projectId);
+      assert.equal(durable.version, 4);
+      assert.equal((await readArtifactReviews(events, tenantId, projectId, 3)).assets[0].revisions.length, 1);
+      assert.equal((await readArtifactReviews(events, tenantId, projectId, 2)).assets[0].approvedRevision, undefined);
+      for (const invalid of [5, -1, 1.1]) await assert.rejects(readArtifactReviews(events, tenantId, projectId, invalid), /VERSION_CONFLICT/);
+      assert.equal(durable.assets[0].approvedRevision, 1);
+      assert.deepEqual(durable.assets[0].feedback[0].point, fixture.point());
+      assert.equal(durable.assets[0].revisions[1].recipe, "new.json");
+      assert.equal((await readArtifactReviews(events, tenantId, "other")).assets.length, 0);
+      const restored = (await call({ ...pair, action: "restore", expectedVersion: 4, clientRef: "restore" })).json();
+      assert.equal(restored.assets[0].approvedRevision, 1);
+      assert.deepEqual(restored.assets[0].revisions.map(item => item.path), ["model.glb", "new.glb", "model.glb"]);
+      const alt = (await call({ ...register, name: "Friend", clientRef: "another", expectedVersion: 5 })).json();
+      const batch = await call({ ...approval, expectedVersion: 6, clientRef: "batch", selections: [
+        { assetId, revision: 2 }, { assetId: alt.assets[1].id, revision: 1 },
+      ] });
+      assert.deepEqual(batch.json().assets.map(asset => asset.approvedRevision), [2, 1]);
+
+      // Requests from two windows holding the same observed head must not both commit.
+      const race = await Promise.all(["first", "second"].map(clientRef => call({ ...note, clientRef, expectedVersion: 7 })));
+      assert.deepEqual(race.map(reply => reply.statusCode).sort(), [200, 409]);
+      assert.equal((await readArtifactReviews(events, tenantId, projectId)).version, 8);
+
+      // The discovery picker is bounded and cached. Exact lookups still work after a result has aged out of the picker.
+      const active = service();
+      for (let i = 0; i < 129; i++) {
+        const revision = digest("asset-" + i);
+        custody.stage(projectId, { revision, files: ["model.glb"], root });
+        task.submissions.push({ id: "submission:new-" + i, submittedAt: "recent-" + String(i).padStart(3, "0"),
+          artifactRefs: ["artifact:project-output-revision:" + revision] });
+      }
+      const start = custody.observations.length;
+      const picker = await active.library(projectId);
+      assert.equal(picker.candidates.length, 128);
+      assert.equal(picker.candidates[0].submissionId, "submission:new-128");
+      assert.equal(picker.truncated, true);
+      assert.equal(picker.assets[0].approvedRevision, 2);
+      await active.library(projectId);
+      assert.equal(custody.observations.length - start, 128);
+      assert.equal((await active.file(projectId, source)).sha256, digest(original));
+    } finally {
+      await server.close();
+      if (backend === "sqlite") await events.close();
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+}

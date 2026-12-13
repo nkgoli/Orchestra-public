@@ -129,8 +129,16 @@ try {
   const full = await call("scene_export", next);
   assert.equal((await call("scene_export", next)).jobId, full.jobId);
   const files = await wait(full);
-  for (const name of ["model.glb", "render.png", "orbit.mp4", "scene.blend", "index.html", "godot/project.godot"])
+  for (const name of ["model.glb", "scene.json", "render.png", "orbit.mp4", "scene.blend", "index.html", "godot/project.godot"])
     assert.ok(files.some(entry => entry.path.endsWith("/" + name) && entry.bytes > 100), name);
+  const source = files.find(file => file.path.endsWith("/scene.json"));
+  const recipeBytes = await readFile(join(run, "task", source.path));
+  const editable = JSON.parse(recipeBytes);
+  const mesh = await readFile(join(run, "task", source.path.replace(/scene\.json$/u, "model.glb")));
+  const gltf = JSON.parse(mesh.subarray(20, 20 + mesh.readUInt32LE(12)));
+  assert.deepEqual(gltf.nodes.map(node => node.extras?.orchestraId).filter(Boolean).sort(),
+    editable.objects.map(part => part.id).sort());
+  assert.ok((await call("scene_create", editable)).sceneId);
   const viewer = files.find(file => file.path.endsWith("/index.html"));
   const modules = packaged ? runtimeRoot : join(root, "integrations/acp/managed-runtime");
   const { chromium } = await import(pathToFileURL(join(modules, "node_modules/playwright-core/index.mjs")).href);

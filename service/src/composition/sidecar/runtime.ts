@@ -25,7 +25,8 @@ import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply,
   type ProjectDesignImageSource } from "../../application/index.js";
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
-import { registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
+import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
+import { ArtifactReviewService, readArtifactReviews, reviewedAssetInput, reviewFailure } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
@@ -948,6 +949,7 @@ export interface StartSidecarOptions {
       readonly refreshTaskContext: (task: import("../../ports/index.js").ManagedWorkTaskContext, agentId: string, followup?: string) => Promise<import("../../ports/index.js").ManagedWorkTaskContext>;
       readonly taskContext: import("../../ports/index.js").CodingAgentTaskContextPort;
       readonly projectInputAttachments: ProjectInputAttachmentStorePort;
+      readonly readReviewedAsset: import("../../ports/index.js").ReadReviewedAsset;
       readonly agentPublicActivity: AgentPublicActivityObserverPort;
       /** FR-COST-003: project-wide budget, checked at the last new-turn boundary. */
       readonly assertProjectBudget: (binding: Pick<AgentTaskBinding, "tenantId" | "projectId" | "taskId">) => Promise<void>;
@@ -2350,6 +2352,12 @@ export async function startSidecar(
           });
         },
         projectInputAttachments,
+        readReviewedAsset: async (projectId, pin) => {
+          if (!artifactReviews) throw new Error("REVIEWED_ASSET_STORE_UNAVAILABLE");
+          const snapshot = await readArtifactReviews(events, TENANT_ID, projectId, pin.reviewVersion);
+          return reviewedAssetInput(snapshot, pin, source => artifactReviews.file(projectId, source),
+            (source, path) => projectOutputFiles.read(projectId, path, undefined, source));
+        },
         agentBridgeEndpoint: () => {
           if (agentBridgeBaseUrl === undefined) {
             throw new Error("AGENT_BRIDGE_LISTENER_NOT_READY");
@@ -4081,6 +4089,24 @@ export async function startSidecar(
         : workWorkingOutputRoot?.(projectId, attemptId),
     limits,
   );
+  // Review state is project-owned, never tied to the lifetime of an agent, renderer or checkout.
+  const artifactReviews = projectOutputs === undefined || outputCustody === undefined ? undefined : new ArtifactReviewService({
+    tenantId: TENANT_ID, events, clock: { now }, ids: { nextId: () => randomUUID() },
+    outputs: projectOutputs, manifests: outputCustody,
+    digest: value => createHash("sha256").update(value).digest("hex"),
+    tasks: async projectId => (await readManagerTaskSources(projectId, false)).map(source => source.state),
+    async readFile(projectId, root, source) {
+      try {
+        return await new ProjectOutputFileReader(() => root, limits).readReviewFile(projectId, source.path, source);
+      } catch (error) {
+        if (!(error instanceof Error) || error.name !== "ProjectOutputFileError") throw error;
+        if (error.message === "OUTPUT_FILE_TOO_LARGE") reviewFailure(error.message, 413);
+        if (error.message === "OUTPUT_FILE_FORMAT_UNSUPPORTED") reviewFailure(error.message, 415);
+        if (error.message === "OUTPUT_FILE_CHANGED") reviewFailure(error.message, 409);
+        reviewFailure("ARTIFACT_REVIEW_FILE_NOT_FOUND", 404);
+      }
+    },
+  });
   /** Rebuild bounded context from owned records for activation and continuation. */
   async function refreshTaskContext(
     task: import("../../ports/index.js").ManagedWorkTaskContext,
@@ -4470,6 +4496,7 @@ export async function startSidecar(
                             action: action.taskAction,
                             ...(current.executionContract?.designSkill === undefined ? {} : { designSkill: current.executionContract.designSkill }),
                             ...(current.executionContract?.helperProfileIds ? { helperProfileIds: [...current.executionContract.helperProfileIds] } : {}),
+                            ...(current.executionContract?.reviewedAssets ? { reviewedAssets: structuredClone(current.executionContract.reviewedAssets) } : {}),
                             ...(action.artifactPolicy === undefined
                               ? {}
                               : { artifactPolicy: action.artifactPolicy }),
@@ -4537,6 +4564,7 @@ export async function startSidecar(
                     action: action.taskAction,
                     ...(current.executionContract?.designSkill === undefined ? {} : { designSkill: current.executionContract.designSkill }),
                     ...(current.executionContract?.helperProfileIds ? { helperProfileIds: [...current.executionContract.helperProfileIds] } : {}),
+                    ...(current.executionContract?.reviewedAssets ? { reviewedAssets: structuredClone(current.executionContract.reviewedAssets) } : {}),
                     ...(action.artifactPolicy === undefined
                       ? {}
                       : { artifactPolicy: action.artifactPolicy }),
@@ -5097,6 +5125,8 @@ export async function startSidecar(
       { name: "evidence", directory: projectId => join(options.dataRoot, "project-evidence", projectHash(projectId)) },
       // Output revisions are content-addressed; the selected revision travels in the project's events.
       { name: "output", directory: async projectId => join(await ensureProjectOutput(projectId), "revisions") },
+      // Discovery expands short Task references through these indexes. Only verified revisions authorize reads.
+      { name: "output-manifests", directory: async projectId => join(await ensureProjectOutput(projectId), "manifests") },
     ]),
     ...(options.projectGit === undefined ? {} : { git: options.projectGit }), signing: contextTrust, registry: projectRegistry, checks: projectChecks, github: projectGitHub,
     readiness: async (projectId) => {
@@ -5662,6 +5692,7 @@ export async function startSidecar(
     diagrams: projectDiagrams,
     // ADR-360: the Agent's design tools; ADR-389: subagents read and write designs through the bridge.
     designs: projectDesigns,
+    reviewedAssets: projectId => readArtifactReviews(events, TENANT_ID, projectId),
     // ADR-420: the files the human gave the project, which a Task may cite by artifact path.
     projectInputIds: async (projectId) => new Set((await projectInputsOf(projectId)).map(({ attachmentId }) => attachmentId)),
     // ADR-311 traces: the Agent's plan commands and refused phase work, keyed by its turn.
@@ -10839,6 +10870,12 @@ export async function startSidecar(
               hasProject(current, request.projectId);
           },
         },
+      });
+      if (artifactReviews !== undefined) registerArtifactReviewRoutes(instance, {
+        reviews: artifactReviews,
+        authorize: async (subject, projectId) => subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID &&
+          hasProject(await loadRegistry(), projectId),
+        changed: projectId => projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } }),
       });
       registerProjectOutputRoutes(instance, {
         readLinkedFile: async (projectId, reference) => unbudgetedWorkExecutor?.readLinkedTaskFile?.({ projectId, reference }),

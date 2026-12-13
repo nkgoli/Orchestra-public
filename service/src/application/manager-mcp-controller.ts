@@ -14,6 +14,7 @@ import { hasProjectDesignDocument, projectDesignEditReply, projectDesignOpenSlot
 import { projectDesignTokensRead } from "./project-design-tokens.js";
 import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
+import { pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations } from "./project-artifact-catalog.js";
 import { isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
   ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanStageReview, projectPlanStageStatus,
@@ -60,6 +61,7 @@ import type { ProjectPlanAuthority } from "./project-plan-service.js";
 
 /** Supplies current project context, command authority, durable Jira effects and addressed execution operations. */
 export interface ManagerMcpControllerDependencies {
+  readonly reviewedAssets?: (projectId: string) => Promise<ReviewedAssetSnapshot>;
   readonly digest: (preimage: string) => string;
   readonly project: (projectId: string) => Promise<RegisteredProject>;
   readonly overviewContext: (projectId: string, sessionKind?: "human" | "project") => Promise<ManagerProjectContext>;
@@ -772,6 +774,12 @@ export class ManagerMcpController {
     if (project.team.manager?.id !== authority.actorId) throw managerToolFailure("MANAGER_TOOL_AUTHORITY_STALE", 403);
     await authority.validate();
     const workAuthority = this.dependencies.authority(project, sourceId);
+    if (command === "review_assets") {
+      if (!this.dependencies.reviewedAssets) throw managerToolFailure("MANAGER_TOOL_ASSETS_UNAVAILABLE", 503);
+      const snapshot = await this.dependencies.reviewedAssets(project.id);
+      return managerToolJson(managerContextDocument(reviewedAssetDetails(snapshot, args),
+        `${project.id}:review-assets:${snapshot.version}`, this.dependencies.digest, args.cursor, this.#limits));
+    }
     if (command === "get_project_context") {
       const context = await this.dependencies.overviewContext(project.id, authority.sessionKind);
       return managerToolJson(managerContextOverview(context, { projectId: project.id, name: project.name,
@@ -909,6 +917,17 @@ export class ManagerMcpController {
         assertParallelWriterPaths(decision.features);
         // ADR-420: a file a Task cites by artifact path is one the human gave this project, so its subagent receives it.
         await this.#assertCitedInputs(project.id, decision.features);
+        // One project snapshot per new request. Replays keep their original pin even after another version is approved.
+        if (authored.some(assignment => assignment.reviewedAssets !== undefined)) {
+          if (!this.dependencies.reviewedAssets) throw managerToolFailure("MANAGER_TOOL_ASSETS_UNAVAILABLE", 503);
+          const snapshot = await this.dependencies.reviewedAssets(project.id);
+          decision = { ...decision, features: decision.features.map((feature, index) => {
+            const assignment = authored[index]!;
+            if (assignment.reviewedAssets === undefined) return feature;
+            try { return { ...feature, reviewedAssets: pinReviewedAssets(snapshot, feature, assignment) }; }
+            catch (error) { throw Object.assign(error as Error, { taskRef: feature.clientRef }); }
+          }) };
+        }
       }
       await authority.validate();
       const plan = await this.dependencies.jira.persistPlan({ tenantId: authority.tenantId, projectId: project.id, sourceMessageId: sourceId,

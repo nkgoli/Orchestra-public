@@ -1,5 +1,7 @@
 // Verifies end-to-end cockpit journeys across projects, teams, work, and recovery.
 import { act } from "react";
+import { checkArtifactReview } from "./artifact-review.cases.js";
+import { checkAssetViewport } from "./asset-viewport.cases.js";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { stubBrowserFetch } from "../../tests/browser-fetch.js";
@@ -657,6 +659,8 @@ const workspacePresentation = {
 }
 
 it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
+  await checkArtifactReview();
+  await checkAssetViewport();
   await assertUICase("UI-120/133/157/159: Ctrl+K searches this project's history, opens messages, Tasks and files, and never sends", async () => {
     const files = new FakeProjectWorkspaceFiles(projectWorkspaceDirectoryFixture(projection().loadedProjectId));
     const observe = vi.fn<NonNullable<ProjectCockpitCommands["observeReadViews"]>>();
@@ -4912,6 +4916,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         savedAt: "2026-10-06T09:00:00.000Z", cite: "Artifacts/report:memory:market" };
       const fetchPort = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
         const url = new URL(String(input));
+        if (url.pathname === "/projects/project-1/artifact-reviews") return Response.json({ assets: [], candidates: [], version: 0 });
         if (url.pathname === "/projects/project-1/artifacts") {
           const type = url.searchParams.get("type");
           return Response.json({ artifacts: type === null || type === "research" ? [market] : [],
@@ -4950,6 +4955,19 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       expect(fetchPort.mock.calls.map(([url]) => new URL(String(url))).filter(({ pathname }) => pathname === "/projects/project-1/artifacts")
         .map(({ searchParams }) => searchParams.get("type"))).toEqual([null, "research"]);
       await act(async () => document.querySelector<HTMLButtonElement>("dialog.project-artifacts button[aria-label='Close']")!.click());
+      // Opening the menu does not load 3D data. The dedicated action must work even with no previous screen designs.
+      expect(paths()).not.toContain("/projects/project-1/artifact-reviews");
+      await act(async () => {
+        [...container.querySelectorAll<HTMLButtonElement>("[role='menubar'] > button")].find(({ textContent }) => textContent === "Artifacts")!.click();
+        await vi.dynamicImportSettled();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[role='menu'] [aria-label='3D assets']")!.click();
+        await vi.dynamicImportSettled();
+      });
+      await vi.waitFor(() => expect(container.querySelector(".ar-workspace")?.textContent).toContain("What would you like to see in 3D?"));
+      expect(paths().filter(path => path.endsWith("/artifact-reviews"))).toHaveLength(1);
+      await act(async () => container.querySelector<HTMLButtonElement>(".ar-workspace [aria-label='Close Design mode']")!.click());
       await act(async () => { button("Settings").click(); await vi.dynamicImportSettled(); });
       await act(async () => {
         [...container.querySelectorAll<HTMLButtonElement>("[role='tab']")].find(({ textContent }) => textContent === "Remote machines")!.click();

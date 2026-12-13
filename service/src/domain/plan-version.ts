@@ -1,6 +1,7 @@
 /** Versioned authored plans and explicit human acceptance; proposals retain their exact Requirement Set binding and execution contracts. */
 import { isTaskDesignSkill, type TaskDesignSkill } from "./task-design-skill.js";
 import { validPreviewArtifactPolicy } from "./task-artifact-policy.js";
+import { validReviewedAssets } from "./reviewed-asset.js";
 import { validHelperProfileIds } from "./subagent.js";
 
 import type { ActorRef } from "./platform-event.js";
@@ -46,6 +47,7 @@ export interface PlanVersionTask {
   readonly artifactPolicy?: WorkArtifactPolicy;
   readonly designSkill?: TaskDesignSkill;
   readonly helperProfileIds?: readonly string[];
+  readonly reviewedAssets?: readonly import("./reviewed-asset.js").ReviewedAssetBinding[];
   readonly git?: TaskGitContract;
   readonly previewOperationBudget?: number;
   readonly githubOperations?: readonly import("./project-github.js").GitHubWriteOperation[];
@@ -92,6 +94,7 @@ export interface PlanVersionContent {
     readonly artifactPolicy?: WorkArtifactPolicy;
     readonly designSkill?: TaskDesignSkill;
     readonly helperProfileIds?: readonly string[];
+    readonly reviewedAssets?: readonly import("./reviewed-asset.js").ReviewedAssetBinding[];
     readonly git?: TaskGitContract;
     readonly previewOperationBudget?: number;
     readonly githubOperations?: readonly import("./project-github.js").GitHubWriteOperation[];
@@ -400,6 +403,7 @@ function validateProposal(input: ProposePlanVersionInput): void {
       ) ||
       feature.supersedesFeatureId === feature.featureId ||
       (feature.designSkill !== undefined && !isTaskDesignSkill(feature.designSkill)) ||
+      (feature.reviewedAssets !== undefined && !validReviewedAssets(feature.reviewedAssets)) ||
       (feature.helperProfileIds !== undefined && !validHelperProfileIds(feature.helperProfileIds)) ||
       !validArtifactPolicy(feature.artifactPolicy) ||
       !validPreviewArtifactPolicy(feature.action, feature.artifactPolicy) ||
@@ -429,6 +433,7 @@ function validateProposal(input: ProposePlanVersionInput): void {
       (task.action !== undefined &&
         !["work", "publishPreview", "verifyPreview"].includes(task.action)) ||
       (task.designSkill !== undefined && !isTaskDesignSkill(task.designSkill)) ||
+      (task.reviewedAssets !== undefined && !validReviewedAssets(task.reviewedAssets)) ||
       (task.helperProfileIds !== undefined && !validHelperProfileIds(task.helperProfileIds)) ||
       !validArtifactPolicy(task.artifactPolicy) ||
       !validPreviewArtifactPolicy(task.action, task.artifactPolicy) ||

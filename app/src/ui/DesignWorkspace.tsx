@@ -40,11 +40,13 @@ const DesignCanvas = lazy(() => import("./DesignCanvas.js"));
 // ADR-484: Design mode's Themes loads when the human opens it.
 const DesignThemesPanel = lazy(() => import("./DesignThemesPanel.js"));
 // ADR-485: New design's templates load when the human starts a design.
+const ArtifactReviewWorkspace = lazy(() => import("./ArtifactReviewWorkspace.js"));
 const DesignTemplatePicker = lazy(() => import("./DesignTemplatePicker.js"));
 
 export interface DesignWorkspaceProps {
   readonly cockpit: Pick<ProjectCockpitProjection, "loadedProjectId" | "workHierarchy">;
-  readonly commands: Pick<Partial<ProjectCockpitCommands>, "b">;
+  readonly commands: Pick<Partial<ProjectCockpitCommands>, "b" | "uploadAttachment" | "sendMessage">;
+  readonly canNotify?: boolean;
   /** The design port; the app builds the loopback client on first use, and tests pass a fake. */
   readonly designs?: ProjectDesignsPort;
   /** Leaves Design mode, which has no workspace bar. */
@@ -64,7 +66,9 @@ export interface DesignWorkspaceProps {
 }
 
 /** Design mode for the loaded project; another project starts afresh. */
-export default function DesignWorkspace(props: DesignWorkspaceProps) {
+export default function DesignWorkspace(props: DesignWorkspaceProps & {
+  readonly review?: Pick<ReturnType<typeof import("./CanvasModePanes.js").useDesignConversation>, "review" | "reviewing" | "closeReview">;
+}) {
   return <ProjectDesignWorkspace key={props.cockpit.loadedProjectId} {...props} />;
 }
 
@@ -204,7 +208,8 @@ function refusal(error: unknown): string {
 }
 
 /** The designs, the open one's screens and the canvas, under the floating chat. */
-function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onDesignInView, focus, onAskAgent, designView, obscured = false }: DesignWorkspaceProps) {
+function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onDesignInView, focus, onAskAgent, designView,
+  canNotify, review, obscured = false }: Parameters<typeof DesignWorkspace>[0]) {
   const projectId = cockpit.loadedProjectId;
   // Designs removed on this visit, by the revision their removal made, stay out of the list until the cockpit drops them.
   const [removed, setRemoved] = useState<ReadonlyMap<string, number>>(new Map());
@@ -591,6 +596,13 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
     setNotice(undefined);
   };
 
+  // Keep any unsaved screen in memory while the human inspects submitted models.
+  if (review?.reviewing && commands.b) return <Suspense fallback={<p role="status">Opening 3D assets…</p>}>
+    <ArtifactReviewWorkspace key={projectId} projectId={projectId} bootstrap={commands.b} initial={review.reviewing}
+      dock={dock} onBack={review.closeReview} onClose={onClose} canNotify={canNotify === true} commands={commands} />
+  </Suspense>;
+  const assetButton = commands.b && review && <button type="button" className="design-workspace__new"
+    onClick={() => review.review()}>3D assets</button>;
   const close = onClose === undefined ? undefined
     : <button type="button" className="planning-board__close" aria-label="Close Design mode" title="Close Design mode" onClick={onClose}>×</button>;
   const by = savedByWords;
@@ -632,7 +644,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
       {/* NFR-UX-001: Design mode's level-one heading, as each workspace has one; the picker shows the same name. */}
       <h1 className="sr-only">{document?.title ?? "Designs"}</h1>
       {summaries.length === 0 && opened === undefined ? (<>
-        <div className="plan-workspace__bar design-workspace__bar">{picker}{newDesign}{close}</div>
+        <div className="plan-workspace__bar design-workspace__bar">{picker}{assetButton}{newDesign}{close}</div>
         {createForm}
         <div className="plan-workspace__start design-workspace__empty">
           <h2>No designs yet</h2>
@@ -644,7 +656,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
           }}>{starter.label}</button>}
         </div>
       </>) : opened === undefined || document === undefined || screen === undefined ? (<>
-        <div className="plan-workspace__bar design-workspace__bar">{picker}{newDesign}{close}</div>
+        <div className="plan-workspace__bar design-workspace__bar">{picker}{assetButton}{newDesign}{close}</div>
         {createForm}
         {failure !== undefined
           ? <p className="workspace-tabs__state" role="alert">{failure.text} <button type="button" onClick={() => void open(failure.name)}>Retry</button></p>
@@ -652,6 +664,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
       </>) : (<>
         <div className="plan-workspace__bar design-workspace__bar">
           {picker}
+          {assetButton}
           <span className="design-workspace__meta" title={opened.view.savedByAgent}>Revision {opened.view.revision}, saved by {by(opened.view.savedBy)}</span>
           {/* ADR-402: the tools for changing a design appear while editing; Save also stays while edits are unsaved. ADR-404: an HTML
               design is never edited here, so starting another design stays at hand. */}

@@ -6,7 +6,7 @@ import type { ManagerTurnDecision } from "../ports/index.js";
 
 /** The native Manager surface carries work intent, never a final-response envelope. */
 export const MANAGER_MCP_READ_COMMANDS = ["get_project_context", "list_work", "read_project_context", "get_work", "plan_read", "get_playbook",
-  "diagram_list", "diagram_read", "design_list", "design_read", "design_themes", "design_templates"] as const;
+  "diagram_list", "diagram_read", "design_list", "design_read", "design_themes", "design_templates", "review_assets"] as const;
 /**
  * ADR-311: plan_edit, plan_propose and submit_stage change the shared plan; approving a phase stays the human's. ADR-315: the Agent draws and
  * removes diagrams. ADR-323: ask_human asks the human a question they answer in the flyout on their message box. ADR-360: the Agent designs;

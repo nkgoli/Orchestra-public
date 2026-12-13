@@ -2,6 +2,7 @@
 import test from "node:test";
 import { runContractModule } from "../../../../testkit/scenarios/contract-case.mjs";
 import { verifyContract as verifyProjectOutput } from "../../application/tests/project-output-service.checks.mjs";
+import { verifyContract as verifyArtifactReviews } from "../../transport/tests/artifact-review-routes.checks.mjs";
 import { verifyContract as verifyOutputSubmissions } from "../../infrastructure/runtime/tests/project-output-submission.checks.mjs";
 import { verifyContract as verify0 } from "../../infrastructure/artifacts/tests/encrypted-file-blob-store.checks.mjs";
 import { verifyContract as verify1 } from "../../infrastructure/project-input-attachments/tests/file-project-input-attachment-store.checks.mjs";
@@ -27,6 +28,7 @@ test("FR-GIT-001/FR-RUNTIME-004/UI-163: isolated workspace, inputs and output", 
   await t.test("generated-chat-image-store", () => runContractModule(() => verifyImages()));
   // Each checks module is its own subtest so one failure never hides the rest.
   await t.test("project-output-service", () => runContractModule(() => verifyProjectOutput()));
+  await t.test("artifact-review-routes", () => runContractModule(() => verifyArtifactReviews()));
   await t.test("project-output-submission", () => runContractModule(() => verifyOutputSubmissions()));
   await t.test("encrypted-file-blob-store", () => runContractModule(() => verify0()));
   await t.test("file-project-input-attachment-store", () => runContractModule(() => verify1()));

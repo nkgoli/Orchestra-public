@@ -4557,6 +4557,18 @@
       "required": ["used", "limit"],
       "properties": { "used": { "type": "integer", "minimum": 0 }, "limit": { "type": "integer", "minimum": 1 } }
     },
+    "ReviewedAssetPin": {
+      "type": "object",
+      "properties": {
+        "assetId": { "type": "string", "pattern": "^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$" },
+        "revision": { "type": "integer", "minimum": 1 },
+        "purpose": { "type": "string", "enum": ["implementation", "revision"] },
+        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "reviewVersion": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false,
+      "required": ["assetId", "revision", "purpose", "sha256", "reviewVersion"]
+    },
     "WorkExecutionContractProjection": {
       "type": "object",
       "properties": {
@@ -4569,6 +4581,10 @@
           ]
         },
         "designSkill": { "type": "string", "enum": ["interface-design", "frontend-design", "impeccable"] },
+        "reviewedAssets": {
+          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "items": { "$ref": "#/definitions/ReviewedAssetPin" }
+        },
         "helperProfileIds": {
           "type": "array",
           "minItems": 1,

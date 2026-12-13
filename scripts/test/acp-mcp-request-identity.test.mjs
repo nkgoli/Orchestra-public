@@ -45,7 +45,7 @@ test("P10MANAGERMCPPROOF-01/FR-RUNTIME-008: Manager effect identity binds raw re
     original.requestIdentityHash, "journal identity does not trim the request ID");
   for (const path of ["/agent/v1/updates", `${managerPath}/`, `${managerPath}?query=true`, "/agent/v1/manager/unknown",
     ...["get_project_context", "list_work", "read_project_context", "get_work", "plan_read", "get_playbook", "diagram_list",
-      "diagram_read", "design_list", "design_read", "design_themes", "design_templates"].map(command => `/agent/v1/manager/${command}`)]) {
+      "diagram_read", "design_list", "design_read", "design_themes", "design_templates", "review_assets"].map(command => `/agent/v1/manager/${command}`)]) {
     assert.equal(managerRequestIdentity(path, "POST", bytes, managerBinding), undefined, path);
   }
   for (const method of ["GET", "post", "DELETE"]) assert.equal(managerRequestIdentity(managerPath, method, bytes, managerBinding), undefined);

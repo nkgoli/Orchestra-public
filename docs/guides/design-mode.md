@@ -2,6 +2,8 @@
 
 Design mode holds the project's screens. The Agent designs them with you, and subagents build the product from them. Open it with the **Design** pill in the top bar. [Project flow](../concepts/project-flow.md) shows where design fits.
 
+For games, open **3D assets** to [inspect models, request edits and approve versions for implementation](review-game-assets.md).
+
 ## What a design is
 
 A design is a set of linked screens with a shared look, saved with every revision. The Agent writes new designs in **HTML and CSS**. Orchestra checks every save: a design holds no scripts, no web addresses and no remote styles. Links go to other screens, pictures are the project's own, and fonts are the ones bundled with Orchestra.

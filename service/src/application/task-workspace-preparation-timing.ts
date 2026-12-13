@@ -9,7 +9,7 @@ export const WORKSPACE_PREPARATION_STAGES = [
   "checkoutRevision", "applyPatch", "createWorkspace", "materializeFiles", "verifyOutput",
   "bindOutput", "installInstructions", "installSkills", "restoreLease", "recoverGitWorkspace",
   "copyWorkspace", "copyOutput", "makeOutputWritable", "validateExecutionAuthority", "restoreExecution",
-  "readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "materializeInputs", "restoreWorkingSet",
+  "readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "materializeInputs", "materializeReviewedAssets", "restoreWorkingSet",
   "observeHandoffInputs", "resolveTaskContext", "resolveReviewSubject", "provisionBridge", "refreshBridge",
   ...PROJECT_GIT_PREPARATION_STAGES,
 ] as const;

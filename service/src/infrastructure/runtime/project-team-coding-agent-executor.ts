@@ -110,6 +110,7 @@ export interface ProjectTeamCodingAgentExecutorOptions {
   /** Rebuild owned project context before a recovered turn or addressed reply. */
   readonly refreshTaskContext?: (task: ManagedWorkTaskContext, agentId: string, followup?: string) => Promise<ManagedWorkTaskContext>;
   readonly taskContext?: CodingAgentTaskContextPort;
+  readonly readReviewedAsset?: import("../../ports/index.js").ReadReviewedAsset;
   readonly projectInputAttachments?: Pick<
     ProjectInputAttachmentStorePort,
     "readBytes"
@@ -2384,6 +2385,7 @@ export class ProjectTeamCodingAgentExecutor
       ...(this.#options.projectInputAttachments === undefined
         ? {}
         : { projectInputAttachments: this.#options.projectInputAttachments }),
+      ...(this.#options.readReviewedAsset && { readReviewedAsset: this.#options.readReviewedAsset }),
       ...(this.#options.wallClockMs === undefined
         ? {}
         : { wallClockMs: this.#options.wallClockMs }),
