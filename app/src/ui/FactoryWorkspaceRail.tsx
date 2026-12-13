@@ -121,6 +121,11 @@ function orderByRecency(
   return [...ordered, ...remaining.values()];
 }
 
+/** Keep the landing page and the rail in the same order, ignoring projects removed from the registry. */
+export function recentWorkspaceProjects(projects: readonly ProjectSummary[]): readonly ProjectSummary[] {
+  return orderByRecency(projects, readRecentProjectIds());
+}
+
 export interface FactoryWorkspaceRailProps {
   /** The view on show; the rail shows Code's files while Code is on show and the conversations otherwise (ADR-409). */
   readonly sidebarTab?: RailTab;
@@ -163,6 +168,8 @@ export interface FactoryWorkspaceRailProps {
   readonly onRenameProject?: (name: string) => Promise<boolean>;
   readonly onImportProject: () => void;
   readonly onSearchProject?: () => void;
+  readonly onOpenAssets?: (() => void) | undefined;
+  readonly reviewingAssets?: boolean;
   readonly onShowSetup: () => void;
   readonly onShowSettings: () => void;
   readonly onRecentsOpenChange?: (open: boolean) => void;
@@ -210,6 +217,8 @@ export function FactoryWorkspaceRail({
   onRenameProject,
   onImportProject,
   onSearchProject,
+  onOpenAssets,
+  reviewingAssets = false,
   onShowSetup,
   onShowSettings,
   onRecentsOpenChange,
@@ -291,7 +300,10 @@ export function FactoryWorkspaceRail({
       }
     >
       <div className="factory-rail__project-brand">
-        <FactoryIcon name="bot" size={22} />
+        <svg className="factory-rail__mark" width="26" height="26" viewBox="0 0 28 28" aria-hidden="true">
+          <rect width="28" height="28" rx="8" fill="currentColor" />
+          <path d="M6 13v4m4-8v11m4-15v18m4-13v9m4-8v4" fill="none" stroke="var(--o-bg)" strokeWidth="2.3" strokeLinecap="round" />
+        </svg>
         {((name) => <strong title={name ?? "Orchestra"}>
           {onRenameProject === undefined || name === undefined ? name ?? "Orchestra"
             : renaming ? <Suspense fallback={name}><ProjectNameEditor name={name} onRename={onRenameProject} onDone={() => setRenaming(false)} /></Suspense>
@@ -311,27 +323,7 @@ export function FactoryWorkspaceRail({
       {/* ADR-409: the views switch in the top bar; the rail shows the conversations, and Code's files while Code is on show.
           P10UXFIX-01: docked, it is a strip of the agents' faces and the conversations' icons in every view. */}
       <div className="workspace-sidebar-panel workspace-sidebar-panel--chat" hidden={sidebarTab === "code" && !railMinimized}>
-      {workspaceLaunched && (projection?.agentActivity?.agents.length ?? 0) > 0 && (
-        <Suspense fallback={null}>
-          <FactoryLiveAgents
-            agents={projection?.agentActivity?.agents ?? []}
-            compact={railMinimized}
-            {...(onRailMinimizedChange === undefined ? {} : { onShowAll: () => onRailMinimizedChange(false) })}
-            projectSuspended={projectSuspended}
-            {...(projection?.deliverySummary === undefined
-              ? {}
-              : { deliverySummary: projection.deliverySummary })}
-            {...(screen === "workspace" && activeChannel?.kind === "agent"
-              ? { activeAgentId: activeChannel.agentId }
-              : {})}
-            onSelectAgent={(agentId) =>
-              onSelectChannel({ kind: "agent", agentId })
-            }
-            onOpenFile={onOpenFile}
-          />
-        </Suspense>
-      )}
-      <div className="factory-rail__channels">
+      {effectiveLoadedProjectId !== undefined && <div className="factory-rail__channels">
         <h2>Workspace</h2>
         {workspaceLaunched && manager !== undefined && (
           <>
@@ -339,13 +331,14 @@ export function FactoryWorkspaceRail({
               data-tip="Search this project (Ctrl+K)" onClick={onSearchProject}>
               <FactoryIcon name="search" />
               <span className="factory-rail__label">Search</span>
+              <kbd aria-hidden="true">Ctrl K</kbd>
             </button>}
             <button
               type="button"
               aria-label="Project Chat"
               data-tip="Project Chat"
               aria-current={
-                screen === "workspace" &&
+                screen === "workspace" && sidebarTab === "chat" &&
                 (activeChannel?.kind === "team" || activeChannel?.kind === "command")
                   ? "page"
                   : undefined
@@ -359,46 +352,19 @@ export function FactoryWorkspaceRail({
               type="button"
               aria-label="Work"
               data-tip="Work: the Tasks and how they stand"
-              aria-current={
-                screen === "workspace" && workOpen
-                  ? "page"
-                  : undefined
-              }
+              aria-expanded={screen === "workspace" && workOpen}
               onClick={onOpenWork}
             >
               <FactoryIcon name="folder" />
               <span className="factory-rail__label">Work</span>
+              {screen === "workspace" && workOpen && <span className="factory-rail__panel-open" aria-hidden="true"><FactoryIcon name="panelRight" size={15} /></span>}
             </button>
+            {onOpenAssets && <button type="button" aria-label="Assets" data-tip="Assets"
+              aria-current={reviewingAssets ? "page" : undefined} onClick={onOpenAssets}>
+              <FactoryIcon name="image" />
+              <span className="factory-rail__label">Assets</span>
+            </button>}
           </>
-        )}
-        {workspaceLaunched && (projection?.chatrooms ?? []).length > 0 && (
-          <Suspense fallback={null}><ChatroomLinks rooms={projection?.chatrooms ?? []}
-            agents={[...(manager === undefined ? [] : [manager]), ...(projection?.workspaceTeam?.consultants ?? [])]}
-            {...(screen === "workspace" && activeChannel?.kind === "chatroom" ? { selectedRoomId: activeChannel.roomId } : {})}
-            onOpen={(roomId) => onSelectChannel({ kind: "chatroom", roomId })} /></Suspense>
-        )}
-        {workspaceLaunched && (projection?.teamConversations ?? []).length > 0 && (
-          <div className="factory-rail__task-threads" aria-label="Task threads">
-            <span>Task threads</span>
-            {(projection?.teamConversations ?? []).map((conversation) => (
-              <button
-                type="button"
-                key={conversation.conversationId}
-                aria-label={`Task thread: ${conversation.workItemTitle ?? conversation.workItemKey ?? conversation.workItemId}`}
-                aria-current={
-                  screen === "workspace" &&
-                  activeChannel?.kind === "workItemThread" &&
-                  activeChannel.route === conversation.threadRoute
-                    ? "page"
-                    : undefined
-                }
-                onClick={() => onOpenThreadRoute(conversation.threadRoute)}
-              >
-                <FactoryIcon name="hash" />
-                <span>{conversation.workItemKey ?? conversation.workItemId}</span>
-              </button>
-            ))}
-          </div>
         )}
         <button
           type="button"
@@ -409,7 +375,60 @@ export function FactoryWorkspaceRail({
           <FactoryIcon name="users" />
           <span className="factory-rail__label">Team setup</span>
         </button>
-      </div>
+      </div>}
+      {workspaceLaunched && (projection?.agentActivity?.agents.length ?? 0) > 0 && (
+        <Suspense fallback={null}>
+          <FactoryLiveAgents
+            agents={projection?.agentActivity?.agents ?? []}
+            compact={railMinimized}
+            {...(onRailMinimizedChange === undefined ? {} : { onShowAll: () => onRailMinimizedChange(false) })}
+            projectSuspended={projectSuspended}
+            {...(projection?.deliverySummary === undefined
+              ? {}
+              : { deliverySummary: projection.deliverySummary })}
+            {...(screen === "workspace" && sidebarTab === "chat" && activeChannel?.kind === "agent"
+              ? { activeAgentId: activeChannel.agentId }
+              : {})}
+            onSelectAgent={(agentId) =>
+              onSelectChannel({ kind: "agent", agentId })
+            }
+            onOpenFile={onOpenFile}
+          />
+        </Suspense>
+      )}
+      {workspaceLaunched && (!!projection?.chatrooms?.length || !!projection?.teamConversations?.length) && (
+        <div className="factory-rail__channels factory-rail__threads">
+          {workspaceLaunched && (projection?.chatrooms ?? []).length > 0 && (
+            <Suspense fallback={null}><ChatroomLinks rooms={projection?.chatrooms ?? []}
+              agents={[...(manager === undefined ? [] : [manager]), ...(projection?.workspaceTeam?.consultants ?? [])]}
+              {...(screen === "workspace" && sidebarTab === "chat" && activeChannel?.kind === "chatroom" ? { selectedRoomId: activeChannel.roomId } : {})}
+              onOpen={(roomId) => onSelectChannel({ kind: "chatroom", roomId })} /></Suspense>
+          )}
+          {workspaceLaunched && (projection?.teamConversations ?? []).length > 0 && (
+            <div className="factory-rail__task-threads" aria-label="Task threads">
+              <span>Task threads</span>
+              {(projection?.teamConversations ?? []).map((conversation) => (
+                <button
+                  type="button"
+                  key={conversation.conversationId}
+                  aria-label={`Task thread: ${conversation.workItemTitle ?? conversation.workItemKey ?? conversation.workItemId}`}
+                  aria-current={
+                    screen === "workspace" && sidebarTab === "chat" &&
+                    activeChannel?.kind === "workItemThread" &&
+                    activeChannel.route === conversation.threadRoute
+                      ? "page"
+                      : undefined
+                  }
+                  onClick={() => onOpenThreadRoute(conversation.threadRoute)}
+                >
+                  <FactoryIcon name="hash" />
+                  <span title={conversation.workItemTitle ?? conversation.workItemKey ?? conversation.workItemId}>{conversation.workItemTitle ?? conversation.workItemKey ?? conversation.workItemId}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       </div>
       <div className="workspace-sidebar-panel workspace-sidebar-panel--code" hidden={sidebarTab !== "code" || railMinimized}>

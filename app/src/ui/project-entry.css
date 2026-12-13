@@ -1,0 +1,232 @@
+/* Project entry uses the same tokens, focus rules and density as the workspace. */
+.factory-empty-project {
+  container: entry / inline-size;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: clamp(20px, 5vw, 64px);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font-size: var(--o-type-ui);
+}
+.factory-workspace--empty .factory-empty-project__card {
+  padding: 0;
+  width: min(100%, 740px);
+  flex: none;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(24px, 5cqw, 40px);
+}
+.project-entry-hero {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 30%;
+  gap: 12px;
+}
+.project-illustration { width: 100%; color: var(--o-accent); }
+.factory-empty-project h1 {
+  margin: 0;
+  font-size: clamp(28px, 5.4cqw, 38px);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -.038em;
+  text-wrap: balance;
+}
+.factory-empty-project p {
+  margin: 10px 0 0;
+  color: var(--o-ink-muted);
+  font-size: var(--o-type-body);
+  line-height: 1.5;
+}
+.factory-empty-project p strong { color: var(--o-ink); font-weight: 600; }
+.factory-empty-project__card > [role=alert] { color: var(--o-danger); overflow-wrap: anywhere; }
+.factory-empty-project__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 22px;
+}
+.factory-empty-project button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--o-ink);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.factory-empty-project button svg { flex-shrink: 0; }
+.factory-empty-project button:disabled { opacity: .55; cursor: wait; }
+.factory-empty-project button:hover:not(:disabled) { background: var(--o-hover-surface); }
+.factory-empty-project button:focus-visible, .project-filter:focus-within {
+  outline: 2px solid var(--o-focus);
+  outline-offset: 2px;
+}
+.factory-empty-project__actions button { border-color: var(--o-line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%); }
+.factory-empty-project__actions button.is-primary { background: var(--o-accent); color: var(--o-bg); }
+.factory-empty-project__actions button.is-primary:hover:not(:disabled) { background: var(--o-accent-strong); }
+.factory-empty-project__safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-top: 22px;
+  border-top: 1px solid var(--o-line);
+}
+.factory-empty-project__safety svg { color: var(--o-accent); flex: none; }
+.factory-empty-project__safety p { margin: 0; font-size: var(--o-type-ui); }
+.factory-empty-project__safety strong { display: block; margin-bottom: 3px; font-size: var(--o-type-body); }
+
+/* Keep the search field stationary while result counts and the list height change. */
+.factory-empty-project__card:has(.project-filter) { margin-block: min(3dvh, 32px) auto; }
+.project-entry-list-head .project-filter { width: min(100%, 260px); }
+.project-entry-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.project-entry-list-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+.factory-empty-project__recents ul { margin: 0; padding: 0; list-style: none; }
+.factory-empty-project__recents li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-block-start: 1px solid var(--o-line);
+  padding: 7px 0;
+}
+.factory-empty-project__recents li:last-child { border-bottom: 1px solid var(--o-line); }
+.factory-empty-project__recents .factory-empty-project__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  justify-content: start;
+  padding-inline: 9px;
+  gap: 12px;
+  font-size: var(--o-type-body);
+}
+.factory-empty-project__open svg { color: var(--o-accent); fill: color-mix(in srgb, currentColor 10%, transparent); }
+.factory-empty-project__open > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factory-empty-project__recents .factory-empty-project__resume {
+  flex: none;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-color: var(--o-line);
+}
+.factory-empty-project__resume svg { color: var(--o-accent); }
+.factory-empty-project__recents .factory-empty-project__all {
+  margin-top: 10px;
+  padding-inline: 8px;
+  color: var(--o-accent-strong);
+}
+.project-entry-team { display: flex; align-items: center; margin-right: 4px; }
+.project-entry-team > span + span { margin-left: -5px; }
+.project-entry-team .factory-agent-face {
+  display: flex;
+  width: 26px;
+  height: 26px;
+  box-shadow: none;
+  border: 2px solid var(--o-surface);
+}
+.project-entry-team small { color: var(--o-ink-muted); margin-left: 6px; }
+
+.project-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 11px;
+  min-width: 0;
+  min-height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--o-line);
+  background: var(--o-surface-soft);
+  color: var(--o-ink-muted);
+}
+.project-filter input[type=search] {
+  flex: 1;
+  width: 14em;
+  padding: 4px 0;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--o-ink);
+  font: inherit;
+  outline: none;
+}
+.project-filter input::placeholder { color: var(--o-ink-muted); }
+.project-filter span { white-space: nowrap; font-size: var(--o-type-caption); }
+.factory-recents__head .project-filter { margin: 0 4px 12px; }
+.factory-recents__head .factory-recents__toolbar { flex-flow: row wrap; justify-content: start; gap: 8px; }
+.factory-recents__popover .factory-recents__card[data-current=true] { border-color: var(--o-accent); background: color-mix(in srgb, var(--o-accent) 5%, var(--o-surface)); }
+.factory-recents__popover .factory-recents__current { color: var(--o-accent-strong); font-weight: 600; }
+.factory-recents__popover .factory-recents__name--attention { animation: none; color: var(--o-ink); }
+.factory-recents__popover .factory-recents__attention { font-weight: 600; }
+.factory-recents__popover .factory-recents__card-actions { flex-wrap: wrap; }
+@container entry (max-width: 620px) {
+  .project-entry-hero { grid-template-columns: minmax(0, 1fr); }
+  .project-illustration { display: none; }
+}
+@container entry (max-width: 460px) {
+  .project-entry-team { display: none; }
+  .project-entry-list-head .project-filter { width: 100%; }
+  .factory-empty-project__actions button { flex: 1 0 auto; }
+}
+@container entry (max-width: 320px) {
+  .factory-empty-project__actions button { flex-basis: 100%; }
+  .factory-empty-project__recents li { gap: 3px; }
+  .factory-empty-project__recents .factory-empty-project__open { padding-inline: 3px; gap: 6px; }
+}
+@media (pointer: coarse) {
+  .factory-empty-project button, .factory-empty-project__recents button.factory-empty-project__resume, .project-filter { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .factory-empty-project button, .project-filter { border-color: ButtonText; }
+}
+
+/* The no-selection rail has only global actions. Keep it to two short rows on small screens. */
+@media (max-width: 600px) {
+  .factory-workspace--empty.factory-workspace .factory-rail {
+    width: 100%;
+    max-height: none;
+    min-height: 0;
+    flex: none;
+    height: auto;
+    transition: none;
+  }
+  .factory-workspace--empty .factory-rail__utility {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-block: 4px;
+    margin: 0;
+  }
+  .factory-workspace--empty .factory-rail__utility button:not(dialog button) { width: auto; }
+  .factory-workspace--empty .factory-rail > footer { display: none; }
+  .factory-workspace--empty .factory-empty-project { padding: 24px 16px; }
+}
+/* At short window heights or with an import open the list would collapse below the fixed controls. */
+@media (max-height: 540px) {
+  .factory-recents__popover.factory-selection-sheet .factory-selection-sheet__body { display: block; overflow-y: auto; }
+  .factory-recents__popover .factory-recents__cards { overflow: visible; }
+}
+.factory-recents__popover .factory-selection-sheet__body:has(.factory-recents__head > .factory-recents__archive) {
+  display: block;
+  overflow-y: auto;
+}
+.factory-recents__popover .factory-recents__head > .factory-recents__archive { max-height: none; overflow: visible; }
+.factory-recents__popover .factory-recents__head:has(.factory-recents__archive) + .factory-recents__cards { overflow: visible; }

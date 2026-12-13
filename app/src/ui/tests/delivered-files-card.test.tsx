@@ -49,6 +49,37 @@ function delivery(files: readonly string[]): ProjectDeliverySummaryProjection {
 
 it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
   await verifyReviewArchive();
+  await assertUICase("UI-159: changes keep attribution visible, disclose passing checks on request and reveal new failures", async () => {
+    const { GitChangesCard } = await import("../GitChangesCard.js");
+    const at = "2026-09-11T12:00:00.000Z";
+    const change = { workItemId: "task:one", agentId: "owner", candidateId: "current", attemptId: "attempt1", commitSha: "a".repeat(40),
+      status: "integrated" as const, branch: "branch", baseCommit: "b".repeat(40), sourceMessageId: "message",
+      integrationRef: "refs/heads/main", sealedAt: at, statusRecordedAt: at };
+    const review = vi.fn(), client = { readSummary: vi.fn(), readDiff: vi.fn(), readChecks: vi.fn() };
+    const render = (status: "passed" | "failed", recordedAt: string) => act(async () => root.render(
+      <GitChangesCard projectId="p" taskKey="LIB-1" taskTitle="Loan reminders" authorName="Maya" onReview={review} client={client}
+        change={{ ...change, checks: { status, recordedAt, results: [{ name: "Tests", status }] } }} />));
+    await render("passed", at);
+    const metadata = container.querySelector<HTMLDetailsElement>(".git-changes-card__metadata")!;
+    expect(metadata.open).toBe(false);
+    const attribution = container.querySelector(".git-changes-card__attribution")!;
+    expect(attribution.closest("details")).toBeNull();
+    expect(attribution.textContent).toContain("Maya");
+    expect(attribution.textContent).toContain("LIB-1 · Loan reminders");
+    const toggle = container.querySelector<HTMLButtonElement>(".git-changes-card__check-toggle")!;
+    const checks = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(checks.hidden).toBe(true);
+    await act(async () => toggle.click());
+    expect(checks.hidden).toBe(false);
+    expect(client.readChecks).not.toHaveBeenCalled();
+    await act(async () => toggle.click());
+    await render("failed", "2026-09-11T13:00:00.000Z");
+    expect(checks.hidden).toBe(false);
+    expect(checks.textContent).toContain("failed");
+    expect(client.readSummary).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>(".git-changes-card__review")!.click());
+    expect(review).toHaveBeenCalledOnce();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("FR-GIT-001: Undo Task previews affected paths and other Tasks before confirmation", async () => {
     const { GitChangesCard } = await import("../GitChangesCard.js");
     const at = "2026-09-11T12:00:00.000Z";
@@ -63,10 +94,18 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
     const press = async (label: string) => act(async () => {
       [...container.querySelectorAll("button")].find(button => button.textContent === label)!.click();
     });
+    const actions = container.querySelector<HTMLDetailsElement>(".git-changes-card__metadata")!;
+    const trigger = actions.querySelector("summary")!;
+    expect(actions.open).toBe(false);
+    await act(async () => trigger.click());
+    expect(actions.open).toBe(true);
+    expect(client.previewTaskUndo).not.toHaveBeenCalled();
     await press("Undo Task");
+    expect(document.activeElement?.textContent).toBe("Cancel");
     expect(container.textContent).toContain("shared.ts");
     expect(container.textContent).toContain("Related work");
     await press("Cancel");
+    expect(document.activeElement).toBe(trigger);
     expect(undoTask).not.toHaveBeenCalled();
     await press("Undo Task");
     await press("Undo Task");

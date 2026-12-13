@@ -1,14 +1,14 @@
-/** Keep the selected light, dark or system theme in a best-effort browser preference and synchronize renderer and native chrome. */
+/** Persist a palette when possible and keep the renderer and native title bar in the same light or dark mode. */
 
 import { useCallback, useState } from "react";
 import { synchronizeNativeAppearance } from "../shell/runtime.js";
 
-/** The saved choice; "system" follows the computer's light or dark setting. */
-export type AppearanceMode = "light" | "dark" | "system";
+/** The saved choice. System follows the computer and uses Graphite in light mode. */
+export type AppearanceMode = "graphite" | "paper" | "dark" | "system";
 
 export const APPEARANCE_STORAGE_KEY = "orchestra.appearance.v1";
 
-let applied: AppearanceMode = "system";
+let applied: AppearanceMode | undefined;
 
 /** Return browser local storage when accessible, treating unavailable or denied storage as absent. */
 function browserStorage(): Storage | undefined {
@@ -19,19 +19,19 @@ function browserStorage(): Storage | undefined {
   }
 }
 
-/** Recognize a stored light or dark choice; anything else follows the system. */
+/** Read the saved choice. The former light setting and missing or unrecognized values use Graphite. */
 export function readAppearance(
   storage: Pick<Storage, "getItem"> | undefined = browserStorage(),
 ): AppearanceMode {
   try {
     const saved = storage?.getItem(APPEARANCE_STORAGE_KEY);
-    return saved === "light" || saved === "dark" ? saved : "system";
+    return saved === "paper" || saved === "dark" || saved === "system" ? saved : "graphite";
   } catch {
-    return "system";
+    return "graphite";
   }
 }
 
-/** Ask the WebView whether the computer is in dark mode; absent where it cannot answer. */
+/** Ask the WebView whether the computer is in dark mode. An unavailable setting resolves to light. */
 function systemDarkQuery(): MediaQueryList | undefined {
   try {
     return window.matchMedia("(prefers-color-scheme: dark)");
@@ -40,7 +40,7 @@ function systemDarkQuery(): MediaQueryList | undefined {
   }
 }
 
-/** Apply renderer theme attributes and request matching native chrome; "system" reads as light when unknown. */
+/** Apply the palette to the renderer and only its light or dark scheme to the native chrome. */
 export function applyAppearance(
   appearance: AppearanceMode,
   root: HTMLElement | undefined =
@@ -48,7 +48,11 @@ export function applyAppearance(
 ): void {
   if (root === undefined) return;
   applied = appearance;
-  const theme = appearance === "system" ? systemDarkQuery()?.matches === true ? "dark" : "light" : appearance;
+  const palette = appearance === "system"
+    ? (systemDarkQuery()?.matches ? "dark" : "graphite")
+    : appearance;
+  const theme = palette === "dark" ? "dark" : "light";
+  root.dataset.palette = palette;
   root.dataset.theme = theme;
   root.style.colorScheme = theme;
   synchronizeNativeAppearance(theme);
@@ -71,8 +75,9 @@ export function useAppearance(): {
   readonly appearance: AppearanceMode;
   readonly setAppearance: (appearance: AppearanceMode) => void;
 } {
+  // Reopening Settings should reflect the visible palette even if the last write was denied.
   const [appearance, setAppearanceState] = useState<AppearanceMode>(() =>
-    readAppearance(),
+    applied ?? readAppearance(),
   );
   const setAppearance = useCallback((next: AppearanceMode): void => {
     try {

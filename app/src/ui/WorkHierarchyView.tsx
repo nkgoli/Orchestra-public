@@ -11,7 +11,7 @@ import type {
   WorkHierarchyProjection,
 } from "../core/work-hierarchy.js";
 import type { TaskWorkingSetAuditView } from "../core/task-working-set-audit.js";
-import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
+import { FactoryIcon, type WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import type { ProjectPlanDecision } from "../core/project-plan.js";
 import { TaskExecution } from "./TaskExecution.js";
@@ -22,6 +22,7 @@ import { useTaskDetail, withTaskDetail } from "./work-task-detail.js";
 import { WorkRecovery, type WorkRecoveryContext } from "./WorkRecovery.js";
 import { EXECUTION_LABELS, EXECUTION_STATES, workExecution, type ExecutionState } from "./plan-execution.js";
 import "./work-execution.css";
+import "./work-hierarchy.css";
 import { PlanningBoard } from "./PlanningBoard.js";
 import type { PlanLayout, PlanView } from "./plan-tabs.js";
 
@@ -51,6 +52,9 @@ export interface WorkHierarchyViewProps {
 
 const LIFECYCLES = Object.keys(LIFECYCLE_LABELS) as WorkHierarchyLifecycle[];
 
+// A project may show hundreds of Tasks. Reuse the same decorative glyph across list renders.
+const ownerIcon = <FactoryIcon name="user" size={14} />;
+
 /** Activity is bounded. Never carry a former owner's turn or another snapshot into a Task's status. */
 function useTaskActivity(position: string, activity: AgentActivityProjection | undefined) {
   return useMemo(() => {
@@ -68,14 +72,17 @@ function useTaskActivity(position: string, activity: AgentActivityProjection | u
   }, [position, activity]);
 }
 
-function WorkStatus({ item, activity }: { readonly item: WorkHierarchyItem; readonly activity: AgentActivityTask | undefined }) {
+function WorkStatus({ item, activity, state = workExecution(item, activity) }: {
+  readonly item: WorkHierarchyItem;
+  readonly activity: AgentActivityTask | undefined;
+  readonly state?: ExecutionState | undefined;
+}) {
   const stage = LIFECYCLE_LABELS[item.state];
-  const state = workExecution(item, activity);
   const fallback = state === "failed" || state === "blocked" || state === "waitingOnYou" ||
     state === "waiting" || (state === "stopped" && item.state === "CLOSED");
   const tone = activity ? taskTone(activity) : state === "failed" || state === "blocked" ? "blocked" : fallback ? "waiting" : undefined;
   return <span className="work-tree__state" data-state={item.state}
-    data-tone={tone} title={`Task stage · ${stage}`}>
+    data-tone={tone} data-execution={state} title={`Task stage · ${stage}`}>
     {activity ? taskStatus(activity) : fallback ? EXECUTION_LABELS[state] : stage}
   </span>;
 }
@@ -236,6 +243,21 @@ export function WorkHierarchyView({
   // Ephemeral per-view request expansion. Every request starts expanded; entries
   // record only deliberate reader overrides and survive projection refreshes.
   const [expansion, setExpansion] = useState<Readonly<Record<string, boolean>>>({});
+  // A search opens matching groups temporarily. Clearing it restores the reader's original tree.
+  const searchField = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState({ projectId, value: "" });
+  const query = search.projectId === projectId ? search.value : "";
+  const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
+  const searching = terms.length > 0;
+  const [searchExpansion, setSearchExpansion] = useState<Readonly<Record<string, boolean>>>({});
+  const setQuery = (value: string) => {
+    setSearch({ projectId, value });
+    setSearchExpansion({});
+  };
+  const clearSearch = () => {
+    setQuery("");
+    searchField.current?.focus();
+  };
   // Filtering is never reset by a projection refresh, and the project's choice is remembered across tabs and restarts.
   const [selectedStatuses, setStatuses] = useState<readonly WorkHierarchyLifecycle[]>(() => readStatusFilter(projectId));
   // Activity is a transient filter within the selected stages. Never silently hide new work on the next visit.
@@ -250,11 +272,19 @@ export function WorkHierarchyView({
   if (!byPhase) {
     for (const item of projection.items) {
       if (!selectedStatuses.includes(item.state)) continue;
+      if (searching) {
+        // Only the visible Task index is searched. Never fetch closed Task details or scan reports.
+        const text = [item.title, item.key, item.id, ownerLabel(item), item.assignedTo?.id,
+          item.request?.title, item.request?.requestId].join(" ").toLowerCase();
+        if (!terms.every(term => text.includes(term))) continue;
+      }
       const state = workExecution(item, activityFor(item));
       groups.set(item.id, state);
       counts.set(state, (counts.get(state) ?? 0) + 1);
     }
   }
+  const shown = execution === undefined ? groups.size : counts.get(execution) ?? 0;
+  const filtered = searching || execution !== undefined || selectedStatuses.length !== LIFECYCLES.length;
   const matches = (item: WorkHierarchyItem): boolean => execution === undefined ? groups.has(item.id) : groups.get(item.id) === execution;
   // Group before filtering so a hidden first Task cannot reorder requests or change their totals.
   const visibleRoots = roots.filter((root) => root.kind === "request" ? root.items.some(matches) : matches(root.item));
@@ -305,11 +335,12 @@ export function WorkHierarchyView({
               <span className="work-tree__title">{item.title}</span>
               <span className="work-tree__meta">
                 <span className="work-tree__kind">Task · {item.key}</span>
-                <span className="work-tree__owner" title={owner}>{owner}</span>
+                <span className="work-tree__owner" title={owner}>{ownerIcon}<span>{owner}</span></span>
               </span>
             </span>
             <span className="work-tree__trail" id={statusId}>
-              <WorkStatus item={item} activity={activity} />
+              <span className="sr-only">{item.assignedTo ? "Assigned to " + owner : owner}. </span>
+              <WorkStatus item={item} activity={activity} state={groups.get(item.id)} />
               {activity !== undefined && <WorkExecution activity={activity} />}
             </span>
           </button>
@@ -322,7 +353,8 @@ export function WorkHierarchyView({
   /** Render one request row whose children are the flat Tasks it filed; it has no lifecycle of its own. */
   const renderRequest = (group: Extract<Root, { kind: "request" }>): ReactElement => {
     const key = `request:${group.requestId}`;
-    const expanded = expansion[key] ?? true;
+    const expanded = (searching ? searchExpansion : expansion)[key] ?? true;
+    const toggle = searching ? setSearchExpansion : setExpansion;
     const closed = group.items.filter(({ state }) => state === "CLOSED").length;
     const visibleItems = group.items.filter(matches);
     const title = group.title || group.items[0]!.title;
@@ -332,7 +364,8 @@ export function WorkHierarchyView({
         <div className="work-tree__row" data-level="request">
           <button type="button" className="work-tree__disclosure"
             aria-label={`${expanded ? "Collapse" : "Expand"} request ${title}`}
-            onClick={() => setExpansion((current) => ({ ...current, [key]: !expanded }))}>
+            aria-expanded={expanded} title={title}
+            onClick={() => toggle((current) => ({ ...current, [key]: !expanded }))}>
             <span className="work-tree__twisty" aria-hidden="true" />
             <span className="work-tree__label">
               <span className="work-tree__title">{title}</span>
@@ -342,6 +375,7 @@ export function WorkHierarchyView({
               </span>
             </span>
             <span className="work-tree__trail">
+              <progress className="work-tree__meter" aria-hidden="true" value={closed} max={group.items.length} />
               <span className="work-tree__progress" aria-label={`${closed} of ${group.items.length} Tasks closed`}>{closed}/{group.items.length}</span>
             </span>
           </button>
@@ -360,16 +394,35 @@ export function WorkHierarchyView({
   };
 
   return (
-    <section className="work-hierarchy" aria-label="Project work hierarchy">
+    <section className="work-hierarchy" data-task-list={!byPhase || undefined} aria-label="Project work hierarchy">
       {!byPhase && (
         <header className="work-hierarchy__header" data-as-of={projection.asOfPosition}>
-          <div>
-            {/* The service's as-of coordinate is support detail, so it moves to the tooltip. */}
+          <div className="work-heading">
             <h1 title={`Snapshot through project event ${projection.asOfPosition}`}>Work</h1>
+            <span className="work-heading__count" role="status" aria-atomic="true">
+              {filtered ? `${shown} of ` : ""}{projection.items.length} {projection.items.length === 1 ? "Task" : "Tasks"}
+            </span>
             <p className="sr-only">
               The Tasks the Agent filed, who works on each, what each must deliver, and the results.
             </p>
           </div>
+          {(roots.length > 0 || filtered) && <WorkStatusFilter selected={selectedStatuses} onChange={setSelectedStatuses} />}
+          {roots.length > 0 && <div className="work-search">
+            <FactoryIcon name="search" size={16} />
+            <input type="search" ref={searchField} value={query} autoComplete="off" spellCheck={false}
+              placeholder="Find by title, ID or owner" aria-label="Search Tasks by title, ID, owner or request"
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === "Escape" && query) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setQuery("");
+                }
+              }} />
+            {query && <button type="button" aria-label="Clear Task search" title="Clear search"
+              onClick={clearSearch}><FactoryIcon name="x" size={15} /></button>}
+          </div>}
         </header>
       )}
 
@@ -384,19 +437,18 @@ export function WorkHierarchyView({
           {...(planView === undefined ? {} : { view: planView })}
           {...(onPlanView === undefined ? {} : { onView: onPlanView })} />
       ) : (<>
-      <div className="work-filters">
-        <WorkStatusFilter selected={selectedStatuses} onChange={setSelectedStatuses} />
-        {(counts.size > 1 || execution !== undefined) && <div className="work-filters__live" role="group" aria-label="Filter Tasks by current activity">
+      {(counts.size > 1 || execution !== undefined) && <div className="work-filters">
+        <div className="work-filters__live" role="group" aria-label="Filter Tasks by current activity">
           <button type="button" aria-pressed={execution === undefined} onClick={() => setExecution(undefined)}>
             All <span>{groups.size}</span>
           </button>
           {EXECUTION_STATES.filter(state => counts.has(state) || execution === state).map(state => (
-            <button type="button" key={state} aria-pressed={execution === state} onClick={() => setExecution(state === execution ? undefined : state)}>
+            <button type="button" key={state} data-execution={state} aria-pressed={execution === state} onClick={() => setExecution(state === execution ? undefined : state)}>
               {state === "done" ? "Closed" : EXECUTION_LABELS[state]} <span>{counts.get(state) ?? 0}</span>
             </button>
           ))}
-        </div>}
-      </div>
+        </div>
+      </div>}
 
       {projection.truncated && (
         <p className="work-hierarchy__notice" role="status">
@@ -408,6 +460,14 @@ export function WorkHierarchyView({
         <section className="work-hierarchy__empty">
           <strong>No work has been filed yet</strong>
           <p>Tasks the Agent or you assign will appear here.</p>
+        </section>
+      ) : visibleRoots.length === 0 && searching ? (
+        <section className="work-hierarchy__empty" role="status">
+          <strong>No matching Tasks</strong>
+          <p>Try another title, Task ID, owner or request.</p>
+          <button type="button" onClick={clearSearch}>Clear search</button>
+          {(execution !== undefined || selectedStatuses.length !== LIFECYCLES.length) &&
+            <button type="button" onClick={() => setSelectedStatuses(LIFECYCLES)}>Search all stages and activity</button>}
         </section>
       ) : visibleRoots.length === 0 && execution !== undefined ? (
         <section className="work-hierarchy__empty" role="status">

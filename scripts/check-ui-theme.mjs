@@ -13,16 +13,23 @@ const TEAM_STYLESHEET = join(REPO_ROOT, "app", "src", "ui", "team-setup.css");
 /** Collects failures for explicit themes, shared layout, readable navigation, and status/reduced-motion rules. */
 export function inspectWorkspaceTheme(stylesheet, rosterStylesheet = stylesheet) {
   const failures = [];
-  if (!/\bcolor-scheme:\s*only light\s*;/u.test(stylesheet)) {
-    failures.push(
-      "The safe default must remain the verified light editor presentation.",
-    );
+  // Only unqualified root declarations define Graphite. A preview swatch or an
+  // opt-in palette elsewhere in the stylesheet must not satisfy this check.
+  const defaults = new Map();
+  const css = stylesheet.replace(/\/\*[\s\S]*?\*\//gu, "");
+  for (const [, block] of css.matchAll(/^\s*:root\s*\{([^{}]*)\}/gmu)) {
+    for (const [, name, value] of block.matchAll(/(?:^|;)\s*(color-scheme|--o-[\w-]+)\s*:\s*([^;]+)/gu)) {
+      defaults.set(name, value.trim());
+    }
   }
-  if (!/--o-bg:\s*#ffffff\s*;/u.test(stylesheet)) {
-    failures.push("The approved work canvas is white.");
-  }
-  if (!/--o-accent:\s*#0969da\s*;/u.test(stylesheet)) {
-    failures.push("The professional editor accent must remain the restrained action blue.");
+  for (const [name, value] of Object.entries({
+    "color-scheme": "only light",
+    "--o-bg": "#ffffff",
+    "--o-ink": "#20211f",
+    "--o-accent": "#292a27",
+    "--o-focus": "#52564f",
+  })) {
+    if (defaults.get(name) !== value) failures.push(`Graphite requires ${value} for ${name} in the default palette.`);
   }
   if (
     !/:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark\s*;[^}]*--o-bg:\s*#1b1e19\s*;[^}]*--o-nav:\s*#242820\s*;[^}]*--o-surface:\s*#1e211c\s*;[^}]*--o-surface-soft:\s*#292d24\s*;[^}]*--o-ink:\s*#e5e7dd\s*;[^}]*--o-ink-muted:\s*#abb09f\s*;[^}]*--o-line:\s*#3c4236\s*;[^}]*--o-line-strong:\s*#59614f\s*;[^}]*--o-accent:\s*#a8bd71\s*;[^}]*--o-accent-strong:\s*#c2d892\s*;[^}]*--o-accent-soft:\s*#38432a\s*;[^}]*--o-focus:\s*#c2d892\s*;/su.test(
@@ -152,7 +159,7 @@ export function inspectWorkspaceTheme(stylesheet, rosterStylesheet = stylesheet)
     )
   ) {
     failures.push(
-      "The startup shell must use neutral editor surfaces with only the restrained action-blue accent.",
+      "The startup shell must use the editor surface and accent tokens.",
     );
   }
   if (

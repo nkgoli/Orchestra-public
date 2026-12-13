@@ -126,7 +126,7 @@ it("UI-157/NFR-MNT-001: factory-live-agents scenario", async () => {
         expect(consultant.status).toBe("working");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
-    await assertUICase("P10UITOOLTIP-01/UI-105/157: every status moves to hover help while projected statuses stay intact", () => {
+    await assertUICase("P10UITOOLTIP-01/UI-105/157: working and attention labels stay visible, with the full status available on focus and hover", () => {
         for (const [status, label] of [
           ["idle", "Idle"], ["starting", "Starting"], ["ready", "Runtime available"],
           ["responding", "Responding"], ["assigned", "Assigned"], ["working", "Working"],
@@ -139,8 +139,13 @@ it("UI-157/NFR-MNT-001: factory-live-agents scenario", async () => {
           act(() => root.render(<FactoryLiveAgents agents={[entry]} activeAgentId={entry.agent.id}
             onSelectAgent={onSelectAgent} />));
           const select = button(`Gemma, ${label}`);
-          expect(select.querySelector(".factory-rail__agent-copy small")).toBeNull();
-          expect(select.querySelector(".factory-rail__agent-copy")?.textContent).toBe("Gemma");
+          const visibleStatus = select.querySelector(".factory-rail__agent-copy small");
+          if (status === "ready" || status === "idle") expect(visibleStatus).toBeNull();
+          else {
+            expect(visibleStatus?.textContent).toBe(label);
+            expect(visibleStatus?.getAttribute("data-state")).toBe(status);
+          }
+          expect(select.querySelector(".factory-rail__agent-copy strong")?.textContent).toBe("Gemma");
           expect(select.title).toBe(label);
           expect(select.getAttribute("aria-label")).toBe(`Gemma, ${label}`);
           expect(select.getAttribute("aria-current")).toBe("page");

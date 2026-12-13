@@ -655,3 +655,78 @@
   outline: 2px solid var(--o-focus);
   outline-offset: 2px;
 }
+
+/* The full-height surface can center the invitation. Floating and active conversations keep the compact strip. */
+.factory-chat__welcome-card .project-sketch { display: none; }
+.factory-chat__welcome-starter { display: inline-flex; align-items: center; gap: 7px; }
+.factory-chat__welcome-starter svg { color: var(--o-accent); flex: none; }
+.factory-chat__welcome-links { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.factory-workspace:not(.factory-workspace--plan) .factory-chat:has(> .factory-chat__timeline:empty):has(> .action-flyout--welcome) {
+  overflow-y: auto;
+  & > .factory-chat__timeline { flex: 1 0 20px; padding: 0; }
+  & > .action-flyout--welcome {
+    margin: 0 auto;
+    padding: 12px 0 24px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    flex: none;
+    align-items: center;
+    max-height: none;
+    overflow: visible;
+    animation: none;
+  }
+  & .factory-chat__welcome-card {
+    container: welcome / inline-size;
+    width: 100%;
+    text-align: center;
+    display: grid;
+    justify-items: center;
+    gap: 12px;
+    color: var(--o-reading-ink);
+    max-width: 100%;
+    grid-template-columns: minmax(0,1fr);
+  }
+  & .factory-chat__welcome-card > header { display: flex; flex-wrap: wrap; justify-content: center; }
+  & .factory-chat__welcome-card h2 {
+    flex: 1 0 100%;
+    font: var(--welcome-title, 650 clamp(24px, 3vw, 34px)/1.18 var(--o-font-display));
+    letter-spacing: var(--welcome-spacing, -.035em);
+    margin: 0;
+  }
+  & .factory-chat__welcome-card > p { margin: 0; font-size: 15px; color: var(--o-reading-muted); }
+  & .factory-chat__welcome-starters { justify-content: center; gap: 8px; margin-top: 10px; }
+  & .factory-chat__welcome-starter {
+    border-radius: var(--welcome-radius, 10px);
+    border-color: var(--o-reading-line);
+    padding: 9px 14px;
+    color: var(--o-reading-ink);
+    font-size: 13px;
+    font-weight: 550;
+    box-shadow: var(--welcome-shadow, 0 1px 3px rgb(0 0 0 / 4%));
+  }
+  & .factory-chat__welcome-starter:hover { border-color: var(--o-accent); background: var(--o-reading-rail); }
+  @container welcome (max-width: 560px) {
+    & .factory-chat__welcome-starters:has(> :nth-child(4)) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      max-width: 100%;
+    }
+    & .factory-chat__welcome-starter { padding-inline: 8px; justify-content: center; }
+  }
+  & .factory-chat__welcome-open { margin: 0; min-height: 28px; padding: 3px 6px; font-size: 13px; color: var(--o-accent-strong); }
+  & .factory-chat__welcome-open:hover { text-decoration: underline; }
+  & > .factory-chat__composer { flex: none; }
+  &::after { content: ""; flex: 1 0 0; }
+  /* At high zoom the composer stays in view. Only the starter choices need to scroll. */
+  @media (max-height: 620px), (max-width: 600px) {
+    & > .factory-chat__timeline { flex-basis: 0; }
+    & > .action-flyout--welcome { padding-block: 10px; overflow-y: auto; flex: 0 1 auto; min-height: 48px; }
+    & .factory-chat__welcome-card { gap: 6px; }
+    & .factory-chat__welcome-starters { margin-top: 2px; }
+    & .factory-chat__welcome-card > p { font-size: 13px; }
+  }
+  @media (min-height: 680px) and (min-width: 700px) {
+    & .project-sketch { display: block; color: var(--o-accent); margin-bottom: 2px; max-width: 100%; }
+  }
+}

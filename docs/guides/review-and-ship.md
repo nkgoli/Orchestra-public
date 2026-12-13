@@ -47,7 +47,9 @@ Each request that changes files posts a **Changes** card in Project Chat. Its st
 
 ![A Changes card under the Agent's reply. It reads Merged into main, names the Task, lists two passed checks, Tests and Lint, and offers Show check output, Show changed files, Review changes, Undo request, Undo Task and Copy identifiers.](../images/project-chat.png)
 
-*A Changes card after a merge: the checks that ran, and the actions you can take.*
+*A Changes card after a merge.*
+
+Select the checks summary to see individual checks and **Show check output**. Failed checks open automatically. **Details** lists the branch, recording time and **Copy identifiers**. When an undo is available, the menu reads **Details & undo**.
 
 | Action | What it does |
 | --- | --- |

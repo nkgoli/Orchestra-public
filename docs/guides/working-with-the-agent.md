@@ -85,6 +85,12 @@ Open **View → Work** and select **Running** to see Tasks with an active turn. 
 
 For a paused Task, **Resume** continues that Task. **Resume profile** clears the pause for all Tasks on that profile. For a failed turn, use **Retry** when offered to keep the saved work. If Orchestra is already recovering the turn, wait for the status to update. **Recovery options** and **Review takeover** appear when a decision is needed.
 
+### Find a project or Task
+
+Use **Recents** to search by project name. When one match remains, press **Enter** to open the project. Opening a paused project leaves it paused until you choose **Resume**.
+
+In **Work**, search by title, Task ID, owner or request. Combine the search with a status filter to narrow the list. Press **Esc** in the search field to clear your query.
+
 ### See where time went
 
 In **Work**, open a Task or expand a request’s results and select **Timing and helpers**. The breakdown loads only when opened. **Refresh** reads the latest retained measurements.

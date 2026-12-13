@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 import type { ProjectSummary } from "../core/project-summary.js";
 import type { ProjectArchiveControls } from "../core/project-archive.js";
 import { AgentFace, FactoryIcon } from "./FactoryWorkspaceShared.js";
+import { useProjectFilter } from "./ProjectFilter.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import { useProjectDeletion } from "./use-project-deletion.js";
 import { useProjectArchive } from "./ProjectArchiveFlow.js";
@@ -32,7 +33,7 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
   const deletion = useProjectDeletion(onDeleteProject);
   const id = useId();
   /** Hide the sheet without touching a deletion or archive operation's own state. */
-  const hide = (): void => { deletion.clear(); setLocalOpen(false); onOpenChange?.(false); };
+  const hide = (): void => { filter.clear(); deletion.clear(); setLocalOpen(false); onOpenChange?.(false); };
   const archive = useProjectArchive(projectArchive, {
     onOpenProject: (projectId) => { hide(); onSelectProject(projectId); },
     knownProject: (projectId) => projects.some((project) => project.id === projectId),
@@ -51,27 +52,30 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
   /** Close the picker before invoking navigation or resume, unless deletion or an archive operation currently prevents either action. */
   const choose = (action: () => void): void => { if (!deletion.isPending() && !archive.isBusy()) { close(); action(); } };
   const busy = deletion.pending || archive.busy;
+  const filter = useProjectFilter(projects, projectId => choose(() => onSelectProject(projectId)),
+    busy || !!deletion.candidateId || (open && projectArchive !== undefined && projects.some(project => archive.exportPanel(project.id) !== null)));
 
   return <div className="factory-recents">
     <button type="button" aria-haspopup="dialog" aria-expanded={open} data-tip="Recent projects"
       aria-controls={open ? id : undefined} onClick={() => { setLocalOpen(true); onOpenChange?.(true); }}>
       <FactoryIcon name="clock" /><span className="factory-rail__label">Recents</span>
     </button>
-    {open && <SelectionSheet id={id} className="factory-recents__popover" title="Pick up where you left off"
-      description="Your projects. Your people. Ready when you are." closeLabel="Close recent projects" onClose={close} closeDisabled={busy}>
+    {open && <SelectionSheet id={id} className="factory-recents__popover" title="Recent projects"
+      closeLabel="Close recent projects" onClose={close} closeDisabled={busy}>
       <div className="factory-recents__head">
-        <div className="factory-recents__toolbar">
-          <span className="factory-recents__eyebrow">Recent projects</span>
+        {(projects.length > 1 || filter.filtering) && filter.search}
+        {(onNeedsYou || projectArchive !== undefined) && <div className="factory-recents__toolbar">
           {onNeedsYou && <button type="button" disabled={busy} className="factory-recents__import"
             onClick={() => choose(onNeedsYou)}>Needs you</button>}
           {projectArchive !== undefined && <button type="button" className="factory-recents__import" disabled={busy}
             onClick={archive.startImport}><FactoryIcon name="import" />Import a project file</button>}
-        </div>
+        </div>}
         {archive.importPanel}
       </div>
       {projects.length === 0 ? <p className="factory-recents__empty">No recent projects yet. Create or import one to get started.</p>
+        : !filter.results.length ? <p className="factory-recents__empty">No projects match your search.</p>
         : <ul className="factory-recents__cards" aria-label="Recent projects">
-          {projects.map((project) => {
+          {filter.results.map((project) => {
             const active = project.id === loadedProjectId;
             const preview = project.teamPreview;
             const exportPanel = archive.exportPanel(project.id);
@@ -124,7 +128,7 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
             </li>;
           })}
         </ul>}
-      <p className="factory-recents__hint"><FactoryIcon name="play" />Resume continues work. Opening a project only lets you look around.</p>
+      <p className="factory-recents__hint"><FactoryIcon name="play" />Open a project to look around. Choose Resume to continue agent work.</p>
     </SelectionSheet>}
   </div>;
 }

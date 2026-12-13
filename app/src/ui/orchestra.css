@@ -28,8 +28,8 @@
  */
 
 /* ── 1. Token scale ─────────────────────────────────────────────────────────────
-   These values define one deterministic light presentation. The neutral navigation rail
-   and white work surfaces are deliberately distinct; blue is the restrained editor accent. */
+   Graphite supplies the light defaults, including before the app mounts. The desktop
+   layer adds the charcoal navigation and Paper. Dark keeps its own token scale. */
 
 :root {
   color-scheme: only light;
@@ -42,12 +42,12 @@
     BlinkMacSystemFont,
     sans-serif;
   --o-font-reading: Georgia, "Times New Roman", serif;
-  --o-reading-bg: #f4f1ea;
-  --o-reading-ink: #393b35;
-  --o-reading-muted: #676a62;
-  --o-reading-rail: #faf9f6;
-  --o-reading-line: #e3e1da;
-  --o-reading-selected: #e6eae1;
+  --o-reading-bg: var(--o-surface);
+  --o-reading-ink: var(--o-ink);
+  --o-reading-muted: #626260;
+  --o-reading-rail: var(--o-surface-soft);
+  --o-reading-line: #e5e5e2;
+  --o-reading-selected: #ebebe8;
 
   --o-font-display:
     "Segoe UI Variable Display",
@@ -70,31 +70,31 @@
   --o-leading-body: 1.58;
 
   --o-bg: #ffffff;
-  --o-nav: #f6f8fa;
+  --o-nav: #fafaf9;
   --o-surface: #ffffff;
-  --o-surface-soft: #f6f8fa;
+  --o-surface-soft: #f6f6f4;
 
-  --o-ink: #1f2328;
-  --o-ink-muted: #656d76;
+  --o-ink: #20211f;
+  --o-ink-muted: #60605d;
   --o-rail-ink: var(--o-ink-muted);
   --o-rail-ink-muted: var(--o-ink-muted);
 
-  --o-line: #d8dee4;
-  --o-line-strong: #afb8c1;
+  --o-line: #e4e4df;
+  --o-line-strong: #aaa9a6;
 
-  --o-accent: #0969da;
-  --o-accent-strong: #0550ae;
-  --o-accent-soft: #ddf4ff;
+  --o-accent: #292a27;
+  --o-accent-strong: #141512;
+  --o-accent-soft: #e9e9e5;
 
-  --o-positive: #1a7f37;
-  --o-warning: #9a6700;
+  --o-positive: #216c37;
+  --o-warning: #875800;
   --o-danger: #cf222e;
 
   --o-work-iteration: #8250df;
   --o-work-iteration-soft: #fbefff;
-  --o-work-feature: #0969da;
-  --o-work-feature-soft: #ddf4ff;
-  --o-work-task: #1a7f37;
+  --o-work-feature: var(--o-accent);
+  --o-work-feature-soft: var(--o-accent-soft);
+  --o-work-task: var(--o-positive);
   --o-work-task-soft: #dafbe1;
 
   /* The plan's phases branch in their own colors, as a mind map's do. */
@@ -107,7 +107,7 @@
 
   /* Focus is its own token, never the accent: the ring has to clear 3:1 against the
      surface behind it (WCAG 1.4.11), which the mid-tone accent does not. */
-  --o-focus: #0969da;
+  --o-focus: #52564f;
 
   --o-shadow:
     0 1px 2px rgb(31 35 40 / 8%),
@@ -2283,247 +2283,6 @@ button {
     opacity: 0.68;
     text-shadow: 0 0 8px color-mix(in srgb, var(--o-warning) 45%, transparent);
   }
-}
-
-.factory-empty-project {
-  position: relative;
-  flex: 1 1 auto;
-  width: 0;
-  display: grid;
-  place-items: center;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: clamp(28px, 6vw, 72px);
-  background:
-    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--o-accent) 7%, transparent), transparent 28rem),
-    var(--factory-surface);
-}
-
-.factory-empty-project__card {
-  width: min(100%, 560px);
-  display: grid;
-  justify-items: center;
-  padding: clamp(30px, 5vw, 46px);
-  border: 1px solid var(--o-shell-line);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--o-control-surface) 94%, transparent);
-  box-shadow: 0 20px 55px rgb(18 27 38 / 10%), 0 2px 8px rgb(18 27 38 / 5%);
-  text-align: center;
-}
-
-.factory-empty-project__mark {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 20px;
-  color: var(--o-accent);
-  border: 1px solid color-mix(in srgb, var(--o-accent) 24%, var(--o-shell-line));
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--o-accent) 10%, var(--o-control-surface));
-  box-shadow: 0 10px 26px color-mix(in srgb, var(--o-accent) 16%, transparent);
-}
-
-.factory-empty-project__mark > span {
-  position: absolute;
-  right: -4px;
-  bottom: -4px;
-  width: 25px;
-  height: 25px;
-  display: grid;
-  place-items: center;
-  color: var(--o-bg);
-  border: 3px solid var(--o-control-surface);
-  border-radius: 50%;
-  background: var(--o-accent);
-}
-
-.factory-empty-project .eyebrow {
-  margin: 0 0 7px;
-  color: var(--o-accent);
-}
-
-.factory-empty-project h1 {
-  margin: 0 0 9px;
-  color: var(--factory-ink);
-  font-size: clamp(25px, 3vw, 30px);
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-
-.factory-empty-project__card > p:not(.eyebrow) {
-  max-width: 420px;
-  margin: 0;
-  color: var(--factory-muted);
-  font-size: var(--o-type-ui);
-  line-height: 1.6;
-}
-
-/* The landing card lists projects, so finding one never depends on the sidebar. */
-.factory-empty-project__recents {
-  width: 100%;
-  margin-top: 20px;
-  text-align: left;
-}
-
-.factory-empty-project__recents h2 {
-  margin: 0 0 8px;
-  color: var(--o-ink-muted);
-  font-size: var(--o-type-caption);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.factory-empty-project__recents ul {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.factory-empty-project__recents li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 4px 4px 0;
-  border: 1px solid var(--o-line);
-  border-radius: 10px;
-  background: var(--o-control-surface);
-}
-
-.factory-empty-project__recents button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--o-ink);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-  font: inherit;
-}
-
-.factory-empty-project__open {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 36px;
-  padding: 6px 10px;
-  font-weight: 650;
-  text-align: left;
-}
-
-.factory-empty-project__open > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.factory-empty-project__resume {
-  flex: 0 0 auto;
-  min-height: 32px;
-  padding: 5px 11px;
-  border-color: var(--o-line-strong) !important;
-  font-weight: 700;
-}
-
-.factory-empty-project__recents button:hover:not(:disabled) {
-  background: var(--o-hover-surface);
-}
-
-.factory-empty-project__recents button:focus-visible {
-  outline: 2px solid var(--o-accent);
-  outline-offset: 2px;
-}
-
-.factory-empty-project__all {
-  margin-top: 8px;
-  padding: 4px 6px;
-  color: var(--o-accent) !important;
-  font-weight: 650;
-}
-
-.factory-empty-project__actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 9px;
-  margin-top: 24px;
-}
-
-.factory-empty-project__actions button {
-  min-height: 40px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  color: var(--o-ink);
-  border: 1px solid var(--o-line-strong);
-  border-radius: 9px;
-  background: var(--o-control-surface);
-  cursor: pointer;
-  font: inherit;
-  font-weight: 700;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 6%);
-}
-
-.factory-empty-project__actions button:hover {
-  border-color: color-mix(in srgb, var(--o-accent) 45%, var(--o-line-strong));
-  background: var(--o-hover-surface);
-}
-
-.factory-empty-project__actions button:focus-visible {
-  outline: 2px solid var(--o-accent);
-  outline-offset: 2px;
-}
-
-.factory-empty-project__actions button.is-primary {
-  color: var(--o-bg);
-  border-color: var(--o-accent);
-  background: var(--o-accent);
-}
-
-.factory-empty-project__actions button.is-primary:hover {
-  background: color-mix(in srgb, var(--o-accent) 88%, #000);
-}
-
-.factory-empty-project__safety {
-  width: 100%;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 30px;
-  padding-top: 18px;
-  color: var(--o-ink-muted);
-  border-top: 1px solid var(--o-line);
-  text-align: left;
-}
-
-.factory-empty-project__safety > span {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  color: var(--o-accent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--o-accent) 9%, transparent);
-}
-
-.factory-empty-project__safety p {
-  margin: 0;
-  font-size: var(--o-type-caption);
-  line-height: 1.5;
-}
-
-.factory-empty-project__safety strong {
-  display: block;
-  margin-bottom: 1px;
-  color: var(--o-ink);
-  font-size: var(--o-type-ui);
 }
 
 .factory-rail > h2 {
@@ -7138,7 +6897,7 @@ body.factory-pane-resizing .factory-rail,
 /* P8-103 / UI-120, UI-151, UI-159: professional editor visual system.
  * Agent characters remain compact identity accents. The workspace around them follows a
  * neutral, dense editor grammar: flat surfaces, crisp separators, restrained radii, and a
- * single functional blue accent. These rules intentionally close the stylesheet so every
+ * single action accent. These rules intentionally close the stylesheet so every
  * reachable product surface receives the same treatment. */
 
 body {

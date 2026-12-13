@@ -448,6 +448,8 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       {...(commands.renameProject === undefined ? {} : { onRenameProject: commands.renameProject })}
       onImportProject={projectImport.open}
       onSearchProject={() => setSearching(true)}
+      onOpenAssets={commands.b && !setupShown ? () => designTalk.review() : undefined}
+      reviewingAssets={sidebar.designActive && !!designTalk.reviewing}
       onShowSetup={showTeamSetup}
       onShowSettings={() => openAppSettings()}
       onOpenWork={openWork}

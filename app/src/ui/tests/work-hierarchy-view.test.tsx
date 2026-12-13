@@ -517,6 +517,50 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
       } finally { load.mockRestore(); change.mockRestore(); submit.mockRestore(); }
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("UI-159: search matches projected Task and owner fields, reveals collapsed matches and preserves group totals", () => {
+      const work = item({ id: "second", key: "TASK-A3D0182E", title: "Polish the board", request });
+      const show = (items: WorkHierarchyItem[]) => act(() => root.render(
+        <WorkHierarchyView projection={{ ...projection, items }} agents={[manager, consultant]} onOpenWorkItem={openTask} />,
+      ));
+      const openTask = vi.fn();
+      const rows = () => [...container.querySelectorAll<HTMLElement>("[data-work-item]")].map(node => node.dataset.workItem);
+      show([task, work]);
+      const field = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+      const search = (text: string) => act(() => setField(field, text));
+      act(() => diagramButton("Collapse request " + request.title).click());
+      expect(rows()).toEqual([]);
+      search("Queens  noodle FA056b");
+      expect(rows()).toEqual([task.id]);
+      const row = container.querySelector("[data-work-item] button")!;
+      expect(document.getElementById(row.getAttribute("aria-describedby")!)?.textContent).toContain("Assigned to Noodle Ninja");
+      expect(container.querySelector(".work-tree__progress")!.textContent).toBe("1/2");
+      expect(container.querySelector(".work-heading__count")!.textContent).toBe("1 of 2 Tasks");
+      expect(openTask).not.toHaveBeenCalled();
+      act(() => container.querySelector<HTMLButtonElement>('[data-work-item] button')!.click());
+      expect(openTask).toHaveBeenCalledWith(task);
+      search("delivery");
+      expect(rows()).toEqual([task.id, work.id]);
+      act(() => diagramButton("Closed 1").click());
+      expect(rows()).toEqual([task.id]);
+      search("A3d0182e");
+      expect(container.textContent).toContain("No matching Tasks");
+      act(() => diagramButton("Search all stages and activity").click());
+      expect(rows()).toEqual([work.id]);
+      search("Mischief");
+      show([task, work, item({ id: "third", title: "Follow-up", key: "TASK-32FEA0DC", request })]);
+      expect(rows()).toEqual(["second", "third"]);
+      search("Noodle Ninja completed"); // A delivery report isn't part of the list's searchable surface.
+      expect(rows()).toEqual([]);
+      act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(field.value).toBe("");
+      expect(container.querySelector("[data-request]")!.getAttribute("aria-expanded")).toBe("false");
+      search("Follow-up");
+      act(() => diagramButton("Clear Task search").click());
+      expect(field.value).toBe("");
+      expect(document.activeElement).toBe(field);
+      expect(rows()).toEqual([]);
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("UI-159: a later projection push adds work in place without disturbing what is collapsed", () => {
 
         act(() => root.render(
