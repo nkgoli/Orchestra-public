@@ -1,0 +1,275 @@
+/* Keep the agent's identity and actions visible while longer provider settings scroll. */
+.factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) {
+  --connection-inset: 22px;
+  --choice-size: 35px;
+  max-height: calc(100dvh - 40px);
+  overflow: hidden;
+}
+.factory-selection-sheet.factory-connect-dialog { width: min(592px, calc(100vw - 32px)); }
+.factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__header {
+  align-items: center;
+  gap: 12px;
+  padding: 16px var(--connection-inset);
+}
+:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__header > div { flex: 1; }
+:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__header h2 {
+  font-size: 20px;
+  line-height: 1.3;
+  letter-spacing: -.025em;
+}
+.factory-connect-dialog > .factory-selection-sheet__header .factory-agent-face {
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+.factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__header .factory-selection-sheet__close {
+  flex: none;
+  width: var(--choice-size);
+  min-width: 0;
+  height: var(--choice-size);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--o-ink-muted);
+}
+.factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__header .factory-selection-sheet__close:hover {
+  background: var(--o-surface-soft);
+  color: var(--o-ink);
+}
+.factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) > .factory-selection-sheet__body {
+  padding: 18px var(--connection-inset) 22px;
+  overflow-wrap: anywhere;
+}
+.factory-connect-dialog .factory-runtime-card .factory-runtime-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 0;
+}
+.factory-connect-dialog .factory-runtime-card__details { display: grid; gap: 6px; font-size: 13px; }
+.factory-connect-dialog .factory-model-picker { gap: 8px; }
+.factory-model-picker__overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 14px;
+}
+.factory-model-picker__overview .factory-model-metrics-button {
+  width: auto;
+  min-width: 0;
+  min-height: 30px;
+  margin: -3px 0 -3px auto;
+  padding: 3px 6px;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.factory-model-picker__overview .factory-model-metrics-button:hover { background: var(--o-hover-surface); color: var(--o-ink); }
+.factory-connect-dialog .factory-runtime-actions .factory-model-picker__trigger {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 11px 14px;
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+  background: var(--o-surface-soft);
+  color: var(--o-ink);
+}
+.factory-connect-dialog .factory-runtime-actions .factory-model-picker__trigger:hover { border-color: var(--o-accent); }
+.factory-runtime-actions .factory-model-picker__selection { flex: 1; gap: 3px; }
+.factory-runtime-actions .factory-model-picker__selection strong { color: var(--o-ink); font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
+.factory-runtime-actions .factory-model-picker__selection small { color: var(--o-ink-muted); font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.factory-connect-dialog .factory-runtime-actions .factory-model-picker__monogram {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--o-accent-soft);
+  color: var(--o-accent);
+}
+.factory-connect-dialog .factory-runtime-actions .factory-model-picker__change {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--o-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Native radio groups keep their arrow-key behavior at every width. */
+.factory-connect-dialog .factory-choice-chips legend {
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--o-ink);
+}
+.factory-connect-dialog .factory-choice-chips legend small {
+  float: right;
+  color: var(--o-ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.factory-connect-dialog .factory-choice-chips > div {
+  gap: 3px;
+  padding: 4px;
+  background: var(--o-surface-soft);
+  border: 1px solid var(--o-line);
+  border-radius: 12px;
+}
+.factory-connect-dialog .factory-choice-chips .factory-choice-chip {
+  flex: 1 0 auto;
+  min-height: var(--choice-size);
+  border-radius: 8px;
+  border-color: transparent;
+  padding: 6px 9px;
+  background: transparent;
+  color: var(--o-ink-muted);
+  text-align: center;
+}
+.factory-connect-dialog .factory-runtime-actions .factory-choice-chip span {
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.factory-connect-dialog .factory-choice-chips:enabled .factory-choice-chip:hover {
+  color: var(--o-ink);
+  background: var(--o-hover-surface);
+}
+.factory-connect-dialog .factory-choice-chips .factory-choice-chip[data-selected="true"],
+.factory-connect-dialog .factory-choice-chips:enabled .factory-choice-chip[data-selected="true"]:hover {
+  background: var(--o-ink);
+  color: var(--o-bg);
+  border-color: var(--o-ink);
+}
+.factory-connect-dialog .factory-choice-chip:focus-within { outline-offset: 1px; }
+
+/* Short choices sit beside their labels. A provider with one setting has nothing to switch. */
+.factory-connect-dialog .factory-choice-chips[data-options="1"] legend {
+  float: left;
+  width: auto;
+  margin: 0 8px 0 0;
+}
+.factory-connect-dialog .factory-choice-chips[data-options="1"] legend small { display: none; }
+.factory-connect-dialog .factory-choice-chips[data-options="1"] > div { padding: 0; background: transparent; border: 0; }
+.factory-connect-dialog .factory-choice-chips[data-options="1"] .factory-choice-chip[data-selected="true"] {
+  min-height: 0;
+  padding: 0;
+  justify-content: flex-end;
+  border-color: transparent;
+  background: transparent;
+  color: var(--o-ink-muted);
+  cursor: default;
+}
+@media (min-width: 500px) {
+  .factory-connect-dialog .factory-runtime-actions > .factory-choice-chips[data-options="2"]:not(:has(legend small)) legend {
+    float: left;
+    width: auto;
+    line-height: calc(var(--choice-size) + 10px);
+    margin-bottom: 0;
+  }
+  .factory-connect-dialog .factory-runtime-actions > .factory-choice-chips[data-options="2"]:not(:has(legend small)) > div {
+    margin-left: auto;
+    width: fit-content;
+    max-width: 75%;
+  }
+  .factory-connect-dialog .factory-choice-chips[data-options="2"] .factory-choice-chip { padding-inline: 16px; }
+}
+.factory-connect-dialog .factory-runtime-context-preference[hidden] { display: none; }
+
+.factory-selection-sheet.factory-connect-dialog > .factory-connect-dialog__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 14px var(--connection-inset) max(14px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--o-line);
+}
+.factory-connect-dialog .factory-connect-dialog__footer button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid var(--o-line);
+  border-radius: 9px;
+  background: var(--o-bg);
+  color: var(--o-ink);
+  font: 550 13px/1.4 var(--o-font-text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.factory-connect-dialog .factory-connect-dialog__footer .factory-connect-dialog__refresh {
+  padding-inline: 4px;
+  color: var(--o-ink-muted);
+  background: transparent;
+  border-color: transparent;
+}
+.factory-connect-dialog__refresh > span > span, .factory-connect-dialog__submit:empty { display: none; }
+.factory-connect-dialog__submit { min-width: 0; }
+.factory-connect-dialog .factory-connect-dialog__footer > button:hover { background: var(--o-surface-soft); color: var(--o-ink); }
+.factory-connect-dialog .factory-connect-dialog__footer .factory-runtime-use-model.is-primary {
+  background: var(--o-accent);
+  color: var(--o-bg);
+  border-color: var(--o-accent);
+}
+.factory-connect-dialog .factory-connect-dialog__footer .factory-runtime-use-model:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Keep search and provider filters in view as the list moves to the current option. */
+.factory-selection-sheet.factory-model-browser > .factory-selection-sheet__body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.factory-model-browser .factory-selection-sheet__body > * { flex-shrink: 0; }
+.factory-model-browser .factory-selection-sheet__body .factory-selection-search { margin-bottom: 12px; border-radius: 10px; }
+.factory-model-browser .factory-selection-search input[type="search"] { height: 42px; min-height: 0; background: transparent; border: 0; }
+.factory-model-browser .factory-selection-sheet__body .factory-provider-chips { gap: 6px; margin-bottom: 12px; }
+.factory-model-browser .factory-provider-chips button[aria-pressed] { min-height: var(--choice-size); padding: 6px 12px; white-space: normal; }
+.factory-model-browser .factory-selection-sheet__body .factory-model-picker__list {
+  flex-shrink: 1;
+  min-height: 100px;
+  padding: 5px;
+  margin-inline: -5px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.factory-model-browser .factory-model-picker__group:last-child { margin-bottom: 0; }
+.factory-model-browser .factory-model-picker__group h3 { margin-bottom: 6px; }
+.factory-model-browser .factory-model-picker__cards button[role="option"] { scroll-margin-block: 16px; }
+.factory-model-browser .factory-model-picker__cards button[role="option"] { padding: 12px; min-height: 48px; border-radius: 10px; }
+.factory-model-browser .factory-model-picker__cards button[aria-selected="true"] .factory-selection-check { background: var(--o-accent); color: var(--o-bg); }
+
+@media (pointer: coarse) {
+  .factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) { --choice-size: 44px; }
+  .factory-connect-dialog .factory-connect-dialog__footer button { min-height: 44px; }
+}
+@media (max-width: 680px) {
+  .factory-selection-sheet:is(.factory-connect-dialog, .factory-model-browser) {
+    --connection-inset: 16px;
+    width: 100%;
+    max-height: calc(100dvh - 12px);
+  }
+  .factory-connect-dialog .factory-choice-chips .factory-choice-chip { padding-inline: 7px; }
+}
+@media (max-width: 490px) {
+  .factory-connect-dialog .factory-connect-dialog__refresh > span { display: none; }
+  .factory-connect-dialog .factory-connect-dialog__footer .factory-connect-dialog__refresh { min-width: 38px; }
+  .factory-connect-dialog .factory-connect-dialog__footer button { padding-inline: 10px; }
+  .factory-model-picker__overview { column-gap: 8px; }
+  .factory-connect-dialog > .factory-selection-sheet__header h2 { font-size: 18px; }
+}
+@media (forced-colors: active) {
+  .factory-connect-dialog .factory-choice-chips .factory-choice-chip[data-selected="true"] { border-color: Highlight; }
+}

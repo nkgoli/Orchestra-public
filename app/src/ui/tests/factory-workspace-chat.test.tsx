@@ -45,6 +45,7 @@ import { verifyChatInputResponsivenessContract } from "./chat-input-responsivene
 import { verifyAccessibilityContract } from "./accessibility.cases.js";
 import orchestraStyles from "../orchestra.css?inline";
 import workspaceAppearanceStyles from "../workspace-appearance.css?raw";
+import overviewStyles from "../journey-overview.css?raw";
 import projectFolderSelectorStyles from "../project-folder-selector.css?raw";
 
 /** Extract one authored CSS rule body so chat-column regressions fail on the shared stylesheet. */
@@ -1422,6 +1423,16 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await assertUICase("UI-120/UI-171: in the chat floating over the canvas a long conversation scrolls inside it and keeps the message box in view", () => {
         // The floating chat stacks its bar, with the Chat and Activity switch, above the chosen view in one clipped column.
         const dock = cssRule(orchestraStyles, ".factory-workspace--plan .factory-workspace__stage > .factory-workspace__content");
+        // One shot must share the dock's canvas row. An implicit progress row can collapse the chat to a few pixels.
+        const progressCanvas = cssRule(overviewStyles, ".factory-workspace--plan .factory-workspace__stage > .journey-overview");
+        const canvasRow = dock.match(/grid-row:\s*\d+;/u)?.[0];
+        expect(canvasRow).toBeDefined();
+        expect(progressCanvas).toContain(canvasRow);
+        const progressChat = cssRule(overviewStyles, ".factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat");
+        expect(progressChat).toMatch(/overflow-y:\s*auto/u);
+        expect(progressChat).toMatch(/container:\s*progress-chat\s*\/\s*size/u);
+        expect(cssRule(overviewStyles, ".factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat__composer textarea"))
+          .toMatch(/max-height:\s*clamp\([^;]*cqh/u);
         expect(dock).toMatch(/flex-direction:\s*column/u);
         expect(dock).toMatch(/overflow:\s*hidden/u);
         // ADR-406: it floats over the canvas, placed by how far it sits across and down the canvas's free space.

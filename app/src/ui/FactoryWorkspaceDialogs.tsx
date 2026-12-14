@@ -18,6 +18,7 @@ import { AGENT_CHARACTERS } from "./agent-character-catalog.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import { ProjectCreationProgress } from "./ProjectCreationProgress.js";
 import "./project-editor-layout.css";
+import "./agent-connection.css";
 
 const FactoryManagedRuntimeCards = lazy(async () => {
   const cards = await import("./FactoryManagedRuntimeCards.js");
@@ -72,6 +73,7 @@ export function FactoryWorkspaceDialogs({
 }: FactoryWorkspaceDialogsProps) {
   const projectPending = projectEditor?.pending === true;
   const projectFormless = projectEditor !== undefined && projectEditor.mode !== "import";
+  const [connectSlot, setConnectSlot] = useState<HTMLDivElement | null>(null);
   const [characterQuery, setCharacterQuery] = useState("");
   const normalizedCharacterQuery = characterQuery.trim().toLocaleLowerCase();
   const visibleCharacters = normalizedCharacterQuery.length === 0
@@ -351,7 +353,19 @@ export function FactoryWorkspaceDialogs({
 
       {connectingAgent !== undefined && (
         <SelectionSheet className="factory-connect-dialog" title={`Connect ${connectingAgent.name}`}
-          description="Choose a model and tune how this agent works." onClose={onCloseConnection} closeLabel="Close connection dialog">
+          headerIcon={<AgentFace agent={connectingAgent} />}
+          onClose={onCloseConnection} closeLabel="Close connection dialog"
+          footer={<footer className="factory-connect-dialog__footer">
+            {onOpenProviderSettings !== undefined && (
+              <button type="button" className="factory-connect-dialog__refresh"
+                aria-label="Manage models in Settings" title="Manage models in Settings" onClick={onOpenProviderSettings}>
+                <FactoryIcon name="settings" />
+                <span>Manage models<span> in Settings</span></span>
+              </button>
+            )}
+            <button type="button" onClick={onCloseConnection}>Cancel</button>
+            <div className="factory-connect-dialog__submit" ref={setConnectSlot} />
+          </footer>}>
             {autonomousObservations.length === 0 && connectionStatus === "" ? (
               <p role="status">
                 No saved agents are available. Choose models in Settings → Agents.
@@ -361,6 +375,7 @@ export function FactoryWorkspaceDialogs({
                 <Suspense fallback={null}>
                   <FactoryManagedRuntimeCards
                     agent={connectingAgent}
+                    connectSlot={connectSlot}
                     observations={autonomousObservations}
                     providerAccounts={providerAccounts}
                     providerAccountStatus={providerAccountStatus}
@@ -382,19 +397,6 @@ export function FactoryWorkspaceDialogs({
                 )}
               </div>
             )}
-            <footer className="factory-connect-dialog__footer">
-              {onOpenProviderSettings !== undefined && <button
-                type="button"
-                className="factory-connect-dialog__refresh"
-                onClick={onOpenProviderSettings}
-              >
-                <FactoryIcon name="settings" />
-                Manage models in Settings
-              </button>}
-              <button type="button" onClick={onCloseConnection}>
-                Cancel
-              </button>
-            </footer>
         </SelectionSheet>
       )}
     </>

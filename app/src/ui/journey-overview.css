@@ -2,6 +2,50 @@
    change independently of the desktop when a project panel opens. */
 @import "./journey-stages.css";
 
+/* Project progress and the floating chat share the same canvas. An auto-sized
+   row here would take height away from the chat's containing grid area. */
+.factory-workspace--plan .factory-workspace__stage > .journey-overview { grid-row: 5; }
+
+/* Keep the dock's bar reachable even when a tall draft, attachments or a review
+   exceed the available height. The message timeline still scrolls separately. */
+.factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat {
+  container: progress-chat / size;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Budget against the space below the drag bar, which may be much shorter than
+   the viewport. Keep file previews and long drafts independently scrollable. */
+.factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat__composer textarea {
+  max-height: clamp(56px, 60cqh - 78px, 160px);
+}
+.factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat__composer .factory-chat__context {
+  max-height: clamp(74px, 36cqh - 42px, 160px);
+}
+.factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat__composer:has(.factory-chat__context > :not(.factory-chat__destination)) textarea {
+  /* Prefer two complete lines when an attachment preview is open. */
+  max-height: clamp(56px, 36cqh - 42px, 160px);
+}
+@container progress-chat (max-height: 410px) {
+  /* Keep one whole file and its Remove action above the draft, even on a phone. */
+  .factory-workspace--plan .canvas-chat .factory-chat__destination { padding-block: 0 3px; }
+  .factory-workspace--plan .canvas-chat .factory-chat__context:has(.factory-chat__pending-attachments) { margin-bottom: 6px; }
+}
+@container progress-chat (max-height: 280px) {
+  .factory-workspace--plan .canvas-chat .factory-chat__timeline { min-height: 46px; padding-block: 4px; }
+  .factory-workspace--plan .canvas-chat .factory-chat__jump-latest { bottom: 2px; }
+  .factory-workspace--plan .canvas-chat .factory-chat__composer { margin-block: 4px 6px; padding-block: 6px; }
+}
+@container progress-chat (max-height: 240px) {
+  /* The smallest canvas fits the jump button and one full line with files.
+     The visible mention layer must scroll at exactly the input's height. */
+  .factory-workspace--plan .journey-overview ~ .canvas-chat .factory-chat__composer:has(.factory-chat__pending-attachments)
+    .agent-mention-composer :is(textarea, .agent-mention-composer__overlay) {
+    min-height: 34px;
+    max-height: 34px;
+  }
+}
+
 .journey-overview {
   container-type: inline-size;
   flex: 1 1 auto;

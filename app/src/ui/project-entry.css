@@ -170,13 +170,6 @@
 }
 .project-filter input::placeholder { color: var(--o-ink-muted); }
 .project-filter span { white-space: nowrap; font-size: var(--o-type-caption); }
-.factory-recents__head .project-filter { margin: 0 4px 12px; }
-.factory-recents__head .factory-recents__toolbar { flex-flow: row wrap; justify-content: start; gap: 8px; }
-.factory-recents__popover .factory-recents__card[data-current=true] { border-color: var(--o-accent); background: color-mix(in srgb, var(--o-accent) 5%, var(--o-surface)); }
-.factory-recents__popover .factory-recents__current { color: var(--o-accent-strong); font-weight: 600; }
-.factory-recents__popover .factory-recents__name--attention { animation: none; color: var(--o-ink); }
-.factory-recents__popover .factory-recents__attention { font-weight: 600; }
-.factory-recents__popover .factory-recents__card-actions { flex-wrap: wrap; }
 @container entry (max-width: 620px) {
   .project-entry-hero { grid-template-columns: minmax(0, 1fr); }
   .project-illustration { display: none; }

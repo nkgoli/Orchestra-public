@@ -55,6 +55,24 @@ export async function verifyContract() {
     };
   }
 
+  await assertContractCase("STAFF-120/UI-151: team status includes the exact runtime selection without profile instructions", () => {
+    const manager = { ...team.manager, runtimeKind: "codex-cli", executionBackendId: "acp-runtime",
+      configuredModel: "gpt-6-astra", configuredReasoningEffort: "xhigh", configuredSpeed: "fast", experimentalContextManagement: true };
+    const codex = { ...team.consultants[0], runtimeKind: "codex-cli", configuredModel: "gpt-6-sol",
+      configuredReasoningEffort: "xhigh", experimentalContextManagement: false };
+    const custom = { ...team.consultants[1], runtimeKind: "custom-api", configuredModel: "test-model", providerProfileId: "profile-1" };
+    const claude = { ...team.consultants[1], id: "agent-c3", name: "C3", runtimeKind: "claude-code-cli",
+      billing: { kind: "bedrock", region: "us-east-1", awsProfile: "test" } };
+    const observedAt = "2026-11-07T17:00:00.000Z";
+    const { agents } = agentActivityProjection({
+      manager, consultants: [{ ...codex, roleInstructions: "Private profile instructions", teamRole: "designer" }, custom, claude],
+    }, { asOfPosition: "1", items: [] }, { managerCommunication: {
+      state: "ready", observedAt, agents: [{ agentId: codex.id, name: codex.name, role: "consultant", state: "ready", observedAt }],
+    } });
+    assert.deepEqual(agents.map(row => row.agent), [manager, codex, custom, claude]);
+    assert.deepEqual(agents.map(row => row.status), ["ready", "ready", "idle", "idle"]);
+  });
+
   await assertContractCase("UI-131/151: recovery becomes running only after an observed attached or active turn", () => {
     const jira = { asOfPosition: "1", truncated: false, items: [item({})] };
     const observation = step => ({ agentId: "agent-c1", workItemId: "work-item", step, observedAt: "2026-09-11T12:00:00.000Z" });
