@@ -374,7 +374,7 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
 
     act(() => container.querySelector<HTMLButtonElement>('button[aria-label="AI model"]')!.click());
     const options = [...container.querySelectorAll<HTMLButtonElement>('button[role="option"]')];
-    expect(options.map(({ title }) => title)).toEqual(["Codex — Provider default (default)"]);
+    expect(options.map(({ title }) => title)).toEqual(["Codex — Provider default"]);
     expect(container.textContent).not.toContain("GPT-6 Astra");
     expect(container.textContent).not.toContain("Custom model");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
@@ -400,7 +400,7 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
 
     act(() => chips.find((chip) => chip.textContent === "GitHub Copilot")!.click());
     const options = [...container.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-    expect(options.map(({ title }) => title)).toEqual(ids.map((id) => `GitHub Copilot — ${id || "Provider default (default)"}`));
+    expect(options.map(({ title }) => title)).toEqual(ids.map((id) => `GitHub Copilot — ${id || "Provider default"}`));
 
     expect(options.every((option) => !option.disabled)).toBe(true);
     expect(container.querySelector('.factory-model-picker__list')!.textContent).not.toContain("NVIDIA");
@@ -457,7 +457,16 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
         const { connectManaged } = renderDialog([
           { ...hosted("codex-cli", "ACP · Codex"), configuredModel: "gpt-6-astra" },
           hosted("claude-code-cli", "ACP · Claude"),
-        ], vi.fn(), enabledModelAccounts);
+        ], vi.fn(), {
+          ...enabledModelAccounts,
+          runtimes: enabledModelAccounts.runtimes!.map(runtime => ({ ...runtime,
+            models: runtime.models.map(model => model.id === "gpt-6-astra" ? { ...model, metrics: {
+              reasoningIndex: 55, codingIndex: 42, agentIndex: 30, gpqaPercent: 90, contextTokens: 100000,
+              outputCharactersPerSecond: 100, apiInputUsdPerMillion: 1, apiOutputUsdPerMillion: 5,
+              sourceUrl: "https://example.test/", sourceLabel: "Test", checkedAt: "2026-09-07T00:00:00.000Z",
+            } } : model),
+          })),
+        });
         await act(async () => Promise.resolve());
 
         const selectModel = async (suffix: string) => {
@@ -471,6 +480,12 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
         await selectModel("GPT-6 Astra");
         const control = choiceGroup("Experimental context management");
         expect(control.disabled).toBe(false);
+        expect(control.closest<HTMLElement>(".factory-runtime-context-preference")!.hidden).toBe(false);
+        const dialog = container.querySelector(".factory-connect-dialog")!;
+        expect(dialog.querySelector(":scope > footer .factory-runtime-use-model")?.textContent).toBe("Connect M1");
+        expect(dialog.querySelector(".factory-model-metrics-button")?.textContent).toContain("Model metrics");
+        expect(dialog.querySelector(".factory-runtime-card__details")).toBeNull();
+        expect(choiceGroup("Agent effort").querySelector("legend small")?.textContent).toBe("Default · Ultra");
         expect(chosenValue("Experimental context management")).toBe("off");
         expect(connectManaged).not.toHaveBeenCalled();
 
@@ -484,6 +499,8 @@ it("UI-157/NFR-MNT-001: factory-runtime-card scenario", async () => {
           expect.objectContaining({ configuredModel: "gpt-6-astra", experimentalContextManagement: true }));
         await selectModel("GPT-5.6 Terra");
         expect(control.disabled).toBe(true);
+        expect(control.closest<HTMLElement>(".factory-runtime-context-preference")!.hidden).toBe(true);
+        expect(dialog.querySelector(".factory-model-metrics-button")).toBeNull();
         expect(chosenValue("Experimental context management")).toBe("off");
 
         act(() => container.querySelector<HTMLButtonElement>(".factory-runtime-use-model")!.click());

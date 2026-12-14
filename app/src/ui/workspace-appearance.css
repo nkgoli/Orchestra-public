@@ -140,7 +140,8 @@
 }
 .factory-workspace .factory-rail__channels button,
 .factory-workspace .factory-rail__agent-select,
-.factory-workspace .factory-rail__utility button {
+.factory-workspace .factory-rail__utility > button,
+.factory-workspace .factory-rail__utility > .factory-recents > button {
   min-height: 34px;
   gap: 10px;
   margin-block: 1px;
@@ -502,7 +503,8 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
   .factory-rail__project-brand button { min-width: 44px; min-height: 44px; height: 44px; }
   .factory-workspace .factory-rail__channels button,
   .factory-workspace .factory-rail__agent-select,
-  .factory-workspace .factory-rail__utility button { min-height: 44px; }
+  .factory-workspace .factory-rail__utility > button,
+  .factory-workspace .factory-rail__utility > .factory-recents > button { min-height: 44px; }
 }
 
 .workspace-toolbar .workspace-toolbar__overview, .factory-chat__tools .factory-chat__workflows {

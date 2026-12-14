@@ -102,7 +102,7 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   // "P10UX-38/UI-106/140/155/157/NFR-UX-001: recent-project pills"
   {
-    await assertUICase("P10UX-39/UI-155/157: preserves full project names and current state in the single-line capsule", async () => {
+    await assertUICase("P10UX-39/UI-155/157: preserves full project names and current state in the compact project list", async () => {
         const name = "A long project name that needs ellipsis in the compact desktop capsule";
         render({ projects: [{ id: "alpha", name, attentionCount: 2 }], projectSuspended: true });
         expect(button("Recents").disabled).toBe(true);
@@ -521,6 +521,8 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
           { id: "gamma", name: "Gamma", attentionCount: 0 },
         ] }); open();
         expect(container.querySelectorAll(".factory-recents__portrait img")).toHaveLength(3);
+        expect(container.querySelector(".factory-recents__team-size")?.textContent).toBe("5 agents");
+        expect(sheetButton("Delete Beta").title).toBe("Delete Beta");
         expect(container.querySelector('[aria-label="Maya, Developer"]')).not.toBeNull();
         expect(container.querySelector('[aria-label="2 more agents"]')?.textContent).toBe("+2");
         expect(container.textContent).toContain("Build your team");

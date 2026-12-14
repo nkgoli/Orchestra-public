@@ -16,8 +16,9 @@ export function ModelMetricSummary({ metrics }: { readonly metrics?: ProviderMod
 }
 
 /** Reference-only disclosure is a sibling of model selection, never a nested action. */
-export function ModelMetricsButton({ label, metrics, benchmark, providerSelected = false }: {
+export function ModelMetricsButton({ label, metrics, benchmark, showLabel = false, providerSelected = false }: {
   readonly label: string;
+  readonly showLabel?: boolean;
   readonly metrics?: ProviderModelMetrics;
   readonly benchmark?: ProviderModelBenchmark;
   readonly providerSelected?: boolean;
@@ -26,7 +27,8 @@ export function ModelMetricsButton({ label, metrics, benchmark, providerSelected
   return <>
     <button className="factory-model-metrics-button" type="button" aria-label={`Model metrics for ${label}`}
       aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      {metrics !== undefined && <ModelMetricSummary metrics={metrics} />}<span aria-hidden="true">ⓘ</span>
+      {!showLabel && metrics !== undefined && <ModelMetricSummary metrics={metrics} />}
+      <span aria-hidden="true">ⓘ</span>{showLabel && "Model metrics"}
     </button>
     {open && <SelectionSheet title={`${label} · model metrics`} description="Dated public reference, not an Orchestra test or recommendation." onClose={() => setOpen(false)}>
       <ModelBenchmarkBadge {...(benchmark === undefined ? {} : { benchmark })} providerSelected={providerSelected} />

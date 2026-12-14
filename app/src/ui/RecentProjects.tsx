@@ -68,7 +68,9 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
           {onNeedsYou && <button type="button" disabled={busy} className="factory-recents__import"
             onClick={() => choose(onNeedsYou)}>Needs you</button>}
           {projectArchive !== undefined && <button type="button" className="factory-recents__import" disabled={busy}
-            onClick={archive.startImport}><FactoryIcon name="import" />Import a project file</button>}
+            aria-label="Import a project file" title="Import a project file" onClick={archive.startImport}>
+            <FactoryIcon name="import" />Import file
+          </button>}
         </div>}
         {archive.importPanel}
       </div>
@@ -78,19 +80,21 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
           {filter.results.map((project) => {
             const active = project.id === loadedProjectId;
             const preview = project.teamPreview;
+            const teamSize = preview && preview.agents.length + preview.remainingAgentCount;
+            const attention = project.attentionCount === 1 ? "1 needs attention" : `${project.attentionCount} need attention`;
             const exportPanel = archive.exportPanel(project.id);
             return <li key={project.id} className="factory-recents__card" data-current={active}
               data-confirming={deletion.candidateId === project.id || exportPanel !== null}>
               <button className="factory-recents__select" type="button" aria-current={active ? "true" : undefined}
                 data-sheet-autofocus={active ? "" : undefined}
-                aria-label={project.attentionCount > 0 ? `${project.name} — ${project.attentionCount} need attention` : project.name}
+                aria-label={project.attentionCount > 0 ? `${project.name} — ${attention}` : project.name}
                 disabled={busy} onClick={() => choose(() => onSelectProject(project.id))}>
                 <span className="factory-recents__identity">
                 <span className={`factory-recents__name${project.attentionCount > 0 ? " factory-recents__name--attention" : ""}`} title={project.name}>{project.name}</span>
-                <span className="factory-recents__meta">
+                {(active || project.attentionCount > 0) && <span className="factory-recents__meta">
                   {active && <span className="factory-recents__current">{projectSuspended ? "Paused" : "Current"}</span>}
-                  {project.attentionCount > 0 && <span className="factory-recents__attention">{project.attentionCount} need attention</span>}
-                </span>
+                  {project.attentionCount > 0 && <span className="factory-recents__attention">{attention}</span>}
+                </span>}
                 </span>
               </button>
               <div className="factory-recents__team" role="group" aria-label={`${project.name} agents`}>
@@ -106,6 +110,7 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
                       title={`${preview.remainingAgentCount} more ${preview.remainingAgentCount === 1 ? "agent" : "agents"}`}>
                       +{preview.remainingAgentCount}
                     </span>}
+                    <span className="factory-recents__team-size">{teamSize} {teamSize === 1 ? "agent" : "agents"}</span>
                   </>}
               </div>
                 <div className="factory-recents__card-actions">
@@ -118,17 +123,17 @@ export function RecentProjects({ projects, loadedProjectId, projectSuspended, pr
                   </button>
                   {projectArchive !== undefined && <button className="factory-recents__export" type="button" disabled={busy || projectResuming}
                     aria-label={`Export ${project.name}`} title={`Export ${project.name} to a file`}
-                    onClick={() => { deletion.clear(); archive.startExport(project); }}><FactoryIcon name="export" />Export</button>}
+                    onClick={() => { deletion.clear(); archive.startExport(project); }}><FactoryIcon name="export" /></button>}
                   <button className="factory-recents__delete" type="button" disabled={busy || projectResuming || onDeleteProject === undefined}
                     aria-label={`Delete ${project.name}`} title={`Delete ${project.name}`}
-                    onClick={(event) => { event.currentTarget.focus(); archive.dismiss(); deletion.request(project); }}><FactoryIcon name="trash" />Delete</button>
+                    onClick={(event) => { event.currentTarget.focus(); archive.dismiss(); deletion.request(project); }}><FactoryIcon name="trash" /></button>
                 </div>
               {deletion.candidateId === project.id && deletion.confirmation}
               {exportPanel}
             </li>;
           })}
         </ul>}
-      <p className="factory-recents__hint"><FactoryIcon name="play" />Open a project to look around. Choose Resume to continue agent work.</p>
+      <p className="factory-recents__hint">Select a project to view it. Choose Resume to continue agent work.</p>
     </SelectionSheet>}
   </div>;
 }

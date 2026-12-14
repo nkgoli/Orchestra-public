@@ -3378,7 +3378,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
           [...list.querySelectorAll(".factory-recents__select")].map((entry) =>
             entry.getAttribute("aria-label"),
           ),
-        ).toEqual(["Project Alpha — 1 need attention", "Project Beta"]);
+        ).toEqual(["Project Alpha — 1 needs attention", "Project Beta"]);
         expect(container.textContent).not.toContain("All projects");
         expect(container.querySelector(".project-dashboard")).toBeNull();
         const attentionName = list.querySelector(
@@ -3392,7 +3392,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         ).toBeNull();
 
         const attentionProject = list.querySelector<HTMLButtonElement>(
-          '[aria-label="Project Alpha — 1 need attention"]',
+          '[aria-label="Project Alpha — 1 needs attention"]',
         )!;
 
         act(() => attentionProject.click());

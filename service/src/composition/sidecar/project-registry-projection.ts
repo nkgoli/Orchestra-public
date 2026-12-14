@@ -512,6 +512,12 @@ export function agentActivityProjection(
         name: agent.name,
         role: agent.role,
         color: agent.color,
+        // STAFF-120: Team matches every runtime selection before trusting status. Keep profile instructions out of activity.
+        ...(agent.providerProfileId === undefined ? {} : { providerProfileId: agent.providerProfileId }),
+        ...(agent.configuredReasoningEffort === undefined ? {} : { configuredReasoningEffort: agent.configuredReasoningEffort }),
+        ...(agent.configuredSpeed === undefined ? {} : { configuredSpeed: agent.configuredSpeed }),
+        ...(agent.experimentalContextManagement === undefined ? {} : { experimentalContextManagement: agent.experimentalContextManagement }),
+        ...(agent.billing === undefined ? {} : { billing: { ...agent.billing } }),
         ...(agent.runtimeKind === undefined ? {} : { runtimeKind: agent.runtimeKind }),
         ...(agent.configuredModel === undefined
           ? {}

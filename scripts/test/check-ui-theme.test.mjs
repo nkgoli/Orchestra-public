@@ -28,42 +28,43 @@ test("P10UIHEADERS-01/UI-122/130/159: pane chrome is compact without shrinking p
   }
 });
 
-test("P10UX-38/UI-140/155/157: project pills stay centered, theme-bound, touchable and motion-safe", () => {
+test("P10UX-38/UI-140/155/157: project rows stay centered, theme-bound, touchable and motion-safe", () => {
   const css = readFileSync(new URL("../../app/src/ui/orchestra.css", import.meta.url), "utf8");
-  assert.match(css, /\.factory-recents__popover\.factory-selection-sheet\s*\{[^}]*inset:\s*0;[^}]*margin:\s*auto;[^}]*border-radius:\s*30px;/u);
-  assert.match(css, /\.factory-recents__card\s*\{[^}]*border-radius:\s*24px;[^}]*background:\s*var\(--o-surface-soft\);/u);
+  assert.match(css, /\.factory-recents__popover\.factory-selection-sheet\s*\{[^}]*inset:\s*0;[^}]*margin:\s*auto;[^}]*border-radius:\s*16px;/u);
+  assert.match(css, /\.factory-recents__card\s*\{[^}]*border-radius:\s*10px;[^}]*background:\s*var\(--o-bg\);/u);
   assert.match(css, /\.factory-recents__portrait \.factory-agent-face\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/u);
   assert.match(css, /\.factory-recents__overflow\s*\{[^}]*border-radius:\s*50%;/u);
-  assert.match(css, /\.factory-recents__popover button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--o-ink\);/u);
+  assert.match(css, /\.factory-recents__popover button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--o-focus\);/u);
   assert.match(css, /@media \(pointer: coarse\)\s*\{\s*\.factory-recents__popover \.factory-recents__card-actions button\s*\{[^}]*min-height:\s*44px;/u);
   assert.match(css, /\.factory-recents__card, \.factory-recents__portrait\s*\{\s*transition:\s*none;/u);
   assert.doesNotMatch(css, /--recents-bottom/u);
-  // P10UX-43/MEM-105: inline confirmation spans the pill, wraps scope, and retains touch targets.
+  // P10UX-43/MEM-105: inline confirmation spans the row, wraps scope, and retains touch targets.
   assert.match(css, /\.factory-recents__delete-confirmation\s*\{[^}]*grid-column:\s*1 \/ -1;[^}]*overflow-wrap:\s*anywhere;/u);
   assert.match(css, /\.factory-recents__delete-confirmation footer\s*\{[^}]*flex-wrap:\s*wrap;/u);
   assert.match(css, /\.factory-recents__delete-confirmation button\.is-danger\s*\{[^}]*color:\s*var\(--o-danger\);/u);
   assert.match(css, /@media \(pointer: coarse\)\s*\{[^@]*\.factory-recents__delete-confirmation button\s*\{[^}]*min-height:\s*44px;/u);
 });
 
-test("P10UIENTRY-01/UI-155/157: narrower Recents gives identity and neutral actions their own roomy rows", () => {
+test("P10UIENTRY-01/UI-155/157: Recents pairs each project with its actions and wraps them on narrow screens", () => {
   const css = readFileSync(new URL("../../app/src/ui/orchestra.css", import.meta.url), "utf8");
-  assert.match(css, /\.factory-recents__popover\.factory-selection-sheet\s*\{[^}]*width:\s*min\(520px,/u);
-  assert.match(css, /\.factory-recents__card\s*\{[^}]*min-height:\s*76px;[^}]*padding:\s*8px 16px;/u);
-  assert.match(css, /\.factory-recents__cards\s*\{[^}]*gap:\s*12px;/u);
+  assert.match(css, /\.factory-recents__popover\.factory-selection-sheet\s*\{[^}]*width:\s*min\(620px,/u);
+  assert.match(css, /\.factory-recents__card\s*\{[^}]*min-height:\s*66px;[^}]*padding:\s*7px 12px;/u);
+  assert.match(css, /\.factory-recents__cards\s*\{[^}]*gap:\s*2px;/u);
   // P10RECENTS-01/NFR-UX-001: fixed shell and neutral header; only the complete list scrolls.
   assert.match(css, /\.factory-recents__popover\.factory-selection-sheet\s*\{[^}]*height:\s*580px;[^}]*max-height:\s*calc\(100dvh - 64px\);/u);
   assert.match(css, /\.factory-recents__popover > \.factory-selection-sheet__header\s*\{[^}]*background:\s*var\(--o-bg\);/u);
   assert.match(css, /\.factory-recents__popover \.factory-selection-sheet__body\s*\{[^}]*grid-template-rows:\s*auto minmax\(0, 1fr\) auto;[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/u);
   assert.match(css, /\.factory-recents__cards\s*\{[^}]*grid-auto-rows:\s*max-content;[^}]*align-content:\s*start;[^}]*min-height:\s*0;[^}]*overflow-y:\s*scroll;[^}]*scrollbar-gutter:\s*stable;/u);
   assert.match(css, /\.factory-recents__popover button\.factory-recents__select\s*\{[^}]*min-height:\s*24px;/u);
-  assert.match(css, /\.factory-recents__name\s*\{[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/u);
-  assert.match(css, /@media \(max-width: 600px\)\s*\{[^@]*\.factory-recents__name\s*\{[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/u);
-  assert.match(css, /\.factory-recents__popover \.factory-recents__card-actions button\s*\{[^}]*min-height:\s*32px;/u);
+  assert.match(css, /\.factory-recents__identity\s*\{[^}]*flex-wrap:\s*wrap;/u);
+  assert.match(css, /\.factory-recents__name\s*\{[^}]*overflow-wrap:\s*anywhere;/u);
+  assert.match(css, /\.factory-recents__popover \.factory-recents__card-actions button\s*\{[^}]*min-height:\s*34px;/u);
   assert.match(css, /\.factory-recents__popover button\.factory-recents__select\s*\{[^}]*grid-column:\s*1 \/ -1;/u);
   assert.match(css, /\.factory-recents__team\s*\{[^}]*grid-column:\s*1;[^}]*grid-row:\s*2;[^}]*gap:\s*4px;/u);
-  assert.match(css, /\.factory-recents__card-actions\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;/u);
-  assert.match(css, /\.factory-recents__card\[data-current="true"\]\s*\{[^}]*border-color:\s*var\(--o-line-strong\);[^}]*background:\s*var\(--o-hover-surface\);/u);
+  assert.match(css, /\.factory-recents__card-actions\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1 \/ 3;/u);
+  assert.match(css, /\.factory-recents__card\[data-current="true"\]\s*\{[^}]*background:\s*var\(--o-surface-soft\);/u);
   assert.match(css, /\.factory-recents__popover button\.factory-recents__resume\s*\{[^}]*background:\s*var\(--o-surface\);[^}]*color:\s*var\(--o-ink\);/u);
+  assert.match(css, /\.factory-recents__card:has\(\.factory-recents__select:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--o-focus\);/u);
   // ADR-263 removed the configured Team setup page whose launch button this once guarded.
   assert.doesNotMatch(css, /\.factory-setup--configured/u);
   assert.match(css, /@media \(max-width: 480px\)\s*\{[^@]*\.factory-recents__card-actions\s*\{\s*grid-column:\s*2;\s*grid-row:\s*2;/u);

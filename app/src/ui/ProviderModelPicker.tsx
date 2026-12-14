@@ -3,7 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
-import { runtimeDiscoveryState } from "./runtime-readiness-labels.js";
+import { runtimeCannotRun, runtimeDiscoveryState, runtimeReadinessStatus } from "./runtime-readiness-labels.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import { CUSTOM_ENDPOINT_LOCATION_LABELS, type CustomEndpointLocation, type ProviderModelBenchmark, type ProviderModelMetrics } from "../core/provider-account.js";
 import { ModelBenchmarkBadge, ModelBenchmarkNote } from "./ModelBenchmarkBadge.js";
@@ -40,6 +40,7 @@ export function ProviderModelPicker({ groups, selectedChoice, onSelect }: {
   const [provider, setProvider] = useState<string>();
   const [focusedKey, setFocusedKey] = useState(selectedChoice.key);
   const sheetId = useId();
+  const selectionId = useId();
   const selectedGroup = groups.find(({ choices }) => choices.some(({ key }) => key === selectedChoice.key)) ?? groups[0]!;
   const visible = useMemo(() => groups.flatMap((group) => {
     if (provider !== undefined && provider !== group.key) return [];
@@ -48,23 +49,36 @@ export function ProviderModelPicker({ groups, selectedChoice, onSelect }: {
     return choices.length === 0 ? [] : [{ ...group, choices }];
   }), [groups, provider, query]);
   const visibleChoices = visible.flatMap(({ choices }) => choices).filter(({ disabled }) => !disabled);
+  const { observation } = selectedChoice;
   const tabChoice = visibleChoices.find(({ key }) => key === focusedKey) ?? visibleChoices[0];
 
   /** Dismiss the sheet and reset search/provider filters while retaining the selected model. */
   const close = () => { setOpen(false); setQuery(""); setProvider(undefined); };
   return <div className="factory-model-picker">
-    <span className="factory-model-picker__label">Provider and model</span>
-    <button type="button" className="factory-model-picker__trigger" aria-label="AI model"
+    <div className="factory-model-picker__overview">
+      <strong>AI model</strong>
+      <span className={`factory-runtime-card__availability${runtimeCannotRun(observation) ? "" : " factory-runtime-card__availability--available"}`}>
+        {runtimeReadinessStatus(observation)}
+      </span>
+      {hasReferenceData(selectedChoice) && (
+        <ModelMetricsButton showLabel label={modelLabel(selectedChoice, selectedGroup.label)}
+          {...(selectedChoice.metrics === undefined ? {} : { metrics: selectedChoice.metrics })}
+          {...(selectedChoice.benchmark === undefined ? {} : { benchmark: selectedChoice.benchmark })}
+          providerSelected={selectedChoice.configuredModel === undefined || selectedChoice.configuredModel === "auto"} />
+      )}
+    </div>
+    <button type="button" className="factory-model-picker__trigger" aria-label="AI model" aria-describedby={selectionId}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? sheetId : undefined} onClick={() => setOpen(true)}>
-      <span className="factory-model-picker__monogram" aria-hidden="true">{selectedGroup.label.slice(0, 1)}</span>
-      <span className="factory-model-picker__selection"><small>{selectedGroup.label}{whereItRuns(selectedChoice) === undefined ? "" : ` · ${whereItRuns(selectedChoice)}`}</small><strong>{modelLabel(selectedChoice, selectedGroup.label)}</strong></span>
+      <span className="factory-model-picker__monogram" aria-hidden="true"><FactoryIcon name="code" /></span>
+      <span className="factory-model-picker__selection" id={selectionId}>
+        <strong>{modelLabel(selectedChoice, selectedGroup.label)}</strong>
+        <small>{selectedGroup.label}{whereItRuns(selectedChoice) === undefined ? "" : ` · ${whereItRuns(selectedChoice)}`}
+          {observation.runtimeKind !== "ollama-local" && observation.version && ` · v${observation.version}`}
+        </small>
+      </span>
       <span className="factory-model-picker__change">Change <FactoryIcon name="arrowRight" /></span>
     </button>
-    {selectedChoice.observation.runtimeKind !== "ollama-local" && selectedChoice.observation.runtimeKind !== "openrouter-api" && selectedChoice.observation.runtimeKind !== "custom-api" && <ModelMetricsButton label={modelLabel(selectedChoice, selectedGroup.label)}
-      {...(selectedChoice.metrics === undefined ? {} : { metrics: selectedChoice.metrics })}
-      {...(selectedChoice.benchmark === undefined ? {} : { benchmark: selectedChoice.benchmark })}
-      providerSelected={selectedChoice.configuredModel === undefined || selectedChoice.configuredModel === "auto"} />}
-    {open && <SelectionSheet id={sheetId} title="Choose a model" description="Choose a provider, then tap a model. Connect only when you’re ready." onClose={close}>
+    {open && <SelectionSheet id={sheetId} className="factory-model-browser" title="Choose a model" onClose={close}>
       <label className="factory-selection-search"><FactoryIcon name="search" />
         <input type="search" aria-label="Search AI models" placeholder="Search models or providers" value={query} onChange={(event) => setQuery(event.target.value)} />
       </label>
@@ -89,29 +103,37 @@ export function ProviderModelPicker({ groups, selectedChoice, onSelect }: {
             tabIndex={choice.key === tabChoice?.key ? 0 : -1} onFocus={() => setFocusedKey(choice.key)}
             data-sheet-autofocus={choice.key === selectedChoice.key && !choice.disabled ? "" : undefined}
             onClick={() => { onSelect(choice); close(); }}>
-            <span><strong>{modelLabel(choice, group.label)}</strong><small>{choiceStatus(choice, group.label)}</small>
+            <span><strong>{modelLabel(choice, group.label)}</strong>
+              {choiceStatus(choice)}
               {whereItRuns(choice) !== undefined && <small className="factory-model-hosting" data-place={choice.place}>{whereItRuns(choice)}</small>}
               {choice.observation.runtimeKind === "openrouter-api" && <small>{choice.configuredModel}</small>}
-              {!choice.disabled && choice.observation.runtimeKind !== "ollama-local" && choice.observation.runtimeKind !== "openrouter-api" && choice.observation.runtimeKind !== "custom-api" && <ModelBenchmarkBadge {...(choice.benchmark === undefined ? {} : { benchmark: choice.benchmark })}
+              {hasReferenceData(choice) && choice.benchmark !== undefined && <ModelBenchmarkBadge benchmark={choice.benchmark}
                 providerSelected={choice.configuredModel === undefined || choice.configuredModel === "auto"} />}
-              {!choice.disabled && choice.observation.runtimeKind !== "ollama-local" && choice.observation.runtimeKind !== "openrouter-api" && choice.observation.runtimeKind !== "custom-api" && <ModelMetricSummary {...(choice.metrics === undefined ? {} : { metrics: choice.metrics })} />}</span>
+              {hasReferenceData(choice) && choice.metrics !== undefined && <ModelMetricSummary metrics={choice.metrics} />}</span>
             <span className="factory-selection-check" aria-hidden="true">{choice.key === selectedChoice.key ? "✓" : ""}</span>
           </button>)}</div>
         </div>)}
         {visible.length === 0 && <p className="factory-model-picker__empty" role="status">No models match that search. Try another provider or clear your search.</p>}
       </div>
-      <p className="factory-selection-hint">Refresh model lists and manage connections in Settings → Agents.</p>
-      {visible.some((group) => group.choices.some((choice) => choice.observation.runtimeKind !== "openrouter-api" && choice.observation.runtimeKind !== "custom-api")) && <details className="factory-settings__provider-optional"><summary>About model benchmarks</summary><ModelBenchmarkNote /></details>}
+      <p className="factory-selection-hint">Choose a model here, then select Connect to apply your changes.</p>
+      {visibleChoices.some(hasReferenceData) && <details className="factory-settings__provider-optional"><summary>About model benchmarks</summary><ModelBenchmarkNote /></details>}
     </SelectionSheet>}
   </div>;
 }
 
+/** Show public reference scores only for eligible choices with actual data. */
+function hasReferenceData(choice: UnifiedModelChoice): boolean {
+  const { runtimeKind } = choice.observation;
+  return !choice.disabled && runtimeKind !== "ollama-local" && runtimeKind !== "openrouter-api" &&
+    runtimeKind !== "custom-api" && (choice.metrics !== undefined || choice.benchmark !== undefined);
+}
+
 /** Describe discovery separately from a settled, disabled model choice. */
-function choiceStatus(choice: UnifiedModelChoice, provider: string): string {
+function choiceStatus(choice: UnifiedModelChoice) {
   const discovery = runtimeDiscoveryState(choice.observation);
-  if (discovery === "notChecked") return "Not checked yet";
-  if (discovery === "checking") return "Checking installed runtime";
-  return choice.disabled ? "Unavailable for this runtime" : provider;
+  if (discovery === "notChecked") return <small>Not checked yet</small>;
+  if (discovery === "checking") return <small>Checking installed runtime</small>;
+  return choice.disabled ? <small>Unavailable for this runtime</small> : null;
 }
 
 /** Where a choice runs: a user-added endpoint's projected place (ADR-415), or Ollama's Cloud or Local hosting. */

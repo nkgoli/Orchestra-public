@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
 import type { ProviderAccountProjection } from "../core/provider-account.js";
@@ -39,11 +40,13 @@ const EFFORT_LABELS: Readonly<Record<WorkspaceAgentReasoningEffort, string>> = {
 /** Gate the model picker on account loading and supported managed backend observations. */
 export function FactoryManagedRuntimeCards({
   agent,
+  connectSlot = null,
   observations,
   providerAccounts,
   providerAccountStatus = "notConfigured",
   onConnect,
 }: {
+  readonly connectSlot?: HTMLDivElement | null;
   readonly agent: WorkspaceAgent;
   readonly observations: readonly AutonomousCodingAgentReadiness[];
   readonly providerAccounts?: ProviderAccountProjection | undefined;
@@ -70,6 +73,7 @@ export function FactoryManagedRuntimeCards({
     : (
         <ManagedRuntimePicker
           agent={agent}
+          connectSlot={connectSlot}
           observations={managed}
           providerAccounts={providerAccounts}
           providerAccountStatus={providerAccountStatus}
@@ -81,11 +85,13 @@ export function FactoryManagedRuntimeCards({
 /** Maintain the human’s model/preferences draft across refreshed discovery and submit only an explicit Connect action. */
 function ManagedRuntimePicker({
   agent,
+  connectSlot,
   observations,
   providerAccounts,
   providerAccountStatus,
   onConnect,
 }: {
+  readonly connectSlot: HTMLDivElement | null;
   readonly agent: WorkspaceAgent;
   readonly observations: readonly AutonomousCodingAgentReadiness[];
   readonly providerAccounts?: ProviderAccountProjection | undefined;
@@ -240,31 +246,46 @@ function ManagedRuntimePicker({
   const apiAccountState = providerAccounts?.runtimes?.find(({ runtimeKind }) => runtimeKind === "claude-code-cli")?.apiAccount?.state;
   const billingBlocked = supportsBilling && (billing === undefined || (billingKind === "anthropicApi" && apiAccountState === "signedOut"));
 
+  const modelDetail = observation.models?.find(({ id }) => id === configuredModel)?.statusDetail;
+  const showReason = runtimeCannotRun(observation) || Boolean(observation.statusDetail) ||
+    observation.reason !== "authenticated" || observation.runtimeKind === "ollama-local" ||
+    observation.runtimeKind === "github-copilot-cli";
+  // Keep validation with the draft while the action stays visible outside the scrolling settings.
+  const connectButton = (
+    <button
+      type="button"
+      className="factory-runtime-use-model is-primary"
+      disabled={
+        selectedChoice.disabled ||
+        unannouncedPreference ||
+        observation.state !== "available" ||
+        providerAccountsPending ||
+        billingBlocked ||
+        (requiresProviderProfile && boundProviderProfileId === "")
+      }
+      onClick={() => {
+        onConnect(agent, observation, {
+          ...(configuredModel === undefined || configuredModel === ""
+            ? {}
+            : { configuredModel }),
+          ...(supportsEffort && configuredReasoningEffort !== ""
+            ? { configuredReasoningEffort }
+            : {}),
+          ...(supportsSpeed ? { configuredSpeed } : {}),
+          ...(observation.runtimeKind === "codex-cli"
+            ? { experimentalContextManagement: supportsContextManagement && experimentalContextManagement }
+            : {}),
+          ...(requiresProviderProfile ? { providerProfileId: boundProviderProfileId } : {}),
+          ...(billing === undefined ? {} : { billing }),
+        });
+      }}
+    >
+      Connect {agent.name}
+    </button>
+  );
+
   return (
     <article className="factory-runtime-card factory-runtime-picker" data-provider={observation.runtimeKind}>
-      <header className="factory-runtime-card__summary">
-        <div>
-          <strong>AI model</strong>
-          <span className="factory-runtime-card__badge">Managed</span>
-        </div>
-        <span
-          className={`factory-runtime-card__availability${runtimeCannotRun(observation) ? "" : " factory-runtime-card__availability--available"}`}
-        >
-          {runtimeReadinessStatus(observation)}
-        </span>
-      </header>
-      <div className="factory-runtime-card__details">
-        <p>{runtimeReadinessReason(observation)}</p>
-        {observation.models?.find(({ id }) => id === configuredModel)?.statusDetail && (
-          <p>{observation.models.find(({ id }) => id === configuredModel)?.statusDetail}</p>
-        )}
-        {observation.runtimeKind === "ollama-local" && <details><summary>Connection details</summary><p>OpenCode via ACP</p>
-          {observation.version !== undefined && <span>Version {observation.version}</span>}
-        </details>}
-        {observation.runtimeKind !== "ollama-local" && observation.version !== undefined && (
-          <span>Version {observation.version}</span>
-        )}
-      </div>
       <div className="factory-runtime-actions">
         <ProviderModelPicker
           groups={modelGroups}
@@ -275,13 +296,21 @@ function ManagedRuntimePicker({
             setSelectionKey(choice.key);
           }}
         />
+        {(showReason || modelDetail) && (
+          <div className="factory-runtime-card__details">
+            {showReason && <p>{runtimeReadinessReason(observation)}</p>}
+            {modelDetail && <p>{modelDetail}</p>}
+            {observation.runtimeKind === "ollama-local" && <details><summary>Connection details</summary><p>OpenCode via ACP</p>
+              {observation.version !== undefined && <span>Version {observation.version}</span>}
+            </details>}
+          </div>
+        )}
         {supportsEffort && (
           <ChoiceChips label="Effort" accessibleLabel="Agent effort" value={configuredReasoningEffort}
+            hint={modelControls?.defaultReasoningEffort === undefined ? undefined
+              : `Default · ${EFFORT_LABELS[modelControls.defaultReasoningEffort as WorkspaceAgentReasoningEffort] ?? modelControls.defaultReasoningEffort}`}
             options={effortOptions} disabled={observation.state !== "available"}
             onChange={setConfiguredReasoningEffort} />
-        )}
-        {modelControls?.defaultReasoningEffort !== undefined && (
-          <small>Model’s reported default effort: {modelControls.defaultReasoningEffort}.</small>
         )}
         {unrecognizedEfforts.length > 0 && (
           <small>This version cannot set these reported effort options: {unrecognizedEfforts.join(", ")}. Use provider default.</small>
@@ -297,16 +326,15 @@ function ManagedRuntimePicker({
           <small role="status">A saved option was not announced by this model. Choose an announced option or its provider default to connect.</small>
         )}
         {observation.runtimeKind === "codex-cli" && (
-          <div className="factory-runtime-context-preference">
+          <div className="factory-runtime-context-preference" hidden={!supportsContextManagement}>
             <ChoiceChips label="Context management" accessibleLabel="Experimental context management"
               value={supportsContextManagement && experimentalContextManagement ? "experimental" : "off"}
               options={[["off", "Off (default)"], ["experimental", "Experimental"]]}
               disabled={!supportsContextManagement || observation.state !== "available"}
               onChange={(value) => setExperimentalContextManagement(value === "experimental")} />
             <small>
-              Local Astra with eligible ChatGPT Plus, Pro, or Pro Lite sign-in.
-              Not available with API keys. Takes effect in a new agent session;
-              availability is determined by Codex. Not project memory.
+              Codex checks eligibility when a new local Astra session starts. Requires ChatGPT Plus, Pro or Pro Lite sign-in.
+              API keys are unsupported. Project memory stays unchanged.
             </small>
           </div>
         )}
@@ -376,36 +404,7 @@ function ManagedRuntimePicker({
               : "Provider accounts could not be checked."}
           </small>
         )}
-        <button
-          type="button"
-          className="factory-runtime-use-model is-primary"
-          disabled={
-            selectedChoice.disabled ||
-            unannouncedPreference ||
-            observation.state !== "available" ||
-            providerAccountsPending ||
-            billingBlocked ||
-            (requiresProviderProfile && boundProviderProfileId === "")
-          }
-          onClick={() => {
-            onConnect(agent, observation, {
-              ...(configuredModel === undefined || configuredModel === ""
-                ? {}
-                : { configuredModel }),
-              ...(supportsEffort && configuredReasoningEffort !== ""
-                ? { configuredReasoningEffort }
-                : {}),
-              ...(supportsSpeed ? { configuredSpeed } : {}),
-              ...(observation.runtimeKind === "codex-cli"
-                ? { experimentalContextManagement: supportsContextManagement && experimentalContextManagement }
-                : {}),
-              ...(requiresProviderProfile ? { providerProfileId: boundProviderProfileId } : {}),
-              ...(billing === undefined ? {} : { billing }),
-            });
-          }}
-        >
-          Connect {agent.name}
-        </button>
+        {connectSlot ? createPortal(connectButton, connectSlot) : connectButton}
       </div>
     </article>
   );
@@ -470,7 +469,7 @@ function unifiedModelGroups(
       ? localModelOptions(observation.models)
       : runtime === undefined
         ? ["openrouter-api", "custom-api"].includes(observation.runtimeKind) ? [] : [{ value: "", label: "Provider default" }]
-        : runtime.models.filter(({ enabled, available }) => enabled && available !== false).map((model) => ({ value: model.id, label: `${model.label}${model.isDefault ? " (default)" : ""}` }));
+        : runtime.models.filter(({ enabled, available }) => enabled && available !== false).map((model) => ({ value: model.id, label: `${model.label}${model.isDefault && model.id !== "" ? " (default)" : ""}` }));
     const existingModel = agent.configuredModel ?? "";
     const retainExisting =
       agent.runtimeKind === observation.runtimeKind &&
