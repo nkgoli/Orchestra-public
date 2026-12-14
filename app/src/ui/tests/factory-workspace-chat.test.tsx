@@ -1305,6 +1305,8 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
         expect(cssRule(workspaceAppearanceStyles, ".factory-workspace .factory-chat__composer .factory-chat__tools"))
           .toContain("grid-row: 4");
         expect(cssRule(workspaceAppearanceStyles, ".factory-workspace .factory-chat__composer")).not.toContain("min-height");
+        expect(orchestraStyles).toMatch(/\.factory-chat__composer \.agent-mention-composer textarea\s*\{[^}]*field-sizing:\s*content/u);
+        expect(cssRule(orchestraStyles, ".factory-chat__composer textarea")).toContain("max-height: 160px");
 
         const row = cssRule(orchestraStyles, ".team-activity-status__item");
         expect(row).toContain("display: flex");
@@ -2945,6 +2947,8 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     expect(container.querySelector<HTMLButtonElement>(".factory-chat__resume")?.textContent).toBe("Resuming…");
     expect(container.querySelector<HTMLButtonElement>(".factory-chat__resume")?.disabled).toBe(true);
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await (await import("./review-media.cases.js")).checkReviewMedia();
 
   await assertUICase("UI-170/ADR-311 step 4: a phase review plays its Preview from the flyout, without deciding anything", async () => {
     await import("../ChatActionFlyout.js");

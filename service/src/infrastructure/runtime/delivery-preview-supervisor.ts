@@ -50,7 +50,12 @@ interface PreviewScope {
   readonly task?: DeliveryPreviewTaskScope;
 }
 
+/** A human-requested playtest is temporary and never becomes the project's default publication. */
+type ReviewBundle = { readonly root: string; readonly dispose: () => Promise<void> };
+type PrepareReview = () => Promise<ReviewBundle | undefined>;
+
 interface ActiveSession {
+  readonly review?: { readonly bundle: ReviewBundle; readonly prepare: PrepareReview };
   readonly scope: PreviewScope;
   readonly generation: number;
   readonly capability: string;
@@ -195,12 +200,40 @@ export class DeliveryPreviewSupervisor
     );
   }
 
+  /** Prepare a protected snapshot only on a human click. A later launch or stop wins over a slow read. */
+  async startReview(projectId: string, prepare: PrepareReview): Promise<DeliveryPreviewProjection | undefined> {
+    const scope = previewScope(projectId);
+    const before = this.#currentGenerations.get(scope.key);
+    let bundle: ReviewBundle | undefined;
+    try {
+      bundle = await prepare();
+      if (!bundle || before !== this.#currentGenerations.get(scope.key)) return undefined;
+      const result = await this.#startStatic(scope, bundle.root, undefined, "index.html", { bundle, prepare });
+      const current = this.#sessions.get(scope.key);
+      return result.state === "ready" && current?.review?.bundle === bundle ? result : undefined;
+    } catch (error) {
+      const reason = error instanceof Error && /^DELIVERY_PREVIEW_REVIEW_[A-Z_]{1,48}$/u.test(error.message)
+        ? error.message : "DELIVERY_PREVIEW_REVIEW_UNAVAILABLE";
+      await this.#record(scope, "DELIVERY_PREVIEW_FAILED", "failed", reason);
+      return undefined;
+    } finally {
+      if (bundle && this.#sessions.get(scope.key)?.review?.bundle !== bundle) await this.#disposeReview(scope, bundle);
+    }
+  }
+
+  /** Remove the isolated copy after the listener closes, keeping any cleanup error out of project controls. */
+  async #disposeReview(scope: PreviewScope, bundle: ReviewBundle): Promise<void> {
+    try { await bundle.dispose(); }
+    catch { await this.#record(scope, "DELIVERY_PREVIEW_FAILED", "failed", "DELIVERY_PREVIEW_REVIEW_CLEANUP_FAILED"); }
+  }
+
   /** Resolve the selected output, hash the bounded file inventory and probe a capability-protected listener; generation checks suppress stale startup results. */
   async #startStatic(
     scope: PreviewScope,
     sourceRoot?: string,
     relativeRoot?: string,
     declaredEntryPoint = "index.html",
+    review?: ActiveSession["review"],
   ): Promise<DeliveryPreviewProjection> {
     const configuredRoot = await this.#outputRoot(scope, sourceRoot);
     if (configuredRoot === undefined) {
@@ -264,6 +297,7 @@ export class DeliveryPreviewSupervisor
       const running = this.#sessions.get(scope.key);
       if (
         running !== undefined &&
+        review === undefined && running.review === undefined &&
         running.outputRevision === outputRevision &&
         running.descriptor.kind === "staticWeb" &&
         running.descriptor.entryPoint === selected.entryPoint
@@ -306,6 +340,7 @@ export class DeliveryPreviewSupervisor
       });
       const port = await listen(server);
       const startedSession: ActiveSession = {
+        ...(review === undefined ? {} : { review }),
         scope,
         generation,
         capability,
@@ -601,6 +636,8 @@ export class DeliveryPreviewSupervisor
   async restart(projectId: string): Promise<DeliveryPreviewProjection> {
     const scope = previewScope(projectId);
     if (this.#sessions.has(scope.key)) {
+      const review = this.#sessions.get(scope.key)?.review;
+      if (review) return await this.startReview(projectId, review.prepare) ?? this.#observe(scope);
       await this.#stopSession(scope.key, "Restarting the preview session.");
     }
     return await this.start(projectId);
@@ -612,6 +649,7 @@ export class DeliveryPreviewSupervisor
     if (this.#sessions.has(scope.key)) {
       await this.#stopSession(scope.key, "The preview session was stopped.");
     }
+    this.#nextGeneration(scope);
     const current = this.#observe(scope);
     return this.#publish(
       scope,
@@ -689,6 +727,7 @@ export class DeliveryPreviewSupervisor
     this.#sessions.delete(key);
     await closeServer(active.server);
     await active.nodeRuntime?.stop().catch(() => undefined);
+    if (active.review) await this.#disposeReview(active.scope, active.review.bundle);
     if (!this.#isCurrent(key, active.generation)) {
       return;
     }

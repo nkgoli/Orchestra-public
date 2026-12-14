@@ -14,7 +14,7 @@ import { MANAGER_WORKSPACE_INSTRUCTIONS, managerMcpInstructions, managerMcpPromp
 import { MANAGER_FINISHED_TASK_GUIDANCE, MANAGER_HUMAN_SESSION_OVERVIEW_NOTE, MANAGER_RECOVERY_NOTIFICATION_GUIDANCE, MANAGER_RECOVERY_STEP_GUIDANCE,
   MANAGER_REVIEW_GUIDANCE, MANAGER_SETTLED_REQUEST_GUIDANCE, MANAGER_SUBAGENT_UPDATES_GUIDANCE, managerContextOverview,
   managerOverviewStateBytes } from "../../../../dist/application/manager-context-view.js";
-import { MANAGER_FLOW_GUIDANCE } from "../../../../dist/application/manager-plan-view.js";
+import { MANAGER_FLOW_GUIDANCE, MANAGER_PLAN_GUIDANCE } from "../../../../dist/application/manager-plan-view.js";
 import { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS, assertManagerSessionCommand, isManagerMcpRead } from "../../../../dist/application/manager-mcp-commands.js";
 import { adjustableLimits, agentSessionIdentity, isHumanSessionIdentity, wakeUpSessionKind } from "../../../../dist/domain/index.js";
 import { AGENT_READ_COMMANDS, HUMAN_SESSION_TOOL_NAMES } from "../../../../../integrations/acp/runtime-host/agent-session-tools.js";
@@ -406,6 +406,19 @@ export async function verifyContract() {
     }
     assert.deepEqual(await controller.decidePermission(permission("browser_click", "mcp_bundled_playwright")), { outcome: "reject_once" });
     assert.deepEqual(await controller.decidePermission(permission("write", "other_server")), { outcome: "reject_once" });
+  });
+  await assertContractCase("UI-131: the Manager requests an accessible deliverable before asking for phase review", () => {
+    const tools = new Map();
+    registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    const assignment = tools.get("delegate_work").inputSchema.assignments.element;
+    assert.match(assignment.shape.evidenceRequirements.description, /authorized private project Preview playable.*confirm it opens.*exact file paths/u);
+    const submission = tools.get("submit_stage");
+    for (const instructions of [MANAGER_PLAN_GUIDANCE, submission.description]) {
+      assert.match(instructions, /index\.html.*Preview: what to play.*READY.*output\/\w+\.mp4/u);
+    }
+    assert.match(submission.description, /Task previews expire.*Never include Preview URLs.*output\/art\/cover\.png/u);
+    assert.deepEqual(submission.inputSchema.artifacts.parse(["Preview: try jumping", "output/art/cover.png"]),
+      ["Preview: try jumping", "output/art/cover.png"]);
   });
   await assertContractCase("ADR-369/FR-RUNTIME-008/PM-124: Manager exposes bounded exact Task repair as an effect command", async () => {
     const registered = new Map();

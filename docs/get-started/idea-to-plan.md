@@ -15,11 +15,14 @@ A game starts with art direction and a gameplay scene. Video projects use a stor
 
 Open **Progress** to see the current activity, saved stages and team. Select **Watch me work** to open Project Chat. If a question or approval is waiting, choose **Review in Chat**. A timed decision shows its deadline.
 
-Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
+Under **Project stages**, the gold marker shows the current stage. **Saved** means the stage has a saved artifact. **Approved** means the plan was accepted. Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
 
 The scene moves during active work. A question or approval brings it to rest. Only the stage list and work updates show what’s finished. To change the animation for this project, choose a **Scene** or select **Off**. **Default** follows [Settings → Personalization](../reference/settings.md#personalization). With reduced motion enabled, scenes appear as still pictures.
 
-Switch modes on **Progress** at any time while connected. Existing assignments continue. Guided asks the Manager to stop at the next checkpoint. One shot resumes from the saved work and restores the normal review timer. An older review may already be due. A mode switch grants no permission to publish or spend money.
+To switch modes on **Progress**, select the other mode and read what will change. **Preview message** shows exactly what the Manager will receive in Project Chat. Confirm the switch to send it, or choose **Cancel** to keep your mode without sending anything. Existing assignments continue.
+
+- **Guided** asks the Manager to wait at the next checkpoint for your review.
+- **One shot** resumes from saved work and restores the phase review timer. Orchestra may approve an overdue phase immediately. Publishing and spending still require your approval.
 
 ## The four steps
 
@@ -110,7 +113,11 @@ You can also edit the plan yourself: the Plan menus add, rename and delete phase
 
 Once you approve, the Agent files the Tasks of every phase that's ready, and subagents build them. The Code step says, for example, **Building phase 1 of 3**. Follow the work in **View → Work** and the changes in **Code**.
 
-When a phase's work is done, it waits for your review: **Phase 1 of 3 waits for you**. The review shows the Agent's check of what finishes the phase, marking any criterion that's **Not met**. When there's a web app to try, select **Play the Preview** first. Then:
+When a phase is ready, open its result from **Project progress** or the **Phase review** card in Chat. Choose **Play game** to try the game, **Play the Preview** to open a managed web app, or **Watch video** or **View image** to inspect the submitted files in Studio. The screenshots below the result show what the agent checked.
+
+A game with a single submitted static build can open privately from its saved revision. Apps that need a server or a build step need a working project Preview. If you cannot open the result, ask the Manager to provide a playable build or attach the exported files.
+
+Opening the result leaves the decision and any automatic approval time unchanged. Choose **Feedback and approval** from Project progress to return to the review in Chat. Review the checks and any criteria marked **Not met**, then choose one of the following.
 
 - **Approve and continue** to start the phases that waited for this one.
 - **Another round…** and **Send back for another round** to ask for fixes.

@@ -235,6 +235,7 @@ import {
 } from "../../domain/index.js";
 import {
   DeliveryPreviewSupervisor,
+  prepareReviewPreview,
   DesktopControlSupervisor,
   DIAGNOSTIC_SCHEMA_VERSION,
   DiagnosticTraceReader,
@@ -357,6 +358,7 @@ import {
   projectTeamConversations,
   projectGitChangeMessages,
 } from "./project-room.js";
+import { phaseReviewSource } from "./phase-review-source.js";
 import { gitCandidateResults, projectGitChangeProjection, requestGitCandidates, taskUndoImpact } from "./project-git-changes.js";
 import {
   agentActivityProjection,
@@ -10866,6 +10868,29 @@ export async function startSidecar(
       });
       registerDeliveryPreviewRoutes(instance, {
         supervisor: deliveryPreview,
+        // The browser supplies only a decision id. Resolve the submitted Task and immutable revision here.
+        review: (projectId, approvalId) => deliveryPreview.startReview(projectId, async () => {
+          const readSource = async () => {
+            const { events } = await readSnapshotEvents({ projectId, activityLimit: 1 });
+            return phaseReviewSource(events, { tenantId: TENANT_ID, projectId, approvalId, now: now(), sources: projectJiraSources(events) });
+          };
+          const source = await readSource();
+          if (!source) return undefined;
+          const repo = await options.projectGit?.findingsRepository?.(projectId, source);
+          if (!repo || repo.targetRef !== source.commitSha) return undefined;
+          const bundle = await prepareReviewPreview({ repositoryRoot: repo.root, commitSha: source.commitSha,
+            entryPoint: source.entryPoint, limits });
+          // The person may have requested changes or the phase may have advanced during the copy.
+          try {
+            const current = await readSource();
+            if (current?.candidateId === source.candidateId && current.entryPoint === source.entryPoint) return bundle;
+          } catch (error) {
+            await bundle.dispose();
+            throw error;
+          }
+          await bundle.dispose();
+          return undefined;
+        }),
         // ADR-498: the project's running Preview page drawn once for pointing.
         ...(previewSnapshots === undefined ? {} : { snapshot: (projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }) =>
           previewSnapshots.snapshot(projectId, request) }),

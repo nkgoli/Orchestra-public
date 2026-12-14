@@ -25,7 +25,7 @@ function decision(input: ActivityInput) {
   })();
   const deadline = input.paused || input.resuming || input.unavailable || !id ? undefined
     : humanWaitDefaults?.find(d => d.kind === first.kind && d.id === id)?.decidesAt;
-  return { title, detail, deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
+  return { title, detail, review: first.kind === "review" ? first.review : undefined, deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
 }
 
 /** A queued assignment or saved progress line must never start the scene. No polling or project reads. */

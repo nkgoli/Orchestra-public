@@ -103,7 +103,11 @@ bundled Playwright MCP browser. Replacing browser automation enables the chosen 
 When your Task builds something people use in a browser, such as a page, an app or a game, test it
 in this same Task before you submit. No separate test Task is needed unless your Task asks for one.
 
-1. Open it in Playwright. Publish your build as this Task's own Preview with \`--task\`, such as
+1. Open it in Playwright. For an authorized human review of the web build, use the private project
+   Preview. Publish from \`output/\` without \`--task\` when authorized, then inspect, resolve the target and try
+   the reviewed revision there. Leave it READY and report how to play without sharing the URL. If it
+   cannot open, report the blocker. Screenshots and local test servers cannot replace the playable build.
+   For isolated self-checks, publish your build as this Task's own Preview with \`--task\`, such as
    \`orchestra-agent preview publish-static --task --root output\` (or \`publish --task\` for a Node app),
    then get its link with \`orchestra-agent preview target --task --session-generation N\`. Each Task has
    its own, so other Tasks testing at the same time never replace yours, and it never changes the

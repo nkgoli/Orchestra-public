@@ -127,12 +127,9 @@
 /* While the Agent works: the human's words, a drawing taking shape, and the Agent's own progress line. */
 .journey-screen__quote { margin: 0; padding: 10px 14px; border-left: 3px solid var(--o-line-strong); color: var(--o-ink); font-size: 14px;
   line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
-.journey-screen__progress { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--o-ink-muted); font-size: 13px; }
-.journey-screen__progress strong { color: var(--o-ink); }
+.journey-screen__progress { font-size: var(--o-type-ui); overflow-wrap: anywhere; }
 .journey-screen__spinner { flex: 0 0 14px; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid var(--o-line-strong);
   border-top-color: var(--o-accent); border-radius: 50%; animation: journey-spin .8s linear infinite; }
-.journey-screen__activity { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; justify-content: space-between; }
-.journey-screen__progress { flex: 1 1 210px; min-width: 0; overflow-wrap: anywhere; }
 .journey-picture { width: min(420px, 100%); justify-self: center; }
 .journey-picture__line { fill: none; stroke: var(--o-line-strong); stroke-width: 2; }
 .journey-picture__node, .journey-picture__leaf { fill: var(--o-surface); stroke: var(--o-line-strong); stroke-width: 1.5; }

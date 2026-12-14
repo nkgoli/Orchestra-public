@@ -1,0 +1,179 @@
+/* Game dialogue is drawn in the sky. The other scenes keep the centre and
+   projection screen unobstructed with a caption pointing back to the subject. */
+.journey-dialogue {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.journey-dialogue__bubble { min-width: 0; }
+.journey-dialogue__speaker { display: block; color: var(--o-reading-muted); font-size: var(--o-type-ui); }
+.journey-dialogue__speaker > span { display: none; }
+.journey-dialogue[data-speaking="true"] .journey-dialogue__copy h1 {
+  font: 500 var(--o-type-body)/1.45 var(--o-font-text);
+  letter-spacing: normal;
+  text-wrap: pretty;
+  max-width: none;
+  margin: 0;
+}
+.journey-dialogue__speaker + .journey-dialogue__copy p { margin-top: 3px; font-size: var(--o-type-ui); }
+.journey-dialogue .journey-motion {
+  --scene-height: min(clamp(162px, 37cqi, 265px), 63cqi);
+  height: var(--scene-height);
+}
+.journey-dialogue[data-speaking="false"] .journey-motion { margin-bottom: 12px; }
+
+/* A hidden or unavailable drawing surface falls back to a compact text update. */
+@media (forced-colors: none) {
+  .journey-dialogue[data-speaking="true"]:has(.journey-motion:not([hidden])) {
+    --ink: #edf1ff;
+    --accent: #8be5ff;
+    --paper: #1c1c41;
+    --edge: #9891df;
+    --tip: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    isolation: isolate;
+    &:has([data-scene="cinema"]) {
+      --ink: #fff4db;
+      --accent: #ffcb7e;
+      --paper: #233337;
+      --edge: #be935e;
+      --tip: 10.2cqi;
+    }
+    .journey-dialogue__slot {
+      position: relative;
+      align-self: stretch;
+      display: flex;
+      justify-content: center;
+      padding: 14px 3cqi 2px;
+    }
+    &:has([data-scene="cinema"]) .journey-dialogue__slot { justify-content: flex-start; }
+    .journey-dialogue__bubble {
+      background: var(--paper);
+      color: var(--ink);
+      border: 1px solid var(--edge);
+      border-radius: 15px;
+      padding: 9px 16px 11px;
+      width: fit-content;
+      max-width: min(100%, 64ch);
+      box-sizing: border-box;
+      box-shadow: 0 3px 0 color-mix(in srgb, var(--edge) 24%, transparent);
+      font: 500 14px/1.4 var(--o-font-text);
+    }
+    .journey-dialogue__speaker {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 3px;
+      color: var(--accent);
+      font: 700 12px/1.3 var(--o-font-text);
+      letter-spacing: .035em;
+    }
+    .journey-dialogue__speaker::before {
+      content: "";
+      width: 11px;
+      height: 11px;
+      flex: none;
+      background: currentColor;
+      clip-path: polygon(50% 0, 65% 35%, 100% 50%, 65% 65%, 50% 100%, 35% 65%, 0 50%, 35% 35%);
+    }
+    .journey-dialogue__speaker + .journey-dialogue__copy {
+      display: block;
+      max-height: 9em;
+      overflow: auto;
+    }
+    & .journey-dialogue__speaker + .journey-dialogue__copy h1 {
+      font: inherit;
+      color: inherit;
+      letter-spacing: normal;
+      text-wrap: pretty;
+      margin: 0;
+      max-width: none;
+    }
+    .journey-dialogue__speaker + .journey-dialogue__copy p {
+      color: var(--ink);
+      opacity: .85;
+    }
+    .journey-dialogue__speaker::after {
+      content: "";
+      position: absolute;
+      left: var(--tip);
+      top: 8px;
+      width: 13px;
+      height: 13px;
+      background: var(--paper);
+      border: 1px solid var(--edge);
+      border-width: 1px 0 0 1px;
+      transform: translateX(-50%) rotate(45deg);
+    }
+
+    /* The fox stays at 40% across the pane. Its highest jump reaches 42% down.
+       Allow long messages to add sky above the artwork instead of covering the jump. */
+    &:has([data-scene="courier"]) {
+      --ink: #292044;
+      --paper: #fff5d8;
+      --accent: #ffd37e;
+      --edge: #281b47;
+      background: #131642;
+      border-radius: var(--welcome-radius, 12px);
+      overflow: hidden;
+    }
+    .journey-motion[data-scene="courier"] {
+      order: 1;
+      margin-top: calc(var(--scene-height) * -.40);
+      border-radius: 0;
+    }
+    &:has([data-scene="courier"]) .journey-dialogue__slot {
+      min-height: min(106px, 14.8cqi);
+      box-sizing: border-box;
+      align-items: flex-end;
+      padding: 30px 35cqi 21px 4cqi;
+      z-index: 1;
+    }
+    &:has([data-scene="courier"]) .journey-dialogue__bubble {
+      min-width: min(100%, 10rem);
+      padding: 0 13px 9px;
+      border: 0;
+      border-radius: 0;
+      box-shadow:
+        0 -3px var(--paper), 0 3px #edc69c, 3px 0 var(--paper), -3px 0 var(--paper),
+        0 -6px var(--edge), 0 6px var(--edge), 6px 0 var(--edge), -6px 0 var(--edge),
+        3px 3px var(--edge), -3px 3px var(--edge), 3px -3px var(--edge), -3px -3px var(--edge);
+    }
+    &:has([data-scene="courier"]) .journey-dialogue__speaker {
+      width: fit-content;
+      background: var(--edge);
+      color: #ffda8c;
+      padding: 3px 8px;
+      margin: -15px 0 6px -4px;
+      font: 700 12px/1.25 var(--o-font-mono);
+      box-shadow: -2px 0 var(--edge), 2px 0 var(--edge);
+    }
+    &:has([data-scene="courier"]) .journey-dialogue__speaker::before {
+      background: var(--accent);
+      clip-path: polygon(40% 0,60% 0,60% 30%,70% 30%,70% 40%,100% 40%,100% 60%,70% 60%,70% 70%,60% 70%,60% 100%,40% 100%,40% 70%,30% 70%,30% 60%,0 60%,0 40%,30% 40%,30% 30%,40% 30%);
+    }
+    &:has([data-scene="courier"]) .journey-dialogue__speaker::after {
+      top: auto;
+      left: 40%;
+      bottom: 2px;
+      border: 0;
+      width: 24px;
+      height: 20px;
+      transform: translateX(-50%);
+      background: linear-gradient(to right, var(--edge) 3px, var(--paper) 3px);
+      clip-path: polygon(0 0, 100% 0, 100% 4px, 82% 4px, 82% 8px, 65% 8px, 65% 12px, 48% 12px, 48% 16px, 28% 16px, 28% 100%, 0 100%);
+      filter: drop-shadow(3px 3px 0 var(--edge));
+    }
+
+    @container (max-width: 590px) {
+      .journey-motion[data-scene="courier"] {
+        margin-top: calc(var(--scene-height) * -.10);
+      }
+      &:has([data-scene="courier"]) .journey-dialogue__slot {
+        padding-inline: 5cqi;
+      }
+    }
+  }
+}

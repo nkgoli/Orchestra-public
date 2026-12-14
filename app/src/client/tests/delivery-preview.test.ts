@@ -52,6 +52,10 @@ it("UI-157/NFR-MNT-001: delivery-preview scenario", async () => {
         await expect(client.observe("project:one")).resolves.toEqual(ready);
         await expect(client.start("project:one")).resolves.toEqual(ready);
 
+        await expect(client.review("project:one", "approval:stage")).resolves.toEqual(ready);
+        expect(String(fetchPort.mock.calls[2]?.[0])).toContain("/phase5/delivery-preview/review");
+        expect(fetchPort.mock.calls[2]?.[1]?.body).toBe(JSON.stringify({ projectId: "project:one", approvalId: "approval:stage" }));
+
         const observed = fetchPort.mock.calls[0];
         expect(String(observed?.[0])).toContain(
           "/phase5/delivery-preview?projectId=project%3Aone",

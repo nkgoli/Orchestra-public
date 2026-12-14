@@ -268,3 +268,4 @@ export { FileGeneratedChatImageStore } from "./generated-chat-image-store.js";
 export { generateImageOnce } from "./image-generation-operation.js";
 export { providerVerificationExitCode, providerVerificationFailure } from "./provider-verification.js";
 export { OpenRouterModelCatalog } from "./openrouter-model-catalog.js";
+export { prepareReviewPreview } from "./review-preview.js";

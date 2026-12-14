@@ -821,12 +821,16 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
   const canSubmit = communicationReady && !sending && !uploadingAttachments && !attachmentsInvalid &&
     !blockedReply && !staleMention && hasDraft;
 
+  // Native field sizing grows and shrinks during normal layout, including when the panel changes width.
+  // Resetting height and reading scrollHeight would force layout on every keystroke.
+  const [nativeSizing] = useState(() => globalThis.CSS?.supports?.("field-sizing", "content") === true);
+  const fallbackDraft = nativeSizing ? undefined : draft;
   useEffect(() => {
     const input = composerInput.current;
-    if (input === null) return;
+    if (input === null || fallbackDraft === undefined) return;
     input.style.height = "0px";
     input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
-  }, [draft]);
+  }, [composerInput, fallbackDraft]);
   return (
           <form
           className={

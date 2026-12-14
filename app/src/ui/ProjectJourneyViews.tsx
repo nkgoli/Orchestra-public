@@ -10,7 +10,7 @@ import { JOURNEY_MOODS, type JourneyFeel, type JourneyLook, type JourneyMark, ty
 import { inferJourneyKind, isScreenProject, journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import { journeyActivity, type ActivityInput } from "./journey-activity.js";
-import { useJourneyMotion } from "./JourneyMotion.js";
+import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import "./project-journey.css";
 
 const DesignTemplatePicker = lazy(() => import("./DesignTemplatePicker.js"));
@@ -429,14 +429,11 @@ function JourneyWorking({ kind, activity, projectKind = "app", agentName, progre
     <p className="journey-screen__eyebrow">{kind === "tree" ? `Step 3 · ${stages[3]}` : STEP_NUMBERS[kind]}</p>
     <h1 id="journey-title">{title}</h1>
     {quote !== undefined && <blockquote className="journey-screen__quote">{quote}</blockquote>}
-    {picture}
-    <div className="journey-screen__activity">
-      <p className="journey-screen__progress" role="status" aria-live="polite">
-        <span><strong>{working ? owner?.entry.agent.name ?? agentName : agentName}</strong> · {status}</span>
-      </p>
-      {picker}
-    </div>
+    <JourneyDialogue guided picture={picture} speaker={working ? owner?.entry.agent.name ?? agentName : undefined}>
+      {status}
+    </JourneyDialogue>
     <div className="journey-screen__actions">
+      {picker}
       <button type="button" className="journey-screen__secondary" onClick={onOpenChat}>Open the chat</button>
       {words.skip !== undefined && <button type="button" className="journey-screen__secondary" onClick={onSkip}>{words.skip}</button>}
     </div>

@@ -1,0 +1,58 @@
+/* Keep media controls visible above the phase evidence. The flyout owns scrolling and focus rings. */
+.phase-media {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: none;
+  gap: 5px;
+  min-width: 0;
+}
+.phase-media__file {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 7px 12px;
+  background: var(--o-surface);
+  border: 1px solid var(--o-reading-line);
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--o-reading-ink);
+  cursor: pointer;
+}
+.phase-media__file > svg:first-child { color: var(--o-accent); }
+.phase-media__file:hover {
+  border-color: var(--o-line-strong);
+  background: var(--o-reading-selected);
+}
+.phase-media__path {
+  overflow: hidden;
+  font-size: var(--o-type-caption);
+  font-weight: 400;
+  color: var(--o-reading-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.phase-media__pages {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 6px;
+  font-size: var(--o-type-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--o-reading-muted);
+}
+.phase-media__pages button {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--o-reading-ink);
+  cursor: pointer;
+}
+.phase-media__pages button:disabled { opacity: 0.4; cursor: default; }
+.phase-media__pages button:hover:enabled { background: var(--o-reading-selected); }

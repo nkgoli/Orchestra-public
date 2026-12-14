@@ -1,5 +1,8 @@
 // Verifies the project delivery summary projected by the composed sidecar.
 import assert from "node:assert/strict";
+import { REQUEST_UNDO_AGGREGATE_TYPE, REQUEST_UNDO_EVENT_SCHEMA } from "../../../../dist/application/index.js";
+import { blankProjectPlan, createWorkItem, PROJECT_PLAN_AGGREGATE_TYPE, PROJECT_PLAN_EVENT_SCHEMA } from "../../../../dist/domain/index.js";
+import { phaseReviewSource } from "../../../../dist/composition/sidecar/phase-review-source.js";
 import { projectDeliverySummary, projectOutputTaskIds, projectSubmittedOutputSummaries } from "../../../../dist/composition/sidecar/project-delivery-summary.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
@@ -35,6 +38,50 @@ export async function verifyContract() {
       submittedAt,
     };
   }
+  await assertContractCase("UI-131/FR-GIT-001: play only the exact submitted build of a live phase review", () => {
+    const tenantId = "local", projectId = "pond", approvalId = "review", workItemId = "task-play";
+    const sealedAt = "2026-12-14T07:54:38.000Z", submittedAt = "2026-12-14T07:54:39.000Z", now = "2026-12-14T07:56:14.000Z";
+    const actor = { kind: "agent", id: "builder", agentAttemptId: "attempt-1" };
+    const event = (type, id, schema, payload) => ({ projectFeed: { projectId, position: "1" }, tenantId,
+      actor, recordedAt: sealedAt, aggregate: { type, id, sequence: 1 }, schema, payload });
+    const summary = { projectId, repositoryId: "local-root", repositoryGeneration: 1 };
+    const binding = event("project_workspace", projectId, "orchestra.projectWorkspace.bound.v1", { summary });
+    const candidateId = "git-candidate:1", commitSha = "a".repeat(40);
+    const candidate = { ...summary, candidateId, workItemId, commitSha, sealedAt, agentId: actor.id, attemptId: actor.agentAttemptId };
+    const seal = event("project_git_candidate", candidateId, "orchestra.projectGit.candidateSealed.v1", { candidate });
+    const delivered = { ...submission("submitted", submittedAt), summaryRef: "summary:Built", submittedBy: actor, artifactRefs: ["artifact:git-candidate:" + candidateId] };
+    const state = { ...createWorkItem({ id: workItemId, key: "TASK-1", tenantId, projectId, workspaceId: "workspace",
+      titleRef: "title:Play", descriptionRef: "description:Build a game", kind: "implementation", priority: "P1",
+      readyPolicyVersionId: "ready", donePolicyVersionId: "done", classification: ["internal"],
+      aclSnapshotId: "acl", retentionPolicyId: "retention", originRef: "fixture" }).state, lifecycle: "CLOSED", submissions: [delivered] };
+    const request = { requestId: "request", title: "Build", stageId: "phase-0", filedAt: sealedAt };
+    const plan = { ...blankProjectPlan(projectId), tenantId, version: 1 };
+    const select = (artifacts, overrides = {}, more = [], sealed = seal) => {
+      const review = { approvalId, stageId: request.stageId, submittedAt: now, criteria: [], artifacts };
+      const current = event(PROJECT_PLAN_AGGREGATE_TYPE, "plan", PROJECT_PLAN_EVENT_SCHEMA, { state: { ...plan, reviews: [review] } });
+      return phaseReviewSource([binding, sealed, current, ...more], { tenantId, projectId, approvalId, now, sources: [{ state, request }], ...overrides });
+    };
+    for (const path of ["index.html", "./index.html", "dist/index.html", "build/index.html", "public/index.html"]) {
+      assert.deepEqual(select(["README.md", path, "Designs/pond"]), { workItemId, candidateId, commitSha, entryPoint: path.replace(/^\.\//u, "") });
+    }
+    for (const paths of [["Index.html"], ["a/index.html"], ["../index.html"], ["dist/index.html", "index.html"], ["picture.png"]]) {
+      assert.equal(select(paths), undefined);
+    }
+    for (const override of [{ approvalId: "old" }, { tenantId: "other" }, { projectId: "other" },
+      { sources: [{ state, request: { ...request, stageId: "other" } }] },
+      { sources: [{ request, state: { ...state, lifecycle: "IN_PROGRESS" } }] },
+      { sources: [{ request, state: { ...state, submissions: [delivered, { ...delivered, artifactRefs: [] }] } }] },
+      { sources: [{ request, state: { ...state, submissions: [{ ...delivered, submittedBy: { ...actor, agentAttemptId: "other" } }] } }] },
+      { sources: [{ request, state }, { request, state: { ...state, id: "second", key: "TASK-2" } }] }]) {
+      assert.equal(select(["index.html"], override), undefined);
+    }
+    const later = "2026-12-14T08:03:00.000Z";
+    assert.equal(select(["index.html"], {}, [], { ...seal, payload: { candidate: { ...candidate, sealedAt: later } } }), undefined);
+    const returned = event(PROJECT_PLAN_AGGREGATE_TYPE, "plan", PROJECT_PLAN_EVENT_SCHEMA, { state: { ...plan, version: 2, reviews: [] } });
+    const undo = event(REQUEST_UNDO_AGGREGATE_TYPE, "undo", REQUEST_UNDO_EVENT_SCHEMA, { snapshot: {
+      phase: "completed", operation: { projectId, candidates: [{ candidateId }] }, commitSha: "b".repeat(40) } });
+    for (const change of [returned, undo]) assert.equal(select(["index.html"], {}, [change]), undefined);
+  });
   await assertContractCase("P10OUTSEAL-01/UI-169: Task cards preserve exact submissions and refuse ambiguous legacy linkage", () => {
     const old = submission("old", "2026-09-12T01:00:00Z"), latest = submission("new", "2026-09-12T02:00:00Z");
     const base = { workItemId: "task-1", outputRevision: "a".repeat(64), agentId: "agent-1", files: ["result.csv"], fileCount: 1 };

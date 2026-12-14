@@ -51,6 +51,8 @@ export interface DeliveryPreviewClientPort {
     signal?: AbortSignal,
   ): Promise<DeliveryPreviewProjection>;
   start(projectId: string): Promise<DeliveryPreviewProjection>;
+  /** Open only the submitted web bundle of the named pending phase review. */
+  review?(projectId: string, approvalId: string): Promise<DeliveryPreviewProjection>;
   restart(projectId: string): Promise<DeliveryPreviewProjection>;
   stop(projectId: string): Promise<DeliveryPreviewProjection>;
   /** ADR-498: the running page at the pane's size and the path the WebView shows, drawn once with the elements a person can point at. */

@@ -1,0 +1,46 @@
+/* Keep the submitted result distinct from check evidence and from approval. */
+.phase-results {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.journey-overview .phase-results { margin-top: 14px; }
+.phase-results__preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.phase-results .phase-results__preview p,
+.phase-results .phase-results__notice {
+  margin: 0;
+  color: var(--o-reading-muted);
+  font: 500 var(--o-type-ui)/1.4 var(--o-font-text);
+}
+.phase-results .phase-results__preview p { flex: 1 1 180px; }
+.phase-results .phase-results__preview p[role="alert"],
+.phase-results .phase-results__notice { color: var(--o-warning); }
+.phase-results .phase-results__preview button.phase-results__play {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  justify-content: center;
+  padding: 9px 17px;
+  min-height: 40px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: 650 var(--o-type-ui)/1.35 var(--o-font-text);
+  color: var(--o-surface);
+  background: var(--o-ink);
+  cursor: pointer;
+}
+.phase-results__preview .phase-results__play:hover { filter: brightness(1.25); }
+.phase-results__preview .phase-results__play:disabled { opacity: .65; cursor: progress; }
+.phase-results button:focus-visible { outline: 2px solid var(--o-accent); outline-offset: 2px; }
+.phase-results .phase-media__file { display: grid; text-align: left; }
+.phase-results .action-flyout__link { padding: 0; text-decoration: underline; text-underline-offset: 2px; }
+@media (forced-colors: active) {
+  .phase-results .phase-results__preview button.phase-results__play { border-color: ButtonText; }
+}

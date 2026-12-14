@@ -5,7 +5,11 @@ import { expect, vi } from "vitest";
 import type { AgentActivityTask, AgentLiveStreamEntry } from "../../core/agent-activity.js";
 import type { permissionTool } from "../tool-permission-activity.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import { PhaseReviewAccess } from "../phase-review-access.js";
+import { OpenAssetReview } from "../CanvasModePanes.js";
+import { ChatActionFlyout } from "../ChatActionFlyout.js";
 import { JourneyOverview } from "../JourneyOverview.js";
+import { changeModeWords } from "../journey-requests.js";
 import type { ProjectJourneyInput } from "../use-project-journey.js";
 
 type Props = ComponentProps<typeof JourneyOverview>;
@@ -83,12 +87,22 @@ export async function verifyJourneyOverview(): Promise<void> {
     try {
       await render({});
       expect(scene()).toBe("courier");
+      const cards = container.querySelector<HTMLOListElement>(".journey-overview__stages")!;
+      expect(cards.dataset.kind).toBe("game");
+      expect(cards.dataset.motion).toBe("true");
+      expect(cards.querySelectorAll('.journey-stage__scene[aria-hidden="true"]')).toHaveLength(4);
+      expect(cards.querySelector('[aria-current="step"]')).toBe(button("Art direction"));
+      expect(button("Art direction").textContent).toContain("Saved · v2");
+      expect(button("Build plan").disabled).toBe(true);
       for (const kind of ["app", "research", "model", "website", undefined] as const) {
         await render({ projectKind: kind });
         expect(scene()).toBe("brain");
       }
       await render({ projectKind: "video" });
       expect(scene()).toBe("cinema");
+      expect(cards.dataset.kind).toBe("video");
+      await click("Final cut");
+      expect(props.onOpen).toHaveBeenCalledWith("work");
       await choose("courier");
       await render({ input: project(2, "running", { projectId: "other" }) });
       expect(scene()).toBe("cinema");
@@ -104,6 +118,8 @@ export async function verifyJourneyOverview(): Promise<void> {
       expect(scene()).toBe("cinema");
       await choose("off");
       expect(scene()).toBeUndefined();
+      expect(container.querySelector(".journey-overview__stages")?.getAttribute("data-motion")).toBe("false");
+      expect(button("Storyboard").disabled).toBe(false);
       await choose("inherit");
       expect(localStorage.getItem("orchestra.journeyMotion.v1.project.p")).toBeNull();
       expect(props.onMode).not.toHaveBeenCalled();
@@ -135,6 +151,10 @@ export async function verifyJourneyOverview(): Promise<void> {
     await show(reading);
     const current = canvas();
     expect(current?.dataset.motion).toBe("tools");
+    const dialogue = container.querySelector('.journey-dialogue[data-speaking="true"] [role="status"]')!;
+    expect(dialogue.querySelector("strong")?.textContent).toContain("Pixel");
+    expect(dialogue.querySelector("h1")?.textContent).toBe(task.title);
+    expect(dialogue.querySelector("p")?.textContent).toBe("Reading project files");
     await show(reading, "2026-12-10T11:00:00Z");
     expect(canvas()).toBe(current);
     expect(canvas()?.dataset.motion).toBe("active");
@@ -174,10 +194,19 @@ export async function verifyJourneyOverview(): Promise<void> {
             activeTaskCount: 0, tasks: [], narrative: [], narrativeTruncated: false, liveStream: [entry], liveStreamTruncated: false }] },
       } } });
     const canvas = () => container.querySelector("canvas");
+    const progress = "I’ll map the pond and design the gameplay scene before I submit the plan.";
+    await render({ progress });
     await show({ ...tool, committedAt: "2026-12-10T11:59:59Z" });
     expect(canvas()?.dataset.motion).toBe("active");
+    const dialogue = container.querySelector('.journey-dialogue[data-speaking="true"] [role="status"]')!;
+    expect(dialogue.querySelector("strong")?.textContent).toContain("Maya");
+    expect(dialogue.querySelector("h1")?.textContent).toBe(progress);
+    expect(dialogue.querySelector("p")).toBeNull();
+    expect(container.textContent?.split(progress)).toHaveLength(2);
     await show(tool);
     expect(canvas()?.dataset.motion).toBe("tools");
+    await render({ projectKind: "video" });
+    expect(container.querySelector(".journey-dialogue [role=status]")).toBe(dialogue);
     await show({ ...tool, status: "succeeded", toolGroupId: tool.streamId,
       toolGroup: { summary: "Two tools", toolCount: 2, failedCount: 0, runningCount: 1 } });
     expect(canvas()?.dataset.motion).toBe("tools");
@@ -193,6 +222,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     const { props, render } = mount(project(2, "queued"));
     await render({});
     expect(container.querySelector("h1")?.textContent).toBe("Waiting to start");
+    expect(container.querySelector(".journey-overview__stages")?.getAttribute("data-motion")).toBe("false");
     expect(container.querySelector('[data-working="true"]')).toBeNull();
     expect(container.textContent).toContain("Pixel");
     expect(container.textContent).toContain("Queued");
@@ -215,6 +245,48 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(props.onFeedback).not.toHaveBeenCalled();
   }, fixtures);
 
+  await assertUICase("UI-157: the Manager receives a mode request only after explicit confirmation", async () => {
+    const { props, render } = mount(project());
+    await render({});
+    const sheet = () => container.querySelector<HTMLDialogElement>("dialog.journey-mode-confirm[open]");
+    await click("One shot");
+    expect(sheet()).toBeNull();
+    button("Guided").focus();
+    await click("Guided");
+    expect(button("One shot").getAttribute("aria-pressed")).toBe("true");
+    expect(sheet()?.textContent).toContain("safe checkpoint");
+    expect(sheet()?.querySelector('[role="note"]')).toBeNull();
+    expect(sheet()?.textContent).toContain("Project Chat");
+    expect(sheet()?.querySelector("details p")?.textContent).toBe(changeModeWords("guided"));
+    expect(document.activeElement).toBe(button("Cancel"));
+    await click("Cancel");
+    expect(sheet()).toBeNull();
+    expect(document.activeElement).toBe(button("Guided"));
+
+    await click("Guided");
+    await act(async () => { sheet()!.dispatchEvent(new Event("cancel", { cancelable: true })); });
+    expect(sheet()).toBeNull();
+    await click("Guided");
+    await render({ input: project(2, "running", { unavailable: true }) });
+    await render({ input: project() });
+    expect(sheet()).toBeNull();
+    await click("Guided");
+    await render({ input: project(2, "running", { projectId: "other" }) });
+    expect(sheet()).toBeNull();
+    await click("Guided");
+    await render({ mode: "guided" });
+    expect(sheet()).toBeNull();
+    await click("One shot");
+    expect(sheet()?.textContent).toContain("Publishing and spending still require your approval");
+    expect(sheet()?.querySelector('[role="note"]')?.textContent).toContain("approve an overdue phase immediately");
+    expect(sheet()?.querySelector("details p")?.textContent).toBe(changeModeWords("oneShot"));
+    expect(props.onMode).not.toHaveBeenCalled();
+    await click("Switch to One shot");
+    expect(sheet()).toBeNull();
+    expect(props.onMode).toHaveBeenCalledExactlyOnceWith("oneShot");
+    expect(button("Guided").getAttribute("aria-pressed")).toBe("true");
+  }, fixtures);
+
   await assertUICase("UI-157: Guided opens an upcoming step, while older projects have no assumed choice", async () => {
     const { props, render } = mount(project());
     await render({});
@@ -223,6 +295,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     await click("Artifacts");
     expect(button("Build plan").disabled).toBe(true);
     await click("Guided");
+    await click("Switch to Guided");
     expect(props.onMode).toHaveBeenCalledWith("guided");
     await render({ mode: "guided" });
     await click("Build plan");
@@ -231,10 +304,60 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.querySelector('[aria-pressed="true"]')).toBeNull();
     expect(button("Design").disabled).toBe(false);
     await click("One shot");
+    expect(props.onMode).toHaveBeenCalledTimes(1);
+    await click("Switch to One shot");
     expect(props.onMode).toHaveBeenLastCalledWith("oneShot");
     await render({ mode: "oneShot", projectKind: undefined });
     expect(button("Design").disabled).toBe(false);
     expect(container.textContent).not.toContain("Art direction");
+  }, fixtures);
+
+  await assertUICase("UI-159/UI-170: Progress and Chat play the submitted game without answering the review", async () => {
+    const input = project();
+    const review = { stageId: "pond", approvalId: "approval:current", submittedAt: "2026-12-10T12:00:00Z",
+      summary: "Try the pond", artifacts: ["README.md", "index.html", "Designs/pond"], criteria: [] };
+    const plan = { review, phases: [{ id: "pond", title: "Playtest", number: 1, nodes: [{ workItemId: "fish" }] }] };
+    const { props } = mount({ ...input, projection: { ...input.projection,
+      workHierarchy: { ...input.projection.workHierarchy, plan } } as never });
+    const openPreview = vi.fn(), decide = vi.fn(), open = vi.fn();
+    const client = { review: vi.fn().mockResolvedValue({ state: "ready" }), observe: vi.fn(), start: vi.fn() };
+    const file = (workItemId: string, submissionId: string) => ({
+      output: { workItemId, submissionId, outputRevision: "a".repeat(64) }, title: workItemId,
+      files: ["pond.mp4", "poster.png"], summary: "", fileCount: 2,
+    });
+    const access = { client: client as never, openPreview, game: true, projectId: "p", openFile: vi.fn(),
+      deliveries: [file("fish", "old"), file("unrelated", "other"), file("fish", "latest")] };
+    const render = (chat: boolean) => act(async () => root.render(
+      <PhaseReviewAccess.Provider value={access}><OpenAssetReview.Provider value={open}>
+        {chat ? <ChatActionFlyout agents={[]} plan={plan as never} onPlanDecision={decide} /> : <JourneyOverview {...props} />}
+      </OpenAssetReview.Provider></PhaseReviewAccess.Provider>));
+    for (const chat of [false, true]) {
+      await render(chat);
+      expect(client.review).not.toHaveBeenCalled();
+      await click("Play game");
+      expect(client.review).toHaveBeenCalledWith("p", "approval:current");
+      expect(openPreview).toHaveBeenCalledTimes(1);
+      expect(client.start).not.toHaveBeenCalled();
+      expect(client.observe).not.toHaveBeenCalled();
+      await click("Watch video");
+      expect(open).toHaveBeenCalledWith({ ...file("fish", "latest").output, path: "pond.mp4" });
+      await click("View image");
+      expect(open).toHaveBeenLastCalledWith({ ...file("fish", "latest").output, path: "poster.png" });
+      expect(container.querySelectorAll(".phase-media__file")).toHaveLength(2);
+      client.review.mockRejectedValueOnce(new Error("expired"));
+      await click("Play game");
+      expect(container.textContent).toContain("The build couldn’t open");
+      expect(openPreview).toHaveBeenCalledTimes(1);
+      expect(decide).not.toHaveBeenCalled();
+      expect(props.onFeedback).not.toHaveBeenCalled();
+      client.review.mockClear();
+      openPreview.mockClear();
+    }
+    review.artifacts = ["https://example.org/index.html", "../index.html", "output/missing.mp4"];
+    await render(true);
+    expect(container.querySelector(".phase-results__play")).toBeNull();
+    expect(container.querySelector(".phase-media__file")).toBeNull();
+    expect(container.textContent).toContain("Some media isn’t available");
   }, fixtures);
 
   await assertUICase("UI-157: questions lead to Chat, never an implicit decision", async () => {
@@ -265,14 +388,21 @@ export async function verifyJourneyOverview(): Promise<void> {
 
   await assertUICase("UI-157: feedback keeps the revision being reviewed and survives an unconfirmed send", async () => {
     const { props, render } = mount(project());
-    await render({ busy: true });
+    const input = props.input;
+    const readActivity = vi.fn(() => input.projection.agentActivity);
+    await render({ busy: true, input: { ...input, projection: { ...input.projection,
+      get agentActivity() { return readActivity()!; },
+    } } });
+    expect(readActivity).toHaveBeenCalled();
     vi.mocked(props.onFeedback).mockResolvedValueOnce(false);
     await click("Give feedback");
+    readActivity.mockClear();
     const field = container.querySelector("textarea")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Make it gold.");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    expect(readActivity).not.toHaveBeenCalled();
     await render({ input: project(3) });
     expect(container.textContent).toContain("changed while you were writing");
     await click("Send feedback");

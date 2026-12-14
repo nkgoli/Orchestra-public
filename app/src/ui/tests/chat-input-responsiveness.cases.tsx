@@ -41,7 +41,7 @@ function press(input: HTMLTextAreaElement, key: string, options: KeyboardEventIn
 }
 
 /** Keep the hook at workspace level, as production does, rather than testing only an already-isolated textarea. */
-function fixture(initialEntries: readonly MessageEntry[]) {
+function fixture(initialEntries: readonly MessageEntry[], nativeSizing = false) {
   let container: HTMLDivElement;
   let root: Root;
   let composer: ReturnType<typeof useHumanChatComposer>;
@@ -68,6 +68,8 @@ function fixture(initialEntries: readonly MessageEntry[]) {
     hooks: {
       before: [async () => {
         vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+        vi.stubGlobal("CSS", { supports: (property: string, value: string) =>
+          nativeSizing && property === "field-sizing" && value === "content" });
         container = document.createElement("div"); document.body.append(container); root = createRoot(container);
         await render();
       }],
@@ -87,9 +89,11 @@ function fixture(initialEntries: readonly MessageEntry[]) {
 export async function verifyChatInputResponsivenessContract(): Promise<void> {
   let transcriptReads = 0;
   const entries = Array.from({ length: 200 }, (_, index) => savedMessage(index, () => { transcriptReads++; }));
-  const performance = fixture(entries);
+  const performance = fixture(entries, true);
   await assertUICase("NFR-PERF-001/UI-169: 32 real composer edits do not rerender the workspace or 200 unchanged messages", async () => {
     const input = performance.input();
+    const measure = vi.fn(() => 66);
+    Object.defineProperty(input, "scrollHeight", { configurable: true, get: measure });
     expect(transcriptReads, "the getter observes the initially rendered transcript").toBeGreaterThan(0);
     transcriptReads = 0; performance.resetWorkspaceRenders();
     await act(async () => { inputText(input, "Ready "); });
@@ -102,7 +106,21 @@ export async function verifyChatInputResponsivenessContract(): Promise<void> {
     expect(performance.composer().draft).toBe(`Ready ${suffix}`);
     expect({ workspaceRenders: performance.workspaceRenders(), transcriptReads }).toEqual({ workspaceRenders: 0, transcriptReads: 0 });
     expect(performance.sendMessage).not.toHaveBeenCalled();
+    expect(measure).not.toHaveBeenCalled();
+    expect(input.style.height).toBe("");
   }, performance.hooks);
+
+  const legacy = fixture([]);
+  await assertUICase("UI-169: older WebViews can still grow, scroll and shrink a multiline draft", async () => {
+    const input = legacy.input();
+    const measure = vi.fn().mockReturnValueOnce(225).mockReturnValueOnce(44);
+    Object.defineProperty(input, "scrollHeight", { configurable: true, get: measure });
+    await act(async () => { inputText(input, "One line\n".repeat(10)); });
+    expect(input.style.height).toBe("160px");
+    await act(async () => { inputText(input, "One line"); });
+    expect(input.style.height).toBe("44px");
+    expect(legacy.sendMessage).not.toHaveBeenCalled();
+  }, legacy.hooks);
 
   const delivery = fixture([savedMessage(1)]);
   await assertUICase("UI-169/NFR-REL-001: IME Enter does not send; latest text and mention identity survive a failed send and live projection refresh", async () => {

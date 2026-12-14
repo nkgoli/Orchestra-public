@@ -1,0 +1,44 @@
+/* Keep the message preview and its controls reachable on a short project window. */
+@media (min-width: 681px) {
+  .factory-selection-sheet.journey-mode-confirm { width: 468px; }
+}
+.factory-selection-sheet.journey-mode-confirm { overflow-y: auto; }
+.journey-mode-confirm .factory-selection-sheet__header p { margin-top: 8px; color: var(--o-ink-muted); }
+.journey-mode-confirm .factory-selection-sheet__body {
+  display: grid;
+  flex-shrink: 0;
+  gap: 12px;
+  padding-top: 16px;
+  overflow: visible;
+}
+.journey-mode-confirm .factory-selection-sheet__body > p { color: var(--o-ink); }
+.journey-mode-confirm .journey-mode-confirm__notice {
+  border-left: 3px solid var(--journey-highlight);
+  border-radius: 5px;
+  padding: 10px 12px;
+  text-wrap: pretty;
+  background: color-mix(in srgb, var(--journey-highlight) 13%, var(--o-surface));
+}
+.journey-mode-confirm__notice strong { display: block; margin-bottom: 2px; }
+.journey-mode-confirm summary {
+  color: var(--o-accent);
+  cursor: pointer;
+  width: fit-content;
+  min-height: 24px;
+  font-weight: 580;
+}
+.journey-mode-confirm summary:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.journey-mode-confirm details p {
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--journey-radius);
+  background: var(--o-surface-soft);
+  color: var(--o-ink-muted);
+}
+.journey-mode-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}

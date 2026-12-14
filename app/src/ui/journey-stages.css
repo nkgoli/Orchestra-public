@@ -1,0 +1,128 @@
+/* A four-panel trail. Text and actions stand on their own without these decorative sprites. */
+.journey-overview__stages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  --stage-gold: #f2b343;
+  --stage-radius: min(calc(var(--journey-radius) + 4px), 16px);
+}
+.journey-overview .journey-overview__stages button {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  text-align: start;
+  gap: 2px;
+  padding: 0 0 12px;
+  font-weight: 400;
+  border-radius: var(--stage-radius);
+  border-color: var(--o-reading-line);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--o-reading-line) 54%, transparent);
+}
+.journey-overview__stages button > :is(strong, .journey-stage__status, small) { margin-inline: 13px; }
+.journey-overview__stages strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 8px;
+  font: 660 var(--o-type-body)/1.4 var(--o-font-display);
+  letter-spacing: -.015em;
+}
+.journey-overview__stages strong svg { flex: none; }
+.journey-stage__status { font-size: var(--o-type-ui); font-weight: 520; }
+.journey-overview__stages small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.journey-overview .journey-overview__stages button:enabled:hover {
+  background: color-mix(in srgb, var(--o-reading-selected) 42%, var(--o-surface));
+  border-color: var(--o-line-strong);
+}
+.journey-overview .journey-overview__stages button[aria-current="step"] {
+  background: color-mix(in srgb, var(--stage-gold) 9%, var(--o-surface));
+  border-color: var(--stage-gold);
+  box-shadow: 0 0 0 1px var(--stage-gold), 0 3px 0 color-mix(in srgb, var(--stage-gold) 44%, transparent);
+}
+.journey-overview .journey-overview__stages button:disabled { opacity: 1; color: var(--o-reading-muted); }
+.journey-stage__scene {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  height: clamp(74px, 10cqi, 88px);
+  background: var(--o-reading-rail) url("./journey-motion/stage-landscapes.svg") 0 0 / 100% 400% no-repeat;
+  border-radius: calc(var(--stage-radius) - 1px) calc(var(--stage-radius) - 1px) 0 0;
+}
+.journey-stage__scene::before {
+  content: attr(data-number);
+  position: absolute;
+  left: calc(var(--stage-radius) - 2px);
+  top: 0;
+  width: 24px;
+  padding-block: 5px 9px;
+  background: #282446;
+  color: #fff6dc;
+  text-align: center;
+  font: 700 12px/1.1 var(--o-font-mono);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+}
+[aria-current="step"] .journey-stage__scene::before {
+  content: attr(data-number) "\a✦";
+  white-space: pre;
+  color: #30213e;
+  background: #ffda73;
+}
+.journey-overview__stages button:disabled:not([aria-current]) .journey-stage__scene { filter: saturate(.3); opacity: .65; }
+.journey-stage__item {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  background: url("./journey-motion/stage-items.svg") 0 0 / 300% 300% no-repeat;
+  filter: drop-shadow(0 3px 0 rgb(33 26 76 / 23%));
+}
+.journey-stage__item::before, .journey-stage__item::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  left: -8px;
+  bottom: 19px;
+  background: #fff9c7;
+  clip-path: polygon(40% 0,60% 0,60% 30%,70% 30%,70% 40%,100% 40%,100% 60%,70% 60%,70% 70%,60% 70%,60% 100%,40% 100%,40% 70%,30% 70%,30% 60%,0 60%,0 40%,30% 40%,30% 30%,40% 30%);
+}
+.journey-stage__item::after { left: auto; bottom: auto; right: -10px; top: 10px; width: 13px; height: 13px; }
+
+/* The landscapes are four rows, the items a 3 × 3 grid. A generic build uses the rocket. */
+[data-stage="design"] .journey-stage__scene { background-position-y: calc(100% / 3); }
+[data-stage="plan"] .journey-stage__scene { background-position-y: calc(200% / 3); }
+[data-stage="work"] .journey-stage__scene { background-position-y: 100%; }
+[data-stage="design"] .journey-stage__item { background-position: 50% 0; }
+[data-stage="plan"] .journey-stage__item { background-position: 100% 0; }
+[data-stage="work"] .journey-stage__item { background-position: 50% 50%; }
+[data-kind="game"] [data-stage="work"] .journey-stage__item { background-position: 0 50%; }
+[data-kind="website"] [data-stage="work"] .journey-stage__item { background-position: 100% 50%; }
+[data-kind="video"] [data-stage="work"] .journey-stage__item { background-position: 0 100%; }
+[data-kind="model"] [data-stage="work"] .journey-stage__item { background-position: 50% 100%; }
+[data-kind="research"] [data-stage="work"] .journey-stage__item { background-position: 100% 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .journey-overview__stages[data-motion="true"] {
+    & button[aria-current="step"] .journey-stage__item { animation: journey-float 3.4s ease-in-out infinite; }
+    & button:enabled:is(:hover, :focus-visible) .journey-stage__item { animation: journey-pop .38s ease-out; }
+  }
+  @keyframes journey-float { 50% { transform: translateY(-4px); } }
+  @keyframes journey-pop {
+    35% { transform: translateY(-5px) rotate(-6deg); }
+    65% { transform: translateY(-2px) rotate(3deg); }
+  }
+}
+@container (max-width: 715px) {
+  .journey-overview__stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 360px) {
+  .journey-overview__stages { grid-template-columns: minmax(0, 1fr); }
+}
+@media (forced-colors: active) {
+  .journey-stage__scene { display: none; }
+  .journey-overview .journey-overview__stages button[aria-current] { border: 3px double Highlight; }
+}
