@@ -7584,6 +7584,11 @@
             "type": "string"
           }
         },
+        "assetApprovalCount": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Drafts available for review when unfinished work calls for approved assets. This is an advisory count, never an approval or a timer."
+        },
         "phases": {
           "type": "array",
           "items": {

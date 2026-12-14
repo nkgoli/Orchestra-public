@@ -169,8 +169,11 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
             ? <button type="button" className="journey-overview__primary" onClick={onConnect}>Connect {input.manager?.name ?? "Manager"}</button>
             : paused && onResume && !unavailable ? <button type="button" className="journey-overview__primary" disabled={resuming} onClick={onResume}>Resume</button>
             : null}
-          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
-            <FactoryIcon name="messages" />{pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
+          {pending?.assets && !stopped && <button type="button" className="journey-overview__primary" onClick={() => onOpen("assets")}>
+            <FactoryIcon name="image" />Review assets
+          </button>}
+          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review && !pending?.assets ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
+            <FactoryIcon name="messages" />{pending?.assets ? "Open Chat" : pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
           </button>}
           {inline && giveFeedback}
           {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}

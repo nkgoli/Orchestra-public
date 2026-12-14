@@ -26,7 +26,7 @@ import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply,
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
 import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
-import { ArtifactReviewService, availableReviewAssets, readArtifactReviews, reviewedAssetInput, reviewFailure } from "../../application/index.js";
+import { ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
@@ -9916,6 +9916,25 @@ export async function startSidecar(
     }))).flat());
     return { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou };
   };
+  // Both the project and the decision inbox use the same untimed hint. Only read
+  // pinned ledger metadata for an idle plan. Never open Task Output on these paths.
+  const pendingAssetReview = async (projectId: string, page: ProjectSnapshotEventPage, jira: ProjectJiraProjection,
+    ready: boolean, getPlan: () => ReturnType<typeof projectWorkPlan>): Promise<number> => {
+    if (!ready || jira.items.some(item => item.level === "task" && item.state !== "CLOSED" && item.state !== "CANCELLED")) return 0;
+    const latest = page.events.findLast(event => event.aggregate.type === REVIEW_AGGREGATE && event.aggregate.id === projectId);
+    if (!latest) return 0;
+    const workPlan = getPlan();
+    if (!workPlan || !planNeedsAssetReview(workPlan)) return 0;
+    try {
+      return await cockpitReadModels.read(projectId, "assetApprovals", latest.id, async () =>
+        pendingAssetCount(await readArtifactReviews(events, TENANT_ID, projectId, latest.aggregate.sequence)));
+    } catch {
+      // An unavailable review ledger must not keep the rest of the project from opening.
+      void recordDiagnostic(options.diagnostics, { severity: "warning", code: "COCKPIT_ASSET_REVIEW_UNAVAILABLE",
+        subsystem: "storage", stage: "cockpitProjection", projectId, outcome: "degraded" });
+      return 0;
+    }
+  };
   // ADR-337: what waits on the human in one project, from committed state; the sweep and the project view read the same.
   const readWaitState = async (project: RegisteredProject, read: typeof readSnapshotEvents) => {
     const page = await read({ projectId: project.id, activityLimit: 1 });
@@ -10268,7 +10287,7 @@ export async function startSidecar(
     const journeyMode = latestJourneyMode(channel?.messages ?? []);
     const journeyKind = journeyMode === undefined ? undefined : latestJourneyKind(channel?.messages ?? []);
     const workRevision = revision(page.events, ["workItem"]);
-    const reviewRevision = revision(page.events, ["requirementSet", "planVersion", "approval", "workItem"]);
+    const reviewRevision = revision(page.events, ["requirementSet", "planVersion", "approval", "workItem", REVIEW_AGGREGATE]);
     const outputRevision = revision(page.events, ["workItem", "project_output_selection"]);
     const visibleProjectMessages = channel?.messages.filter(
       (message) =>
@@ -10510,6 +10529,12 @@ export async function startSidecar(
     // human opens them. Everything else above reads the complete Tasks.
     const stateSince = new Map(Object.entries(page.workItemStateSince ?? {}));
     const lazyWork = lazyCockpitWork({ items: jira.items, conversations: presentedTeamConversations, stateSince, includeClosedTasks: workHistory });
+    const questions = projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id);
+    const workPlan = projectWorkPlan(currentPlan, jira, project.team.manager?.id,
+      { stateSince, ...(reviewSpends === undefined ? {} : { reviewSpends }),
+        ...(reviewDesigns === undefined ? {} : { designs: reviewDesigns }) });
+    const assetApprovalCount = await pendingAssetReview(projectId, page, jira,
+      managerCommunication?.state === "ready" && !questions.length, () => workPlan);
     const finalized = projectCockpitProjection(cockpitMemoryCommands.decorate(
         projectId,
         enrichWithProjectRegistry(
@@ -10540,15 +10565,13 @@ export async function startSidecar(
                 technicalCollaboration: JSON.parse(JSON.stringify(projectTechnicalCollaboration(page.events, now(), false, [], { team: project.team, jira }))) as JsonObject,
               } }),
             // ADR-323: the Agent's questions the human has not answered; the flyout on the message box asks them.
-            ...((questions) => questions.length === 0 ? {} : { agentQuestions: JSON.parse(JSON.stringify(questions)) as JsonObject[] })(
-              projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id)),
+            ...(questions.length === 0 ? {} : { agentQuestions: JSON.parse(JSON.stringify(questions)) as JsonObject[] }),
             // ADR-337: when each request waiting on the human goes ahead by default; the flyout shows it.
             ...((deadlines) => deadlines.length === 0 ? {} : { humanWaitDefaults: deadlines.map(({ kind, id, decidesAt, immediate }) =>
               ({ kind, id, decidesAt, ...(immediate ? { immediate: true } : {}) })) })(
               humanWaitDeadlines(projectHumanWaits({ plan: latestProjectPlan(page.events, projectId), items: jira.items,
                 journeyMode,
-                questions: projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id),
-                stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) }), limits.value("humanWaitMinutes"),
+                questions, stateSince }), limits.value("humanWaitMinutes"),
                 projectActiveSince.get(projectId))),
             // ADR-311/312: Plan mode draws the shared plan beside its Tasks. Without one, it opens on the
             // blank plan, which the human's first edit or template records. The playbooks start a plan, and a
@@ -10563,9 +10586,8 @@ export async function startSidecar(
               ...(plan === undefined ? { blankPlan: projectWorkPlan(blankProjectPlan(projectId), jira, project.team.manager?.id) } : { plan }),
               playbooks: projectPlaybookCatalog(), ...(diagrams.length === 0 ? {} : { diagrams }), ...(designs.length === 0 ? {} : { designs }),
               flow: projectWorkFlow({ plan: currentPlan, diagrams, designs }) }))(
-              projectWorkPlan(currentPlan, jira, project.team.manager?.id,
-                { stateSince: new Map(Object.entries(page.workItemStateSince ?? {})), ...(reviewSpends === undefined ? {} : { reviewSpends }),
-                  ...(reviewDesigns === undefined ? {} : { designs: reviewDesigns }) }),
+              workPlan && assetApprovalCount ? { ...workPlan, assetApprovalCount,
+                waitingOnYou: [...workPlan.waitingOnYou, "Review assets for the active plan"] } : workPlan,
               latestProjectDiagrams(page.events, projectId).filter(hasProjectDiagramDocument).map(projectDiagramSummary),
               latestProjectDesigns(page.events, projectId).filter(hasProjectDesignDocument).map(projectDesignSummary)))) as JsonObject,
             activeWork: activeAgentWorkProjection(project.team, jira),
@@ -11133,8 +11155,11 @@ export async function startSidecar(
           const { recoveryNeedsYou } = await projectRecoveryView(project, jira, jiraSources, page.events,
             projectManagerAttention(page.events), attempts ?? [],
             [...subagentTurnSlots.progress(project.id)].flatMap(([id, slot]) => slot.kind === "admitted" ? [] : [id]));
+          const assetApprovalCount = await pendingAssetReview(projectId, page, jira,
+            !!plan && !questions.length && managerCommunicationProjection(projectId)?.state === "ready",
+            () => projectWorkPlan(plan, jira, project.team.manager?.id));
           return projectDecisionInbox({
-            projectId, paused: activatedProjects.get(projectId) !== project.revision, plan,
+            projectId, assetApprovalCount, paused: activatedProjects.get(projectId) !== project.revision, plan,
             yourTasks: plan ? projectPlanOpenYouTasks(plan, jira.items) : [], questions, tasks: jira.items,
             needsYou: recoveryNeedsYou, permissions, deadlines: humanWaitDeadlines(waits, limits.value("humanWaitMinutes"), activeSince),
             agentName: (id = project.team.manager?.id) => id ? teamAgentName(project.team, id) : undefined,

@@ -101,10 +101,17 @@ export async function verifyDecisionContinuity() {
     items = [];
     await act(async () => { window.dispatchEvent(new Event("online")); });
     expect(document.body.textContent).not.toContain("Which image?");
+    items = [{ kind: "assets", id: "assets", title: "27 drafts ready for review" }];
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    const entry = document.body.querySelector<HTMLButtonElement>(".decision-inbox li button")!;
+    expect(entry.textContent).toContain("Asset review");
+    expect(entry.textContent).toContain("Waiting for you");
+    act(() => entry.click());
+    expect(open).toHaveBeenCalledExactlyOnceWith({ projectId: "p", kind: "assets", id: "assets" });
     act(() => root.render(null));
     await vi.advanceTimersByTimeAsync(60_000);
     window.dispatchEvent(new Event("online"));
-    expect(request).toHaveBeenCalledTimes(3);
-    expect(open).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(open).toHaveBeenCalledTimes(1);
   }, fixtures);
 }

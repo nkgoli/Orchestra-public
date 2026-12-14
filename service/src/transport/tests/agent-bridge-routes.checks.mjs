@@ -2208,6 +2208,9 @@ export async function verifyContract() {
     let authorityRaceValidations = 0;
     let workspaceRace = false;
     let workspaceRaceSnapshots = 0;
+    const selections = [];
+    const availableFiles = new Set(["src/main.ts", "src/style.css", "assets/icon.png", "checks/receipt.json",
+      "src/index.html", "assets/banner.png", "src/config.json", "src/test.ts", "src/setup.ts", "src/util.ts"]);
     let submissionRace = false;
     let submissionRaceProjects = 0;
     const packet = {
@@ -2367,17 +2370,19 @@ export async function verifyContract() {
           },
           {
 
-            /** Returns the retained workspace snapshot bound to recovery. */ async snapshot(root) {
+            /** Like the production adapter, only return revisions for files named by the route. */
+            async snapshot(root, _packet, paths = []) {
               assert.equal(root, "C:\\project\\attempt-1");
+              selections.push([...paths]);
               const digest = workspaceRace && ++workspaceRaceSnapshots > 1
                 ? `sha256:${"e".repeat(64)}`
                 : `sha256:${"b".repeat(64)}`;
               return {
                 digest,
-                files: [{
-                  relativePath: "src/main.ts",
+                files: paths.filter(path => availableFiles.has(path)).map(relativePath => ({
+                  relativePath,
                   digest: `sha256:${"f".repeat(64)}`,
-                }],
+                })),
               };
             },
             digest: () => "d".repeat(64),
@@ -2695,6 +2700,46 @@ export async function verifyContract() {
     const badPath = await checkpoint({ ...simplePayload, files: ["../outside.txt"] });
     assert.equal(badPath.statusCode, 400, badPath.body);
     assert.equal(writes.length, 4, "checkpoint normalization cannot admit files outside the workspace");
+
+    // Each structured reference position can independently select a file. The same
+    // normalized selection must be checked again before the checkpoint is appended.
+    const file = referenceId => ({ referenceKind: "file", referenceId });
+    const changed = path => ({ disposition: "changed", resource: file(path) });
+    const structured = await checkpoint({
+      ...semanticPayload,
+      files: ["src/main.ts"],
+      checks: [{ ...simplePayload.checks[0], files: ["src/style.css"] }],
+      workUnits: [{ ...semanticPayload.workUnits[0], subject: file("assets\\icon.png"), evidence: [file("src/index.html")] }],
+      observations: [{ observationId: "note:2", standing: "observation", summary: "Styles checked.",
+        subjects: [file("src/config.json")], evidence: [file("src/test.ts")] }],
+      verifications: [{ verificationId: "verification:2", checkKind: "browser", outcome: "passed",
+        receipt: file("checks/receipt.json"), limitations: [] }],
+      unresolvedItems: [{ ...semanticPayload.unresolvedItems[0], subjects: [file("src/setup.ts")], evidence: [file("src/util.ts")] }],
+      changedResources: [changed("assets/banner.png"), changed("src/main.ts")],
+    });
+    assert.equal(structured.statusCode, 201, structured.body);
+    for (const paths of selections.slice(-2)) assert.deepEqual([...paths].sort(), [...availableFiles].sort());
+    const bound = writes.at(-1).command.payload;
+    assert.equal(bound.workUnits[0].subject.referenceId, "assets/icon.png");
+    assert.deepEqual(bound.workReport.files.map(item => item.path), ["src/main.ts", "src/style.css"]);
+    assert.equal(bound.changedResources[0].resource.revision, `sha256:${"f".repeat(64)}`);
+
+    const absent = await checkpoint({ ...simplePayload, changedResources: [changed("assets/missing.png")] });
+    assert.equal(absent.statusCode, 403, absent.body);
+    assert.equal(absent.json().code, "TASK_WORKING_SET_REFERENCE_UNAUTHORIZED");
+    assert.deepEqual(selections.at(-1), ["src/main.ts", "assets/missing.png"]);
+    const beforeInvalid = selections.length;
+    for (const path of ["../outside.txt", "C:\\outside.txt", "/outside.txt", "assets/icon.png:stream"]) {
+      const unsafe = await checkpoint({ ...simplePayload, changedResources: [changed(path)] });
+      assert.equal(unsafe.statusCode, 400, unsafe.body);
+      assert.equal(unsafe.json().code, "TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
+    }
+    const tooMany = await checkpoint({ ...simplePayload,
+      changedResources: Array.from({ length: 64 }, (_, i) => changed(`assets/${i}.png`)) });
+    assert.equal(tooMany.statusCode, 400, tooMany.body);
+    assert.equal(tooMany.json().code, "TASK_REPORT_FILES_LIMIT_EXCEEDED");
+    assert.equal(selections.length, beforeInvalid, "reject invalid or excessive paths before capture");
+    assert.equal(writes.length, 5, "a missing or invalid reference cannot authorize a checkpoint");
     await server.close();
   });
 

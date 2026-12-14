@@ -435,6 +435,30 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.textContent).not.toContain("Plan ready");
   }, fixtures);
 
+  await assertUICase("UI-157: an asset hold opens the library without approving a draft or starting a timer", async () => {
+    const base = project();
+    const input: ProjectJourneyInput = { ...base, projection: { ...base.projection, agentActivity: undefined,
+      workHierarchy: { ...base.projection.workHierarchy, plan: { phases: [], waitingOnYou: ["Review assets"], assetApprovalCount: 27 } },
+    } as never };
+    const { props, render } = mount(input);
+    await render({});
+    expect(waitsOnHuman(input.projection as never)).toBe(true);
+    expect(container.textContent).toContain("Needs your attention");
+    expect(container.textContent).toContain("27 drafts are ready for review");
+    expect(container.textContent).not.toMatch(/Auto-approval|Review in Chat|Continues without/);
+    expect(container.querySelector(".journey-joke")).toBeNull();
+    await click("Review assets");
+    expect(props.onOpen).toHaveBeenCalledWith("assets");
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+    await render({ input: { ...input, projection: { ...input.projection, agentQuestions: [
+      { questionId: "q", messageId: "m", askedAt: "2026-12-10T12:00:00Z", question: "Which scene?", choices: [] },
+    ] } } });
+    expect(container.textContent).toContain("Which scene?");
+    expect(container.textContent).not.toContain("Review assets");
+    await render({ input: base });
+    expect(container.textContent).not.toContain("Review assets");
+  }, fixtures);
+
   await assertUICase("UI-159/UI-170: Progress and Chat play the submitted game without answering the review", async () => {
     const input = project();
     const review = { stageId: "pond", approvalId: "approval:current", submittedAt: "2026-12-10T12:00:00Z",

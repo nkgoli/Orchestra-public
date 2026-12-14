@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
-import { renderQuickStatus } from "../../../dist/application/index.js";
+import { pendingAssetCount, planNeedsAssetReview, renderQuickStatus } from "../../../dist/application/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 const AS_OF = "2026-10-08T12:00:00.000Z";
@@ -40,6 +40,40 @@ const ITEMS = [
 
 /** Verify the Agent's activity and queue, Tasks by state, what waits on the human, focus, and bounded valid output. */
 export async function verifyContract() {
+  await assertContractCase("UI-157: an idle plan held for approved assets shows one actionable status without a timed decision", () => {
+    const node = { title: "Bind original koi", doneWhen: "Verify approved fish in play.", owner: "team", execution: { state: "notStarted" } };
+    const phase = { status: "active", nodes: [node] };
+    const plan = { accepted: true, guardrails: ["Use human-approved asset revisions only. Allow unrelated work to continue."],
+      phases: [phase], waitingOnYou: [] };
+    assert.equal(planNeedsAssetReview(plan), true);
+    assert.equal(planNeedsAssetReview({ ...plan, guardrails: ["Use only approved assets. No publishing."] }), true);
+    for (const changes of [
+      { accepted: false }, { waitingOnYou: ["Approve Phase 2"] }, { guardrails: ["No asset approval required"] },
+      { guardrails: ["Do not require asset approval."] }, { guardrails: ["Use free assets. Publishing requires approval."] },
+      { phases: [{ ...phase, nodes: [{ ...node, title: "Follow the approved plan", doneWhen: "Run checks" }] }] },
+      { guardrails: ["Require approval only for publishing"] }, { phases: [{ ...phase, status: "done" }] },
+      { phases: [{ ...phase, nodes: [{ ...node, execution: { state: "done" } }] }] },
+      { phases: [{ ...phase, nodes: [{ ...node, title: "Measure frame time", doneWhen: "Run the checks" }] }] },
+    ]) assert.equal(planNeedsAssetReview({ ...plan, ...changes }), false);
+    const draft = { kind: "image", revisions: [{ revision: 1 }], feedback: [] };
+    const assets = Array.from({ length: 27 }, (_, id) => ({ ...draft, id: String(id) }));
+    const assetApprovalCount = pendingAssetCount({ assets: [...assets,
+      { ...draft, approvedRevision: 1, revisions: [{ revision: 1 }, { revision: 2 }] },
+      { ...draft, kind: "studio" }, { ...draft, rejectedRevisions: [1] }, { ...draft, oneShotRevision: 1 }] });
+    assert.equal(assetApprovalCount, 27);
+    const status = count => renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true,
+      projection: projection([], { workHierarchy: { items: [], plan: { ...plan, ...(count && { assetApprovalCount: count }) } } }),
+      queued: { human: 0, routine: 0 } });
+    const pending = status(assetApprovalCount);
+    assert.deepEqual(parseStatusAnswer(pending, "project:one"), pending);
+    assert.match(pending.headline, /1 thing needs you/u);
+    assert.deepEqual(pending.sections.find(part => part.kind === "needsYou").items,
+      [{ text: "The plan requires approved assets. Review 27 drafts in Assets." }]);
+    const after = pendingAssetCount({ assets: assets.map(asset => ({ ...asset, approvedRevision: 1 })) });
+    assert.equal(after, 0);
+    assert.equal(status(after).sections.some(section => section.kind === "needsYou"), false);
+  });
+
   await assertContractCase("PM-124/UI-122: a completed background reply is shown as conversation reconciliation without exposing draft text", () => {
     const status = renderQuickStatus({ projectId: "project:one", asOf: AS_OF, running: true, projection: projection([]),
       concurrentSessions: true, queued: { human: 0, forYou: 0, routine: 0 },

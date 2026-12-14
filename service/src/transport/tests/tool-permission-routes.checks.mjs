@@ -81,7 +81,7 @@ const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the
     authorize: (_subject, project) => ["project-a", "project-b"].includes(project),
     decisionInbox: async (tenantId, projectId) => projectDecisionInbox({
       projectId, paused: projectId === "project-b", permissions: directory.observed(tenantId, projectId), agentName: () => "Maya",
-      questions: [{ questionId: "q1", question: "Which version?" }],
+      assetApprovalCount: 27, questions: [{ questionId: "q1", question: "Which version?" }],
       deadlines: [{ kind: "question", id: "q1", decidesAt: "2026-11-06T22:00:00.000Z" }],
       tasks: [{ id: "stalled", title: "Review" }, { id: "waiting", title: "Waiting" },
         { id: "transfer", title: "Reassign", takeover: {} }], needsYou: new Set(["stalled", "transfer"]), yourTasks: [],
@@ -96,6 +96,13 @@ const verifyPermissionRoutes = () => assertContractCase("UI-125/NFR-SEC-001: the
   });
   const route = project => "/projects/" + project + "/tool-permissions";
   const index = "/projects/project-a/decision-inbox";
+  const draftInbox = projectDecisionInbox({ projectId: "project-a", paused: false, assetApprovalCount: 27,
+    questions: [], tasks: [], yourTasks: [], needsYou: new Set(), permissions: [], agentName: () => "Maya",
+    deadlines: [{ kind: "assets", id: "assets", decidesAt: "2026-11-06T22:00:00.000Z" }] });
+  assert.deepEqual(parseProjectDecisionInbox(draftInbox, "project-a").items,
+    [{ kind: "assets", id: "assets", title: "27 drafts ready for review" }]);
+  assert.throws(() => parseProjectDecisionInbox({ ...draftInbox,
+    items: [{ ...draftInbox.items[0], deadline: "2026-11-06T22:00:00.000Z" }] }, "project-a"));
   directory.setProjectApproval("local", "project-a", { enabled: true, version: 1 });
   const unobserved = await server.inject(index);
   assert.equal(unobserved.statusCode, 200);

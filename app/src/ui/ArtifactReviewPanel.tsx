@@ -28,15 +28,21 @@ export function oneShotVersion(asset: ReviewAsset): ReviewRevision | undefined {
   return asset.revisions.find(candidate => candidate.revision === revision);
 }
 
+/** The collaboration route bounds message content in UTF-16 code units. */
+export const APPROVAL_MESSAGE_LIMIT = 64 * 1024;
+
 /** Pin selections from visible revision numbers, including when approving several different assets at once. */
 export function approvalMessage(assets: readonly ReviewAsset[], selections: readonly ReviewSelection[]): Message {
-  const labels = selections.map(({ assetId, revision }) => {
-    const asset = assets.find(a => a.id === assetId)!;
+  const byId = new Map(assets.map(asset => [asset.id, asset]));
+  const describe = (includeNames: boolean) => "I approved " + selections.map(({ assetId, revision }) => {
+    const asset = byId.get(assetId)!;
     const name = asset.kind === "studio" ? "Studio recipe " + JSON.stringify(asset.name) : asset.name;
-    return name + " v" + revision + " (" + assetId + ")";
-  });
-  return { text: "I approved " + labels.join(", ") + " for this project. Use these exact reviewed versions in the work already requested. " +
-    "Check review_assets for the approved revisions and bind them with reviewedAssets on dependent Tasks. Keep any other holds in place." };
+    return (includeNames ? name + " " : "") + "v" + revision + " (" + assetId + ")";
+  }).join(", ") + " for this project. Use these exact reviewed versions in the work already requested. " +
+    "Check review_assets for the approved revisions and bind them with reviewedAssets on dependent Tasks. Keep any other holds in place.";
+  // Preserve every ID and revision even when the names would exceed the Chat limit.
+  const text = describe(true);
+  return { text: text.length <= APPROVAL_MESSAGE_LIMIT ? text : describe(false) };
 }
 
 /** Display saved media positions in seconds or as percentages measured from the top left. */

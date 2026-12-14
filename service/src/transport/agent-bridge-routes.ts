@@ -7,7 +7,7 @@ import { registerAgentTraceRoutes } from "./agent-trace-routes.js";
 import { chatroomProgress, ConsultantContextReadError, consultantRelatedWork, consultantTaskContextSection, ProjectDesignImageError, projectDesignRefusal,
   type ProjectDesignAuthority } from "../application/index.js";
 import { prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
-import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, type TaskWorkReport } from "../domain/index.js";
+import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, taskReportPath, type TaskWorkReport } from "../domain/index.js";
 
 import type {
   AgentBridgeService,
@@ -2107,14 +2107,8 @@ function taskWorkingSetSemanticPayload(
 
   /** Resolve a compact reference only from the current allowlist; agents cannot provide their own revision or scope metadata. */
   const reference = (candidate: unknown): TaskWorkingSetReference => {
-    const compact = object(candidate, "TASK_WORKING_SET_REFERENCE_INVALID");
-    exactKeys(compact, ["referenceKind", "referenceId"],
-      "TASK_WORKING_SET_REFERENCE_INVALID");
-    const key = [
-      boundedCoordinate(compact["referenceKind"]),
-      boundedCoordinate(compact["referenceId"]),
-    ].join("\0");
-    const authorized = allowed.get(key);
+    const compact = compactWorkingSetReference(candidate);
+    const authorized = allowed.get(workingSetReferenceKey(compact));
     if (authorized === undefined) {
       throw forbidden("TASK_WORKING_SET_REFERENCE_UNAUTHORIZED");
     }
@@ -2254,8 +2248,17 @@ function boundedCoordinate(value: unknown): string {
   return value;
 }
 
+/** Use the same workspace-relative spelling for file capture and subsequent authorization. */
+function compactWorkingSetReference(candidate: unknown) {
+  const compact = object(candidate, "TASK_WORKING_SET_REFERENCE_INVALID");
+  exactKeys(compact, ["referenceKind", "referenceId"], "TASK_WORKING_SET_REFERENCE_INVALID");
+  const referenceKind = boundedCoordinate(compact["referenceKind"]);
+  const referenceId = boundedCoordinate(compact["referenceId"]);
+  return { referenceKind, referenceId: referenceKind === "file" ? taskReportPath(referenceId) : referenceId };
+}
+
 /** Key a reference by kind and identity independently of its current revision. */
-function workingSetReferenceKey(reference: TaskWorkingSetReference): string {
+function workingSetReferenceKey(reference: Pick<TaskWorkingSetReference, "referenceKind" | "referenceId">): string {
   return [reference.referenceKind, reference.referenceId]
     .join("\0");
 }
@@ -3006,12 +3009,44 @@ function incompleteObservation(update: AgentTaskUpdate): AgentTaskUpdate {
   return { ...observation, kind: "progress" };
 }
 
-/** Select only files the owner cited in this checkpoint; no implicit build output enters Task evidence. */
+/** Select files cited in either report fields or structured references. Only captured revisions grant authority. */
 function checkpointFilePaths(value: unknown): readonly string[] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
-  const payload = value as Record<string, unknown>;
+  const payload = object(value, "TASK_WORKING_SET_PAYLOAD_INVALID");
   const report = taskReportInput({ files: payload["files"], checks: payload["checks"] });
-  return report === undefined ? [] : [...new Set([...report.files, ...report.checks.flatMap(check => check.files)])];
+  const paths = new Set(report?.files);
+  for (const check of report?.checks ?? []) {
+    for (const path of check.files) paths.add(path);
+  }
+
+  // Inspect only the reference slots accepted by taskWorkingSetSemanticPayload.
+  // A structured citation need not also be claimed as a reported file.
+  const fields = {
+    workUnits: ["subject", "evidence"],
+    observations: ["subjects", "evidence"],
+    verifications: ["receipt"],
+    unresolvedItems: ["subjects", "evidence"],
+    changedResources: ["resource"],
+  };
+  for (const [section, slots] of Object.entries(fields)) {
+    if (payload[section] === undefined) continue;
+    for (const entry of boundedArray(payload[section], 128, "TASK_WORKING_SET_PAYLOAD_INVALID")) {
+      const item = object(entry, "TASK_WORKING_SET_PAYLOAD_INVALID");
+      for (const slot of slots) {
+        if (slot === "receipt" && item[slot] === null) continue;
+        const references = slot === "subjects" || slot === "evidence"
+          ? boundedArray(item[slot], 64, "TASK_WORKING_SET_REFERENCE_INVALID")
+          : [item[slot]];
+        for (const candidate of references) {
+          const reference = compactWorkingSetReference(candidate);
+          if (reference.referenceKind === "file") paths.add(reference.referenceId);
+        }
+      }
+    }
+  }
+  if (paths.size > 64) throw invalid("TASK_REPORT_FILES_LIMIT_EXCEEDED");
+  const selected = [...paths];
+  if (selected.some(path => path.includes(":"))) throw invalid("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
+  return selected;
 }
 
 /** Map a typed context-read refusal to its HTTP status and stable reason code. */

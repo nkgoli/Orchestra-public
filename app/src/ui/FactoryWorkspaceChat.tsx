@@ -713,7 +713,7 @@ export function FactoryWorkspaceChat({
             </Suspense>
           )}
           {/* What waits on the human is a flyout on the message box, like Codex and Claude. */}
-          {(focusedDecision || welcome || connectAgent || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
+          {(focusedDecision || welcome || connectAgent || (projectPlan?.assetApprovalCount ?? 0) > 0 || projectPlan?.review !== undefined || projectPlan?.proposal !== undefined || projectPlan?.yourTasks !== undefined ||
             workItems?.some((item) => item.takeover !== undefined || item.recovery === "needsYou") === true || (agentQuestions?.length ?? 0) > 0) && (
             <Suspense fallback={null}>
               <ChatActionFlyout focusRequest={focusedDecision} plan={projectPlan} workItems={workItems} questions={agentQuestions} defaults={humanWaitDefaults} paused={projectSuspended}

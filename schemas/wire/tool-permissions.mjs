@@ -58,11 +58,12 @@ export function parseProjectToolPermissionState(value) {
 
 export function parseProjectDecisionInbox(value, projectId) {
   const label = text => typeof text === "string" && text.trim() !== "" && text.length <= 240 && !CONTROL.test(text);
-  const kinds = ["review", "proposal", "question", "takeover", "task", "recovery", "permission"];
+  const kinds = ["review", "proposal", "question", "takeover", "task", "recovery", "permission", "assets"];
   if (!value || value.projectId !== projectId || typeof value.paused !== "boolean" ||
       !Array.isArray(value.items) || !value.items.every(item => item && kinds.includes(item.kind) &&
         typeof item.id === "string" && item.id.length > 0 && item.id.length <= 512 && !CONTROL.test(item.id) &&
         label(item.title) && (item.owner === undefined || label(item.owner)) &&
+        (item.kind !== "assets" || (item.id === "assets" && item.deadline === undefined)) &&
         (item.deadline === undefined || isInstant(item.deadline)) &&
         (item.expires === undefined || item.expires === true && item.kind === "permission" && item.deadline))) {
     throw new Error("PROJECT_DECISION_INBOX_INVALID");

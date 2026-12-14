@@ -2274,6 +2274,10 @@ export interface WorkPlanProjection {
      */
     readonly activeStageIds?: readonly string[];
     readonly waitingOnYou: readonly string[];
+    /**
+     * Drafts available for review when unfinished work calls for approved assets. This is an advisory count, never an approval or a timer.
+     */
+    readonly assetApprovalCount?: number;
     readonly phases: readonly WorkPlanPhase[];
     readonly decisions: readonly WorkPlanDecision[];
     readonly review?: WorkPlanReview;
