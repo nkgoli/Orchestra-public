@@ -30,7 +30,7 @@ import { useProjectEntry } from "./project-creation.js";
 import { useWorkspaceImport } from "./ProjectImportChooser.js";
 import { useWorkspaceJourney } from "./use-project-journey.js";
 import { DesignModePane, PlanModePane, useDesignConversation } from "./CanvasModePanes.js";
-import { CanvasChat } from "./CanvasChat.js";
+import { CanvasChat, waitsOnHuman } from "./CanvasChat.js";
 import {
   workItemTab,
   memoryRecordTab,
@@ -280,6 +280,13 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
   const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
     onOpenWork: openWork, onOpenAssets: commands.b ? () => designTalk.review() : undefined, onProjectChat: () => setActiveChannel({ kind: "team" }),
+    // Read the draft only at a phase transition. Typing must never subscribe the workspace to each keystroke.
+    canReturnToProgress: () => {
+      const delivery = projectDraft.getDelivery();
+      return !setupShown && !dialogOpen && (activeChannel.kind === "team" || activeChannel.kind === "command")
+        && !waitsOnHuman(projection) && !projectDraft.getSnapshot().draft && !delivery.replyTo
+        && !delivery.attachments.length && !delivery.uploading && !delivery.sending;
+    },
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
   const artifacts = useArtifactsMenu(project, projection.workHierarchy, workspaceFiles,
     manager && { startPlan, openDesign: designTalk.open, ...(commands.b && { review: designTalk.review }), phases: sidebar.phasesLayout }, openBrowserLink,

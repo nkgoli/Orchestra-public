@@ -5,7 +5,7 @@
  * returns. ADR-494: a step settles only once no agent works on it, since the Agent hands the screens and their pictures to
  * subagents side by side.
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import type { ProjectDesignsPort } from "../core/project-designs.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
@@ -36,6 +36,8 @@ export interface ProjectJourneyInput {
   readonly onOpenWork?: (() => void) | undefined;
   readonly onOpenAssets?: (() => void) | undefined;
   readonly onProjectChat?: (() => void) | undefined;
+  /** Check for drafts, other conversations or decisions before leaving Project Chat automatically. */
+  readonly canReturnToProgress?: () => boolean;
   readonly manager: WorkspaceAgent | undefined;
   /** The view on show: chat, code, map, plan or design. */
   readonly view: string;
@@ -218,16 +220,38 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     };
   }, [input.designs, commands.b, projectId]);
 
-  if (flow === undefined) return { active: false };
   const mode = record?.mode;
-  const kind = record?.projectKind ?? "app";
-  const profile = journeyProfile(kind);
   const openProgress = (): void => {
     setByHand(undefined);
     setOverview(projectId);
     go("map");
     input.closeChat?.();
   };
+  // Review opens full Chat. Return once the service shows a new phase or revision.
+  // A refreshed review or a visit to Watch me work during an active phase does not qualify.
+  const checkpoint = useRef<string | undefined>(undefined);
+  const oneShotChat = view === "chat" && mode === "oneShot" && projection.journeyMode !== "guided" && !input.reviewingAsset;
+  const atCheckpoint = flow?.plan.state === "inReview" || flow?.code.state === "inReview" || flow?.code.state === "done";
+  const underway = flow?.code.state === "building" || flow?.plan.state === "draft";
+  const decisionPending = !!(plan?.review || plan?.reviews?.length || plan?.proposal || plan?.waitingOnYou?.length || projection.agentQuestions?.length);
+  const stopped = input.unavailable || input.paused || input.resuming;
+  const returnToProgress = useEffectEvent(() => {
+    if (input.canReturnToProgress?.() !== false) openProgress();
+  });
+  useEffect(() => {
+    if (!oneShotChat || checkpoint.current !== projectId) checkpoint.current = undefined;
+    if (!oneShotChat || stopped) return;
+    if (atCheckpoint) checkpoint.current = projectId;
+    else if (underway && !decisionPending && checkpoint.current === projectId) {
+      // Consume the transition even when a draft or another conversation keeps Chat open.
+      checkpoint.current = undefined;
+      returnToProgress();
+    }
+  }, [projectId, oneShotChat, stopped, atCheckpoint, underway, decisionPending]);
+
+  if (flow === undefined) return { active: false };
+  const kind = record?.projectKind ?? "app";
+  const profile = journeyProfile(kind);
   // Progress uses the canvas, leaving the real conversation and pending decisions mounted.
   const open = (target: JourneyView | "work" | "assets"): void => {
     setOverview(undefined);
