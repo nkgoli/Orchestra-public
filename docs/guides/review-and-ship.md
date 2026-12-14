@@ -111,6 +111,8 @@ Orchestra never discards your uncommitted or untracked files to make a merge wor
 
 Select **Open Preview** in the toolbar to run what the team built. Preview starts the project's app on this computer and shows it as soon as its server answers.
 
+Each project keeps its own private static Preview, including game playtests. Opening, reloading or stopping one leaves other projects’ static Previews running. A project that runs a Node server still shares one server slot with other Node projects.
+
 | Preview shows | Meaning |
 | --- | --- |
 | **Preparing preview**, **Starting server** | It's starting. |

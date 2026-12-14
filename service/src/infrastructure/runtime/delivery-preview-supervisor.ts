@@ -1,4 +1,4 @@
-/** Supervise one active generated-output Preview across projects, plus each Task attempt's own (ADR-482). Static assets are served through a capability-protected loopback listener; Node output runs through an injected isolated runtime and local HTTP proxy. */
+/** Supervise independent static project Previews, one project Node runtime, and each Task attempt's own Preview. Static assets are served through a capability-protected loopback listener; Node output runs through an injected isolated runtime and local HTTP proxy. */
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { opendir, readFile, readdir, realpath, stat } from "node:fs/promises";
@@ -95,9 +95,9 @@ const ENDED_ATTEMPTS_KEPT = 4096;
  * and path capability, probes the exact URL, then exposes only observed lifecycle
  * state.
  *
- * ADR-482: one project Preview runs at a time across projects, as before. Beside it, each Task attempt may run its
- * own Preview from its own output, up to the human's `previewTaskSessions`; a Task's Preview never replaces the
- * project's or another Task's, and stops when its attempt ends.
+ * Each project keeps its static game or review open when another project starts. Project Node runtimes
+ * still replace one another. Each Task attempt has a separate Preview up to the configured Task limit
+ * and releases its own session on completion (ADR-482).
  */
 export class DeliveryPreviewSupervisor
   implements DeliveryPreviewSupervisorPort {
@@ -308,7 +308,7 @@ export class DeliveryPreviewSupervisor
           this.#observe(scope).logs,
         );
       }
-      await this.#stopReplaced(scope, "The previous preview session was replaced.");
+      await this.#stopReplaced(scope, "staticWeb");
       if (!this.#isCurrent(scope.key, generation)) {
         return this.#observe(scope);
       }
@@ -326,8 +326,13 @@ export class DeliveryPreviewSupervisor
       });
 
       const capability = randomBytes(24).toString("base64url");
+      // Cookies share a host across loopback ports. Reuse one name per project across reloads,
+      // but keep the random capability distinct for every new session.
+      const cookieName = scope.task ? "orchestra_preview" :
+        "orchestra_preview_" + createHash("sha256").update(scope.projectId).digest("hex").slice(0, 16);
       const server = createServer((request, response) => {
         void servePreviewRequest({
+          cookieName,
           requestUrl: request.url,
           method: request.method,
           cookie: request.headers.cookie,
@@ -466,7 +471,7 @@ export class DeliveryPreviewSupervisor
       if (!this.#isCurrent(scope.key, generation)) {
         return this.#observe(scope);
       }
-      await this.#stopReplaced(scope, "The previous preview session was replaced.");
+      await this.#stopReplaced(scope, "nodeWeb");
       if (!this.#isCurrent(scope.key, generation)) {
         return this.#observe(scope);
       }
@@ -706,17 +711,17 @@ export class DeliveryPreviewSupervisor
     });
   }
 
-  /**
-   * Make room for a new session of this Preview: a project Preview replaces whichever project Preview runs, in any
-   * project, as before; a Task Preview replaces only its own earlier session (ADR-482).
-   */
-  async #stopReplaced(scope: PreviewScope, message: string): Promise<void> {
-    if (scope.task !== undefined) {
+  /** Static projects and Task attempts own independent listeners. Only project Node runtimes share a slot. */
+  async #stopReplaced(scope: PreviewScope, kind: DeliveryPreviewDescriptor["kind"]): Promise<void> {
+    const message = "The previous preview session was replaced.";
+    if (scope.task !== undefined || kind === "staticWeb") {
       await this.#stopSession(scope.key, message);
       return;
     }
     for (const [key, session] of [...this.#sessions]) {
-      if (session.scope.task === undefined) await this.#stopSession(key, message);
+      if (key === scope.key || (session.scope.task === undefined && session.descriptor.kind === "nodeWeb")) {
+        await this.#stopSession(key, message);
+      }
     }
   }
 
@@ -1122,6 +1127,7 @@ async function servePreviewRequest(input: {
   readonly requestUrl: string | undefined;
   readonly method: string | undefined;
   readonly cookie: string | undefined;
+  readonly cookieName: string;
   readonly response: ServerResponse;
   readonly root: string;
   readonly entryPoint: string;
@@ -1137,14 +1143,14 @@ async function servePreviewRequest(input: {
     const url = new URL(input.requestUrl ?? "/", "http://127.0.0.1");
     const prefix = `/${PREVIEW_PATH_SEGMENT}/${input.capability}/`;
     const capabilityPath = url.pathname.startsWith(prefix);
-    if (!capabilityPath && !hasCapabilityCookie(input.cookie, input.capability)) {
+    if (!capabilityPath && !hasCapabilityCookie(input.cookie, input.capability, input.cookieName)) {
       respond(response, 404, "Not found");
       return;
     }
     if (capabilityPath) {
       response.setHeader(
         "Set-Cookie",
-        `orchestra_preview=${input.capability}; HttpOnly; SameSite=Strict; Path=/`,
+        `${input.cookieName}=${input.capability}; HttpOnly; SameSite=Strict; Path=/`,
       );
     }
     const rawPath = decodeURIComponent(
@@ -1281,10 +1287,7 @@ async function serveNodeProxyRequest(input: {
       : `/${suffix}`;
     const targetPath = `${pathname}${incoming.search}`;
     // Keep the supervisor capability out of the generated application’s request headers.
-    const cookie = withoutCapabilityCookie(
-      request.headers.cookie,
-      input.capability,
-    );
+    const cookie = withoutCapabilityCookie(request.headers.cookie);
     await new Promise<void>((resolvePromise) => {
       const upstream = requestHttp({
         hostname: "127.0.0.1",
@@ -1412,14 +1415,14 @@ async function serveNodeProxyRequest(input: {
   }
 }
 
-/** Remove the current Preview capability cookie before forwarding application cookies to Node; oversized cookie headers are omitted. */
-function withoutCapabilityCookie(
-  rawCookie: string | undefined,
-  capability: string,
-): string | undefined {
+/** Reserve supervisor cookie names across all projects so a Node app cannot read or overwrite them. */
+const previewCookie = /^orchestra_preview(?:_[a-f0-9]{16})?\s*=/iu;
+
+/** Only forward application cookies to Node. Omit oversized cookie headers. */
+function withoutCapabilityCookie(rawCookie: string | undefined): string | undefined {
   if (rawCookie === undefined || rawCookie.length > 4_096) return undefined;
   const retained = rawCookie.split(";").map((entry) => entry.trim()).filter(
-    (entry) => entry !== `orchestra_preview=${capability}`,
+    (entry) => !previewCookie.test(entry),
   );
   return retained.length === 0 ? undefined : retained.join("; ");
 }
@@ -1428,11 +1431,12 @@ function withoutCapabilityCookie(
 function hasCapabilityCookie(
   rawCookie: string | undefined,
   capability: string,
+  cookieName = "orchestra_preview",
 ): boolean {
   if (rawCookie === undefined || rawCookie.length > 4_096) return false;
   return rawCookie.split(";").some((entry) => {
     const [name, ...valueParts] = entry.trim().split("=");
-    return name === "orchestra_preview" &&
+    return name === cookieName &&
       valueParts.join("=") === capability;
   });
 }
@@ -1555,7 +1559,7 @@ function sanitizeApplicationCookies(
     }
     const parts = candidate.split(";").map((part) => part.trim()).filter(Boolean);
     const pair = parts.shift();
-    if (pair === undefined || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+=[^;]*$/u.test(pair)) {
+    if (pair === undefined || previewCookie.test(pair) || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+=[^;]*$/u.test(pair)) {
       return [];
     }
     const retained = parts.filter((part) =>
