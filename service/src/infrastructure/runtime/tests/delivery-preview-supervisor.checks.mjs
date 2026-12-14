@@ -83,7 +83,7 @@ export async function verifyContract() {
       assert.equal(page.status, 200);
       assert.match(await page.text(), /<h1>Ready<\/h1>/u);
       const sessionCookie = page.headers.get("set-cookie")?.split(";")[0];
-      assert.match(sessionCookie, /^orchestra_preview=[A-Za-z0-9_-]{32}$/u);
+      assert.match(sessionCookie, /^orchestra_preview_[a-f0-9]{16}=[A-Za-z0-9_-]{32}$/u);
       const rootAssetDenied = await fetch(new URL("/assets/app.js", ready.url));
       assert.equal(rootAssetDenied.status, 404);
       const rootAsset = await fetch(new URL("/assets/app.js", ready.url), {
@@ -409,12 +409,12 @@ export async function verifyContract() {
             if (request.url === "/redirect") {
               response.statusCode = 302;
               response.setHeader("location", "/session");
-              response.setHeader("set-cookie", "node_session=ready; Path=/");
+              response.setHeader("set-cookie", ["node_session=ready; Path=/", "orchestra_preview_1234567890abcdef=shadow; Path=/"]);
               response.end();
               return;
             }
             if (request.url === "/session") {
-              response.statusCode = request.headers.cookie?.includes("node_session=ready")
+              response.statusCode = request.headers.cookie === "node_session=ready"
                 ? 200
                 : 401;
               response.end("session ready");
@@ -486,8 +486,9 @@ export async function verifyContract() {
       );
       const applicationCookie = redirected.headers.get("set-cookie")?.split(";")[0];
       assert.equal(applicationCookie, "node_session=ready");
+      assert.doesNotMatch(redirected.headers.get("set-cookie"), /shadow/u);
       const session = await fetch(new URL(redirected.headers.get("location"), ready.url), {
-        headers: { cookie: `${capabilityCookie}; ${applicationCookie}` },
+        headers: { cookie: `${capabilityCookie}; orchestra_preview_1234567890abcdef=other; ${applicationCookie}` },
       });
       assert.equal(session.status, 200);
       assert.equal(await session.text(), "session ready");
@@ -762,10 +763,26 @@ export async function verifyContract() {
       assert.equal(supervisor.observe("project:shared").url, project.url);
       assert.equal(supervisor.observe("project:shared", one).url, first.url);
 
-      // Another project's Preview replaces the project Preview, as before, but no Task's.
+      // A second private project must not interrupt the original page, its root-relative assets, or its Tasks.
       const other = await supervisor.publishStaticWeb("project:other", declaration, roots.other);
       assert.equal(other.state, "ready");
-      assert.equal(supervisor.observe("project:shared").state, "stopped");
+      assert.deepEqual(supervisor.observe("project:shared"), project);
+      assert.match(await (await fetch(project.url)).text(), /project build/u);
+      const cookie = async url => (await fetch(url, { method: "HEAD" })).headers.get("set-cookie").split(";")[0];
+      const left = await cookie(project.url), right = await cookie(other.url);
+      assert.notEqual(left.split("=")[0], right.split("=")[0], "loopback ports share a browser cookie jar");
+      const rootPage = (url, value) => fetch(new URL("/index.html", url), { headers: { cookie: value } });
+      assert.equal((await rootPage(other.url, left)).status, 404);
+      assert.equal((await rootPage(project.url, right)).status, 404);
+      assert.match(await (await rootPage(project.url, left + "; " + right)).text(), /project build/u);
+      assert.match(await (await rootPage(other.url, left + "; " + right)).text(), /other build/u);
+      const fresh = await supervisor.restart("project:shared");
+      assert.notEqual(fresh.url, project.url);
+      assert.equal((await rootPage(fresh.url, left)).status, 404, "a replaced session loses access");
+      await supervisor.stop("project:shared");
+      await assert.rejects(fetch(fresh.url));
+      assert.deepEqual(supervisor.observe("project:other"), other);
+      assert.match(await (await fetch(other.url)).text(), /other build/u);
       assert.equal(supervisor.observe("project:shared", one).state, "ready");
 
       // A Task's republication replaces only its own session.
@@ -889,6 +906,21 @@ export async function verifyContract() {
       assert.deepEqual(stopped, [], "neither Task's runtime replaced the other's");
       await supervisor.stopAttempt("attempt:one");
       assert.deepEqual(stopped, ["one"]);
+      assert.match(await (await fetch(two.url)).text(), /two node/u);
+
+      // Project Node runtimes keep their exclusive slot, independent of static projects and Task runtimes.
+      await writeFile(join(parent, "index.html"), "<h1>Private pond</h1>");
+      const pond = await supervisor.publishStaticWeb("project:pond", { kind: "staticWeb", outputRoot: ".", entryPoint: "index.html" }, parent);
+      const serverA = await supervisor.publishNodeWeb("project:a", declaration, join(parent, "one"));
+      assert.equal(serverA.state, "ready");
+      assert.match(await (await fetch(pond.url)).text(), /Private pond/u);
+      const refreshed = await supervisor.restart("project:pond");
+      assert.equal(supervisor.observe("project:a").url, serverA.url);
+      const serverB = await supervisor.publishNodeWeb("project:b", declaration, join(parent, "two"));
+      assert.equal(serverB.state, "ready");
+      assert.equal(supervisor.observe("project:a").state, "stopped");
+      assert.equal(supervisor.observe("project:pond").url, refreshed.url);
+      assert.match(await (await fetch(refreshed.url)).text(), /Private pond/u);
       assert.match(await (await fetch(two.url)).text(), /two node/u);
     } finally {
       await supervisor.close();

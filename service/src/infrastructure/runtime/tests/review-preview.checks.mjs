@@ -83,6 +83,46 @@ export async function verifyContract() {
     });
   });
 
+  await assertContractCase("UI-159: private playtests in different projects keep independent listeners and review bundles", async () => {
+    await fixture({ "index.html": "First game", "second/index.html": "Second game" }, async input => {
+      const supervisor = new DeliveryPreviewSupervisor({ rootFor: () => undefined });
+      const roots = [];
+      const prepare = entryPoint => async () => {
+        const bundle = await prepareReviewPreview({ ...input, entryPoint });
+        roots.push(bundle.root);
+        return bundle;
+      };
+      try {
+        const first = await supervisor.startReview("project:first", prepare("index.html"));
+        const second = await supervisor.startReview("project:second", prepare("second/index.html"));
+        assert.equal(first?.state, "ready");
+        assert.equal(second?.state, "ready");
+        assert.equal(supervisor.observe("project:first").state, "ready");
+        assert.equal(await (await fetch(first.url)).text(), "First game");
+        assert.equal(await (await fetch(second.url)).text(), "Second game");
+        const wrongProject = new URL(new URL(first.url).pathname, second.url);
+        assert.equal((await fetch(wrongProject)).status, 404);
+
+        const restarted = await supervisor.restart("project:second");
+        assert.equal(restarted.state, "ready");
+        await assert.rejects(stat(roots[1]), { code: "ENOENT" });
+        assert.equal(await (await fetch(restarted.url)).text(), "Second game");
+        await supervisor.stop("project:second");
+        await assert.rejects(stat(roots[2]), { code: "ENOENT" });
+        assert.deepEqual(supervisor.observe("project:first"), first);
+        assert.equal(await (await fetch(first.url)).text(), "First game");
+
+        const reopened = await supervisor.startReview("project:second", prepare("second/index.html"));
+        assert.equal(reopened?.state, "ready");
+        assert.ok((await stat(roots[0])).isDirectory());
+      } finally {
+        await supervisor.close();
+      }
+      await assert.rejects(stat(roots[0]), { code: "ENOENT" });
+      await assert.rejects(stat(roots[3]), { code: "ENOENT" });
+    });
+  });
+
   await assertContractCase("FR-GIT-002: isolate the entry folder, refuse links, credentials, missing code, unsafe paths and oversized files", async () => {
     await fixture({
       "index.html": '<script src="link.js"></script>',
