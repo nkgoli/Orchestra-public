@@ -363,7 +363,7 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     const working = screenKind === "idea" ? stage === "mapping" : screenKind === "look" ? stage === "designingHome" : stage === "growing";
     const words = sent?.projectId === projectId ? sent.words : undefined;
     const props: JourneyScreenProps = {
-      kind: screenKind, working, steps, projectKind: record.projectKind,
+      kind: screenKind, working, steps, activity: input, projectKind: record.projectKind,
       onKindChange: (projectKind) => update((entry) => ({ ...entry, projectKind })), agentName, progress, flow, connected: manager?.runtimeKind !== undefined, waiting,
       sent: words, onOpenChat: input.openChat, onLeave: leave, onConnect: input.onConnect, templates,
       onAct: async ({ description, look, feel, mode: choice, projectKind = kind }) => {

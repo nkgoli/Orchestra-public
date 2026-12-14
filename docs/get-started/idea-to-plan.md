@@ -17,6 +17,8 @@ Open **Progress** to see the current activity, saved stages and team. Select **W
 
 Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
 
+The scene moves during active work. A question or approval brings it to rest. Only the stage list and work updates show what’s finished. To change the animation for this project, choose a **Scene** or select **Off**. **Default** follows [Settings → Personalization](../reference/settings.md#personalization). With reduced motion enabled, scenes appear as still pictures.
+
 Switch modes on **Progress** at any time while connected. Existing assignments continue. Guided asks the Manager to stop at the next checkpoint. One shot resumes from the saved work and restores the normal review timer. An older review may already be due. A mode switch grants no permission to publish or spend money.
 
 ## The four steps

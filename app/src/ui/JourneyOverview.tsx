@@ -4,8 +4,9 @@ import type { ProjectJourneyInput } from "./use-project-journey.js";
 import { journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { FactoryIcon, type FactoryIconName } from "./FactoryWorkspaceShared.js";
 import { AgentStatusAvatar } from "./AgentStatusAvatar.js";
-import { taskExecutionGroup, taskStatus } from "./task-execution.js";
-import { chatFlyoutActions } from "./ChatActionFlyout.js";
+import { taskStatus } from "./task-execution.js";
+import { journeyActivity } from "./journey-activity.js";
+import { useJourneyMotion } from "./JourneyMotion.js";
 import "./journey-overview.css";
 
 interface OverviewProps {
@@ -84,26 +85,6 @@ function stageName(stage: Stage): string {
   return [stage.label, stage.revision === undefined ? undefined : "v" + stage.revision, stage.detail].filter(Boolean).join(" · ");
 }
 
-/** Match the first request Chat will show, including only its own service-issued deadline. */
-function decision(input: ProjectJourneyInput) {
-  const { workHierarchy: work, agentQuestions, humanWaitDefaults } = input.projection;
-  const [first] = chatFlyoutActions(work?.plan, work?.items, agentQuestions);
-  if (!first) return undefined;
-  const { title, detail, id, ending } = (() => {
-    switch (first.kind) {
-      case "review": return { title: "Review this phase", detail: first.review.summary, id: first.review.approvalId, ending: "Auto-approval at " };
-      case "proposal": return { title: "Review the plan change", detail: first.proposal.summary, id: first.proposal.proposalId, ending: "Auto-acceptance at " };
-      case "question": return { title: "A question for you", detail: first.question.question, id: first.question.questionId, ending: "Continues without an answer at " };
-      case "task": return { title: "Your Task", detail: first.task.title, id: first.task.taskId, ending: "Continues without it at " };
-      case "takeover": return { title: "Review a takeover", detail: first.item.title, id: first.item.id, ending: "Auto-approval at " };
-      case "recovery": return { title: "Choose how to continue", detail: first.item.title };
-    }
-  })();
-  const deadline = input.paused || input.unavailable || !id ? undefined
-    : humanWaitDefaults?.find(d => d.kind === first.kind && d.id === id)?.decidesAt;
-  return { title, detail, deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
-}
-
 /** Bind a draft to one project even when the workspace switches without remounting. */
 export function JourneyOverview(props: OverviewProps) {
   return <Progress key={props.input.projectId} {...props} />;
@@ -115,21 +96,14 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
   const stages = milestones(input, projectKind, mode);
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
-  const tasks = (projection.agentActivity?.agents ?? []).flatMap(entry =>
-    entry.tasks.map(task => ({ entry, task, state: taskExecutionGroup(task) })));
-  const running = tasks.filter(row => row.state === "running");
-  const queued = tasks.filter(row => row.state === "queued");
+  const { tasks, running, queued, pending, waiting, stopped, working, motion, responding } = journeyActivity(input);
   const active = running[0]?.task;
-  const pending = decision(input);
-  const waiting = !!pending || tasks.some(row => row.state === "waitingOnYou") || work?.flow?.plan.state === "inReview"
-    || work?.flow?.code.state === "inReview" || !!work?.plan?.waitingOnYou?.length;
-  const stopped = paused || unavailable || resuming;
-  const working = !stopped && !waiting && (active !== undefined || busy);
+  const { picture, picker } = useJourneyMotion(input.projectId, projectKind, motion, working || (waiting && !stopped));
   const blocked = tasks.find(row => row.state === "blocked");
   const starting = tasks.find(row => row.state === "starting" || row.state === "recovering");
   const pausedText = unavailable ? "Reconnecting" : resuming ? "Resuming" : paused ? "Project paused" : undefined;
   const summary = pausedText ?? (pending?.title || (waiting ? "Your input is needed" : undefined))
-    ?? (active?.title || (busy ? progress || "Manager is working" : undefined))
+    ?? (active?.title || (responding ? progress || "Manager is working" : busy ? "Getting ready" : undefined))
     ?? (starting ? taskStatus(starting.task) : queued.length ? "Waiting to start" : blocked ? "Work is blocked"
       : work?.flow?.code.state === "done" ? "Plan complete"
       : focus.status === "Saved" ? focus.label + " saved" : "Project overview");
@@ -184,13 +158,15 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
       {switching && <p role="status">Sending your mode change to the Manager…</p>}
       {error && <p role="alert">{error}</p>}
       <div className="journey-overview__hero">
-        <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
-          <span aria-hidden="true" className="journey-overview__pulse" key={active?.currentActivity?.occurredAt ?? progress}>
-            <i /><i /><i /><i /><i />
-          </span>
-          {stopped ? "Last update" : waiting ? "Needs your attention" : working ? "In progress"
-            : queued.length ? "Queued" : "Current status"}
+        <div className="journey-overview__strip">
+          <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
+            <span aria-hidden="true" className="journey-overview__pulse"><i /><i /><i /><i /><i /></span>
+            {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
+              : working ? "In progress" : queued.length ? "Queued" : "Current status"}
+          </div>
+          {picker}
         </div>
+        {picture}
         <div role="status" aria-atomic="true">
           <h1>{summary}</h1>
           {detail && <p>{detail}</p>}

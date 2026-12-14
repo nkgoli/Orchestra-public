@@ -8,7 +8,7 @@ Tabs in the **Project** group act on the project that's open. With no project se
 
 | Group | Tab | Use it to |
 | --- | --- | --- |
-| Personal | [Personalization](#personalization) | Choose the app's theme on this device. |
+| Personal | [Personalization](#personalization) | Choose the app’s theme and project animations on this device. |
 | Agents & tools | [Agents](#agents) | Connect AI providers, sign in to agent runtimes and choose models. |
 | | [MCP](#mcp) | Choose component providers and connect HTTP MCP servers. |
 | | [Token budget](#token-budget) | Set shared project spending limits and per-execution allowances. |
@@ -23,6 +23,8 @@ Tabs in the **Project** group act on the project that's open. With no project se
 | | [Data & support](#data--support) | Measure storage, clean up old checkouts, save or restore a project, and export diagnostics. |
 
 ## Personalization
+
+**Project activity animation** controls the scenes in Progress and Guided. **Automatic** uses Star courier for games, Projection booth for videos and Neural spark for other projects. You can also choose a favorite for all projects. **Off** hides every scene on this device and keeps your individual project choices for later.
 
 Choose an **Editor theme**. The change applies immediately to all projects on this device and stays in place when you reopen Orchestra.
 

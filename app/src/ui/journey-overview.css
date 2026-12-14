@@ -179,15 +179,24 @@
 @media (pointer: coarse) {
   .journey-overview button, .journey-overview select { min-height: 44px; }
 }
-/* A real activity update restarts a short beat. No timer simulates progress. */
-@media (prefers-reduced-motion: no-preference) {
-  .journey-overview__activity[data-working="true"] i { animation: journey-beat .75s ease-in-out 2; }
-  .journey-overview__pulse i:nth-child(2) { animation-delay: .07s; }
-  .journey-overview__pulse i:nth-child(3) { animation-delay: .14s; }
-  .journey-overview__pulse i:nth-child(4) { animation-delay: .21s; }
-  .journey-overview__pulse i:nth-child(5) { animation-delay: .28s; }
-  @keyframes journey-beat { 45% { transform: scaleY(.42); } 72% { transform: scaleY(1.22); } }
+.journey-overview__strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
 }
+.journey-overview__hero:has(.journey-motion) {
+  margin-top: 18px;
+  padding-bottom: 20px;
+}
+.journey-overview__hero .journey-motion { margin: 12px 0 15px; }
+.journey-overview__hero:has(.journey-motion) h1 {
+  margin-block: 6px;
+  max-width: 54ch;
+  font-size: clamp(22px, 3.5cqi, 30px);
+}
+.journey-overview__hero:has(.journey-motion) .journey-overview__actions { margin-top: 14px; }
 @media (forced-colors: active) {
   .journey-overview button:is([aria-current="step"], [aria-pressed="true"]) { outline: 2px solid Highlight; }
 }
