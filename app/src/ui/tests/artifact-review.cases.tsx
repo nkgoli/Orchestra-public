@@ -47,6 +47,10 @@ export async function checkArtifactReview() {
     await expect(client.file(file, signal)).rejects.toThrow(/incomplete/u);
     expect(() => artifactReviewClient({ ...bootstrap, serviceBaseUrl: "https://example.invalid" }, "p")).toThrow();
     await expect(artifactReviewClient(bootstrap, "p", async () => Response.json({ version: 2 })).list(signal)).rejects.toThrow();
+    for (const malformed of [{ ...robot, oneShotRevision: 3 }, { ...robot, revisions: [{ ...file, verifiedOutput: "true" }] }]) {
+      fetcher.mockResolvedValueOnce(Response.json({ ...state, assets: [malformed] }));
+      await expect(client.list(signal)).rejects.toThrow();
+    }
   }, fixtures);
 
   await assertUICase("UI-160: exact delivery opens model review and requests carry revision identity and only opt-in frames", async () => {
@@ -263,6 +267,52 @@ export async function checkArtifactReview() {
       expect(client.file).not.toHaveBeenCalled();
       expect(save).not.toHaveBeenCalled();
     } finally { await act(async () => root.unmount()); element.remove(); }
+  }, fixtures);
+
+  await assertUICase("UI-160: private One shot use follows an exact version and preserves manual review", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const open = vi.fn(), save = vi.fn();
+    const client: ArtifactReviewPort = { list: vi.fn(), decide: vi.fn(), file: async () => { throw new Error("Preview unavailable"); } };
+    const first: ReviewRevision = { ...file, verifiedOutput: true };
+    const latest = { ...file, revision: 2, path: "later/model.glb" };
+    const draft = { ...robot, revisions: [first] };
+    const local = { ...draft, oneShotRevision: 1, revisions: [first, latest] };
+    const render = async (asset: ReviewAsset) => act(async () => root.render(
+      <AssetLibrary library={{ ...state, assets: [asset] }} client={client} open={open} inspect={vi.fn()} request={vi.fn()} save={save} />,
+    ));
+    try {
+      await render(draft);
+      expect(element.querySelector(".ar-tile")?.textContent).toContain("Ready for review");
+      expect(element.querySelector('option[value="local"]')).toBeNull();
+      await render({ ...draft, approvedRevision: 1 });
+      expect(element.querySelector(".ar-approved")).toBeTruthy();
+      expect(element.querySelector(".ar-local-use")).toBeNull();
+      await render(local);
+      expect(element.querySelector(".ar-local-use")?.textContent).toContain("v1 available locally");
+      const status = element.querySelector<HTMLSelectElement>('select[aria-label="Review status"]')!;
+      await act(async () => { status.value = "local"; status.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(element.querySelector(".ar-tile")?.textContent).toContain("One shot · Available locally");
+      expect(element.querySelector(".ar-approved")).toBeNull();
+      expect(element.querySelector<HTMLInputElement>(".ar-tile input")?.checked).toBe(false);
+      await act(async () => element.querySelector<HTMLButtonElement>(".ar-tile button")!.click());
+      expect(open).toHaveBeenCalledWith({ assetId: local.id, revision: 1 });
+
+      await act(async () => root.render(<ArtifactInspector subject={{ asset: local, file: first }} client={client}
+        library={{ ...state, assets: [local] }} drafts={new Map()} open={open} save={save} canShare={false} />));
+      const versions = element.querySelector<HTMLSelectElement>('select[aria-label="Review version"]')!;
+      expect(versions.selectedOptions[0].textContent).toContain("v1 · One shot · Available locally");
+      expect(versions.options[0].textContent).not.toContain("One shot");
+      const panel = element.querySelector("aside")!;
+      expect(panel.textContent).toContain("Verified Task Output");
+      expect(panel.textContent).toContain("Approve v1");
+      expect(panel.textContent).toContain("Restore v1 as a new draft");
+      const click = async (label: string) => act(async () => [...panel.querySelectorAll("button")].find(b => b.textContent === label)!.click());
+      await click("Reject draft");
+      expect(panel.textContent).toContain("Exclude this version from new Tasks?");
+      expect(save).not.toHaveBeenCalled();
+      await click("Confirm rejection");
+      expect(save).toHaveBeenCalledExactlyOnceWith({ action: "reject", assetId: local.id, revision: 1 });
+    } finally { await act(async () => root.unmount()); }
   }, fixtures);
 
   await assertUICase("UI-160: collection approval is explicit, exact and reconciled separately from Manager notification", async () => {

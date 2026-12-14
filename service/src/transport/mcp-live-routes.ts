@@ -49,7 +49,7 @@ const threeDCreationGuide = [
   "Work locally in a projectOutput Task. Use mcp_call with this component, connectionId and tool catalog revision. Keep sceneId and scene revision inside arguments. Orchestra downloads and verifies required free engines on demand. Respect installation restrictions.",
   "Use the project's visual direction or choose one from the brief. Plan a focal point, silhouette, scale and depth. Use directional light, contrasting materials and a deliberate palette. Frame the subject with room for motion.",
   "Resume with scene_get to reuse drafts and jobs. Use scene_create for new work. Save the recipe and revision. Stay in one session. Inspect scene_preview for framing, shadows and overlaps. Refine with scene_update.",
-  "For game assets or 3D reviews, export glb and png. Submit model.glb, render.png and scene.json together. Direct the human to Design > Assets. For a revision load the supplied scene.json with scene_create, preserve object IDs, address each comment and deliver a new revision. Use only the approved models in implementation Tasks.",
+  "For game assets or 3D reviews, export glb and png. Submit model.glb, render.png and scene.json together. Direct the human to Design > Assets. For a revision load the supplied scene.json with scene_create, preserve object IDs, address each comment and deliver a new revision. For implementation use only approved models or the exact private One shot files installed for this Task. Keep human review requirements. Do not ask for a re-upload.",
   "Run one job at a time. Poll scene_status with waitSeconds while running. Request only needed formats in scene_export. For interactive web work, extend a copy of the exported Three.js viewer. Keep the embedded model, modules and license. Add responsive controls and motion appropriate to the subject.",
   "Open the actual deliverable. For web, use managed Preview for browser checks. Also verify offline behavior, inspect desktop and phone layouts, exercise pointer, touch and keyboard controls and respect reduced motion. Fix issues before submitting verified Output files.",
   "Orchestra retries a transient local startup once before dispatch. If startup still fails with notDispatched, report it and preserve saved work. After refusal, cancellation or an uncertain outcome, never switch routes or replay. Check existing jobs and report any unresolved blocker.",
@@ -74,7 +74,7 @@ const creationGuides = new Map<string, string>([
     kind === "art"
       ? "Deliver art.png, art.svg and art.json together. Use the PNG in Design > Assets. Never execute imported SVG or load external resources."
       : "Deliver audio.wav and audio.json together. Request OGG or MIDI only when needed. Check duration and clipping. Use the WAV in Design > Assets.",
-    "Submit the returned Output files directly. Use only approved versions in implementation. Never switch to paid generation or repeat an uncertain export.",
+    "Cite final Output files individually on submission. For implementation use only approved versions or the exact private One shot files installed for this Task. Keep human review requirements. Do not ask for a re-upload. Never switch to paid generation or repeat an uncertain export.",
   ].join("\n")] as const),
 ]);
 

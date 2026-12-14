@@ -21,6 +21,13 @@ export function reviewSource({ workItemId, submissionId, outputRevision, path }:
   return { workItemId, submissionId, outputRevision, path };
 }
 
+/** The service names the exact local version. Never infer availability from an Output file or the newest draft. */
+export function oneShotVersion(asset: ReviewAsset): ReviewRevision | undefined {
+  const revision = asset.oneShotRevision;
+  if (revision === undefined || asset.approvedRevision !== undefined || asset.rejectedRevisions?.includes(revision)) return undefined;
+  return asset.revisions.find(candidate => candidate.revision === revision);
+}
+
 /** Pin selections from visible revision numbers, including when approving several different assets at once. */
 export function approvalMessage(assets: readonly ReviewAsset[], selections: readonly ReviewSelection[]): Message {
   const labels = selections.map(({ assetId, revision }) => {
@@ -43,7 +50,8 @@ export function revisionMessage(asset: ReviewAsset, revision: number, draft: Rev
   const selected = draft.point ? " · " + JSON.stringify(draft.point.objectId) :
     draft.anchor ? " · " + (draft.frame ?? anchorLabel(draft.anchor)) : "";
   return { text: "Please revise " + JSON.stringify(asset.name) + " v" + revision + selected + ". " +
-    "Keep the approved asset unchanged. Use the saved feedback and source for asset " + asset.id +
+    (asset.approvedRevision ? "Keep the approved asset unchanged. " : "Keep the source version unchanged. ") +
+    "Use the saved feedback and source for asset " + asset.id +
     " (reviewedAssets with purpose revision) and return a new version for review.\n\n" + draft.note.trim(),
     ...(draft.share && draft.image ? { image: draft.image } : {}) };
 }
@@ -94,7 +102,7 @@ export function RegisterAsset({ candidate, assets, save, open, studioTitle }: {
       {kind !== "studio" && <label>Category<select value={category} onChange={e => setCategory(e.target.value as ReviewCategory)}>
         {REVIEW_CATEGORIES.filter(key => key !== "studio").map(key => <option key={key} value={key}>{categories[key]}</option>)}
       </select></label>}
-    </> : <small>The approved version stays in use until you approve a replacement.</small>}
+    </> : <small>Saving a draft keeps any existing approval in place.</small>}
     <button className="ar-primary" disabled={!!duplicate || (!existing && !name.trim())}>{existing ? "Save new version" : "Save for review"}</button>
   </form>;
 }
@@ -108,6 +116,7 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
   const current = revision.revision;
   const selected = { assetId: asset.id, revision: current };
   const approved = asset.approvedRevision === current;
+  const local = oneShotVersion(asset)?.revision === current;
   const rejected = asset.rejectedRevisions?.includes(current);
   const [confirm, setConfirm] = useState(false);
   const [history, setHistory] = useState(false);
@@ -151,12 +160,17 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
       <button type="button" disabled={!draft.note.trim() || feedback.length > 2000} onClick={() => void send(true)}>Request changes</button>
     </div>
     <div className="ar-use">
+      {local && <div className="ar-local-use">
+        <b>One shot · Available locally</b>
+        <small>New Tasks can use v{current} in this private project. Approve it to keep this version for future Tasks in either mode.</small>
+      </div>}
       {asset.kind === "studio" && <small>Approval lets Tasks reuse this recipe. It does not approve the exported files.</small>}
       {approved ? <strong>✓ Approved · v{current}</strong> : rejected ? <small>Rejected · v{current}</small> : <>
         <button type="button" disabled={!ready || !!draft.note.trim()} className="ar-primary" onClick={() =>
           void save({ action: "approve", selections: [selected] }, approvalMessage([asset], [selected]))}>Approve v{current}</button>
         {confirm ? <div className="ar-row">
-          <small>Keep this draft in history and exclude it from implementation?</small>
+          <small>{local ? "Exclude this version from new Tasks? Existing work keeps its copy." :
+            "Keep this draft in history and exclude it from implementation?"}</small>
           <button type="button" onClick={() => setConfirm(false)}>Cancel</button>
           <button type="button" disabled={!!draft.note.trim()} onClick={() =>
             void save({ action: "reject", ...selected })}>Confirm rejection</button>
@@ -169,7 +183,7 @@ export function ReviewPanel({ asset, revision, save, draft, change, focus, locat
         const restored = next?.assets.find(value => value.id === asset.id)?.revisions.at(-1);
         if (restored) open({ assetId: asset.id, revision: restored.revision });
       }}>Restore v{current} as a new draft</button>}
-      <small>{asset.kind === "studio" || revision.recipe ? "Editable recipe saved" : "Export only"} · SHA-256 {revision.sha256.slice(0, 12)}</small>
+      <small>{revision.verifiedOutput && "Verified Task Output · "}{asset.kind === "studio" || revision.recipe ? "Editable recipe saved" : "Export only"} · SHA-256 {revision.sha256.slice(0, 12)}</small>
     </div>
   </div>;
 }

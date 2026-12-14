@@ -605,6 +605,7 @@ export interface ProjectGitWorkspacePort {
   activateAttempt?(attempt: ProjectGitWorkspaceAttempt, quiesce: (attemptId: string) => Promise<void>, validate?: () => Promise<void>): Promise<void>;
   seal(input: AllocateProjectGitWorkspace & {
     readonly repositoryChanges?: import("../domain/index.js").TaskRepositoryChanges;
+    readonly reviewedAssets?: readonly import("../domain/index.js").ReviewedAssetBinding[];
     readonly workspace: string;
     /** Exact service-owned projectOutput directory mounted at workspace/output. */
     readonly allowedOutputRoot?: string;

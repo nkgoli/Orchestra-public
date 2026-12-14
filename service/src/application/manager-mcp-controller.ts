@@ -14,7 +14,7 @@ import { hasProjectDesignDocument, projectDesignEditReply, projectDesignOpenSlot
 import { projectDesignTokensRead } from "./project-design-tokens.js";
 import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
-import { pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
+import { dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
 import { isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
   ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanStageReview, projectPlanStageStatus,
@@ -928,20 +928,32 @@ export class ManagerMcpController {
           if (historyPolicy !== undefined) validateHistoryPolicyPlacement(git, feature);
           return { ...feature, git };
         }) };
-        assertParallelWriterPaths(decision.features);
         // ADR-420: a file a Task cites by artifact path is one the human gave this project, so its subagent receives it.
         await this.#assertCitedInputs(project.id, decision.features);
         // One project snapshot per new request. Replays keep their original pin even after another version is approved.
-        if (authored.some(assignment => assignment.reviewedAssets !== undefined)) {
+        const hasProducer = decision.features.some(feature => feature.git && feature.artifactPolicy === "workspaceChanges" &&
+          feature.taskDependencyWorkItemIds?.length);
+        if (authored.some(assignment => assignment.reviewedAssets !== undefined) || (hasProducer && this.dependencies.reviewedAssets)) {
           if (!this.dependencies.reviewedAssets) throw managerToolFailure("MANAGER_TOOL_ASSETS_UNAVAILABLE", 503);
           const snapshot = await this.dependencies.reviewedAssets(project.id);
           decision = { ...decision, features: decision.features.map((feature, index) => {
             const assignment = authored[index]!;
-            if (assignment.reviewedAssets === undefined) return feature;
-            try { return { ...feature, reviewedAssets: pinReviewedAssets(snapshot, feature, assignment) }; }
-            catch (error) { throw Object.assign(error as Error, { taskRef: feature.clientRef }); }
+            const implicit = assignment.reviewedAssets === undefined ? dependencyAssets(snapshot, feature) : [];
+            if (assignment.reviewedAssets === undefined && !implicit.length) return feature;
+            try {
+              const reviewedAssets = pinReviewedAssets(snapshot, feature, implicit.length ? { reviewedAssets: implicit } : assignment);
+              if (!feature.git?.ownedPaths) return { ...feature, reviewedAssets };
+              const ownedPaths = [...feature.git.ownedPaths];
+              for (const { projectPath } of reviewedAssets) {
+                if (projectPath && !ownedPaths.some(path => ownedPathsOverlap(path, projectPath))) ownedPaths.push(projectPath);
+              }
+              if (ownedPaths.length > MAX_OWNED_PATHS) throw managerToolFailure("MANAGER_TOOL_OWNED_PATHS_INVALID");
+              return { ...feature, reviewedAssets, git: { ...feature.git, ownedPaths } };
+            } catch (error) { throw Object.assign(error as Error, { taskRef: feature.clientRef }); }
           }) };
         }
+        // Include installed media when testing overlap across shared checkout writers.
+        assertParallelWriterPaths(decision.features);
       }
       await authority.validate();
       const plan = await this.dependencies.jira.persistPlan({ tenantId: authority.tenantId, projectId: project.id, sourceMessageId: sourceId,

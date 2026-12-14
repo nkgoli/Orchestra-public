@@ -521,6 +521,7 @@ export class ProjectWorkspaceService {
   /** Revalidate Task authority around native sealing and journal the exact candidate; already-issued integration contracts retain their explicit publication path. */
   async prepareSubmission(input: AllocateProjectGitWorkspace & {
     readonly repositoryChanges?: import("../domain/index.js").TaskRepositoryChanges;
+    readonly reviewedAssets?: readonly import("../domain/index.js").ReviewedAssetBinding[];
     readonly workspace: string;
     readonly allowedOutputRoot?: string;
     readonly authority: ProjectWorkspaceAuthority;
@@ -541,6 +542,7 @@ export class ProjectWorkspaceService {
     await input.validate();
     const candidate = await this.dependencies.git.seal({
       ...(input.repositoryChanges === undefined ? {} : { repositoryChanges: input.repositoryChanges }),
+      ...(input.reviewedAssets === undefined ? {} : { reviewedAssets: input.reviewedAssets }),
       projectId: input.projectId, workItemId: input.workItemId, agentId: input.agentId,
       attemptId: input.attemptId, fence: input.fence, git: input.git, workspace: input.workspace,
       ...(input.allowedOutputRoot === undefined ? {} : { allowedOutputRoot: input.allowedOutputRoot }),

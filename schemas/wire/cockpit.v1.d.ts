@@ -1860,160 +1860,11 @@ export interface WorkExecutionContractProjection {
     readonly designSkill?: "interface-design" | "frontend-design" | "impeccable";
     /**
      * @minItems 1
-     * @maxItems 16
+     * @maxItems 64
      */
     readonly reviewedAssets?: [
-        ReviewedAssetPin
-    ] | [
         ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
-    ] | [
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin,
-        ReviewedAssetPin
+        ...readonly ReviewedAssetPin[]
     ];
     /**
      * @minItems 1
@@ -2066,6 +1917,8 @@ export interface ReviewedAssetPin {
     readonly purpose: "implementation" | "revision";
     readonly sha256: string;
     readonly reviewVersion: number;
+    readonly oneShot?: true;
+    readonly projectPath?: string;
     readonly format?: "png" | "jpg" | "jpeg" | "wav" | "ogg" | "mp4" | "studio";
 }
 /**

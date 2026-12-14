@@ -105,6 +105,10 @@ export async function verifyContract() {
       const one = (await call(register)).json();
       assert.equal(one.version, 1);
       assert.equal(one.candidates.length, 1);
+      tasks.push({ ...task, id: "task:shared", submissions: [{ id: "submission:shared", submittedAt: "later",
+        artifactRefs: ["artifact:project-output-revision:" + source.outputRevision] }] });
+      assert.deepEqual((await call()).json().candidates, one.candidates, "a shared receipt cannot resurrect the saved model");
+      tasks.pop();
       assert.equal(one.assets[0].revisions[0].sha256, digest(original));
       const assetId = one.assets[0].id;
       assert.equal(changes, 1);
@@ -245,12 +249,119 @@ export async function verifyContract() {
       await active.library(projectId);
       assert.equal(custody.observations.length - start, 128);
       assert.equal((await active.file(projectId, source)).sha256, digest(original));
+      const readBatch = {}, beforeBatch = custody.observations.length;
+      await active.file(projectId, source, readBatch);
+      await active.file(projectId, source, readBatch);
+      assert.equal(custody.observations.length - beforeBatch, 1, "one bundle check per preparation");
+      await active.file(projectId, source, {});
+      assert.equal(custody.observations.length - beforeBatch, 2, "the next preparation rechecks custody");
+      await checkVerifiedDeliveries({ ...common, events });
     } finally {
       await server.close();
       if (backend === "sqlite") await events.close();
       await rm(root, { force: true, recursive: true });
     }
   });
+}
+
+/** Exercise verification and automatic event attribution independently from the manual picker. */
+async function checkVerifiedDeliveries({ events, clock, ids }) {
+  const projectId = "asset-sync", tasks = [], contents = new Map(), reads = [];
+  const custody = new FakeProjectOutputCustody();
+  const outputs = new ProjectOutputService({ events, clock, ids, digest, custody,
+    readTask: async (_tenant, _project, id) => tasks.find(task => task.id === id) });
+  const service = () => new ArtifactReviewService({ events, tenantId, clock, ids, digest, outputs, manifests: custody,
+    tasks: async () => tasks, manualReviewIds: async () => new Set(["task:manual"]), readFile: async (_, root, source) => {
+      reads.push(source.path);
+      return { content: contents.get(root)[source.path], mediaType: "image/png" };
+    } });
+  const commitTask = (id, expectedVersion) => events.append({ expectedVersion, idempotencyKey: id + expectedVersion,
+    idempotencyFingerprint: digest(id + expectedVersion), event: { id: "event-" + ids.nextId(),
+      schema: "orchestra.workItem.created.v1", tenantId, projectId, aggregateType: "workItem", aggregateId: id,
+      occurredAt: clock.now(), actor: { kind: "agent", id: "owner" }, correlationId: id, classification: ["internal"], payload: {} } });
+  async function seed(name, media, options = {}) {
+    const id = "task:" + name, revision = digest(name);
+    const files = Object.keys(media).filter(path => path !== "unreported.png").map(path => ({
+      path: "output/" + path, digest: "sha256:" + digest(path === "mismatch.png" ? "different" : media[path]),
+    }));
+    contents.set(revision, media);
+    custody.stage(projectId, { revision, files: Object.keys(media), root: revision });
+    const task = { id, projectId, tenantId, version: 1, titleRef: "title:Scout", kind: "design", lifecycle: "CLOSED",
+      executionContract: { action: "work", artifactPolicy: "projectOutput" }, resolutions: [{ code: "COMPLETED", policyDecisionId: "orchestra-owner-submission-v1" }],
+      submissions: [{ id: "submission:" + name, submittedAt: clock.now(), submittedBy: { kind: "agent", id: "owner" },
+        artifactRefs: ["artifact:project-output-revision:" + revision.slice(0, 32)],
+        workReport: { source: "taskOwner", taskId: id, files, checks: [{ kind: "browser", files: ["output/page.png"] }] } }],
+      ...options };
+    tasks.push(task);
+    await commitTask(id, 0);
+    return task;
+  }
+  const library = () => readArtifactReviews(events, tenantId, projectId);
+  const sync = () => service().syncOutputs(projectId);
+  const save = async (clientRef, action) => service().save(projectId, "human", { ...action, clientRef: "sync-" + clientRef, expectedVersion: (await library()).version });
+  const png = Buffer.from("png-content"), model = triangle();
+  await seed("first", { "textures/koi.png": png, "model.glb": model, "model.png": png, "render.png": png, "scene.json": "{}",
+    "draft.png": png, "preview.mp4": png, "screenshot.png": png, "page.png": png, "tests/evidence.jpg": png,
+    "unreported.png": png, "mismatch.png": png, "studio/one/art.png": png, "godot/model.glb": model });
+  await seed("unfinished", { "unfinished.wav": png }, { lifecycle: "VERIFYING" });
+  await seed("foreign", { "foreign.png": png }, { projectId: "other" });
+  await seed("source", { "source.png": png }, { executionContract: { action: "work", artifactPolicy: "workspaceChanges" } });
+  await commitTask((await seed("reopened", { "stale.png": Buffer.from("stale") })).id, 1);
+  await service().library(projectId);
+  assert.equal(reads.length, 0, "library discovery is read-only");
+  await Promise.all([sync(), sync()]);
+  const initial = await library();
+  assert.equal(initial.version, 2, "concurrent scans append each delivery once, excluding an already reopened Task");
+  assert.deepEqual(initial.assets.map(asset => asset.revisions[0].path), ["textures/koi.png", "model.glb"]);
+  assert.ok(initial.assets.every(asset => asset.approvedRevision === undefined && asset.revisions[0].verifiedOutput === true));
+  assert.deepEqual([...new Set(reads)].sort(), ["mismatch.png", "model.glb", "stale.png", "textures/koi.png"]);
+  const stream = await events.loadAggregate({ tenantId, aggregateType: "project_artifact_review", aggregateId: projectId });
+  assert.deepEqual(stream.map(event => event.actor.kind), ["service", "service"]);
+  const [texture, mesh] = initial.assets;
+  const pair = { assetId: texture.id, revision: 1 };
+  await save("feedback", { action: "feedback", ...pair, text: "Use softer light" });
+  await save("approve", { action: "approve", selections: [pair] });
+  await save("reject", { action: "reject", assetId: mesh.id, revision: 1 });
+  await seed("duplicate", { "copy.png": png, "renamed.glb": model });
+  await seed("next", { "textures/koi.png": Buffer.from("updated") });
+  await sync();
+  await sync();
+  const revised = await library();
+  assert.equal(revised.version, 6, "deduplicates bytes even across other receipts and rejected versions");
+  assert.equal(revised.assets.length, 2);
+  assert.ok(!(await service().library(projectId)).candidates.some(item => item.workItemId === "task:duplicate"),
+    "a repeated receipt cannot offer rejected bytes as a fresh asset");
+  assert.equal(revised.assets[0].approvedRevision, 1);
+  assert.equal(revised.assets[0].feedback.length, 1);
+  assert.equal(revised.assets[0].revisions[1].verifiedOutput, true);
+  assert.deepEqual(revised.assets[1].rejectedRevisions, [1]);
+  await save("restore", { action: "restore", ...pair });
+  assert.equal((await library()).assets[0].revisions[2].verifiedOutput, undefined, "a human restore is a draft");
+  assert.deepEqual(await readArtifactReviews(events, tenantId, projectId, 2), initial);
+
+  // These results belong in the library, but must never acquire permission for automatic reuse.
+  const contract = { action: "work", artifactPolicy: "projectOutput" };
+  await seed("manual", { "manual.wav": Buffer.from("manual") });
+  await seed("human", { "human.wav": Buffer.from("human") }, { executionContract: { ...contract, humanDirection: { actorId: "owner" } } });
+  await seed("review", { "review.wav": Buffer.from("review") }, { executionContract: { ...contract, reviewTask: { kind: "consolidatedReview" } } });
+  await seed("explicit", { "explicit.wav": Buffer.from("explicit") }, {
+    resolutions: [{ code: "COMPLETED", policyDecisionId: "project-lead-explicit-acceptance-v1" }],
+  });
+  await sync();
+  const held = (await library()).assets.slice(2);
+  assert.equal(held.length, 4);
+  assert.ok(held.every(asset => asset.approvedRevision === undefined && asset.revisions[0].verifiedOutput === undefined));
+  await seed("edit", { "art/random-export/art.png": Buffer.from("new image") }, { executionContract: {
+    ...contract, reviewedAssets: [{ ...pair, purpose: "revision", sha256: digest(png), reviewVersion: 2 }],
+  } });
+  await sync();
+  const edited = (await library()).assets[0];
+  assert.equal(edited.revisions[3].workItemId, "task:edit", "an exact revision pin survives a generated filename change");
+  assert.equal(edited.approvedRevision, 1);
+  const history = await events.loadAggregate({ tenantId, aggregateType: "project_artifact_review", aggregateId: projectId });
+  // Service attribution is permitted only for registration. No receipt grants service approval authority.
+  const tampered = { loadAggregate: async () => history.map((event, i) => i === 3 ? { ...event, actor: history[0].actor } : event) };
+  await assert.rejects(readArtifactReviews(tampered, tenantId, projectId), /ARTIFACT_REVIEW_DAMAGED/u);
 }
 
 /** A bundle's only review input is the immutable recipe. No helper creates an actual HTML, PDF, SVG or STL file. */

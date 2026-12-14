@@ -1559,12 +1559,23 @@ export class LocalCodingAgentWorkExecutor
       : this.#options.unknownOperationOutcomes === undefined ? undefined
       : await step("readPredecessorOutcomes", () => this.#options.unknownOperationOutcomes!(predecessorAttemptId)).catch(() => undefined);
     // A reconnect follows an active execution and must not touch any input in use.
-    const reviewedAssets = (taskContext.executionContract ?? taskContext.managerTask)?.reviewedAssets;
+    const assetContract = taskContext.executionContract ?? taskContext.managerTask;
+    const reviewedAssets = assetContract?.reviewedAssets;
     if (reviewedAssets && input.recovery !== "reconnect") {
+      // Legacy and edit-only pins are private inputs. Product paths require the local writer's exact grant.
+      for (const { projectPath } of reviewedAssets) {
+        if (projectPath === undefined) continue;
+        const git = lease.gitAttempt?.git;
+        if (assetContract?.action !== "work" || assetContract.artifactPolicy !== "workspaceChanges" ||
+            assetContract.remoteExecution !== undefined || !assetContract.git || !git || git.operation !== "work" ||
+            git.targetRef !== undefined || git.historyPolicy === "rewrite" ||
+            (git.ownedPaths && !git.ownedPaths.some(path => projectPath === path ||
+              projectPath.startsWith(path.replace(/\/$/u, "") + "/")))) throw new Error("REVIEWED_ASSET_BINDING_INVALID");
+      }
       const readAsset = this.#options.readReviewedAsset;
       if (!readAsset) throw new Error("REVIEWED_ASSET_STORE_UNAVAILABLE");
       await step("materializeReviewedAssets", () => materializeReviewedAssets(readAsset, {
-        projectId: input.projectId, workspace: lease.path, assets: reviewedAssets,
+        projectId: input.projectId, workspace: lease.path, assets: reviewedAssets, validateProjectWrite: validateWorkspaceAuthority,
         ...(lease.gitAttempt?.gitDirectory === undefined || lease.gitAttempt.gitCommonDirectory === undefined ? {}
           : { gitWorktree: { gitDirectory: lease.gitAttempt.gitDirectory, gitCommonDirectory: lease.gitAttempt.gitCommonDirectory } }),
       }));

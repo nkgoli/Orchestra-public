@@ -1651,6 +1651,9 @@ export function validateWorkItemExecutionContract(
     throw new WorkItemInvariantError("execution contract design skill is invalid");
   }
   if (contract.reviewedAssets !== undefined && (!validReviewedAssets(contract.reviewedAssets) ||
+      (contract.reviewedAssets.some(item => item.projectPath !== undefined) &&
+        (contract.artifactPolicy !== "workspaceChanges" || contract.git?.operation !== "work" ||
+          contract.git.targetRef !== undefined || contract.git.historyPolicy === "rewrite")) ||
       contract.action !== "work" || contract.remoteExecution !== undefined ||
       (contract.artifactPolicy !== "workspaceChanges" && contract.artifactPolicy !== "projectOutput") ||
       (contract.artifactPolicy !== "projectOutput" && contract.reviewedAssets.some(item => item.purpose === "revision")))) {

@@ -4,6 +4,14 @@ Select **Assets** in the sidebar or open **Artifacts → Assets** to review imag
 
 Search by asset name, Task title or file path. Choose **Approved versions** to open the exact version you approved, even when a newer draft exists. **Reset filters** returns to the full library.
 
+## What One shot can use
+
+Orchestra adds eligible files from verified Task Output to **Assets** automatically. Open a saved version to inspect it or give feedback at any time. **Verified Task Output** means Orchestra checked the delivered file. You still decide whether to approve its design.
+
+In One shot, **One shot · Available locally** identifies the exact version new Tasks can use privately without waiting for a review. Choose **Available locally · One shot** in the review status menu to find these versions. A newer draft may exist. An explicit review requirement still applies, and Guided continues to require approval before implementation.
+
+Choose **Approve** to keep a specific version available in either mode, even if newer drafts arrive. **Reject draft** excludes that version from new Tasks. Tasks already assigned keep the copies they received. Neither local use nor approval publishes your work.
+
 ## Review a Studio recipe
 
 1. Choose **Review recipe** beside a file in the Chat delivery. You can also choose **Studio** in **Design → Assets** and open a card under **From Task Output**. You can review existing recipes with the creation tool switched off.
@@ -18,7 +26,7 @@ Approval covers the recipe only. Check the final HTML, PDF, drawing or printable
 
 1. Expand **Project style** and enter your preferences under **Visual direction** and **Sound direction**. For a winter village, try “Amber windows against deep blue snow” and “Soft glass bells, no percussion.” **Save style** makes these preferences available to agents in this project. Clear the fields and save to remove them.
 2. Choose **New asset**, or use the brief in an empty library. Ask for a winter village illustration and a short chime to play when the player lights a window. Ask to review both before the game is built.
-3. Choose **Review** beside an image or sound in the Chat delivery, or choose **Refresh** and open it under **From Task Output**. Name the asset, choose a category and select **Save for review**.
+3. Open the saved image or sound in **Assets**, or choose **Review** beside it in Chat. If it still appears under **From Task Output**, open it, name the asset, choose a category and select **Save for review**.
 4. Select a window in the picture and write “Keep this window lit.” Try **Zoom**, **Background** and **Pixel art** to inspect edges and transparency. Notes remember a point relative to the image, even when you zoom.
 5. Play the audio. Click the waveform or scrub to a particular moment, then choose **Mark time** to pause and attach a note. Try “Soften the second bell.” Use **Loop** to check whether the ending joins cleanly to the start. Video uses the same time controls.
 6. Choose **Save note** to keep feedback in the library, or **Request changes** to ask the Manager for a new version. When it arrives, choose **New version of** the existing asset under **Save as**. **Compare versions** lets you inspect a reference alongside the current draft. Only the current draft receives new notes.
@@ -32,7 +40,7 @@ Use the type buttons to filter the library. The category menu applies to saved a
 
 1. Choose **New asset**, or use the brief on the empty library. For example, “Make a little harbor lighthouse for a puzzle game. Let me review the model before you build the level.” Choose **Ask the Manager**. For local generation, [enable 3D Creation](tools-and-mcp.md#create-a-3d-scene).
 2. When the Task delivers a model, choose **Review in 3D** in Chat. If the delivery has multiple models, open the desired GLB by name. You can also choose **Refresh** in the library and open the delivery under **From Task Output**.
-3. Name it **Harbor light**, choose **Props** and select **Save for review**. The first saved model becomes v1. The original file stays in that Task’s Output.
+3. If the model is already in **Assets**, open its saved version. Otherwise name it **Harbor light**, choose **Props** and select **Save for review**. The first saved model becomes v1. The original file stays in that Task’s Output.
 4. Drag to orbit and scroll to zoom. The arrow buttons and **Camera** presets also move the view. Try **Sunset** under **Light**. Click the tower or choose it under **Part** to inspect its material. For a model with animation clips, play, pause or scrub to a specific moment.
 5. Write “Try blue stripes and a matching roof. Keep the lantern warm.” Choose **Request changes**. The Manager receives the request in Chat. Select **Attach view to change request** if you want to include the captured image.
 6. Open the revised delivery. Under **Save as**, choose **New version of Harbor light**, then **Save new version**. Use **Compare versions** to put v1 on the left and v2 on the right. Both panes share the camera and lighting. Make new comments on the right.
@@ -46,17 +54,18 @@ A point on the model saves the selected part, its local position, the camera, li
 
 ## Check scale and compare revisions
 
-**Game view** shows the model on a one-metre grid next to a 1.8-metre figure. Use **Game context** to add up to three other approved assets at their original scale. Check how large a door looks beside a character or whether nearby props obscure the scene. Game view shows the geometry and lighting in a local viewer. Test actual collisions, controls and gameplay in the game engine.
+**Game view** shows the model on a one-metre grid next to a 1.8-metre figure. Use **Game context** to add up to three other models at their original scale. Choose an approved version or one marked available locally in One shot. Check how large a door looks beside a character or whether nearby props obscure the scene. Game view shows the geometry and lighting in a local viewer. Test actual collisions, controls and gameplay in the game engine.
 
 The version menu lets you inspect earlier work. **Restore** adds a new draft from that version, keeping the intervening history and the current approval. Later drafts require a new human decision to replace an approved asset. **Approve for me** covers tool permissions only.
 
 ## What the Manager and Task owner receive
 
-The Manager uses `review_assets` to find IDs and approvals. It can request a specific asset and revision to read its feedback. Local Tasks that use reviewed assets declare up to 16 entries in `reviewedAssets` on the assignment.
+The Manager uses `review_assets` to find asset IDs, approved versions and versions available locally in One shot. It can request a specific asset and revision to read its feedback. Local implementation Tasks can use up to 64 media files in one checkout. Other assignments accept up to 16 reviewed inputs. A Task that names a completed producer as a dependency inherits its eligible files. An explicit `reviewedAssets` list selects just the versions needed.
 
-- For implementation, supply the asset ID and its approved revision. Orchestra checks the decision before filing the Task. The owner gets the exact approved file and notes under `inputs/reviewed/`. A retry retains the original binding even if someone has since approved a newer version.
+- For implementation, supply the asset ID and the exact approved revision or the version available locally in One shot. Orchestra checks eligibility before filing the Task. The owner gets that file and its notes under `inputs/reviewed/`. The owner references the installed files under `assets/models/`, `assets/textures/`, `assets/audio/` or `assets/video/` and commits them with the implementation. File names use the content hash. Orchestra checks the committed bytes before a local merge. A retry keeps its pinned version. If permission for private One shot use changes, the Task must obtain approval or a new selection.
+- For new implementation Tasks that merge locally, Orchestra also copies the selected media into the project under `assets/models/`, `assets/textures/`, `assets/audio/` or `assets/video/`. The game can load these files directly. Publishing requires separate authorization.
 - For an edit, use `purpose: "revision"` on a local design Task with `artifactPolicy: "projectOutput"`. The owner gets the draft and its feedback, plus the editable recipe when available. Return the new version in Task Output for review.
-- Only dependent work needs to wait for approval. Ordinary Tasks without asset bindings can proceed. Publishing still requires separate authorization.
+- When approval is required, only dependent work waits. Other Tasks can proceed.
 
 ## Edit a video storyboard
 

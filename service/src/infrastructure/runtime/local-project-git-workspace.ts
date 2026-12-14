@@ -14,7 +14,8 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isLocalGitBranchName, isProjectGitUpstreamRef, parseProjectGitUpstreamReceipt, parseProjectGitUpstreamSource,
-  parseTaskGitContract, parseTaskRepositoryChanges, taskGitHasTarget, type ProjectGitUpstreamSource, type TaskGitContract, type TaskRepositoryChanges,
+  parseTaskGitContract, parseTaskRepositoryChanges, taskGitHasTarget, type ProjectGitUpstreamSource, type TaskGitContract,
+  reviewedProjectPath, validReviewedAssets, type ReviewedAssetBinding,
   DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
 import type {
   AllocateProjectGitWorkspace, PrepareProjectGitWorkspace, ProjectGitCommitCandidate,
@@ -1355,7 +1356,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   }
 
   /** Pin the declared commit (legacy: observed HEAD), then verify its changes, custody and admitted sources. */
-  seal(input: AllocateProjectGitWorkspace & { readonly workspace: string; readonly allowedOutputRoot?: string; readonly repositoryChanges?: TaskRepositoryChanges }): Promise<ProjectGitCommitCandidate> {
+  seal(input: Parameters<ProjectGitWorkspacePort["seal"]>[0]): Promise<ProjectGitCommitCandidate> {
     validateAttemptInput(input);
     return this.#exclusive(`task:${input.projectId}:${input.workItemId}`, async () => {
       const binding = await this.#requireBinding(input.projectId);
@@ -1422,7 +1423,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
         }
         repairs.push(...linkRepairs);
         requireNoRepairs(repairs);
-        await this.#verifyChanges(scratch, baseCommit, selectedCommit, changedPaths, repairs);
+        await this.#verifyChanges(scratch, baseCommit, selectedCommit, changedPaths, repairs, input.reviewedAssets);
         requireNoRepairs(repairs);
         // A submitted result must contain every named source, so a merge really happened.
         for (const selected of attempt.git.sourceCandidates ?? []) {
@@ -2475,7 +2476,18 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
    * credentials go back to the owning subagent named; a single-file read beyond its bound refuses.
    */
   async #verifyChanges(repository: string, base: string, head: string, changedPaths: readonly string[],
-    repairs: ProjectGitChangeRepair[]): Promise<void> {
+    repairs: ProjectGitChangeRepair[], reviewedAssets?: readonly ReviewedAssetBinding[]): Promise<void> {
+    // The selected immutable commit must carry the pinned bytes, even when an earlier
+    // dependency already introduced the file. Staged and working-tree copies prove nothing.
+    const assets = new Map<string, string>();
+    if (reviewedAssets?.some(asset => asset.projectPath !== undefined)) {
+      if (!validReviewedAssets(reviewedAssets)) fail("REVIEWED_ASSET_BINDING_INVALID");
+      for (const pin of reviewedAssets) {
+        if (pin.projectPath === undefined) continue;
+        if (pin.purpose !== "implementation" || pin.projectPath !== reviewedProjectPath(pin)) fail("REVIEWED_ASSET_BINDING_INVALID");
+        assets.set(pin.projectPath, pin.sha256);
+      }
+    }
     const changed = new Set(changedPaths), bounds = this.#bounds();
     const [files, rawChanges] = await pairedGitReads(() => this.#files(repository, head),
       () => this.#git(repository, ["diff", "--raw", "-z", "--no-abbrev", "-M", "--no-ext-diff", "--no-textconv", base, head, "--"]));
@@ -2495,9 +2507,10 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
           }
         }
       }
-      if (!changed.has(file.path)) continue;
+      if (!changed.has(file.path) && !assets.has(file.path)) continue;
       if (file.sizeBytes > bounds.fileBytes) fail("PROJECT_GIT_TREE_LIMIT");
     }
+    if (assets.size && files.filter(file => assets.has(file.path)).length !== assets.size) fail("PROJECT_GIT_ASSET_MISSING");
     // The base side of each changed regular file, from Git's raw change list. A renamed file's base side is its old
     // path's content, so the lines it already held stay as they were.
     const prior: { path: string; objectId: string; sizeBytes: number }[] = [];
@@ -2520,8 +2533,13 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       (input, maxBuffer) => this.#git(repository, ["cat-file", "--batch"], input, maxBuffer), bounds.fileBytes)) {
       before.set(file.path, new Set(bytes.toString("utf8").split(/\r?\n/u)));
     }
-    for await (const { file, bytes } of readGitBlobBatches(files.filter((file) => changed.has(file.path)),
+    for await (const { file, bytes } of readGitBlobBatches(files.filter(file => changed.has(file.path) || assets.has(file.path)),
       (input, maxBuffer) => this.#git(repository, ["cat-file", "--batch"], input, maxBuffer), bounds.fileBytes)) {
+      const expected = assets.get(file.path);
+      if (expected !== undefined && (file.mode !== "100644" || createHash("sha256").update(bytes).digest("hex") !== expected)) {
+        fail("PROJECT_GIT_ASSET_CHANGED");
+      }
+      if (!changed.has(file.path)) continue;
       const kept = before.get(file.path);
       const lines = bytes.toString("utf8").split(/\r?\n/u);
       const added = kept === undefined ? lines : lines.filter((line) => !kept.has(line));

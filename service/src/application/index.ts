@@ -461,6 +461,7 @@ export * from "./human-chat-command-service.js";
 export * from "./project-output-service.js";
 export { readArtifactReviews, parseReviewSource, reviewFailure } from "./artifact-review-ledger.js";
 export { ArtifactReviewService } from "./artifact-review-service.js";
+export { availableReviewAssets, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 export { reviewedAssetInput } from "./reviewed-asset-input.js";
 export * from "./project-creation-progress.js";
 export { compileHumanTaskFollowup, humanTaskFollowupActions, type HumanTaskFollowupEnvelope } from "./human-task-followup.js";

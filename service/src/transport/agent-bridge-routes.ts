@@ -2921,6 +2921,18 @@ function tidySubmission(update: AgentTaskUpdate, packet: AgentBridgeTaskPacket, 
 
 /** ADR-336: report problems the owner can fix, returned with what to change. The Task stays in progress. */
 const REPORT_REPAIRS: Readonly<Record<string, { readonly summary: string; readonly guidance: string }>> = {
+  PROJECT_GIT_ASSET_MISSING: {
+    summary: "The local commit is missing a selected project asset.",
+    guidance: "Include the exact installed assets/ files from the Task instructions in the same local commit. Verify the references and resubmit without regenerating or re-uploading files.",
+  },
+  PROJECT_GIT_ASSET_CHANGED: {
+    summary: "A project file differs from the selected asset revision.",
+    guidance: "Preserve any edits separately. Use the original bytes from inputs/reviewed/ at the assigned assets/ path, verify the result and resubmit. A different revision needs a new selection.",
+  },
+  REVIEWED_ASSET_APPROVAL_REQUIRED: {
+    summary: "The selected asset is no longer available for private use.",
+    guidance: "Keep the work and ask the Manager to check review_assets for the current selection or request approval in Assets. Do not substitute another revision.",
+  },
   PROJECT_GIT_SUBMISSION_COMMIT_NOT_IN_BRANCH: {
     summary: "The reported commit is not in this Task's branch. This Task remains in progress.",
     guidance: "Use repositoryChanges with mode=commit and commitSha naming the full exact commit in this Task's retained checkout. A PR must already have its head commit available in that branch. Preserve other work and submit again in this same Task; no file list or repeated valid checks are needed.",

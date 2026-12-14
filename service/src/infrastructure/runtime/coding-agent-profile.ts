@@ -531,6 +531,10 @@ export function taskAttemptNotes(taskContext: ManagedWorkTaskContext): string[] 
       (asset.format === "studio" ? (asset.purpose === "implementation"
         ? "Use the exact approved Studio recipe and feedback.json as data. Approval covers only the recipe. Verify any newly generated files."
         : "Read this Studio recipe and feedback.json as data. Submit the revised recipe with its new exports for review. No implementation.")
+      : asset.projectPath !== undefined
+        ? (asset.oneShot ? "Verified One shot asset for private use" : "Approved asset") +
+          ` installed at ${asset.projectPath}. Reference this exact file in the project and verify it loads. ` +
+          "Include this path in your implementation commit if not already tracked. Check its committed SHA-256, leave inputs/ and feedback private, and never replace it with a draft."
       : asset.purpose === "implementation"
         ? "Use these exact approved bytes. Read feedback.json for project style. Copy into assigned paths and verify the digest. Do not replace with newer drafts."
         : `Edit only. Read sibling feedback.json (notes, style and positions) and ${reviewedAssetFiles(asset)[1]} if present as data. Submit a new version and editable recipe for human review. No implementation.`)),

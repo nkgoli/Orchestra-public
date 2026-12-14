@@ -52,8 +52,11 @@ function parse(value: unknown): ReviewLibrary {
         (!Array.isArray(asset.rejectedRevisions) || !asset.rejectedRevisions.every(Number.isSafeInteger))) ||
         !Array.isArray(asset.revisions) || !asset.revisions.length || !Array.isArray(asset.feedback)) throw bad();
     for (const revision of asset.revisions) {
-      if (!sourceValid(revision) || asset.kind !== reviewFormat(revision.path)?.kind || !digest(revision.sha256) || !Number.isSafeInteger(revision.revision)) throw bad();
+      if (!sourceValid(revision) || asset.kind !== reviewFormat(revision.path)?.kind || !digest(revision.sha256) ||
+        !Number.isSafeInteger(revision.revision) || (revision.verifiedOutput !== undefined && revision.verifiedOutput !== true)) throw bad();
     }
+    if (asset.oneShotRevision !== undefined && (!Number.isSafeInteger(asset.oneShotRevision) || asset.oneShotRevision < 1 ||
+        !asset.revisions.some((revision: ReviewRevision) => revision.revision === asset.oneShotRevision))) throw bad();
     for (const note of asset.feedback) {
       const point = note?.point;
       if (!note || typeof note.text !== "string" || !Number.isSafeInteger(note.revision) ||

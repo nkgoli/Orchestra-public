@@ -10,7 +10,7 @@ import { ManagerHierarchyCommandJournalService, ManagerJiraCommandService, WorkI
   EventStoreWorkItemRelationshipAuthorizer, consultantRelatedWork, flatTaskRequests, flatTaskRequestFor, managerMergeRepairGuidance, managerToolFailure } from "../../../dist/application/index.js";
 import { buildHttpServer, registerManagerMcpRoutes } from "../../../dist/transport/index.js";
 import { buildDiagnosticRecord } from "../../../dist/infrastructure/diagnostics/diagnostic-record.js";
-import { pinReviewedAssets, reviewedAssetDetails } from "../../../dist/application/manager-reviewed-assets.js";
+import { availableReviewAssets, pinReviewedAssets, reviewedAssetDetails } from "../../../dist/application/manager-reviewed-assets.js";
 import { reviewedAssetInput } from "../../../dist/application/reviewed-asset-input.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
 import { ManagerContextBridgeService } from "../../../dist/application/manager-context-bridge-service.js";
@@ -289,6 +289,74 @@ export async function verifyContract() {
       assert.equal(revision.outputRevision, source.outputRevision);
       return recipe;
     })).recipe, "{}");
+  });
+
+  await assertContractCase("Private One shot use requires an eligible delivery, a current local grant and no human review hold", async () => {
+    const assetId = "aca0664e-7d1c-47d7-9ea2-54e43340be78";
+    const source = { revision: 1, sha256: digest("rain"), path: "audio/rain.wav", verifiedOutput: true, workItemId: "task:rain" };
+    const asset = { id: assetId, kind: "audio", revisions: [source], feedback: [] };
+    const raw = { version: 3, assets: [asset] };
+    const local = { action: "work", kind: "implementation", artifactPolicy: "workspaceChanges", git: { operation: "work" } };
+    const args = { reviewedAssets: [{ assetId, revision: 1 }] };
+    const one = availableReviewAssets(raw, "oneShot");
+    const [pin] = pinReviewedAssets(one, local, args);
+    assert.equal(pin.oneShot, true);
+    assert.equal(pin.projectPath, "assets/audio/" + source.sha256 + ".wav");
+    assert.equal(reviewedAssetDetails(one, {}).assets[0].oneShotRevision, 1);
+    assert.equal(reviewedAssetDetails(one, { assetId }).approved, false);
+    assert.equal(raw.assets[0].oneShotRevision, undefined);
+    const read = async () => ({ sha256: source.sha256, content: Buffer.from("rain") });
+    assert.equal((await reviewedAssetInput(raw, pin, read)).model.toString(), "rain");
+    const plan = { guardrails: [], decisions: [], stages: [] };
+    for (const held of [
+      availableReviewAssets(one, "guided"), availableReviewAssets(raw, undefined),
+      availableReviewAssets(raw, "oneShot", { ...plan, guardrails: ["Use human-approved asset revisions only. Allow unrelated work to continue."] }),
+      availableReviewAssets(raw, "oneShot", { ...plan, stages: [{ tasks: [], explicitReview: true }] }),
+      availableReviewAssets(raw, "oneShot", { ...plan, stages: [{ tasks: [{ title: "Review audio", owner: "you" }] }] }),
+    ]) assert.throws(() => pinReviewedAssets(held, local, args));
+    for (const change of [{ rejectedRevisions: [1] }, { feedback: [{ revision: 1, text: "Fix" }] },
+      { revisions: [{ ...source, verifiedOutput: undefined }] }]) {
+      const forged = { ...one, assets: [{ ...one.assets[0], ...change }] };
+      assert.throws(() => pinReviewedAssets(forged, local, args));
+      await assert.rejects(reviewedAssetInput(forged, pin, read), /BINDING_INVALID/);
+    }
+    for (const change of [{ git: undefined }, { git: { ...local.git, targetRef: "refs/heads/main" } },
+      { remoteExecution: {} }, { artifactPolicy: "projectOutput" }, { git: { ...local.git, historyPolicy: "rewrite" } }]) {
+      assert.throws(() => pinReviewedAssets(one, { ...local, ...change }, args));
+    }
+    const chosen = availableReviewAssets({ ...raw, assets: [{ ...asset, approvedRevision: 1,
+      revisions: [source, { ...source, revision: 2 }] }] }, "oneShot");
+    assert.equal(chosen.assets[0].oneShotRevision, undefined);
+    assert.equal(pinReviewedAssets(chosen, local, args)[0].oneShot, undefined);
+  });
+
+  await assertContractCase("A local implementation inherits only its named producer's 27 verified assets and owns the installed paths", async () => {
+    const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
+    let snapshot = { version: 0, assets: [] };
+    const f = fixture({ projectRepository, reviewedAssets: async () => snapshot });
+    const [producer] = (await f.delegate([assignment("media", "worker-a", { kind: "design", artifactPolicy: "projectOutput" })], "make-art")).taskIds;
+    await f.ownerClose(producer);
+    const assets = Array.from({ length: 28 }, (_, i) => ({
+      id: "aca0664e-7d1c-47d7-9ea2-" + String(i).padStart(12, "0"), kind: i < 11 ? "model3d" : i < 18 ? "image" : "audio",
+      revisions: [{ revision: 1, sha256: digest("asset" + i), verifiedOutput: true, workItemId: i < 27 ? producer : "task:elsewhere",
+        path: i < 11 ? "model.glb" : i < 18 ? "art.png" : "audio.wav" }], feedback: [],
+    }));
+    snapshot = availableReviewAssets({ version: 28, assets }, "oneShot");
+    const use = assignment("game", "worker-b", { paths: ["src"], taskDependencyWorkItemIds: [producer] });
+    const result = await f.delegate([use], "game");
+    assert.equal(result.status, "committed", JSON.stringify(result));
+    const contract = (await f.workItems.read(result.taskIds[0], workAuthority)).executionContract;
+    assert.equal(contract.reviewedAssets.length, 27);
+    assert.deepEqual(contract.git.ownedPaths, ["src", ...contract.reviewedAssets.map(asset => asset.projectPath)]);
+    assert.ok(contract.reviewedAssets.every(asset => asset.oneShot));
+    const selected = [{ assetId: assets[0].id, revision: 1 }];
+    const narrow = await f.delegate([{ ...use, reviewedAssets: selected }], "narrow");
+    assert.equal(narrow.status, "committed", JSON.stringify(narrow));
+    assert.equal((await f.workItems.read(narrow.taskIds[0], workAuthority)).executionContract.reviewedAssets.length, 1);
+    const overlap = await f.delegate([use, assignment("duplicate", "worker-a", { paths: ["client"], reviewedAssets: selected })], "overlap");
+    assert.equal(overlap.code, "MANAGER_TOOL_OWNED_PATHS_OVERLAP");
+    snapshot = availableReviewAssets(snapshot, "guided");
+    assert.deepEqual((await f.delegate([use], "game")).taskIds, result.taskIds, "a replay preserves the original pins");
   });
 
   await assertContractCase("A media handoff pins the sealed format, style, approval and feedback at assignment", async () => {

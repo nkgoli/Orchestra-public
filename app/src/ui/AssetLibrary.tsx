@@ -5,7 +5,7 @@ import { REVIEW_CATEGORIES, type ReviewAsset, type ReviewCandidate, type ReviewK
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import "./asset-library.css";
-import { approvalMessage, categories, type SaveReview } from "./ArtifactReviewPanel.js";
+import { approvalMessage, categories, oneShotVersion, type SaveReview } from "./ArtifactReviewPanel.js";
 
 const StudioCover = lazy(() => import("./StudioCover.js"));
 const kinds: Record<ReviewKind, string> = { studio: "Studio", image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
@@ -186,13 +186,15 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
   };
   const visible = library.assets.flatMap(asset => {
     if (status === "incoming" || (kind && asset.kind !== kind) || (category && asset.category !== category)) return [];
-    // The approved revision can be older than the latest draft. Show and open the same exact version.
-    const revision = status === "approved" ? asset.revisions.find(r => r.revision === asset.approvedRevision) : asset.revisions.at(-1);
+    // A version available for use may be older than the latest draft. Show and open the exact version.
+    const local = oneShotVersion(asset);
+    const revision = status === "approved" ? asset.revisions.find(r => r.revision === asset.approvedRevision)
+      : status === "local" ? local : asset.revisions.at(-1);
     if (!revision || !matches(asset.name, revision)) return [];
     const approved = asset.approvedRevision === revision.revision;
     const rejected = asset.rejectedRevisions?.includes(revision.revision);
     if ((status === "draft" && (approved || rejected)) || (status === "rejected" && !rejected)) return [];
-    return [{ asset, revision, approved, rejected }];
+    return [{ asset, revision, approved, rejected, local }];
   });
   const incoming = (status && status !== "incoming") || category ? [] :
     library.candidates.filter(file => (!kind || reviewFormat(file.path)?.kind === kind) && matches(file.title, file));
@@ -238,6 +240,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
             <option value="">All statuses</option>
             <option value="incoming">From Task Output</option>
             <option value="draft">Ready for review</option>
+            {(status === "local" || library.assets.some(oneShotVersion)) && <option value="local">Available locally · One shot</option>}
             <option value="approved">Approved versions</option>
             <option value="rejected">Rejected drafts</option>
           </select>
@@ -271,17 +274,18 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
     {!empty && !visible.length && !incoming.length && <p className="ar-missing">No assets match these filters. Try another name or reset the filters.</p>}
     {!!visible.length && <>
       <div className="ar-gallery">
-        {visible.map(({ asset, revision: latest, approved, rejected }) => {
+        {visible.map(({ asset, revision: latest, approved, rejected, local }) => {
           const chosen = selected.find(s => s.assetId === asset.id);
           return <article className="ar-tile" key={asset.id} data-selected={!!chosen && !approved && !rejected || undefined}>
             <button type="button" onClick={() => open({ assetId: asset.id, revision: latest.revision })}>
               <Thumbnail file={latest} client={client} queue={queue} />
               <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}</small>
+              {local && <small className="ar-local-use">{local === latest ? "One shot · Available locally" : "One shot · v" + local.revision + " available locally"}</small>}
             </button>
             {approved ? <span className="ar-approved">✓ Approved</span> :
               rejected ? <span className="ar-declined">Rejected{asset.approvedRevision && " · v" + asset.approvedRevision + " in use"}</span> :
               <label className="ar-check"><input type="checkbox" aria-label={"Select " + asset.name + " v" + (chosen?.revision ?? latest.revision)} checked={!!chosen} onChange={() => choose(asset, latest.revision)} />
-                {chosen ? "Selected v" + chosen.revision : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
+                {chosen ? "Selected v" + chosen.revision : local === latest ? "Select for approval" : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
           </article>;
         })}
       </div>

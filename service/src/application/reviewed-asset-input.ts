@@ -1,7 +1,7 @@
 /** Resolve the exact approved asset and comments as of the bound project review version. */
 import type { ReviewRevision } from "@orchestra/schemas/wire";
 import { validReviewedAssets, type ReviewedAssetBinding } from "../domain/index.js";
-import { reviewedFormat, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
+import { verifiedRevision, reviewedFormat, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 
 /** Recheck the historical human decision and sealed output, even when a newer approval or draft now exists. */
 export async function reviewedAssetInput(
@@ -15,7 +15,7 @@ export async function reviewedAssetInput(
   if (!validReviewedAssets([binding]) || !asset || snapshot.version !== binding.reviewVersion ||
       !source || reviewedFormat(source.path) !== binding.format || source.sha256 !== binding.sha256 ||
       (binding.format === "studio" && source.recipe !== undefined) ||
-      (binding.purpose === "implementation" && source.revision !== asset.approvedRevision)) {
+      (binding.purpose === "implementation" && source.revision !== (binding.oneShot ? verifiedRevision(asset) : asset.approvedRevision))) {
     throw new Error("REVIEWED_ASSET_BINDING_INVALID");
   }
   const file = await model(source);

@@ -16,7 +16,8 @@ export function serveCreationTools({ name, cacheFolder, configurationError, tool
   const inputs = process.env.ORCHESTRA_REVIEWED_VIDEO_INPUTS;
   delete process.env.ORCHESTRA_REVIEWED_VIDEO_INPUTS;
   const reviewedAssets = name === "orchestra-video-creation" && outputRoot && inputs ? JSON.parse(inputs) : [];
-  if (!Array.isArray(reviewedAssets) || reviewedAssets.length > 16) throw new Error(configurationError);
+  // Local implementation Tasks can carry a larger approved library than a single storyboard uses.
+  if (!Array.isArray(reviewedAssets) || reviewedAssets.length > 64) throw new Error(configurationError);
   process.chdir(state);
   const call = createTools({ cache: join(dirname(state), cacheFolder), scratch, chrome, playwrightCore, outputRoot, reviewedAssets });
   const listener = createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, async (request, response) => {
