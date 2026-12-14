@@ -194,6 +194,34 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("UI-157/PM-124: One shot survives feedback and later phases on project turns without changing the overview or approval gates", () => {
+    const review = { journeyMode: "oneShot", plan: { review: { stageId: "phase-1" } } };
+    const next = { journeyMode: "oneShot", plan: { active: [{ stageId: "phase-2" }] } };
+    const base = { sessionKind: "project", sourceMessageId: "handoff:feedback", trigger: "projectHandoff",
+      conversation: [{ authorKind: "human", content: "Make the fish look more lifelike." }], projectContext: {},
+      preparedMcpOverview: JSON.stringify(review) };
+    const reminder = /One shot is active\. Keep this mode after feedback or phase completion\..*scope.*next authorized phase.*explicit stops.*approval gates/u;
+    const baseline = managerMcpPrompt(base);
+    assert.match(baseline, reminder);
+    assert.equal(baseline.split("CURRENT_CONTEXT: ")[1], base.preparedMcpOverview);
+    const resumed = { ...base, previousMcpOverview: base.preparedMcpOverview };
+    const feedback = managerMcpPrompt(resumed);
+    assert.match(feedback, reminder);
+    assert.deepEqual(JSON.parse(feedback.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: {}, remove: [] });
+    const wake = managerMcpPrompt({ ...resumed, trigger: "requestSettled", conversation: [], preparedMcpOverview: JSON.stringify(next) });
+    assert.match(wake, reminder);
+    assert.doesNotMatch(wake, /You are the Agent; subagents do the work|Make the fish/u);
+    assert.deepEqual(JSON.parse(wake.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: { plan: next.plan }, remove: [] });
+    for (const input of [base, resumed]) {
+      assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /One shot is active/u);
+      for (const journeyMode of [undefined, "guided"]) {
+        const preparedMcpOverview = JSON.stringify({ ...next, journeyMode });
+        assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview, projectContext: { journeyMode: "oneShot" } }),
+          /One shot is active/u, "only the current prepared overview can activate One shot");
+      }
+    }
+  });
+
   await assertContractCase("PM-124/FR-RUNTIME-008: direct delegation avoids surveys and later design work restores its full guidance by delta", () => {
     const context = { jira: { items: [], asOfPosition: "42", truncated: false },
       projectDesigns: [{ name: "app", version: 1, document: { title: "App", screens: [{ id: "home" }] }, savedBy: { kind: "human" } }] };

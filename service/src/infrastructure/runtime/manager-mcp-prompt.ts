@@ -92,18 +92,23 @@ export function managerStandingInstructions(sessionKind: "human" | "project" | u
       " For authorized decisions reuse version as expectedVersion and submission.id. Questions, blockers and results wake coordination.")].join("\n\n");
 }
 
-/** Build a lossless top-level patch; invalid or absent prior state forces a fresh baseline. */
-function overviewDelta(previous: string | undefined, current: string): { readonly replace: Record<string, unknown>; readonly remove: readonly string[] } | undefined {
-  if (previous === undefined) return undefined;
+/** Read the same top-level fields for the active mode and the retained session patch. */
+function parseOverview(value: string | undefined): Record<string, unknown> | undefined {
+  if (value === undefined) return undefined;
   try {
-    const before: unknown = JSON.parse(previous), after: unknown = JSON.parse(current);
-    if (before === null || after === null || typeof before !== "object" || typeof after !== "object" || Array.isArray(before) || Array.isArray(after)) return undefined;
-    const prior = before as Record<string, unknown>, next = after as Record<string, unknown>;
-    return {
-      replace: Object.fromEntries(Object.entries(next).filter(([key, value]) => !Object.hasOwn(prior, key) || !isDeepStrictEqual(prior[key], value))),
-      remove: Object.keys(prior).filter(key => !Object.hasOwn(next, key)),
-    };
+    const parsed: unknown = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
   } catch { return undefined; }
+}
+
+/** Build a lossless top-level patch; invalid or absent prior state forces a fresh baseline. */
+function overviewDelta(previous: string | undefined, next: Record<string, unknown> | undefined) {
+  const prior = parseOverview(previous);
+  if (!prior || !next) return undefined;
+  return {
+    replace: Object.fromEntries(Object.entries(next).filter(([key, value]) => !Object.hasOwn(prior, key) || !isDeepStrictEqual(prior[key], value))),
+    remove: Object.keys(prior).filter(key => !Object.hasOwn(next, key)),
+  };
 }
 
 /** Reuse the prepared overview when present so its signed context selection is not recomputed. */
@@ -125,7 +130,8 @@ function conversationWithCites(conversation: CodingAgentManagerTurnOptions["conv
 /** Combine shared Manager MCP guidance, committed conversation and the exact current overview. */
 export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
   const overview = managerMcpOverviewJson(input);
-  const delta = overviewDelta(input.previousMcpOverview, overview);
+  const current = parseOverview(overview);
+  const delta = overviewDelta(input.previousMcpOverview, current);
   const replyReconciliation = input.sessionKind === "human" && input.trigger === "replyReconciliation"
     ? input.replyReconciliation : undefined;
   const answersHuman = input.trigger === "replyReconciliation" ? false : input.trigger === "projectHandoff" ? input.answersHuman === true
@@ -139,6 +145,9 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     isTransientManagerTurnFailure(failure.executionFailure)) === true;
   return [
     ...(delta === undefined ? [managerStandingInstructions(input.sessionKind, input.projectContext.subagentTurns?.limit)] : []),
+    // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.
+    ...(input.sessionKind !== "human" && current?.journeyMode === "oneShot"
+      ? ["One shot is active. Keep this mode after feedback or phase completion. Apply feedback within scope and continue automatically to the next authorized phase. Honor explicit stops and approval gates."] : []),
     ...(cancelledContinuation ? ["CANCELLED_TURN_CONTINUATION: The human explicitly requested Retry. Inspect current work and read_project_context(section=receipts) before continuing the interrupted turn. Preserve committed effects and use their original requestId when resolving uncertain commands; never blindly repeat a write. Cancellation does not establish that the human cancelled it.", MANAGER_GIT_INSPECTION_INSTRUCTIONS] : []),
     ...(transientContinuation ? ["STOPPED_TURN_CONTINUATION: Your previous turn on this conversation stopped before it finished (rate limit, unresponsive model or lost connection). Inspect current work and read_project_context(section=receipts) before continuing it. Keep what already committed and use the original requestId when resolving uncertain commands; never blindly repeat a write."] : []),
     // ADR-393: a forwarded request is the human's own request; only a steer into other work keeps that work going too.

@@ -1,6 +1,6 @@
 // Verifies ADR-492's guided journey: where it stands on the flow, the words each step sends, its record, and its screens. ADR-494: the
 // look's feel, screens designed side by side, a step that settles once every agent is done, and pictures in a step of their own.
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import type { WorkFlow } from "../flow-steps.js";
@@ -50,6 +50,12 @@ function Harness(input: ProjectJourneyInput) {
   const journey = useProjectJourney(input);
   return <>{journey.openProgress && <button onClick={journey.openProgress}>Project progress</button>}{journey.bar}{journey.screen}{journey.launch}
     {journey.start !== undefined && <button type="button" onClick={journey.start}>Step by step</button>}</>;
+}
+
+/** Mirror the sidebar changing view in the same React update that opens or leaves Progress. */
+function RoutedJourney(input: ProjectJourneyInput) {
+  const [view, setView] = useState(input.view);
+  return <Harness {...input} view={view} go={next => { input.go(next); setView(next); }} />;
 }
 
 function setup(flow: WorkFlow, change: Partial<ProjectJourneyInput> & { readonly designs?: ProjectJourneyInput["designs"];
@@ -439,6 +445,82 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(send).toHaveBeenCalledTimes(5);
     expect(readJourney("p1")?.mode).toBe("oneShot");
     expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: One shot returns from review Chat when work resumes, without replaying the brief or the decision", async () => {
+    const review = { stageId: "pond", approvalId: "approval:pond", summary: "Try the pond", artifacts: [], criteria: [] };
+    const input = setup(flowOf({ plan: "accepted", phases: 2, code: "inReview" }), {
+      plan: { version: 3, review, phases: [], waitingOnYou: ["pond"] }, onProjectChat: vi.fn(), closeChat: vi.fn(),
+    });
+    const saved = { ...input, projection: { ...input.projection, journeyMode: "oneShot" as const, journeyKind: "game" as const } };
+    const show = async (next: ProjectJourneyInput) => {
+      await act(async () => { root.render(<RoutedJourney {...next} />); });
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    const building = (position: number) => {
+      const flow: WorkFlow = { ...flowOf({ plan: "accepted", phases: 2 }), current: "code",
+        code: { state: "building", phase: { position, of: 2, title: "Pond" } } };
+      return { ...saved, projection: { ...saved.projection, workHierarchy: setup(flow).projection.workHierarchy! } };
+    };
+    await show(saved);
+    act(() => button("Project progress").click());
+    await show(saved);
+    act(() => button("Feedback and approval").click());
+    expect(input.onProjectChat).toHaveBeenCalledOnce();
+    expect(input.go).toHaveBeenLastCalledWith("chat");
+    vi.mocked(input.go).mockClear();
+    // An unchanged review, including after refused feedback, stays in Chat.
+    await show(saved);
+    expect(input.go).not.toHaveBeenCalled();
+    // Another round on Phase 1, then a new phase after the original plan finished.
+    await show(building(1));
+    expect(input.go).toHaveBeenCalledExactlyOnceWith("map");
+    expect(button("One shot").getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Phase 1 of 2");
+    act(() => button("Watch me work").click());
+    vi.mocked(input.go).mockClear();
+    await show(building(1));
+    await show(building(1));
+    expect(input.go).not.toHaveBeenCalled();
+    const finished = setup(flowOf({ plan: "accepted", phases: 1, code: "done" }));
+    await show({ ...saved, projection: { ...saved.projection, workHierarchy: finished.projection.workHierarchy! } });
+    expect(input.go).not.toHaveBeenCalled();
+    await show(building(2));
+    expect(input.go).toHaveBeenCalledExactlyOnceWith("map");
+    expect(container.textContent).toContain("Phase 2 of 2");
+    expect(readJourney("p1")).toMatchObject({ mode: "oneShot", projectKind: "game" });
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+    expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: a One shot return waits for pending decisions and respects drafts, navigation, project and mode changes", async () => {
+    const go = vi.fn();
+    const review = setup(flowOf({ plan: "accepted", code: "inReview" }), { view: "chat", go });
+    const build = setup(flowOf({ plan: "accepted", code: "building" }), { view: "chat", go });
+    writeJourney("p1", { mode: "oneShot", status: "active", skipped: [] });
+    await render(review);
+    await render({ ...build, canReturnToProgress: () => false });
+    await render(build);
+    expect(go).not.toHaveBeenCalled();
+    await render(review);
+    await render({ ...review, view: "design" });
+    await render(build);
+    expect(go).not.toHaveBeenCalled();
+    await render(review);
+    await render({ ...build, projectId: "other" });
+    await render(build);
+    expect(go).not.toHaveBeenCalled();
+    await render(review);
+    await render({ ...build, projection: { ...build.projection, journeyMode: "guided" } });
+    await render(build);
+    expect(readJourney("p1")?.mode).toBe("guided");
+    expect(go).not.toHaveBeenCalled();
+    await render({ ...review, projection: { ...review.projection, journeyMode: "oneShot" } });
+    await render({ ...build, unavailable: true });
+    await render({ ...build, projection: { ...build.projection, agentQuestions: [{ questionId: "choice" }] as never } });
+    expect(go).not.toHaveBeenCalled();
+    await render(build);
+    expect(go).toHaveBeenCalledExactlyOnceWith("map");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("UI-157: restore saved mode and medium without replaying a brief, and steer feedback only to the active Manager", async () => {
