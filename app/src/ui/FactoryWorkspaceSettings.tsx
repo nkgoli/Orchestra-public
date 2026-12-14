@@ -14,6 +14,7 @@ import { SettingsDataOperations } from "./SettingsDataOperations.js";
 import { ProjectArchiveClient } from "../client/project-archive.js";
 import { SettingsProjectBackup, SettingsProjectStorage, type SettingsArchiveControls } from "./SettingsProjectStorage.js";
 import { useAppearance } from "./appearance.js";
+import { motionChoices, useMotionPreference, type MotionChoice } from "./journey-motion-preference.js";
 import type { RemoteWorkerClientPort } from "../client/remote-workers.js";
 import { SettingsRemoteWorkers } from "./SettingsRemoteWorkers.js";
 import { settingsProviderAccountClient } from "../client/provider-accounts.js";
@@ -177,6 +178,7 @@ function FactoryWorkspaceSettingsView({
   onSelectProjectWorkspace,
 }: FactoryWorkspaceSettingsProps) {
   const { appearance, setAppearance } = useAppearance();
+  const [motion, setMotion] = useMotionPreference();
   const providerAccounts = useMemo(
     () => providerAccountBootstrap === undefined
       ? undefined
@@ -218,8 +220,8 @@ function FactoryWorkspaceSettingsView({
       id: "personalization",
       label: "Personalization",
       group: "Personal",
-      summary: "Follow your device’s theme or choose a fixed appearance.",
-      searchTerms: "personalization appearance editor theme graphite paper light dark mode colors system",
+      summary: "Choose your editor theme and project activity animation on this device.",
+      searchTerms: `personalization appearance editor theme graphite paper light dark mode colors system motion animations ${motionChoices.map(choice => choice.label).join(" ")}`,
     },
     ...(hasAgentSettings
       ? [{
@@ -516,6 +518,19 @@ function FactoryWorkspaceSettingsView({
                 </label>)}
               </div>
               <p className="factory-settings__theme-note">Graphite is the default. Your choice applies immediately to all projects on this device.</p>
+            </section>
+            <section className="settings-row" aria-labelledby="factory-settings-motion-title">
+              <div className="settings-row__text">
+                <h3 id="factory-settings-motion-title"><label htmlFor="factory-settings-motion">Project activity animation</label></h3>
+                <p id="factory-settings-motion-help" className="settings-row__help">
+                  Automatic uses Star courier for games, Projection booth for videos and Neural spark for other projects.
+                  {" "}Off stops these animations in every project, even those with their own choice.
+                </p>
+              </div>
+              <select id="factory-settings-motion" aria-describedby="factory-settings-motion-help"
+                value={motion} onChange={event => setMotion(event.currentTarget.value as MotionChoice)}>
+                {motionChoices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
             </section>
             </div>
           )}

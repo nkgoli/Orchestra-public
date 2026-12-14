@@ -20,6 +20,7 @@ const fixtures = {
 
 function props(): JourneyScreenProps {
   return {
+    activity: { projectId: "profile-example", projection: {} as never, paused: false, unavailable: false, resuming: false, manager: undefined },
     kind: "idea", connected: true, working: false, agentName: "Maya",
     steps: journeyProfile("app").stages.map((label, i) => ({ label, mark: i ? "ahead" : "current" })),
     flow: { current: "mindmap", mindmap: { mindMaps: 0 }, design: { designs: 0, screens: 0 },

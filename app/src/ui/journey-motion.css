@@ -1,0 +1,41 @@
+/* One bounded illustration, sized by the actual workspace pane even when a side panel is open. */
+.journey-motion {
+  display: block;
+  width: 100%;
+  height: clamp(162px, 34cqi, 265px);
+  max-height: 63cqi;
+  border-radius: var(--welcome-radius, 12px);
+  background: var(--o-reading-rail);
+}
+.journey-motion[hidden] { display: none; }
+.journey-motion__picker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  max-width: 100%;
+  color: var(--o-reading-muted);
+  font: 500 var(--o-type-ui)/1.35 var(--o-font-text);
+}
+.journey-motion__picker select {
+  box-sizing: border-box;
+  min-height: 33px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  background: var(--o-surface);
+  color: var(--o-ink);
+  border: 1px solid var(--o-reading-line);
+  border-radius: var(--welcome-radius, 8px);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.journey-motion__picker select:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.journey-motion__picker select:hover { border-color: var(--o-line-strong); }
+@media (pointer: coarse) {
+  .journey-motion__picker select { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .journey-motion { display: none; }
+}

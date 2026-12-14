@@ -2,6 +2,8 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { expect, vi } from "vitest";
+import type { AgentActivityTask, AgentLiveStreamEntry } from "../../core/agent-activity.js";
+import type { permissionTool } from "../tool-permission-activity.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { JourneyOverview } from "../JourneyOverview.js";
 import type { ProjectJourneyInput } from "../use-project-journey.js";
@@ -19,20 +21,21 @@ const fixtures = {
   after: [() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); }],
 };
 
-function project(revision = 2, execution = "running", overrides: Partial<ProjectJourneyInput> = {}): ProjectJourneyInput {
+function project(revision = 2, execution: AgentActivityTask["execution"] = "running", overrides: Partial<ProjectJourneyInput> = {}): ProjectJourneyInput {
   const flow = {
     current: "design", mindmap: { mindMaps: 1, latest: { title: "Game idea", name: "idea" } },
     design: { designs: 1, screens: 1, latest: { title: "First scene", name: "moon" } },
     plan: { state: "notStarted", phases: 0 }, code: { state: "notStarted" },
   };
-  const task = { id: "t", state: "IN_PROGRESS", attention: "NORMAL", title: "Draw the moon", execution };
+  const task: AgentActivityTask = { id: "t", key: "TASK-1", state: "IN_PROGRESS", attention: "NORMAL", title: "Draw the moon", execution };
   return {
     projectId: "p", manager: { id: "m", name: "Maya", role: "Manager", color: "#444", runtimeKind: "codex-cli" },
     projection: {
       projects: [{ id: "p", name: "Gravity" }],
       workHierarchy: { flow, items: [], designs: [{ name: "older", revision: 9 }, { name: "moon", revision }] },
-      agentActivity: { agents: [{ agent: { id: "a", name: "Pixel", role: "Artist", color: "#abc" },
-        status: "assigned", responsibility: "consultant", tasks: [task] }] },
+      agentActivity: { asOfPosition: "1", rosterCount: 1, activeAgentCount: 1, agents: [{ agent: { id: "a", name: "Pixel", role: "Artist", color: "#abc" },
+        status: execution === "running" ? "working" : "assigned", responsibility: "consultant", activeTaskCount: 1,
+        tasks: [task], narrative: [], narrativeTruncated: false }] },
     } as never,
     view: "map", go: vi.fn(), openChat: vi.fn(), openDesign: vi.fn(),
     commands: { b: {} as never, sendMessage: vi.fn() }, communicable: true, unavailable: false,
@@ -65,6 +68,127 @@ async function click(name: string) {
 
 /** Check how the progress view reflects active work, pending questions and revision feedback. */
 export async function verifyJourneyOverview(): Promise<void> {
+  await assertUICase("UI-157: project scenes follow type and local choices, with device Off taking precedence", async () => {
+    const { render, props } = mount(project());
+    const scene = () => container.querySelector("canvas")?.dataset.scene;
+    const choose = async (value: string) => act(async () => {
+      const field = container.querySelector<HTMLSelectElement>('select[aria-label="Project animation"]')!;
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const globalChoice = async (value: string) => act(async () => {
+      localStorage.setItem("orchestra.journeyMotion.v1", value);
+      window.dispatchEvent(new StorageEvent("storage"));
+    });
+    try {
+      await render({});
+      expect(scene()).toBe("courier");
+      for (const kind of ["app", "research", "model", "website", undefined] as const) {
+        await render({ projectKind: kind });
+        expect(scene()).toBe("brain");
+      }
+      await render({ projectKind: "video" });
+      expect(scene()).toBe("cinema");
+      await choose("courier");
+      await render({ input: project(2, "running", { projectId: "other" }) });
+      expect(scene()).toBe("cinema");
+      await render({ input: project() });
+      expect(scene()).toBe("courier");
+      await globalChoice("off");
+      expect(scene()).toBeUndefined();
+      await globalChoice("brain");
+      expect(scene()).toBe("courier");
+      await choose("inherit");
+      expect(scene()).toBe("brain");
+      await choose("auto");
+      expect(scene()).toBe("cinema");
+      await choose("off");
+      expect(scene()).toBeUndefined();
+      await choose("inherit");
+      expect(localStorage.getItem("orchestra.journeyMotion.v1.project.p")).toBeNull();
+      expect(props.onMode).not.toHaveBeenCalled();
+      expect(props.onFeedback).not.toHaveBeenCalled();
+    } finally {
+      localStorage.removeItem("orchestra.journeyMotion.v1");
+      localStorage.removeItem("orchestra.journeyMotion.v1.project.p");
+    }
+  }, fixtures);
+
+  await assertUICase("PM-125: animation follows the current tool and ignores stale observations", async () => {
+    const input = project();
+    const { render } = mount(input);
+    const at = "2026-12-10T12:00:00Z";
+    const agent = input.projection.agentActivity!.agents[0]!;
+    const task: AgentActivityTask = { id: "t", key: "TASK-1", state: "IN_PROGRESS", title: "Draw the moon", attention: "NORMAL" };
+    const turn = { ...task, execution: "running", executionAgentId: agent.agent.id,
+      control: { agentId: agent.agent.id, agentAttemptId: "attempt-1", version: 1 } } as const;
+    const reading = { ...turn, currentActivity: { label: "Reading project files", occurredAt: at } };
+    const show = (row: Parameters<typeof permissionTool>[0], occurredAt = at) => render({ input: { ...input, projection: {
+      ...input.projection, agentActivity: {
+        asOfPosition: "1", rosterCount: 1, activeAgentCount: 1,
+        agents: [{ ...agent, status: row.execution === "running" ? "working" : "assigned", tasks: [row] }],
+        teamActivity: { projectId: input.projectId, truncated: false, entries: [{ activityId: "read-1", agentId: agent.agent.id,
+          agentName: agent.agent.name, kind: "tool", label: "Reading project files", status: "working", occurredAt }] },
+      },
+    } } });
+    const canvas = () => container.querySelector("canvas");
+    await show(reading);
+    const current = canvas();
+    expect(current?.dataset.motion).toBe("tools");
+    await show(reading, "2026-12-10T11:00:00Z");
+    expect(canvas()).toBe(current);
+    expect(canvas()?.dataset.motion).toBe("active");
+    const owner = "a.sub-aaaaaaaaaaaa";
+    await show({ ...reading, executionAgentId: owner, control: { ...turn.control, agentId: owner } });
+    expect(canvas()?.dataset.motion).toBe("active");
+    await show({ ...turn, permissionTool: "Command" });
+    expect(canvas()?.dataset.motion).toBe("rest");
+    expect(container.textContent).toContain("Waiting for approval");
+    await show({ ...task, wait: { kind: "USER_INPUT", reason: "Choose a color" } });
+    expect(canvas()?.dataset.motion).toBe("rest");
+    const inactive: AgentActivityTask[] = [
+      { ...turn, executionPhase: "starting" }, { ...task, execution: "running", executionPhase: "recovering" },
+      { ...task, executionPhase: "paused" }, { ...task, executionPhase: "profilePaused" }, { ...task, execution: "queued" },
+      { ...task, attention: "BLOCKED" }, task,
+    ];
+    for (const row of inactive) {
+      await show(row);
+      expect(canvas()).toBeNull();
+    }
+    await render({ input: project(2, "running", { resuming: true }) });
+    expect(canvas()).toBeNull();
+  }, fixtures);
+
+  await assertUICase("PM-125: only a live Manager turn can animate its tool history", async () => {
+    const input = project();
+    const { render } = mount(input);
+    const observedAt = "2026-12-10T12:00:00Z";
+    const tool: AgentLiveStreamEntry = { streamId: "read", source: "runtime", kind: "toolActivity",
+      committedAt: "2026-12-10T12:00:01Z", body: "Reading project files", status: "working" };
+    const show = (entry: AgentLiveStreamEntry, state: "responding" | "ready" | "failed" = "responding") =>
+      render({ busy: state !== "ready", input: { ...input, projection: {
+        ...input.projection, managerCommunication: { state, observedAt,
+          ...(state === "failed" ? { retryAt: "2026-12-10T12:01:00Z" } : {}) },
+        agentActivity: { asOfPosition: "1", rosterCount: 1, activeAgentCount: state === "ready" ? 0 : 1,
+          agents: [{ agent: input.manager!, responsibility: "manager", status: state === "failed" ? "recovering" : state,
+            activeTaskCount: 0, tasks: [], narrative: [], narrativeTruncated: false, liveStream: [entry], liveStreamTruncated: false }] },
+      } } });
+    const canvas = () => container.querySelector("canvas");
+    await show({ ...tool, committedAt: "2026-12-10T11:59:59Z" });
+    expect(canvas()?.dataset.motion).toBe("active");
+    await show(tool);
+    expect(canvas()?.dataset.motion).toBe("tools");
+    await show({ ...tool, status: "succeeded", toolGroupId: tool.streamId,
+      toolGroup: { summary: "Two tools", toolCount: 2, failedCount: 0, runningCount: 1 } });
+    expect(canvas()?.dataset.motion).toBe("tools");
+    await show({ ...tool, status: "succeeded" });
+    expect(canvas()?.dataset.motion).toBe("active");
+    await show(tool, "ready");
+    expect(canvas()).toBeNull();
+    await show(tool, "failed");
+    expect(canvas()).toBeNull();
+  }, fixtures);
+
   await assertUICase("PM-125: motion and task states follow execution rather than assignment", async () => {
     const { props, render } = mount(project(2, "queued"));
     await render({});
@@ -121,6 +245,7 @@ export async function verifyJourneyOverview(): Promise<void> {
       humanWaitDefaults: [{ kind: "question", id: "other", decidesAt: "2026-12-10T12:30:00Z" }],
     } as never });
     await render({});
+    expect(container.querySelector("canvas")?.dataset.motion).toBe("rest");
     expect(container.textContent).toContain("Which moon?");
     expect(container.textContent).not.toContain("Continues without an answer");
     const request = { ...props.input, projection: {
@@ -129,8 +254,11 @@ export async function verifyJourneyOverview(): Promise<void> {
     await render({ input: request });
     expect(container.textContent).toContain("Continues without an answer");
     await click("Review in Chat");
-    await render({ input: { ...request, paused: true } });
-    expect(container.textContent).not.toContain("Continues without an answer");
+    for (const state of [{ paused: true }, { resuming: true }, { unavailable: true }]) {
+      await render({ input: { ...request, ...state } });
+      expect(container.textContent).not.toContain("Continues without an answer");
+      expect(container.querySelector("canvas")).toBeNull();
+    }
     expect(props.onOpen).toHaveBeenCalledWith("chat");
     expect(props.onFeedback).not.toHaveBeenCalled();
   }, fixtures);

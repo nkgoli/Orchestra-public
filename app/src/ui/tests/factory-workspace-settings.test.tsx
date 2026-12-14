@@ -71,7 +71,9 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
   await verifyPhoneAccessContract();
   await verifySettingsProjectChecksContract();
   await verifySettingsAgentToolsContract();
+  const motionKey = "orchestra.journeyMotion.v1";
   await assertUICase("UI-157: keyboard search finds settings and bundled versions without asking the service", async () => {
+    localStorage.setItem(motionKey, "unrecognized");
     const fetchPort = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchPort);
     await act(async () => root.render(<FactoryWorkspaceSettings onChooseImportFile={undefined}
@@ -85,6 +87,22 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
     expect(document.activeElement).toBe(search);
     await act(async () => setInput(search, "mode   dark"));
     expect([...picker.options].map(option => option.value)).toEqual(["personalization"]);
+    await act(async () => setInput(search, "animation courier"));
+    expect([...picker.options].map(option => option.value)).toEqual(["personalization"]);
+    const motion = () => container.querySelector<HTMLSelectElement>("#factory-settings-motion")!;
+    const chooseMotion = (value: string) => act(() => {
+      motion().value = value;
+      motion().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(motion().labels?.[0]?.textContent).toBe("Project activity animation");
+    expect(motion().value).toBe("auto");
+    expect([...motion().options].map(option => option.textContent))
+      .toEqual(["Automatic", "Neural spark", "Star courier", "Projection booth", "Off"]);
+    chooseMotion("courier");
+    expect(localStorage.getItem(motionKey)).toBe("courier");
+    const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage denied"); });
+    try { chooseMotion("off"); } finally { denied.mockRestore(); }
+    expect(localStorage.getItem(motionKey)).toBe("courier");
     await act(async () => setInput(search, "playwright MCP"));
     expect(current()?.textContent).toBe("General");
     expect(container.querySelector("details[open] dt")?.textContent).toBe("Playwright MCP");
@@ -98,8 +116,11 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
       picker.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(current()?.textContent).toBe("Personalization");
+    expect(motion().value).toBe("off");
+    chooseMotion("auto");
+    expect(localStorage.getItem(motionKey)).toBe("auto");
     expect(fetchPort).not.toHaveBeenCalled();
-  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  }, { before: [scenarioFixture0], after: [scenarioFixture1, () => localStorage.removeItem(motionKey)] });
   await assertUICase("UI-157: project approval works without a Task, refreshes a stale version and never replays a choice", async () => {
     let grant = { enabled: false, version: 0 };
     const fetchPort = vi.fn<typeof fetch>(async (url, init) => {
