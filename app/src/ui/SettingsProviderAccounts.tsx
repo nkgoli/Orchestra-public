@@ -139,7 +139,12 @@ function SettingsProviderAccountsView({
     setRefreshing(client.refreshing ?? false);
     setFailure(undefined);
     setFormFailure(undefined);
-    const observation = client.loadCached?.() ?? client.load(controller.signal);
+    // Resume can update Codex while Settings is closed. Paint the cached card
+    // immediately, then read the service's saved view without probing providers.
+    const recheckSaved = !client.refreshing && client.cachedProjection?.runtimes?.some(
+      runtime => runtime.runtimeKind === "codex-cli" && runtime.discoveryState === "checked",
+    );
+    const observation = recheckSaved ? client.load(controller.signal) : client.loadCached?.() ?? client.load(controller.signal);
     void observation.then(async (next) => {
       if (controller.signal.aborted) return;
       setProjection(next);

@@ -34,7 +34,12 @@ test("P10CODEXLIVE-01/FR-RUNTIME-002: headless inventory refreshes replacements 
     assert.deepEqual(Object.keys(response).sort(), ["candidates", "schemaVersion"]);
     assert.equal(response.schemaVersion, 1);
     assert.ok(response.candidates.every(isAbsolute));
-    return response.candidates;
+    // LOCALAPPDATA isolates the desktop fixture, but does not change the user's
+    // package registrations. Only the Store's exact CLI layout is independent.
+    const storeCli = /[\\/]OpenAI\.Codex_[\d.]+_[a-z0-9]+__2p2nqsd0c76g0[\\/]app[\\/]resources[\\/]codex\.exe$/iu;
+    const registered = response.candidates.filter(path => storeCli.test(path));
+    assert.equal(new Set(registered).size, registered.length);
+    return response.candidates.filter(path => !storeCli.test(path));
   };
   assert.deepEqual(observe(), [], "A valid local data directory without a desktop install permits other Codex installations");
   await mkdir(bin, { recursive: true });

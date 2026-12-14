@@ -8,9 +8,7 @@ use std::fs::{self, Metadata};
 #[cfg(any(windows, test))]
 use std::io;
 #[cfg(any(windows, test))]
-use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const INVENTORY_ENV: &str = "ORCHESTRA_CODEX_INSTALLED_CANDIDATES";
@@ -25,8 +23,9 @@ const MAX_DIRECTORY_ENTRIES: usize = 256;
 /// Ambient inventory is never trusted. Missing, linked or oversized installs do not gate startup.
 pub(crate) fn apply_service_environment(command: &mut Command) {
     #[cfg(windows)]
-    let observed = std::env::var_os("LOCALAPPDATA")
-        .and_then(|local| installation_inventory(Path::new(&local)).ok());
+    let observed = std::env::var_os("LOCALAPPDATA").and_then(|local| {
+        installation_inventory(Path::new(&local), &registered_store_roots()).ok()
+    });
     #[cfg(not(windows))]
     let observed: Option<String> = None;
     apply_observation(command, observed.as_deref());
@@ -39,20 +38,79 @@ fn apply_observation(command: &mut Command, observed: Option<&str>) {
     }
 }
 
-/// Scan one fixed installation directory, never PATH, project files or account records.
+/// Query only the current user's Codex package family. Its versioned location can
+/// change while Orchestra is running, so neither launch nor later reads cache it.
+#[cfg(windows)]
+fn registered_store_roots() -> Vec<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::ptr::null_mut;
+    use windows_sys::core::w;
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::Storage::Packaging::Appx::{
+        FindPackagesByPackageFamily, GetPackagePathByFullName, PACKAGE_FILTER_HEAD,
+    };
+
+    // A single bounded call avoids a size/read race during a Store update.
+    let mut names = [null_mut(); MAX_CANDIDATES];
+    let mut buffer = vec![0u16; MAX_CANDIDATES * 256];
+    let mut count = names.len() as u32;
+    let mut length = buffer.len() as u32;
+    // SAFETY: count and length match the two writable buffers. Windows writes
+    // pointers into buffer, which stays alive and unmoved through the path reads.
+    let status = unsafe {
+        FindPackagesByPackageFamily(
+            w!("OpenAI.Codex_2p2nqsd0c76g0"),
+            PACKAGE_FILTER_HEAD,
+            &mut count,
+            names.as_mut_ptr(),
+            &mut length,
+            buffer.as_mut_ptr(),
+            null_mut(),
+        )
+    };
+    if status != ERROR_SUCCESS || count == 0 {
+        return Vec::new();
+    }
+    let mut roots = Vec::new();
+    let mut path = vec![0u16; 32_768];
+    for name in names.into_iter().take(count as usize) {
+        let mut size = path.len() as u32;
+        // SAFETY: the full name is a terminated string returned above and
+        // size is reset to the writable capacity before each call.
+        let status = unsafe { GetPackagePathByFullName(name, &mut size, path.as_mut_ptr()) };
+        if status == ERROR_SUCCESS && size > 1 {
+            roots.push(PathBuf::from(OsString::from_wide(
+                &path[..size as usize - 1],
+            )));
+        }
+    }
+    roots
+}
+
 #[cfg(any(windows, test))]
-fn installation_inventory(local_app_data: &Path) -> io::Result<String> {
-    encode_inventory(&installation_candidates(local_app_data)?)
+fn installation_inventory(local_app_data: &Path, store_roots: &[PathBuf]) -> io::Result<String> {
+    encode_inventory(&installation_candidates(local_app_data, store_roots)?)
+}
+
+/// Re-read both installation sources for every headless discovery request.
+#[cfg(windows)]
+pub(crate) fn write_installation_inventory(
+    local_app_data: &Path,
+    writer: &mut impl io::Write,
+) -> io::Result<()> {
+    write_observed_inventory(local_app_data, &registered_store_roots(), writer)
 }
 
 /// Fresh, read-only observation for the verified headless helper (ADR-459).
 /// Serialize the complete observation before writing so refusals never publish a partial list.
 #[cfg(any(windows, test))]
-pub(crate) fn write_installation_inventory(
+fn write_observed_inventory(
     local_app_data: &Path,
+    store_roots: &[PathBuf],
     writer: &mut impl io::Write,
 ) -> io::Result<()> {
-    let candidates = installation_candidates(local_app_data)?;
+    let candidates = installation_candidates(local_app_data, store_roots)?;
     let response = encode_inventory_response(&candidates)?;
     writer.write_all(response.as_bytes())?;
     writer.write_all(b"\n")?;
@@ -60,7 +118,24 @@ pub(crate) fn write_installation_inventory(
 }
 
 #[cfg(any(windows, test))]
-fn installation_candidates(local_app_data: &Path) -> io::Result<Vec<String>> {
+fn installation_candidates(
+    local_app_data: &Path,
+    store_roots: &[PathBuf],
+) -> io::Result<Vec<String>> {
+    let mut candidates = local_candidates(local_app_data)?;
+    for root in store_roots {
+        if root.is_absolute() {
+            admit_executable(&root.join("app/resources/codex.exe"), &mut candidates)?;
+        }
+    }
+    // Stable serialization is not version precedence: the service probes each CLI.
+    candidates.sort_unstable();
+    candidates.dedup();
+    Ok(candidates)
+}
+
+#[cfg(any(windows, test))]
+fn local_candidates(local_app_data: &Path) -> io::Result<Vec<String>> {
     if !local_app_data.is_absolute() {
         return Err(invalid_inventory());
     }
@@ -102,44 +177,48 @@ fn installation_candidates(local_app_data: &Path) -> io::Result<Vec<String>> {
         if !metadata.is_dir() || is_link(&metadata) {
             continue;
         }
-        let executable = folder.join("codex.exe");
-        let Ok(before) = fs::symlink_metadata(&executable) else {
-            continue;
-        };
-        if !before.is_file() || before.len() == 0 || is_link(&before) {
-            continue;
-        }
-        if reject_links(&executable).is_err() {
-            continue;
-        }
-        let Ok(canonical) = executable.canonicalize() else {
-            continue;
-        };
-        // Recheck custody after resolving the path; native observation grants no execution authority.
-        if reject_links(&executable).is_err() || reject_links(&canonical).is_err() {
-            continue;
-        }
-        let Ok(after) = fs::symlink_metadata(&executable) else {
-            continue;
-        };
-        if !after.is_file()
-            || is_link(&after)
-            || before.len() != after.len()
-            || before.modified().ok() != after.modified().ok()
-        {
-            continue;
-        }
-        let Some(program) = canonical.to_str() else {
-            continue;
-        };
-        candidates.push(program.to_owned());
-        if candidates.len() > MAX_CANDIDATES {
-            return Err(invalid_inventory());
-        }
+        admit_executable(&folder.join("codex.exe"), &mut candidates)?;
     }
-    // Stable serialization is not version precedence: every admitted candidate reaches the service.
-    candidates.sort_unstable();
     Ok(candidates)
+}
+
+/// Apply identical link, type and replacement checks to both installation layouts.
+#[cfg(any(windows, test))]
+fn admit_executable(executable: &Path, candidates: &mut Vec<String>) -> io::Result<()> {
+    let Ok(before) = fs::symlink_metadata(executable) else {
+        return Ok(());
+    };
+    if !before.is_file() || before.len() == 0 || is_link(&before) {
+        return Ok(());
+    }
+    if reject_links(executable).is_err() {
+        return Ok(());
+    }
+    let Ok(canonical) = executable.canonicalize() else {
+        return Ok(());
+    };
+    // Recheck custody after resolving the path; native observation grants no execution authority.
+    if reject_links(executable).is_err() || reject_links(&canonical).is_err() {
+        return Ok(());
+    }
+    let Ok(after) = fs::symlink_metadata(executable) else {
+        return Ok(());
+    };
+    if !after.is_file()
+        || is_link(&after)
+        || before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
+        return Ok(());
+    }
+    let Some(program) = canonical.to_str() else {
+        return Ok(());
+    };
+    candidates.push(program.to_owned());
+    if candidates.len() > MAX_CANDIDATES {
+        return Err(invalid_inventory());
+    }
+    Ok(())
 }
 
 #[cfg(any(windows, test))]
@@ -250,7 +329,7 @@ mod tests {
         let first = fixture.install("e78bad9887fa50cf");
         let second = fixture.install("d6efb6feb729707e");
         let observed: Vec<String> =
-            serde_json::from_str(&installation_inventory(&fixture.0).unwrap()).unwrap();
+            serde_json::from_str(&installation_inventory(&fixture.0, &[]).unwrap()).unwrap();
         assert_eq!(observed.len(), 2);
         assert!(observed.contains(&first.canonicalize().unwrap().to_str().unwrap().to_owned()));
         assert!(observed.contains(&second.canonicalize().unwrap().to_str().unwrap().to_owned()));
@@ -265,12 +344,50 @@ mod tests {
     }
 
     #[test]
+    fn fr_runtime_002_store_cli_joins_local_installs_and_tracks_package_replacement() {
+        let fixture = Fixture::new();
+        let install = |name: &str| {
+            let root = fixture.0.join(name);
+            let executable = root.join("app/resources/codex.exe");
+            fs::create_dir_all(executable.parent().unwrap()).unwrap();
+            fs::write(&executable, b"fixture only").unwrap();
+            (root, executable.canonicalize().unwrap())
+        };
+        let (first, old_cli) = install("Store package 1");
+        let (second, new_cli) = install("Store package 2");
+        let roots = [first.clone(), first];
+        let initial: serde_json::Value =
+            serde_json::from_str(&installation_inventory(&fixture.0, &roots).unwrap()).unwrap();
+        assert_eq!(initial, serde_json::json!([old_cli]));
+        let local = fixture.install("legacy").canonicalize().unwrap();
+        let mut output = Vec::new();
+        write_observed_inventory(&fixture.0, &[second], &mut output).unwrap();
+        let response: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        let paths = response["candidates"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.contains(&serde_json::json!(new_cli)));
+        assert!(paths.contains(&serde_json::json!(local)));
+        assert!(!paths.contains(&serde_json::json!(old_cli)));
+    }
+
+    #[test]
+    fn nfr_sec_001_store_discovery_ignores_missing_empty_and_unrelated_executables() {
+        let fixture = Fixture::new();
+        let root = fixture.0.join("package");
+        fs::create_dir_all(root.join("app/resources")).unwrap();
+        fs::write(root.join("app/Codex.exe"), b"GUI, never run").unwrap();
+        fs::write(root.join("app/resources/codex.exe"), b"").unwrap();
+        let roots = [root, fixture.0.join("gone"), PathBuf::from("relative")];
+        assert_eq!(installation_inventory(&fixture.0, &roots).unwrap(), "[]");
+    }
+
+    #[test]
     fn fr_runtime_002_fresh_headless_inventory_observes_replaced_install_without_executing_it() {
         let fixture = Fixture::new();
         let old = fixture.install("old-install");
         let read = || {
             let mut output = Vec::new();
-            write_installation_inventory(&fixture.0, &mut output).unwrap();
+            write_observed_inventory(&fixture.0, &[], &mut output).unwrap();
             assert_eq!(output.last(), Some(&b'\n'));
             assert!(output.len() <= MAX_INVENTORY_BYTES);
             let response: serde_json::Value = serde_json::from_slice(&output).unwrap();
@@ -291,18 +408,18 @@ mod tests {
         let fixture = Fixture::new();
         for directory in ["OpenAI/Codex/bin", "OpenAI/Codex", "OpenAI"] {
             fs::remove_dir(fixture.0.join(directory)).unwrap();
-            assert_eq!(installation_inventory(&fixture.0).unwrap(), "[]");
+            assert_eq!(installation_inventory(&fixture.0, &[]).unwrap(), "[]");
             let mut output = Vec::new();
-            write_installation_inventory(&fixture.0, &mut output).unwrap();
+            write_observed_inventory(&fixture.0, &[], &mut output).unwrap();
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(&output).unwrap(),
                 serde_json::json!({"schemaVersion": 1, "candidates": []})
             );
         }
         fs::write(fixture.0.join("OpenAI"), b"not a directory").unwrap();
-        assert!(installation_inventory(&fixture.0).is_err());
+        assert!(installation_inventory(&fixture.0, &[]).is_err());
         let mut output = Vec::new();
-        assert!(write_installation_inventory(&fixture.0.join("missing"), &mut output).is_err());
+        assert!(write_observed_inventory(&fixture.0.join("missing"), &[], &mut output).is_err());
         assert!(output.is_empty());
     }
 
@@ -310,12 +427,12 @@ mod tests {
     fn nfr_sec_001_headless_inventory_refuses_whole_oversized_or_unavailable_observations() {
         let fixture = Fixture::new();
         let mut output = Vec::new();
-        assert!(write_installation_inventory(&fixture.0.join("missing"), &mut output).is_err());
+        assert!(write_observed_inventory(&fixture.0.join("missing"), &[], &mut output).is_err());
         assert!(output.is_empty());
         for index in 0..=MAX_CANDIDATES {
             fixture.install(&format!("fixture-{index}"));
         }
-        assert!(write_installation_inventory(&fixture.0, &mut output).is_err());
+        assert!(write_observed_inventory(&fixture.0, &[], &mut output).is_err());
         assert!(output.is_empty());
         assert!(encode_inventory_response(&["x".repeat(MAX_INVENTORY_BYTES)]).is_err());
         assert!(encode_inventory_response(&vec![String::new(); MAX_CANDIDATES + 1]).is_err());
@@ -333,7 +450,7 @@ mod tests {
     #[test]
     fn fr_runtime_006_missing_empty_malformed_and_wrapper_installs_do_not_become_candidates() {
         let fixture = Fixture::new();
-        assert_eq!(installation_inventory(&fixture.0).unwrap(), "[]");
+        assert_eq!(installation_inventory(&fixture.0, &[]).unwrap(), "[]");
         for folder in ["missing", "wrapper-only", "empty", "unsafe$identity"] {
             fs::create_dir(fixture.bin().join(folder)).unwrap();
         }
@@ -353,16 +470,16 @@ mod tests {
             b"root alias is not an install",
         )
         .unwrap();
-        assert_eq!(installation_inventory(&fixture.0).unwrap(), "[]");
-        assert!(installation_inventory(Path::new("relative")).is_err());
-        assert!(installation_inventory(&fixture.0.join("missing-local-data")).is_err());
+        assert_eq!(installation_inventory(&fixture.0, &[]).unwrap(), "[]");
+        assert!(installation_inventory(Path::new("relative"), &[]).is_err());
+        assert!(installation_inventory(&fixture.0.join("missing-local-data"), &[]).is_err());
     }
 
     #[test]
     fn nfr_sec_001_native_inventory_replaces_ambient_metadata_and_preserves_exact_override() {
         let fixture = Fixture::new();
         fixture.install("native-observed");
-        let inventory = installation_inventory(&fixture.0).unwrap();
+        let inventory = installation_inventory(&fixture.0, &[]).unwrap();
         let mut command = Command::new("unlaunched-sidecar");
         command
             .env(INVENTORY_ENV, "forged-inventory")
@@ -397,10 +514,10 @@ mod tests {
             fixture.install(&format!("fixture-{index}"));
         }
         let observed: Vec<String> =
-            serde_json::from_str(&installation_inventory(&fixture.0).unwrap()).unwrap();
+            serde_json::from_str(&installation_inventory(&fixture.0, &[]).unwrap()).unwrap();
         assert_eq!(observed.len(), MAX_CANDIDATES);
         fixture.install("one-too-many");
-        assert!(installation_inventory(&fixture.0).is_err());
+        assert!(installation_inventory(&fixture.0, &[]).is_err());
         assert!(
             encode_inventory(&["\u{e9}".repeat(MAX_INVENTORY_BYTES / 2)]).is_err(),
             "the IPC limit counts serialized UTF-8 bytes, not characters"
@@ -413,7 +530,7 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(installation_inventory(&directory_fixture.0).is_err());
+        assert!(installation_inventory(&directory_fixture.0, &[]).is_err());
     }
 
     #[test]
@@ -435,7 +552,7 @@ mod tests {
         #[cfg(not(windows))]
         std::os::unix::fs::symlink(outside_binary.parent().unwrap(), &junction).unwrap();
         let observed: Vec<String> =
-            serde_json::from_str(&installation_inventory(&fixture.0).unwrap()).unwrap();
+            serde_json::from_str(&installation_inventory(&fixture.0, &[]).unwrap()).unwrap();
         assert_eq!(observed.len(), 1, "linked installation is omitted");
 
         #[cfg(windows)]
@@ -458,7 +575,7 @@ mod tests {
             .join("OpenAI/Codex/bin/outside/codex.exe")
             .is_file());
         assert!(
-            installation_inventory(&ancestor).is_err(),
+            installation_inventory(&ancestor, &[]).is_err(),
             "existing linked ancestor is refused"
         );
         #[cfg(windows)]

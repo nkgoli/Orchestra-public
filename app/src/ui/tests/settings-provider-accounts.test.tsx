@@ -166,6 +166,20 @@ function modelSaveFailure(status = 409): ServiceRequestError {
 }
 
 it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
+  await assertUICase("UI-157: reopening Agents picks up the replaced Codex catalog without another provider probe", async () => {
+    const original = codexChoices(8, [""]);
+    const runtime = { ...original.runtimes![0]!, discoveryState: "checked" as const };
+    const cachedProjection = { ...original, runtimes: [runtime] };
+    const updated = { ...original, runtimes: [{ ...runtime, models: [...runtime.models,
+      { id: "gpt-6.3-astra", label: "6.3 Astra", available: true, enabled: false, isDefault: false }] }] };
+    const client = { ...modelClient(), cachedProjection, loadCached: vi.fn().mockResolvedValue(cachedProjection) };
+    vi.mocked(client.load).mockResolvedValue(updated);
+    await renderModels(client);
+    expect(client.load).toHaveBeenCalledTimes(1);
+    expect(client.refresh).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("6.3 Astra");
+    expect(client.setModelPreferences).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("P10MUSE-03/UI-157: Muse Settings lists only announced models and provider-owned sign-in", async () => {
     const client = modelClient();
     const initial = providerSettingsFixture();

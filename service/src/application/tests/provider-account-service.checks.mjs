@@ -175,6 +175,98 @@ export async function verifyContract() {
     assert.deepEqual((await harness.service.load(authority)).modelCatalogs, saved.modelCatalogs);
   });
 
+  await assertContractCase("FR-RUNTIME-002/006/UI-157: one Settings refresh adopts the Store CLI and saves its models while an existing session keeps running", async () => {
+    const kind = "codex-cli";
+    const old = { runtimeKind: kind, program: "fixture/desktop/codex.exe", target: { packageOrBinaryVersion: "codex-cli 0.167.0" } };
+    const store = { runtimeKind: kind, program: "fixture/Store/app/resources/codex.exe", target: { packageOrBinaryVersion: "codex-cli 0.177.4" } };
+    const ready = { runtimeKind: kind, displayName: "Codex", state: "available", reason: "authenticated", version: "1.13.1" };
+    const entered = Promise.withResolvers(), admit = Promise.withResolvers();
+    const probes = [], closed = [];
+    let observed = old;
+    const deferred = createDeferredInstalledAcpAgentRuntime([ready], {
+      installedUpdates: { observe: async () => observed },
+      async selectedRuntime(selectedKind, profile = observed) {
+        if (selectedKind !== kind) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+        if (profile === store) { entered.resolve(); await admit.promise; }
+        const readiness = new FakeReadiness([ready]);
+        readiness.refreshModels = async () => {
+          probes.push(profile.program);
+          const id = profile === old ? "gpt-6.2-astra" : "gpt-6.3-astra";
+          return [{ id, label: id }];
+        };
+        return { readiness, profile: () => profile, sessions: { open: () => ({ program: profile.program }) },
+          async close() { closed.push(profile.program); } };
+      },
+    });
+    const { service, events } = createHarness({ readiness: deferred.runtime.readiness });
+    const codex = projection => projection.runtimes.find(runtime => runtime.runtimeKind === kind);
+    try {
+      await service.refreshProjection(authority);
+      const held = deferred.runtime.sessions.open({ profile: old });
+      observed = store;
+      const refresh = service.refreshProjection(authority);
+      await entered.promise;
+      // Let any racing model lookup run while the replacement is still being checked.
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(probes, [old.program], "the prior CLI must not answer the new Settings refresh");
+      assert.equal(deferred.runtime.profile(kind), old);
+      assert.equal(held.program, old.program);
+      assert.deepEqual(closed, []);
+      admit.resolve();
+      const fresh = codex(await refresh);
+      assert.deepEqual(probes, [old.program, store.program], "discovery waits for the admitted CLI once");
+      assert.equal(fresh.models.find(model => model.id === "gpt-6.3-astra")?.available, true);
+      assert.equal(fresh.models.find(model => model.id === "gpt-6.3-astra")?.enabled, false);
+      assert.equal(deferred.runtime.sessions.open({ profile: store }).program, store.program);
+      assert.equal(held.program, old.program);
+      assert.deepEqual(closed, []);
+      const saved = codex(await createHarness({ events }).service.projection(authority, { cachedOnly: true }));
+      assert.equal(saved.models.find(model => model.id === "gpt-6.3-astra")?.available, true);
+      await deferred.runtime.readiness.refreshKind(kind);
+      assert.equal(probes.length, 2, "an unchanged install never triggers another automatic model probe");
+      observed = old;
+      await deferred.runtime.readiness.refreshKind(kind);
+      await new Promise(resolve => setImmediate(resolve));
+      const resumed = codex(await service.projection(authority, { cachedOnly: true }));
+      assert.equal(resumed.models.find(model => model.id === "gpt-6.2-astra")?.available, true);
+      assert.deepEqual(probes, [old.program, store.program, old.program], "a replacement outside Settings updates the loaded catalog");
+      assert.deepEqual(closed, []);
+    } finally { admit.resolve(); await deferred.runtime.close(); }
+  });
+
+  await assertContractCase("FR-RUNTIME-006: a Codex catalog read in flight before replacement cannot overwrite the new list", async () => {
+    const kind = "codex-cli";
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const ready = { runtimeKind: kind, displayName: "Codex", state: "available", reason: "authenticated" };
+    const profile = version => ({ runtimeKind: kind, program: "fixture/codex.exe", target: { packageOrBinaryVersion: version } });
+    let observed = profile("codex-cli 0.167.0");
+    const old = observed;
+    const deferred = createDeferredInstalledAcpAgentRuntime([ready], {
+      installedUpdates: { observe: async () => observed },
+      async selectedRuntime(selectedKind, selected = observed) {
+        if (selectedKind !== kind) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+        const readiness = new FakeReadiness([ready]);
+        readiness.refreshModels = async () => {
+          if (selected === old) { entered.resolve(); await release.promise; }
+          const id = selected === old ? "old-model" : "new-model";
+          return [{ id, label: id }];
+        };
+        return { readiness, profile: () => selected, sessions: {}, async close() {} };
+      },
+    });
+    try {
+      const { service } = createHarness({ readiness: deferred.runtime.readiness });
+      const refreshing = service.refreshProjection(authority);
+      await entered.promise;
+      observed = profile("codex-cli 0.177.4");
+      await deferred.runtime.readiness.refreshKind(kind);
+      release.resolve();
+      const codex = (await refreshing).runtimes.find(runtime => runtime.runtimeKind === kind);
+      assert.ok(codex.models.some(model => model.id === "new-model" && model.available));
+      assert.ok(!codex.models.some(model => model.id === "old-model"));
+    } finally { release.resolve(); await deferred.runtime.close(); }
+  });
+
   await assertContractCase("P10LAZYSTART-05/UI-157: one Settings refresh admits each provider once and publishes partial readiness", async () => {
     const kinds = ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli", "openrouter-api", "ollama-local"];
     const calls = [];

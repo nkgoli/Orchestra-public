@@ -174,6 +174,20 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("FR-RUNTIME-002/006: Store and local Codex compete on reported CLI version, never package name or search order", async () => {
+    const store = join(tmpdir(), "WindowsApps", "OpenAI.Codex_26.1209.0.0_x64__2p2nqsd0c76g0", "app", "resources", "codex.exe");
+    const local = join(tmpdir(), "OpenAI", "Codex", "bin", "fixture", "codex.exe");
+    const candidates = codexExecutableCandidates(await refreshCodexInstallationEnvironment({
+      platform: "win32", arch: "x64", env: { ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR: join(tmpdir(), "supervisor.exe"), APPDATA: tmpdir() },
+      readCodexInstallations: async () => JSON.stringify({ schemaVersion: 1, candidates: [local, store] }),
+    }));
+    const versions = new Map([[store, "codex-cli 0.177.4"], [local, "codex-cli 0.167.0"]]);
+    const select = () => newestCodexInstallation(candidates, async ({ program }) => versions.get(program) ?? "codex-cli 0.157.0");
+    assert.equal((await select()).candidate.program, store);
+    versions.set(local, "codex-cli 0.180.0");
+    assert.equal((await select()).candidate.program, local);
+  });
+
   await assertContractCase("P10CODEXMODEL-02/FR-RUNTIME-002/006: Codex uses the newest observed installed native version", async () => {
     const candidate = (program) => ({ program });
     const desktopPath = join(tmpdir(), "native-desktop", "codex.exe");
