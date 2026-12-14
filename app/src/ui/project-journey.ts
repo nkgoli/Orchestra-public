@@ -6,6 +6,7 @@
  * side, and pictures come in a step of their own.
  */
 import { useSyncExternalStore } from "react";
+import { isJourneyKind, type JourneyMode, type JourneyKind } from "./journey-profiles.js";
 import type { WorkFlow } from "./flow-steps.js";
 
 /** Steps the human can skip. */
@@ -22,6 +23,9 @@ export interface JourneyRequest {
 }
 
 export interface JourneyRecord {
+  /** Presentation only. The service retains the human's workflow choice with their message. */
+  readonly mode?: JourneyMode;
+  readonly projectKind?: JourneyKind;
   /** active: the guide shows; left: the human left it; done: the build started from it. */
   readonly status: "active" | "left" | "done";
   readonly skipped: readonly JourneySkip[];
@@ -195,7 +199,10 @@ function parseRecord(value: unknown): JourneyRecord | undefined {
     && typeof asked["before"] === "number" && Number.isInteger(asked["before"]) && asked["before"] >= 0
     ? { step: asked["step"] as JourneyRequest["step"], before: asked["before"], ...(asked["settled"] === true ? { settled: true as const } : {}) }
     : undefined;
-  return { status, skipped, ...(requested === undefined ? {} : { requested }),
+  const mode = entry["mode"];
+  const projectKind = entry["projectKind"];
+  return { status, skipped, ...(mode === "guided" || mode === "oneShot" ? { mode } : {}),
+    ...(isJourneyKind(projectKind) ? { projectKind } : {}), ...(requested === undefined ? {} : { requested }),
     ...(entry["screensDone"] === true ? { screensDone: true as const } : {}), ...(entry["picturesDone"] === true ? { picturesDone: true as const } : {}),
     ...(entry["land"] === true ? { land: true as const } : {}) };
 }
@@ -228,8 +235,18 @@ export function writeJourney(projectId: string, record: JourneyRecord | undefine
   const { [projectId]: _previous, ...others } = readAll();
   const entries = Object.entries(others).slice(-(KEPT - 1));
   const next = Object.fromEntries(record === undefined ? entries : [...entries, [projectId, record]]);
-  try { storage()?.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* The guide is a convenience; it may not persist. */ }
-  cache = undefined;
+  // Private browsing or a full device can prevent persistence. Keep the active choice for this
+  // session so a successful send cannot return the user to the same unsubmitted form.
+  const previousRaw = cache?.raw ?? null;
+  cache = { raw: previousRaw, records: next };
+  try {
+    const store = storage();
+    if (store) {
+      const raw = JSON.stringify(next);
+      store.setItem(STORAGE_KEY, raw);
+      cache = { raw, records: next };
+    }
+  } catch { /* The service retains the user's choice on their saved project message. */ }
   for (const listener of listeners) listener();
 }
 

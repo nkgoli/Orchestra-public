@@ -10,7 +10,7 @@ import { WorkspaceViewTabs, type WorkspaceView } from "./WorkspaceViewTabs.js";
  */
 export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, workOpen, usageOpen,
   available, onTeam, onBrowser, onWork, onUsage, onPhone, onTogglePanel, view, onViewChange, onOpenMap, onOpenDesign,
-  onOpenPlan, flow, planWaiting, projectSuspended = false, projectResuming = false, onResumeProject, actions = true, children }: {
+  onProgress, onOpenPlan, flow, planWaiting, projectSuspended = false, projectResuming = false, onResumeProject, actions = true, children }: {
   readonly projectName: string;
   readonly onOverview?: () => void;
   readonly panelOpen: boolean;
@@ -25,10 +25,11 @@ export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, w
   readonly onPhone?: () => void;
   readonly onTogglePanel: () => void;
   /** ADR-409: the view on show (none on team setup), and how Chat and Code open; the steps open through their handlers. */
-  readonly view?: WorkspaceView | undefined;
+  readonly view?: WorkspaceView | "progress" | undefined;
   readonly onViewChange?: (view: "chat" | "code") => void;
   readonly onOpenMap?: () => void;
   readonly onOpenDesign?: () => void;
+  readonly onProgress?: (() => void) | undefined;
   readonly onOpenPlan?: () => void;
   /** ADR-405: where each step stands, as the service projects it. */
   readonly flow?: WorkFlow | undefined;
@@ -56,7 +57,7 @@ export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, w
         <span>{projectResuming ? "Resuming…" : "Resume"}</span>
       </button>}
     </div>
-    {onViewChange !== undefined && <WorkspaceViewTabs view={view} onViewChange={onViewChange} onOpenMap={onOpenMap}
+    {onViewChange !== undefined && <WorkspaceViewTabs view={view} onProgress={actions ? onProgress : undefined} onViewChange={onViewChange} onOpenMap={onOpenMap}
       onOpenDesign={onOpenDesign} onOpenPlan={onOpenPlan} agentReady={available} flow={flow} planWaiting={planWaiting} />}
     {actions && <div className="workspace-toolbar__actions">
       <button type="button" onClick={onTeam} aria-label="Open team setup" data-tip="Team setup: the agents and their models">

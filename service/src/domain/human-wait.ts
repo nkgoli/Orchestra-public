@@ -22,6 +22,8 @@ export type HumanWaitKind = "review" | "proposal" | "question" | "takeover" | "t
 /** One request waiting on the human. */
 export interface HumanWait {
   readonly kind: HumanWaitKind;
+  /** Keep the pending review visible to recovery without scheduling an automatic decision. */
+  readonly manualOnly?: true;
   /** The phase approval, proposal, question, Task or planned task it is about. */
   readonly id: string;
   /** When it reached the human. */
@@ -38,6 +40,8 @@ export type HumanWaitItem = ProjectPlanFiledTask & Pick<ProjectJiraItem, "takeov
 
 /** Every request waiting on the human, in the flyout's order. A request without a valid time is left out. */
 export function projectHumanWaits(input: {
+  /** Guided reviews stay in the inbox until the human decides. Other clocks are independent. */
+  readonly journeyMode?: "oneShot" | "guided" | undefined;
   readonly plan?: ProjectPlanState | undefined;
   readonly items: readonly HumanWaitItem[];
   readonly questions: readonly { readonly questionId: string; readonly askedAt: string }[];
@@ -47,7 +51,10 @@ export function projectHumanWaits(input: {
   const plan = input.plan;
   const waits: HumanWait[] = [
     // ADR-359: each phase waiting for review has its own wait.
-    ...(plan === undefined ? [] : projectPlanReviews(plan).map((review) => ({ kind: "review" as const, id: review.approvalId, since: review.submittedAt }))),
+    ...(plan === undefined ? [] : projectPlanReviews(plan).map((review) => ({
+      kind: "review" as const, id: review.approvalId, since: review.submittedAt,
+      ...(input.journeyMode === "guided" ? { manualOnly: true as const } : {}),
+    }))),
     ...(plan?.proposal === undefined ? [] : [{ kind: "proposal" as const, id: plan.proposal.id, since: plan.proposal.proposedAt }]),
     ...input.questions.map(({ questionId, askedAt }) => ({ kind: "question" as const, id: questionId, since: askedAt })),
     ...input.items.flatMap((item) => item.takeover === undefined || item.overlay === undefined ? []
@@ -63,7 +70,7 @@ export function humanWaitDeadlines(waits: readonly HumanWait[], minutes: number,
   // ADR-337: the wait counts while Orchestra runs and the project is active, so a request that reached the human before the
   // project last became active waits its full time from then.
   const activeAt = activeSince === undefined ? Number.NEGATIVE_INFINITY : Date.parse(activeSince);
-  return waits.map((wait) => ({ ...wait,
+  return waits.filter((wait) => !wait.manualOnly).map((wait) => ({ ...wait,
     decidesAt: new Date(Math.max(Date.parse(wait.since), activeAt) + minutes * 60_000).toISOString() }));
 }
 

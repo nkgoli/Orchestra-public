@@ -15,7 +15,7 @@ const agent = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "ag
 const minute = (value) => new Date(Date.parse("2026-10-02T12:00:00.000Z") + value * 60_000).toISOString();
 
 /** The plan, approval and attention stores, the human's decision flow over them, and the sweep; the first `failPosts` messages fail. */
-function sidecar({ failPosts = 0 } = {}) {
+function sidecar({ failPosts = 0, mode = () => undefined } = {}) {
   let postFailures = failPosts;
   const events = new FakeEventStore();
   let now = minute(0);
@@ -55,7 +55,7 @@ function sidecar({ failPosts = 0 } = {}) {
     now: () => now, minutes: () => 10, digest,
     snapshot: async () => {
       const plan = await commands.read("tenant-1", "project-1");
-      return { ...(plan === undefined ? {} : { plan }), waits: projectHumanWaits({ plan, items: [], questions: [] }), taskVersions: new Map() };
+      return { ...(plan === undefined ? {} : { plan }), waits: projectHumanWaits({ plan, items: [], questions: [], journeyMode: mode() }), taskVersions: new Map() };
     },
     approveStage: (_project, input) => decisions.decideStage(project, { ...input, decision: "approve" }),
     acceptProposal: (_project, input) => decisions.decideProposal(project, { ...input, decision: "accept" }),
@@ -70,6 +70,25 @@ function sidecar({ failPosts = 0 } = {}) {
 /** Run the sweep against the plan's decision path and against faked takeover and question paths. */
 export async function verifyContract() {
   const plans = new FakeProjectPlanFactory();
+
+  await assertContractCase("PM-104: Guided keeps an outstanding phase review open until the human acts", async () => {
+    let mode = "oneShot";
+    const s = sidecar({ mode: () => mode });
+    await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });
+    await s.commands.submitStage(agent, { expectedVersion: 1, ...plans.stageSubmission(), idempotencyKey: "submit" });
+    const review = await s.read();
+    mode = "guided";
+    s.at(30);
+    assert.equal(await s.defaults.sweep(project), 0);
+    assert.deepEqual((await s.read()).review, review.review);
+    assert.equal(s.wakes.length, 0);
+    const waits = projectHumanWaits({ plan: review, items: [], questions: [], journeyMode: mode });
+    assert.equal(waits[0].manualOnly, true, "recovery still sees an outstanding review");
+    await s.decisions.decideStage(project, { expectedVersion: review.version, stageId: "phase-0",
+      approvalId: review.review.approvalId, decision: "approve", idempotencyKey: "explicit" });
+    assert.equal((await s.read()).activeStageId, "mechanics");
+    assert.equal(await s.defaults.sweep(project), 0);
+  });
 
   await assertContractCase("P10DEFAULT-01/ADR-337/PM-104: a phase review, a plan change and a You task go ahead by default after the wait, each once", async () => {
     const s = sidecar();

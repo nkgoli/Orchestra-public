@@ -103,6 +103,45 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("PM-121/UI-120: a fresh client can restore the project's type and current mode after service restart", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-journey-"));
+    let runtime;
+    const boot = () => startSidecar({ dataRoot: root, workExecutorFactory: async () => ({
+      executor: { async execute() { assert.fail("No Task was authorized"); } },
+      managerTurns: { async prepare() {}, async decide() { return { kind: "conversation", reply: "Recorded." }; } },
+    }) });
+    const load = async () => {
+      const response = await fetch(`http://127.0.0.1:${runtime.port}/client/cockpit?projectId=welcome&views=`,
+        { headers: { "x-orchestra-session": runtime.sessionToken } });
+      assert.equal(response.status, 200);
+      return (await response.json()).projection;
+    };
+    const post = async (state, content, selection) => {
+      const response = await fetch(`http://127.0.0.1:${runtime.port}/phase3/channels/${state.selectedChannelId}/messages`, {
+        method: "POST", headers: { "x-orchestra-session": runtime.sessionToken, "content-type": "application/json" },
+        body: JSON.stringify({ projectId: "welcome", expectedVersion: state.selectedChannelVersion, content,
+          idempotencyKey: "select-" + selection.journeyMode, ...selection }),
+      });
+      assert.equal(response.status, 202, await response.text());
+    };
+    try {
+      runtime = await boot();
+      const initial = await load();
+      assert.equal("journeyMode" in initial || "journeyKind" in initial, false);
+      await post(initial, "Start a game.", { journeyMode: "oneShot", journeyKind: "game" });
+      const running = await load();
+      assert.deepEqual([running.journeyMode, running.journeyKind], ["oneShot", "game"]);
+      await post(running, "Wait for my review.", { journeyMode: "guided" });
+      await runtime.close();
+      runtime = await boot();
+      const restored = await load();
+      assert.deepEqual([restored.journeyMode, restored.journeyKind], ["guided", "game"]);
+    } finally {
+      await runtime?.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  });
+
   await assertContractCase("STAFF-130: each team size survives HTTP/SQLite/restart without implicit activation", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-simple-teams-"));
     const factory = new FakeProjectRegistryFactory();

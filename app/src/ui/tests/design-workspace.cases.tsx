@@ -533,7 +533,7 @@ export async function verifyDesignWorkspaceContract(): Promise<void> {
     const pills = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Project navigation"] [role="tab"]')];
     expect(pills().map(({ textContent }) => textContent)).toEqual(["Chat", "Mind map", "Design", "Plan", "Code"]);
     const design = pills()[2]!;
-    expect(design.dataset.tip).toBe("Design: design the screens with the Agent");
+    expect(design.dataset.tip).toBe("Design: review the project’s visual direction and artifacts");
     await press(design);
     expect(onOpenDesign).toHaveBeenCalledTimes(1);
     // On Design's own pill, choosing it again keeps the view; without the Agent, Design waits for the team.
@@ -542,6 +542,16 @@ export async function verifyDesignWorkspaceContract(): Promise<void> {
     expect(onOpenDesign).toHaveBeenCalledTimes(1);
     await act(async () => { root.render(<WorkspaceViewTabs {...props} agentReady={false} />); });
     expect(pills()[2]!.disabled).toBe(true);
+    const onProgress = vi.fn();
+    await act(async () => { root.render(<WorkspaceViewTabs {...props} onProgress={onProgress} />); });
+    expect(pills().map(tab => tab.textContent)).toEqual(["Chat", "Progress", "Mind map", "Design", "Plan", "Code"]);
+    await press(pills()[1]!);
+    expect(onProgress).toHaveBeenCalledOnce();
+    await act(async () => { root.render(<WorkspaceViewTabs {...props} view="progress" onProgress={onProgress} />); });
+    expect(pills()[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(pills()[2]?.getAttribute("aria-selected")).toBe("false");
+    await press(pills()[2]!);
+    expect(props.onOpenMap).toHaveBeenCalledOnce();
   }, fixtures);
 
   await assertUICase("ADR-360/UI-175: the message box is offered the design, screen and chosen block in view; a message saves unsaved edits first, or is kept back saying why", async () => {

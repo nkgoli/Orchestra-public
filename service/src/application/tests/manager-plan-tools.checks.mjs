@@ -439,6 +439,15 @@ export async function verifyContract() {
     assert.deepEqual(humanView.plan, coordinatorView.plan);
     assert.deepEqual([coordinatorView.planGuidance, humanView.planGuidance], [MANAGER_PLAN_GUIDANCE, undefined]);
     assert.match(humanView.coordination, /changes the plan, diagrams and designs/u);
+    assert.equal("journeyMode" in coordinatorView, false);
+    assert.equal("journeyMode" in humanView, false);
+    assert.match(coordinatorView.planGuidance, /Guided: work only the requested stage.*wait for the human before submitting an agent-gated stage/u);
+    assert.match(coordinatorView.planGuidance, /One shot: continue from saved work through authorized stages.*Keep all required approvals/u);
+    for (const journeyMode of ["oneShot", "guided"]) {
+      const context = { ...await f.context(), journeyMode };
+      assert.equal(managerContextOverview(context, identity).journeyMode, journeyMode);
+      assert.equal(managerContextOverview({ ...context, sessionKind: "human" }, identity).journeyMode, journeyMode);
+    }
   });
 
   await assertContractCase("PM-135/ADR-311: stage work goes to an active phase within its round limit, and a phase is submitted only once its work has ended", async () => {

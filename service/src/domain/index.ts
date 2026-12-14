@@ -330,6 +330,10 @@ export {
 } from "./staffing-transition.js";
 export {
   ChannelInvariantError,
+  latestJourneyMode,
+  latestJourneyKind,
+  isProjectJourneyKind,
+  type ProjectJourneyKind,
   changeChannelMembership,
   createChannelWithFirstActivity,
   isChannelMember,

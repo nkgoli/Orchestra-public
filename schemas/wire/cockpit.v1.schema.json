@@ -79,6 +79,24 @@
     "selectedChannelVersion": {
       "type": "number"
     },
+    "journeyMode": {
+      "type": "string",
+      "enum": [
+        "guided",
+        "oneShot"
+      ]
+    },
+    "journeyKind": {
+      "type": "string",
+      "enum": [
+        "game",
+        "app",
+        "website",
+        "video",
+        "model",
+        "research"
+      ]
+    },
     "crossProjectAttentionCount": {
       "type": "number"
     },

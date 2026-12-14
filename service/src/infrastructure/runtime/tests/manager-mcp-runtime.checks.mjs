@@ -169,12 +169,19 @@ export async function verifyContract() {
     assert.match(baseline, /missing, conflicting or may have changed, or the human asks you to check it/u);
     assert.match(baseline, /Forward an actionable request directly/u);
     assert.match(baseline, /forward_to_project once with a stable requestId/);
+    assert.match(baseline, /Forward starts, One shot and Guided switches, clarifications and feedback on existing work/u);
+    assert.match(baseline, /Preserve the artifact, revision and requested change/u);
     assert.match(baseline, /queued forwarding receipt confirms delivery only/);
     assert.doesNotMatch(baseline, /You are the Agent; subagents do the work/);
     assert.equal(baseline.split("CURRENT_CONTEXT: ")[1], JSON.stringify(after));
     const prompt = managerMcpPrompt({ ...base, previousMcpOverview: JSON.stringify(before) });
     assert.doesNotMatch(prompt, /human conversation session|CURRENT_CONTEXT is a complete replacement|CURRENT_CONTEXT: /);
     assert.match(prompt, /CONTEXT_RECEIPT: \{"id":"receipt:second","hash":"hash:second"\}/);
+    const switched = managerMcpPrompt({ ...base, sessionKind: "project", trigger: "projectHandoff",
+      preparedMcpOverview: JSON.stringify({ ...after, journeyMode: "guided" }),
+      previousMcpOverview: JSON.stringify({ ...after, journeyMode: "oneShot" }) });
+    assert.deepEqual(JSON.parse(switched.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: { journeyMode: "guided" }, remove: [] },
+      "a retained project session receives a mode change without replaying the original brief");
     const patch = JSON.parse(prompt.split("CURRENT_CONTEXT_DELTA: ")[1]);
     assert.deepEqual(patch, { replace: { work: after.work, pending: [], added: null }, remove: ["removed"] });
     const reconstructed = { ...before, ...patch.replace };
@@ -815,29 +822,23 @@ export async function verifyContract() {
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /profileId asks the human/u);
     assert.match(observed.prompt, /Recover failures with available tools and saved work\. Take over blocked steps within your authority and human-set constraints/);
     assert.match(observed.prompt, /Continue before replying; ask only for decisions or access you need, with ask_human\. Report verified outcomes/);
-    // ADR-311: large goals move through the shared plan. ADR-359: unrelated phases run side by side. ADR-405: the plan follows the
-    // mind map and the designs, and after each step the Agent asks the human and goes on when the default answer comes back.
+    // The same project instructions cover initial handoffs and later wake-ups. Explicit steps and
+    // Guided wait for the human, One shot advances through authorized work, legacy chat keeps its prompts.
     assert.ok(MANAGER_MCP_INSTRUCTIONS.includes(MANAGER_FLOW_GUIDANCE));
-    assert.match(MANAGER_FLOW_GUIDANCE, /^For a new product or a large goal, go one step at a time: Mind map, Design, Plan, Code\./u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Mind map: the product, its people, features and constraints as branches \(diagram_write\)\./u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /work without screens, such as a report, skips it\./u);
-    // ADR-484: the human picks the design's look from three themes the Agent suggests.
-    assert.match(MANAGER_FLOW_GUIDANCE, /on a look the human picks from three suggested themes \(design_theme_write\)/u);
-    // ADR-485: a design starts from a template when one fits the product.
-    assert.match(MANAGER_FLOW_GUIDANCE, /a screen or a few linked ones per main flow, from a template when one fits \(design_from_template\), on a look/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /After the mind map and after the designs, ask_human whether to go on, with choices, and end your turn; on "No answer in … Continue on your own judgement\." go on\./u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /planned tasks cite the Designs\/<name> screens and Diagrams\/<name> branches they build\./u);
-    // ADR-494: a short critical path, so subagents work side by side: phases after only what they need, tasks on separate paths.
-    assert.match(MANAGER_FLOW_GUIDANCE, /Keep the critical path short: a small foundation, then each phase after only the phases it needs, so unrelated phases run side by side, and in each phase tasks on separate paths, each after another only when it needs that result;/u);
-    // ADR-494: the Home screen sets the look; the other screens are designed side by side, one design Task each. ADR-495: or one of the
-    // Agent's own helper agents each, when it designs them itself.
-    assert.match(MANAGER_FLOW_GUIDANCE, /\(design_theme_write\): the Home screen first, then the others side by side, one design Task or your own helper agent each;/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /draw architecture, flowchart or sequence diagrams only when the build needs them; then submit_stage\(phase-0\) with the mind map and designs as artifacts\./u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Code, once approved: work every active phase with delegate_work\(stageId\), then submit_stage \(unanswered, it is approved by default\)\./u);
-    // ADR-492: the guided journey asks for one step at a time; the Agent does that step and leaves the next to the human. ADR-494: it never
-    // stops to ask, taking the template, theme or feel the human named and choosing the rest itself.
-    assert.match(MANAGER_FLOW_GUIDANCE, /When the human asks for one step and says they will choose the next, do only that step, never ask_human: use the template, theme or feel they named and choose the rest yourself, then end your turn\. /u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /The human may start at any step, skip one or reorder: follow them\.$/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Mind map, Design, Plan, Code.*current journeyMode across turns.*Keep saved work when modes switch/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /One shot \(oneShot\).*without step or theme prompts.*verified private preview/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Keep required questions and approval gates\. Never infer permission to spend or publish/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Guided \(guided\) or explicit single step.*template, theme or feel.*Stop after the requested step.*Wait for their next choice, even at agent gates/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Otherwise: offer three matching themes for screens.*ask_human whether to continue, with choices.*End turn.*"No answer in … Continue on your own judgement\." go on/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Map people, features and constraints \(diagram_write\)/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /gameplay and art for games, storyboard for video, model views for 3D, outlines for reports/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /only fitting templates \(design_from_template\) and themes \(design_theme_write\)/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Home first, then linked screens per flow in parallel, one design Task or helper each/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /cite Designs\/<name> screens and Diagrams\/<name> branches in planned tasks/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Small foundation, only required predecessors in after, parallel phases and separate task paths/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Architecture, flowchart or sequence only as needed.*submit_stage\(phase-0\) with map and designs/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Code after approval: delegate_work\(stageId\) in active phases, verify, submit_stage/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Cite approved artifacts.*Report milestones from evidence.*Apply feedback as it arrives, preserve unaffected work and recheck revisions/u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /draft a plan \(get_playbook|one phase at a time/u);
     // PM-124/125: ready work can be delegated directly using the overview, and the subagent does source investigation.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Use the overview first\. Delegate directly when scope, outcome, owner and dependencies are clear\./u);

@@ -343,6 +343,8 @@ export interface ProjectCockpitProjection {
     readonly channels: readonly ChannelSummary[];
     readonly selectedChannelId: string;
     readonly selectedChannelVersion: number;
+    readonly journeyMode?: "guided" | "oneShot";
+    readonly journeyKind?: "game" | "app" | "website" | "video" | "model" | "research";
     readonly crossProjectAttentionCount: number;
     readonly committed: readonly CommittedChatEntry[];
     readonly committedHistory?: ChatHistoryWindow;

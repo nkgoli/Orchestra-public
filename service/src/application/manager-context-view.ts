@@ -361,6 +361,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
   const result = { schemaVersion: "manager-overview-v1", compilerVersion: "manager-overview-v3", projectId: identity.projectId,
     name: identity.name?.slice(0, 160), revision: identity.revision, asOfPosition: source.jira.asOfPosition,
     sourceTruncated: source.truncated || source.jira.truncated,
+    ...(source.journeyMode === undefined ? {} : { journeyMode: source.journeyMode }),
     ...(coordinator ? {} : { coordination: MANAGER_HUMAN_SESSION_OVERVIEW_NOTE }),
     team: { agentId: identity.manager.id, total: agents.length, omitted: Math.max(0, agents.length - profileLimit), subagentProfiles: agents.slice(0, profileLimit) },
     // ADR-344: the human's checks run on every result with changes; with holdMerge a failure keeps it from merging.

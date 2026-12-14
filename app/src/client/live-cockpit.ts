@@ -115,6 +115,8 @@ export interface PostChannelMessageCommand {
   readonly agentInput?: import("@orchestra/schemas/wire").AgentInputIntent;
   /** ADR-360 step 2: the design in view in Design mode; the service checks it against the project's designs. */
   readonly design?: import("@orchestra/schemas/wire").MessageDesignFocus;
+  readonly journeyMode?: NonNullable<ProjectCockpitProjection["journeyMode"]>;
+  readonly journeyKind?: NonNullable<ProjectCockpitProjection["journeyKind"]>;
   /** ADR-498: the running app's page in the Preview and the element pointed at in it. */
   readonly preview?: import("@orchestra/schemas/wire").MessagePreviewFocus;
   readonly projectId: string;
@@ -438,6 +440,8 @@ export class LiveCockpitClient {
           ...(command.humanCommand === undefined ? {} : { humanCommand: command.humanCommand }),
           ...(command.agentInput === undefined ? {} : { agentInput: command.agentInput }),
           ...(command.design === undefined ? {} : { design: command.design }),
+          ...(command.journeyMode === undefined ? {} : { journeyMode: command.journeyMode }),
+          ...(command.journeyKind === undefined ? {} : { journeyKind: command.journeyKind }),
           ...(command.preview === undefined ? {} : { preview: command.preview }),
           ...(command.content.length === 0
             ? {}

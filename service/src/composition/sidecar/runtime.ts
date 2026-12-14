@@ -17,7 +17,7 @@ import { ProjectDiagramService, citedDiagramNames, hasProjectDiagramDocument, pr
   taskDiagramOutlines } from "../../application/index.js";
 import { projectDecisionInbox } from "./decision-inbox.js";
 import { projectPlanOpenYouTasks, PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError, blankProjectPlan, latestProjectPlan, projectPlanReviews, projectPlaybookCatalog, latestProjectDiagrams,
-  MAX_PUBLIC_PROCESS_NOTE_CHARS, humanWaitDeadlines, projectHumanWaits } from "../../domain/index.js";
+  MAX_PUBLIC_PROCESS_NOTE_CHARS, humanWaitDeadlines, latestJourneyMode, latestJourneyKind, projectHumanWaits } from "../../domain/index.js";
 import { registerProjectPlanRoutes, registerProjectDiagramRoutes } from "../../transport/index.js";
 import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote, projectDesignOutline, projectDesignReadView,
   projectPreviewFocusForAgent, projectPreviewFocusNote, PreviewSnapshotService,
@@ -347,7 +347,7 @@ import {
   workItemActivityObservation,
   type WorkItemActivityObservation,
   projectAgentWorkNarratives,
-  projectManagerStatusAnswers,
+  projectManagerRoomContext,
   projectOpenAgentQuestions,
   projectRoomChannelId,
   projectRuntimeStreams,
@@ -2607,7 +2607,7 @@ export async function startSidecar(
     return {
       managerReviewWorkItemIds: team.manager === undefined ? [] : managerReviewWorkItemIds(input.reviewGroups, jira.items),
       workActivationFailures,
-      statusAnswers: projectManagerStatusAnswers(events, projectId),
+      ...projectManagerRoomContext(events, TENANT_ID, projectId),
       ...(attention.requestSettlements.length === 0 ? {} : { settledRequests: attention.requestSettlements }),
       ...(finishedTasks.length === 0 ? {} : { finishedTasks }),
       ...(projectPlan === undefined ? {} : { projectPlan }),
@@ -9854,7 +9854,7 @@ export async function startSidecar(
       projectId: project.id, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:human-wait:${project.id}`,
       classification: ["internal"] });
     const questions = projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id);
-    const waits = projectHumanWaits({ plan, items: jira.items, questions,
+    const waits = projectHumanWaits({ plan, items: jira.items, questions, journeyMode: latestJourneyMode(channel?.messages ?? []),
       stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) });
     return { page, plan, jira, jiraSources, questions, waits, activeSince: projectActiveSince.get(project.id) };
   };
@@ -10177,6 +10177,9 @@ export async function startSidecar(
     const channels = await cockpitReadModels.read(projectId, "channels", revision(page.events, ["work_item_channel"]),
       () => latestProjectChannels(page.events, projectId));
     const channel = readChannel(channels.find(item => item.channelId === channelId), SUBJECT_ID);
+    // Restore the human's workflow from the full authorized room before trimming the visible conversation.
+    const journeyMode = latestJourneyMode(channel?.messages ?? []);
+    const journeyKind = journeyMode === undefined ? undefined : latestJourneyKind(channel?.messages ?? []);
     const workRevision = revision(page.events, ["workItem"]);
     const reviewRevision = revision(page.events, ["requirementSet", "planVersion", "approval", "workItem"]);
     const outputRevision = revision(page.events, ["workItem", "project_output_selection"]);
@@ -10429,6 +10432,8 @@ export async function startSidecar(
             viewRevisions: { work: workRevision, review: reviewRevision, output: outputRevision },
             ...(recovery === undefined ? {} : { startupRecovery: { ...recovery } }),
             selectedChannelVersion: channel?.version ?? 1,
+            ...(journeyMode === undefined ? {} : { journeyMode }),
+            ...(journeyKind === undefined ? {} : { journeyKind }),
             provisional: managerActivityProjection(projectId, channelId),
             ...(managerCommunication === undefined
               ? {}
@@ -10453,6 +10458,7 @@ export async function startSidecar(
             // ADR-337: when each request waiting on the human goes ahead by default; the flyout shows it.
             ...((deadlines) => deadlines.length === 0 ? {} : { humanWaitDefaults: deadlines.map(({ kind, id, decidesAt }) => ({ kind, id, decidesAt })) })(
               humanWaitDeadlines(projectHumanWaits({ plan: latestProjectPlan(page.events, projectId), items: jira.items,
+                journeyMode,
                 questions: projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id),
                 stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) }), limits.value("humanWaitMinutes"),
                 projectActiveSince.get(projectId))),

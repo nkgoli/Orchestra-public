@@ -42,7 +42,7 @@ export function managerDesignThemes(filter: ProjectDesignThemeFilter) {
     filters: { mode: ["light", "dark"], mood: [...PROJECT_DESIGN_THEME_MOODS], fits: [...PROJECT_DESIGN_THEME_FITS], color: [...PROJECT_DESIGN_THEME_COLORS] },
     guidance: matched.length > themes.length
       ? `${matched.length} themes match; the first ${themes.length} are listed. Add mode, mood, fits or color to see the rest.`
-      : "Suggest three that fit the product's people, purpose and mood with design_theme_write, your first choice first, then ask_human which to keep.",
+      : "Keep any chosen look. In One shot and Guided select a fitting default for missing choices without prompting. Otherwise suggest three fitting themes with design_theme_write, your first choice first, then ask_human which to keep.",
     sources: [...PROJECT_DESIGN_THEME_UPSTREAMS],
   };
 }

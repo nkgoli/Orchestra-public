@@ -10,17 +10,20 @@ import "./workspace-view-tabs.css";
 /** The views the top bar switches between. */
 export type WorkspaceView = "chat" | "map" | "design" | "plan" | "code";
 
-const LABELS: Record<WorkspaceView, string> = { chat: "Chat", map: "Mind map", design: "Design", plan: "Plan", code: "Code" };
-const ICONS = { chat: "messages", map: "mindmap", design: "palette", plan: "brain", code: "code" } as const satisfies Record<WorkspaceView, string>;
+type ProjectTab = WorkspaceView | "progress";
+
+const LABELS: Record<ProjectTab, string> = { progress: "Progress", chat: "Chat", map: "Mind map", design: "Design", plan: "Plan", code: "Code" };
+const ICONS = { progress: "activity", chat: "messages", map: "mindmap", design: "palette", plan: "brain", code: "code" } as const satisfies Record<ProjectTab, string>;
 /** What a pill opens, for its hover description while its step has nothing to say. */
-const ABOUT: Record<WorkspaceView, string> = { chat: "Chat with the Agent", map: "Mind map: map the project with the Agent",
-  design: "Design: design the screens with the Agent", plan: "Plan: plan the build with the Agent", code: "Code: the project's files" };
+const ABOUT: Record<ProjectTab, string> = { progress: "Project progress, feedback and mode", chat: "Chat with the Agent", map: "Mind map: map the project with the Agent",
+  design: "Design: review the project’s visual direction and artifacts", plan: "Plan: plan the build with the Agent", code: "Code: the project's files" };
 /** The flow's step each pill stands for. */
-const STEPS: Readonly<Partial<Record<WorkspaceView, FlowStep>>> = { map: "mindmap", design: "design", plan: "plan", code: "code" };
+const STEPS: Readonly<Partial<Record<ProjectTab, FlowStep>>> = { map: "mindmap", design: "design", plan: "plan", code: "code" };
 
 export interface WorkspaceViewTabsProps {
   /** The view on show; none on team setup, which is not one of the views. */
-  readonly view?: WorkspaceView | undefined;
+  readonly view?: ProjectTab | undefined;
+  readonly onProgress?: (() => void) | undefined;
   /** Shows Chat or Code. */
   readonly onViewChange?: (view: "chat" | "code") => void;
   /** Paint the project's navigation before its authenticated actions are available. */
@@ -38,16 +41,17 @@ export interface WorkspaceViewTabsProps {
 }
 
 /** ADR-409: one track of pills; the view on show is raised, and each pill says where its step stands on hover and focus. */
-export function WorkspaceViewTabs({ view, onViewChange, onOpenMap, onOpenDesign, onOpenPlan, agentReady, flow, planWaiting, pending = false }: WorkspaceViewTabsProps) {
+export function WorkspaceViewTabs({ view, onProgress, onViewChange, onOpenMap, onOpenDesign, onOpenPlan, agentReady, flow, planWaiting, pending = false }: WorkspaceViewTabsProps) {
   const id = useId();
-  const views: readonly WorkspaceView[] = ["chat", ...(onOpenMap || pending ? ["map" as const] : []),
+  const views: readonly ProjectTab[] = ["chat", ...(onProgress ? ["progress" as const] : []), ...(onOpenMap || pending ? ["map" as const] : []),
     ...(onOpenDesign || pending ? ["design" as const] : []), ...(onOpenPlan || pending ? ["plan" as const] : []), "code"];
   // Mind map, Design and Plan work with the Agent; from team setup, so does the conversation.
-  const enabled = (next: WorkspaceView): boolean => !pending && (next === "code" || agentReady || (next === "chat" && view !== undefined));
+  const enabled = (next: ProjectTab): boolean => !pending && (next === "progress" || next === "code" || agentReady || (next === "chat" && view !== undefined));
   /** Opens a view; the view on show stays, so its own pill never closes it. */
-  const choose = (next: WorkspaceView): void => {
+  const choose = (next: ProjectTab): void => {
     if (next === view) return;
-    if (next === "map") onOpenMap?.();
+    if (next === "progress") onProgress?.();
+    else if (next === "map") onOpenMap?.();
     else if (next === "design") onOpenDesign?.();
     else if (next === "plan") onOpenPlan?.();
     else onViewChange?.(next);

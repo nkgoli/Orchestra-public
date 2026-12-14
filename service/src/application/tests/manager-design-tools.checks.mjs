@@ -537,7 +537,8 @@ export async function verifyContract() {
     assert.equal("upstream" in all.themes[0], false);
     const games = await f.call("design_themes", { mode: "dark", fits: "games" });
     assert.ok(games.matched > 0 && games.matched <= 20 && games.themes.every(({ mode, fits }) => mode === "dark" && fits.includes("games")));
-    assert.match(games.guidance, /Suggest three .* with design_theme_write, your first choice first, then ask_human which to keep\./u);
+    assert.match(games.guidance, /One shot and Guided select a fitting default for missing choices without prompting/u);
+    assert.match(games.guidance, /Otherwise suggest three fitting themes with design_theme_write, your first choice first, then ask_human which to keep\./u);
     await assert.rejects(f.call("design_themes", { mood: "sleepy" }), (error) => error.orchestraReasonCode === "DESIGN_THEME_FILTER_INVALID"
       && error.statusCode === 400 && error.orchestraInstruction === `mood: ${PROJECT_DESIGN_THEME_MOODS.join(", ")}`);
     // ADR-393: the human session reads the catalog as a fact.
@@ -572,7 +573,8 @@ export async function verifyContract() {
     assert.equal(themes.annotations.readOnlyHint, true);
     const write = registered.get("design_theme_write");
     assert.deepEqual(Object.keys(write.inputSchema).sort(), ["expectedRevision", "name", "requestId", "suggestions", "theme"]);
-    assert.match(write.description, /then ask_human which to keep, with the three names as choices, and apply the one picked; unanswered, the first stays\./u);
+    assert.match(write.description, /One shot, Guided or an explicit single step, fill gaps without prompting/u);
+    assert.match(write.description, /Otherwise pick three themes .*then ask_human which to keep, with the three names as choices, and apply the one picked; unanswered, the first stays\./u);
     const parsed = registered.get("design_write").inputSchema.design.parse({ ...fixtures.settings(), theme: "nord", themeSuggestions: suggestions });
     assert.deepEqual([parsed.theme, parsed.themeSuggestions], ["nord", suggestions]);
   });

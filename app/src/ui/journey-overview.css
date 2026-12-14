@@ -1,0 +1,193 @@
+/* The live project canvas borrows the current reading palette. Its width can
+   change independently of the desktop when a project panel opens. */
+.journey-overview {
+  container-type: inline-size;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--o-reading-bg);
+  color: var(--o-reading-ink);
+  font: var(--o-type-body)/1.5 var(--o-font-text);
+  overflow-wrap: anywhere;
+}
+.journey-overview__body {
+  --journey-radius: var(--welcome-radius, 9px);
+  --journey-highlight: var(--graphite-mark, var(--o-accent));
+  max-width: 920px;
+  margin-inline: auto;
+  padding: clamp(18px, 4cqi, 42px) clamp(14px, 5cqi, 54px) 96px;
+}
+.journey-overview :is(button, textarea, select) {
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--o-line-strong);
+  border-radius: var(--journey-radius);
+  color: var(--o-ink);
+  background: var(--o-surface);
+  font: inherit;
+}
+.journey-overview button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 37px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-size: var(--o-type-ui);
+  font-weight: 580;
+}
+.journey-overview button:disabled { cursor: default; opacity: .65; }
+.journey-overview button:enabled:hover { background: var(--o-reading-selected); }
+.journey-overview :is(button, textarea, select):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.journey-overview button.journey-overview__primary {
+  background: var(--o-accent);
+  border-color: var(--o-accent);
+  color: var(--o-bg);
+}
+.journey-overview button.journey-overview__primary:enabled:hover { background: var(--o-accent-strong); }
+.journey-overview :is(h1, h2, p, ul, ol) { margin: 0; padding: 0; }
+.journey-overview :is(ul, ol) { list-style: none; }
+.journey-overview p { color: var(--o-reading-muted); font-size: var(--o-type-ui); }
+.journey-overview p[role="alert"] { color: var(--o-danger); }
+.journey-overview header,
+.journey-overview__heading,
+.journey-overview__project,
+.journey-overview__feedback label,
+.journey-overview__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.journey-overview header, .journey-overview__heading { justify-content: space-between; }
+.journey-overview__project { gap: 7px; }
+.journey-overview__project span {
+  margin-left: 4px;
+  color: var(--o-reading-muted);
+  font-size: var(--o-type-ui);
+}
+.journey-overview__mode {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--journey-radius) + 3px);
+  background: var(--o-reading-rail);
+}
+.journey-overview__mode button { min-height: 31px; padding: 5px 13px; background: transparent; border-color: transparent; color: var(--o-reading-muted); }
+.journey-overview__mode button[aria-pressed="true"] {
+  background: var(--o-surface);
+  border-color: var(--o-reading-line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+  color: var(--o-ink);
+}
+.journey-overview__hero {
+  margin: clamp(28px, 5cqi, 52px) 0 0;
+  padding-bottom: clamp(22px, 4cqi, 38px);
+  border-bottom: 1px solid var(--o-reading-line);
+}
+.journey-overview__activity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--o-reading-muted);
+  font: 650 var(--o-type-caption)/1.3 var(--o-font-text);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+.journey-overview__activity[data-waiting="true"] { color: var(--o-warning); }
+.journey-overview__pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+}
+.journey-overview__pulse i { width: 3px; height: 5px; border-radius: 2px; background: currentColor; }
+.journey-overview__pulse i:nth-child(even) { height: 11px; }
+.journey-overview__pulse i:nth-child(3) { height: 18px; }
+.journey-overview__activity[data-working="true"] i { background: var(--journey-highlight); }
+.journey-overview h1 {
+  margin-block: 10px;
+  max-width: 36ch;
+  text-wrap: balance;
+  letter-spacing: -.035em;
+  font: 640 clamp(24px, 4.4cqi, 39px)/1.18 var(--o-font-display);
+}
+:root[data-palette="paper"] .journey-overview h1 { font-family: var(--o-font-reading); font-weight: 500; }
+.journey-overview__hero p {
+  max-width: 70ch;
+  max-height: 8em;
+  overflow: auto;
+  font-size: var(--o-type-body);
+}
+.journey-overview__hero p + p { margin-top: 6px; font-size: var(--o-type-ui); color: var(--o-warning); }
+.journey-overview__actions { margin-top: 20px; }
+.journey-overview__heading { margin-top: 22px; margin-bottom: 8px; }
+.journey-overview__heading h2 { font: 640 16px/1.45 var(--o-font-display); letter-spacing: -.01em; }
+.journey-overview__heading button { min-height: 32px; padding: 5px 8px; color: var(--o-accent); border: 0; background: transparent; }
+.journey-overview__stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.journey-overview__stages button {
+  width: 100%;
+  height: 100%;
+  justify-content: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: start;
+  padding: 15px;
+  gap: 2px;
+  border-color: var(--o-reading-line);
+  font-weight: 400;
+}
+.journey-overview__stages button[aria-current="step"] {
+  background: color-mix(in srgb, var(--journey-highlight) 10%, var(--o-surface));
+  border-color: color-mix(in srgb, var(--journey-highlight) 65%, var(--o-line-strong));
+  box-shadow: inset 0 2px 0 var(--journey-highlight);
+}
+.journey-overview__stages button:disabled { opacity: 1; color: var(--o-reading-muted); }
+.journey-overview__stages span:first-child { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.journey-overview__stages strong { font-size: var(--o-type-body); }
+.journey-overview__stages span:not(:first-child), .journey-overview small { color: var(--o-reading-muted); font-size: var(--o-type-ui); }
+.journey-overview__stages small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.journey-overview__feedback { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.journey-overview__feedback label { min-width: 0; font-size: var(--o-type-ui); }
+.journey-overview__feedback select { text-overflow: ellipsis; }
+.journey-overview__feedback :is(select, textarea) { padding: 8px 12px; min-width: 0; }
+.journey-overview__feedback textarea { width: 100%; resize: vertical; }
+.journey-overview__feedback .journey-overview__actions { margin-top: 0; }
+.journey-overview__team li {
+  display: grid;
+  grid-template-columns: auto minmax(100px, 18%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  border-top: 1px solid var(--o-reading-line);
+  padding-block: 12px;
+  font-size: var(--o-type-ui);
+}
+.journey-overview__team .agent-status-avatar::before { animation: none; }
+@container (max-width: 715px) {
+  .journey-overview__stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .journey-overview__stages span:first-child { margin-bottom: 5px; }
+  .journey-overview__team li { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 10px; }
+  .journey-overview__team li > span:nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
+}
+@container (max-width: 360px) {
+  .journey-overview__stages { grid-template-columns: minmax(0, 1fr); }
+  .journey-overview__team li { grid-template-columns: auto minmax(0, 1fr); }
+  .journey-overview__team small { grid-column: 2; }
+}
+@media (pointer: coarse) {
+  .journey-overview button, .journey-overview select { min-height: 44px; }
+}
+/* A real activity update restarts a short beat. No timer simulates progress. */
+@media (prefers-reduced-motion: no-preference) {
+  .journey-overview__activity[data-working="true"] i { animation: journey-beat .75s ease-in-out 2; }
+  .journey-overview__pulse i:nth-child(2) { animation-delay: .07s; }
+  .journey-overview__pulse i:nth-child(3) { animation-delay: .14s; }
+  .journey-overview__pulse i:nth-child(4) { animation-delay: .21s; }
+  .journey-overview__pulse i:nth-child(5) { animation-delay: .28s; }
+  @keyframes journey-beat { 45% { transform: scaleY(.42); } 72% { transform: scaleY(1.22); } }
+}
+@media (forced-colors: active) {
+  .journey-overview button:is([aria-current="step"], [aria-pressed="true"]) { outline: 2px solid Highlight; }
+}

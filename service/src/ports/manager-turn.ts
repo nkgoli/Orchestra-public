@@ -144,6 +144,8 @@ export interface ManagerProjectRepositoryContext {
 
 /** Supplies current project projections, receipts and failures for Manager decisions, with explicit truncation state. */
 export interface ManagerProjectContext {
+  /** The latest saved project workflow preference, independent of tool permissions and approval decisions. */
+  readonly journeyMode?: NonNullable<import("../domain/index.js").ChannelMessage["journeyMode"]>;
   /** Sections not loaded for this overview; their absence is not evidence of an empty project. */
   readonly deferredSections?: readonly ("requirements" | "plans" | "outputs" | "memory" | "repository")[];
   /** ADR-393: the Agent session this context is built for; the human session's overview carries the coordinator's facts, not its instructions. */
