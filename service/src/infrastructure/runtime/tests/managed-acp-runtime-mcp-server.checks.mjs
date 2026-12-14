@@ -193,11 +193,13 @@ export async function verifyContract() {
         } else {
           assert.match(tools.find(tool => tool.name === "design_read").description, /the screens your Task builds or designs/u);
         }
-        // ADR-323: only the Agent asks the human, who answers in the flyout on their message box.
+        // Only the Manager asks the human, who can answer on Progress or in Chat.
         assert.equal(tools.some(tool => tool.name === "ask_human"), role === "manager", `${role} ask_human`);
         if (role === "manager") {
           const asking = tools.find(tool => tool.name === "ask_human");
-          assert.match(asking.description, /answer in the panel on their message box/u);
+          assert.match(asking.description, /answer in Progress or Chat/u);
+          assert.match(asking.description, /One shot ask only for genuine blockers or required decisions/u);
+          assert.match(asking.description, /Never ask to continue a routine One shot phase or duplicate a pending approval/u);
           assert.match(asking.description, /do not also ask it in your reply\. Then end your turn/u);
           assert.deepEqual(Object.keys(asking.inputSchema.properties).sort(), ["choices", "question", "requestId"]);
           assert.deepEqual(asking.inputSchema.required, ["question"]);

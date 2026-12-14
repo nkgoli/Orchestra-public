@@ -1,5 +1,5 @@
 /** ADR-311/312: the shared plan comes from the service projection; the human changes it only through these typed decisions and edits. */
-import type { WorkPlanNode, WorkPlanProjection, WorkPlanReview } from '@orchestra/schemas/wire';
+import type { HumanWaitDefault, WorkPlanNode, WorkPlanProjection, WorkPlanReview } from '@orchestra/schemas/wire';
 export type { WorkPlanCompletion, WorkPlanCriterion, WorkPlanDecision, WorkPlanNode, WorkPlanPhase, WorkPlanPlaybook, WorkPlanProgress, WorkPlanProjection, WorkPlanProposal, WorkPlanReview, WorkPlanTaskCompletion, WorkPlanYourTask } from '@orchestra/schemas/wire';
 
 /** The plan edits the app sends as the human (ADR-311 step 3); the service validates each against the current plan. */
@@ -50,6 +50,21 @@ export const isEmptyPlan = (plan: WorkPlanProjection): boolean =>
 /** ADR-359: every phase waiting for the human's review, oldest first; an older service sends only `review`. */
 export function planReviews(plan: Pick<WorkPlanProjection, "review" | "reviews">): readonly WorkPlanReview[] {
   return plan.reviews ?? (plan.review === undefined ? [] : [plan.review]);
+}
+
+/** Only the service can say which exact approval is already being handled. Timed and manual reviews stay actionable. */
+export function planAttention(plan: WorkPlanProjection | undefined, defaults: readonly HumanWaitDefault[] | undefined) {
+  const all = plan ? planReviews(plan) : [];
+  const automaticStages = new Set<string>();
+  const reviews = all.filter(review => {
+    if (!defaults?.some(wait => wait.kind === "review" && wait.id === review.approvalId && wait.immediate === true)) return true;
+    automaticStages.add(review.stageId);
+    return false;
+  });
+  // The summary includes one entry per review plus any proposal and open user Tasks.
+  // Keep unknown entries visible, even when handling several phases in parallel.
+  const waiting = Math.max((plan?.waitingOnYou?.length ?? 0) - automaticStages.size, reviews.length);
+  return { reviews, waiting, automaticStages, continuing: automaticStages.size > 0 && reviews.length === 0 };
 }
 
 /** "Phase N: title" for a phase id, as the board and the conversation name a phase. */

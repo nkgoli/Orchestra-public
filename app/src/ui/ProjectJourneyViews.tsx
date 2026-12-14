@@ -11,6 +11,7 @@ import { inferJourneyKind, isScreenProject, journeyProfile, type JourneyKind, ty
 import { SelectionSheet } from "./SelectionSheet.js";
 import { journeyActivity, type ActivityInput } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
+import { JourneyAnswer } from "./JourneyAnswer.js";
 import "./project-journey.css";
 
 const DesignTemplatePicker = lazy(() => import("./DesignTemplatePicker.js"));
@@ -205,7 +206,7 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
     </div>
     <ModeChooser value={mode} disabled={busy} onChange={setMode} />
     <p id={hint} className="journey-screen__hint" aria-live="polite">
-      {mode === "oneShot" ? "Give feedback anytime. You’ll still get questions and required approvals." : "Start with a mind map, then refine the idea together."}
+      {mode === "oneShot" ? "Give feedback anytime. Only blockers and required approvals need your attention." : "Start with a mind map, then refine the idea together."}
       <span>Ctrl+Enter to send</span>
     </p>
     <div className="journey-screen__actions">
@@ -432,6 +433,8 @@ function JourneyWorking({ kind, activity, projectKind = "app", agentName, progre
     <JourneyDialogue guided picture={picture} speaker={working ? owner?.entry.agent.name ?? agentName : undefined}>
       {status}
     </JourneyDialogue>
+    {pending?.reply && <JourneyAnswer key={pending.reply.key} request={pending.reply} deadline={pending.deadline}
+      paused={activity.paused} disabled={activity.unavailable || activity.resuming} />}
     <div className="journey-screen__actions">
       {picker}
       <button type="button" className="journey-screen__secondary" onClick={onOpenChat}>Open the chat</button>

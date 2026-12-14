@@ -207,6 +207,7 @@ export async function verifyContract() {
     const resumed = { ...base, previousMcpOverview: base.preparedMcpOverview };
     const feedback = managerMcpPrompt(resumed);
     assert.match(feedback, reminder);
+    assert.match(feedback, /Omit gate for routine phases.*submit_stage.*Phase 0.*without asking to proceed.*blockers or required decisions/u);
     assert.deepEqual(JSON.parse(feedback.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: {}, remove: [] });
     const wake = managerMcpPrompt({ ...resumed, trigger: "requestSettled", conversation: [], preparedMcpOverview: JSON.stringify(next) });
     assert.match(wake, reminder);
@@ -481,6 +482,24 @@ export async function verifyContract() {
     assert.deepEqual(await controller.decidePermission(permission("browser_click", "mcp_bundled_playwright")), { outcome: "reject_once" });
     assert.deepEqual(await controller.decidePermission(permission("write", "other_server")), { outcome: "reject_once" });
   });
+  await assertContractCase("UI-157/PM-124: One shot separates routine submissions from required reviews in both plan tools and prompts", () => {
+    const tools = new Map();
+    registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    for (const tool of ["plan_edit", "plan_propose"]) {
+      const gate = tools.get(tool).inputSchema.ops.element.shape.gate;
+      assert.equal(gate.isOptional(), true);
+      assert.match(gate.description, /Omit on routine addStage.*human gate pauses.*setGate.*Phase 0/u);
+    }
+    for (const guidance of [MANAGER_PLAN_GUIDANCE, tools.get("submit_stage").description]) {
+      assert.match(guidance, /One shot.*advances routine phases immediately, including Phase 0/u);
+      assert.match(guidance, /Explicit human approval, unmet criteria or unresolved You tasks require review/u);
+      assert.doesNotMatch(guidance, /Submitting Phase 0 asks the human/u);
+    }
+    assert.match(tools.get("submit_stage").description, /Guided wait for human review of Phase 0 and human-gated phases/u);
+    assert.match(tools.get("ask_human").description, /One shot ask only for genuine blockers or required decisions/u);
+    assert.match(managerStandingInstructions("human"), /In One shot accept feedback anytime.*Never prompt for routine phase approval/u);
+  });
+
   await assertContractCase("UI-131: the Manager requests an accessible deliverable before asking for phase review", () => {
     const tools = new Map();
     registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
@@ -914,7 +933,7 @@ export async function verifyContract() {
     assert.ok(MANAGER_MCP_INSTRUCTIONS.includes(MANAGER_FLOW_GUIDANCE));
     assert.match(MANAGER_FLOW_GUIDANCE, /Mind map, Design, Plan, Code.*current journeyMode across turns.*Keep saved work when modes switch/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /One shot \(oneShot\).*without step or theme prompts.*verified private preview/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Keep required questions and approval gates\. Never infer permission to spend or publish/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /omit gate for routine phases.*Ask only for blockers or required decisions\. Never infer permission to spend or publish/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Guided \(guided\) or explicit single step.*template, theme or feel.*Stop after the requested step.*Wait for their next choice, even at agent gates/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Otherwise: offer three matching themes for screens.*ask_human whether to continue, with choices.*End turn.*"No answer in … Continue on your own judgement\." go on/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Map people, features and constraints \(diagram_write\)/u);
@@ -924,7 +943,7 @@ export async function verifyContract() {
     assert.match(MANAGER_FLOW_GUIDANCE, /cite Designs\/<name> screens and Diagrams\/<name> branches in planned tasks/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Small foundation, only required predecessors in after, parallel phases and separate task paths/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Architecture, flowchart or sequence only as needed.*submit_stage\(phase-0\) with map and designs/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Code after approval: delegate_work\(stageId\) in active phases, verify, submit_stage/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Code when active: delegate_work\(stageId\) in active phases, verify, submit_stage/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Cite approved artifacts.*Report milestones from evidence.*Apply feedback as it arrives, preserve unaffected work and recheck revisions/u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /draft a plan \(get_playbook|one phase at a time/u);
     // PM-124/125: ready work can be delegated directly using the overview, and the subagent does source investigation.

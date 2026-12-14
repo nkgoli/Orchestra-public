@@ -7,6 +7,7 @@ import type { permissionTool } from "../tool-permission-activity.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { PhaseReviewAccess } from "../phase-review-access.js";
 import { OpenAssetReview } from "../CanvasModePanes.js";
+import { waitsOnHuman } from "../CanvasChat.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
 import { JourneyOverview } from "../JourneyOverview.js";
 import { changeModeWords } from "../journey-requests.js";
@@ -60,6 +61,19 @@ function mount(input: ProjectJourneyInput) {
   return { props, render };
 }
 
+function pulseMoving() {
+  return container.querySelector<HTMLElement>(".journey-overview__pulse")?.dataset.motion;
+}
+
+function writeReply(text: string) {
+  const field = container.querySelector<HTMLTextAreaElement>(".journey-answer textarea")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return field;
+}
+
 function button(label: string) {
   const found = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.startsWith(label));
   if (!found) throw new Error("Missing control " + label);
@@ -90,6 +104,7 @@ export async function verifyJourneyOverview(): Promise<void> {
       const cards = container.querySelector<HTMLOListElement>(".journey-overview__stages")!;
       expect(cards.dataset.kind).toBe("game");
       expect(cards.dataset.motion).toBe("true");
+      expect(pulseMoving()).toBe("true");
       expect(cards.querySelectorAll('.journey-stage__scene[aria-hidden="true"]')).toHaveLength(4);
       expect(cards.querySelector('[aria-current="step"]')).toBe(button("Art direction"));
       expect(button("Art direction").textContent).toContain("Saved · v2");
@@ -109,6 +124,7 @@ export async function verifyJourneyOverview(): Promise<void> {
       await render({ input: project() });
       expect(scene()).toBe("courier");
       await globalChoice("off");
+      expect(pulseMoving()).toBe("false");
       expect(scene()).toBeUndefined();
       await globalChoice("brain");
       expect(scene()).toBe("courier");
@@ -117,10 +133,12 @@ export async function verifyJourneyOverview(): Promise<void> {
       await choose("auto");
       expect(scene()).toBe("cinema");
       await choose("off");
+      expect(pulseMoving()).toBe("false");
       expect(scene()).toBeUndefined();
       expect(container.querySelector(".journey-overview__stages")?.getAttribute("data-motion")).toBe("false");
       expect(button("Storyboard").disabled).toBe(false);
       await choose("inherit");
+      expect(pulseMoving()).toBe("true");
       expect(localStorage.getItem("orchestra.journeyMotion.v1.project.p")).toBeNull();
       expect(props.onMode).not.toHaveBeenCalled();
       expect(props.onFeedback).not.toHaveBeenCalled();
@@ -151,6 +169,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     await show(reading);
     const current = canvas();
     expect(current?.dataset.motion).toBe("tools");
+    expect(pulseMoving()).toBe("true");
     const dialogue = container.querySelector('.journey-dialogue[data-speaking="true"] [role="status"]')!;
     expect(dialogue.querySelector("strong")?.textContent).toContain("Pixel");
     expect(dialogue.querySelector("h1")?.textContent).toBe(task.title);
@@ -162,6 +181,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     await show({ ...reading, executionAgentId: owner, control: { ...turn.control, agentId: owner } });
     expect(canvas()?.dataset.motion).toBe("active");
     await show({ ...turn, permissionTool: "Command" });
+    expect(pulseMoving()).toBe("false");
     expect(canvas()?.dataset.motion).toBe("rest");
     expect(container.textContent).toContain("Waiting for approval");
     await show({ ...task, wait: { kind: "USER_INPUT", reason: "Choose a color" } });
@@ -173,6 +193,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     ];
     for (const row of inactive) {
       await show(row);
+      expect(pulseMoving()).toBe("false");
       expect(canvas()).toBeNull();
     }
     await render({ input: project(2, "running", { resuming: true }) });
@@ -233,6 +254,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     await click("Pause");
     expect(props.onPause).toHaveBeenCalledOnce();
     await render({ input: project(2, "running", { paused: true }) });
+    expect(pulseMoving()).toBe("false");
     expect(container.querySelector('[data-working="true"]')).toBeNull();
     expect(button("Guided").disabled).toBe(true);
     await click("Resume");
@@ -278,7 +300,9 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(sheet()).toBeNull();
     await click("One shot");
     expect(sheet()?.textContent).toContain("Publishing and spending still require your approval");
-    expect(sheet()?.querySelector('[role="note"]')?.textContent).toContain("approve an overdue phase immediately");
+    expect(sheet()?.querySelector('[role="note"]')?.textContent).toContain("Routine phases continue immediately");
+    expect(sheet()?.textContent).toContain("give feedback anytime");
+    expect(sheet()?.textContent).not.toContain("timer");
     expect(sheet()?.querySelector("details p")?.textContent).toBe(changeModeWords("oneShot"));
     expect(props.onMode).not.toHaveBeenCalled();
     await click("Switch to One shot");
@@ -310,6 +334,52 @@ export async function verifyJourneyOverview(): Promise<void> {
     await render({ mode: "oneShot", projectKind: undefined });
     expect(button("Design").disabled).toBe(false);
     expect(container.textContent).not.toContain("Art direction");
+  }, fixtures);
+
+  await assertUICase("UI-157: only the exact automatic review yields to feedback and other decisions in Progress and Chat", async () => {
+    const input = project();
+    const submittedAt = "2026-12-10T12:00:00Z";
+    const routine = { stageId: "phase-0", approvalId: "approval:0", summary: "Plan ready", criteria: [], artifacts: [], submittedAt };
+    const manual = { ...routine, stageId: "release", approvalId: "approval:1", summary: "Check the release" };
+    const immediate = { kind: "review" as const, id: routine.approvalId, immediate: true, decidesAt: submittedAt };
+    const make = (reviews: typeof routine[], defaults = [immediate]): ProjectJourneyInput => ({
+      ...input, projection: { ...input.projection, journeyMode: "oneShot", humanWaitDefaults: defaults,
+        workHierarchy: { ...input.projection.workHierarchy, plan: { phases: [], review: routine, reviews, waitingOnYou: reviews.map(r => r.summary) },
+          flow: { ...input.projection.workHierarchy?.flow, current: "plan", plan: { state: "inReview", phases: 2 } } },
+      } as never,
+    });
+    const transition = make([routine]);
+    const { render, props } = mount(transition);
+    await render({});
+    expect(waitsOnHuman(transition.projection as never)).toBe(false);
+    expect(container.textContent).toContain("Continuing automatically");
+    expect(container.textContent).not.toMatch(/Needs your attention|Review this phase|Auto-approval/);
+    expect(button("Give feedback").closest(".journey-overview__hero")).not.toBeNull();
+    await click("Give feedback");
+    expect(container.querySelector(".journey-overview__feedback textarea")).not.toBeNull();
+    await click("Cancel");
+    expect(props.onOpen).not.toHaveBeenCalled();
+    expect(props.onFeedback).not.toHaveBeenCalled();
+    await render({ input: { ...transition, projection: { ...transition.projection, agentQuestions: [
+      { messageId: "m", askedAt: submittedAt, questionId: "q", question: "Which file?", choices: [] },
+    ] } } });
+    expect(container.textContent).toContain("Which file?");
+    const parallel = make([routine, manual]);
+    await render({ input: parallel });
+    expect(waitsOnHuman(parallel.projection as never)).toBe(true);
+    expect(container.textContent).toContain("Check the release");
+    expect(container.textContent).not.toContain("Auto-approval");
+    await render({ input: make([routine], [{ ...immediate, id: "stale" }]) });
+    expect(container.textContent).toContain("Review this phase");
+    await render({ input: make([routine], [{ ...immediate, immediate: false }]) });
+    expect(container.textContent).toContain("Auto-approval at");
+    const chat = (current: ProjectJourneyInput) => act(() => root.render(
+      <ChatActionFlyout agents={[]} plan={current.projection.workHierarchy!.plan} defaults={current.projection.humanWaitDefaults} />));
+    chat(transition);
+    expect(container.querySelector(".action-flyout")).toBeNull();
+    chat(parallel);
+    expect(container.textContent).toContain("Check the release");
+    expect(container.textContent).not.toContain("Plan ready");
   }, fixtures);
 
   await assertUICase("UI-159/UI-170: Progress and Chat play the submitted game without answering the review", async () => {
@@ -360,7 +430,92 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.textContent).toContain("Some media isn’t available");
   }, fixtures);
 
-  await assertUICase("UI-157: questions lead to Chat, never an implicit decision", async () => {
+  await assertUICase("UI-157: choose and send on Progress, keep notes through refusals, and stop duplicate sends", async () => {
+    const input = project();
+    const first = { questionId: "q1", question: "Which moon?", choices: ["Full", "Crescent"], messageId: "one", askedAt: "2026-12-10T12:00:00Z" };
+    const answer = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const request = { ...input, commands: { ...input.commands, answerAgentQuestion: answer },
+      projection: { ...input.projection, agentQuestions: [first], humanWaitDefaults: [
+        { kind: "question" as const, id: first.questionId, decidesAt: "2026-12-10T12:30:00Z" },
+      ] } };
+    const { render, props } = mount(request);
+    await render({});
+    expect(container.textContent?.split(first.question)).toHaveLength(2);
+    expect(container.textContent).toContain("Continues without an answer");
+    expect(container.textContent).not.toContain("Review in Chat");
+    expect(button("Send answer").disabled).toBe(true);
+    const options = container.querySelectorAll<HTMLButtonElement>(".journey-answer__options button");
+    act(() => options[0]!.click());
+    act(() => options[1]!.click());
+    expect(options[0]!.getAttribute("aria-pressed")).toBe("false");
+    expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(answer).not.toHaveBeenCalled();
+    const field = writeReply("  At dusk.  ");
+    await render({ input: { ...request, unavailable: true } });
+    expect(button("Send answer").disabled).toBe(true);
+    expect(button("Skip").disabled).toBe(true);
+    expect(container.textContent).not.toContain("Continues without an answer");
+    await render({ input: request });
+    await click("Send answer");
+    expect(answer).toHaveBeenCalledExactlyOnceWith({ questionId: "q1", answer: { kind: "choice", choice: "Crescent", note: "At dusk." } });
+    expect(field.value).toBe("  At dusk.  ");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Try again");
+    expect(options[1]!.getAttribute("aria-pressed")).toBe("true");
+    const send = button("Send answer");
+    await act(async () => { send.click(); send.click(); });
+    expect(answer).toHaveBeenCalledTimes(2);
+    expect(answer.mock.calls[1]).toEqual(answer.mock.calls[0]);
+    expect(container.textContent).toContain("Answer sent");
+    expect(container.querySelector(".journey-answer button")).toBeNull();
+    expect(props.onOpen).not.toHaveBeenCalled();
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+    expect(props.onFeedback).not.toHaveBeenCalled();
+  }, fixtures);
+
+  await assertUICase("UI-157: a replaced question never inherits a draft or a late answer", async () => {
+    const input = project();
+    let confirm!: (value: boolean) => void;
+    const answer = vi.fn().mockImplementationOnce(() => new Promise<boolean>(resolve => { confirm = resolve; })).mockResolvedValue(true);
+    const withQuestion = (id: string) => ({ ...input, commands: { ...input.commands, answerAgentQuestion: answer },
+      projection: { ...input.projection, agentQuestions: [{ questionId: id, question: "What name?", messageId: id, askedAt: "2026-12-10T12:00:00Z" }] } });
+    const { render, props } = mount(withQuestion("one"));
+    await render({});
+    writeReply("   ");
+    expect(button("Send answer").disabled).toBe(true);
+    const field = writeReply("  Moonlight  ");
+    await click("Send answer");
+    expect(answer).toHaveBeenCalledExactlyOnceWith({ questionId: "one", answer: { kind: "text", text: "Moonlight" } });
+    expect(field.readOnly).toBe(true);
+    expect(button("Skip").disabled).toBe(true);
+    await render({ input: { ...withQuestion("two"), paused: true, communicable: false } });
+    expect(container.querySelector("textarea")?.value).toBe("");
+    await act(async () => confirm(true));
+    expect(container.textContent).toContain("What name?");
+    expect(button("Send answer").disabled).toBe(true);
+    await click("Skip");
+    expect(answer).toHaveBeenLastCalledWith({ questionId: "two", answer: { kind: "skip" } });
+    expect(props.onOpen).not.toHaveBeenCalled();
+  }, fixtures);
+
+  await assertUICase("UI-157: a human Task choice uses the current plan version and never answers a question", async () => {
+    const input = project();
+    const decide = vi.fn().mockResolvedValue(true);
+    const task = { taskId: "sky", stageId: "scene", title: "Sky color", doneWhen: "Pick a color.", choices: ["Amber", "Blue"] };
+    const { props, render } = mount({ ...input, commands: { ...input.commands, decideProjectPlan: decide }, projection: {
+      ...input.projection, workHierarchy: { ...input.projection.workHierarchy, plan: { version: 12, yourTasks: [task] } },
+    } as never });
+    await render({});
+    expect(container.textContent).toContain(task.doneWhen);
+    expect(writeReply("  Cooler  ").maxLength).toBe(280);
+    expect(button("Submit choice").disabled).toBe(true);
+    act(() => container.querySelectorAll<HTMLButtonElement>(".journey-answer__options button")[1]!.click());
+    await click("Submit choice");
+    expect(decide).toHaveBeenCalledExactlyOnceWith({ kind: "edit", expectedVersion: 12,
+      ops: [{ op: "completeTask", taskId: "sky", choice: "Blue", note: "Cooler" }] });
+    expect(props.onOpen).not.toHaveBeenCalled();
+  }, fixtures);
+
+  await assertUICase("UI-157: without an answer command, questions keep the Chat fallback", async () => {
     const input = project();
     const { props, render } = mount({ ...input, projection: {
       ...input.projection,

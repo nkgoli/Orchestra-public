@@ -9,6 +9,7 @@
 import { lazy, Suspense, useEffect, useId, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent,
   type PointerEvent, type ReactNode } from "react";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
+import { planAttention } from "../core/project-plan.js";
 import { ChatGlyph } from "./plan-glyphs.js";
 
 const PlanDockViews = lazy(() => import("./PlanDockViews.js"));
@@ -62,7 +63,7 @@ export function placeAt(canvas: { readonly width: number; readonly height: numbe
 
 /** Whether the service projects something waiting on the human: a phase review, a plan change, their own task, an Agent question or a takeover. */
 export function waitsOnHuman(cockpit: ProjectCockpitProjection): boolean {
-  return (cockpit.workHierarchy?.plan?.waitingOnYou.length ?? 0) > 0 || (cockpit.agentQuestions?.length ?? 0) > 0
+  return planAttention(cockpit.workHierarchy?.plan, cockpit.humanWaitDefaults).waiting > 0 || (cockpit.agentQuestions?.length ?? 0) > 0
     || cockpit.workHierarchy?.items.some((item) => item.takeover !== undefined || item.recovery === "needsYou") === true;
 }
 

@@ -7,6 +7,7 @@
  */
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
+import { planAttention } from "../core/project-plan.js";
 import type { ProjectDesignsPort } from "../core/project-designs.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import { managerSteerTarget } from "./factory-chat-projection.js";
@@ -50,7 +51,7 @@ export interface ProjectJourneyInput {
   readonly openChat: () => void;
   /** Minimizes the floating conversation, so a step screen has the canvas when the journey opens it. */
   readonly closeChat?: (() => void) | undefined;
-  readonly commands: Pick<ProjectCockpitCommands, "sendMessage"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "b">;
+  readonly commands: Pick<ProjectCockpitCommands, "sendMessage"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "answerAgentQuestion" | "b">;
   /** The design port's templates; tests pass a fake, the app reads them through the service. */
   readonly designs?: Pick<ProjectDesignsPort, "templates" | "templateImage"> | undefined;
   /** The Agent can take a message now. */
@@ -231,9 +232,12 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   // A refreshed review or a visit to Watch me work during an active phase does not qualify.
   const checkpoint = useRef<string | undefined>(undefined);
   const oneShotChat = view === "chat" && mode === "oneShot" && projection.journeyMode !== "guided" && !input.reviewingAsset;
-  const atCheckpoint = flow?.plan.state === "inReview" || flow?.code.state === "inReview" || flow?.code.state === "done";
+  // A routine transition must not pull the user out of Watch me work.
+  const attention = planAttention(plan, projection.humanWaitDefaults);
+  const atCheckpoint = flow?.code.state === "done" ||
+    (!attention.continuing && (flow?.plan.state === "inReview" || flow?.code.state === "inReview"));
   const underway = flow?.code.state === "building" || flow?.plan.state === "draft";
-  const decisionPending = !!(plan?.review || plan?.reviews?.length || plan?.proposal || plan?.waitingOnYou?.length || projection.agentQuestions?.length);
+  const decisionPending = !!(attention.waiting || plan?.proposal || plan?.yourTasks?.length || projection.agentQuestions?.length);
   const stopped = input.unavailable || input.paused || input.resuming;
   const returnToProgress = useEffectEvent(() => {
     if (input.canReturnToProgress?.() !== false) openProgress();

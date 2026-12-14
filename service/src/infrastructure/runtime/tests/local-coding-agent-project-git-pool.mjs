@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open, symlink } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute, delimiter } from "node:path";
@@ -15,8 +15,84 @@ import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
 // FR-GIT-001–004/FR-RUNTIME-004: deterministic commit and recovery timestamps.
 const NOW = "2026-09-08T12:00:00.000Z";
 
+/** FR-RUNTIME-004: two owners can seal independent results without consuming one another's Output allowance. */
+export async function verifySharedOutputSelection() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-shared-output-")));
+  try {
+    let ordinal = 0;
+    const projectId = "shared-delivery";
+    const custody = new LocalProjectGitWorkspace({ stateRoot: join(root, "git"), workspaceRoot: join(root, "projects"),
+      now: () => NOW, createId: () => "shared-fixture-" + ++ordinal });
+    const binding = await custody.prepareProject({ projectId, repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const restart = () => new LocalCodingAgentWorkspacePool({ projectGit: custody, executionRoot: join(root, "runtime"), now: () => NOW });
+    const pool = restart();
+    const allocate = async (name, sharedCheckout) => {
+      const lease = await pool.allocate({ projectId, workItemId: "task:" + name, workKind: "implementation", agentId: name,
+        displayName: name, assignedRole: "Builder", responsibility: "consultant", lineageId: name, executorId: name,
+        action: "work", artifactPolicy: "projectOutput", git: { repositoryId: binding.repositoryId, repositoryGeneration: 1,
+          operation: "work", baseCommit: binding.initialCommit, sharedCheckout } });
+      await pool.prepareExecution(lease, async () => {});
+      return lease;
+    };
+    const report = (path, bytes) => ({ path: "output/" + path, digest: "sha256:" + createHash("sha256").update(bytes).digest("hex") });
+    const single = await allocate("single", "solo-request");
+    await writeFile(join(single.path, "output", "named"), "named");
+    await writeFile(join(single.path, "output", "also-delivered"), "extra");
+    const whole = await pool.sealOutput(single.assignment.attemptId, { reportedFiles: [report("named", "named")] });
+    assert.equal(await readFile(join(whole.path, "also-delivered"), "utf8"), "extra", "a shared label alone never narrows Output");
+
+    const sound = await allocate("sound", "pond-request");
+    const model = await allocate("model", "pond-request");
+    assert.equal(sound.path, model.path);
+    const recovery = lease => structuredClone({ projectId, workItemId: lease.workItemId, assignment: lease.assignment, workspace: lease });
+    const soundRecord = recovery(sound), modelRecord = recovery(model);
+    const output = join(sound.path, "output");
+    await mkdir(join(output, "audio"));
+    const reportedFiles = [];
+    for (let i = 0; i < 20; i++) {
+      const path = "audio/track-" + i + ".wav", bytes = "recording " + i;
+      await writeFile(join(output, path), bytes);
+      reportedFiles.push(report(path, bytes));
+    }
+    const large = await open(join(output, "model.blend"), "wx");
+    try { await large.truncate(64 * 1024 * 1024); } finally { await large.close(); }
+    const seal = options => pool.sealOutput(sound.assignment.attemptId, options);
+    for (const options of [{}, { reportedFiles: [] }, { reportedFiles, forPreview: true },
+      { reportedFiles: [...reportedFiles, { ...reportedFiles[0], path: "source.js" }] },
+      { reportedFiles: [...reportedFiles, report("model.blend", "")] }]) {
+      await assert.rejects(seal(options), /LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT/);
+    }
+    await assert.rejects(seal({ reportedFiles: Array(65).fill(reportedFiles[0]) }), /PROJECT_OUTPUT_REPORTED_FILES_LIMIT/);
+    await assert.rejects(seal({ reportedFiles: [report("../outside", "")] }), /TASK_REPORT_PATH_OUTSIDE_WORKSPACE/);
+    await assert.rejects(seal({ reportedFiles: [report("audio/track-0.wav", "changed")] }), /PROJECT_OUTPUT_REPORTED_FILE_CHANGED/);
+    await symlink(join(output, "audio"), join(output, "linked"), "junction");
+    await assert.rejects(seal({ reportedFiles: [report("linked/track-0.wav", "recording 0")] }), /SYMLINK_REJECTED/);
+    await writeFile(join(output, "AGENTS.md"), "");
+    for (const path of ["audio", "missing", "file:stream", "AGENTS.md"]) {
+      await assert.rejects(seal({ reportedFiles: [report(path, "")] }), /PROJECT_OUTPUT_REPORTED_FILE_INVALID/);
+    }
+    const audio = await seal({ reportedFiles });
+    assert.deepEqual((await pool.submittedOutput(audio.revision)).files.sort(), reportedFiles.map(item => item.path.slice(7)).sort());
+    assert.equal((await lstat(join(output, "model.blend"))).size, 64 * 1024 * 1024, "the sibling's file is untouched");
+    await writeFile(join(output, "materials.md"), "textures");
+    const recovered = restart();
+    await recovered.restoreRecoveryLease(modelRecord);
+    const materials = await recovered.sealOutput(model.assignment.attemptId, { reportedFiles: [report("materials.md", "textures")] });
+    assert.deepEqual((await recovered.submittedOutput(materials.revision)).files, ["materials.md"], "custody identifies sharing after restart");
+    await recovered.restoreRecoveryLease(soundRecord);
+    assert.deepEqual(await recovered.requireSealedOutput(sound.assignment.attemptId), audio, "sibling changes leave the receipt valid");
+    await writeFile(join(output, "audio", "track-2.wav"), "new recording");
+    await assert.rejects(restart().restoreRecoveryLease(soundRecord), /PROJECT_OUTPUT_SEAL_CONFLICT/);
+  } finally {
+    const suffix = relative(await realpath(tmpdir()), await realpath(root));
+    assert.ok(!isAbsolute(suffix) && /^orchestra-shared-output-[^\\/]+$/u.test(suffix));
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 /** Exercise assignment, output sealing, retained-checkout handoff and native Git delivery through the production pool. */
 export async function verifyProjectGitPoolContract() {
+  await verifySharedOutputSelection();
 const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-git-pool-smoke-")));
 const outcomes = [];
 let ordinal = 0;

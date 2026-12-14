@@ -7,7 +7,7 @@ import "./journey-mode-switch.css";
 
 const labels = { oneShot: "One shot", guided: "Guided" };
 const guidance = {
-  oneShot: "The Manager will continue automatically between stages. Publishing and spending still require your approval.",
+  oneShot: "The Manager will ask only about blockers and required decisions. Publishing and spending still require your approval.",
   guided: "The Manager will bring current work to a safe checkpoint and wait for your review before each new stage.",
 };
 
@@ -36,7 +36,7 @@ export function JourneyModeSwitch({ mode, locked, onMode }: {
       title={`Switch to ${labels[requested]}?`} closeLabel="Close mode change"
       description={guidance[requested]}>
       {requested === "oneShot" && <p className="journey-mode-confirm__notice" role="note">
-        <strong>Phase reviews use a timer.</strong> Orchestra may approve an overdue phase immediately.
+        <strong>Routine phases continue immediately.</strong> This includes a pending routine review. You can give feedback anytime.
       </p>}
       <p>This sends a message to the Manager in Project Chat. Your work, decisions and assignments stay in place.</p>
       <details>

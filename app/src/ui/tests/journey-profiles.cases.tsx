@@ -46,6 +46,21 @@ function type(text: string): HTMLTextAreaElement {
 
 /** Check how the brief and explicit project type shape the Guided and One shot workflows. */
 export async function verifyJourneyProfiles(): Promise<void> {
+  await assertUICase("UI-157: a Guided step accepts a written alternative to the offered choices in place", async () => {
+    const input = props();
+    const answer = vi.fn().mockResolvedValue(true);
+    const activity = { ...input.activity, commands: { answerAgentQuestion: answer }, projection: {
+      ...input.activity.projection, agentQuestions: [{ questionId: "q", messageId: "m", askedAt: "2026-12-10T12:00:00Z",
+        question: "Which platform?", choices: ["Web", "Desktop"] }],
+    } };
+    await act(async () => root.render(<JourneyScreen {...input} working activity={activity} />));
+    expect(container.textContent).toContain("Which platform?");
+    type("Phone");
+    await act(async () => button("Send answer").click());
+    expect(answer).toHaveBeenCalledExactlyOnceWith({ questionId: "q", answer: { kind: "text", text: "Phone" } });
+    expect(input.onOpenChat).not.toHaveBeenCalled();
+  }, fixtures);
+
   await assertUICase("The first named deliverable wins, with a familiar fallback and no inherited settings", () => {
     for (const [brief, kind] of [
       ["A video game about running a store", "game"], ["A website about games", "website"],

@@ -38,10 +38,11 @@ export interface WorkspaceViewTabsProps {
   readonly flow?: WorkFlow | undefined;
   /** ADR-311: how many things in the plan wait on the human. */
   readonly planWaiting?: number | undefined;
+  readonly planContinuing?: boolean | undefined;
 }
 
 /** ADR-409: one track of pills; the view on show is raised, and each pill says where its step stands on hover and focus. */
-export function WorkspaceViewTabs({ view, onProgress, onViewChange, onOpenMap, onOpenDesign, onOpenPlan, agentReady, flow, planWaiting, pending = false }: WorkspaceViewTabsProps) {
+export function WorkspaceViewTabs({ view, onProgress, onViewChange, onOpenMap, onOpenDesign, onOpenPlan, agentReady, flow, planWaiting, planContinuing, pending = false }: WorkspaceViewTabsProps) {
   const id = useId();
   const views: readonly ProjectTab[] = ["chat", ...(onProgress ? ["progress" as const] : []), ...(onOpenMap || pending ? ["map" as const] : []),
     ...(onOpenDesign || pending ? ["design" as const] : []), ...(onOpenPlan || pending ? ["plan" as const] : []), "code"];
@@ -63,7 +64,7 @@ export function WorkspaceViewTabs({ view, onProgress, onViewChange, onOpenMap, o
     <div className="workspace-view-tabs" role="tablist" aria-label="Project navigation">
       {views.map((tab) => {
         const step = STEPS[tab];
-        const state = step === undefined || flow === undefined ? undefined : flowStepView(flow, step);
+        const state = step === undefined || flow === undefined ? undefined : flowStepView(flow, step, planContinuing);
         const said = [state?.text, tab === "plan" && waiting > 0 ? `${waiting} waiting on you` : undefined]
           .filter((part): part is string => part !== undefined).join(" · ");
         return (

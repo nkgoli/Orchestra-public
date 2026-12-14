@@ -1,4 +1,5 @@
 /** Bind decorative movement to the same live execution and decision signals as Project progress. */
+import { planAttention } from "../core/project-plan.js";
 import { chatFlyoutActions } from "./ChatActionFlyout.js";
 import { currentManagerExecution } from "./AgentProgressLine.js";
 import { managerSteerTarget } from "./factory-chat-projection.js";
@@ -6,12 +7,13 @@ import { taskExecutionGroup } from "./task-execution.js";
 import type { ProjectJourneyInput } from "./use-project-journey.js";
 import type { MotionState } from "./journey-motion/playback.js";
 
-export type ActivityInput = Pick<ProjectJourneyInput, "projection" | "paused" | "resuming" | "unavailable" | "manager" | "projectId">;
+export type ActivityInput = Pick<ProjectJourneyInput, "projection" | "paused" | "resuming" | "unavailable" | "manager" | "projectId">
+  & { readonly commands?: Pick<ProjectJourneyInput["commands"], "answerAgentQuestion" | "decideProjectPlan"> };
 
 /** Match the first request Chat will show, including only its own service-issued deadline. */
 function decision(input: ActivityInput) {
   const { workHierarchy: work, agentQuestions, humanWaitDefaults } = input.projection;
-  const [first] = chatFlyoutActions(work?.plan, work?.items, agentQuestions);
+  const [first] = chatFlyoutActions(work?.plan, work?.items, agentQuestions, humanWaitDefaults);
   if (!first) return undefined;
   const { title, detail, id, ending } = (() => {
     switch (first.kind) {
@@ -25,8 +27,19 @@ function decision(input: ActivityInput) {
   })();
   const deadline = input.paused || input.resuming || input.unavailable || !id ? undefined
     : humanWaitDefaults?.find(d => d.kind === first.kind && d.id === id)?.decidesAt;
-  return { title, detail, review: first.kind === "review" ? first.review : undefined, deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
+  // Only the first request may supply controls. A question behind a review must not answer in its place.
+  const { answerAgentQuestion, decideProjectPlan } = input.commands ?? {};
+  const reply = first.kind === "question" && answerAgentQuestion
+    ? { kind: first.kind, key: first.key, question: first.question, send: answerAgentQuestion } as const
+    : first.kind === "task" && first.task.choices?.length && work?.plan && decideProjectPlan
+      ? { kind: first.kind, key: first.key, task: first.task, version: work.plan.version, send: decideProjectPlan } as const
+      : undefined;
+  return { title, detail, reply, review: first.kind === "review" ? first.review : undefined,
+    deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
 }
+
+/** The single question or Task choice that can be answered from a project screen. */
+export type JourneyReply = NonNullable<NonNullable<ReturnType<typeof decision>>["reply"]>;
 
 /** A queued assignment or saved progress line must never start the scene. No polling or project reads. */
 export function journeyActivity(input: ActivityInput) {
@@ -37,8 +50,11 @@ export function journeyActivity(input: ActivityInput) {
   const running = tasks.filter(row => row.state === "running");
   const queued = tasks.filter(row => row.state === "queued");
   const pending = decision(input);
-  const waiting = !!pending || tasks.some(row => row.state === "waitingOnYou") || work?.flow?.plan.state === "inReview"
-    || work?.flow?.code.state === "inReview" || !!work?.plan?.waitingOnYou?.length;
+  const attention = planAttention(work?.plan, projection.humanWaitDefaults);
+  const inReview = work?.flow?.plan.state === "inReview" || work?.flow?.code.state === "inReview";
+  const waiting = !!pending || tasks.some(row => row.state === "waitingOnYou") || attention.waiting > 0
+    || (inReview && !attention.continuing);
+  const continuing = !waiting && attention.continuing;
   const stopped = paused || unavailable || resuming;
 
   const feed = projection.agentActivity;
@@ -46,7 +62,7 @@ export function journeyActivity(input: ActivityInput) {
   const lead = feed?.agents.find(row => row.responsibility === "manager" && row.agent.id === manager?.id);
   const responding = manager?.runtimeKind !== undefined && (communication?.state === "responding" ||
     (!communication && lead?.status === "responding" && !!managerSteerTarget(projection, manager.id)));
-  const working = !stopped && !waiting && (running.length > 0 || responding);
+  const working = !stopped && !waiting && (running.length > 0 || responding || continuing);
 
   // History can contain unmatched tool starts from earlier attempts. Use only the current
   // turn and the exact current activity of a running Task. A missing tool feed means normal motion.
@@ -61,5 +77,5 @@ export function journeyActivity(input: ActivityInput) {
     });
   }
   const motion: MotionState = !working ? "rest" : toolRunning() ? "tools" : "active";
-  return { tasks, running, queued, pending, waiting, stopped, working, motion, responding };
+  return { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding };
 }

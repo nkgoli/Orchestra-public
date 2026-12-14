@@ -15,10 +15,11 @@ export const FLOW_STEPS: readonly FlowStep[] = ["mindmap", "design", "plan", "co
 const count = (value: number, one: string, many: string): string => `${value} ${value === 1 ? one : many}`;
 
 /** A step as the rail shows it: its line, and whether it is the step in hand, done behind it, or not started. */
-export function flowStepView(flow: WorkFlow, step: FlowStep): { readonly text: string; readonly status: "current" | "done" | "notStarted" } {
+export function flowStepView(flow: WorkFlow, step: FlowStep, continuing = false): { readonly text: string; readonly status: "current" | "done" | "notStarted" } {
   const text = step === "mindmap" ? flow.mindmap.mindMaps === 0 ? "Not started" : count(flow.mindmap.mindMaps, "mind map", "mind maps")
     : step === "design" ? flow.design.designs === 0 ? "Not started"
       : `${count(flow.design.designs, "design", "designs")} · ${count(flow.design.screens, "screen", "screens")}`
+    : continuing && flow[step].state === "inReview" ? "Continuing automatically"
     : step === "plan" ? planText(flow.plan) : codeText(flow.code);
   const at = FLOW_STEPS.indexOf(step), current = FLOW_STEPS.indexOf(flow.current);
   // A step behind the one in hand is done when it holds work; one the project skipped stays not started.

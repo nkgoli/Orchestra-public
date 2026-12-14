@@ -988,6 +988,10 @@ export interface HumanWaitDefault {
     readonly kind: "review" | "proposal" | "question" | "takeover" | "task";
     readonly id: string;
     readonly decidesAt: string;
+    /**
+     * A routine One shot review is continuing automatically.
+     */
+    readonly immediate?: boolean;
 }
 export interface RemoteChatAgentProgress {
     readonly asOfPosition: string;

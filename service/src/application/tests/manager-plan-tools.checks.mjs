@@ -24,7 +24,7 @@ const turn = { sourceMessageId: "message-1", attemptId: "attempt-1", contextRece
 const human = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "human", id: "human:owner" }, correlationId: "correlation:human", classification: ["internal"] };
 
 /** The Agent's tools over one event store shared by Tasks, the plan and approvals; a test may record their plan traces or break a plan command. */
-function fixture({ planTrace, planOverrides, reports } = {}) {
+function fixture({ planTrace, planOverrides, reports, afterStageSubmission } = {}) {
   const events = new FakeEventStore();
   let sequence = 0;
   let tick = 0;
@@ -35,7 +35,8 @@ function fixture({ planTrace, planOverrides, reports } = {}) {
   const jira = new ManagerJiraCommandService({ workItems, hierarchyJournal: journal,
     executor: { assign: async () => { throw new Error("Tests record dispatch without launching a provider"); } }, now: clock.now, digest, uuid: value => uuid(value, uuid.URL) });
   const approvals = new ApprovalService({ events, clock, eventIds });
-  const plans = new ProjectPlanCommandService({ plans: new ProjectPlanService({ events, clock, eventIds, digest }), approvals, clock, digest });
+  const plans = new ProjectPlanCommandService({ plans: new ProjectPlanService({ events, clock, eventIds, digest }), approvals, clock, digest,
+    permitsPhaseDefault: async () => afterStageSubmission !== undefined });
   const project = { id: "project-1", name: "Emberfall", revision: 1, team: { manager: { id: "lead", name: "Lead", role: "Manager" },
     consultants: [{ id: "artist", name: "Artist", role: "Artist" }, { id: "writer", name: "Writer", role: "Writer" }] } };
   /** The Work projection the Agent reads: each Task with its request, phase and planned task. */
@@ -73,7 +74,7 @@ function fixture({ planTrace, planOverrides, reports } = {}) {
     propose: plans.propose.bind(plans), submitStage: plans.submitStage.bind(plans), ...planOverrides };
   const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, plans: controllerPlans, overviewContext: context, taskList: async () => (await context()).jira, delegationContext: context,
     authority: () => workAuthority, receipts: async () => [], activate: () => {}, prepareRetry: async () => {}, respond: async () => "reply", actions,
-    ...(planTrace === undefined ? {} : { planTrace }) });
+    afterStageSubmission, ...(planTrace === undefined ? {} : { planTrace }) });
   const service = new ManagerMcpService({ journal, digest, execute: (...args) => controller.execute(...args) });
   let request = 0;
   /** One Agent tool call with a fresh request identity unless one is given. */
@@ -217,6 +218,26 @@ export async function verifyContract() {
     assert.equal((await f.projectJira()).items.length, 0);
     const notActive = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission({ stageId: "mechanics" }) });
     assert.equal(notActive.code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+  });
+
+  await assertContractCase("PM-104: One shot returns the advanced plan to the Manager and never asks for a second decision", async () => {
+    let decisions = 0;
+    const f = fixture({ afterStageSubmission: async (project, plan, stageId) => {
+      assert.equal(project.id, f.project.id);
+      decisions++;
+      return (await f.plans.decideStage(human, { expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
+        decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "one-shot-test" })).state;
+    } });
+    await f.call("plan_edit", { expectedVersion: 0, ops: fixtures.gamePlanOps() });
+    const submit = () => f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() }, "routine-checkpoint");
+    const receipt = await submit();
+    assert.equal(receipt.action, "stageApproved");
+    assert.equal(receipt.plan.version, 3);
+    assert.equal(receipt.plan.accepted, true);
+    assert.equal(receipt.plan.activeStageId, "mechanics");
+    assert.doesNotMatch(receipt.attention, /waits for|tell them what to review/i);
+    assert.equal((await submit()).plan.version, 3);
+    assert.equal(decisions, 1);
   });
 
   await assertContractCase("PM-104/PM-135: submitting Phase 0 parks the human's approval, which the Agent can never decide", async () => {
@@ -442,7 +463,8 @@ export async function verifyContract() {
     assert.equal("journeyMode" in coordinatorView, false);
     assert.equal("journeyMode" in humanView, false);
     assert.match(coordinatorView.planGuidance, /Guided: work only the requested stage.*wait for the human before submitting an agent-gated stage/u);
-    assert.match(coordinatorView.planGuidance, /One shot: continue from saved work through authorized stages.*Keep all required approvals/u);
+    assert.match(coordinatorView.planGuidance, /One shot: omit gate on routine stages.*explicitly requires approval.*setGate/u);
+    assert.match(coordinatorView.planGuidance, /advances routine phases immediately, including Phase 0.*unmet criteria or unresolved You tasks require review/u);
     for (const journeyMode of ["oneShot", "guided"]) {
       const context = { ...await f.context(), journeyMode };
       assert.equal(managerContextOverview(context, identity).journeyMode, journeyMode);

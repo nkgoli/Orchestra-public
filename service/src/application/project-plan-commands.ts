@@ -8,6 +8,7 @@ import {
   ProjectPlanError,
   DEFAULT_ADJUSTABLE_LIMITS,
   limitAmount,
+  oneShotReviewKey,
   canonicalize,
   decideProjectPlanStage,
   parseProjectPlanEditOps,
@@ -37,6 +38,8 @@ export interface ProjectPlanCommandDependencies {
   readonly clock: ClockPort;
   readonly digest: (preimage: string) => string;
   readonly limits?: AdjustableLimitsPort;
+  /** Check the persisted mode after the head lookup, immediately before consuming a phase approval. */
+  readonly permitsPhaseDefault?: (projectId: string, oneShot: boolean) => Promise<boolean>;
 }
 
 /** Validates tool and route input, then records plan transitions and their parked approvals. */
@@ -139,6 +142,11 @@ export class ProjectPlanCommandService {
         decision: input.decision === "approve" ? "approve" as const : "request_changes" as const, actionHash: approval.actionHash,
         ...(input.decision === "anotherRound" ? { changesRef: { type: "project_plan_feedback", id: input.idempotencyKey } } : {}),
         idempotencyKey: approvalKey };
+      if (input.byDefault) {
+        const immediate = input.byDefault.oneShot === true;
+        const allowed = await this.#dependencies.permitsPhaseDefault?.(authority.projectId, immediate);
+        if (allowed === false || (immediate && !allowed)) throw new ProjectPlanError("PLAN_HUMAN_DECISION_REQUIRED");
+      }
       await this.#dependencies.approvals.decide({ ...decision, idempotencyFingerprint: this.#fingerprint(decision) }, authority);
     } else if (approval.status !== "DECIDED" || (approval.decisionIdempotencyKey !== approvalKey && approval.outcome !== wanted)) {
       throw new ProjectPlanError("PLAN_REVIEW_NOT_PENDING");
@@ -156,9 +164,12 @@ export class ProjectPlanCommandService {
     const review = plan === undefined ? undefined : projectPlanReviews(plan).find(({ approvalId }) => approvalId === approval.aggregateId);
     if (plan === undefined || review === undefined) return undefined;
     const approve = approval.outcome === "APPROVE_ONCE";
+    const automaticKey = oneShotReviewKey(approval.projectId, approval.aggregateId, this.#dependencies.digest);
     return this.#dependencies.plans.decideStage({
       expectedVersion: plan.version, stageId: review.stageId, approvalId: approval.aggregateId,
       decision: approve ? "approve" : "anotherRound",
+      // A crash between the approval and plan writes must preserve automatic attribution.
+      ...(approve && approval.decisionIdempotencyKey === `${automaticKey}:approval` ? { byDefault: { minutes: 0, oneShot: true as const } } : {}),
       ...(approve ? {} : { feedback: approval.outcome === "REQUEST_CHANGES" ? "Changes requested." : "Not approved; another round." }),
       idempotencyKey: `project-plan-approval:${approval.aggregateId}`,
     }, { ...authority, actor: { kind: "human", id: approval.deciderId } });

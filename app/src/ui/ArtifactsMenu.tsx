@@ -33,6 +33,7 @@ const KINDS: Readonly<Record<DiagramView, string>> = { mindmap: "Mind map", arch
 
 /** Where the flow's artifacts open: a diagram in its step, a design in Design mode, the plan's phases in Plan mode. */
 export interface ArtifactOpeners {
+  readonly planContinuing?: boolean;
   readonly startPlan: (view?: PlanView, diagram?: { readonly kind: DiagramView; readonly name: string }) => void;
   readonly openDesign: (name: string) => void;
   readonly review?: () => void;
@@ -141,7 +142,7 @@ function ArtifactsMenuItems({ work, open, close, catalog, onRead, onChoose }: {
       ...(work?.designs ?? []).map(({ name, title, screens }) =>
       item(`design:${name}`, title, `${screens} ${screens === 1 ? "screen" : "screens"}`, open && (() => open.openDesign(name))))]),
     group("Plan", [
-      ...(work?.plan === undefined ? [] : [item("plan", "Plan", work.flow === undefined ? undefined : flowStepView(work.flow, "plan").text,
+      ...(work?.plan === undefined ? [] : [item("plan", "Plan", work.flow === undefined ? undefined : flowStepView(work.flow, "plan", open?.planContinuing).text,
         open && (() => open.startPlan(open.phases())))]),
       ...diagrams.filter(({ kind }) => kind !== "mindmap").map(({ name, kind, title }) =>
         item(`diagram:${name}`, title, KINDS[kind], open && (() => open.startPlan(kind, { kind, name })))),

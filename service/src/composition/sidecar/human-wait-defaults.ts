@@ -13,6 +13,7 @@ import {
   ProjectPlanError,
   dueHumanWaits,
   humanWaitDeadlines,
+  oneShotReviewKey,
   projectPlanReviews,
   type HumanWait,
   type HumanWaitKind,
@@ -35,7 +36,7 @@ export interface HumanWaitDefaultDependencies {
   readonly now: () => string;
   /** The human's wait in minutes (ADR-327 `humanWaitMinutes`). */
   readonly minutes: () => number;
-  readonly snapshot: (project: RegisteredProject) => Promise<HumanWaitSnapshot>;
+  readonly snapshot: (project: RegisteredProject, reviewsOnly?: boolean) => Promise<HumanWaitSnapshot>;
   /** Content hash for request-derived idempotency keys. */
   readonly digest: (preimage: string) => string;
   readonly approveStage: (project: RegisteredProject, input: { readonly expectedVersion: number; readonly stageId: string;
@@ -64,8 +65,8 @@ export interface HumanWaitDefaultTrace {
 }
 
 export interface HumanWaitDefaults {
-  /** Applies every default that is due in one project and returns how many went ahead. */
-  sweep(project: RegisteredProject): Promise<number>;
+  /** A submission, resume or mode switch only processes immediate reviews. The timer also handles recovery. */
+  sweep(project: RegisteredProject, options?: { readonly immediateOnly: true }): Promise<number>;
 }
 
 /** A refused or failed default is tried again after this long, so a stuck request does not fill the log. */
@@ -102,7 +103,9 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
         operationId: idempotencyKey, counters: { minutes: decision.minutes, retried: retried ? 1 : 0 } });
       return { applied: true, ...(state === undefined ? {} : { state }) };
     } catch (error) {
-      retryAfter.set(idempotencyKey, { projectId: project.id, at: Date.parse(now) + RETRY_AFTER_MS });
+      // A mode change can legitimately win a race with head capture. A fresh One shot selection
+      // must be able to proceed immediately. The scheduled sweep already bounds background retries.
+      if (decision.minutes > 0) retryAfter.set(idempotencyKey, { projectId: project.id, at: Date.parse(now) + RETRY_AFTER_MS });
       const refused = isRefusal(error);
       if (refused) unfinished.delete(idempotencyKey); else unfinished.set(idempotencyKey, decision);
       // A refusal is usually the human's own answer arriving first, or a state that no longer allows the default.
@@ -112,35 +115,39 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
     }
   };
   return {
-    async sweep(project) {
+    async sweep(project, options) {
       const now = dependencies.now();
       const minutes = dependencies.minutes();
       const byDefault = { minutes };
-      const snapshot = await dependencies.snapshot(project);
-      const planVersion = snapshot.plan?.version;
+      const snapshot = await dependencies.snapshot(project, options?.immediateOnly);
+      let plan = snapshot.plan;
       const waitingUntil = (key: string) => retryAfter.get(key)?.at ?? 0;
       let applied = 0;
       let planDecided = false;
       const offered = new Set<string>();
       for (const wait of dueHumanWaits(humanWaitDeadlines(snapshot.waits, minutes, snapshot.activeSince), now)) {
+        if (options?.immediateOnly && !wait.immediate) continue;
+        const planVersion = plan?.version;
         // Plan keys carry the plan version, so a changed plan starts a fresh decision.
         const subject = wait.kind === "task" ? `${wait.id}\0${planVersion ?? 0}`
           : wait.kind === "takeover" ? `${wait.id}\0${snapshot.taskVersions.get(wait.id) ?? 0}` : wait.id;
-        const idempotencyKey = `human-wait-default:${wait.kind}:${dependencies.digest(`${project.id}\0${subject}`).slice(0, 32)}`;
+        const idempotencyKey = wait.immediate ? oneShotReviewKey(project.id, wait.id, dependencies.digest)
+          : `human-wait-default:${wait.kind}:${dependencies.digest(`${project.id}\0${subject}`).slice(0, 32)}`;
         offered.add(idempotencyKey);
         const planWait = wait.kind === "review" || wait.kind === "proposal" || wait.kind === "task";
-        // One plan decision per sweep: it can reshape the other plan requests, so the next sweep decides them from the new plan.
-        if (planWait && planDecided) continue;
+        // Independent submitted phases can continue together. Each uses the version returned by
+        // the preceding decision. Timed defaults still get one plan decision per fresh snapshot.
+        if (planWait && planDecided && !wait.immediate) continue;
         if (waitingUntil(idempotencyKey) > Date.parse(now)) continue;
         let decide: DefaultDecision["decide"];
         if (wait.kind === "review" || wait.kind === "proposal" || wait.kind === "task") {
-          const plan = snapshot.plan;
           const expectedVersion = planVersion;
           if (plan === undefined || expectedVersion === undefined) continue;
           // ADR-359: the waiting review this default answers; several phases may wait at once.
           const stageId = projectPlanReviews(plan).find(({ approvalId }) => approvalId === wait.id)?.stageId ?? "";
           decide = wait.kind === "review"
-            ? (current) => dependencies.approveStage(current, { expectedVersion, stageId, approvalId: wait.id, idempotencyKey, byDefault })
+            ? (current) => dependencies.approveStage(current, { expectedVersion, stageId, approvalId: wait.id, idempotencyKey,
+              byDefault: wait.immediate ? { minutes: 0, oneShot: true } : byDefault })
             : wait.kind === "proposal"
               ? (current) => dependencies.acceptProposal(current, { expectedVersion, proposalId: wait.id, idempotencyKey, byDefault })
               : (current) => dependencies.closeTask(current, { expectedVersion, taskId: wait.id, idempotencyKey, byDefault });
@@ -157,10 +164,13 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
             return undefined;
           };
         }
-        const result = await run(project, idempotencyKey, { projectId: project.id, kind: wait.kind, id: wait.id, minutes, decide }, now, false);
+        const result = await run(project, idempotencyKey, { projectId: project.id, kind: wait.kind, id: wait.id,
+          minutes: wait.immediate ? 0 : minutes, decide }, now, false);
+        if (result.state) plan = result.state;
         if (result.applied) applied += 1;
         if (result.applied && planWait) planDecided = true;
       }
+      if (options?.immediateOnly) return applied;
       // A failed default whose request no longer waits is replayed: a committed decision only finishes its message and
       // wake-up, and one that never committed is refused by the state that replaced it.
       const waiting = new Set(snapshot.waits.map((wait) => `${wait.kind}\0${wait.id}`));

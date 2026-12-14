@@ -55,7 +55,9 @@ export function RemoteDecisions({ projection, disabled, run }: {
   const actions: Action[] = [
     ...(projection.agentQuestions ?? []).map((value) => ({ kind: "question" as const, id: value.questionId, value })),
     // ADR-359: each phase waiting for review has its own card.
-    ...(plan?.reviews ?? (plan?.review === undefined ? [] : [plan.review])).map((value) => ({ kind: "stage" as const, id: value.approvalId, value })),
+    ...(plan?.reviews ?? (plan?.review === undefined ? [] : [plan.review]))
+      .filter(value => !projection.humanWaitDefaults?.some(wait => wait.kind === "review" && wait.id === value.approvalId && wait.immediate === true))
+      .map((value) => ({ kind: "stage" as const, id: value.approvalId, value })),
     ...(plan?.proposal === undefined ? [] : [{ kind: "proposal" as const, id: plan.proposal.proposalId, value: plan.proposal }]),
     ...(projection.takeovers ?? []).map((value) => ({ kind: "takeover" as const, id: value.id, value })),
     ...(plan?.yourTasks ?? []).map((value) => ({ kind: "completeTask" as const, id: value.taskId, value })),

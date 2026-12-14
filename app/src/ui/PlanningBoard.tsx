@@ -15,7 +15,8 @@ import type { AgentActivityTask } from "../core/agent-activity.js";
 import { taskLine, taskStatus } from "./task-execution.js";
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
-import { phaseName, planReviews } from "../core/project-plan.js";
+import type { HumanWaitDefault } from "../core/agent-question.js";
+import { phaseName, planAttention } from "../core/project-plan.js";
 import { PlanTaskEditor } from "./PlanTaskEditor.js";
 import { PlanOutline } from "./PlanOutline.js";
 import { PlanEditMenu, planMenuActions, type PlanMenuAction, type PlanMenuTarget } from "./PlanEditMenu.js";
@@ -25,6 +26,7 @@ import { InfoGlyph, OwnerGlyph, PhaseStateGlyph } from "./plan-glyphs.js";
 import { isDiagramView, PlanTabs, type PlanLayout, type PlanView } from "./plan-tabs.js";
 
 export interface PlanningBoardProps {
+  readonly humanWaitDefaults?: readonly HumanWaitDefault[] | undefined;
   readonly plan: WorkPlanProjection;
   readonly activityFor?: ((item: WorkHierarchyItem) => AgentActivityTask | undefined) | undefined;
   readonly items: readonly WorkHierarchyItem[];
@@ -76,7 +78,7 @@ function formatSince(value: string, full = false): string {
 }
 
 /** Display the planning board for the supplied plan and its filed Tasks. */
-export function PlanningBoard({ plan, items, activityFor, agents, playbooks = [], onOpenWorkItem, onPlanDecision, onClose, view, onView }: PlanningBoardProps) {
+export function PlanningBoard({ plan, humanWaitDefaults, items, activityFor, agents, playbooks = [], onOpenWorkItem, onPlanDecision, onClose, view, onView }: PlanningBoardProps) {
   const [layout, setLayout] = useState<PlanLayout>(view ?? "flow");
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
   const [menu, setMenu] = useState<{ readonly x: number; readonly y: number; readonly target: PlanMenuTarget; readonly actions: readonly PlanMenuAction[] }>();
@@ -108,7 +110,7 @@ export function PlanningBoard({ plan, items, activityFor, agents, playbooks = []
   }
   const editing = onPlanDecision !== undefined;
   // ADR-359: several phases may wait for the human's review at once.
-  const reviews = planReviews(plan);
+  const { reviews, automaticStages } = planAttention(plan, humanWaitDefaults);
   const inReview = new Set(reviews.map(({ stageId }) => stageId));
 
   /** Sends one typed edit; the projection shows the result. */
@@ -296,7 +298,7 @@ export function PlanningBoard({ plan, items, activityFor, agents, playbooks = []
 
       <div className="planning-board__body" data-details={selected === undefined ? undefined : "open"}>
         <div className="planning-board__view">
-          {layout === "flow" && <PlanFlow plan={plan} nodeCard={nodeCard} toolbar={toolbar} blank={editing && isEmptyPlan(plan)}
+          {layout === "flow" && <PlanFlow plan={plan} automaticStages={automaticStages} nodeCard={nodeCard} toolbar={toolbar} blank={editing && isEmptyPlan(plan)}
             nodeState={(node, phase) => executionOf(node, phase).state}
             phaseTitle={(phase) => nameField(`phase:${phase.id}`, `Phase ${phase.number}`) ?? <strong>{phase.title}</strong>}
             planTitle={() => nameField("plan", "the plan") ?? <strong>{plan.goal || "No goal yet"}</strong>}
@@ -311,8 +313,8 @@ export function PlanningBoard({ plan, items, activityFor, agents, playbooks = []
                   <summary onContextMenu={(event) => openMenu(event, { kind: "phase", phase })} onDoubleClick={renamePhase(phase)}>
                     <span className="planning-list__number">Phase {phase.number}</span>
                     {nameField(`phase:${phase.id}`, `Phase ${phase.number}`) ?? <strong>{phase.title}</strong>}
-                    <span className="planning-list__status">{phaseLabel(phase)}</span>
-                    <span className="planning-list__run">{phaseRunLine(phase, phase.nodes.map(node => executionOf(node, phase).state))}</span>
+                    <span className="planning-list__status">{automaticStages.has(phase.id) ? "Continuing" : phaseLabel(phase)}</span>
+                    {!automaticStages.has(phase.id) && <span className="planning-list__run">{phaseRunLine(phase, phase.nodes.map(node => executionOf(node, phase).state))}</span>}
                     {phaseAfterLine(plan, phase) !== undefined && <span className="planning-list__after">{phaseAfterLine(plan, phase)}</span>}
                     <span className="planning-list__progress">{phase.progress.done}/{phase.progress.total}</span>
                     {phase.status === "active" || phase.status === "inReview"
@@ -323,8 +325,8 @@ export function PlanningBoard({ plan, items, activityFor, agents, playbooks = []
                     : <div className="planning-list__rows">{phase.nodes.map((node) => nodeCard(node, phase, "row"))}</div>}
                   <p className="planning-list__approval" data-waiting={inReview.has(phase.id) ? "true" : undefined}>
                     <span>Approval</span>
-                    <span>{phase.gate === "human" ? "You approve this phase" : "The Agent completes this phase"}</span>
-                    <span>{phase.status === "done" ? "Approved" : inReview.has(phase.id) ? "Waiting on you" : "Not submitted"}</span>
+                    <span>{automaticStages.has(phase.id) ? "Automatic" : phase.gate === "human" ? "You approve this phase" : "The Agent completes this phase"}</span>
+                    <span>{phase.status === "done" ? "Approved" : inReview.has(phase.id) ? "Waiting on you" : automaticStages.has(phase.id) ? "Submitted" : "Not submitted"}</span>
                   </p>
                 </details>
               ))}
@@ -484,8 +486,9 @@ function curve(from: TreeNode, to: TreeNode): string {
 const branchColor = (branch: number | undefined): string | undefined => branch === undefined ? undefined : `var(--o-branch-${branch})`;
 
 /** Flow: the plan as a left-to-right tree with task cards as leaves, zoomable and fitted to the width by default. */
-function PlanFlow({ plan, blank, nodeCard, nodeState, toolbar, phaseTitle, planTitle, onPhaseMenu, onPhaseRename, onPlanRename }: {
+function PlanFlow({ plan, automaticStages, blank, nodeCard, nodeState, toolbar, phaseTitle, planTitle, onPhaseMenu, onPhaseRename, onPlanRename }: {
   readonly plan: WorkPlanProjection;
+  readonly automaticStages: ReadonlySet<string>;
   /** An empty plan the human can edit, such as the blank plan a project starts on, which says how to begin. */
   readonly blank?: boolean;
   /** The board's own controls, drawn in the zoom row. */
@@ -505,7 +508,8 @@ function PlanFlow({ plan, blank, nodeCard, nodeState, toolbar, phaseTitle, planT
   const scroller = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<number | undefined>();
   /** A phase's status, what it runs or waits for, and the phases it comes after (ADR-359). */
-  const phaseLine = (phase: WorkPlanPhase): string => [phaseLabel(phase), phaseRunLine(phase, phase.nodes.map(node => nodeState(node, phase))), phaseAfterLine(plan, phase)]
+  const phaseLine = (phase: WorkPlanPhase): string => automaticStages.has(phase.id) ? "Continuing automatically"
+    : [phaseLabel(phase), phaseRunLine(phase, phase.nodes.map(node => nodeState(node, phase))), phaseAfterLine(plan, phase)]
     .filter((part) => part !== undefined).join(". ");
   const [available, setAvailable] = useState(0);
   const root = planTree(plan);

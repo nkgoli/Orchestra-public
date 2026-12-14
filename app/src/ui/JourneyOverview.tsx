@@ -1,4 +1,4 @@
-/** Project progress on the live cockpit. The Manager owns execution, and Chat owns decisions. */
+/** Project progress and inline replies to the same pending requests as Chat. The Manager owns execution. */
 import { useState } from "react";
 import type { ProjectJourneyInput } from "./use-project-journey.js";
 import { journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
@@ -7,6 +7,7 @@ import { AgentStatusAvatar } from "./AgentStatusAvatar.js";
 import { taskStatus } from "./task-execution.js";
 import { journeyActivity } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
+import { JourneyAnswer } from "./JourneyAnswer.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
 import "./journey-overview.css";
@@ -38,7 +39,8 @@ interface Stage {
 
 // Only four milestones have independent state. An extra set of screens or a shot list
 // belongs to the same Design, and a saved artifact alone does not imply approval.
-function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput, kind: JourneyKind | undefined, mode: JourneyMode | undefined): Stage[] {
+function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput, kind: JourneyKind | undefined,
+  mode: JourneyMode | undefined, continuing: boolean): Stage[] {
   const [mapLabel, designLabel, , planLabel, buildLabel] = mode && kind ? journeyProfile(kind).stages
     : ["Mind map", "Design", "", "Plan", "Build"] as const;
   const flow = work?.flow;
@@ -49,7 +51,8 @@ function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput
   const phase = code?.phase;
   const mapped = !!flow?.mindmap.mindMaps;
   const designed = !!flow?.design.designs;
-  const status = code?.state === "done" ? "Done" : code?.state === "inReview" ? "In review"
+  const reviewStatus = continuing ? "Continuing" : "In review";
+  const status = code?.state === "done" ? "Done" : code?.state === "inReview" ? reviewStatus
     : phase ? "Phase " + phase.position + " of " + phase.of : code?.state === "building" ? "In progress" : "Not started";
   return [
     {
@@ -68,7 +71,7 @@ function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput
       view: "plan", label: planLabel, current: flow?.current === "plan",
       available: !!plan && plan.state !== "notStarted",
       status: plan?.state === "accepted" ? "Approved" : plan?.state === "draft" ? "Draft"
-        : plan?.state === "inReview" ? "In review" : "Not started",
+        : plan?.state === "inReview" ? reviewStatus : "Not started",
       revision: work?.plan?.version, detail: plan?.phases ? plan.phases + (plan.phases === 1 ? " phase" : " phases") : undefined,
     },
     {
@@ -94,16 +97,18 @@ export function JourneyOverview(props: OverviewProps) {
 function Progress({ input, mode, projectKind, progress, busy, switching, error, onMode, onOpen, onFeedback, onPause }: OverviewProps) {
   const { projection, paused, unavailable, resuming, onConnect, onResume } = input;
   const work = projection.workHierarchy;
-  const stages = milestones(input, projectKind, mode);
+  const { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding } = journeyActivity(input);
+  const stages = milestones(input, projectKind, mode, continuing);
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
-  const { tasks, running, queued, pending, waiting, stopped, working, motion, responding } = journeyActivity(input);
   const active = running[0]?.task;
   const { picture, picker } = useJourneyMotion(input.projectId, projectKind, motion, working || (waiting && !stopped));
+  const animate = !!picture && working;
   const blocked = tasks.find(row => row.state === "blocked");
   const starting = tasks.find(row => row.state === "starting" || row.state === "recovering");
   const pausedText = unavailable ? "Reconnecting" : resuming ? "Resuming" : paused ? "Project paused" : undefined;
   const summary = pausedText ?? (pending?.title || (waiting ? "Your input is needed" : undefined))
+    ?? (continuing ? "Continuing automatically" : undefined)
     ?? (active?.title || (responding ? progress || "Manager is working" : busy ? "Getting ready" : undefined))
     ?? (starting ? taskStatus(starting.task) : queued.length ? "Waiting to start" : blocked ? "Work is blocked"
       : work?.flow?.code.state === "done" ? "Plan complete"
@@ -111,12 +116,22 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
   const speaker = working ? running[0]?.entry.agent.name ?? input.manager?.name ?? "Manager" : undefined;
   const detail = unavailable ? "Showing the last saved update while Orchestra reconnects."
     : resuming ? "Waiting for the project to resume." : paused ? "You can still review saved work."
+    : continuing ? "You can give feedback on any stage while work continues."
     : pending?.detail || (waiting ? "Open Chat to see the request." : undefined)
       || (working ? active?.currentActivity?.label : (busy ? input.manager?.name : undefined)
         || starting?.task.title || queued[0]?.task.title || blocked?.task.title || work?.plan?.goal);
   const [sending, setSending] = useState(false);
   const disconnected = input.manager?.runtimeKind === undefined;
   const locked = stopped || switching || sending || !input.communicable || disconnected;
+
+  // Keep the same draft mounted when switching modes or advancing to a new phase.
+  const [target, setTarget] = useState<Stage>();
+  const inline = mode === "oneShot";
+  const giveFeedback = !target && <button type="button" onClick={() => setTarget(focus)}>
+    <FactoryIcon name="pencil" />Give feedback
+  </button>;
+  const feedback = <ProgressFeedback key="feedback" target={target} setTarget={setTarget} stages={stages} locked={locked}
+    sending={sending} setSending={setSending} onFeedback={onFeedback} inline={inline} />;
 
   return <section className="journey-overview" aria-label="Project progress">
     <div className="journey-overview__body">
@@ -132,7 +147,7 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
       <div className="journey-overview__hero">
         <div className="journey-overview__strip">
           <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
-            <span aria-hidden="true" className="journey-overview__pulse"><i /><i /><i /><i /><i /></span>
+            <span aria-hidden="true" className="journey-overview__pulse" data-motion={animate}><i /><i /><i /><i /><i /></span>
             {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
               : working ? "In progress" : queued.length ? "Queued" : "Current status"}
           </div>
@@ -140,9 +155,11 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
         </div>
         <JourneyDialogue picture={picture} speaker={speaker}>
           <h1>{summary}</h1>
-          {detail && <p>{detail}</p>}
-          {pending?.deadline && <p>{pending.deadline}</p>}
+          {detail && (!pending?.reply || stopped) && <p>{detail}</p>}
+          {!pending?.reply && pending?.deadline && <p>{pending.deadline}</p>}
         </JourneyDialogue>
+        {pending?.reply && <JourneyAnswer key={pending.reply.key} request={pending.reply} deadline={pending.deadline}
+          paused={paused} disabled={unavailable || resuming} onOpenChat={() => onOpen("chat")} />}
         {pending?.review && <PhaseReviewResults key={pending.review.approvalId} plan={work?.plan} review={pending.review}
           game={projectKind === "game"} onOpenDesign={input.openDesign} overview />}
         <div className="journey-overview__actions">
@@ -150,17 +167,19 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
             ? <button type="button" className="journey-overview__primary" onClick={onConnect}>Connect {input.manager?.name ?? "Manager"}</button>
             : paused && onResume && !unavailable ? <button type="button" className="journey-overview__primary" disabled={resuming} onClick={onResume}>Resume</button>
             : null}
-          <button type="button" className={!stopped && !disconnected && !pending?.review ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
+          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
             <FactoryIcon name="messages" />{pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
-          </button>
+          </button>}
+          {inline && giveFeedback}
           {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}
         </div>
       </div>
+      {inline && feedback}
       <div className="journey-overview__heading">
         <h2>Project stages</h2>
         {input.commands.b && <button type="button" onClick={() => onOpen("assets")}><FactoryIcon name="image" />Artifacts</button>}
       </div>
-      <ol className="journey-overview__stages" data-kind={mode && projectKind} data-motion={!!picture && working}>
+      <ol className="journey-overview__stages" data-kind={mode && projectKind} data-motion={animate}>
         {stages.map((stage, index) => <li key={stage.view} data-stage={stage.view}>
           <button type="button" disabled={!stage.available && mode !== "guided"} aria-current={stage.current ? "step" : undefined}
             onClick={() => onOpen(stage.view)}>
@@ -174,8 +193,8 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
           </button>
         </li>)}
       </ol>
-      <ProgressFeedback focus={focus} stages={stages} locked={locked} sending={sending}
-        setSending={setSending} onFeedback={onFeedback} />
+      {!inline && <div className="journey-overview__heading"><h2>Feedback</h2>{giveFeedback}</div>}
+      {!inline && feedback}
       {tasks.length > 0 && <>
         <div className="journey-overview__heading">
           <h2>{stopped ? "Last known Tasks" : "Team activity"}</h2>
@@ -194,8 +213,10 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
 }
 
 /** Editing a note must not reproject every Task and active scene on each keystroke. */
-function ProgressFeedback({ focus, stages, locked, sending, setSending, onFeedback }: {
-  readonly focus: Stage;
+function ProgressFeedback({ target, setTarget, stages, locked, sending, setSending, onFeedback, inline }: {
+  readonly target: Stage | undefined;
+  readonly setTarget: (stage: Stage | undefined) => void;
+  readonly inline: boolean;
   readonly stages: readonly Stage[];
   readonly locked: boolean;
   readonly sending: boolean;
@@ -203,21 +224,19 @@ function ProgressFeedback({ focus, stages, locked, sending, setSending, onFeedba
   readonly onFeedback: OverviewProps["onFeedback"];
 }) {
   const [draft, setDraft] = useState("");
-  const [target, setTarget] = useState<Stage>();
   const [failed, setFailed] = useState(false);
   const [sent, setSent] = useState<Stage>();
-  const selected = target ?? focus;
   const changed = (stage: Stage) => stages.some(s => s.view === stage.view && context(s) !== context(stage));
 
   async function send() {
-    if (locked || !draft.trim()) return;
+    if (locked || !target || !draft.trim()) return;
     // Preserve exactly what the user was looking at when they wrote feedback.
-    const text = "Feedback on " + context(selected) + "\n\n" + draft.trim();
+    const text = "Feedback on " + context(target) + "\n\n" + draft.trim();
     setSending(true);
     setFailed(false);
     try {
       if (!await onFeedback(text)) { setFailed(true); return; }
-      setSent(selected);
+      setSent(target);
       setDraft("");
       setTarget(undefined);
     } catch {
@@ -228,12 +247,7 @@ function ProgressFeedback({ focus, stages, locked, sending, setSending, onFeedba
   }
 
   return <>
-    <div className="journey-overview__heading">
-      <h2>Feedback</h2>
-      {!target && <button type="button" onClick={() => { setTarget(focus); setSent(undefined); }}>
-        <FactoryIcon name="pencil" />Give feedback
-      </button>}
-    </div>
+    {inline && target && <div className="journey-overview__heading"><h2>Feedback</h2></div>}
     {target && <form className="journey-overview__feedback" onSubmit={event => { event.preventDefault(); void send(); }}>
       <label>About
         <select disabled={sending} value={target.view} onChange={e => setTarget(stages.find(s => s.view === e.target.value))}>
@@ -249,10 +263,10 @@ function ProgressFeedback({ focus, stages, locked, sending, setSending, onFeedba
         <button type="submit" className="journey-overview__primary" disabled={locked || !draft.trim()}>
           <FactoryIcon name="send" />{sending ? "Sending…" : "Send feedback"}
         </button>
-        <button type="button" disabled={sending} onClick={() => { setTarget(undefined); setDraft(""); setFailed(false); }}>Cancel</button>
+        <button type="button" disabled={sending} onClick={() => { setTarget(undefined); setDraft(""); setSent(undefined); setFailed(false); }}>Cancel</button>
       </div>
     </form>}
-    {!target && (sent ? <p role="status">Feedback sent to the Manager for {stageName(sent)}. {changed(sent) && "The stage has changed. Review the latest version above."}</p>
-      : <p>Send notes on any stage while work continues.</p>)}
+    {!target && (sent ? <p role="status">Feedback sent to the Manager for {stageName(sent)}. {changed(sent) && "The stage has changed. Review the latest version in Project stages."}</p>
+      : !inline && <p>Send notes on any stage while work continues.</p>)}
   </>;
 }

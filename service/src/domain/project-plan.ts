@@ -82,6 +82,8 @@ export interface ProjectPlanStage {
   readonly goal: string;
   readonly doneWhen: readonly string[];
   readonly gate: ProjectPlanGate;
+  /** A deliberately requested human gate is distinct from the default review checkpoint. */
+  readonly explicitReview?: true;
   readonly roundLimit: number;
   readonly tasks: readonly ProjectPlanTask[];
   /**
@@ -134,6 +136,8 @@ export interface ProjectPlanDecision {
 /** ADR-337: a decision the human's default makes after they have not answered for this many minutes. */
 export interface ProjectPlanDefault {
   readonly minutes: number;
+  /** Only a service-initiated routine phase decision may use the immediate One shot policy. */
+  readonly oneShot?: true;
 }
 
 export interface ProjectPlanState {
@@ -598,6 +602,13 @@ export function submitProjectPlanStage(state: ProjectPlanState, input: {
   ], input.at));
 }
 
+/** A parked review hides its You tasks from the inbox. Check the underlying tasks before continuing. */
+export function isRoutinePhaseReview(stage: ProjectPlanStage, review: ProjectPlanStageReview): boolean {
+  return stage.id === review.stageId && stage.gate === "human" && !stage.explicitReview &&
+    !stage.tasks.some(task => task.owner === "you" && task.done === undefined) &&
+    review.criteria.every(check => check.met);
+}
+
 /** Applies the human's decision on a submitted phase: approve it and start the next, or ask for another round. */
 export function decideProjectPlanStage(state: ProjectPlanState, input: {
   readonly stageId: string;
@@ -611,15 +622,19 @@ export function decideProjectPlanStage(state: ProjectPlanState, input: {
   readonly at: string;
 }): ProjectPlanTransition {
   if (input.actor.kind !== "human") throw new ProjectPlanError("PLAN_HUMAN_DECISION_REQUIRED");
-  if (input.byDefault !== undefined && (input.decision !== "approve" || !validDefault(input.byDefault))) throw new ProjectPlanError("PLAN_EDIT_INVALID");
+  const oneShot = input.byDefault?.oneShot === true;
+  if (input.byDefault !== undefined && (input.decision !== "approve" ||
+    (oneShot ? input.byDefault.minutes !== 0 : !validDefault(input.byDefault)))) throw new ProjectPlanError("PLAN_EDIT_INVALID");
   const review = projectPlanReviews(state).find(({ stageId, approvalId }) => stageId === input.stageId && approvalId === input.approvalId);
   if (review === undefined) throw new ProjectPlanError("PLAN_REVIEW_NOT_PENDING");
   const stage = state.stages.find(({ id }) => id === review.stageId)!;
+  if (oneShot && !isRoutinePhaseReview(stage, review)) throw new ProjectPlanError("PLAN_HUMAN_DECISION_REQUIRED");
   if (input.headCommit !== undefined && !/^[0-9a-f]{7,64}$/u.test(input.headCommit)) throw new ProjectPlanError("PLAN_EDIT_INVALID");
   if (input.decision === "approve") {
     const planning = stage.id === PLANNING_STAGE_ID;
     const text = input.byDefault === undefined
       ? planning ? "Approved Phase 0: the plan is accepted." : `Approved ${phaseName(state, stage)}.`
+      : oneShot ? `One shot automatically approved ${planning ? "Phase 0 and the plan" : phaseName(state, stage)}. Continue with the next ready work and incorporate any new feedback.`
       : `${noAnswer(input.byDefault)}, so ${planning ? "Phase 0 was approved by default: the plan is accepted." : `${phaseName(state, stage)} was approved by default.`}`;
     return transition("stageApproved", state.version, completeStage(state, stage, {
       at: input.at, by: "human", summary: review.summary, artifacts: review.artifacts,
@@ -822,6 +837,7 @@ interface MutableStage {
   goal: string;
   doneWhen: string[];
   gate: ProjectPlanGate;
+  explicitReview?: true;
   roundLimit: number;
   tasks: ProjectPlanTask[];
   /** Replaced, never changed in place. */
@@ -896,7 +912,8 @@ function applyEdits(state: ProjectPlanState, ops: readonly ProjectPlanEditOp[], 
         unusedId(op.id);
         if (stages.length >= PROJECT_PLAN_LIMITS.stages) throw new ProjectPlanError("PLAN_TOO_MANY_STAGES");
         stages.splice(insertionIndex(op.before), 0, { id: op.id, title: op.title, goal: op.goal ?? "", doneWhen: [...op.doneWhen ?? []],
-          gate: op.gate ?? "human", roundLimit: op.roundLimit ?? DEFAULT_PLAN_ROUND_LIMIT, tasks: [], ...(op.after === undefined ? {} : { after: [...op.after] }) });
+          gate: op.gate ?? "human", ...(op.gate === "human" ? { explicitReview: true as const } : {}),
+          roundLimit: op.roundLimit ?? DEFAULT_PLAN_ROUND_LIMIT, tasks: [], ...(op.after === undefined ? {} : { after: [...op.after] }) });
         break;
       }
       case "updateStage": {
@@ -930,6 +947,8 @@ function applyEdits(state: ProjectPlanState, ops: readonly ProjectPlanEditOp[], 
         const stage = editable(stages[stageAt(op.stageId)]!);
         if (stage.id === PLANNING_STAGE_ID && op.gate !== "human") throw new ProjectPlanError("PLAN_GATE_FIXED");
         stage.gate = op.gate;
+        if (op.gate === "human") stage.explicitReview = true;
+        else delete stage.explicitReview;
         break;
       }
       case "setLoop":
@@ -1164,7 +1183,7 @@ function decisions(current: readonly ProjectPlanDecision[], decision: ProjectPla
 
 /** ADR-337: a whole number of minutes the human waited, as the limit allows. */
 function validDefault(value: ProjectPlanDefault): boolean {
-  return Number.isSafeInteger(value.minutes) && value.minutes >= 1 && value.minutes <= 10_080;
+  return !value.oneShot && Number.isSafeInteger(value.minutes) && value.minutes >= 1 && value.minutes <= 10_080;
 }
 
 /** ADR-337: how a decision made by default begins. */

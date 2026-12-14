@@ -1299,7 +1299,7 @@ const ORCHESTRA_TOOL_LABELS = new Map<string, readonly [string, string, string]>
   ["stop_work", ["Stopping a Task", "Stopped a Task", "Stopping a Task failed"]],
   ["plan_edit", ["Editing the plan", "Edited the plan", "Plan edit failed"]],
   ["plan_propose", ["Proposing a plan change", "Proposed a plan change", "Plan proposal failed"]],
-  ["submit_stage", ["Submitting a phase for your review", "Submitted a phase for your review", "Phase submission failed"]],
+  ["submit_stage", ["Submitting a phase", "Submitted a phase", "Phase submission failed"]],
   ["ask_human", ["Asking you a question", "Asked you a question", "Question to you failed"]],
 ]);
 const ORCHESTRA_TOOL_FALLBACK = ["Using an Orchestra tool", "Used an Orchestra tool", "Orchestra tool failed"] as const;
