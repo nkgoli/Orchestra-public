@@ -1,7 +1,7 @@
 /** Exercise the project progress canvas with the same task and decision signals as Chat. */
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { it, expect, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { JourneyOverview } from "../JourneyOverview.js";
 import type { ProjectJourneyInput } from "../use-project-journey.js";
@@ -63,7 +63,8 @@ async function click(name: string) {
   await act(async () => button(name).click());
 }
 
-it("UI-157/NFR-MNT-001: project progress and feedback", async () => {
+/** Check how the progress view reflects active work, pending questions and revision feedback. */
+export async function verifyJourneyOverview(): Promise<void> {
   await assertUICase("PM-125: motion and task states follow execution rather than assignment", async () => {
     const { props, render } = mount(project(2, "queued"));
     await render({});
@@ -158,4 +159,4 @@ it("UI-157/NFR-MNT-001: project progress and feedback", async () => {
     await render({ input: project(3, "running", { projectId: "other" }) });
     expect(container.textContent).not.toContain("Feedback sent");
   }, fixtures);
-});
+}

@@ -1,7 +1,7 @@
 // Guided and One shot share type-aware checkpoints without loading unrelated design templates.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { JourneyScreen, type JourneyScreenProps } from "../ProjectJourneyViews.js";
 import { inferJourneyKind, isJourneyKind, journeyProfile, type JourneyKind } from "../journey-profiles.js";
@@ -43,7 +43,8 @@ function type(text: string): HTMLTextAreaElement {
   return box;
 }
 
-it("UI-157/NFR-MNT-001: the project brief determines the guide until the person chooses otherwise", async () => {
+/** Check how the brief and explicit project type shape the Guided and One shot workflows. */
+export async function verifyJourneyProfiles(): Promise<void> {
   await assertUICase("The first named deliverable wins, with a familiar fallback and no inherited settings", () => {
     for (const [brief, kind] of [
       ["A video game about running a store", "game"], ["A website about games", "website"],
@@ -128,4 +129,4 @@ it("UI-157/NFR-MNT-001: the project brief determines the guide until the person 
     }
     expect(load).not.toHaveBeenCalled();
   }, fixtures);
-});
+}

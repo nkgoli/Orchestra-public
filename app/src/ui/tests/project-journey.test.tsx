@@ -12,6 +12,8 @@ import { useProjectJourney, type ProjectJourneyInput } from "../use-project-jour
 import { MAP_CODE_EDIT } from "../PlanWelcome.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import journeyStyles from "../project-journey.css?raw";
+import { verifyJourneyOverview } from "./journey-overview.cases.js";
+import { verifyJourneyProfiles } from "./journey-profiles.cases.js";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -91,6 +93,9 @@ function type(field: HTMLTextAreaElement, value: string) {
 }
 
 it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
+  await verifyJourneyOverview();
+  await verifyJourneyProfiles();
+
   await assertUICase("ADR-492: the journey stands at the first step without work the human has not skipped", () => {
     const none = { skipped: [] as const };
     expect(journeyStage(flowOf(), none)).toBe("idea");
