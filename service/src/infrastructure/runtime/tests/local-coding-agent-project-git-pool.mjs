@@ -2,14 +2,15 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open, symlink } from "node:fs/promises";
+import { copyFile, link, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open, symlink } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute, delimiter } from "node:path";
 import { LocalProjectGitWorkspace, LocalCodingAgentWorkspacePool, LocalCodingAgentWorkExecutor,
   AgentBackendPersistentSessionFactory, captureTaskGitEvidence } from "../../../../dist/infrastructure/runtime/index.js";
 import { hardenedGitArguments, hardenedGitEnvironment } from "../../../../dist/infrastructure/runtime/hardened-git.js";
-import { reviewedAssetDirectory } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
+import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
+import { reviewedProjectPath } from "../../../../dist/domain/reviewed-asset.js";
 import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
 
 // FR-GIT-001–004/FR-RUNTIME-004: deterministic commit and recovery timestamps.
@@ -90,9 +91,109 @@ export async function verifySharedOutputSelection() {
   }
 }
 
+/** FR-GIT-001/FR-RUNTIME-004: only the exact project assets in the selected commit can satisfy an implementation pin. */
+export async function verifyProjectAssetBindings() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-asset-pins-")));
+  try {
+    let next = 0;
+    const projectId = "game";
+    const custody = new LocalProjectGitWorkspace({ stateRoot: join(root, "state"), workspaceRoot: join(root, "projects"),
+      now: () => NOW, createId: () => "asset-fixture-" + ++next });
+    const binding = await custody.prepareProject({ projectId, repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const contract = { repositoryId: binding.repositoryId, repositoryGeneration: 1, operation: "work", baseCommit: binding.initialCommit };
+    const attempt = await custody.allocate({ projectId, workItemId: "task:game", agentId: "builder", attemptId: "game-run",
+      fence: 1, git: contract });
+    await custody.activateAttempt(attempt, async () => {});
+    const { workspace, gitDirectory, gitCommonDirectory } = attempt;
+    const bytes = Buffer.from("fixture\0asset");
+    const model = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 2, reviewVersion: 9,
+      purpose: "implementation", sha256: createHash("sha256").update(bytes).digest("hex") };
+    const audio = { ...model, assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be79", format: "ogg", oneShot: true };
+    const assets = [model, audio].map(asset => ({ ...asset, projectPath: reviewedProjectPath(asset) }));
+    const paths = assets.map(asset => asset.projectPath);
+    assert.notEqual(reviewedAssetDirectory(assets[0]), reviewedAssetDirectory(model), "private input provenance differs");
+    assert.notEqual(reviewedAssetDirectory(assets[0]), reviewedAssetDirectory({ ...assets[0], oneShot: true }));
+    assert.deepEqual(reviewedVideoInputs(workspace, assets).map(item => item.assetId), [model.assetId],
+      "verified One shot bytes do not confer human approval for video");
+    assert.deepEqual(paths, ["assets/models/" + model.sha256 + ".glb", "assets/audio/" + model.sha256 + ".ogg"]);
+    const install = (items = assets, validateProjectWrite = async () => {}) =>
+      materializeReviewedAssets(async () => ({ model: bytes, feedback: "private notes" }),
+        { workspace, projectId, gitWorktree: { gitDirectory, gitCommonDirectory }, assets: items, validateProjectWrite });
+    const submit = commitSha => custody.seal({ ...attempt, reviewedAssets: assets, repositoryChanges: { mode: "commit", commitSha } });
+    await assert.rejects(install([{ ...assets[0], projectPath: "assets/../other.glb" }]), /BINDING_INVALID/);
+    await assert.rejects(install(assets, async () => { throw new Error("revoked"); }), /revoked/);
+    await assert.rejects(lstat(join(workspace, "assets")), { code: "ENOENT" });
+    await Promise.all([install(), install()]);
+    const file = join(workspace, paths[0]);
+    assert.deepEqual(await readFile(file), bytes);
+    assert.equal((await lstat(file)).nlink, 1);
+    assert.equal(await readFile(join(workspace, reviewedAssetDirectory(assets[0]), "feedback.json"), "utf8"), "private notes");
+    assert.equal(git(workspace, ["ls-files", "--", "inputs", "assets"]), "", "Orchestra does not add or commit files");
+    assert.equal(git(workspace, ["rev-parse", "HEAD"]), binding.initialCommit);
+    await assert.rejects(submit(binding.initialCommit), /PROJECT_GIT_ASSET_MISSING/);
+
+    await writeFile(file, "local edit");
+    await assert.rejects(install(), /REVIEWED_ASSET_INPUT_CONFLICT/);
+    assert.equal(await readFile(file, "utf8"), "local edit");
+    git(workspace, ["add", "--", ...paths]);
+    git(workspace, ["commit", "-q", "-m", "wrong bytes", "--", ...paths]);
+    const wrong = git(workspace, ["rev-parse", "HEAD"]);
+    await writeFile(file, bytes);
+    await assert.rejects(submit(wrong), /PROJECT_GIT_ASSET_CHANGED/, "correct working bytes cannot satisfy a different commit");
+    git(workspace, ["commit", "-q", "-m", "restore exact model", "--", paths[0]]);
+    await assert.rejects(submit(wrong), /PROJECT_GIT_ASSET_CHANGED/, "the selected ancestor is checked even after a repair");
+    const good = await submit(git(workspace, ["rev-parse", "HEAD"]));
+    assert.deepEqual(good.changedPaths, paths.slice().sort());
+    assert.equal((await custody.readProject(projectId)).currentCommit, binding.initialCommit, "sealing never publishes");
+
+    // A full mixed-media delivery must survive the normal local merge and a fresh checkout.
+    const batch = Array.from({ length: 27 }, (_, index) => {
+      const payload = Buffer.from("asset\0" + index);
+      const format = index < 11 ? undefined : index < 18 ? "png" : "wav";
+      const pin = { ...model, assetId: "aca0664e-7d1c-47d7-9ea2-" + String(index).padStart(12, "0"),
+        oneShot: true, format, sha256: createHash("sha256").update(payload).digest("hex") };
+      return { payload, binding: { ...pin, projectPath: reviewedProjectPath(pin) } };
+    });
+    const all = batch.map(item => item.binding);
+    const stage = await custody.allocate({ projectId, workItemId: "task:pond", agentId: "builder",
+      attemptId: "pond-run", fence: 1, git: contract });
+    await custody.activateAttempt(stage, async () => {});
+    await materializeReviewedAssets(async (_project, pin) => ({ model: batch.find(item => item.binding === pin).payload, feedback: "{}" }),
+      { workspace: stage.workspace, projectId, gitWorktree: stage, assets: all, validateProjectWrite: async () => {} });
+    git(stage.workspace, ["add", "--", "assets"]);
+    git(stage.workspace, ["commit", "-q", "-m", "Use the selected assets"]);
+    const saved = await custody.seal({ ...stage, reviewedAssets: all, repositoryChanges: {
+      mode: "commit", commitSha: git(stage.workspace, ["rev-parse", "HEAD"]) } });
+    assert.equal(saved.changedPaths.length, batch.length);
+    const receipt = await custody.mergeCandidate({ operationId: "merge:pond", projectId, candidateId: saved.candidateId,
+      repositoryId: binding.repositoryId, repositoryGeneration: 1, commitSha: saved.commitSha, targetRef: binding.integrationRef,
+      expectedTargetCommit: binding.currentCommit, requestedAt: NOW }, async () => {});
+    assert.equal(receipt.status, "applied");
+    const nextTask = await custody.allocate({ projectId, workItemId: "task:play", agentId: "player",
+      attemptId: "play-run", fence: 1, git: { ...contract, baseCommit: (await custody.readProject(projectId)).currentCommit } });
+    await custody.activateAttempt(nextTask, async () => {});
+    assert.equal(git(nextTask.workspace, ["ls-files", "--", "inputs"]), "");
+    for (const item of batch) assert.deepEqual(await readFile(join(nextTask.workspace, item.binding.projectPath)), item.payload);
+
+    const texture = { ...model, format: "png" };
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await symlink(outside, join(workspace, "assets", "textures"), "junction");
+    await assert.rejects(install([{ ...texture, projectPath: reviewedProjectPath(texture) }]), /REVIEWED_ASSET_INPUT_CONFLICT/);
+    await assert.rejects(lstat(join(outside, texture.sha256 + ".png")), { code: "ENOENT" });
+    await link(file, join(root, "alias"));
+    await assert.rejects(install(), /REVIEWED_ASSET_INPUT_CONFLICT/);
+  } finally {
+    const suffix = relative(await realpath(tmpdir()), await realpath(root));
+    assert.ok(!isAbsolute(suffix) && /^orchestra-asset-pins-[^\\/]+$/u.test(suffix));
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 /** Exercise assignment, output sealing, retained-checkout handoff and native Git delivery through the production pool. */
 export async function verifyProjectGitPoolContract() {
   await verifySharedOutputSelection();
+  await verifyProjectAssetBindings();
 const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-git-pool-smoke-")));
 const outcomes = [];
 let ordinal = 0;
@@ -138,6 +239,10 @@ try {
   assert.equal(git(chainAttempt.workspace, ["rev-parse", "HEAD"]), first.candidate.commitSha);
   assert.notEqual(git(chainAttempt.workspace, ["branch", "--show-current"]), donorBranch, "the dependent Task works on its own branch");
   assert.equal(git(chainAttempt.workspace, ["show", "HEAD:work.txt"]), "work committed");
+  await custody.activateAttempt(chainAttempt, async () => {});
+  const inherited = await custody.seal({ ...chainAttempt, reviewedAssets: first.reviewedAssets });
+  assert.deepEqual(inherited.changedPaths, [], "an exact inherited asset requires no new commit");
+  assert.equal(git(chainAttempt.workspace, ["show", "HEAD:" + first.reviewedAssets[0].projectPath]), "fixture GLB");
   const reopened = await custody.allocate({ projectId: "project", workItemId: "task:work", agentId: "reopen-owner",
     attemptId: "reopen-attempt-1", fence: 99, git: chainGit, retainedWorkspace: first.lease.gitAttempt });
   assert.equal(reopened.workspace, first.lease.path, "a reopened dependency gets a fresh checkout at its own location");
@@ -339,6 +444,7 @@ try {
     const approvedModel = Buffer.from("fixture GLB");
     const reviewedAsset = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 2, reviewVersion: 9,
       purpose: "implementation", sha256: createHash("sha256").update(approvedModel).digest("hex") };
+    reviewedAsset.projectPath = reviewedProjectPath(reviewedAsset);
     const workItemId = "task:" + name;
     const managerTask = { assignedByAgentId: "manager", kind: "implementation", action: "work", artifactPolicy,
       summary: "Perform the exact provider-free smoke fixture", acceptanceCriteria: ["Fixture commit is captured"],
@@ -391,10 +497,13 @@ try {
         "the local writable owner can deliver directly to the existing project repository");
       assert.equal(git(lease.path, ["symbolic-ref", "--short", "HEAD"]), lease.gitAttempt.branch);
       assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig, "bridge must not alter fenced Git config");
-      assert.equal(git(lease.path, ["status", "--porcelain=v2", "--untracked-files=all"]), "", "bridge/output files stay excluded");
+      assert.equal(git(lease.path, ["status", "--porcelain=v2", "--untracked-files=all"]),
+        name === "work" ? "? " + reviewedAsset.projectPath : "", "only project assets are visible to Git");
       if (name === "work") {
         assert.ok(join(lease.path, reviewedAssetDirectory(reviewedAsset), "feedback.json").length < 260);
         assert.deepEqual(await readFile(join(lease.path, reviewedAssetDirectory(reviewedAsset), "model.glb")), approvedModel);
+        assert.deepEqual(await readFile(join(lease.path, reviewedAsset.projectPath)), approvedModel);
+        git(lease.path, ["add", "--", reviewedAsset.projectPath]);
         // ADR-076: each input copy has an ID-derived name that keeps its extension.
         assert.deepEqual(await readFile(join(lease.path, "inputs", encodeURIComponent(attachmentId), `brief-${"a".repeat(64)}.txt`)), attachmentBytes);
         assert.match(await readFile(join(lease.gitAttempt.gitCommonDirectory, "info", "exclude"), "utf8"), /^\/inputs\/$/mu);
@@ -523,6 +632,7 @@ try {
         await assert.rejects(lstat(join(lease.path, "output")), { code: "ENOENT" });
         assert.deepEqual(await readFile(join(lease.gitAttempt.gitCommonDirectory, "config")), initialConfig);
         await assert.rejects(lstat(join(lease.path, reviewedAssetDirectory(reviewedAsset))), { code: "ENOENT" });
+        await assert.rejects(lstat(join(lease.path, reviewedAsset.projectPath)), { code: "ENOENT" });
         assert.equal(manifest, undefined, "revoked queued Task cannot launch a provider");
         authorityCurrent = true;
       }
@@ -552,13 +662,13 @@ try {
       const outputRoot = await pool.workingOutputRoot(assignment.attemptId);
       const candidate = await custody.seal({ projectId: "project", workItemId, agentId: assignment.agentId,
         attemptId: assignment.attemptId, fence: assignment.fence, git: managerTask.git, workspace: lease.path,
-        ...(outputRoot === undefined ? {} : { allowedOutputRoot: outputRoot }) });
+        reviewedAssets: managerTask.reviewedAssets, ...(outputRoot === undefined ? {} : { allowedOutputRoot: outputRoot }) });
       assert.equal(candidate.commitSha, evidence.commitSha);
       if (outputRoot !== undefined) assert.equal(await realpath(join(lease.path, "output")), await realpath(outputRoot));
       outcomes.push({ check: name + ": production assign/provision/manifest/commit/evidence/capture/seal", passed: true,
         repositoryId: manifest.workspace.repository, branch: manifest.workspace.branch,
         base: manifest.workspace.baseSha, head: captured.head, artifactPolicy });
-      return { lease, candidate, outputRoot };
+      return { lease, candidate, outputRoot, reviewedAssets: managerTask.reviewedAssets };
     } finally { await executor.dispose(); }
   }
 } finally {

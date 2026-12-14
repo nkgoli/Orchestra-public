@@ -70,6 +70,19 @@ export async function verifyContract() {
         assert.ok(prompt.includes("/" + filename + " (SHA-256"));
         if (purpose === "revision") assert.ok(prompt.includes(recipe));
       }
+      if (purpose === "implementation") {
+        const projectPath = "assets/models/" + asset.sha256 + ".glb";
+        for (const oneShot of [false, true]) {
+          const productAsset = { ...asset, projectPath, ...(oneShot && { oneShot: true }) };
+          const assigned = { ...task, executionContract: { ...task.executionContract, reviewedAssets: [productAsset] } };
+          for (const limit of [1, undefined]) {
+            const prompt = taskPrompt("Codex", assigned, resolved, limit);
+            assert.ok(prompt.includes((oneShot ? "Verified One shot asset for private use" : "Approved asset") + " installed at " + projectPath));
+            assert.match(prompt, /implementation commit.*committed SHA-256.*feedback private/u);
+            if (oneShot) assert.doesNotMatch(prompt, /Approved asset installed/u);
+          }
+        }
+      }
       const studioTask = { ...task, executionContract: { ...task.executionContract, reviewedAssets: [{ ...asset, format: "studio" }] } };
       for (const limit of [1, undefined]) {
         const prompt = taskPrompt("Codex", studioTask, resolved, limit);

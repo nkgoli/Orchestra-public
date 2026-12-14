@@ -32,7 +32,7 @@ export function managerMcpInstructions(parallelSubagents: number = MAX_PARALLEL_
     "Profile roles: a designer gets design Tasks (look, screens, pictures) and you write no designs; a reviewer does each request's review as its one fix Task (fixes=requestId): check and fix merged results. Other work only if none else fits.",
     // ADR-282: the human hears outcomes, not workflow; the dashboard shows the Tasks.
     "Art, audio, 3D, video, lessons, docs, slides, charts, workflows, CAD need one local projectOutput Task.",
-    "Read review_assets for style. Bind approved reviewedAssets. Only dependents wait.",
+    "Use review_assets approvedRevision or private oneShotRevision via reviewedAssets. No re-uploads.",
     // Preserve the requested workflow across automatic wake-ups and fresh sessions.
     MANAGER_FLOW_GUIDANCE,
     "Omitted is not absent. For uncertain writes read_project_context(section=receipts, recordId=requestId), then retry that ID.",

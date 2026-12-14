@@ -34,6 +34,9 @@ export async function verifyContract() {
         assert.ok(!JSON.stringify(catalog).includes("managed Preview"));
         assert.equal(fixture.calls.length, 0);
         const first = await list({});
+        if (["3d-creation", "art-creation", "audio-creation"].includes(component)) {
+          assert.match(first.guidance, /approved .*private One shot files installed for this Task.*human review requirements.*re-upload/u);
+        }
         if (component === "3d-creation") assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
         else if (component === "studio-creation") assert.match(first.guidance, /lesson_create[\s\S]+workflow_create[\s\S]+cad_create/u);
         else if (component === "art-creation" || component === "audio-creation") {

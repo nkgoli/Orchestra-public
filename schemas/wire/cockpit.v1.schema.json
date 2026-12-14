@@ -4587,6 +4587,8 @@
         "purpose": { "type": "string", "enum": ["implementation", "revision"] },
         "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "reviewVersion": { "type": "integer", "minimum": 1 },
+        "oneShot": { "const": true },
+        "projectPath": { "type": "string", "pattern": "^assets/(?:models|textures|audio|video)/[a-f0-9]{64}[.](?:glb|png|jpg|jpeg|wav|ogg|mp4)$" },
         "format": { "type": "string", "enum": ["png", "jpg", "jpeg", "wav", "ogg", "mp4", "studio"] }
       },
       "additionalProperties": false,
@@ -4605,7 +4607,7 @@
         },
         "designSkill": { "type": "string", "enum": ["interface-design", "frontend-design", "impeccable"] },
         "reviewedAssets": {
-          "type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true,
+          "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
           "items": { "$ref": "#/definitions/ReviewedAssetPin" }
         },
         "helperProfileIds": {

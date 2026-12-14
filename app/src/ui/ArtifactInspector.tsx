@@ -2,7 +2,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReviewAnchor, ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewPoint, ReviewRevision, ReviewSelection } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
-import { RegisterAsset, ReviewPanel, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
+import { RegisterAsset, ReviewPanel, oneShotVersion, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
 import type { BoardDraft } from "./video-storyboard.js";
 import { fileKey } from "./AssetLibrary.js";
 
@@ -42,10 +42,13 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
   const [studioTitle, setStudioTitle] = useState("");
   const [retry, setRetry] = useState(0);
   const other = asset?.revisions.find(v => v.revision === compare);
-  const choices = library.assets.filter(a => kind === "model3d" && a.kind === "model3d" && a.id !== asset?.id && a.approvedRevision !== undefined);
-  const group = choices.filter(a => beside.includes(a.id)).map(a => ({
-    name: a.name, file: a.revisions.find(v => v.revision === a.approvedRevision)!,
-  }));
+  const local = asset && oneShotVersion(asset);
+  const choices = library.assets.flatMap(a => {
+    if (kind !== "model3d" || a.kind !== "model3d" || a.id === asset?.id) return [];
+    const version = a.revisions.find(v => v.revision === a.approvedRevision) ?? oneShotVersion(a);
+    return version ? [{ id: a.id, name: a.name, file: version, local: version.revision !== a.approvedRevision }] : [];
+  });
+  const group = choices.filter(a => beside.includes(a.id));
   const key = JSON.stringify([fileKey(file), other && fileKey(other), ...group.map(c => fileKey(c.file))]);
   const identity = JSON.stringify([asset?.id, "revision" in file && file.revision, fileKey(file)]);
   const [draft, setDraft] = useState<ReviewDraft>(() => drafts.get(identity) ?? { note: "" });
@@ -86,7 +89,8 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
           <select aria-label="Review version" value={subject.file.revision}
             onChange={e => open({ assetId: subject.asset.id, revision: Number(e.target.value) })}>
             {[...subject.asset.revisions].reverse().map(v => <option key={v.revision} value={v.revision}>
-              v{v.revision}{v.revision === subject.asset.approvedRevision ? " · Approved" : subject.asset.rejectedRevisions?.includes(v.revision) ? " · Rejected" : ""} · {new Date(v.createdAt).toLocaleDateString()}
+              v{v.revision}{v.revision === subject.asset.approvedRevision ? " · Approved" : subject.asset.rejectedRevisions?.includes(v.revision) ? " · Rejected" :
+                v.revision === local?.revision ? " · One shot · Available locally" : ""} · {new Date(v.createdAt).toLocaleDateString()}
             </option>)}
           </select>
           {subject.asset.revisions.length > 1 && <select aria-label="Compare versions" value={compare}
@@ -98,7 +102,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
         </>}
         {!!choices.length && <details className="ar-beside">
           <summary>Game context{beside.length > 0 && " (" + beside.length + ")"}</summary>
-          <div><small>Place up to 3 approved assets alongside this model at their original scale.</small>
+          <div><small>Place up to 3 {choices.some(a => a.local) ? "available" : "approved"} assets alongside this model at their original scale.</small>
             {choices.map(a => <label className="ar-check" key={a.id}>
               <input type="checkbox" checked={beside.includes(a.id)} disabled={!beside.includes(a.id) && beside.length >= 3}
                 onChange={() => {
@@ -106,7 +110,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
                   setFocus(undefined);
                   setBeside(ids => ids.includes(a.id) ? ids.filter(id => id !== a.id) : [...ids, a.id]);
                 }} />
-              {a.name} · v{a.approvedRevision}
+              {a.name} · v{a.file.revision}{a.local && " · One shot"}
             </label>)}
           </div>
         </details>}

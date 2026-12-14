@@ -1,8 +1,8 @@
 /** Deliver exact reviewed files into the assigned local checkout. Drafts and approved inputs have disjoint directories. */
-import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { link, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { validReviewedAssets, type ReviewedAssetBinding } from "../../domain/index.js";
+import { reviewedProjectPath, validReviewedAssets, type ReviewedAssetBinding } from "../../domain/index.js";
 import type { ReadReviewedAsset } from "../../ports/index.js";
 import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktree.js";
 
@@ -12,7 +12,9 @@ import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktre
  */
 export function reviewedAssetDirectory(asset: ReviewedAssetBinding): string {
   if (!validReviewedAssets([asset])) throw new Error("REVIEWED_ASSET_BINDING_INVALID");
-  const key = JSON.stringify([asset.assetId, asset.revision, asset.reviewVersion, asset.purpose, asset.sha256]);
+  // Project pins change feedback provenance. Keep historical directories unchanged for older input-only pins.
+  const key = JSON.stringify([asset.assetId, asset.revision, asset.reviewVersion, asset.purpose, asset.sha256,
+    ...(asset.projectPath === undefined ? [] : [asset.projectPath, asset.oneShot === true])]);
   return "inputs/reviewed/" + createHash("sha256").update(key).digest("hex").slice(0, 28);
 }
 
@@ -72,6 +74,69 @@ async function install(workspace: string, relative: string, files: ReadonlyMap<s
   }
 }
 
+/** Refuse case-only collisions even on a case-sensitive checkout that might later move to Windows. */
+async function projectChild(parent: string, name: string): Promise<string> {
+  if ((await readdir(parent)).some(item => item !== name && item.toLowerCase() === name.toLowerCase())) conflict();
+  return join(parent, name);
+}
+
+/** Validate the product copy independently. It cannot alias a reviewed input or another file. */
+async function verifyProjectFile(path: string, bytes: Uint8Array) {
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size !== bytes.length ||
+      await realpath(path) !== path || !(await readFile(path)).equals(bytes)) conflict();
+}
+
+/** Install one complete file without overwriting a local edit or exposing a partial asset to a sibling. */
+async function installProjectFile(root: string, path: string, bytes: Uint8Array) {
+  const parts = path.split("/");
+  const name = parts.pop()!;
+  let parent = root;
+  for (const part of parts) {
+    parent = await projectChild(parent, part);
+    await mkdir(parent).catch(error => { if (error.code !== "EEXIST") throw error; });
+    await directory(parent);
+  }
+  const target = await projectChild(parent, name);
+  const present = await lstat(target).catch(error => { if (error.code !== "ENOENT") throw error; return undefined; });
+  if (present) return verifyProjectFile(target, bytes);
+
+  // The temporary inode lives in the ignored input area. Link it exclusively, never
+  // rename over a competing writer, and remove only the temporary name we created.
+  const staging = join(root, "inputs", "reviewed");
+  await directory(staging);
+  const temporary = join(staging, ".asset-" + randomUUID());
+  const handle = await open(temporary, "wx", 0o600);
+  try {
+    await handle.writeFile(bytes);
+    await handle.sync();
+    await directory(parent);
+    await directory(staging);
+    await link(temporary, target).catch(error => { if (error.code !== "EEXIST") throw error; });
+  } finally {
+    await handle.close();
+    await directory(staging);
+    await unlink(temporary);
+  }
+  await directory(parent);
+  await verifyProjectFile(target, bytes);
+}
+
+// Concurrent preparations of the same content wait until the temporary hard link is gone.
+const installing = new Map<string, Promise<void>>();
+async function installProjectAsset(workspace: string, path: string, bytes: Uint8Array) {
+  const root = await realpath(workspace);
+  const key = join(root, path);
+  const active = installing.get(key);
+  if (active) {
+    await active;
+    return verifyProjectFile(key, bytes);
+  }
+  const write = installProjectFile(root, path, bytes);
+  installing.set(key, write);
+  try { await write; } finally { installing.delete(key); }
+}
+
 /** Map only fixed, validated formats to well-known input names, including legacy 3D assignments. */
 export function reviewedAssetFiles(asset: ReviewedAssetBinding): readonly [string, string?] {
   switch (asset.format) {
@@ -88,11 +153,16 @@ export function reviewedAssetFiles(asset: ReviewedAssetBinding): readonly [strin
 export async function materializeReviewedAssets(read: ReadReviewedAsset, input: {
   readonly projectId: string; readonly workspace: string; readonly gitWorktree?: BoundGitWorktree;
   readonly assets: readonly ReviewedAssetBinding[];
+  readonly validateProjectWrite?: () => Promise<void>;
 }): Promise<void> {
-  if (!validReviewedAssets(input.assets)) throw new Error("REVIEWED_ASSET_BINDING_INVALID");
+  if (!validReviewedAssets(input.assets) || input.assets.some(asset => asset.projectPath !== undefined &&
+      (!input.gitWorktree || !input.validateProjectWrite || asset.purpose !== "implementation" ||
+        reviewedProjectPath(asset) !== asset.projectPath))) throw new Error("REVIEWED_ASSET_BINDING_INVALID");
   await excludeWorktreePaths(input.workspace, ["/inputs/"], input.gitWorktree);
+  // The service verifies each submitted bundle once per checkout preparation. Never reuse on retry.
+  const batch = {};
   for (const binding of input.assets) {
-    const { model, recipe, feedback } = await read(input.projectId, binding);
+    const { model, recipe, feedback } = await read(input.projectId, binding, batch);
     if (createHash("sha256").update(model).digest("hex") !== binding.sha256) throw new Error("REVIEWED_ASSET_CHANGED");
     const [name, recipeName] = reviewedAssetFiles(binding);
     const files = new Map<string, Uint8Array>([[name, model], ["feedback.json", Buffer.from(feedback)]]);
@@ -102,13 +172,17 @@ export async function materializeReviewedAssets(read: ReadReviewedAsset, input: 
       files.set(recipeName, Buffer.from(recipe));
     }
     await install(input.workspace, reviewedAssetDirectory(binding), files);
+    if (binding.projectPath !== undefined) {
+      await input.validateProjectWrite!();
+      await installProjectAsset(input.workspace, binding.projectPath, model);
+    }
   }
 }
 
 /** Only approved implementation pins can become video layers. Never take names or paths from a model. */
 export function reviewedVideoInputs(workspace: string, assets: readonly ReviewedAssetBinding[]) {
   return assets.flatMap(asset => {
-    if (asset.purpose !== "implementation" || asset.format === "mp4" || asset.format === "studio") return [];
+    if (asset.oneShot || asset.purpose !== "implementation" || asset.format === "mp4" || asset.format === "studio") return [];
     const { assetId, revision, sha256 } = asset;
     return [{ assetId, revision, sha256, format: asset.format ?? "glb" as const,
       path: join(workspace, reviewedAssetDirectory(asset), reviewedAssetFiles(asset)[0]) }];

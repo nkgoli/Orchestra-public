@@ -26,7 +26,7 @@ import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply,
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
 import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
-import { ArtifactReviewService, readArtifactReviews, reviewedAssetInput, reviewFailure } from "../../application/index.js";
+import { ArtifactReviewService, availableReviewAssets, readArtifactReviews, reviewedAssetInput, reviewFailure } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
@@ -2368,10 +2368,11 @@ export async function startSidecar(
           });
         },
         projectInputAttachments,
-        readReviewedAsset: async (projectId, pin) => {
+        readReviewedAsset: async (projectId, pin, batch) => {
           if (!artifactReviews) throw new Error("REVIEWED_ASSET_STORE_UNAVAILABLE");
+          await assertCurrentAssetUse(projectId, [pin]);
           const snapshot = await readArtifactReviews(events, TENANT_ID, projectId, pin.reviewVersion);
-          return reviewedAssetInput(snapshot, pin, source => artifactReviews.file(projectId, source),
+          return reviewedAssetInput(snapshot, pin, source => artifactReviews.file(projectId, source, batch),
             (source, path) => projectOutputFiles.read(projectId, path, undefined, source));
         },
         agentBridgeEndpoint: () => {
@@ -4109,6 +4110,11 @@ export async function startSidecar(
   const artifactReviews = projectOutputs === undefined || outputCustody === undefined ? undefined : new ArtifactReviewService({
     tenantId: TENANT_ID, events, clock: { now }, ids: { nextId: () => randomUUID() },
     outputs: projectOutputs, manifests: outputCustody,
+    manualReviewIds: async projectId => {
+      if (!managerJiraCommands) throw new Error("ARTIFACT_REVIEW_SYNC_UNAVAILABLE");
+      return new Set((await managerJiraCommands.automatedWorkGroups({ tenantId: TENANT_ID, projectId }))
+        .flatMap(group => group.manualWorkItemIds));
+    },
     digest: value => createHash("sha256").update(value).digest("hex"),
     tasks: async projectId => (await readManagerTaskSources(projectId, false)).map(source => source.state),
     async readFile(projectId, root, source) {
@@ -4123,6 +4129,33 @@ export async function startSidecar(
       }
     },
   });
+  /** Coalesce settlement and recovery. No workspace I/O, human decisions or blocking of the UI on startup. */
+  const syncProjectAssets = async (projectId: string) => {
+    if (!artifactReviews || closing) return;
+    let changed = false;
+    try {
+      await artifactReviews.syncOutputs(projectId, () => { changed = true; });
+    } catch (error) {
+      await recordDiagnostic(options.diagnostics, { severity: "warning", code: "ARTIFACT_OUTPUT_SYNC_FAILED",
+        subsystem: "runtime", stage: "artifacts:register", projectId, outcome: "failed", reasonCode: safeReasonCode(error) });
+    } finally {
+      if (changed) projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } });
+    }
+  };
+  async function effectiveAssets<T extends import("../../application/index.js").ReviewedAssetSnapshot>(projectId: string, snapshot: T) {
+    if (!snapshot.assets.some(item => item.revisions.at(-1)?.verifiedOutput)) return snapshot;
+    const mode = await readPhaseMode(projectId);
+    return availableReviewAssets(snapshot, mode, mode === "oneShot" ? await projectPlanCommands.read(TENANT_ID, projectId) : undefined);
+  }
+  async function assertCurrentAssetUse(projectId: string, pins: readonly import("../../domain/index.js").ReviewedAssetBinding[]) {
+    if (!pins.some(pin => pin.oneShot)) return;
+    const current = await effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
+    for (const pin of pins) {
+      if (!pin.oneShot) continue;
+      const asset = current.assets.find(item => item.id === pin.assetId);
+      if (!asset || (asset.approvedRevision ?? asset.oneShotRevision) !== pin.revision) throw new Error("REVIEWED_ASSET_APPROVAL_REQUIRED");
+    }
+  }
   /** Rebuild bounded context from owned records for activation and continuation. */
   async function refreshTaskContext(
     task: import("../../ports/index.js").ManagedWorkTaskContext,
@@ -5429,7 +5462,9 @@ export async function startSidecar(
           }
         },
       });
-      return lifecycle.reconcile(TENANT_ID, project.id, project.team.manager.id, submittedWorkItemId);
+      const settled = await lifecycle.reconcile(TENANT_ID, project.id, project.team.manager.id, submittedWorkItemId);
+      if (artifactReviews) void settlementQueue.queue(project.id, () => syncProjectAssets(project.id), "artifact-outputs");
+      return settled;
     });
     managedSettlementRuns.set(project.id, run);
     void run.finally(() => { if (managedSettlementRuns.get(project.id) === run) managedSettlementRuns.delete(project.id); }).catch(() => undefined);
@@ -5727,7 +5762,11 @@ export async function startSidecar(
     diagrams: projectDiagrams,
     // ADR-360: the Agent's design tools; ADR-389: subagents read and write designs through the bridge.
     designs: projectDesigns,
-    reviewedAssets: projectId => readArtifactReviews(events, TENANT_ID, projectId),
+    reviewedAssets: async projectId => {
+      // A Manager can ask for the files immediately on a settlement wake, before the background queue drains.
+      await syncProjectAssets(projectId);
+      return effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
+    },
     // ADR-420: the files the human gave the project, which a Task may cite by artifact path.
     projectInputIds: async (projectId) => new Set((await projectInputsOf(projectId)).map(({ attachmentId }) => attachmentId)),
     // ADR-311 traces: the Agent's plan commands and refused phase work, keyed by its turn.
@@ -10953,7 +10992,11 @@ export async function startSidecar(
         },
       });
       if (artifactReviews !== undefined) registerArtifactReviewRoutes(instance, {
-        reviews: artifactReviews,
+        reviews: {
+          library: async projectId => effectiveAssets(projectId, await artifactReviews.library(projectId)),
+          save: artifactReviews.save.bind(artifactReviews),
+          file: artifactReviews.file.bind(artifactReviews),
+        },
         authorize: async (subject, projectId) => subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID &&
           hasProject(await loadRegistry(), projectId),
         changed: projectId => projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } }),
@@ -12215,8 +12258,11 @@ export async function startSidecar(
         projectWorkspaces === undefined ? undefined : {
           prepareSubmission: async ({ packet, workspace, fence, git, validate, repositoryChanges }) => {
             const outputRoot = await workWorkingOutputRoot?.(packet.task.scope.projectId, packet.attemptId);
+            const reviewedAssets = (packet.task.executionContract ?? packet.task.managerTask)?.reviewedAssets;
+            if (reviewedAssets) await assertCurrentAssetUse(packet.task.scope.projectId, reviewedAssets);
             return projectWorkspaces.prepareSubmission({
               ...(repositoryChanges === undefined ? {} : { repositoryChanges }),
+              ...(reviewedAssets === undefined ? {} : { reviewedAssets }),
               projectId: packet.task.scope.projectId, workItemId: packet.task.workItemId,
               agentId: packet.agentId, attemptId: packet.attemptId, fence, git, workspace, validate,
               ...(outputRoot === undefined ? {} : { allowedOutputRoot: outputRoot }),

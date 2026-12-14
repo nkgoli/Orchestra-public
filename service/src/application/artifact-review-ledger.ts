@@ -6,6 +6,7 @@ import type { EventStorePort } from "../ports/index.js";
 
 export const REVIEW_AGGREGATE = "project_artifact_review";
 export const REVIEW_SCHEMA = "orchestra.artifactReview.recorded.v1";
+export const OUTPUT_REGISTRAR = { kind: "service", id: "orchestra-output-registration" } as const;
 
 /** Stable failures deliberately exclude filenames, feedback and raw parser errors. */
 export function reviewFailure(code: string, statusCode = 409): never {
@@ -162,7 +163,7 @@ export function selectedRevision(assets: ReadonlyMap<string, ReviewAsset>, pair:
   return { asset, revision };
 }
 
-export type Registration = Pick<ReviewRevision, "sha256" | "thumbnail" | "recipe"> & { readonly id: string };
+export type Registration = Pick<ReviewRevision, "sha256" | "thumbnail" | "recipe" | "verifiedOutput"> & { readonly id: string };
 
 /** Apply a single delta to a request-local index. The aggregate's version fences a batch of approvals atomically. */
 export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCommand, createdAt: string, registration?: Registration): void {
@@ -188,7 +189,9 @@ export function applyReview(assets: Map<string, ReviewAsset>, command: ReviewCom
     }
     case "restore": {
       const { asset, revision } = selectedRevision(assets, command);
-      const next = { ...revision, revision: asset.revisions.length + 1, createdAt };
+      // Restoring an old revision is a human draft, even when it copies an automatically registered source.
+      const { verifiedOutput: _origin, ...restored } = revision;
+      const next = { ...restored, revision: asset.revisions.length + 1, createdAt };
       assets.set(asset.id, { ...asset, revisions: [...asset.revisions, next] });
       break;
     }
@@ -226,11 +229,17 @@ function replay(assets: Map<string, ReviewAsset>, event: CommittedDomainEvent) {
   const payload = event.payload;
   const command = parseReviewCommand(JSON.parse(String(payload.command)));
   if (event.aggregate.sequence !== command.expectedVersion + 1) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
+  // Only this service actor can record verified deliveries. Neither a client field nor a
+  // registration event can grant approval, and service decisions cannot enter the ledger.
+  const automatic = event.actor.kind === OUTPUT_REGISTRAR.kind && event.actor.id === OUTPUT_REGISTRAR.id;
+  if (event.actor.kind !== "human" && (!automatic || (command.action !== "register" && command.action !== "revise") ||
+      reviewKind(command.source.path) === "studio")) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
   if (command.action === "register" || command.action === "revise") {
     const data = record(payload.registration);
     if (typeof data.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(data.sha256)) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
+    if (data.verifiedOutput !== undefined && (!automatic || data.verifiedOutput !== true)) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
     applyReview(assets, command, event.occurredAt, {
-      id: id(data.id), sha256: data.sha256,
+      id: id(data.id), sha256: data.sha256, ...(data.verifiedOutput === true && { verifiedOutput: true as const }),
       ...(data.thumbnail !== undefined && { thumbnail: reviewPath(data.thumbnail) ? data.thumbnail : invalid() }),
       ...(data.recipe !== undefined && { recipe: reviewPath(data.recipe) ? data.recipe : invalid() }),
     });
@@ -250,7 +259,7 @@ export async function readArtifactReviews(events: EventStorePort, tenantId: stri
   try {
     for (const [index, event] of history.entries()) {
       if (event.schema !== REVIEW_SCHEMA || event.aggregate.sequence !== index + 1 || event.projectFeed?.projectId !== projectId ||
-        event.tenantId !== tenantId || event.aggregate.id !== projectId || event.actor.kind !== "human") reviewFailure("ARTIFACT_REVIEW_DAMAGED");
+        event.tenantId !== tenantId || event.aggregate.id !== projectId) reviewFailure("ARTIFACT_REVIEW_DAMAGED");
       style = replay(assets, event) ?? style;
     }
   } catch { reviewFailure("ARTIFACT_REVIEW_DAMAGED"); }

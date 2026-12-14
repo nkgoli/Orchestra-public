@@ -78,6 +78,8 @@
 .ar-form .ar-row button { flex: auto; font-size: 13px; }
 .ar-use { padding-top: 14px; border-top: 1px solid var(--o-line); }
 .ar-use strong { color: var(--ar-green); }
+.ar-tile .ar-local-use, .ar-use .ar-local-use b { color: var(--o-accent-strong); font-weight: 600; }
+.ar-use .ar-local-use { display: grid; gap: 4px; padding: 10px 12px; line-height: 1.45; border-radius: 8px; background: var(--ar-tint); }
 .ar-note { padding-bottom: 14px; border-bottom: 1px solid var(--o-line); }
 .ar-note p { margin-top: 6px; white-space: pre-wrap; }
 .ar-workspace .ar-form :is(button.ar-anchor,button.ar-link) { padding: 0; min-height: 26px; color: var(--o-accent); border: none; text-align: left; font-size: 13px; }

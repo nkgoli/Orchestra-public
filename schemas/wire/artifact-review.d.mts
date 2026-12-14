@@ -30,6 +30,8 @@ export interface ReviewCandidate extends ReviewSource {
   readonly recipe?: string;
 }
 export interface ReviewRevision extends ReviewSource {
+  /** Digest-checked final Task Output. This is not a human decision. */
+  readonly verifiedOutput?: true;
   readonly revision: number;
   readonly sha256: string;
   readonly createdAt: string;
@@ -44,6 +46,8 @@ export interface ReviewFeedback {
   readonly createdAt: string;
 }
 export interface ReviewAsset {
+  /** Computed for the current mode and review policy, never part of approval history. */
+  readonly oneShotRevision?: number;
   readonly id: string;
   readonly name: string;
   readonly kind: ReviewKind;

@@ -1,16 +1,61 @@
 /** Match explicit Manager asset selections to project-local immutable review records, never to a title or a moving Output head. */
-import type { ReviewLibrary } from "@orchestra/schemas/wire";
-import { reviewedMediaFormats, validReviewedAssets, type ReviewedAssetBinding } from "../domain/index.js";
+import type { ReviewAsset, ReviewLibrary } from "@orchestra/schemas/wire";
+import { reviewedMediaFormats, reviewedProjectPath, validReviewedAssets, type ProjectPlanState, type TaskGitContract, type ReviewedAssetBinding } from "../domain/index.js";
 import { reviewKind } from "./artifact-review-ledger.js";
 import { managerToolFailure, managerToolObject } from "./manager-mcp-commands.js";
 
 export type ReviewedAssetSnapshot = Pick<ReviewLibrary, "version" | "assets" | "style">;
-type Assignment = { readonly artifactPolicy?: string; readonly action: string; readonly kind: string; readonly remoteExecution?: unknown };
+type Assignment = { readonly artifactPolicy?: string; readonly action: string; readonly kind: string; readonly remoteExecution?: unknown; readonly git?: TaskGitContract };
+
+/** Private use is never an approval. Keep the existing human choice through subsequent drafts. */
+export function verifiedRevision(asset: ReviewAsset): number | undefined {
+  const latest = asset.revisions.at(-1);
+  if (!latest?.verifiedOutput || asset.kind === "studio" || asset.approvedRevision !== undefined ||
+      asset.rejectedRevisions?.length || asset.feedback.length) return undefined;
+  return latest.revision;
+}
+
+// Legacy plans carry asset decisions as prose. These checks can only withhold convenience, never grant approval.
+const assetTerms = /\b(?:assets?|artwork|media|models?|materials?|textures?|sounds?|music|audio|images?|videos?|sprites?|illustrations?|revisions?)\b/iu;
+const decisionTerms = /\b(?:approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait)\b/iu;
+function holdsAssets(plan: ProjectPlanState | undefined) {
+  if (!plan) return false;
+  const hold = (text: string) => decisionTerms.test(text) && assetTerms.test(text);
+  return plan.guardrails.some(hold) || plan.decisions.some(d => d.by === "human" && !d.byDefault && hold(d.text)) ||
+    plan.stages.some(stage => !stage.completion && (stage.explicitReview || stage.tasks.some(task =>
+      task.owner === "you" && !task.done && assetTerms.test(task.title + " " + task.doneWhen))));
+}
+
+/** Both the Manager and desktop see the same effective, revocable permission for local use. */
+export function availableReviewAssets<T extends ReviewedAssetSnapshot>(snapshot: T, mode: string | undefined, plan?: ProjectPlanState): T {
+  const automatic = mode === "oneShot" && !holdsAssets(plan);
+  return { ...snapshot, assets: snapshot.assets.map(({ oneShotRevision: _old, ...asset }) => {
+    const revision = automatic && verifiedRevision(asset);
+    return revision ? { ...asset, oneShotRevision: revision } : asset;
+  }) };
+}
+
+function canInstall(task: Assignment): boolean {
+  return task.action === "work" && task.artifactPolicy === "workspaceChanges" && task.remoteExecution === undefined &&
+    task.git?.operation === "work" && task.git.targetRef === undefined && task.git.historyPolicy !== "rewrite";
+}
+
+/** Only an explicitly named producer can supply implicit files. A Manager's narrower selection wins. */
+export function dependencyAssets(snapshot: ReviewedAssetSnapshot, task: Assignment & { readonly taskDependencyWorkItemIds?: readonly string[] }) {
+  const ids = new Set(task.taskDependencyWorkItemIds);
+  if (!ids.size || !canInstall(task) || task.kind !== "implementation") return [];
+  return snapshot.assets.flatMap(asset => {
+    const revision = asset.approvedRevision ?? asset.oneShotRevision;
+    const source = asset.revisions.find(item => item.revision === revision);
+    return source && asset.kind !== "studio" && ids.has(source.workItemId)
+      ? [{ assetId: asset.id, revision: source.revision }] : [];
+  });
+}
 
 const unavailable = () => managerToolFailure("MANAGER_TOOL_ASSET_NOT_FOUND", 404,
   "Read review_assets for the current project. Name an exact assetId and revision in this project.");
 const invalid = () => managerToolFailure("MANAGER_TOOL_ASSET_SELECTION_INVALID", 400,
-  "Use one to sixteen distinct review_assets entries per local assignment. Editing an existing draft requires a design Task with projectOutput and purpose revision. Nothing was filed.");
+  "Use up to 64 distinct review_assets entries for project files or 16 for other local assignments. Editing an existing draft requires a design Task with projectOutput and purpose revision. Nothing was filed.");
 
 /** Use the sealed path only to select a known file format. Never copy a path from an agent into the workspace. */
 export function reviewedFormat(path: string): ReviewedAssetBinding["format"] {
@@ -25,7 +70,7 @@ export function reviewedFormat(path: string): ReviewedAssetBinding["format"] {
 /** Parse the explicit Manager selection once, on a new delegation. Do not trust supplied digests or approval flags. */
 export function pinReviewedAssets(snapshot: ReviewedAssetSnapshot, assignment: Assignment, args: Record<string, unknown>): ReviewedAssetBinding[] {
   const selection = args.reviewedAssets;
-  if (!Array.isArray(selection) || !selection.length || selection.length > 16 || assignment.action !== "work" ||
+  if (!Array.isArray(selection) || !selection.length || selection.length > 64 || assignment.action !== "work" ||
       assignment.remoteExecution !== undefined || args.remoteExecution !== undefined ||
       !["projectOutput", "workspaceChanges"].includes(assignment.artifactPolicy ?? "")) throw invalid();
   const bindings = selection.map(raw => {
@@ -38,12 +83,15 @@ export function pinReviewedAssets(snapshot: ReviewedAssetSnapshot, assignment: A
     const asset = snapshot.assets.find(item => item.id === entry.assetId);
     const revision = asset?.revisions.find(item => item.revision === entry.revision);
     if (!asset || !revision) throw unavailable();
-    if (purpose === "implementation" && asset.approvedRevision !== revision.revision) {
+    const format = reviewedFormat(revision.path);
+    const projectPath = purpose === "implementation" && canInstall(assignment) && !args.publishToProject
+      ? reviewedProjectPath({ ...revision, ...(format && { format }) }) : undefined;
+    const oneShot = purpose === "implementation" && asset.approvedRevision !== revision.revision;
+    if (oneShot && (!projectPath || asset.oneShotRevision !== revision.revision || verifiedRevision(asset) !== revision.revision)) {
       throw managerToolFailure("MANAGER_TOOL_ASSET_APPROVAL_REQUIRED", 409,
         `Asset ${asset.id} v${revision.revision} is not approved for implementation. No Tasks were filed. Show the human the asset in Design. Wait for approval, then read review_assets and file with a new requestId. File independent work separately. Never substitute a draft.`);
     }
-    const format = reviewedFormat(revision.path);
-    return { assetId: asset.id, revision: revision.revision, ...(format && { format }), sha256: revision.sha256, purpose,
+    return { ...(projectPath && { projectPath }), ...(oneShot && { oneShot: true as const }), assetId: asset.id, revision: revision.revision, ...(format && { format }), sha256: revision.sha256, purpose,
       reviewVersion: snapshot.version } satisfies ReviewedAssetBinding;
   });
   if (!validReviewedAssets(bindings)) throw invalid();
@@ -57,13 +105,15 @@ export function reviewedAssetDetails(snapshot: ReviewedAssetSnapshot, args: Reco
     return { version: snapshot.version, ...(snapshot.style && { style: snapshot.style }), assets: snapshot.assets.map(asset => ({
       assetId: asset.id, name: asset.name, category: asset.category, kind: asset.kind,
       ...(asset.rejectedRevisions?.length && { rejectedRevisions: asset.rejectedRevisions }),
+      ...(asset.oneShotRevision && { oneShotRevision: asset.oneShotRevision }),
       latestRevision: asset.revisions.at(-1)?.revision, approvedRevision: asset.approvedRevision ?? null,
-    })), guidance: "Only approvedRevision may be bound for implementation. A newer draft never replaces it. Read a named revision for human feedback. Use reviewedAssets on delegate_work." };
+    })), guidance: "Bind approvedRevision or, only for private local implementation, oneShotRevision via reviewedAssets. Orchestra installs these files in assets/ for the owner to commit. Never ask for ZIPs or re-uploads of saved Output. Other revisions require review in Assets." };
   }
   const asset = snapshot.assets.find(item => item.id === args.assetId);
   const revision = args.revision === undefined ? asset?.revisions.at(-1) : asset?.revisions.find(item => item.revision === args.revision);
   if (!asset || !revision) throw unavailable();
   return { ...(snapshot.style && { style: snapshot.style }), assetId: asset.id, name: asset.name, kind: asset.kind, category: asset.category, revision: revision.revision,
+    ...(asset.oneShotRevision && { oneShotRevision: asset.oneShotRevision }),
     approvedRevision: asset.approvedRevision ?? null, approved: revision.revision === asset.approvedRevision,
     ...(asset.rejectedRevisions?.includes(revision.revision) && { rejected: true }),
     editableRecipe: asset.kind === "studio" || !!revision.recipe, sha256: revision.sha256, workItemId: revision.workItemId,
