@@ -148,6 +148,53 @@ export async function verifyJourneyOverview(): Promise<void> {
     }
   }, fixtures);
 
+  await assertUICase("UI-157: jokes rotate without repeats, pause independently and sleep with the window", async () => {
+    const { render } = mount(project());
+    const joke = () => container.querySelector(".journey-joke span")?.textContent;
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await render({});
+      const first = joke();
+      expect(first).toBeTruthy();
+      expect(container.querySelector(".journey-overview__activity")?.textContent).toBe("In progress");
+      expect(container.querySelector('[role="status"] .journey-joke')).toBeNull();
+      advance(6_000);
+      await render({ input: project(3) });
+      expect(joke()).toBe(first);
+      advance(6_000);
+      expect(joke()).not.toBe(first);
+      const second = joke();
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Pause jokes"]')!.click());
+      advance(24_000);
+      expect(joke()).toBe(second);
+      expect(pulseMoving()).toBe("true");
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Resume jokes"]')!.click());
+      hidden.mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      advance(24_000);
+      expect(joke()).toBe(second);
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      const seen = new Set([first, second]);
+      for (let i = 2; i < 60; i++) {
+        advance(12_000);
+        expect(joke()).toBeTruthy();
+        seen.add(joke());
+      }
+      expect(seen.size).toBe(60);
+      advance(12_000);
+      expect(joke()).toBe(first);
+      await render({ input: project(3, "running", { paused: true }) });
+      expect(joke()).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  }, fixtures);
+
   await assertUICase("PM-125: animation follows the current tool and ignores stale observations", async () => {
     const input = project();
     const { render } = mount(input);
@@ -169,6 +216,9 @@ export async function verifyJourneyOverview(): Promise<void> {
     await show(reading);
     const current = canvas();
     expect(current?.dataset.motion).toBe("tools");
+    expect(container.querySelector(".journey-overview__activity")?.textContent).toBe("Using tools");
+    const joke = container.querySelector(".journey-joke span");
+    expect(joke?.textContent).toBeTruthy();
     expect(pulseMoving()).toBe("true");
     const dialogue = container.querySelector('.journey-dialogue[data-speaking="true"] [role="status"]')!;
     expect(dialogue.querySelector("strong")?.textContent).toContain("Pixel");
@@ -177,6 +227,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     await show(reading, "2026-12-10T11:00:00Z");
     expect(canvas()).toBe(current);
     expect(canvas()?.dataset.motion).toBe("active");
+    expect(container.querySelector(".journey-joke span")).toBe(joke);
     const owner = "a.sub-aaaaaaaaaaaa";
     await show({ ...reading, executionAgentId: owner, control: { ...turn.control, agentId: owner } });
     expect(canvas()?.dataset.motion).toBe("active");
@@ -184,6 +235,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(pulseMoving()).toBe("false");
     expect(canvas()?.dataset.motion).toBe("rest");
     expect(container.textContent).toContain("Waiting for approval");
+    expect(container.querySelector(".journey-joke")).toBeNull();
     await show({ ...task, wait: { kind: "USER_INPUT", reason: "Choose a color" } });
     expect(canvas()?.dataset.motion).toBe("rest");
     const inactive: AgentActivityTask[] = [
@@ -193,6 +245,7 @@ export async function verifyJourneyOverview(): Promise<void> {
     ];
     for (const row of inactive) {
       await show(row);
+      expect(container.querySelector(".journey-joke")).toBeNull();
       expect(pulseMoving()).toBe("false");
       expect(canvas()).toBeNull();
     }

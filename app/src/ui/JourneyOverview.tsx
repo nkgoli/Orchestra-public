@@ -8,6 +8,7 @@ import { taskStatus } from "./task-execution.js";
 import { journeyActivity } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
+import { JourneyJoke } from "./JourneyJoke.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
 import "./journey-overview.css";
@@ -151,6 +152,7 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
             {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
               : working ? "In progress" : queued.length ? "Queued" : "Current status"}
           </div>
+          <JourneyJoke active={working && !error && !disconnected} animate={animate} />
           {picker}
         </div>
         <JourneyDialogue picture={picture} speaker={speaker}>
