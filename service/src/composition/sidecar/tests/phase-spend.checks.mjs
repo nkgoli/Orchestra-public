@@ -11,7 +11,8 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 
 /** Verify the composed path from the Agent's measured turns to the dashboard and the phase review. */
 export async function verifyContract() {
-  await assertContractCase("ADR-352/PM-107/UI-157: the Agent's measured turns reach the phase and profile views and the phase review's spend and forecast", { timeout: 30000 }, async t => {
+  /** Exercise the real submission and projection routes with only the model and project work replaced. */
+  async function phaseFixture(t) {
     const root = await mkdtemp(join(tmpdir(), "orchestra-phase-spend-"));
     let context;
     const runtime = await startSidecar({ dataRoot: root, diagnostics: new FakeOperationalDiagnostics(), workExecutorFactory: async input => {
@@ -44,17 +45,66 @@ export async function verifyContract() {
       assert.equal(response.status, 200, await response.clone().text());
       return response.json();
     };
-    const plan = async () => {
+    const load = async () => {
       const response = await fetch(`${base}/client/cockpit?projectId=spend`, { headers });
       assert.equal(response.status, 200);
-      return parseCockpitProjection((await response.json()).projection).workHierarchy.plan;
+      return parseCockpitProjection((await response.json()).projection);
     };
+    const plan = async () => (await load()).workHierarchy.plan;
     let turn = 0;
     /** One of the Agent's measured model requests, as its runtime reports it. */
     const agentTurn = (totalTokens, costUsd) => context.captureUsage({ provider: "codex", model: "gpt-6", turnId: `turn-${++turn}`,
       binding: { tenantId: "local", projectId: "spend", taskId: "manager:lead", attemptId: "manager:plan", workReceiptId: "receipt:plan" },
       raw: { inputTokens: totalTokens - 100, outputTokens: 100, cacheReadTokens: 0, costUsd, costProvenance: "providerReported" } });
 
+    return { tool, load, plan, agentTurn, headers, base };
+  }
+
+  await assertContractCase("PM-104/UI-157: the saved mode controls submission and an existing review continues on a switch to One shot", { timeout: 30000 }, async t => {
+    const { tool, load, plan, headers, base } = await phaseFixture(t);
+    const plans = new FakeProjectPlanFactory();
+    const post = async (content, journeyMode) => {
+      const state = await load();
+      const response = await fetch(`${base}/phase3/channels/${state.selectedChannelId}/messages`, { method: "POST", headers,
+        body: JSON.stringify({ projectId: "spend", expectedVersion: state.selectedChannelVersion, content, journeyMode,
+          idempotencyKey: "mode-" + state.selectedChannelVersion }) });
+      assert.equal(response.status, 202, await response.text());
+    };
+    await post("Build a private game.", "oneShot");
+    const ops = plans.gamePlanOps().filter(op => op.owner !== "you")
+      .map(op => op.id === "features" ? { ...op, gate: "human" } : op);
+    await tool("plan_edit", { expectedVersion: 0, ops });
+    const submit = async stageId => {
+      const before = await plan();
+      const criteria = before.phases.find(phase => phase.id === stageId).doneWhen.map(criterion => ({ criterion, met: true, note: "" }));
+      return tool("submit_stage", { expectedVersion: before.version, ...plans.stageSubmission({ stageId, criteria }) });
+    };
+    const planning = await submit("phase-0");
+    assert.equal(planning.action, "stageApproved", JSON.stringify(planning).slice(0, 450));
+    assert.equal(planning.plan.activeStageId, "mechanics");
+    assert.equal((await plan()).review, undefined);
+    await post("Wait for my review.", "guided");
+    await submit("mechanics");
+    const waiting = await load();
+    assert.equal(waiting.workHierarchy.plan.review.stageId, "mechanics");
+    assert.equal(waiting.humanWaitDefaults?.some(entry => entry.kind === "review") ?? false, false);
+    await post("Continue and keep the pond calm.", "oneShot");
+    // The human message does not wait for the background decision.
+    let next = await plan();
+    for (let i = 0; next.review && i < 100; i++) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      next = await plan();
+    }
+    assert.equal(next.review, undefined);
+    assert.equal(next.phases.find(stage => stage.id === "features").status, "active");
+    await submit("features");
+    const required = await load();
+    assert.equal(required.workHierarchy.plan.review.stageId, "features");
+    assert.equal(required.humanWaitDefaults?.some(entry => entry.kind === "review") ?? false, false);
+  });
+
+  await assertContractCase("ADR-352/PM-107/UI-157: the Agent's measured turns reach the phase and profile views and the phase review's spend and forecast", { timeout: 30000 }, async t => {
+    const { tool, plan, agentTurn, headers, base } = await phaseFixture(t);
     // Phase 0: the Agent drafts a plan whose next phases plan tasks, measures one turn and submits it; the human approves.
     const plans = new FakeProjectPlanFactory();
     await tool("plan_edit", { expectedVersion: 0, ops: plans.gamePlanOps([

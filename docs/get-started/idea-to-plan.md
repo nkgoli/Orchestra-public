@@ -7,13 +7,15 @@ Choose **File → New project**, describe what you want and check the suggested 
 | Mode | What happens after you send the brief |
 | --- | --- |
 | **Guided** (default) | Review the mind map, shape the design and approve the plan. Choose when to continue. Phase reviews wait for your decision. |
-| **One shot** | The Manager maps the idea, creates the design and plan, and works toward a verified private result. It makes routine choices and follows the existing approval rules. |
+| **One shot** | The Manager maps your idea, designs it, plans the work and checks the private result. Routine phases, including the initial plan, continue immediately without an approval prompt or countdown. |
 
 A game starts with art direction and a gameplay scene. Video projects use a storyboard and shot list. A 3D model uses a concept sheet and materials. Research starts with the question and sources. Apps and websites offer screen templates. The walkthrough below follows a Guided app.
 
 ## Follow work and give feedback
 
-Open **Progress** to see the current activity, saved stages and team. Select **Watch me work** to open Project Chat. For a phase review, choose **Feedback and approval**. For other requests, choose **Review in Chat**. A timed decision shows its deadline.
+Open **Progress** to see the current activity, saved stages and team. Select **Watch me work** to open Project Chat. Answer questions directly on **Progress** or the current Guided step. Pick an option and add an optional note, or type your own answer. Select **Send answer** to confirm or **Skip** to continue without answering. For a Task that asks you to choose, pick an option and select **Submit choice**. A timed decision shows its deadline.
+
+You can give feedback at any time. To review a phase that needs your decision, choose **Feedback and approval**. Other requests open with **Review in Chat**.
 
 **One shot** stays on after feedback. When the next phase or another round starts, Orchestra returns from Project Chat to **Progress**. If you have an unsent message, another decision to make, or a different view open, you can stay there and reopen **Progress** when ready.
 
@@ -21,12 +23,12 @@ When the plan is complete, you can ask for a new phase in Chat. For example, "Ad
 
 Under **Project stages**, the gold marker shows the current stage. **Saved** means the stage has a saved artifact. **Approved** means the plan was accepted. Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
 
-The scene moves during active work. A question or approval brings it to rest. Only the stage list and work updates show what’s finished. To change the animation for this project, choose a **Scene** or select **Off**. **Default** follows [Settings → Personalization](../reference/settings.md#personalization). With reduced motion enabled, scenes appear as still pictures.
+The scene and the five bars beside **In progress** or **Using tools** move during active work. They stop when work pauses or needs your input. Only the stage list and work updates show what’s finished. To change the animation for this project, choose a **Scene** or select **Off**. **Default** follows [Settings → Personalization](../reference/settings.md#personalization). With reduced motion enabled, scenes appear as still pictures.
 
 To switch modes on **Progress**, select the other mode and read what will change. **Preview message** shows exactly what the Manager will receive in Project Chat. Confirm the switch to send it, or choose **Cancel** to keep your mode without sending anything. Existing assignments continue.
 
 - **Guided** asks the Manager to wait at the next checkpoint for your review.
-- **One shot** resumes from saved work and restores the phase review timer. Orchestra may approve an overdue phase immediately. Publishing and spending still require your approval.
+- **One shot** resumes from saved work. A routine phase already waiting for review can continue immediately. If you requested a review, a check failed or a Task needs your input, Orchestra still waits for your decision on that phase. Publishing and spending still require your approval.
 
 ## The four steps
 
@@ -121,7 +123,7 @@ When a phase is ready, open its result from **Project progress** or the **Phase 
 
 A game with a single submitted static build can open privately from its saved revision. Apps that need a server or a build step need a working project Preview. If you cannot open the result, ask the Manager to provide a playable build or attach the exported files.
 
-Opening the result leaves the decision and any automatic approval time unchanged. Choose **Feedback and approval** from Project progress to return to the review in Chat. Review the checks and any criteria marked **Not met**, then choose one of the following.
+You can open the result before deciding. Choose **Feedback and approval** from Project progress to return to the review in Chat. Review the checks and any criteria marked **Not met**, then choose one of the following.
 
 - **Approve and continue** to start the phases that waited for this one.
 - **Another round…** and **Send back for another round** to ask for fixes.
@@ -132,17 +134,17 @@ Opening the result leaves the decision and any automatic approval time unchanged
 
 ## When you're away
 
-Guided phase reviews stay open until you decide. For other requests, check the time on the card.
+Guided phase reviews stay open until you decide. In One shot, the Manager asks only when something blocks the work or needs your decision. For timed requests, check the deadline on the card.
 
 | Waiting on you | If you don't answer in time |
 | --- | --- |
-| A phase review | Waits in Guided. In One shot, the configured default applies. |
+| A phase review | Guided waits. One shot continues immediately unless you required approval, a check failed or a Task still needs your input. |
 | A change to the plan | Accepted by default |
 | A question from the Agent | The Agent goes on without an answer |
 | A takeover of a stalled Task | Allowed by default |
 | A task the Agent gave you | The Agent goes on without it |
 
-The wait is 10 minutes by default. Change it in **Settings → Limits → Decide by default after**. The Agent never decides its own plan, change or takeover; a default uses your decision path and is marked as a default.
+Timed requests give you 10 minutes by default. Change it in **Settings → Limits → Decide by default after**. The Agent never decides its own plan, change or takeover; a default uses your decision path and is marked as a default.
 
 ## Next steps
 

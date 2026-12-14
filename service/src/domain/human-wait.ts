@@ -6,6 +6,7 @@
  */
 import type { ProjectJiraItem } from "./project-jira.js";
 import {
+  isRoutinePhaseReview,
   projectPlanLatestFiled,
   projectPlanOpenYouTasks,
   projectPlanReviews,
@@ -16,6 +17,11 @@ import {
   type ProjectPlanTask,
 } from "./project-plan.js";
 
+/** Stable for the exact review, including recovery between the approval and the plan writes. */
+export function oneShotReviewKey(projectId: string, approvalId: string, digest: (input: string) => string): string {
+  return `one-shot-review:${digest(`${projectId}\0${approvalId}`).slice(0, 32)}`;
+}
+
 /** The flyout's kinds of request. */
 export type HumanWaitKind = "review" | "proposal" | "question" | "takeover" | "task";
 
@@ -24,6 +30,8 @@ export interface HumanWait {
   readonly kind: HumanWaitKind;
   /** Keep the pending review visible to recovery without scheduling an automatic decision. */
   readonly manualOnly?: true;
+  /** A review that the service can settle immediately under the saved One shot mode. */
+  readonly immediate?: true;
   /** The phase approval, proposal, question, Task or planned task it is about. */
   readonly id: string;
   /** When it reached the human. */
@@ -51,10 +59,13 @@ export function projectHumanWaits(input: {
   const plan = input.plan;
   const waits: HumanWait[] = [
     // ADR-359: each phase waiting for review has its own wait.
-    ...(plan === undefined ? [] : projectPlanReviews(plan).map((review) => ({
-      kind: "review" as const, id: review.approvalId, since: review.submittedAt,
-      ...(input.journeyMode === "guided" ? { manualOnly: true as const } : {}),
-    }))),
+    ...(plan === undefined ? [] : projectPlanReviews(plan).map((review): HumanWait => {
+      const wait = { kind: "review" as const, id: review.approvalId, since: review.submittedAt };
+      if (input.journeyMode === undefined) return wait;
+      const stage = plan.stages.find(candidate => candidate.id === review.stageId);
+      return input.journeyMode === "oneShot" && stage && isRoutinePhaseReview(stage, review)
+        ? { ...wait, immediate: true } : { ...wait, manualOnly: true };
+    })),
     ...(plan?.proposal === undefined ? [] : [{ kind: "proposal" as const, id: plan.proposal.id, since: plan.proposal.proposedAt }]),
     ...input.questions.map(({ questionId, askedAt }) => ({ kind: "question" as const, id: questionId, since: askedAt })),
     ...input.items.flatMap((item) => item.takeover === undefined || item.overlay === undefined ? []
@@ -71,7 +82,7 @@ export function humanWaitDeadlines(waits: readonly HumanWait[], minutes: number,
   // project last became active waits its full time from then.
   const activeAt = activeSince === undefined ? Number.NEGATIVE_INFINITY : Date.parse(activeSince);
   return waits.filter((wait) => !wait.manualOnly).map((wait) => ({ ...wait,
-    decidesAt: new Date(Math.max(Date.parse(wait.since), activeAt) + minutes * 60_000).toISOString() }));
+    decidesAt: wait.immediate ? wait.since : new Date(Math.max(Date.parse(wait.since), activeAt) + minutes * 60_000).toISOString() }));
 }
 
 /** The requests whose default is due at `now`. */

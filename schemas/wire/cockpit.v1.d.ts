@@ -2936,6 +2936,10 @@ export interface HumanWaitDefault {
     readonly kind: "review" | "proposal" | "question" | "takeover" | "task";
     readonly id: string;
     readonly decidesAt: string;
+    /**
+     * A routine One shot review is continuing automatically.
+     */
+    readonly immediate?: boolean;
 }
 /**
  * ADR-354: the research card the service projects for one research Task. Text from the run is agent-written and rendered as plain text.

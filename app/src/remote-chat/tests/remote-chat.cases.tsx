@@ -182,6 +182,12 @@ export async function verifyRemoteChatContract(): Promise<void> {
       expect(spendLines()).toEqual(["This phase spent $0.42.", "No forecast for the next phase: it has no planned tasks yet."]);
       // ADR-359: two phases waiting for review each get a card, decided on its own.
       const second = { ...review, stageId: "stage-two", approvalId: "approval-two", summary: "Review the other phase." };
+      // A routine One shot review is processed on the computer. Only the other review needs an answer.
+      await act(async () => root.render(<RemoteDecisions projection={{ ...snapshot(), planDecisionContext: { version: 9, review, reviews: [review, second] },
+        humanWaitDefaults: [{ kind: "review", id: review.approvalId, decidesAt: review.submittedAt, immediate: true }] }} disabled={false} run={run} />));
+      expect(container.querySelector("#remote-pending-response")).toBeNull();
+      expect(container.textContent).not.toContain(review.summary);
+      expect(container.textContent).toContain(second.summary);
       await act(async () => root.render(<RemoteDecisions projection={{ ...snapshot(), planDecisionContext: { version: 9, review, reviews: [review, second] } }}
         disabled={false} run={run} />));
       const pending = container.querySelector<HTMLSelectElement>("#remote-pending-response")!;

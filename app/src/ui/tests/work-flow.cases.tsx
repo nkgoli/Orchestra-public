@@ -75,6 +75,7 @@ export async function verifyWorkFlowContract(): Promise<void> {
     expect(view(flow({ current: "code", plan: accepted, code: { state: "building", phase } })).slice(2))
       .toEqual([["plan", "Approved · 3 phases", "done"], ["code", "Building phase 2 of 3", "current"]]);
     expect(flowStepView(flow({ current: "code", plan: accepted, code: { state: "inReview", phase } }), "code").text).toBe("Phase 2 of 3 waits for you");
+    expect(flowStepView(flow({ current: "code", plan: accepted, code: { state: "inReview", phase } }), "code", true).text).toBe("Continuing automatically");
     expect(flowStepView(flow({ current: "code", plan: accepted, code: { state: "building" } }), "code").text).toBe("Building");
     expect(flowStepView(flow({ current: "code", plan: accepted, code: { state: "done" } }), "code")).toEqual({ text: "Done", status: "done" });
   }, fixtures);

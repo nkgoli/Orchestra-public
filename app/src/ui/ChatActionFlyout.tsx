@@ -5,7 +5,7 @@
 
 import type { DecisionTarget } from "./decision-navigation.js";
 import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
-import { phaseName, planReviews, type ProjectPlanDecision, type WorkPlanProjection } from "../core/project-plan.js";
+import { phaseName, planAttention, type ProjectPlanDecision, type WorkPlanProjection } from "../core/project-plan.js";
 import type { TaskTakeoverDecision } from "../core/task-takeover.js";
 import type { ProjectResetRequest } from "../core/project-reset.js";
 import type { AgentQuestion, AgentQuestionAnswer, AgentQuestionReply, HumanWaitDefault } from "../core/agent-question.js";
@@ -70,9 +70,9 @@ const EYEBROW: Readonly<Record<FlyoutAction["kind"] | "choice", string>> = {
  * Agent's questions as it asked them, takeovers and the human's tasks in plan order.
  */
 export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItems: readonly WorkHierarchyItem[] | undefined,
-  questions?: readonly AgentQuestion[] | undefined): readonly FlyoutAction[] {
+  questions?: readonly AgentQuestion[] | undefined, defaults?: readonly HumanWaitDefault[]): readonly FlyoutAction[] {
   return [
-    ...(plan === undefined ? [] : planReviews(plan).map((review) => ({ key: JSON.stringify(["review", review.stageId, review.approvalId]), kind: "review" as const, review }))),
+    ...planAttention(plan, defaults).reviews.map((review) => ({ key: JSON.stringify(["review", review.stageId, review.approvalId]), kind: "review" as const, review })),
     ...(plan?.proposal === undefined ? [] : [{ key: `proposal:${plan.proposal.proposalId}`, kind: "proposal" as const, proposal: plan.proposal }]),
     ...(questions ?? []).map((question) => ({ key: question.questionId, kind: "question" as const, question })),
     ...(workItems ?? []).filter((item) => item.takeover !== undefined)
@@ -119,7 +119,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   /** The last validated view is stale; refresh before deciding work shown here. */
   readonly decisionsDisabled?: boolean;
 }) {
-  const all = chatFlyoutActions(plan, workItems, questions);
+  const all = chatFlyoutActions(plan, workItems, questions, defaults);
   const actions = focusRequest ? all.filter(item => item.kind === focusRequest.kind && defaultId(item) === focusRequest.id) : all;
   const [shown, setShown] = useState<{ readonly key: string; readonly position: number } | undefined>();
   const [collapsed, setCollapsed] = useState(false);

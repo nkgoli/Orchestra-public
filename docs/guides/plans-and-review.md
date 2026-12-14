@@ -1,12 +1,12 @@
 # Plans and review
 
-A plan breaks a goal into **phases** of Tasks that you approve before building starts. Each phase ends with a review where you approve its result or send it back. Small requests don't need a plan; ask for them in chat. Open plans with the **Plan** pill in the top bar.
+A plan breaks a goal into **phases** of Tasks. Open **Plan** in the top bar to follow the work. In **One shot**, routine phases continue as soon as their checks pass. Choose **Give feedback** at any time to steer the Manager. In **Guided**, you decide when to continue.
 
 ## Ask for a plan
 
 Ask in chat: "Plan this in phases before building anything." If the project has a design, the **Plan** step leaves a request in the message box that cites it, such as "Plan how to build the screens in Designs/tool-library, in phases."
 
-The Agent proposes the plan. Every phase has a goal and Tasks, and each Task names its owner and what it builds. Phase 0 is the planning phase: its review is your approval of the plan.
+The Agent proposes the plan. Every phase has a goal and Tasks, and each Task names its owner and what it builds. Phase 0 covers planning. Its review sets the starting point for implementation.
 
 ## Read the plan
 
@@ -54,7 +54,7 @@ Done phases never change, and an active phase can't be deleted.
 
 ## Approve the plan
 
-When the plan is ready, the Plan step says **Waiting for your approval** and the Plan pill marks what waits on you. The decision appears in **Waiting on you**, above the message box:
+One shot accepts the initial plan automatically unless you requested approval, a check is unmet or a required step is still yours. When a decision is needed, open **Waiting on you** above the message box.
 
 - **Approve and accept the plan** starts building.
 - **Another round…** lets you write a note, then **Send back for another round** returns the plan to the Agent.
@@ -63,7 +63,7 @@ Later changes the Agent proposes to an approved plan show as their own card: **A
 
 ## Review each phase
 
-When a phase's work is done, the phase waits for you, and the Code step says, for example, **Phase 1 of 3 waits for you**. The review card shows:
+When your review is needed, the Code step says which phase is waiting. The review card includes the following details.
 
 - The Agent's check of what finishes this phase, marking each criterion that's **Not met**, with notes.
 - **Play the Preview**, when there's a web app to try.
@@ -90,7 +90,7 @@ flowchart LR
 
 ## When you're away
 
-If you don't decide within your wait time, 10 minutes by default, a phase review is approved and a plan change accepted by default. Each card shows when its default applies. Change the wait in **Settings → Limits → Decide by default after**. See [Recovery](../concepts/recovery.md#when-you-dont-answer).
+Guided phase reviews and required One shot phase reviews wait for your decision. Projects without a saved mode retain their timed reviews. Separate plan change proposals can still have a deadline. See [Recovery](../concepts/recovery.md#when-you-dont-answer).
 
 ## Related
 

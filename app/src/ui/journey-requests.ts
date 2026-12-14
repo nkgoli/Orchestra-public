@@ -3,7 +3,8 @@ import type { WorkFlow } from "./flow-steps.js";
 import { journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { ONE_STEP } from "./project-journey.js";
 
-const privateScope = "Keep the result private. Ask me about blockers, missing inputs and required approvals. "
+const privateScope = "Submit Phase 0 and each later phase once when ready. Continue automatically without asking for routine reviews. "
+  + "Keep the result private. Ask me only for decisions that unblock work or require explicit approval. "
   + "Do not publish, spend money, change permissions or take destructive actions without explicit approval. "
   + "Incorporate my feedback as it arrives and tell me which revision addresses it.";
 
@@ -15,8 +16,8 @@ export function oneShotWords(description: string, kind: JourneyKind): string {
     "One shot · " + profile.label + ". Carry this brief through to a verified private result. "
       + "Save a project mind map of the goal, audience, constraints and key decisions. "
       + profile.design + " " + profile.details + " "
-      + "Save the project plan, submit Phase 0 and follow the project's approval rules. "
-      + "Continue automatically through implementation and verification as each prerequisite clears. "
+      + "Save the project plan. "
+      + "Implement and verify as each prerequisite clears. "
       + profile.verify + " Share the result and any remaining limits. " + privateScope,
   ].join("\n\n");
 }
@@ -26,7 +27,7 @@ export function changeModeWords(mode: JourneyMode): string {
   const common = "Keep current work, decisions and assignments. Don't restart or repeat completed steps. ";
   return mode === "oneShot"
     ? "Switch to One shot. " + common + "Continue the current brief from the next unfinished step. "
-      + "Complete the relevant mind map, design, plan, implementation and verification, following all plan gates. " + privateScope
+      + "Complete the relevant mind map, design, plan, implementation and verification. " + privateScope
     : "Switch to Guided. " + common + "Let current work reach a safe checkpoint. "
       + "Present each stage for my review and wait for my direction before starting the next stage.";
 }

@@ -11,6 +11,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { planAttention } from "../core/project-plan.js";
 import { ReportToolWaits, usePermissionActivity } from "./tool-permission-activity.js";
 import { useDecisionNavigation } from "./decision-navigation.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
@@ -288,8 +289,9 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         && !delivery.attachments.length && !delivery.uploading && !delivery.sending;
     },
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
+  const attention = planAttention(projection.workHierarchy?.plan, projection.humanWaitDefaults);
   const artifacts = useArtifactsMenu(project, projection.workHierarchy, workspaceFiles,
-    manager && { startPlan, openDesign: designTalk.open, ...(commands.b && { review: designTalk.review }), phases: sidebar.phasesLayout }, openBrowserLink,
+    manager && { startPlan, planContinuing: attention.continuing, openDesign: designTalk.open, ...(commands.b && { review: designTalk.review }), phases: sidebar.phasesLayout }, openBrowserLink,
     (target) => openDetailTab(linkedDocumentTab(target)));
   const { draftSource, setDraft, sending, replyToTask, composerProps } = useHumanChatComposer({ projectId: project, commands, chatAttachments,
       canSend, projectSuspended, managerCommunicable, openingDraft: projectDraft, consultants,
@@ -433,7 +435,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       onResumeProject={onResumeProject}
       onProgress={journey.openProgress} workOpen={panel.workOpen} onOpenMap={journey.showMap ?? openMap} onOpenDesign={openDesign} onOpenPlan={openPlan} flow={projection.workHierarchy?.flow}
       onTeam={showTeamSetup} onBrowser={openNewBrowserTab} onWork={openWork}
-      planWaiting={projection.workHierarchy?.plan?.waitingOnYou.length}
+      planWaiting={attention.waiting} planContinuing={attention.continuing}
       usageOpen={panel.usageOpen} onUsage={openUsage} {...phone.toolbar}
       onTogglePanel={panel.toggle}>
       {!sidebar.chatHidden && !sidebar.canvasMode && <Suspense fallback={null}><WorkspaceConversationControls {...viewOptions}

@@ -89,11 +89,13 @@ If a step is refused, nothing changes. A reset that was cut short resumes the ne
 
 ## When you don't answer
 
-Some decisions belong to you: approving a plan or a phase, accepting a plan change, or allowing a takeover. If you don't answer within your wait time, the Agent's proposal goes ahead under your standing default, and it is marked as decided by default:
+**One shot** continues routine phases immediately. It waits for your review if you requested it, a check is unmet or a required step is still yours. **Guided** phase reviews always wait for you. You can give feedback as work continues.
+
+For cards with a deadline, Orchestra records the following defaults if you don't answer in time.
 
 | Waiting on you | After your wait time |
 | --- | --- |
-| A phase review | Approved |
+| A phase review in a project with no saved mode | Approved |
 | A plan change | Accepted |
 | A takeover | Allowed |
 | A question from the Agent | Returned to the Agent, which continues on its own judgement |

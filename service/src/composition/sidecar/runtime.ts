@@ -9,7 +9,7 @@ import { createTaskTakeoverDecisions } from "./task-takeover-decisions.js";
 import { createResearchRuns } from "./research-runs.js";
 import { createAgentQuestionAnswers } from "./agent-question-answers.js";
 import { createHumanWaitDefaults } from "./human-wait-defaults.js";
-import { ProjectPlanService, ProjectPlanCommandService, PROJECT_PLAN_STAGE_APPROVAL_KIND, projectPlanAggregateId, projectPlanReviewDesignNames,
+import { ProjectPlanService, ProjectPlanCommandService, projectPlanFailureCode, PROJECT_PLAN_STAGE_APPROVAL_KIND, projectPlanAggregateId, projectPlanReviewDesignNames,
   projectWorkFlow, projectWorkPlan } from "../../application/index.js";
 import { ProjectArtifactCatalog, citedProjectInputIds, projectArtifactEntries, projectArtifactInputs, projectArtifactOverview, type CollaborationAuthority,
   type ProjectArtifactMedia, type ProjectArtifactType } from "../../application/index.js";
@@ -1394,7 +1394,18 @@ export async function startSidecar(
     eventIds: { nextId: () => `event-${randomUUID()}` },
   });
   // ADR-311: one shared plan per project; a human-gated phase is parked in the Approval aggregate.
+  /** Only a persisted human choice in Project Chat can authorize automatic phase continuation. */
+  const readPhaseMode = async (projectId: string) => {
+    const channel = await collaboration.readChannel(projectRoomChannelId(TENANT_ID, projectId), { tenantId: TENANT_ID,
+      projectId, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:phase-mode:${projectId}`,
+      classification: ["internal"] });
+    return latestJourneyMode(channel?.messages ?? []);
+  };
   const projectPlanCommands = new ProjectPlanCommandService({
+    permitsPhaseDefault: async (projectId, oneShot) => {
+      const mode = await readPhaseMode(projectId);
+      return !closing && activatedProjects.has(projectId) && (oneShot ? mode === "oneShot" : mode === undefined);
+    },
     plans: new ProjectPlanService({ events, clock: { now }, eventIds: { nextId: () => `event-${randomUUID()}` },
       digest: (value) => createHash("sha256").update(value, "utf8").digest("hex") }),
     approvals: approvalService,
@@ -5693,6 +5704,25 @@ export async function startSidecar(
     activate: (project, sourceId, activation) => queueManagerActivation({ project, sourceMessageId: sourceId, activation }),
     actions: (project, sourceId, actions) => applyManagerJiraActions(project, sourceId, actions),
     plans: projectPlanCommands,
+    async afterStageSubmission(project, submitted, stageId) {
+      const review = projectPlanReviews(submitted).find(candidate => candidate.stageId === stageId);
+      if (!review) return undefined;
+      try {
+        // An ordinary submission and a replay both reconcile the original, exact review.
+        if (await readPhaseMode(project.id) === "oneShot") await queueWaitSweep(project, true);
+        const current = await projectPlanCommands.read(TENANT_ID, project.id);
+        if (!current) return "continuing";
+        if (!projectPlanReviews(current).some(candidate => candidate.approvalId === review.approvalId)) return current;
+        const waits = projectHumanWaits({ plan: current, items: [], questions: [], journeyMode: await readPhaseMode(project.id) });
+        return waits.some(wait => wait.id === review.approvalId && wait.immediate) ? "continuing" : undefined;
+      } catch (error) {
+        // The submission is already committed. A transient read error must not prompt a duplicate submission.
+        await recordDiagnostic(options.diagnostics, { code: "PHASE_CONTINUATION_PENDING", severity: "warning",
+          subsystem: "collaboration", stage: "projectPlan:continue", projectId: project.id, outcome: "failed",
+          reasonCode: projectPlanFailureCode(error) });
+        return "continuing";
+      }
+    },
     // ADR-315: the Agent draws diagrams and reads them.
     diagrams: projectDiagrams,
     // ADR-360: the Agent's design tools; ADR-389: subagents read and write designs through the bridge.
@@ -8629,6 +8659,7 @@ export async function startSidecar(
           classification: ["internal"],
         },
       );
+      if (latestJourneyMode(channel?.messages ?? []) === "oneShot") void queueWaitSweep(project, true);
       const replyCommands = (await managerHierarchyJournal.projectCommands({ tenantId: TENANT_ID, projectId }))
         .filter(({ command }) => command["commandKind"] === "humanTaskReply" && command["actorId"] === SUBJECT_ID);
       const recoveringTasks = new Set(await queueCurrentTaskRecovery(project, channel,
@@ -9860,7 +9891,14 @@ export async function startSidecar(
       stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) });
     return { page, plan, jira, jiraSources, questions, waits, activeSince: projectActiveSince.get(project.id) };
   };
-  const readHumanWaits = async (project: RegisteredProject) => {
+  const readHumanWaits = async (project: RegisteredProject, reviewsOnly = false) => {
+    if (reviewsOnly) {
+      // No Task history, file inspection or unrelated timers on the submit path.
+      const plan = await projectPlanCommands.read(TENANT_ID, project.id);
+      const waits = plan && projectPlanReviews(plan).length > 0
+        ? projectHumanWaits({ plan, items: [], questions: [], journeyMode: await readPhaseMode(project.id) }) : [];
+      return { ...(plan === undefined ? {} : { plan }), waits, taskVersions: new Map<string, number>() };
+    }
     const { plan, waits, activeSince, jira } = await readWaitState(project, readSnapshotEvents);
     return { ...(plan === undefined ? {} : { plan }), waits, ...(activeSince === undefined ? {} : { activeSince }),
       taskVersions: new Map(jira.items.filter((item) => item.takeover !== undefined).map((item) => [item.id, item.version] as const)) };
@@ -9879,20 +9917,28 @@ export async function startSidecar(
       answer: { kind: "default", minutes: input.byDefault.minutes }, idempotencyKey: input.idempotencyKey }),
     trace: (event) => void recordDiagnostic(options.diagnostics, { subsystem: "collaboration", ...event }),
   });
-  /** Each minute, for each active project with an Agent, one sweep at a time. */
+  /** Serialize decisions per project. Never lose a new submission behind an older timer snapshot. */
   const humanWaitSweeps = new Map<string, Promise<void>>();
+  const queueWaitSweep = (project: RegisteredProject, immediateOnly: boolean): Promise<void> => {
+    const previous = humanWaitSweeps.get(project.id) ?? Promise.resolve();
+    const sweep = previous.then(async () => {
+      if (closing || activatedProjects.get(project.id) !== project.revision || project.team.manager === undefined) return;
+      await humanWaitDefaults.sweep(project, immediateOnly ? { immediateOnly: true } : undefined);
+    }).catch(async (error: unknown) => {
+      await recordDiagnostic(options.diagnostics, { severity: "error", code: "HUMAN_WAIT_SWEEP_FAILED", subsystem: "collaboration",
+        stage: "humanWaitDefault:sweep", projectId: project.id, outcome: "failed",
+        reasonCode: error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/u.test(error.message) ? error.message : "HUMAN_WAIT_SWEEP_FAILED" });
+    }).finally(() => {
+      if (humanWaitSweeps.get(project.id) === sweep) humanWaitSweeps.delete(project.id);
+    });
+    humanWaitSweeps.set(project.id, sweep);
+    return sweep;
+  };
   const sweepHumanWaits = async (): Promise<void> => {
     const registry = await loadRegistry().catch(() => undefined);
     for (const project of registry?.projects ?? []) {
       if (closing) return;
-      if (activatedProjects.get(project.id) !== project.revision || project.team.manager === undefined || humanWaitSweeps.has(project.id)) continue;
-      const sweep = humanWaitDefaults.sweep(project).then(() => undefined, async (error: unknown) => {
-        await recordDiagnostic(options.diagnostics, { severity: "error", code: "HUMAN_WAIT_SWEEP_FAILED", subsystem: "collaboration",
-          stage: "humanWaitDefault:sweep", projectId: project.id, outcome: "failed",
-          reasonCode: error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/u.test(error.message) ? error.message : "HUMAN_WAIT_SWEEP_FAILED" });
-      }).finally(() => humanWaitSweeps.delete(project.id));
-      humanWaitSweeps.set(project.id, sweep);
-      await sweep;
+      if (!humanWaitSweeps.has(project.id)) await queueWaitSweep(project, false);
     }
   };
   const humanWaitTimer = setInterval(() => { if (!closing) void sweepHumanWaits(); }, 60_000);
@@ -10458,7 +10504,8 @@ export async function startSidecar(
             ...((questions) => questions.length === 0 ? {} : { agentQuestions: JSON.parse(JSON.stringify(questions)) as JsonObject[] })(
               projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id)),
             // ADR-337: when each request waiting on the human goes ahead by default; the flyout shows it.
-            ...((deadlines) => deadlines.length === 0 ? {} : { humanWaitDefaults: deadlines.map(({ kind, id, decidesAt }) => ({ kind, id, decidesAt })) })(
+            ...((deadlines) => deadlines.length === 0 ? {} : { humanWaitDefaults: deadlines.map(({ kind, id, decidesAt, immediate }) =>
+              ({ kind, id, decidesAt, ...(immediate ? { immediate: true } : {}) })) })(
               humanWaitDeadlines(projectHumanWaits({ plan: latestProjectPlan(page.events, projectId), items: jira.items,
                 journeyMode,
                 questions: projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id),
@@ -12103,6 +12150,7 @@ export async function startSidecar(
             await activateProject(input.projectId);
             return;
           }
+          if (input.journeyMode === "oneShot") void queueWaitSweep(project, true);
           await humanAgentInputs.deliver({ projectId: input.projectId, sourceId: input.messageId, agentId: project.team.manager.id,
             // ADR-360 step 2: input steered into a running turn carries only text, so it names the design in view after the message.
             content: input.design !== undefined ? `${input.content ?? ""}\n\n${projectDesignFocusNote(input.design)}`

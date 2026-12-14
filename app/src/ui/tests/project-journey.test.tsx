@@ -405,7 +405,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]?.[2]).toEqual({ journeyMode: "oneShot", journeyKind: "game" });
     const words = send.mock.calls[1]![0];
-    for (const phrase of ["mountain", "mind map", "gameplay", "Phase 0", "Play through", "private"]) expect(words).toContain(phrase);
+    for (const phrase of ["mountain", "mind map", "gameplay", "Phase 0", "Play through", "private", "without asking for routine reviews", "without explicit approval"]) expect(words).toContain(phrase);
     expect(readJourney("p1")).toMatchObject({ mode: "oneShot", projectKind: "game" });
     const saved = { ...setup(flowOf({ mindMaps: 1, designs: 1, screens: 1 })), commands: input.commands, onProjectChat: input.onProjectChat };
     await render(saved);
@@ -480,6 +480,10 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     act(() => button("Watch me work").click());
     vi.mocked(input.go).mockClear();
     await show(building(1));
+    // An automatic checkpoint while watching work must not send the user back to Progress.
+    await show({ ...saved, projection: { ...saved.projection, humanWaitDefaults: [
+      { kind: "review", id: review.approvalId, immediate: true, decidesAt: "2026-12-10T12:00:00Z" },
+    ] } });
     await show(building(1));
     expect(input.go).not.toHaveBeenCalled();
     const finished = setup(flowOf({ plan: "accepted", phases: 1, code: "done" }));

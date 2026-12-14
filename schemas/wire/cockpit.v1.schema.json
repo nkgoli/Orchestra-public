@@ -3993,6 +3993,10 @@
         },
         "decidesAt": {
           "type": "string"
+        },
+        "immediate": {
+          "description": "A routine One shot review is continuing automatically.",
+          "type": "boolean"
         }
       },
       "required": ["kind", "id", "decidesAt"],

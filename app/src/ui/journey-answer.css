@@ -1,0 +1,78 @@
+/* Inline decisions share the project palette in both Progress and Guided. */
+.journey-answer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 6px 0 0;
+  color: var(--o-reading-ink);
+  font: 400 var(--o-type-body)/1.5 var(--o-font-text);
+  overflow-wrap: anywhere;
+}
+.journey-answer__prompt { max-width: 72ch; white-space: pre-wrap; text-wrap: pretty; }
+.journey-answer__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 8px;
+}
+.journey-answer :is(textarea, button) {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 9px 14px;
+  border: 1px solid var(--o-reading-line);
+  border-radius: var(--welcome-radius, 10px);
+  background: var(--o-surface);
+  color: var(--o-ink);
+  font: 500 var(--o-type-ui)/1.4 var(--o-font-text);
+}
+.journey-answer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.journey-answer :is(button, textarea):focus-visible { outline: 2px solid var(--o-focus); outline-offset: 3px; }
+.journey-answer button:enabled:hover { background: var(--o-reading-selected); }
+.journey-answer button:disabled { opacity: .6; cursor: default; }
+.journey-answer .journey-answer__options button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 46px;
+  padding: 10px 12px;
+}
+.journey-answer__options button > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 23px;
+  height: 23px;
+  background: var(--o-reading-rail);
+  color: var(--o-reading-muted);
+  border-radius: 50%;
+  font-size: var(--o-type-caption);
+}
+.journey-answer__options button[aria-pressed="true"] {
+  background: var(--o-reading-selected);
+  border-color: var(--o-accent);
+}
+.journey-answer__options [aria-pressed="true"] > span,
+.journey-answer .journey-answer__send {
+  background: var(--o-accent);
+  border-color: var(--o-accent);
+  color: var(--o-bg);
+}
+.journey-answer .journey-answer__send:enabled:hover { background: var(--o-accent-strong); }
+.journey-answer textarea { width: 100%; padding: 11px 13px; font-weight: 400; resize: vertical; border-color: var(--o-line-strong); }
+.journey-answer__footer, .journey-answer__footer > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.journey-answer__footer > div { margin-inline-start: auto; }
+.journey-answer .journey-answer__chat { color: var(--o-reading-muted); border-color: transparent; background: none; }
+@container (max-width: 440px) {
+  .journey-answer .journey-answer__chat { padding: 8px; }
+  .journey-answer__chat span { display: none; }
+}
+.journey-answer__footer > span, .journey-answer__hint, .journey-answer [role="alert"] { color: var(--o-reading-muted); font-size: var(--o-type-ui); }
+.journey-answer__footer > span { color: var(--o-warning); }
+.journey-answer [role="alert"] { color: var(--o-danger); }

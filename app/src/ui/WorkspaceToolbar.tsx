@@ -10,7 +10,7 @@ import { WorkspaceViewTabs, type WorkspaceView } from "./WorkspaceViewTabs.js";
  */
 export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, workOpen, usageOpen,
   available, onTeam, onBrowser, onWork, onUsage, onPhone, onTogglePanel, view, onViewChange, onOpenMap, onOpenDesign,
-  onProgress, onOpenPlan, flow, planWaiting, projectSuspended = false, projectResuming = false, onResumeProject, actions = true, children }: {
+  onProgress, onOpenPlan, flow, planWaiting, planContinuing, projectSuspended = false, projectResuming = false, onResumeProject, actions = true, children }: {
   readonly projectName: string;
   readonly onOverview?: () => void;
   readonly panelOpen: boolean;
@@ -35,6 +35,7 @@ export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, w
   readonly flow?: WorkFlow | undefined;
   /** ADR-311: set when the project has a plan; how many things wait on the human. */
   readonly planWaiting?: number | undefined;
+  readonly planContinuing?: boolean | undefined;
   readonly projectSuspended?: boolean;
   readonly projectResuming?: boolean;
   readonly onResumeProject?: () => void;
@@ -58,7 +59,7 @@ export default function WorkspaceToolbar({ projectName, onOverview, panelOpen, w
       </button>}
     </div>
     {onViewChange !== undefined && <WorkspaceViewTabs view={view} onProgress={actions ? onProgress : undefined} onViewChange={onViewChange} onOpenMap={onOpenMap}
-      onOpenDesign={onOpenDesign} onOpenPlan={onOpenPlan} agentReady={available} flow={flow} planWaiting={planWaiting} />}
+      onOpenDesign={onOpenDesign} onOpenPlan={onOpenPlan} agentReady={available} flow={flow} planWaiting={planWaiting} planContinuing={planContinuing} />}
     {actions && <div className="workspace-toolbar__actions">
       <button type="button" onClick={onTeam} aria-label="Open team setup" data-tip="Team setup: the agents and their models">
         <FactoryIcon name="users" size={16} />

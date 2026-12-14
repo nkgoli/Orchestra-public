@@ -108,6 +108,9 @@ export interface ManagerMcpControllerDependencies {
     readonly reason: string; readonly stageId?: string; readonly planTaskId?: string; readonly fixOf?: string; readonly manualReview: boolean }) => Promise<TaskRestartResult>;
   /** ADR-311: the shared plan; absent where plans are not composed. */
   readonly plans?: Pick<ProjectPlanCommandService, "read" | "edit" | "propose" | "submitStage">;
+  /** Service-owned review policy. Tool arguments never choose whether a checkpoint is automatic. */
+  readonly afterStageSubmission?: (project: RegisteredProject, submitted: ProjectPlanState, stageId: string) =>
+    Promise<ProjectPlanState | "continuing" | undefined>;
   /** Records one content-free trace of the Agent's plan command or refused phase work; stable codes and counts only. */
   readonly planTrace?: (event: ManagerPlanTrace) => void;
   /** ADR-315: the project's diagrams, which the Agent draws and reads; absent where they are not composed. */
@@ -505,7 +508,7 @@ export class ManagerMcpController {
       if (command === "plan_edit") {
         const result = await plans.edit(planAuthority, { expectedVersion: args.expectedVersion, ops: args.ops, idempotencyKey: sourceId });
         return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
-          ...(result.state.acceptedAt === undefined ? { attention: "Phase 0 is active: shape the plan with the human, then submit_stage(phase-0) for their approval." } : {}) };
+          ...(result.state.acceptedAt === undefined ? { attention: "Phase 0 is active. Follow the current journey mode and submit_stage(phase-0) when the plan is ready." } : {}) };
       }
       if (command === "plan_propose") {
         const result = await plans.propose(planAuthority, { expectedVersion: args.expectedVersion, summary: args.summary, ops: args.ops, idempotencyKey: sourceId });
@@ -517,6 +520,17 @@ export class ManagerMcpController {
       const result = await plans.submitStage(planAuthority, { expectedVersion: args.expectedVersion, stageId: args.stageId, summary: args.summary,
         criteria: args.criteria, artifacts: args.artifacts ?? [], openWork, idempotencyKey: sourceId });
       const submitted = String(args.stageId);
+      if (result.action === "stageSubmitted") {
+        const current = await this.dependencies.afterStageSubmission?.(project, result.state, submitted);
+        if (current === "continuing") return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
+          attention: "The submission is saved. Orchestra is processing the review. Do not ask for routine approval or resubmit." };
+        if (current !== undefined) {
+          const completed = current.stages.find(stage => stage.id === submitted)?.completion;
+          return { status: "recorded", action: completed ? "stageApproved" : result.action, plan: planSummary(current, items),
+            attention: completed ? `${projectPlanPhaseLabel(current, submitted)} is complete. Follow the updated plan and the latest feedback. No further approval is needed for this phase.`
+              : "The review has changed. Follow the latest plan and feedback without resubmitting this result." };
+        }
+      }
       return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
         attention: result.action === "stageCompleted"
           ? `${projectPlanPhaseLabel(result.state, submitted)} is complete under its agent gate${((active) => active.length === 0 ? "; every phase is done."

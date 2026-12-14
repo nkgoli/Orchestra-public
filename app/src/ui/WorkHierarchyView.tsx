@@ -13,6 +13,7 @@ import type {
 import type { TaskWorkingSetAuditView } from "../core/task-working-set-audit.js";
 import { FactoryIcon, type WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
+import type { HumanWaitDefault } from "../core/agent-question.js";
 import type { ProjectPlanDecision } from "../core/project-plan.js";
 import { TaskExecution } from "./TaskExecution.js";
 import { TaskUsagePanel } from "./TaskUsagePanel.js";
@@ -27,6 +28,7 @@ import { PlanningBoard } from "./PlanningBoard.js";
 import type { PlanLayout, PlanView } from "./plan-tabs.js";
 
 export interface WorkHierarchyViewProps {
+  readonly humanWaitDefaults?: readonly HumanWaitDefault[] | undefined;
   readonly projection: WorkHierarchyProjection;
   readonly results?: WorkResultContext | undefined;
   readonly agentActivity?: AgentActivityProjection | undefined;
@@ -200,6 +202,7 @@ const OVERLAY_LABELS = {
 /** Display projected Tasks grouped by request (ADR-268/270), or in Plan mode the planning board (ADR-312), opening detail tabs through the supplied callback. */
 export function WorkHierarchyView({
   projection,
+  humanWaitDefaults,
   results,
   agentActivity,
   recovery,
@@ -428,7 +431,7 @@ export function WorkHierarchyView({
 
       {byPhase ? (
         // Plan mode shows only the plan; Tasks filed outside it stay in the Work tab.
-        <PlanningBoard plan={plan} items={projection.items} agents={agents}
+        <PlanningBoard plan={plan} items={projection.items} agents={agents} humanWaitDefaults={humanWaitDefaults}
           activityFor={agentActivity === undefined ? undefined : activityFor}
           {...(projection.playbooks === undefined ? {} : { playbooks: projection.playbooks })}
           {...(onOpenWorkItem === undefined ? {} : { onOpenWorkItem })}

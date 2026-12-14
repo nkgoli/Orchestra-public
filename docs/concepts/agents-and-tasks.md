@@ -111,7 +111,7 @@ When a subagent submits, Orchestra checks the submission against the Task it was
 
 1. **Routine results settle on submission.** File changes are merged into the project's branch and the Task closes, with the owner's report as its record. Your project's checks run first. In **Settings → Checks**, you choose whether a failing check holds up the merge.
 2. **Results that ask for review wait.** If the Agent filed the Task for review, the result waits until the Agent accepts it or asks for one round of changes from the same subagent.
-3. **Your decisions wait for you.** A plan, a phase review or anything else addressed to you waits in **Project Chat**. After your wait time (10 minutes by default), the Agent's proposal goes ahead under your standing default. See [Recovery](recovery.md#when-you-dont-answer).
+3. **Review when needed.** One shot continues through routine phases automatically. Explicit phase approvals, unmet checks and unfinished steps assigned to you still need your review. Guided waits for your decision. Questions can be answered in Progress or Chat. For requests with a deadline, see [Recovery](recovery.md#when-you-dont-answer).
 4. **Each request gets one review.** When the last Task of a request ends, Orchestra wakes the Agent once to review everything the request produced. The Agent can file one fix Task that collects every finding. A fix doesn't get another fix. With a **Code reviewer** on the team, the Agent gives that fix Task to it: the Code reviewer reviews the merged results against the request and fixes what it finds.
 
 Dependent Tasks start as soon as their dependencies submit, so a chain of work keeps moving.

@@ -1316,6 +1316,20 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
     expect(close).toHaveBeenCalledTimes(1);
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("UI-171: Plan shows automatic progress without an approval card for a routine review", () => {
+    const current = plan.review!;
+    const defaults = [{ kind: "review" as const, id: current.approvalId, immediate: true, decidesAt: current.submittedAt }];
+    const show = (planView: "list" | "flow" | "board") => act(() => root.render(
+      <WorkHierarchyView key={planView} projection={planProjection} agents={[artist]} mode="plan" planView={planView} humanWaitDefaults={defaults} />));
+    show("flow");
+    expect(phaseBox(0).getAttribute("title")).toBe("Continuing automatically");
+    show("list");
+    expect(container.querySelector(".planning-list__approval")?.textContent).toContain("Automatic");
+    expect(container.querySelector(".planning-list__approval[data-waiting]")).toBeNull();
+    show("board");
+    expect(container.querySelector(".planning-columns__approval")).toBeNull();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("UI-171: the Work tab lists Tasks by request, and the planning board shows only in Plan mode", () => {
     act(() => root.render(<WorkHierarchyView projection={planProjection} agents={[artist]} />));
     expect(container.querySelector(".planning-board")).toBeNull();
