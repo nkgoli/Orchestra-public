@@ -782,6 +782,20 @@ export class LocalCodingAgentWorkspacePool {
     try { return await seal; } finally { this.#seals.delete(attemptId); }
   }
 
+  /** A shared label is also issued for single-Task requests. Require another Task in the same physical checkout. */
+  async #hasCheckoutSibling(lease: LocalWorkspaceLease): Promise<boolean> {
+    const shared = lease.gitAttempt?.git.sharedCheckout;
+    if (shared === undefined) return false;
+    for (const other of this.#leasesByAttempt.values()) {
+      if (other.projectId === lease.projectId && other.workItemId !== lease.workItemId && other.path === lease.path &&
+          other.gitAttempt?.git.sharedCheckout === shared) return true;
+    }
+    // After a restart, a finished sibling may have no live lease. Use custody metadata only.
+    const groups = await this.#options.projectGit?.listTaskCheckouts?.(lease.projectId);
+    return groups?.some(group => group.sharedCheckoutIds.includes(shared) && group.workItemIds.includes(lease.workItemId) &&
+      group.workItemIds.some(id => id !== lease.workItemId)) ?? false;
+  }
+
   /** Capture staged or explicitly published files, verify reported digests, install a content-addressed revision and persist its attempt-bound receipt before final rebinding. */
   async #sealOutput(attemptId: string, options: ProjectOutputSealOptions): Promise<ProjectOutputRevision> {
     if (this.#repositoryBacked()) {
@@ -807,14 +821,30 @@ export class LocalCodingAgentWorkspacePool {
       if (metadata?.isSymbolicLink()) throw new Error("PROJECT_OUTPUT_BINDING_CHANGED");
       if (metadata?.isDirectory()) sourceRoot = output;
     }
-    let files = workspacePreview ? await captureWorkspaceFiles(sourceRoot) : await captureWorkspaceFilesIfPresent(staging);
-    if (options.reportedFiles !== undefined) {
+    const reports = options.reportedFiles;
+    if (reports !== undefined && reports.length > 64) throw new Error("PROJECT_OUTPUT_REPORTED_FILES_LIMIT");
+    // A shared output/ directory holds several Tasks' results. Only a nonempty, Output-only
+    // submission names its complete set. Preview and source delivery still need the full tree.
+    const sharedSelection = options.forPreview !== true && reports !== undefined && reports.length > 0 &&
+      reports.every(file => taskReportPath(file.path).startsWith("output/")) && await this.#hasCheckoutSibling(lease);
+    let files: readonly CapturedWorkspaceFile[];
+    if (sharedSelection) {
+      const expected = new Map(reports.map(file => [taskReportPath(file.path).slice("output/".length), file.digest]));
+      if (expected.size !== reports.length || [...expected.keys()].some(path => path.includes(":"))) {
+        throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
+      }
+      files = await captureWorkspaceFiles(staging, { selectedPaths: [...expected.keys()] });
+      if (files.length !== expected.size) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
+      if (files.some(file => sha256(file.bytes) !== expected.get(file.path))) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_CHANGED");
+    } else {
+      files = workspacePreview ? await captureWorkspaceFiles(sourceRoot) : await captureWorkspaceFilesIfPresent(staging);
+    }
+    if (!sharedSelection && options.reportedFiles !== undefined) {
       // Deliver the owner's named results even when Output contains only a helper.
       // Explicit Output files win over same-named source files (e.g. build output).
       const stagedPaths = new Set(files.map(file => file.path));
       const delivered = new Map(files.map(file => [file.path, file]));
       let capturedBytes = files.reduce((size, file) => size + file.bytes.length, 0);
-      if (options.reportedFiles.length > 64) throw new Error("PROJECT_OUTPUT_REPORTED_FILES_LIMIT");
       for (const reported of options.reportedFiles) {
         const path = taskReportPath(reported.path);
         if (path.startsWith("output/")) continue; // Captured through the validated mount above.
@@ -886,6 +916,7 @@ export class LocalCodingAgentWorkspacePool {
       const file = await open(temporary, "wx", 0o600);
       try { await file.writeFile(JSON.stringify({ projectId: lease.projectId, workItemId: lease.workItemId,
         assignment: lease.assignment, leaseId: lease.leaseId, revision,
+        ...(sharedSelection ? { sharedSelection: true } : {}),
         ...(options.forPreview === true ? { preview: true } : {}) })); await file.sync(); }
       finally { await file.close(); }
       await rename(temporary, receiptPath);
@@ -930,7 +961,14 @@ export class LocalCodingAgentWorkspacePool {
         if (isMissingPath(error)) return undefined;
         throw error;
       });
-      if (metadata?.isSymbolicLink()) {
+      if (receipt["sharedSelection"] === true) {
+        // Trust only the immutable revision's verified paths. A sibling can add or change
+        // other files between submission and recovery, but never this Task's sealed bytes.
+        if (lease.gitAttempt.git.sharedCheckout === undefined) throw new Error("PROJECT_OUTPUT_SEAL_INVALID");
+        const selectedPaths = (output.captured ?? await this.#verifiedOutputFiles(output)).map(file => file.path);
+        const staged = await captureWorkspaceFiles(await ordinaryWorkspaceOutputRoot(lease.path, true), { selectedPaths });
+        if (sha256(encodeWorkspaceSnapshot(staged)).slice("sha256:".length) !== output.revision) throw new Error("PROJECT_OUTPUT_SEAL_CONFLICT");
+      } else if (metadata?.isSymbolicLink()) {
         const actual = await realpath(mount);
         if (resolve(actual) !== resolve(output.path)) {
           const staged = await captureWorkspaceFilesIfPresent(actual);
@@ -3113,10 +3151,17 @@ async function captureWorkspaceFiles(
   root: string,
   options: {
     readonly excludedRootDirectories?: ReadonlySet<string>;
+    /** Exact file paths relative to root. Skip sibling subtrees before reading them. */
+    readonly selectedPaths?: readonly string[];
   } = {},
 ): Promise<readonly CapturedWorkspaceFile[]> {
   const files: CapturedWorkspaceFile[] = [];
   let totalBytes = 0;
+  const selected = options.selectedPaths === undefined ? undefined : new Set(options.selectedPaths);
+  const ancestors = new Set<string>();
+  for (const path of options.selectedPaths ?? []) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) ancestors.add(path.slice(0, i));
+  }
 
   /** Walk deliverable descendants, accumulating bytes and relative paths while rejecting links and excess capture size. */
   async function visit(directory: string): Promise<void> {
@@ -3125,6 +3170,7 @@ async function captureWorkspaceFiles(
     for (const entry of entries) {
       const absolute = join(directory, entry.name);
       const normalized = relative(root, absolute).split(sep).join("/");
+      if (selected && !selected.has(normalized) && !ancestors.has(normalized)) continue;
       if (
         (!normalized.includes("/") &&
           options.excludedRootDirectories?.has(normalized) === true) ||
@@ -3142,10 +3188,11 @@ async function captureWorkspaceFiles(
         throw new Error("LOCAL_CODING_WORKSPACE_SYMLINK_REJECTED");
       }
       if (metadata.isDirectory()) {
-        await visit(absolute);
+        if (!selected || ancestors.has(normalized)) await visit(absolute);
         continue;
       }
-      if (!metadata.isFile()) continue;
+      if (!metadata.isFile() || (selected && !selected.has(normalized))) continue;
+      if (metadata.size > MAX_WORKSPACE_CAPTURE_BYTES - totalBytes) throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
       const bytes = await readFile(absolute);
       totalBytes += bytes.length;
       if (
