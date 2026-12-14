@@ -222,6 +222,52 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("UI-157/PM-124: feedback can extend a completed One shot plan and default acceptance starts the new phase", () => {
+    const done = { accepted: true, finished: true, waitingOnYou: [] };
+    const overview = plan => JSON.stringify({ journeyMode: "oneShot", plan });
+    const input = { sessionKind: "project", sourceMessageId: "handoff:check", trigger: "projectHandoff", projectContext: {},
+      conversation: [{ authorKind: "human", content: "For the next phase, verify keyboard restart only." }],
+      preparedMcpOverview: overview(done) };
+    const propose = /only when the human now requests a new phase.*verification only.*plan_propose with addStage/iu;
+    const delegate = /acceptance by default.*without another prompt.*delegate_work with stageId.*read-only Task/u;
+    for (const previousMcpOverview of [undefined, overview(done)]) {
+      const prompt = managerMcpPrompt({ ...input, previousMcpOverview });
+      assert.match(prompt, propose);
+      assert.match(prompt, /inline check cannot replace.*recorded decision.*ordinary questions/u);
+      assert.doesNotMatch(prompt, delegate);
+    }
+    for (const pending of [{ waitingOnYou: ["Accept or decline the change"] }, { omittedWaitingOnYou: 1 }]) {
+      const prompt = managerMcpPrompt({ ...input, previousMcpOverview: overview(done), preparedMcpOverview: overview({ ...done, ...pending }) });
+      assert.match(prompt, /Do not duplicate the proposal/u);
+      assert.doesNotMatch(prompt, propose);
+      assert.doesNotMatch(prompt, delegate);
+    }
+    const active = { accepted: true, decisions: [{ byDefault: true, text: "Accepted the change" }],
+      active: [{ id: "keyboard", rounds: { used: 0 }, filedTasks: [] }] };
+    const wake = { ...input, trigger: "humanMessage", conversation: [], previousMcpOverview: overview(done), preparedMcpOverview: overview(active) };
+    const resumed = managerMcpPrompt(wake);
+    assert.match(resumed, delegate);
+    assert.match(resumed, /verification-only work private and leave project files unchanged/u);
+    assert.doesNotMatch(resumed, propose);
+    assert.match(managerMcpPrompt({ ...wake, previousMcpOverview: overview(active) }), delegate);
+    for (const plan of [{ ...done, accepted: false }, { ...active, active: [{ rounds: { used: 1 } }] },
+      { ...active, active: [{ rounds: { used: 0 }, filedTasks: [{ id: "already-filed" }] }] },
+      { ...active, active: [{ rounds: { used: 0 }, omittedFiledTasks: 1 }] },
+      { ...active, active: [{ rounds: { used: 0 }, inReview: true }] }, undefined]) {
+      const prompt = managerMcpPrompt({ ...wake, preparedMcpOverview: overview(plan) });
+      assert.doesNotMatch(prompt, propose);
+      assert.doesNotMatch(prompt, delegate);
+    }
+    for (const plan of [done, active]) {
+      for (const context of [{ sessionKind: "human", preparedMcpOverview: overview(plan) },
+        { preparedMcpOverview: JSON.stringify({ journeyMode: "guided", plan }) }]) {
+        const prompt = managerMcpPrompt({ ...wake, ...context });
+        assert.doesNotMatch(prompt, propose);
+        assert.doesNotMatch(prompt, delegate);
+      }
+    }
+  });
+
   await assertContractCase("PM-124/FR-RUNTIME-008: direct delegation avoids surveys and later design work restores its full guidance by delta", () => {
     const context = { jira: { items: [], asOfPosition: "42", truncated: false },
       projectDesigns: [{ name: "app", version: 1, document: { title: "App", screens: [{ id: "home" }] }, savedBy: { kind: "human" } }] };
