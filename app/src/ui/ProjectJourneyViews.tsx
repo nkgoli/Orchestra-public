@@ -3,7 +3,8 @@
  * stands and act only on the human's click; the working states show the Agent's own progress line, never an invented one. Loaded
  * with the first journey screen.
  */
-import { lazy, Suspense, useId, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useId, useRef, useState } from "react";
+import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDesignTemplateEntry, ProjectDesignTemplatesView } from "../core/project-designs.js";
 import type { WorkFlow } from "./flow-steps.js";
 import { JOURNEY_MOODS, type JourneyFeel, type JourneyLook, type JourneyMark, type JourneyMood } from "./project-journey.js";
@@ -414,6 +415,7 @@ const WORKING = {
 /** The step being made: the human's words, a drawing of the work taking shape and the Agent's own progress line. */
 function JourneyWorking({ kind, activity, projectKind = "app", agentName, progress, sent, onOpenChat, onSkip }: JourneyScreenProps) {
   const { working, motion, stopped, waiting, pending, running } = journeyActivity(activity);
+  const openAssets = useContext(OpenAssetReview);
   const { picture, picker } = useJourneyMotion(activity.projectId, projectKind, motion, working || (waiting && !stopped));
   // Keep a subagent's name paired with its own work, even while the Manager is also busy.
   const owner = running[0];
@@ -432,11 +434,13 @@ function JourneyWorking({ kind, activity, projectKind = "app", agentName, progre
     {quote !== undefined && <blockquote className="journey-screen__quote">{quote}</blockquote>}
     <JourneyDialogue guided picture={picture} speaker={working ? owner?.entry.agent.name ?? agentName : undefined}>
       {status}
+      {pending?.assets && !stopped && <p>{pending.detail}</p>}
     </JourneyDialogue>
     {pending?.reply && <JourneyAnswer key={pending.reply.key} request={pending.reply} deadline={pending.deadline}
       paused={activity.paused} disabled={activity.unavailable || activity.resuming} />}
     <div className="journey-screen__actions">
       {picker}
+      {pending?.assets && !stopped && openAssets && <button type="button" className="journey-screen__primary" onClick={() => openAssets()}>Review assets</button>}
       <button type="button" className="journey-screen__secondary" onClick={onOpenChat}>Open the chat</button>
       {words.skip !== undefined && <button type="button" className="journey-screen__secondary" onClick={onSkip}>{words.skip}</button>}
     </div>

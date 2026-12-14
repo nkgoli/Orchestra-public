@@ -32,7 +32,11 @@ Approval covers the recipe only. Check the final HTML, PDF, drawing or printable
 6. Choose **Save note** to keep feedback in the library, or **Request changes** to ask the Manager for a new version. When it arrives, choose **New version of** the existing asset under **Save as**. **Compare versions** lets you inspect a reference alongside the current draft. Only the current draft receives new notes.
 7. Choose **Approve v1** or the version you prefer. To decline a draft, choose **Reject draft** and **Confirm rejection**. A rejected draft stays in history. Restore it as a new draft if you change your mind. Rejecting a draft leaves any prior approval in place.
 
-Use the type buttons to filter the library. The category menu applies to saved assets. Use the checkboxes to approve several assets together.
+When the active plan requires approved assets and independent work has finished, look for **Review assets** in Progress or Chat. It opens the library. You can also find the request in **Needs you**. There is no automatic approval deadline for these assets. The count shows drafts available for review. Only approve the versions you want the Manager to use.
+
+Use the type buttons and category menu to filter the library. Choose individual checkboxes or **Select all visible drafts**. Check the names and versions under **Approve collection**, then choose **Confirm and notify Manager**. Hidden selections stay out of that decision. The count at the top shows how many assets have a saved approval.
+
+An approval and a Chat notification have separate receipts. If you leave Assets before delivery finishes, reopen it in the same session to check the status. If delivery is uncertain, check Chat before retrying. A message saying you approved something cannot replace a saved decision.
 
 ![The approved red lighthouse on the left and the proposed blue version on the right, with the requested change pinned to the tower](../images/3d-asset-review.png)
 

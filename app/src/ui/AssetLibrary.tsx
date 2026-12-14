@@ -168,12 +168,12 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
   inspect: (value: ReviewCandidate) => void; save: SaveReview; request: (brief: string) => Promise<boolean>;
 }) {
   const [queue] = useState(thumbnailQueue);
-  const [selected, setSelected] = useState<ReviewSelection[]>([]);
+  const [batch, setBatch] = useState<{ version: number; picks: Map<string, number> }>();
   const [kind, setKind] = useState<ReviewKind | "">("");
   const [category, setCategory] = useState("");
   const [creating, setCreating] = useState(false);
   const [brief, setBrief] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [confirmation, setConfirmation] = useState<string>();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const searchField = useRef<HTMLInputElement>(null);
@@ -200,18 +200,31 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
     library.candidates.filter(file => (!kind || reviewFormat(file.path)?.kind === kind) && matches(file.title, file));
   const filtered = !!(kind || category || status || query);
   const reset = () => { setKind(""); setCategory(""); setStatus(""); setQuery(""); searchField.current?.focus(); };
-  const hidden = selected.filter(s => !visible.some(v => v.asset.id === s.assetId && v.revision.revision === s.revision)).length;
-  const title = (s: ReviewSelection) => library.assets.find(a => a.id === s.assetId)?.name + " v" + s.revision;
+  // Keep checked tiles across filters, but never approve a hidden version or carry checks into a changed library.
+  const picks = batch?.version === library.version ? batch.picks : new Map<string, number>();
+  const eligible = visible.filter(row => !row.approved && !row.rejected);
+  const selected = eligible.filter(({ asset, revision }) => picks.get(asset.id) === revision.revision);
+  const hidden = picks.size - selected.length;
+  const selections = selected.map(({ asset, revision }) => ({ assetId: asset.id, revision: revision.revision }));
+  const token = JSON.stringify([library.version, selections]);
+  const confirm = confirmation === token;
+  const approvedCount = library.assets.filter(asset => asset.approvedRevision !== undefined).length;
+  const select = (items: Map<string, number>) => {
+    setConfirmation(undefined);
+    setBatch({ version: library.version, picks: items });
+  };
   const choose = (asset: ReviewAsset, revision: number) => {
-    setConfirm(false);
-    setSelected(items => items.find(item => item.assetId === asset.id) ? items.filter(item => item.assetId !== asset.id)
-      : [...items, { assetId: asset.id, revision }]);
+    const items = new Map(picks);
+    if (items.get(asset.id) === revision) items.delete(asset.id);
+    else items.set(asset.id, revision);
+    select(items);
   };
   const empty = !library.candidates.length && !library.assets.length;
   return <div className="ar-library">
     <div className="ar-row ar-library__header">
       <h2>Project library</h2>
-      {!empty && <small role="status">{visible.length} saved · {incoming.length} incoming</small>}
+      {!empty && <small role="status">{approvedCount} of {library.assets.length} assets approved
+        {filtered && " · " + visible.length + " shown"} · {incoming.length} incoming</small>}
       <span className="ar-grow" />
       {!empty && <button type="button" className={creating ? undefined : "ar-primary"} aria-expanded={creating}
         onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "New asset"}</button>}
@@ -257,26 +270,33 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
           aria-pressed={key === kind} onClick={() => setKind(key)}>{kinds[key]}</button>)}
       </div>
     </>}
-    {!!selected.length && <div className="ar-batch">
+    {(eligible.length > 0 || picks.size > 0) && <div className="ar-batch">
       <div className="ar-row">
-        <strong>{selected.length} selected{hidden > 0 && " · " + hidden + " hidden by filters"}</strong>
-        <button type="button" onClick={() => { setSelected([]); setConfirm(false); }}>Clear</button>
-        <button type="button" className="ar-primary" onClick={async () => {
-          if (!confirm) { setConfirm(true); return; }
-          if (await save({ action: "approve", selections: selected }, approvalMessage(library.assets, selected))) setSelected([]);
-          setConfirm(false);
-        }}>{confirm ? "Confirm and notify Manager" : "Approve collection"}</button>
+        <strong role="status">{selected.length} of {eligible.length} visible drafts selected
+          {hidden > 0 && " · " + hidden + " hidden by filters and excluded"}</strong>
+        <span className="ar-grow" />
+        {selected.length < eligible.length && <button type="button" onClick={() => {
+          const items = new Map(picks);
+          for (const { asset, revision } of eligible) items.set(asset.id, revision.revision);
+          select(items);
+        }}>Select all visible drafts ({eligible.length})</button>}
+        {picks.size > 0 && <button type="button" onClick={() => select(new Map())}>Clear</button>}
+        {selected.length > 0 && <button type="button" className="ar-primary" onClick={async () => {
+          if (!confirm) { setConfirmation(token); return; }
+          setConfirmation(undefined);
+          if (await save({ action: "approve", selections }, approvalMessage(library.assets, selections))) setBatch(undefined);
+        }}>{confirm ? "Confirm and notify Manager" : "Approve collection"}</button>}
       </div>
-      {confirm && <p>Approve {selected.map(title).join(", ")} for this project? These become the versions for new Tasks.
-        {selected.some(s => library.assets.some(a => a.id === s.assetId && a.kind === "studio")) &&
-          " Studio approval covers only the editable recipe."}</p>}
+      {confirm && <p>Approve {selected.map(({ asset, revision }) => asset.name + " v" + revision.revision).join(", ")} for this project?
+        These become the versions for new Tasks.
+        {selected.some(({ asset }) => asset.kind === "studio") && " Studio approval covers only the editable recipe."}</p>}
     </div>}
     {!empty && !visible.length && !incoming.length && <p className="ar-missing">No assets match these filters. Try another name or reset the filters.</p>}
     {!!visible.length && <>
       <div className="ar-gallery">
         {visible.map(({ asset, revision: latest, approved, rejected, local }) => {
-          const chosen = selected.find(s => s.assetId === asset.id);
-          return <article className="ar-tile" key={asset.id} data-selected={!!chosen && !approved && !rejected || undefined}>
+          const chosen = picks.get(asset.id) === latest.revision && !approved && !rejected;
+          return <article className="ar-tile" key={asset.id} data-selected={chosen || undefined}>
             <button type="button" onClick={() => open({ assetId: asset.id, revision: latest.revision })}>
               <Thumbnail file={latest} client={client} queue={queue} />
               <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}</small>
@@ -284,8 +304,8 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
             </button>
             {approved ? <span className="ar-approved">✓ Approved</span> :
               rejected ? <span className="ar-declined">Rejected{asset.approvedRevision && " · v" + asset.approvedRevision + " in use"}</span> :
-              <label className="ar-check"><input type="checkbox" aria-label={"Select " + asset.name + " v" + (chosen?.revision ?? latest.revision)} checked={!!chosen} onChange={() => choose(asset, latest.revision)} />
-                {chosen ? "Selected v" + chosen.revision : local === latest ? "Select for approval" : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
+              <label className="ar-check"><input type="checkbox" aria-label={"Select " + asset.name + " v" + latest.revision} checked={chosen} onChange={() => choose(asset, latest.revision)} />
+                {chosen ? "Selected v" + latest.revision : local === latest ? "Select for approval" : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
           </article>;
         })}
       </div>

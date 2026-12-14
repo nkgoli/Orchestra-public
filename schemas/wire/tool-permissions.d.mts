@@ -42,7 +42,7 @@ export function parseProjectToolPermissionState(value: unknown): ProjectToolPerm
 
 /** Address only. Opening an inbox item never carries a decision or permission payload. */
 export interface ProjectDecision {
-  readonly kind: "review" | "proposal" | "question" | "takeover" | "task" | "recovery" | "permission";
+  readonly kind: "review" | "proposal" | "question" | "takeover" | "task" | "recovery" | "permission" | "assets";
   readonly id: string;
   readonly title: string;
   readonly owner?: string;

@@ -1,5 +1,6 @@
 /** Match explicit Manager asset selections to project-local immutable review records, never to a title or a moving Output head. */
 import type { ReviewAsset, ReviewLibrary } from "@orchestra/schemas/wire";
+import type { projectWorkPlan } from "./work-plan-projection.js";
 import { reviewedMediaFormats, reviewedProjectPath, validReviewedAssets, type ProjectPlanState, type TaskGitContract, type ReviewedAssetBinding } from "../domain/index.js";
 import { reviewKind } from "./artifact-review-ledger.js";
 import { managerToolFailure, managerToolObject } from "./manager-mcp-commands.js";
@@ -24,6 +25,35 @@ function holdsAssets(plan: ProjectPlanState | undefined) {
   return plan.guardrails.some(hold) || plan.decisions.some(d => d.by === "human" && !d.byDefault && hold(d.text)) ||
     plan.stages.some(stage => !stage.completion && (stage.explicitReview || stage.tasks.some(task =>
       task.owner === "you" && !task.done && assetTerms.test(task.title + " " + task.doneWhen))));
+}
+
+/**
+ * Older plans recorded approval requirements in prose. Surface a review shortcut only
+ * when unfinished work also calls for those assets. This hint never grants authority,
+ * creates a timed human wait, or prevents the Manager from starting independent work.
+ */
+export function planNeedsAssetReview(plan: NonNullable<ReturnType<typeof projectWorkPlan>>): boolean {
+  if (!plan.accepted || plan.waitingOnYou.length) return false;
+  // Separate clauses so a publication restriction cannot create or mask an asset hold.
+  const requiresReview = plan.guardrails.some(rule => rule.split(/[.!?;\n]/u).some(clause =>
+    assetTerms.test(clause) && /\b(?:approved|approvals?|sign[ -]?off)\b/iu.test(clause) &&
+    !/\b(?:no|not|never|without|skip|waived?|optional|unnecessary|needn['’]t|don['’]t|doesn['’]t)\b/iu.test(clause)));
+  if (!requiresReview) return false;
+  return plan.phases.some(phase => phase.status === "active" && phase.nodes.some(node => {
+    if (node.owner === "you" || node.execution?.state !== "notStarted") return false;
+    const text = node.title + " " + node.doneWhen;
+    return assetTerms.test(text) || (/\bapproved\b/iu.test(text) &&
+      /\b(?:bind|integrate|install|import|incorporate|attach)\b/iu.test(node.title));
+  }));
+}
+
+/** Count reviewable first approvals, excluding replacements, rejected drafts and Studio recipes. */
+export function pendingAssetCount(snapshot: ReviewedAssetSnapshot): number {
+  return snapshot.assets.filter(asset => {
+    const latest = asset.revisions.at(-1);
+    return latest && asset.kind !== "studio" && asset.approvedRevision === undefined &&
+      asset.oneShotRevision === undefined && !asset.rejectedRevisions?.includes(latest.revision);
+  }).length;
 }
 
 /** Both the Manager and desktop see the same effective, revocable permission for local use. */

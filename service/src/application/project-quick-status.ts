@@ -118,6 +118,7 @@ export function renderQuickStatus(input: QuickStatusInput): StatusAnswerView {
     }),
     ...(plan?.proposal === undefined ? [] : [{ text: clip(`The Agent proposes a plan change: ${plan.proposal.summary.trim()}`, 600) }]),
     ...(plan?.yourTasks ?? []).map(task => ({ text: clip(`Your task “${task.title.trim()}”: ${task.doneWhen.trim()}`, 600) })),
+    ...(plan?.assetApprovalCount ? [{ text: `The plan requires approved assets. Review ${count(plan.assetApprovalCount, "draft", "drafts")} in Assets.` }] : []),
     ...buckets.needsYou,
   ];
 

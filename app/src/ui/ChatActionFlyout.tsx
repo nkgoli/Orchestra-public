@@ -4,7 +4,8 @@
  */
 
 import type { DecisionTarget } from "./decision-navigation.js";
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useContext, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { OpenAssetReview } from "./CanvasModePanes.js";
 import { phaseName, planAttention, type ProjectPlanDecision, type WorkPlanProjection } from "../core/project-plan.js";
 import type { TaskTakeoverDecision } from "../core/task-takeover.js";
 import type { ProjectResetRequest } from "../core/project-reset.js";
@@ -26,6 +27,7 @@ type YourTask = NonNullable<WorkPlanProjection["yourTasks"]>[number];
 
 /** One thing that waits on the human, in the order they are asked. */
 type FlyoutAction =
+  | { readonly key: string; readonly kind: "assets"; readonly title: string; readonly detail: string }
   | { readonly key: string; readonly kind: "review"; readonly review: Review }
   | { readonly key: string; readonly kind: "proposal"; readonly proposal: Proposal }
   | { readonly key: string; readonly kind: "question"; readonly question: AgentQuestion }
@@ -34,7 +36,7 @@ type FlyoutAction =
   | { readonly key: string; readonly kind: "task"; readonly task: YourTask };
 
 /** ADR-337: what happens when the human does not answer in time, by kind of request. ADR-374: a used-up recovery has no default. */
-const DEFAULT_LINE: Readonly<Record<FlyoutAction["kind"], string>> = {
+const DEFAULT_LINE: Readonly<Record<Exclude<FlyoutAction["kind"], "assets">, string>> = {
   review: "Approves automatically at",
   proposal: "Accepted by default at",
   question: "The Agent goes on without an answer at",
@@ -44,8 +46,9 @@ const DEFAULT_LINE: Readonly<Record<FlyoutAction["kind"], string>> = {
 };
 
 /** The id a request's default names: its approval, proposal, question, Task or planned task. */
-function defaultId(action: FlyoutAction): string {
+function defaultId(action: FlyoutAction): string | undefined {
   switch (action.kind) {
+    case "assets": return action.key;
     case "review": return action.review.approvalId;
     case "proposal": return action.proposal.proposalId;
     case "question": return action.question.questionId;
@@ -56,6 +59,7 @@ function defaultId(action: FlyoutAction): string {
 }
 
 const EYEBROW: Readonly<Record<FlyoutAction["kind"] | "choice", string>> = {
+  assets: "Asset review",
   review: "Phase review",
   proposal: "Plan change",
   question: "Question",
@@ -71,7 +75,7 @@ const EYEBROW: Readonly<Record<FlyoutAction["kind"] | "choice", string>> = {
  */
 export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItems: readonly WorkHierarchyItem[] | undefined,
   questions?: readonly AgentQuestion[] | undefined, defaults?: readonly HumanWaitDefault[]): readonly FlyoutAction[] {
-  return [
+  const actions: FlyoutAction[] = [
     ...planAttention(plan, defaults).reviews.map((review) => ({ key: JSON.stringify(["review", review.stageId, review.approvalId]), kind: "review" as const, review })),
     ...(plan?.proposal === undefined ? [] : [{ key: `proposal:${plan.proposal.proposalId}`, kind: "proposal" as const, proposal: plan.proposal }]),
     ...(questions ?? []).map((question) => ({ key: question.questionId, kind: "question" as const, question })),
@@ -82,6 +86,13 @@ export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItem
       .map((item) => ({ key: `recovery:${item.id}`, kind: "recovery" as const, item })),
     ...(plan?.yourTasks ?? []).map((task) => ({ key: `task:${task.taskId}`, kind: "task" as const, task })),
   ];
+  // This is an invitation to inspect saved drafts. Only the library can approve specific versions.
+  const count = plan?.assetApprovalCount;
+  if (!actions.length && count && count > 0) {
+    actions.push({ key: "assets", kind: "assets", title: "Asset approval needed",
+      detail: `Your plan requires approved assets. ${count === 1 ? "1 draft is" : count + " drafts are"} ready for review.` });
+  }
+  return actions;
 }
 
 export function ChatActionFlyout({ focusRequest, plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
@@ -119,6 +130,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   /** The last validated view is stale; refresh before deciding work shown here. */
   readonly decisionsDisabled?: boolean;
 }) {
+  const openAssets = useContext(OpenAssetReview);
   const all = chatFlyoutActions(plan, workItems, questions, defaults);
   const actions = focusRequest ? all.filter(item => item.kind === focusRequest.kind && defaultId(item) === focusRequest.id) : all;
   const [shown, setShown] = useState<{ readonly key: string; readonly position: number } | undefined>();
@@ -184,7 +196,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   const decidePlan = (decision: ProjectPlanDecision) => send(() => onPlanDecision?.(decision));
   // ADR-337: a paused project decides nothing by default, so its requests show no time.
   const decidesAt = paused ? undefined : defaults?.find(({ kind, id }) => kind === action.kind && id === defaultId(action))?.decidesAt;
-  const defaultLine = decidesAt === undefined ? null : (
+  const defaultLine = action.kind === "assets" || decidesAt === undefined ? null : (
     <p className="action-flyout__caption action-flyout__default">
       {DEFAULT_LINE[action.kind]} {new Date(decidesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
     </p>
@@ -216,7 +228,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
         : action.kind === "takeover" ? (action.item.takeover!.profileId === agentId ? `Let the Agent take over “${action.item.title}”?`
           : `Let a fresh ${teamAgentLabel(agents, action.item.takeover!.profileId) ?? action.item.takeover!.profileId} take over “${action.item.title}”?`)
           : action.kind === "recovery" ? `“${action.item.title}” keeps failing`
-            : action.task.title;
+            : action.kind === "assets" ? action.title : action.task.title;
   const openPlan = onOpenPlan === undefined ? null
     : <button type="button" className="action-flyout__link" onClick={onOpenPlan}>Open the plan</button>;
   /** Number keys pick a choice, and Escape minimizes the flyout, as in Codex and Claude. */
@@ -255,6 +267,7 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
         <div className="action-flyout__body" aria-label={title}>
           {unsent}
           <h2>{title}</h2>
+          {action.kind === "assets" && <p>{action.detail}{!openAssets && " Open Assets in the desktop app to review them."}</p>}
           {action.kind === "review" && <>
             <PhaseReviewResults key={action.review.approvalId} review={action.review} plan={plan}
               onOpenPreview={onOpenPreview} onOpenDesign={onOpenDesign} />
@@ -352,6 +365,10 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
       )}
       {!collapsed && (
         <div className="action-flyout__decide">
+          {action.kind === "assets" && openAssets && <footer className="action-flyout__actions">
+            <span className="action-flyout__spacer" />
+            <button type="button" className="action-flyout__primary" disabled={decisionsDisabled} onClick={() => openAssets()}>Review assets</button>
+          </footer>}
           {action.kind === "review" && defaultLine}
           {action.kind === "review" && (feedback !== undefined ? (
             <footer className="action-flyout__actions">

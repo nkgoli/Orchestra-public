@@ -8,7 +8,7 @@ import { assertUICase } from "../../tests/scenario-case.js";
 import { AssetLibrary } from "../AssetLibrary.js";
 import { ArtifactInspector } from "../ArtifactInspector.js";
 import ArtifactReviewWorkspace from "../ArtifactReviewWorkspace.js";
-import { reviewSource, revisionMessage } from "../ArtifactReviewPanel.js";
+import { approvalMessage, reviewSource, revisionMessage } from "../ArtifactReviewPanel.js";
 import { OpenAssetReview } from "../CanvasModePanes.js";
 import { DeliveredFilesCard } from "../DeliveredFilesCard.js";
 
@@ -211,6 +211,57 @@ export async function checkArtifactReview() {
     expect(dispose).toHaveBeenCalledTimes(9);
   }, fixtures);
 
+  await assertUICase("UI-160: collection approval pins visible drafts and requires confirmation for the current selection", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const save = vi.fn(async () => state);
+    const client: ArtifactReviewPort = { list: vi.fn(), decide: vi.fn(), file: vi.fn() };
+    const chime: ReviewAsset = { ...robot, id: "chime", name: "Chime", kind: "audio", category: "sound" };
+    const updated = { ...robot, id: "pond", name: "Pond", approvedRevision: 1, revisions: [file, { ...file, revision: 2 }] };
+    const assets = [robot, updated, chime, { ...robot, id: "tree", name: "Tree", approvedRevision: 1 },
+      { ...robot, id: "rock", name: "Rock", rejectedRevisions: [1] }];
+    const render = async (library: ReviewLibrary) => act(async () => root.render(
+      <AssetLibrary library={library} client={client} open={vi.fn()} inspect={vi.fn()} request={vi.fn()} save={save} />,
+    ));
+    const button = (label: string) => [...element.querySelectorAll("button")].find(b => b.textContent === label);
+    const click = async (label: string) => act(async () => button(label)!.click());
+    const confirm = "Confirm and notify Manager";
+    try {
+      await render({ ...state, assets, candidates: [{ ...file, title: "Incoming" }] });
+      expect(element.textContent).toContain("2 of 5 assets approved");
+      await click("Select all visible drafts (3)");
+      expect(element.querySelectorAll(".ar-tile[data-selected]")).toHaveLength(3);
+      await click("Approve collection");
+      expect(button(confirm)).toBeDefined();
+      await click("3D models");
+      expect(button(confirm)).toBeUndefined();
+      expect(element.textContent).toContain("1 hidden by filters and excluded");
+      await click("Clear");
+      await click("Select all visible drafts (2)");
+      await click("All");
+      expect(element.querySelector<HTMLInputElement>('[aria-label="Select Chime v1"]')?.checked).toBe(false);
+      await click("Select all visible drafts (3)");
+      await click("3D models");
+      await click("Approve collection");
+      expect(element.querySelector(".ar-batch p")?.textContent).toContain("Scout robot v1, Pond v2");
+      expect(element.querySelector(".ar-batch p")?.textContent).not.toContain("Chime");
+      expect(save).not.toHaveBeenCalled();
+      await click(confirm);
+      expect(save).toHaveBeenCalledExactlyOnceWith({ action: "approve", selections: [
+        { assetId: "scout", revision: 1 }, { assetId: "pond", revision: 2 },
+      ] }, expect.objectContaining({ text: expect.stringContaining("Pond v2") }));
+      expect(button("Approve collection")).toBeUndefined();
+
+      await click("All");
+      await click("Select all visible drafts (3)");
+      await click("Approve collection");
+      await render({ ...state, version: state.version + 1, assets: [{ ...robot, revisions: updated.revisions }] });
+      expect(button(confirm)).toBeUndefined();
+      expect(element.querySelector<HTMLInputElement>('[aria-label="Select Scout robot v2"]')?.checked).toBe(false);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(client.file).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
   await assertUICase("UI-160: library search uses metadata only, preserves selections, and opens the approved version", async () => {
     const element = document.createElement("div"), root = createRoot(element);
     const open = vi.fn(), inspect = vi.fn(), request = vi.fn(async () => true), save = vi.fn();
@@ -315,12 +366,130 @@ export async function checkArtifactReview() {
     } finally { await act(async () => root.unmount()); }
   }, fixtures);
 
+  await assertUICase("UI-160: approval notifications keep exact revisions when names exceed the Chat limit", () => {
+    const assets = Array.from({ length: 600 }, (_, i) => ({ ...robot, id: "item-" + String(i).padStart(36, "0"), name: "a".repeat(80) }));
+    const message = approvalMessage(assets, assets.map(({ id }) => ({ assetId: id, revision: 1 })));
+    expect(message.text.length).toBeLessThanOrEqual(64 * 1024);
+    for (const asset of assets) expect(message.text).toContain("v1 (" + asset.id + ")");
+  }, fixtures);
+
+  await assertUICase("UI-160: returning while an approval saves waits for the receipt before offering the message", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    let library = state;
+    let commit!: () => void;
+    const sendMessage = vi.fn(async () => true);
+    const decide = vi.fn((_command: ReviewCommand, signal: AbortSignal) => new Promise<ReviewLibrary>(resolve => {
+      commit = () => {
+        expect(signal.aborted).toBe(false);
+        library = { ...state, version: 4, assets: [{ ...robot, approvedRevision: 1 }] };
+        resolve(library);
+      };
+    }));
+    const client = { list: vi.fn(async () => library), decide, file: vi.fn() };
+    const show = () => act(async () => root.render(<ArtifactReviewWorkspace bootstrap={bootstrap} projectId="saving"
+      client={client} dock={{ hidden: true, onHiddenChange: vi.fn() }} commands={{ sendMessage }} canNotify
+      onBack={vi.fn()} onClose={undefined} initial={{}} />));
+    const click = (text: string) => act(async () => [...element.querySelectorAll("button")].find(b => b.textContent === text)!.click());
+    try {
+      await show();
+      await click("Select all visible drafts (1)");
+      await click("Approve collection");
+      await click("Confirm and notify Manager");
+      await act(async () => root.render(null));
+      await show();
+      expect(element.textContent).toContain("Verifying and saving");
+      expect(client.list).toHaveBeenCalledTimes(1);
+      await act(async () => commit());
+      expect(element.textContent).toContain("Approval saved for 1 asset.");
+      expect(sendMessage).not.toHaveBeenCalled();
+      await click("Send message");
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(decide).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
+  await assertUICase("UI-160: a batch only notifies the Manager for all exact approvals, once across library visits", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const assets = Array.from({ length: 27 }, (_, i) => ({ ...robot, id: "asset-" + i, name: "Scout " + i }));
+    let library: ReviewLibrary = { ...state, assets };
+    let deliver!: (value: boolean) => void;
+    const sendMessage = vi.fn((_text: string) => new Promise<boolean>(resolve => { deliver = resolve; }));
+    const decide = vi.fn(async () => {
+      library = { ...library, version: library.version + 1, assets: library.assets.map(asset => ({ ...asset, approvedRevision: 1 })) };
+      return library;
+    });
+    const client: ArtifactReviewPort = { list: async () => library, decide, file: vi.fn() };
+    const show = (id: string) => act(async () => root.render(<ArtifactReviewWorkspace key={id} bootstrap={bootstrap}
+      client={client} projectId={id} dock={{ hidden: true, onHiddenChange: vi.fn() }} commands={{ sendMessage }} canNotify
+      onBack={vi.fn()} onClose={undefined} initial={{}} />));
+    const button = (text: string) => [...element.querySelectorAll("button")].find(b => b.textContent === text);
+    const click = (text: string) => act(async () => button(text)!.click());
+    try {
+      await show("pond");
+      await click("Select all visible drafts (27)");
+      await click("Approve collection");
+      await click("Confirm and notify Manager");
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const message = sendMessage.mock.calls[0][0];
+      for (const asset of assets) expect(message).toContain("v1 (" + asset.id + ")");
+      expect(message.length).toBeLessThan(64 * 1024);
+      await show("different");
+      expect(element.textContent).not.toContain("Notifying the Manager");
+      await show("pond");
+      expect(element.textContent).toContain("Notifying the Manager");
+      expect(button("Retry message")).toBeUndefined();
+      await act(async () => deliver(false));
+      expect(element.textContent).toContain("Approval saved for 27 assets.");
+      await show("different");
+      await show("pond");
+      expect(button("Retry message")?.disabled).toBe(false);
+      // A superseding review between re-opening and retry must invalidate the entire batch.
+      library = { ...library, version: 5, assets: [assets[0], ...library.assets.slice(1)] };
+      await click("Retry message");
+      expect(element.textContent).toContain("not all approved");
+      expect(button("Retry message")).toBeUndefined();
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(decide).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
+  await assertUICase("UI-160: an incomplete save response cannot claim success, and a lost response checks the ledger", async () => {
+    const element = document.createElement("div"), root = createRoot(element), sendMessage = vi.fn(async () => true);
+    let library = state;
+    const decide = vi.fn(async (): Promise<ReviewLibrary> => {
+      library = { ...state, assets: [{ ...robot, approvedRevision: 1 }], version: 5 };
+      throw new Error("Lost receipt");
+    }).mockImplementationOnce(async () => (library = { ...state, version: 4 }));
+    const click = (text: string) => act(async () => [...element.querySelectorAll("button")].find(b => b.textContent === text)!.click());
+    const approve = async () => {
+      await click("Select all visible drafts (1)");
+      await click("Approve collection");
+      await click("Confirm and notify Manager");
+    };
+    try {
+      await act(async () => root.render(<ArtifactReviewWorkspace bootstrap={bootstrap} projectId="incomplete"
+        client={{ list: async () => library, decide, file: vi.fn() }} initial={{}} commands={{ sendMessage }} canNotify
+        dock={{ hidden: true, onHiddenChange: vi.fn() }} onBack={vi.fn()} onClose={undefined} />));
+      await approve();
+      expect(element.textContent).toContain("not all approved");
+      expect(element.textContent).not.toContain("Approval saved");
+      expect(sendMessage).not.toHaveBeenCalled();
+      await approve();
+      expect(element.textContent).toContain("Approval saved for 1 asset.");
+      expect(sendMessage).not.toHaveBeenCalled();
+      await click("Send message");
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(decide).toHaveBeenCalledTimes(2);
+    } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
   await assertUICase("UI-160: collection approval is explicit, exact and reconciled separately from Manager notification", async () => {
     const element = document.createElement("div"), root = createRoot(element);
     const sendMessage = vi.fn(async () => true).mockResolvedValueOnce(false);
-    const decide = vi.fn(async (_command: ReviewCommand) => ({ ...state, assets: [{ ...robot, approvedRevision: 1 }], version: 4 }))
+    let library = state;
+    const decide = vi.fn(async (_command: ReviewCommand) => (library = { ...state, assets: [{ ...robot, approvedRevision: 1 }], version: 4 }))
       .mockRejectedValueOnce(new Error("network"));
-    const port: ArtifactReviewPort = { list: async () => state, decide, file: vi.fn() };
+    const port: ArtifactReviewPort = { list: async () => library, decide, file: vi.fn() };
     const click = async (label: string) => {
       const button = [...element.querySelectorAll("button")].find(item => item.textContent === label);
       expect(button, label).toBeDefined();
@@ -347,6 +516,7 @@ export async function checkArtifactReview() {
       expect(decide).toHaveBeenCalledTimes(2);
 
       // An offline decision has not attempted a Chat send. Reconnecting alone must not send it.
+      library = state;
       const initial = {};
       const review = (canNotify: boolean) => <ArtifactReviewWorkspace key="offline" bootstrap={bootstrap} client={port}
         projectId="p" dock={{ hidden: true, onHiddenChange: vi.fn() }} commands={{ sendMessage }} canNotify={canNotify}
@@ -357,7 +527,9 @@ export async function checkArtifactReview() {
       await click("Confirm and notify Manager");
       expect(element.textContent).toContain("Message not sent");
       expect([...element.querySelectorAll("button")].find(item => item.textContent === "Send message")?.disabled).toBe(true);
+      await act(async () => root.render(null));
       await act(async () => root.render(review(true)));
+      expect(element.textContent).toContain("Approval saved for 1 asset.");
       expect(sendMessage).toHaveBeenCalledTimes(2);
       await click("Send message");
       expect(sendMessage).toHaveBeenCalledTimes(3);

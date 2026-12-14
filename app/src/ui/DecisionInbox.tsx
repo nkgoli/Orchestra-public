@@ -10,7 +10,7 @@ import "./decision-inbox.css";
 const kinds = {
   review: ["Phase review", "Approves"], proposal: ["Plan change", "Accepts"], question: ["Question", "Continues without an answer"],
   takeover: ["Takeover", "Allows takeover"], recovery: ["Recovery", ""], task: ["Your task", "Continues without it"],
-  permission: ["Tool permission", "Approves"],
+  permission: ["Tool permission", "Approves"], assets: ["Asset review", ""],
 } as const;
 function timing(item: ProjectDecision, paused: boolean, now: number) {
   if (!item.deadline) return paused ? "Project paused" : "Waiting for you";

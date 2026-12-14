@@ -17,6 +17,7 @@ function decision(input: ActivityInput) {
   if (!first) return undefined;
   const { title, detail, id, ending } = (() => {
     switch (first.kind) {
+      case "assets": return { title: first.title, detail: first.detail };
       case "review": return { title: "Review this phase", detail: first.review.summary, id: first.review.approvalId, ending: "Auto-approval at " };
       case "proposal": return { title: "Review the plan change", detail: first.proposal.summary, id: first.proposal.proposalId, ending: "Auto-acceptance at " };
       case "question": return { title: "A question for you", detail: first.question.question, id: first.question.questionId, ending: "Continues without an answer at " };
@@ -34,7 +35,7 @@ function decision(input: ActivityInput) {
     : first.kind === "task" && first.task.choices?.length && work?.plan && decideProjectPlan
       ? { kind: first.kind, key: first.key, task: first.task, version: work.plan.version, send: decideProjectPlan } as const
       : undefined;
-  return { title, detail, reply, review: first.kind === "review" ? first.review : undefined,
+  return { title, detail, reply, assets: first.kind === "assets", review: first.kind === "review" ? first.review : undefined,
     deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
 }
 

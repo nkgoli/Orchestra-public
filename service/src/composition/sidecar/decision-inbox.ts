@@ -10,6 +10,7 @@ export function projectDecisionInbox(input: {
   projectId: string;
   paused: boolean;
   plan?: ProjectPlanState | undefined;
+  assetApprovalCount?: number;
   yourTasks: readonly { id: string; title: string }[];
   questions: readonly AgentQuestionProjection[];
   tasks: ProjectJiraProjection["items"];
@@ -43,6 +44,10 @@ export function projectDecisionInbox(input: {
     const task = input.tasks.find(item => item.id === permission.workItemId);
     add("permission", permission.permissionId, [permission.tool, task?.title].filter(Boolean).join(" · "),
       input.agentName(permission.agentId), permission);
+  }
+  if (!items.length && input.assetApprovalCount && input.assetApprovalCount > 0) {
+    const count = input.assetApprovalCount;
+    items.push({ kind: "assets", id: "assets", title: count === 1 ? "1 draft ready for review" : count + " drafts ready for review" });
   }
   return { projectId, paused, items };
 }

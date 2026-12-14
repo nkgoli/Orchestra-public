@@ -1,6 +1,7 @@
 // Verifies workspace chat, attachments, mentions, reviews, and delivery summaries.
 import { act, cloneElement, useRef, useState } from "react";
 import { AgentMentionComposer } from "../AgentMentionComposer.js";
+import { OpenAssetReview } from "../CanvasModePanes.js";
 import { editAgentMentions, type AgentMention } from "../../core/human-chat-command.js";
 import { createRoot } from "react-dom/client";
 import { it, expect, vi } from "vitest";
@@ -2749,6 +2750,30 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     expect(flyout().querySelector(".action-flyout__body")).not.toBeNull();
     act(() => { flyout().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(flyout().dataset.collapsed).toBe("true");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-170: a saved asset hold alone opens the review library from Project Chat", async () => {
+    const open = vi.fn(), decide = vi.fn();
+    const render = (waiting: boolean) => act(async () => root.render(
+      <OpenAssetReview.Provider value={open}>
+        <FactoryWorkspaceChat channelTitle="Project Chat" selectedAgent={manager} manager={manager} consultants={[]} canSend
+          visibleEntries={[]} teamConversations={[]} visibleProvisional={[]} showProvisional={false} draft="Keep this draft" sending={false}
+          projectPlan={{ version: 5, goal: "A pond", guardrails: [], accepted: true, activeStageId: "pond", phases: [], decisions: [],
+            progress: { done: 2, total: 3 }, waitingOnYou: waiting ? ["Review assets"] : [], ...(waiting && { assetApprovalCount: 1 }) }}
+          commands={{ promote: vi.fn(), decideProjectPlan: decide }}
+          onShowProvisional={vi.fn()} onDraftChange={vi.fn()} onSubmit={vi.fn()} onSelectManager={vi.fn()} onOpenOutput={vi.fn()} />
+      </OpenAssetReview.Provider>));
+    await render(true);
+    const flyout = container.querySelector('.action-flyout[data-kind="assets"]')!;
+    expect(flyout.textContent).toContain("1 draft is ready for review");
+    expect(flyout.querySelector(".action-flyout__default")).toBeNull();
+    const review = flyout.querySelector<HTMLButtonElement>(".action-flyout__primary")!;
+    expect(review.textContent).toBe("Review assets");
+    act(() => review.click());
+    expect(open).toHaveBeenCalledWith();
+    expect(decide).not.toHaveBeenCalled();
+    await render(false);
+    expect(container.querySelector('.action-flyout[data-kind="assets"]')).toBeNull();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("P10PHASES-01/ADR-359: with two phases waiting for review, the flyout asks about each in turn and decides each on its own", async () => {
