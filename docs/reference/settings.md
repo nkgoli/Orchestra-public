@@ -26,6 +26,8 @@ Tabs in the **Project** group act on the project that's open. With no project se
 
 **Project activity animation** controls the scenes in Progress and Guided. **Automatic** uses Star courier for games, Projection booth for videos and Neural spark for other projects. You can also choose a favorite for all projects. **Off** hides every scene on this device and keeps your individual project choices for later.
 
+During **In progress** and **Using tools**, a dad joke changes every 12 seconds. Use **Pause jokes** beside the joke to keep a favorite on screen while work continues. **Resume jokes** starts the rotation again.
+
 Choose an **Editor theme**. The change applies immediately to all projects on this device and stays in place when you reopen Orchestra.
 
 - **Graphite** is the default. It pairs a charcoal sidebar with a white canvas and amber activity indicators. If you previously chose Light, you’ll see Graphite.

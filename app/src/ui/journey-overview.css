@@ -225,6 +225,46 @@
   flex-wrap: wrap;
   gap: 6px 16px;
 }
+/* Reserve two lines so a longer punchline doesn't move the scene or its controls. */
+.journey-joke {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 2lh;
+  color: var(--o-reading-muted);
+  font: 450 var(--o-type-ui)/1.35 var(--o-font-text);
+}
+.journey-joke__smile {
+  flex: none;
+  color: var(--o-ink);
+  background: var(--graphite-mark, var(--o-accent-soft));
+  border-radius: 50%;
+}
+.journey-joke span { flex: 1; text-wrap: balance; }
+.journey-joke button {
+  flex: none;
+  padding: 0;
+  width: 28px;
+  min-height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .journey-joke[data-motion="true"] span { animation: journey-punchline .3s ease-out; }
+  @keyframes journey-punchline {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+}
+@container (max-width: 820px) {
+  .journey-joke { order: 1; flex-basis: 100%; }
+}
+@container (max-width: 380px) {
+  .journey-joke { min-height: 3lh; }
+}
 .journey-overview__hero:has(.journey-motion) {
   margin-top: 18px;
   padding-bottom: 20px;
