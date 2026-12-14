@@ -255,11 +255,19 @@ export class ProviderAccountService {
   }>();
   #readinessPublication = 0;
 
-  /** Subscribe to published readiness facts so late discovery refreshes cached runtime observations without probing or selecting a model. */
+  /** Keep published readiness current and refresh loaded model lists on an installation change. */
   constructor(dependencies: ProviderAccountServiceDependencies) {
     this.#deps = dependencies;
-    dependencies.readiness.subscribe?.((observations) => {
+    dependencies.readiness.subscribe?.((observations, changedInstallation) => {
       this.#readinessPublication += 1;
+      // Resume and recovery can replace a CLI outside Settings. Refresh only
+      // loaded lists in memory. An explicit Settings refresh joins the same
+      // operation and persists its result under the requesting user's authority.
+      if (changedInstallation !== undefined) {
+        for (const key of this.#modelCatalogs.keys()) {
+          if (key.endsWith("\0" + changedInstallation)) void this.#refreshCatalog(key, changedInstallation);
+        }
+      }
       const observedAt = this.#deps.clock.now();
       // ADR-141: discovery may settle after the first lazy read. Consume only
       // published runtime facts; retain exact profile checks and failure fences.
@@ -614,6 +622,12 @@ export class ProviderAccountService {
     const key = `${authority.tenantId}\0${authority.subjectId}\0${runtimeKind}`;
     const cached = this.#modelCatalogs.get(key);
     if (!refresh && cached !== undefined) return cached;
+    return this.#refreshCatalog(key, runtimeKind);
+  }
+
+  /** Join any in-flight observation for this subject and provider, retaining the last good list on failure. */
+  #refreshCatalog(key: string, runtimeKind: CodingAgentModelDiscoveryKind): Promise<ProviderModelCatalogObservation> {
+    const cached = this.#modelCatalogs.get(key);
     const pending = this.#modelRefreshes.get(key);
     if (pending !== undefined) return pending;
     const operation = (async (): Promise<ProviderModelCatalogObservation> => {

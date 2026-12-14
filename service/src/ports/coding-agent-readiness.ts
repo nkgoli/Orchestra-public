@@ -99,6 +99,8 @@ export interface CodingAgentReadinessPort {
   subscribe?(
     listener: (
       observations: readonly CodingAgentReadinessObservation[],
+      /** Present once when an admitted local CLI replaces a previous installation. */
+      changedInstallation?: CodingAgentModelDiscoveryKind,
     ) => void | Promise<void>,
   ): () => void;
 }

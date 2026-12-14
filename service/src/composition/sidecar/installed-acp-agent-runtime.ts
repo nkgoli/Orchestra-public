@@ -257,7 +257,10 @@ export function createDeferredInstalledAcpAgentRuntime(
       await Promise.all(initialObservations.map(async ({ runtimeKind }) => {
         const installed = selected.get(runtimeKind);
         if (isInstalledCli(runtimeKind) && installed !== undefined && localInstalledReady(runtimeKind, installed) && options.installedUpdates !== undefined) {
-          if (await refreshInstalled(runtimeKind).catch(() => undefined) !== "unavailable") return;
+          // Register the per-provider operation before Settings starts its concurrent
+          // model reads. Unrelated providers and active sessions never wait on it.
+          await readiness.refreshKind(runtimeKind).catch(() => undefined);
+          return;
         }
         // An explicit refresh may update admission, while existing session objects keep their original runtime alive.
         if (installed !== undefined) { retained.add(installed); selected.delete(runtimeKind); readiness.detachSelected(runtimeKind); }
@@ -412,6 +415,7 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
   #observations: readonly CodingAgentReadinessObservation[];
   readonly #listeners = new Set<(
     observations: readonly CodingAgentReadinessObservation[],
+    changedInstallation?: CodingAgentModelDiscoveryKind,
   ) => void | Promise<void>>();
 
   /** Detach initial observations from caller-owned data. */
@@ -443,7 +447,10 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
 
   /** Install only the requested provider facts, leaving unrelated providers unprobed. */
   attachSelected(kind: CodingAgentReadinessObservation["runtimeKind"], source: CodingAgentReadinessPort): void {
-    this.#selected.set(kind, source); this.#loading.delete(kind); this.#publish(this.#observations);
+    const replaced = kind === "codex-cli" && this.#selected.has(kind) && this.#selected.get(kind) !== source;
+    this.#selected.set(kind, source);
+    this.#loading.delete(kind);
+    this.#publish(this.#observations, replaced ? kind : undefined);
   }
 
   /** Report active discovery across selected kinds, rather than using Codex as a proxy. */
@@ -593,16 +600,31 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
 
   /** Use the early API source for OpenRouter discovery; other supported catalogs come from the full delegate. */
   async refreshModels(runtimeKind: CodingAgentModelDiscoveryKind): Promise<readonly CodingAgentAdvertisedModel[]> {
+    // A ready CLI remains usable during an update. Model discovery must join
+    // that update before selecting its source, even if ensureReady is immediate.
+    await this.#kindRefreshes.get(runtimeKind);
     if (this.#lazy) await this.ensureReady?.(runtimeKind);
-    const source = this.#selected.get(runtimeKind) ?? (runtimeKind === "openrouter-api" && this.#api !== undefined ? this.#api : this.#delegate);
-    if (source?.refreshModels === undefined) throw new Error("MODEL_DISCOVERY_UNAVAILABLE");
-    return source.refreshModels(runtimeKind);
+    const current = () => this.#selected.get(runtimeKind) ?? (runtimeKind === "openrouter-api" && this.#api !== undefined ? this.#api : this.#delegate);
+    // A scoped resume can also replace the CLI during a model read. Discard
+    // the old response and retry once against the admitted replacement.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const source = current();
+      if (this.#closed || source?.refreshModels === undefined) break;
+      try {
+        const models = await source.refreshModels(runtimeKind);
+        if (!this.#closed && current() === source) return models;
+      } catch (error) {
+        if (current() === source) throw error;
+      }
+    }
+    throw new Error("MODEL_DISCOVERY_UNAVAILABLE");
   }
 
   /** Register a local readiness listener and return its removal function. */
   subscribe(
     listener: (
       observations: readonly CodingAgentReadinessObservation[],
+      changedInstallation?: CodingAgentModelDiscoveryKind,
     ) => void | Promise<void>,
   ): () => void {
     this.#listeners.add(listener);
@@ -613,11 +635,11 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
   }
 
   /** Replace cached observations and notify local subscribers, ignoring rejected asynchronous listener results. */
-  #publish(observations: readonly CodingAgentReadinessObservation[]): void {
+  #publish(observations: readonly CodingAgentReadinessObservation[], changedInstallation?: CodingAgentModelDiscoveryKind): void {
     this.#observations = structuredClone(observations);
     const snapshot = this.snapshot();
     for (const listener of this.#listeners) {
-      void Promise.resolve(listener(snapshot)).catch(() => undefined);
+      void Promise.resolve(listener(snapshot, changedInstallation)).catch(() => undefined);
     }
   }
 }
