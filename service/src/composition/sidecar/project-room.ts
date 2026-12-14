@@ -9,6 +9,7 @@ import {
 } from "../../application/index.js";
 import {
   deriveWorkItemChannelId,
+  latestJourneyMode,
   parseAgentToolFailure,
   subagentProfileId,
   type AgentToolFailure,
@@ -292,12 +293,20 @@ export interface ProjectSubmissionMessageCoordinate {
 
 const MAX_MANAGER_STATUS_ANSWERS = 16;
 
+/** Both Agent sessions use the same saved human preference, including after its message leaves the chat window. */
+export function projectManagerRoomContext(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string) {
+  const channels = latestProjectChannels(events, projectId);
+  const roomId = projectRoomChannelId(tenantId, projectId);
+  const journeyMode = latestJourneyMode(channels.find(channel => channel.channelId === roomId)?.messages ?? []);
+  return { statusAnswers: projectManagerStatusAnswers(channels, projectId), ...(journeyMode === undefined ? {} : { journeyMode }) };
+}
+
 /** PM-107: exact prior status/forecast sources for Project Lead replacement continuity. */
-export function projectManagerStatusAnswers(
-  events: readonly CommittedDomainEvent[],
+function projectManagerStatusAnswers(
+  channels: readonly WorkItemChannel[],
   projectId: string,
 ): readonly ManagerProjectStatusAnswerContext[] {
-  const answers = latestProjectChannels(events, projectId).flatMap((channel) =>
+  const answers = channels.flatMap((channel) =>
     channel.messages.flatMap((message) => {
       const answer = message.managerStatusAnswer;
       if (

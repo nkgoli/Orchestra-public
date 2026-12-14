@@ -1,5 +1,5 @@
 /** Composer-side command metadata preserves explicitly selected agent identities; the service performs authorization and durable dispatch. */
-import type { AgentMention } from '@orchestra/schemas/wire';
+import type { AgentMention, ProjectCockpitProjection } from '@orchestra/schemas/wire';
 export type { AgentMention } from '@orchestra/schemas/wire';
 
 /** Exact existing Task and version selected for a question or continuation. */
@@ -12,6 +12,8 @@ export interface HumanTaskReply { readonly agentId: string; readonly workItemId:
 export interface HumanChatMetadata {
   readonly mentions?: readonly AgentMention[];
   readonly humanCommand?: HumanChatCommand;
+  readonly journeyMode?: NonNullable<ProjectCockpitProjection["journeyMode"]>;
+  readonly journeyKind?: NonNullable<ProjectCockpitProjection["journeyKind"]>;
   readonly agentInput?: import("@orchestra/schemas/wire").AgentInputIntent;
   /** ADR-360 step 2: the design in view in Design mode, for the Agent. */
   readonly design?: import("@orchestra/schemas/wire").MessageDesignFocus;

@@ -7,7 +7,8 @@ import {
   projectAgentLiveStreams,
   projectCurrentTaskActivities,
   projectAgentWorkNarratives,
-  projectManagerStatusAnswers,
+  projectManagerRoomContext,
+  projectRoomChannelId,
   projectRuntimeStreams,
   projectSubmissionMessageCoordinates,
   projectTaskOwnerReports,
@@ -905,7 +906,18 @@ export async function verifyContract() {
       legalHold: false,
     };
 
-    assert.deepEqual(projectManagerStatusAnswers([channelEvent(snapshot)], "project-1"), [{
+    const room = messages => channelEvent({ ...snapshot, channelId: projectRoomChannelId("local", "project-1"), messages });
+    const context = (...events) => projectManagerRoomContext(events, "local", "project-1");
+    const start = message({ authorId: "local-user", authorKind: "human", journeyMode: "oneShot", body: "Build it" });
+    const guided = message({ ...start, messageId: "switch", journeyMode: "guided", body: "Stop at each step" });
+    const followups = Array.from({ length: 60 }, (_, index) =>
+      message({ messageId: "update-" + index, authorId: "local-user", authorKind: "human", body: "One shot" }));
+    const task = channelEvent({ ...snapshot, channelId: "task-channel", workItemId: "task-1", messages: [start] });
+    assert.equal("journeyMode" in context(room(followups), task), false, "Task channels and chat prose cannot select a project mode");
+    assert.equal(context(room([start, ...followups])).journeyMode, "oneShot", "the choice survives long chat histories");
+    assert.equal(context(room([start, guided, ...followups]), task).journeyMode, "guided", "the latest project choice wins");
+
+    assert.deepEqual(context(channelEvent(snapshot)).statusAnswers, [{
       messageId: "message-1",
       committedAt: "2026-08-20T21:00:00.000Z",
       contextReceiptId: "context-7",
@@ -920,7 +932,7 @@ export async function verifyContract() {
     const draft = { ...snapshot, messages: [{ ...snapshot.messages[0], managerReplyDraft: {
       rootSourceMessageId: "attention:background", resultMessageId: "result:background", afterHumanMessageId: "human:latest",
     } }] };
-    assert.deepEqual(projectManagerStatusAnswers([channelEvent(draft)], "project-1"), [],
+    assert.deepEqual(context(channelEvent(draft)).statusAnswers, [],
       "an unpublished checkpoint must not become a prior answer in the conversation");
   });
 

@@ -1,12 +1,27 @@
 # From idea to plan
 
-This walkthrough builds something new the long way: map the idea, design the screens, agree on a plan, then build it phase by phase. It takes longer than a single request, but you see and shape the product before any code is written. [Project flow](../concepts/project-flow.md) explains why the steps exist.
+Choose **File → New project**, describe what you want and check the suggested project type. You can change it without losing your brief. If the Agent needs a model, [connect it first](first-project.md#2-connect-the-agent).
 
-**Before you start:** choose **File → New project**. A new project opens on the **guided start**, a screen for each step, each with **Skip**, and this page follows it. If the Agent has no model yet, connect it first, as in step 2 of [Your first project](first-project.md#2-connect-the-agent).
+## Choose how to work
+
+| Mode | What happens after you send the brief |
+| --- | --- |
+| **Guided** (default) | Review the mind map, shape the design and approve the plan. Choose when to continue. Phase reviews wait for your decision. |
+| **One shot** | The Manager maps the idea, creates the design and plan, and works toward a verified private result. It makes routine choices and follows the existing approval rules. |
+
+A game starts with art direction and a gameplay scene. Video projects use a storyboard and shot list. A 3D model uses a concept sheet and materials. Research starts with the question and sources. Apps and websites offer screen templates. The walkthrough below follows a Guided app.
+
+## Follow work and give feedback
+
+Open **Progress** to see the current activity, saved stages and team. Select **Watch me work** to open Project Chat. If a question or approval is waiting, choose **Review in Chat**. A timed decision shows its deadline.
+
+Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
+
+Switch modes on **Progress** at any time while connected. Existing assignments continue. Guided asks the Manager to stop at the next checkpoint. One shot resumes from the saved work and restores the normal review timer. An older review may already be due. A mode switch grants no permission to publish or spend money.
 
 ## The four steps
 
-The top bar shows the project's views as pills: **Chat**, then the numbered steps **Mind map**, **Design**, **Plan** and **Code**. Hover over or focus a step's pill to see where it stands:
+The top bar includes **Chat** and four numbered steps. Hover over a step or focus it to check its status.
 
 | Step | What its line says as you go |
 | --- | --- |
@@ -104,11 +119,11 @@ When a phase's work is done, it waits for your review: **Phase 1 of 3 waits for 
 
 ## When you're away
 
-Anything that waits on you has a default, so a long wait never stalls the project. Each card shows when its default applies.
+Guided phase reviews stay open until you decide. For other requests, check the time on the card.
 
 | Waiting on you | If you don't answer in time |
 | --- | --- |
-| A phase review | Approved by default |
+| A phase review | Waits in Guided. In One shot, the configured default applies. |
 | A change to the plan | Accepted by default |
 | A question from the Agent | The Agent goes on without an answer |
 | A takeover of a stalled Task | Allowed by default |

@@ -1432,6 +1432,19 @@ it("UI-157/NFR-MNT-001: live-cockpit scenario", async () => {
       }
     }, { before: [], after: [scenarioFixture0] });
 
+    await assertUICase("UI-120: project workflow choices survive the client transport and the shared cockpit schema", async () => {
+      const context = await listen(() => ({ status: 202, value: { channel: { channelId: "channel-1", version: 4 } } }));
+      const client = new LiveCockpitClient(context.bootstrap);
+      for (const journeyKind of ["game", "app", "website", "video", "model", "research"] as const) {
+        const selection = { journeyMode: "oneShot", journeyKind } as const;
+        await client.postMessage({ projectId: "project-1", channelId: "channel-1", expectedVersion: 3,
+          content: "Build a prototype.", idempotencyKey: "start-" + journeyKind, ...selection });
+        expect(JSON.parse(context.requests.at(-1)!.body)).toMatchObject(selection);
+        expect(projectCockpitProjection({ ...projection(), ...selection })).toMatchObject(selection);
+      }
+      expect(() => projectCockpitProjection({ ...projection(), journeyKind: "unknown" })).toThrow("COCKPIT_PROJECTION_INVALID");
+    }, { before: [], after: [scenarioFixture0] });
+
     await assertUICase("FR-RUNTIME-003/008 UI-120 cancels an exact queued message without stopping an active turn", async () => {
       const input = { agentId: "agent-c1", agentAttemptId: "attempt:live", version: 4, state: "queued" as const };
       let receipt = { ...input, version: 5, state: "cancelled" };

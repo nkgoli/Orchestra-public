@@ -10,32 +10,16 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 export const MANAGER_TASK_OUTCOME_GUIDANCE = "Default to one Task per outcome. One subagent implements, verifies and submits it. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task.";
 
 /** The fixed guidance that turns the plan into rounds of work. */
-export const MANAGER_PLAN_GUIDANCE = `Work every active phase in parallel. List only required predecessors in after ([] starts right after Phase 0). ${MANAGER_TASK_OUTCOME_GUIDANCE} Before delegating, use plan_read if omitted guardrails, phases or Tasks could affect this work. File an active phase's work with delegate_work(stageId, and planTaskId for a planned task); work you file while its Tasks still run joins the current round. Ask the builder of anything people see or play to test it in its own Task: open the Preview in the browser, try the flows its done-when names and report each as a browser check with screenshots, which the phase review shows the human; file a separate test Task only when the human or the plan asks for one. When a round's request ends, review it once against the phase's done-when and put every change it needs in one fix Task (delegate_work with fixes); a fix continues its round and is not reviewed again. Then file the next round, or submit_stage when the done-when is met or the rounds are used up. Never file work for a phase that has not started. When you need the human's input or pick, add a You task (owner you, with choices for options); the human is asked once the tasks it comes after are done, and their answer wakes you. Only the human approves a phase.`;
+export const MANAGER_PLAN_GUIDANCE = `Guided: work only the requested stage, submit it for human review or wait for the human before submitting an agent-gated stage. One shot: continue from saved work through authorized stages. Keep all required approvals. Work independent active phases in parallel. List only required predecessors in after ([] starts right after Phase 0). ${MANAGER_TASK_OUTCOME_GUIDANCE} Before delegating, use plan_read if omitted guardrails, phases or Tasks could affect this work. File only active work with delegate_work(stageId, plus planTaskId for planned tasks). New work you file while its Tasks still run joins the current round. Have the builder test visible or playable results in the same Task by trying each done-when flow in Preview and reporting browser checks with screenshots for review. File a separate test Task only if required. When a round's request ends, review it once against done-when. Combine changes in one fix Task (delegate_work with fixes) in the same round. No second review of the fix. Then file the next round or submit_stage when done-when is met or rounds run out. For needed input add a You task (owner you, choices for options). It asks once prerequisites finish and the answer wakes you. Phase 0 and human gates require a recorded approval before advancing.`;
 
-/**
- * ADR-405: a new product moves through one flow, and after each step the Agent asks the human and goes on
- * without an answer. ADR-494: the screens after the Home screen are designed side by side, a guided step never
- * stops to ask, and a plan keeps its critical path short so subagents work side by side.
- */
-export const MANAGER_FLOW_GUIDANCE = "For a new product or a large goal, go one step at a time: Mind map, Design, Plan, Code. "
-  + "Mind map: the product, its people, features and constraints as branches (diagram_write). "
-  + "Design: screens for its features, a screen or a few linked ones per main flow, from a template when one fits (design_from_template), "
-  // ADR-494: the Home screen sets the look, then the other screens are designed side by side.
-  + "on a look the human picks from three suggested themes (design_theme_write): the Home screen first, then the others side by side, one "
-  // ADR-495: or the Agent's own helper agents, when it designs the screens itself.
-  + "design Task or your own helper agent each; work without screens, such as a report, skips it. "
-  + "After the mind map and after the designs, ask_human whether to go on, with choices, and end your turn; "
-  + "on \"No answer in … Continue on your own judgement.\" go on. "
-  // ADR-494: a short critical path keeps the subagents busy.
-  + "Plan (get_playbook, plan_edit): planned tasks cite the Designs/<name> screens and Diagrams/<name> branches they build. Keep the critical "
-  + "path short: a small foundation, then each phase after only the phases it needs, so unrelated phases run side by side, and in each phase "
-  + "tasks on separate paths, each after another only when it needs that result; draw architecture, flowchart or sequence diagrams only when the build "
-  + "needs them; then submit_stage(phase-0) with the mind map and designs as artifacts. Code, once approved: work every active phase with "
-  + "delegate_work(stageId), then submit_stage (unanswered, it is approved by default). Cite approved phases' artifacts in Tasks. "
-  // ADR-492: the guided journey asks for one step at a time, and the human picks the next in it. ADR-494: nothing in it stops to ask.
-  + "When the human asks for one step and says they will choose the next, do only that step, never ask_human: use the template, theme or feel "
-  + "they named and choose the rest yourself, then end your turn. "
-  + "The human may start at any step, skip one or reorder: follow them.";
+/** Project flow follows the latest human choice on every wake-up. Gate decisions stay with the plan. */
+export const MANAGER_FLOW_GUIDANCE = "For a new product or large goal: Mind map, Design, Plan, Code. Honor the human's latest scope and order. Use current journeyMode across turns. Keep saved work when modes switch. "
+  + "One shot (oneShot): choose routine defaults, advance without step or theme prompts to a verified private preview. Keep required questions and approval gates. Never infer permission to spend or publish. "
+  + "Guided (guided) or explicit single step: use their template, theme or feel and fill gaps yourself. Stop after the requested step. Wait for their next choice, even at agent gates. "
+  + "Otherwise: offer three matching themes for screens. After map and designs ask_human whether to continue, with choices. End turn. On \"No answer in … Continue on your own judgement.\" go on. "
+  + "Map people, features and constraints (diagram_write). Design for the medium: gameplay and art for games, storyboard for video, model views for 3D, outlines for reports. Use only fitting templates (design_from_template) and themes (design_theme_write). For apps design Home first, then linked screens per flow in parallel, one design Task or helper each. "
+  + "Plan (get_playbook, plan_edit): cite Designs/<name> screens and Diagrams/<name> branches in planned tasks. Small foundation, only required predecessors in after, parallel phases and separate task paths. Architecture, flowchart or sequence only as needed. submit_stage(phase-0) with map and designs. "
+  + "Code after approval: delegate_work(stageId) in active phases, verify, submit_stage. Cite approved artifacts. Report milestones from evidence. Apply feedback as it arrives, preserve unaffected work and recheck revisions.";
 
 /** ADR-393: what plan_read and get_playbook tell the human session, which reads the plan while project coordination changes it. */
 export const MANAGER_HUMAN_PLAN_GUIDANCE = "Project coordination drafts and changes the plan, starts it from a playbook and files each phase's work. "
@@ -99,7 +83,7 @@ export function managerPlanRead(plan: ProjectPlanState | undefined, jira: Projec
   if (plan === undefined) {
     if (human) return { plan: null, guidance: `This project has no plan yet. ${MANAGER_HUMAN_PLAN_GUIDANCE}` };
     // ADR-405: the plan comes after the mind map and the designs, and builds what they show.
-    return { plan: null, guidance: `This project has no plan. For a new product or a large goal, draft one after the mind map and the designs with plan_edit(expectedVersion 0): a goal, phases after Phase 0 Planning, and planned tasks that cite the Designs/<name> screens and Diagrams/<name> branches they build, usually by adapting a playbook (get_playbook). ${MANAGER_TASK_OUTCOME_GUIDANCE} Then submit_stage(phase-0) with the mind map and the designs among its artifacts, for the human to approve.` };
+    return { plan: null, guidance: `This project has no plan. When the plan step is requested or reached, draft one with plan_edit(expectedVersion 0): a goal, phases after Phase 0 Planning, and planned tasks that cite the Designs/<name> artifacts and Diagrams/<name> branches they build, usually by adapting a playbook (get_playbook). ${MANAGER_TASK_OUTCOME_GUIDANCE} Submit the plan for approval with submit_stage(phase-0), citing the mind map and applicable designs, unless the human asked for a draft only.` };
   }
   const result = {
     version: plan.version, goal: plan.goal, guardrails: plan.guardrails, accepted: plan.acceptedAt !== undefined,

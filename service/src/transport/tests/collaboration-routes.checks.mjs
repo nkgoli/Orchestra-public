@@ -174,6 +174,66 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("PM-121: only a human message can switch the workflow, and each retry is bound to its original mode", async () => {
+    const validated = [], committed = [];
+    const context = await fixture({ validateHumanMessage: async input => { validated.push(input); },
+      messageCommitted: async input => { committed.push(input); } });
+    try {
+      const headers = { "x-orchestra-session": TOKEN };
+      const created = await context.server.inject({ method: "POST", url: "/phase3/channels", headers,
+        payload: { projectId: "project-1", workItemId: "project-room", initialMembers: ["human-1", "agent-1"],
+          content: "Start", idempotencyKey: "journey-create" } });
+      assert.equal(created.statusCode, 201, created.body);
+      const { channelId, version } = created.json().channel;
+      const post = payload => context.server.inject({ method: "POST", url: `/phase3/channels/${channelId}/messages`, headers, payload });
+      const start = { projectId: "project-1", expectedVersion: version, content: "Build a game", journeyMode: "oneShot", journeyKind: "game", idempotencyKey: "journey-start" };
+      const first = await post(start);
+      assert.equal(first.statusCode, 202, first.body);
+      const original = first.json().channel;
+      assert.equal(original.messages.at(-1).journeyMode, "oneShot");
+      assert.equal(validated[0].journeyMode, "oneShot");
+      assert.equal(committed[0].journeyMode, "oneShot");
+      assert.equal(original.messages.at(-1).journeyKind, "game");
+      assert.equal(validated[0].journeyKind, "game");
+      assert.equal(committed[0].journeyKind, "game");
+      const change = { ...start, journeyKind: undefined, expectedVersion: original.version, content: "Review each stage", journeyMode: "guided", idempotencyKey: "journey-switch" };
+      const switched = await post(change);
+      assert.equal(switched.statusCode, 202, switched.body);
+      assert.equal(committed.at(-1).journeyMode, "guided");
+
+      const replay = await post(start);
+      assert.equal(replay.statusCode, 202, replay.body);
+      assert.deepEqual(replay.json().channel, original);
+      assert.equal(committed.at(-1).messageId, original.messages.at(-1).messageId);
+      assert.equal(committed.at(-1).journeyMode, "oneShot");
+      const delivered = committed.length;
+      for (const fields of [{ journeyMode: "guided" }, { journeyMode: undefined, journeyKind: undefined },
+        { journeyKind: "app" }, { journeyKind: undefined }]) {
+        const conflict = await post({ ...start, ...fields });
+        assert.equal(conflict.statusCode, 409, conflict.body);
+      }
+      const expectedVersion = switched.json().channel.version;
+      const invalid = [null, "one-shot", ["guided"], true, { mode: "oneShot" }].map(journeyMode => ({ journeyMode }));
+      invalid.push({ journeyKind: ["game"] }, { journeyKind: null }, { journeyKind: "unsupported" }, { journeyMode: undefined },
+        { content: "   " }, { content: undefined }, { humanCommand: { kind: "question", agentIds: ["agent-1"], description: "Why?" } });
+      for (const [index, fields] of invalid.entries()) {
+        const refused = await post({ ...start, expectedVersion, idempotencyKey: `journey-invalid-${index}`, ...fields });
+        assert.equal(refused.statusCode, 400, refused.body);
+      }
+      assert.equal(committed.length, delivered, "a conflicting retry or invalid switch never reaches delivery");
+      await assert.rejects(context.service.postChannel({ channelId, expectedVersion, content: "I prefer automation",
+        journeyMode: "oneShot", journeyKind: "video", idempotencyKey: "journey-spoof" }, { tenantId: "tenant-1", projectId: "project-1",
+        actorKind: "agent", actorId: "agent-1", correlationId: "journey-test", classification: ["internal"] }), /human authority/u);
+
+      const read = await context.server.inject({ method: "GET", url: `/phase3/channels/${channelId}?projectId=project-1`, headers });
+      assert.equal(read.statusCode, 200, read.body);
+      assert.deepEqual(read.json().channel.messages.map(message => message.journeyMode), [undefined, "oneShot", "guided"]);
+      assert.deepEqual(read.json().channel.messages.map(message => message.journeyKind), [undefined, "game", undefined]);
+    } finally {
+      await context.cleanup();
+    }
+  });
+
   await assertContractCase("ADR-341/PM-121: HTTP steering commits exact human intent and retries deliver the original message", async () => {
     const validated = [], committed = [];
     const context = await fixture({ validateHumanMessage: async (input) => { validated.push(input); },

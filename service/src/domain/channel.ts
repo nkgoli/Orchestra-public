@@ -107,8 +107,20 @@ export const MAX_PUBLIC_PROCESS_NOTE_CHARS = 4_096;
 export const MAX_MANAGER_QUESTION_CHARS = 1_000;
 export const MAX_MANAGER_QUESTION_CHOICE_CHARS = 60;
 
+/** Project types with a dedicated creation and review path. */
+const PROJECT_JOURNEY_KINDS = ["game", "app", "website", "video", "model", "research"] as const;
+export type ProjectJourneyKind = (typeof PROJECT_JOURNEY_KINDS)[number];
+
+/** Only accept the typed UI selection, independent of message wording. */
+export function isProjectJourneyKind(value: unknown): value is ProjectJourneyKind {
+  return PROJECT_JOURNEY_KINDS.some(kind => kind === value);
+}
+
 /** Committed message projection with optional typed human, consultant or Manager metadata and deletion state. */
 export interface ChannelMessage {
+  /** A human's project workflow choice. Never authorizes a tool or approves a review. */
+  readonly journeyMode?: "oneShot" | "guided";
+  readonly journeyKind?: ProjectJourneyKind;
   readonly agentInput?: import("./agent-input.js").AgentInputIntent;
   /** Exact original message selected by the human's Reply action; presentation only. */
   readonly replyToMessageId?: string;
@@ -327,6 +339,8 @@ export function tombstoneChannelMessage(
       agentInput: _removedAgentInput,
       design: _removedDesign,
       preview: _removedPreview,
+      journeyMode: _removedJourneyMode,
+      journeyKind: _removedJourneyKind,
       humanDecisionRef: _removedHumanDecisionRef,
       replyToMessageId: _removedReplyToMessageId,
       attachments: _removedAttachments,
@@ -355,13 +369,30 @@ export function readChannel(
   return (channel !== undefined && isChannelMember(channel.members, subjectId)) ? channel : undefined;
 }
 
+/** Recover the most recent saved preference even when the chat window only shows recent messages. */
+export function latestJourneyMode(messages: readonly ChannelMessage[]): ChannelMessage["journeyMode"] {
+  return messages.findLast((message) => message.authorKind === "human" && message.tombstone === undefined &&
+    (message.journeyMode === "guided" || message.journeyMode === "oneShot"))?.journeyMode;
+}
+
+/** A mode switch leaves the previous project type intact, including outside the visible history. */
+export function latestJourneyKind(messages: readonly ChannelMessage[]): ProjectJourneyKind | undefined {
+  return messages.findLast(message => message.authorKind === "human" && message.tombstone === undefined &&
+    (message.journeyMode === "guided" || message.journeyMode === "oneShot") && isProjectJourneyKind(message.journeyKind))?.journeyKind;
+}
+
 /** Requires human authorship for mentions, replies, direct commands and the design in view, and validates their typed shapes against the message body. */
 function validateHumanMessage(message: Pick<ChannelMessage, "body" | "authorKind" | "mentions" | "humanCommand" | "replyToMessageId" | "agentInput" | "design" |
-  "preview">): void {
+  "preview" | "journeyMode" | "journeyKind">): void {
   if (message.mentions === undefined && message.humanCommand === undefined && message.replyToMessageId === undefined && message.agentInput === undefined &&
-    message.design === undefined && message.preview === undefined) return;
+    message.design === undefined && message.preview === undefined && message.journeyMode === undefined && message.journeyKind === undefined) return;
   if (message.authorKind !== "human") throw new ChannelInvariantError("human commands require human authority");
   try {
+    if (message.journeyKind !== undefined && (message.journeyMode === undefined || !isProjectJourneyKind(message.journeyKind))) {
+      throw new Error("invalid project type request");
+    }
+    if (message.journeyMode !== undefined && ((message.journeyMode !== "guided" && message.journeyMode !== "oneShot") ||
+        message.humanCommand !== undefined || !message.body?.trim())) throw new Error("invalid project mode request");
     if (message.agentInput !== undefined) {
       parseAgentInputIntent(message.agentInput);
       if (message.humanCommand !== undefined) throw new Error("input control cannot carry a task command");

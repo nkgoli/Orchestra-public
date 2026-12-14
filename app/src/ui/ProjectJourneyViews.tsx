@@ -3,10 +3,11 @@
  * stands and act only on the human's click; the working states show the Agent's own progress line, never an invented one. Loaded
  * with the first journey screen.
  */
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import type { ProjectDesignTemplateEntry, ProjectDesignTemplatesView } from "../core/project-designs.js";
 import type { WorkFlow } from "./flow-steps.js";
 import { JOURNEY_MOODS, type JourneyFeel, type JourneyLook, type JourneyMark, type JourneyMood } from "./project-journey.js";
+import { inferJourneyKind, isScreenProject, journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { SelectionSheet } from "./SelectionSheet.js";
 import "./project-journey.css";
 
@@ -22,37 +23,33 @@ function subject(agentName: string): string {
 }
 
 /** The journey's steps in a row: done, skipped, the one in hand, and those ahead. */
-export function JourneyPath({ steps }: { readonly steps: readonly JourneyPathStep[] }) {
+export function JourneyPath({ steps, projectKind }: {
+  readonly steps: readonly JourneyPathStep[];
+  readonly projectKind?: JourneyKind | undefined;
+}) {
+  const labels = projectKind === undefined ? undefined : journeyProfile(projectKind).stages;
   return <ol className="journey-path" aria-label="Your project's steps">
-    {steps.map((step) => <li key={step.label} data-mark={step.mark} aria-current={step.mark === "current" ? "step" : undefined}>
+    {steps.map((step, index) => <li key={step.label} data-mark={step.mark} aria-current={step.mark === "current" ? "step" : undefined}>
       <span className="journey-path__dot" aria-hidden="true" />
-      <span className="journey-path__label">{step.label}</span>
+      <span className="journey-path__label">{labels?.[index] ?? step.label}</span>
       <span className="sr-only">, {MARK_WORDS[step.mark]}</span>
     </li>)}
   </ol>;
 }
 
-/** Kinds of project the first screen can start a description from; each leaves the start of a sentence to finish. */
-const KINDS: readonly { readonly label: string; readonly words: string }[] = [
-  { label: "A game", words: "A game where " }, { label: "An app", words: "An app that helps " },
-  { label: "A website", words: "A website for " }, { label: "A tool", words: "A tool that " },
-  { label: "Research", words: "Research into " },
+/** A chip can start an empty brief, but never overwrites what the person wrote. */
+const KINDS: readonly { readonly kind: JourneyKind; readonly label: string; readonly words: string }[] = [
+  { kind: "app", label: "An app", words: "An app that helps " },
+  { kind: "website", label: "A website", words: "A website for " },
+  { kind: "game", label: "A game", words: "A game where " },
+  { kind: "video", label: "A video", words: "A video about " },
+  { kind: "model", label: "A 3D model", words: "A 3D model of " },
+  { kind: "research", label: "Research", words: "Research into " },
 ];
-
-/** Ideas the empty description box cycles through, as examples only. */
-const EXAMPLES: readonly string[] = [
-  "A cozy farming game where each season brings new crops and visitors…",
-  "An app that helps dog walkers plan routes and share updates with owners…",
-  "A website for a neighbourhood bakery with ordering and pickup times…",
-  "A tool that turns meeting notes into tasks for the team…",
-];
-
-/** Whether the person asked for less motion; examples then stay still. */
-function prefersStill(): boolean {
-  try { return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true; } catch { return false; }
-}
 
 export interface JourneyScreenProps {
+  readonly projectKind?: JourneyKind | undefined;
+  readonly onKindChange?: ((kind: JourneyKind) => void) | undefined;
   readonly kind: "idea" | "look" | "tree";
   /** The Agent is making this step's work. */
   readonly working: boolean;
@@ -75,7 +72,8 @@ export interface JourneyScreenProps {
     readonly picture?: (template: string, signal: AbortSignal, screen?: string) => Promise<Blob> } | undefined;
   readonly onConnect?: (() => void) | undefined;
   /** Sends this step's request; resolves whether it was sent. */
-  readonly onAct: (input: { readonly description?: string; readonly look?: JourneyLook; readonly feel?: JourneyFeel }) => Promise<boolean>;
+  readonly onAct: (input: { readonly projectKind?: JourneyKind; readonly mode?: JourneyMode;
+    readonly description?: string; readonly look?: JourneyLook; readonly feel?: JourneyFeel }) => Promise<boolean>;
   readonly onSkip: () => void;
   readonly onOpenChat: () => void;
   readonly onLeave: () => void;
@@ -88,8 +86,11 @@ export function JourneyScreen(props: JourneyScreenProps) {
   const { kind, working, steps } = props;
   return <section className="journey-screen" aria-labelledby="journey-title" data-kind={kind} data-working={working}>
     <div className="journey-screen__card">
-      <JourneyPath steps={steps} />
-      {working ? <JourneyWorking {...props} /> : kind === "idea" ? <IdeaStep {...props} /> : kind === "look" ? <LookStep {...props} /> : <TreeStep {...props} />}
+      {(kind !== "idea" || working) && <JourneyPath steps={steps} projectKind={props.projectKind} />}
+      {working ? <JourneyWorking {...props} /> : kind === "idea" ? <IdeaStep {...props} />
+        : kind === "tree" ? <TreeStep {...props} />
+        : props.projectKind !== undefined && !isScreenProject(props.projectKind)
+          ? <ConceptStep key={props.projectKind} {...props} projectKind={props.projectKind} /> : <LookStep {...props} />}
     </div>
   </section>;
 }
@@ -109,15 +110,23 @@ function Waiting({ waiting, agentName, failed }: { readonly waiting: JourneyScre
 
 /** Sends once at a time and keeps whether the last send failed. */
 function useSend(onAct: JourneyScreenProps["onAct"]) {
+  const pending = useRef(false);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const send = async (input: Parameters<JourneyScreenProps["onAct"]>[0]): Promise<void> => {
-    if (sending) return;
+    if (pending.current) return;
+    pending.current = true;
     setSending(true);
     setFailed(false);
-    const sent = await onAct(input).catch(() => false);
-    setSending(false);
-    setFailed(!sent);
+    try {
+      const sent = await onAct(input);
+      setFailed(!sent);
+    } catch {
+      setFailed(true);
+    } finally {
+      pending.current = false;
+      setSending(false);
+    }
   };
   return { sending, failed, send };
 }
@@ -126,57 +135,91 @@ function Leave({ onLeave }: { readonly onLeave: () => void }) {
   return <button type="button" className="journey-screen__leave" onClick={onLeave}>Leave the guide</button>;
 }
 
-/** Step 1: the idea, which the Agent maps. */
-function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onLeave, onMapCode }: JourneyScreenProps) {
+/** A fresh project always starts in Guided until the person explicitly chooses One shot. */
+function ModeChooser({ value, disabled, onChange }: {
+  readonly value: JourneyMode;
+  readonly disabled: boolean;
+  readonly onChange: (mode: JourneyMode) => void;
+}) {
+  const name = useId();
+  return <fieldset className="journey-modes" disabled={disabled}>
+    <legend className="sr-only">How should Orchestra work?</legend>
+    <label>
+      <input type="radio" name={name} checked={value === "guided"} onChange={() => onChange("guided")}
+        aria-label="Guided" aria-describedby={name + "-guided"} />
+      <span><strong>Guided</strong><span id={name + "-guided"}>Review each stage and choose when to continue.</span></span>
+    </label>
+    <label>
+      <input type="radio" name={name} checked={value === "oneShot"} onChange={() => onChange("oneShot")}
+        aria-label="One shot" aria-describedby={name + "-oneShot"} />
+      <span><strong>One shot</strong><span id={name + "-oneShot"}>Go from brief to private preview automatically.</span></span>
+    </label>
+  </fieldset>;
+}
+
+/** Infer the project path from the draft locally. Only a human choice pins the type. */
+function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onLeave, onMapCode, steps,
+  projectKind, onKindChange }: JourneyScreenProps) {
   const [text, setText] = useState("");
-  const [example, setExample] = useState(0);
+  const [choice, setChoice] = useState<JourneyKind>();
+  const [mode, setMode] = useState<JourneyMode>("guided");
   const [mapping, setMapping] = useState<"idle" | "sending" | "failed">("idle");
   const box = useRef<HTMLTextAreaElement>(null);
   const hint = useId();
   const { sending, failed, send } = useSend(onAct);
-  // The empty box shows one example at a time; under reduced motion it keeps the first.
-  useEffect(() => {
-    if (text !== "" || prefersStill()) return;
-    const timer = window.setInterval(() => setExample((index) => (index + 1) % EXAMPLES.length), 3600);
-    return () => window.clearInterval(timer);
-  }, [text]);
-  const blocked = waiting !== undefined;
-  const start = (words: string): void => {
-    if (text.trim() === "" || KINDS.some((entry) => entry.words === text)) setText(words);
+  const kind = choice ?? projectKind ?? inferJourneyKind(text);
+  const busy = sending || mapping === "sending";
+  const blocked = busy || waiting !== undefined || !connected;
+  const brief = text.trim();
+  const canStart = !blocked && brief !== "" && !KINDS.some((entry) => entry.words.trim() === brief);
+  const start = (entry: (typeof KINDS)[number]): void => {
+    setChoice(entry.kind);
+    onKindChange?.(entry.kind);
+    if (text.trim() === "" || KINDS.some((item) => item.words === text)) setText(entry.words);
     box.current?.focus();
   };
+  const submit = (): void => {
+    if (canStart) void send({ description: text, projectKind: kind, mode });
+  };
   return <>
-    <p className="journey-screen__eyebrow">{STEP_NUMBERS.idea}</p>
+    <JourneyPath steps={steps} projectKind={kind} />
     <h1 id="journey-title">What are we building?</h1>
-    <p className="journey-screen__lead">Describe it in a sentence or two. {subject(agentName)} maps its people, features and constraints, and you
-      shape it from there.</p>
-    <div className="journey-screen__kinds" role="group" aria-label="Start from a kind of project">
-      {KINDS.map((entry) => <button key={entry.label} type="button" onClick={() => start(entry.words)}>{entry.label}</button>)}
+    <p className="journey-screen__lead">Tell {agentName === "Agent" ? "the Agent" : agentName} what you want to make and who it’s for.</p>
+    <div className="journey-screen__kinds" role="group" aria-label="Project type">
+      {KINDS.map((entry) => <button key={entry.kind} type="button" disabled={busy}
+        aria-pressed={kind === entry.kind} onClick={() => start(entry)}>{entry.label}</button>)}
     </div>
     <div className="journey-screen__box">
-      <textarea ref={box} rows={4} value={text} aria-label="Describe your project" aria-describedby={hint} autoFocus
+      <textarea ref={box} rows={3} value={text} aria-label="Describe your project" aria-describedby={hint} autoFocus
+        readOnly={busy} placeholder="Describe your idea, what matters most, and any constraints…"
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && connected && !blocked && text.trim() !== "") {
+          if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            void send({ description: text });
+            submit();
           }
         }} />
-      {text === "" && <span key={example} className="journey-screen__example" aria-hidden="true">{EXAMPLES[example]}</span>}
     </div>
-    <p id={hint} className="journey-screen__hint">You review each step before the next one. Ctrl+Enter sends.</p>
+    <ModeChooser value={mode} disabled={busy} onChange={setMode} />
+    <p id={hint} className="journey-screen__hint" aria-live="polite">
+      {mode === "oneShot" ? "Give feedback anytime. You’ll still get questions and required approvals." : "Start with a mind map, then refine the idea together."}
+      <span>Ctrl+Enter to send</span>
+    </p>
     <div className="journey-screen__actions">
       {connected
-        ? <button type="button" className="journey-screen__primary" disabled={sending || blocked || text.trim() === ""}
-          onClick={() => void send({ description: text })}>{sending ? "Sending…" : "Create the mind map"}</button>
+        ? <button type="button" className="journey-screen__primary" disabled={!canStart} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={submit}>
+          {sending ? "Sending…" : mode === "oneShot" ? "Start one shot" : "Create the mind map"}</button>
         : <button type="button" className="journey-screen__primary" onClick={onConnect} disabled={onConnect === undefined}>Connect {agentName}</button>}
-      <button type="button" className="journey-screen__secondary" onClick={onSkip}>Skip the mind map</button>
+      {mode === "guided" && <button type="button" className="journey-screen__secondary" disabled={busy} onClick={() => {
+        if (choice === undefined && projectKind === undefined && text.trim() !== "") onKindChange?.(kind);
+        onSkip();
+      }}>Skip the mind map</button>}
     </div>
     {!connected && <p className="journey-screen__note" role="status">{subject(agentName)} needs a model first. Your words stay here while you choose one.</p>}
     <Waiting waiting={connected ? waiting : undefined} agentName={agentName} failed={failed} />
-    {onMapCode !== undefined && <aside className="journey-screen__aside" aria-label="This folder already has code">
-      <p><strong>This folder already has code.</strong> {subject(agentName)} can map it first: its architecture, its key flows and a first plan.</p>
-      <button type="button" disabled={!connected || blocked || mapping === "sending"} onClick={() => {
+    {mode === "guided" && onMapCode !== undefined && <aside className="journey-screen__aside" aria-label="This folder already has code">
+      <p><strong>This folder already has code.</strong> {subject(agentName)} can map the architecture and key flows, then draft a plan.</p>
+      <button type="button" disabled={blocked} onClick={() => {
         setMapping("sending");
         void onMapCode().catch(() => false).then((recorded) => setMapping(recorded ? "idle" : "failed"));
       }}>{mapping === "sending" ? "Starting the map…" : "Map this code"}</button>
@@ -220,8 +263,71 @@ function FeelChooser({ agentName, feel, onChange }: { readonly agentName: string
   </div>;
 }
 
+type ConceptKind = Exclude<JourneyKind, "app" | "website">;
+
+const concepts = {
+  game: {
+    title: "Set the art direction", action: "Design the game scene", prompt: "What should it feel like?",
+    lead: "sketches a playable moment, including the player, the goal and the controls. Review the scene before working out the assets.",
+    cue: "Visual style", options: ["Pixel art", "Hand drawn", "Low poly", "Realistic"],
+    placeholder: "A moonlit forest with oversized mushrooms and paths made of fireflies…",
+  },
+  video: {
+    title: "Shape the storyboard", action: "Create the storyboard", prompt: "What’s the story?",
+    lead: "lays out the key frames and timing so you can review the story before planning each shot.",
+    cue: "Format", options: ["Explainer", "Tutorial", "Product demo", "Short film"],
+    placeholder: "A 45-second portrait clip with captions and a soft piano score…",
+  },
+  model: {
+    title: "Sketch the 3D concept", action: "Create the concept sheet", prompt: "What should the model look like?",
+    lead: "shows proportions and scale from several angles. Review the shape before choosing materials and lighting.",
+    cue: "Intended use", options: ["Game asset", "Product render", "Interactive viewer", "3D print"],
+    placeholder: "A small ceramic lamp with a fluted base and a removable shade…",
+  },
+  research: {
+    title: "Define the research question", action: "Outline the research", prompt: "What should this answer?",
+    lead: "outlines the question, the audience and what belongs in the report. Review the scope before choosing sources.",
+    cue: "Output", options: ["Comparison", "Literature review", "Decision brief", "Analysis"],
+    placeholder: "Compare the costs and benefits of two transit routes using the last five years of data…",
+  },
+} as const;
+
+/** These projects use concept-specific questions and never mount the screen template picker. */
+function ConceptStep({ agentName, connected, waiting, flow, onAct, onSkip, onLeave, projectKind }:
+  JourneyScreenProps & { readonly projectKind: ConceptKind }) {
+  const words = concepts[projectKind];
+  const [choice, setChoice] = useState("");
+  const [about, setAbout] = useState("");
+  const { sending, failed, send } = useSend(onAct);
+  const blocked = waiting !== undefined || !connected || sending;
+  const noMap = flow.mindmap.latest === undefined;
+  const description = [choice ? `${words.cue} — ${choice}` : "", about.trim()].filter(Boolean).join("\n");
+  return <>
+    <p className="journey-screen__eyebrow">{journeyProfile(projectKind).label} · Design</p>
+    <h1 id="journey-title">{words.title}</h1>
+    <p className="journey-screen__lead">{subject(agentName)} {words.lead}</p>
+    <div className="journey-screen__kinds" role="group" aria-label={words.cue}>
+      {words.options.map((option) => <button type="button" key={option} aria-pressed={option === choice}
+        disabled={sending} onClick={() => setChoice(choice === option ? "" : option)}>{option}</button>)}
+    </div>
+    <label className="journey-screen__field"><strong>{words.prompt} {!noMap && <span>(optional)</span>}</strong>
+      <textarea rows={3} value={about} placeholder={words.placeholder} required={noMap} readOnly={sending}
+        onChange={(event) => setAbout(event.target.value)} />
+    </label>
+    <div className="journey-screen__actions">
+      <button type="button" className="journey-screen__primary" disabled={blocked || (noMap && !about.trim())}
+        onClick={() => void send({ projectKind, ...(description ? { description } : {}) })}>{sending ? "Sending…" : words.action}</button>
+      <button type="button" className="journey-screen__secondary" disabled={sending} onClick={onSkip}>Skip design</button>
+    </div>
+    <Waiting waiting={waiting} agentName={agentName} failed={failed} />
+    {!connected && <p className="journey-screen__note" role="status">Choose a model for {agentName} in Team setup.</p>}
+    <Leave onLeave={onLeave} />
+  </>;
+}
+
 /** Step 2: a ready-made design or a brand-new look and its feel, then the Home screen first. */
-function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSkip, onLeave, onSelf }: JourneyScreenProps) {
+function LookStep({ agentName, connected, waiting, flow, templates, projectKind, onAct, onSkip, onLeave, onSelf }: JourneyScreenProps) {
+  const home = projectKind === "website" ? "home page" : "Home screen";
   const [template, setTemplate] = useState<ProjectDesignTemplateEntry>();
   const [feel, setFeel] = useState<JourneyFeel>({});
   const [about, setAbout] = useState("");
@@ -233,7 +339,7 @@ function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSki
     <p className="journey-screen__eyebrow">{STEP_NUMBERS.look}</p>
     <h1 id="journey-title">Give it a look</h1>
     <p className="journey-screen__lead">Start from a ready-made design or a brand-new look, and give it a feel. {subject(agentName)} designs the
-      Home screen first, so you see the look before the rest.</p>
+      {home} first, so you see the look before the rest.</p>
     {noMap && <label className="journey-screen__field">What is it? <span>(optional)</span>
       <textarea rows={2} value={about} onChange={(event) => setAbout(event.target.value)} />
     </label>}
@@ -248,7 +354,7 @@ function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSki
     <div className="journey-screen__actions">
       <button type="button" className="journey-screen__primary" disabled={sending || blocked}
         onClick={() => void send({ look, feel, ...(noMap && about.trim() !== "" ? { description: about } : {}) })}>
-        {sending ? "Sending…" : template === undefined ? "Design the Home screen" : `Design the Home screen from ${template.name}`}
+        {sending ? "Sending…" : `Design the ${home}${template === undefined ? "" : ` from ${template.name}`}`}
       </button>
       <button type="button" className="journey-screen__secondary" onClick={onSkip}>Skip design</button>
     </div>
@@ -262,25 +368,28 @@ function LookStep({ agentName, connected, waiting, flow, templates, onAct, onSki
 }
 
 /** Step 3: the plan as a feature tree, from whatever the earlier steps made. */
-function TreeStep({ agentName, connected, waiting, flow, onAct, onSkip, onLeave, onSelf }: JourneyScreenProps) {
+function TreeStep({ agentName, connected, waiting, flow, projectKind = "app", onAct, onSkip, onLeave, onSelf }: JourneyScreenProps) {
   const [about, setAbout] = useState("");
   const { sending, failed, send } = useSend(onAct);
   const blocked = waiting !== undefined || !connected;
   const map = flow.mindmap.latest !== undefined, screens = flow.design.latest !== undefined;
-  const sources = map && screens ? "your mind map and screens" : map ? "your mind map" : screens ? "your screens" : "your idea";
+  const stages = journeyProfile(projectKind).stages;
+  const design = isScreenProject(projectKind) ? stages[2].toLowerCase() : stages[1].toLowerCase();
+  const sources = map && screens ? `your mind map and ${design}` : map ? "your mind map" : screens ? `your ${design}` : "your idea";
   const needsAbout = !map && !screens;
+  const plan = stages[3].toLowerCase();
   return <>
-    <p className="journey-screen__eyebrow">{STEP_NUMBERS.tree}</p>
-    <h1 id="journey-title">Grow the feature tree</h1>
-    <p className="journey-screen__lead">{subject(agentName)} turns {sources} into phases, each with the tasks that build it. You approve the
-      tree before anything is built.</p>
+    <p className="journey-screen__eyebrow">Step 3 · {stages[3]}</p>
+    <h1 id="journey-title">{projectKind === "app" ? "Grow the feature tree" : `Shape the ${plan}`}</h1>
+    <p className="journey-screen__lead">{subject(agentName)} turns {sources} into phases and Tasks.
+      You review the plan before work begins.</p>
     <TreePicture />
-    {needsAbout && <label className="journey-screen__field">What should it do?
+    {needsAbout && <label className="journey-screen__field">What should the project deliver?
       <textarea rows={3} value={about} onChange={(event) => setAbout(event.target.value)} />
     </label>}
     <div className="journey-screen__actions">
       <button type="button" className="journey-screen__primary" disabled={sending || blocked || (needsAbout && about.trim() === "")}
-        onClick={() => void send(needsAbout ? { description: about } : {})}>{sending ? "Sending…" : "Create the feature tree"}</button>
+        onClick={() => void send(needsAbout ? { description: about } : {})}>{sending ? "Sending…" : `Create the ${plan}`}</button>
       <button type="button" className="journey-screen__secondary" onClick={onSkip}>Skip, I’ll plan in the chat</button>
     </div>
     <Waiting waiting={waiting} agentName={agentName} failed={failed} />
@@ -299,14 +408,17 @@ const WORKING = {
 } as const;
 
 /** The step being made: the human's words, a drawing of the work taking shape and the Agent's own progress line. */
-function JourneyWorking({ kind, agentName, progress, sent, onOpenChat, onSkip }: JourneyScreenProps) {
+function JourneyWorking({ kind, projectKind = "app", agentName, progress, sent, onOpenChat, onSkip }: JourneyScreenProps) {
   const words = WORKING[kind];
+  const stages = journeyProfile(projectKind).stages;
+  const title = kind === "look" && projectKind !== "app" ? `Creating your ${stages[1].toLowerCase()}`
+    : kind === "tree" && projectKind !== "app" ? `Preparing your ${stages[3].toLowerCase()}` : words.title;
   const quote = sent === undefined ? undefined : sent.length > 280 ? `${sent.slice(0, 279)}…` : sent;
   return <>
-    <p className="journey-screen__eyebrow">{STEP_NUMBERS[kind]}</p>
-    <h1 id="journey-title">{words.title}</h1>
+    <p className="journey-screen__eyebrow">{kind === "tree" ? `Step 3 · ${stages[3]}` : STEP_NUMBERS[kind]}</p>
+    <h1 id="journey-title">{title}</h1>
     {quote !== undefined && <blockquote className="journey-screen__quote">{quote}</blockquote>}
-    {kind === "idea" ? <MapPicture /> : kind === "look" ? <ScreenPicture /> : <TreePicture growing />}
+    {kind === "idea" ? <MapPicture /> : kind === "look" && isScreenProject(projectKind) ? <ScreenPicture /> : <TreePicture growing />}
     <p className="journey-screen__progress" role="status" aria-live="polite">
       <span className="journey-screen__spinner" aria-hidden="true" />
       <span><strong>{agentName}</strong> · {progress ?? "Getting started"}</span>
@@ -426,26 +538,30 @@ export function JourneyBar({ tone, title, detail, actions }: JourneyBarProps) {
 }
 
 /** The build has started: what the journey made, and the way to watch it. */
-export function JourneyLaunch({ flow, skipped, agentName, onClose }: {
+export function JourneyLaunch({ flow, skipped, agentName, projectKind = "app", onClose }: {
+  readonly projectKind?: JourneyKind | undefined;
   readonly flow: WorkFlow;
   readonly skipped: ReadonlySet<string>;
   readonly agentName: string;
   readonly onClose: () => void;
 }) {
   const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const stages = journeyProfile(projectKind).stages;
+  const designCount = projectKind === "app" ? plural(flow.design.screens, "screen", "screens")
+    : projectKind === "website" ? plural(flow.design.screens, "page", "pages") : plural(flow.design.designs, "design", "designs");
   const rows = [
     ["Mind map", flow.mindmap.mindMaps > 0 ? plural(flow.mindmap.mindMaps, "mind map", "mind maps") : skipped.has("mindmap") ? "Skipped" : "None"],
-    ["Design", flow.design.designs > 0 ? plural(flow.design.screens, "screen", "screens") : skipped.has("design") ? "Skipped" : "None"],
-    ["Feature tree", flow.plan.phases > 0 ? plural(flow.plan.phases, "phase", "phases") : "Approved"],
+    [isScreenProject(projectKind) ? "Design" : stages[1], flow.design.designs > 0 ? designCount : skipped.has("design") ? "Skipped" : "None"],
+    [stages[3], flow.plan.phases > 0 ? plural(flow.plan.phases, "phase", "phases") : "Approved"],
   ] as const;
   return <SelectionSheet className="journey-launch" title="Your project is running" closeLabel="Close" onClose={onClose}
-    description={`${subject(agentName)} is starting the build. Each phase comes back to you for review.`}>
+    description={`${subject(agentName)} is starting work. Each phase comes back to you for review.`}>
     <div className="journey-launch__burst" aria-hidden="true">
       {Array.from({ length: 14 }, (_, index) => <span key={index} style={{ ["--a" as string]: `${index * (360 / 14)}deg`, ["--i" as string]: index % 4 }} />)}
     </div>
     <dl className="journey-launch__summary">
       {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    <button type="button" className="journey-screen__primary journey-launch__watch" data-sheet-autofocus="" onClick={onClose}>Watch it build</button>
+    <button type="button" className="journey-screen__primary journey-launch__watch" data-sheet-autofocus="" onClick={onClose}>{projectKind === "app" ? "Watch it build" : "Watch the work"}</button>
   </SelectionSheet>;
 }

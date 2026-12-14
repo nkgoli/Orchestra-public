@@ -19,7 +19,7 @@ Each tab shows where its step stands. The flow is a guide, not a gate: you can s
 
 ## The guided start
 
-An empty project opens on the **guided start**. When you open a folder with existing code, you start in **Chat**. Ask for a change directly, select **Map this code** to explore the project first, or choose **Step by step** to follow the guide.
+An empty project offers **Guided** and **One shot**. Both use the same saved work. In Guided you choose when to move on. In One shot the Manager proceeds through authorized stages to a private result. You can switch modes from **Progress**. When you open a folder with existing code, you start in **Chat**. Ask for a change directly, select **Map this code** to explore the project first, or choose **Step by step** to follow the guide.
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,7 @@ Without the guide, an empty step offers a starting request in the message box, c
 
 ## How the Agent uses the flow
 
-For a new product or a large goal, the Agent maps the idea, designs the screens and then plans Tasks that cite the screens and branches they build. On the guided start you choose each next step, and the Agent does one step at a time. Without it, the Agent asks you after the mind map and after the designs to choose between options. If you don't answer within your wait time, it continues with the default it proposed. It starts building once you approve the plan.
+For a new product or a large goal, the Agent maps the idea, designs the screens and then plans Tasks that cite the screens and branches they build. On the guided start you choose each next step, and the Agent does one step at a time. In One shot the Agent picks routine details and asks about missing inputs and required approvals. An ordinary chat request with no mode selected keeps the existing project workflow. [Review the steps and deadlines](../get-started/idea-to-plan.md).
 
 ## 1 · Mind map
 

@@ -12,6 +12,8 @@ import { useProjectJourney, type ProjectJourneyInput } from "../use-project-jour
 import { MAP_CODE_EDIT } from "../PlanWelcome.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import journeyStyles from "../project-journey.css?raw";
+import { verifyJourneyOverview } from "./journey-overview.cases.js";
+import { verifyJourneyProfiles } from "./journey-profiles.cases.js";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -45,7 +47,7 @@ const template = { id: "shop", name: "Shop", summary: "A shop front with a baske
 /** Renders the journey's screen, bar and launch card for the supplied projection, as the workspace does. */
 function Harness(input: ProjectJourneyInput) {
   const journey = useProjectJourney(input);
-  return <>{journey.bar}{journey.screen}{journey.launch}
+  return <>{journey.openProgress && <button onClick={journey.openProgress}>Project progress</button>}{journey.bar}{journey.screen}{journey.launch}
     {journey.start !== undefined && <button type="button" onClick={journey.start}>Step by step</button>}</>;
 }
 
@@ -91,6 +93,9 @@ function type(field: HTMLTextAreaElement, value: string) {
 }
 
 it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
+  await verifyJourneyOverview();
+  await verifyJourneyProfiles();
+
   await assertUICase("ADR-492: the journey stands at the first step without work the human has not skipped", () => {
     const none = { skipped: [] as const };
     expect(journeyStage(flowOf(), none)).toBe("idea");
@@ -198,7 +203,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     type(box, "A game where a cozy farm grows with the seasons.");
     expect(input.commands.sendMessage).not.toHaveBeenCalled();
     await act(async () => { button("Create the mind map").click(); await Promise.resolve(); });
-    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(mindMapWords("A game where a cozy farm grows with the seasons."));
+    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(mindMapWords("A game where a cozy farm grows with the seasons."), [], { journeyMode: "guided", journeyKind: "game" });
     expect(readJourney("p1")?.requested).toEqual({ step: "mindmap", before: 0 });
     await render(input);
     expect(container.querySelector(".journey-screen h1")?.textContent).toBe("Mapping your idea");
@@ -215,7 +220,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     await render({ ...setup(flowOf({ mindMaps: 1 })), go: input.go });
     expect(readJourney("p1")?.requested).toBeUndefined();
     expect(container.querySelector(".journey-bar")?.textContent).toContain("Your mind map is ready.");
-    act(() => button("Design the screens").click());
+    act(() => button("Choose art direction").click());
     expect(input.go).toHaveBeenLastCalledWith("design");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
@@ -338,7 +343,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(container.querySelector(".journey-picture__spark, .journey-picture__plan")).toBeNull();
     expect(container.textContent).toContain("Maya turns your mind map and screens into phases");
     await act(async () => { button("Create the feature tree").click(); await Promise.resolve(); });
-    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf({ mindMaps: 1, designs: 1, screens: 3 })));
+    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf({ mindMaps: 1, designs: 1, screens: 3 })), [], { journeyMode: "guided" });
     await render(input);
     expect(container.querySelector(".journey-screen h1")?.textContent).toBe("Growing your feature tree");
     expect(container.querySelectorAll(".journey-picture--growing .journey-picture__spark animateMotion")).toHaveLength(3);
@@ -366,7 +371,87 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(button("Create the feature tree").disabled).toBe(true);
     type(container.querySelector<HTMLTextAreaElement>(".journey-screen textarea")!, "A todo app.");
     await act(async () => { button("Create the feature tree").click(); await Promise.resolve(); });
-    expect(bare.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf(), "A todo app."));
+    expect(bare.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(featureTreeWords(flowOf(), "A todo app."), [], { journeyMode: "guided" });
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: One shot posts one scoped brief, watches work and switches checkpoints without replaying or approving", async () => {
+    beginJourney("p1");
+    const input = setup(flowOf(), { onProjectChat: vi.fn() });
+    await render(input);
+    type(container.querySelector("textarea")!, "Make a game about climbing a mountain.");
+    act(() => container.querySelector<HTMLInputElement>('input[aria-label="One shot"]')!.click());
+    const send = vi.mocked(input.commands.sendMessage);
+    send.mockResolvedValueOnce(false);
+    await act(async () => button("Start one shot").click());
+    expect(readJourney("p1")?.mode).toBeUndefined();
+    expect(container.querySelector("textarea")!.value).toContain("mountain");
+    await act(async () => { button("Start one shot").click(); button("Start one shot").click(); });
+    await render(input);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]?.[2]).toEqual({ journeyMode: "oneShot", journeyKind: "game" });
+    const words = send.mock.calls[1]![0];
+    for (const phrase of ["mountain", "mind map", "gameplay", "Phase 0", "Play through", "private"]) expect(words).toContain(phrase);
+    expect(readJourney("p1")).toMatchObject({ mode: "oneShot", projectKind: "game" });
+    const saved = { ...setup(flowOf({ mindMaps: 1, designs: 1, screens: 1 })), commands: input.commands, onProjectChat: input.onProjectChat };
+    await render(saved);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(container.querySelector(".journey-overview")).not.toBeNull();
+    act(() => button("Watch me work").click());
+    expect(saved.go).toHaveBeenCalledWith("chat");
+    expect(input.onProjectChat).toHaveBeenCalledOnce();
+    await render({ ...saved, view: "chat" });
+    act(() => button("Project progress").click());
+    expect(saved.go).toHaveBeenLastCalledWith("map");
+    await render(saved);
+    act(() => button("Project progress").click());
+    await render(saved);
+    send.mockResolvedValueOnce(false);
+    await act(async () => button("Guided").click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t save");
+    expect(readJourney("p1")?.mode).toBe("oneShot");
+    await act(async () => button("Guided").click());
+    expect(readJourney("p1")).toMatchObject({ mode: "guided", projectKind: "game" });
+    expect(send.mock.calls.at(-1)?.[0]).not.toContain("mountain");
+    expect(send.mock.calls.at(-1)?.[2]).toEqual({ journeyMode: "guided", journeyKind: "game" });
+    await act(async () => button("One shot").click());
+    expect(readJourney("p1")?.mode).toBe("oneShot");
+    expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: restore saved mode and medium without replaying a brief, and steer feedback only to the active Manager", async () => {
+    const input = setup(flowOf({ mindMaps: 1 }), { view: "map" });
+    const saved = { ...input, projection: { ...input.projection, journeyMode: "oneShot" as const, journeyKind: "video" as const,
+      agentActivity: { agents: [{ agent: manager, responsibility: "manager", tasks: [], status: "responding",
+        control: { agentAttemptId: "turn-5", agentId: manager.id, version: 1 } }] } as never } };
+    await render(saved);
+    expect(readJourney("p1")).toMatchObject({ mode: "oneShot", projectKind: "video" });
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+    act(() => button("Project progress").click());
+    await render(saved);
+    expect(container.textContent).toContain("Storyboard");
+    act(() => button("Give feedback").click());
+    type(container.querySelector("textarea")!, "Use fewer cuts.");
+    await act(async () => button("Send feedback").click());
+    expect(input.commands.sendMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Use fewer cuts."), [],
+      { agentInput: { mode: "steer", agentId: manager.id, agentAttemptId: "turn-5", expectedVersion: 1 } });
+    expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: game direction and asset refinement use the saved game, without loading site templates", async () => {
+    writeJourney("p1", { status: "active", skipped: [], mode: "guided", projectKind: "game" });
+    const input = setup(flowOf({ mindMaps: 1 }), { view: "design" });
+    await render(input);
+    expect(input.designs?.templates).not.toHaveBeenCalled();
+    type(container.querySelector("textarea")!, "Ink on paper");
+    await act(async () => button("Design the game scene").click());
+    const sent = vi.mocked(input.commands.sendMessage).mock.calls[0]![0];
+    expect(sent).toContain("Ink on paper");
+    expect(sent).toContain("Diagrams/cozy-farm");
+    expect(sent).toContain(ONE_STEP);
+    const arrived = setup(flowOf({ mindMaps: 1, designs: 1, screens: 1 }), { view: "design" });
+    await render(arrived);
+    await act(async () => button("Add game assets").click());
+    expect(vi.mocked(arrived.commands.sendMessage).mock.calls[0]![0]).toContain("Designs/cozy-farm-ui");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("UI-157: importing existing code opens chat, with the guide still available on request", async () => {

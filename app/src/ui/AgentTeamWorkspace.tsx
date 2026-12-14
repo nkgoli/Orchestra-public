@@ -13,44 +13,29 @@ import {
 } from "react";
 import { ReportToolWaits, usePermissionActivity } from "./tool-permission-activity.js";
 import { useDecisionNavigation } from "./decision-navigation.js";
-import type { OutgoingChatMessage } from "./outgoing-chat-message.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
 import { useWorkspaceConversation } from "./use-workspace-conversation.js";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import { CodeReviewContext, ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
-import { createHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { createHumanChatDraft } from "./human-chat-draft.js";
 import type {
   AutonomousCodingAgentReadiness,
-  AutonomousCodingAgentReadinessPort,
 } from "../core/coding-agent-readiness.js";
 import { useTeamEditor } from "./use-team-editor.js";
 import { useProviderAccountState } from "./use-provider-account-state.js";
 import { usePhoneAccessSheet } from "./use-phone-access-sheet.js";
-import type { DeliveryPreviewClientPort } from "../core/delivery-preview.js";
 import { useProjectEntry } from "./project-creation.js";
 import { useWorkspaceImport } from "./ProjectImportChooser.js";
 import { useWorkspaceJourney } from "./use-project-journey.js";
-import type {
-  BrowserTabWebviewPort,
-  DeliveryPreviewWebviewPort,
-  DesignViewWebviewPort,
-  DiagnosticsPort,
-  KeychainPort,
-  ConnectionBootstrap,
-} from "../shell/ports.js";
-import type { ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
 import { DesignModePane, PlanModePane, useDesignConversation } from "./CanvasModePanes.js";
 import { CanvasChat } from "./CanvasChat.js";
 import {
-  type OutputFileClientPort,
   workItemTab,
   memoryRecordTab,
   gitChangesTab,
   linkedDocumentTab,
 } from "../core/workspace-tabs.js";
-import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
-import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import {
   observedAgentModelLabels,
   type ChannelSelection,
@@ -76,14 +61,14 @@ import { useWorkspacePanelToggle, useWorkspaceSidebar } from "./use-workspace-si
 import { useTeamActivityPreference } from "./use-team-activity-preference.js";
 import { useWorkspacePresentation } from "./use-workspace-presentation.js";
 import type { WorkspacePresentationSnapshot } from "./workspace-presentation.js";
-export type { WorkspacePresentationSnapshot };
+import type { AgentTeamWorkspaceProps } from "./agent-team-workspace-props.js";
+export type { WorkspacePresentationSnapshot, AgentTeamWorkspaceProps };
 import { useContextualWorkspace } from "./use-contextual-workspace.js";
 import { useChatAttachments } from "./use-chat-attachments.js";
 import { useWorkspaceSettings } from "./use-workspace-settings.js";
 import { useProjectOverview } from "./use-project-overview.js";
 import { useWorkCorrespondence } from "./use-work-correspondence.js";
 import type { AgentRuntimeConnectionOptions } from "./create-agent-runtime-connectors.js";
-import type { RemoteWorkerClientPort } from "../client/remote-workers.js";
 import { useTaskUsageClient } from "./use-task-usage-client.js";
 // ADR-409: the top bar holds the views, so it loads with the workspace.
 import WorkspaceToolbar from "./WorkspaceToolbar.js";
@@ -99,40 +84,6 @@ const FactoryTeamSetup = lazy(async () => {
 const ProjectSearch = lazy(() => import("./ProjectSearch.js"));
 const ProjectCodeWorkspace = lazy(() => import("./ProjectCodeWorkspace.js"));
 const ChatroomWorkspace = lazy(() => import("./ChatroomWorkspace.js"));
-
-export interface AgentTeamWorkspaceProps {
-  readonly openingDraft?: HumanChatDraftSource;
-  readonly outgoingMessages?: readonly OutgoingChatMessage[];
-  readonly projection: ProjectCockpitProjection;
-  readonly commands: ProjectCockpitCommands;
-  readonly projectSuspended?: boolean;
-  readonly projectControlsUnavailable?: boolean;
-  readonly imagePreviewsDisabled?: boolean;
-  readonly projectResuming?: boolean;
-  readonly onResumeProject?: (projectId?: string) => void;
-  readonly recentsOpen?: boolean;
-  readonly onRecentsOpenChange?: (open: boolean) => void;
-  readonly autonomousReadiness?: AutonomousCodingAgentReadinessPort;
-  readonly diagnostics?: DiagnosticsPort;
-  readonly deliveryPreview?: {
-    readonly client: DeliveryPreviewClientPort;
-    readonly webview: DeliveryPreviewWebviewPort;
-    readonly diagnostics?: DiagnosticsPort;
-  };
-  readonly outputFiles?: OutputFileClientPort;
-  readonly workspaceFiles?: ProjectWorkspaceFilesPort;
-  readonly browserTabs?: BrowserTabWebviewPort;
-  /** ADR-404: the desktop shell's isolated design view, where Design mode shows HTML designs. */
-  readonly designView?: DesignViewWebviewPort;
-  readonly remoteWorkers?: RemoteWorkerClientPort;
-  readonly providerAccountBootstrap?: ConnectionBootstrap;
-  readonly keychain?: KeychainPort;
-  readonly mcpBrowser?: import("../shell/ports.js").ShellPorts["mcpBrowser"];
-  readonly runtimeDependencies?: import("../shell/ports.js").RuntimeDependenciesPort;
-  readonly initialPresentation?: WorkspacePresentationSnapshot;
-  readonly onPresentationChange?: (snapshot: WorkspacePresentationSnapshot) => void;
-  readonly onAppSettingsVisibilityChange?: (visible: boolean) => void;
-}
 
 /** Restore presentation and compose panes. */
 export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
@@ -327,6 +278,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     [reviewCache, project, projection.scope.authorizationGeneration]);
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
   const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
+    onOpenWork: openWork, onOpenAssets: commands.b ? () => designTalk.review() : undefined, onProjectChat: () => setActiveChannel({ kind: "team" }),
     paused: projectSuspended, resuming: projectResuming, unavailable: projectControlsUnavailable, onResumeProject, connect: setConnectingAgentId }); // ADR-492
   const artifacts = useArtifactsMenu(project, projection.workHierarchy, workspaceFiles,
     manager && { startPlan, openDesign: designTalk.open, ...(commands.b && { review: designTalk.review }), phases: sidebar.phasesLayout }, openBrowserLink,
@@ -466,12 +418,12 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   };
   // ADR-409: views on every screen; setup has no actions or raised view.
   const toolbar = (
-    <WorkspaceToolbar projectName={projectName} {...overview.toolbar} actions={!setupShown} view={setupShown ? undefined : sidebar.views.view}
+    <WorkspaceToolbar projectName={projectName} {...overview.toolbar} actions={!setupShown} view={setupShown ? undefined : journey.showMap ? "progress" : sidebar.views.view}
       onViewChange={(next) => setupShown && next === "chat" ? launchWorkspace() : sidebar.views.onViewChange(next)}
       available={manager !== undefined} panelOpen={panel.open}
       projectSuspended={projectSuspended} projectResuming={projectResuming}
       onResumeProject={onResumeProject}
-      workOpen={panel.workOpen} onOpenMap={openMap} onOpenDesign={openDesign} onOpenPlan={openPlan} flow={projection.workHierarchy?.flow}
+      onProgress={journey.openProgress} workOpen={panel.workOpen} onOpenMap={journey.showMap ?? openMap} onOpenDesign={openDesign} onOpenPlan={openPlan} flow={projection.workHierarchy?.flow}
       onTeam={showTeamSetup} onBrowser={openNewBrowserTab} onWork={openWork}
       planWaiting={projection.workHierarchy?.plan?.waitingOnYou.length}
       usageOpen={panel.usageOpen} onUsage={openUsage} {...phone.toolbar}

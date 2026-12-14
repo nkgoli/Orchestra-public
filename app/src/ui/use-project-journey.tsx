@@ -9,6 +9,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import type { ProjectDesignsPort } from "../core/project-designs.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
+import { managerSteerTarget } from "./factory-chat-projection.js";
+import { journeyProfile, isScreenProject, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
+import { changeModeWords, oneShotWords, conceptWords, projectPlanWords } from "./journey-requests.js";
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import { agentProgressStep, currentManagerExecution } from "./AgentProgressLine.js";
 import type { useWorkspaceSidebar } from "./use-workspace-sidebar.js";
@@ -19,6 +22,7 @@ import {
   type JourneyRecord, type JourneyRequest, type JourneySkip, type JourneyStage,
 } from "./project-journey.js";
 
+const JourneyOverview = lazy(async () => ({ default: (await import("./JourneyOverview.js")).JourneyOverview }));
 const JourneyScreen = lazy(async () => ({ default: (await import("./ProjectJourneyViews.js")).JourneyScreen }));
 const JourneyBar = lazy(async () => ({ default: (await import("./ProjectJourneyViews.js")).JourneyBar }));
 const JourneyLaunch = lazy(async () => ({ default: (await import("./ProjectJourneyViews.js")).JourneyLaunch }));
@@ -27,7 +31,11 @@ type JourneyView = "map" | "design" | "plan" | "chat";
 
 export interface ProjectJourneyInput {
   readonly projectId: string;
-  readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "codeOrigin" | "agentActivity" | "managerCommunication">;
+  readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "codeOrigin" | "agentActivity" | "managerCommunication">
+    & Partial<Pick<ProjectCockpitProjection, "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
+  readonly onOpenWork?: (() => void) | undefined;
+  readonly onOpenAssets?: (() => void) | undefined;
+  readonly onProjectChat?: (() => void) | undefined;
   readonly manager: WorkspaceAgent | undefined;
   /** The view on show: chat, code, map, plan or design. */
   readonly view: string;
@@ -55,6 +63,8 @@ export interface ProjectJourneyInput {
 
 /** What the workspace shows for the journey. */
 export interface ProjectJourney {
+  readonly openProgress?: () => void;
+  readonly showMap?: () => void;
   /** The guide is on, so Project Chat's own starters stay away. */
   readonly active: boolean;
   /** A step screen that takes the step view's place. */
@@ -118,6 +128,15 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   const subagentsBusy = projection.agentActivity?.agents.some((entry) => entry.responsibility === "consultant" && SUBAGENT_ACTIVE.has(entry.status)) === true;
   const teamBusy = busy || subagentsBusy;
   const progress = busy ? agentProgressStep(execution, "Working on it") : subagentsBusy ? "Subagents are on it" : undefined;
+  const [overview, setOverview] = useState<string>();
+  const [switching, setSwitching] = useState<string>();
+  const [failure, setFailure] = useState<string>();
+  const pending = useRef(new Set<string>());
+  const currentView = useRef({ projectId, view });
+  useEffect(() => {
+    currentView.current = { projectId, view };
+    if (view !== "map" || overview !== projectId || input.reviewingAsset) setOverview(undefined);
+  }, [projectId, view, input.reviewingAsset, overview]);
   const [sent, setSent] = useState<{ readonly projectId: string; readonly step: JourneyRequest["step"]; readonly words: string }>();
   // A view where the human chose to work by hand on this visit; the step screen stays away until they leave it.
   const [byHand, setByHand] = useState<string>();
@@ -130,6 +149,21 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     const current = readJourney(projectId);
     if (current !== undefined) writeJourney(projectId, change(current));
   };
+
+  // A saved choice can outlive the small, device-local guide cache. Restore it without sending
+  // a new brief or re-opening the canvas on every refresh. Preserve an explicit exit from the guide.
+  useEffect(() => {
+    const saved = projection.journeyMode;
+    if (!saved) return;
+    const local = readJourney(projectId);
+    const selected = projection.journeyKind ?? local?.projectKind;
+    if (local?.mode === saved && local.projectKind === selected) return;
+    const sameChoice = local?.mode === saved;
+    writeJourney(projectId, {
+      ...(sameChoice ? local : { status: "active" as const, skipped: local?.skipped ?? [] }),
+      mode: saved, ...(selected === undefined ? {} : { projectKind: selected }),
+    });
+  }, [projectId, projection.journeyMode, projection.journeyKind]);
 
   // A step asked for settles when its work changed and the Agent's turn ended; the Home screen then waits for the human's choice.
   const asked = record?.requested;
@@ -159,7 +193,7 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
 
   // A journey begun at creation or import opens its step once, as soon as the project's flow is read.
   useEffect(() => {
-    if (input.reviewingAsset || record?.status !== "active" || record.land !== true || flow === undefined || stage === undefined) return;
+    if (input.reviewingAsset || projection.journeyMode || record?.status !== "active" || record.land !== true || flow === undefined || stage === undefined) return;
     // Only the automatic first landing changes. A guide opened by hand keeps its place.
     if (projection.codeOrigin === "existingFolder" && stage === "idea" && !record.requested && !record.skipped.length) {
       writeJourney(projectId, undefined);
@@ -184,27 +218,104 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     };
   }, [input.designs, commands.b, projectId]);
 
-  if (input.reviewingAsset || flow === undefined) return { active: false };
+  if (flow === undefined) return { active: false };
+  const mode = record?.mode;
+  const kind = record?.projectKind ?? "app";
+  const profile = journeyProfile(kind);
+  const openProgress = (): void => {
+    setByHand(undefined);
+    setOverview(projectId);
+    go("map");
+    input.closeChat?.();
+  };
+  // Progress uses the canvas, leaving the real conversation and pending decisions mounted.
+  const open = (target: JourneyView | "work" | "assets"): void => {
+    setOverview(undefined);
+    setByHand(undefined);
+    if (target === "work" && input.onOpenWork) return input.onOpenWork();
+    if (target === "assets" && input.onOpenAssets) return input.onOpenAssets();
+    if (target === "design" && flow.design.latest) return input.openDesign(flow.design.latest.name);
+    if (target === "chat" || target === "work" || target === "assets") {
+      input.onProjectChat?.();
+      go("chat");
+    } else {
+      go(target);
+      input.closeChat?.();
+    }
+  };
+  /** Reuse the ordinary human chat route and its live steering fence. Never interrupt an assignment. */
+  const send = async (words: string, choice?: JourneyMode, selected = record?.projectKind): Promise<boolean> => {
+    if (pending.current.has(projectId) || input.unavailable || input.paused) return false;
+    pending.current.add(projectId);
+    try {
+      const target = managerSteerTarget(projection, manager?.id);
+      if (target === undefined && choice === undefined) return await commands.sendMessage(words);
+      return await commands.sendMessage(words, [], {
+        ...(choice === undefined ? {} : { journeyMode: choice, ...(selected ? { journeyKind: selected } : {}) }),
+        ...(target === undefined ? {} : { agentInput: { mode: "steer", agentId: target.agentId,
+          agentAttemptId: target.agentAttemptId, expectedVersion: target.version } }),
+      });
+    } catch {
+      return false;
+    } finally {
+      pending.current.delete(projectId);
+    }
+  };
+
+  const switchMode = async (next: JourneyMode): Promise<void> => {
+    if (next === mode || pending.current.has(projectId)) return;
+    setSwitching(projectId);
+    setFailure(undefined);
+    const saved = await send(changeModeWords(next), next);
+    setSwitching((project) => project === projectId ? undefined : project);
+    if (!saved) { setFailure(projectId); return; }
+    const stored: JourneyRecord = readJourney(projectId) ?? { status: "active", skipped: [] };
+    const { requested: _previous, ...previous } = stored;
+    writeJourney(projectId, { ...previous, mode: next, status: "active",
+      ...(next === "guided" && !flow.mindmap.mindMaps && !flow.design.designs && flow.plan.state === "notStarted" &&
+        !previous.skipped.includes("mindmap") ? { requested: { step: "mindmap", before: 0 } } : {}) });
+  };
   const fresh = flow.mindmap.mindMaps === 0 && flow.design.designs === 0 && flow.plan.state === "notStarted";
+  const showing = view === "map" && overview === projectId && !input.reviewingAsset;
+  const access = !fresh || mode !== undefined || teamBusy || !!projection.workHierarchy?.items.length ? { openProgress } : {};
+  if (showing) return {
+    active: true,
+    openProgress,
+    showMap: () => open("map"),
+    screen: <Suspense fallback={<div role="status">Opening project progress…</div>}>
+      <JourneyOverview input={input} mode={mode} projectKind={record?.projectKind} busy={busy} progress={busy ? progress : undefined}
+        switching={switching === projectId} onMode={(next) => void switchMode(next)} onOpen={open} onFeedback={(text) => send(text)}
+        error={failure === projectId ? "Couldn’t save the change. Your previous mode is still selected. Try again." : undefined} />
+    </Suspense>,
+  };
+  if (input.reviewingAsset) return { active: false, ...access };
   const start = record?.status !== "active" && fresh ? (): void => {
     if (record === undefined) writeJourney(projectId, { status: "active", skipped: [] });
     else update((current) => ({ ...current, status: "active" }));
     go("map");
   } : undefined;
   if (!active || stage === undefined || record === undefined) {
-    return { active: false, ...(start === undefined ? {} : { start }), ...(launch === projectId ? { launch: launchCard() } : {}) };
+    return { active: false, ...access, ...(start === undefined ? {} : { start }), ...(launch === projectId ? { launch: launchCard() } : {}) };
   }
 
   /** Sends a step's words as the human's message and records the step as asked for. */
-  const ask = async (step: JourneyRequest["step"], words: string): Promise<boolean> => {
+  const ask = async (step: JourneyRequest["step"], words: string, selected?: JourneyKind): Promise<boolean> => {
     const before = journeyMark(step, flow, summaries);
-    const delivered = await commands.sendMessage(words).catch(() => false);
+    const choice = mode === undefined && (selected !== undefined || step === "tree") ? "guided" : undefined;
+    const delivered = await send(words, choice, selected);
     if (!delivered) return false;
     setSent({ projectId, step, words });
-    update((current) => ({ ...current, requested: { step, before } }));
+    update((current) => ({ ...current, ...(selected === undefined ? {} : { projectKind: selected }),
+      ...(choice === undefined ? {} : { mode: choice }), requested: { step, before } }));
     return true;
   };
   /** Skips a step, dropping a request for it, and shows the next. */
+  const startOneShot = async (description: string, selected: JourneyKind): Promise<boolean> => {
+    if (!description.trim() || !await send(oneShotWords(description, selected), "oneShot", selected)) return false;
+    update(({ requested: _previous, ...rest }) => ({ ...rest, mode: "oneShot", projectKind: selected }));
+    if (currentView.current.projectId === projectId && currentView.current.view === view) openProgress();
+    return true;
+  };
   const skip = (step: JourneySkip, next: JourneyView): void => {
     const asks: Readonly<Record<JourneySkip, JourneyRequest["step"]>> = { mindmap: "mindmap", design: "home", screens: "screens", tree: "tree" };
     update((current) => {
@@ -245,28 +356,34 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     : input.unavailable ? { kind: "unavailable" }
       : manager?.runtimeKind !== undefined && !input.communicable && !failed ? { kind: "starting" } : undefined;
   const steps = journeyPath(flow, record, stage);
-  const screenKind = byHand === view ? undefined : journeyScreen(view, flow, stage);
+  const screenKind = mode === "oneShot" || byHand === view ? undefined : journeyScreen(view, flow, stage);
 
   let screen: ReactNode;
   if (screenKind !== undefined) {
     const working = screenKind === "idea" ? stage === "mapping" : screenKind === "look" ? stage === "designingHome" : stage === "growing";
     const words = sent?.projectId === projectId ? sent.words : undefined;
     const props: JourneyScreenProps = {
-      kind: screenKind, working, steps, agentName, progress, flow, connected: manager?.runtimeKind !== undefined, waiting,
+      kind: screenKind, working, steps, projectKind: record.projectKind,
+      onKindChange: (projectKind) => update((entry) => ({ ...entry, projectKind })), agentName, progress, flow, connected: manager?.runtimeKind !== undefined, waiting,
       sent: words, onOpenChat: input.openChat, onLeave: leave, onConnect: input.onConnect, templates,
-      onAct: async ({ description, look, feel }) => screenKind === "idea" ? ask("mindmap", mindMapWords(description ?? ""))
-        : screenKind === "look" ? ask("home", homeScreenWords(look ?? { kind: "fresh" }, flow, description, feel))
-          : ask("tree", featureTreeWords(flow, description)),
+      onAct: async ({ description, look, feel, mode: choice, projectKind = kind }) => {
+        if (screenKind === "idea") return choice === "oneShot" ? startOneShot(description ?? "", projectKind)
+          : ask("mindmap", mindMapWords(description ?? ""), projectKind);
+        if (screenKind === "look") return ask("home", isScreenProject(projectKind)
+          ? homeScreenWords(look ?? { kind: "fresh" }, flow, description, feel) : conceptWords(projectKind, flow, false, description),
+          record.projectKind);
+        return ask("tree", kind === "app" ? featureTreeWords(flow, description) : projectPlanWords(kind, flow, description));
+      },
       onSkip: screenKind === "idea" ? () => skip("mindmap", "design") : screenKind === "look" ? () => skip("design", "plan")
         : () => { skip("tree", "chat"); update((current) => ({ ...current, status: "left" })); },
       ...(screenKind === "idea" ? { onMapCode: mapCode } : { onSelf: () => setByHand(view) }),
     };
-    screen = <Suspense fallback={<div className="journey-screen" />}><JourneyScreen {...props} /></Suspense>;
+    screen = <Suspense fallback={<div className="journey-screen" />}><JourneyScreen key={projectId} {...props} /></Suspense>;
   }
 
-  const bar = screen === undefined ? barFor() : undefined;
+  const bar = screen === undefined && mode !== "oneShot" ? barFor() : undefined;
   return {
-    active: true,
+    active: true, ...access,
     ...(screen === undefined ? {} : { screen }),
     ...(bar === undefined ? {} : { bar: <Suspense fallback={null}><JourneyBar {...bar} /></Suspense> }),
     ...(launch === projectId ? { launch: launchCard() } : {}),
@@ -274,7 +391,7 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
 
   function launchCard(): ReactNode {
     if (flow === undefined) return null;
-    return <Suspense fallback={null}><JourneyLaunch flow={flow} skipped={new Set(record?.skipped ?? [])} agentName={agentName}
+    return <Suspense fallback={null}><JourneyLaunch flow={flow} projectKind={record?.projectKind} skipped={new Set(record?.skipped ?? [])} agentName={agentName}
       onClose={() => { setLaunch(undefined); go("chat"); }} /></Suspense>;
   }
 
@@ -283,8 +400,34 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     if (stage === undefined || flow === undefined) return undefined;
     const openChat = { label: "Open the chat", onClick: input.openChat };
     const working = (title: string): JourneyBarProps => ({ tone: "working", title, detail: progress === undefined ? undefined : `· ${progress}`, actions: [openChat] });
-    const elsewhere: JourneyBarProps = { tone: "ready", title: "Guided start.", detail: `Next: ${NEXT_WORDS[stage]}.`,
+    const [, concept, details, planName] = profile.stages;
+    const next = kind === "app" ? NEXT_WORDS[stage] : stage === "look" || stage === "designingHome" ? concept
+      : stage === "home" || stage === "designingScreens" ? details : stage === "tree" || stage === "growing" ? planName : NEXT_WORDS[stage];
+    const elsewhere: JourneyBarProps = { tone: "ready", title: "Guided start.", detail: `Next: ${next}.`,
       actions: [{ label: "Continue", primary: true, onClick: () => go(journeyView(stage)) }, { label: "Leave the guide", onClick: leave }] };
+    if (kind !== "app") {
+      const moveOn = { label: "Continue to plan", onClick: () => skip("screens", "plan") };
+      const title = planName + " ready.";
+      switch (stage) {
+        case "look": return view === "map" ? { tone: "ready", title: "Your mind map is ready.", detail: "Next: " + concept.toLowerCase() + ".",
+          actions: [{ label: "Choose " + concept.toLowerCase(), primary: true, onClick: () => go("design") },
+            { label: "Skip design", onClick: () => skip("design", "plan") }] } : view === "design" ? undefined : elsewhere;
+        case "designingHome": return view === "design" ? working(agentSubject + " is preparing the " + concept.toLowerCase() + ".") : elsewhere;
+        case "home": return view === "design" ? { tone: "ready", title: concept + " ready.", detail: "Review it or add more detail.",
+          actions: [{ label: "Add " + details.toLowerCase(), primary: true, onClick: () => void ask("screens", conceptWords(kind, flow!, true)) },
+            openChat, moveOn] } : elsewhere;
+        case "designingScreens": return view === "design" ? working(agentSubject + " is preparing the " + details.toLowerCase() + ".") : elsewhere;
+        case "tree": return view === "design" || view === "map" ? { tone: "ready", title: "Next: " + planName.toLowerCase() + ".",
+          actions: [{ label: "Create plan", primary: true, onClick: () => go("plan") }, openChat] } : view === "plan" ? undefined : elsewhere;
+        case "growing": return view === "plan" ? working(agentSubject + " is preparing the " + planName.toLowerCase() + ".") : elsewhere;
+        case "review": return view === "plan" ? { tone: "ready", title,
+          detail: building === "failed" ? "The approval wasn’t recorded. Try again." : "Review the plan before starting.",
+          actions: [{ label: building === "sending" ? "Starting…" : "Approve and start", primary: true,
+            disabled: building === "sending" || input.paused || input.unavailable || !plan?.review || !commands.decideProjectPlan,
+            onClick: () => void startBuilding() }, { label: "Ask for changes", onClick: input.openChat }] }
+          : { tone: "ready", title, actions: [{ label: "Review plan", primary: true, onClick: () => go("plan") }] };
+      }
+    }
     switch (stage) {
       case "idea": return view === "map" ? undefined : elsewhere;
       case "mapping": return view === "map" ? working(`${agentSubject} is mapping your idea.`) : elsewhere;
