@@ -914,6 +914,7 @@ export async function verifyContract() {
     // P10AGENTFLOW-01: keep routine continuations within the prompt budget as the Agent’s instructions
     // evolve. The full startup packet is measured separately. ADR-499's profile roles raised it from 6250.
     assert.ok(Buffer.byteLength(MANAGER_MCP_INSTRUCTIONS) < 6650);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Refresh review_assets on approval\. Resume via reviewedAssets\. No chat approvals or re-uploads\./u);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Art, audio, 3D, video, lessons, docs, slides, charts, workflows, CAD need one local projectOutput Task/u);
     // ADR-499: the roles the human gives profiles.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Profile roles: a designer gets design Tasks \(look, screens, pictures\) and you write no designs; a reviewer does each request's review as its one fix Task \(fixes=requestId\)/u);
