@@ -1,9 +1,10 @@
 /** Project-local scene selection. Artwork loads only on an active or waiting progress surface. */
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { JourneyKind } from "./journey-profiles.js";
 import { motionChoices, useProjectMotionPreference, type MotionChoice } from "./journey-motion-preference.js";
 import { startPlayback, type MotionState } from "./journey-motion/playback.js";
 import "./journey-motion.css";
+import "./journey-dialogue.css";
 
 const scenes = {
   brain: () => import("./journey-motion/brain.js"),
@@ -36,6 +37,24 @@ export function useJourneyMotion(projectId: string, kind: JourneyKind | undefine
   const picture = visible && current !== "off"
     ? <MotionCanvas key={projectId + "/" + current} scene={current} state={state} /> : null;
   return { picker, picture };
+}
+
+/** Keep the update selectable and announced once, independently of the decorative canvas. */
+export function JourneyDialogue({ picture, speaker, children, guided }: {
+  readonly picture: ReactNode;
+  readonly speaker: string | undefined;
+  readonly children: ReactNode;
+  readonly guided?: boolean;
+}) {
+  return <div className="journey-dialogue" data-speaking={!!speaker}>
+    {picture}
+    <div className="journey-dialogue__slot">
+      <div role="status" aria-atomic="true" className={guided ? "journey-dialogue__bubble journey-screen__progress" : "journey-dialogue__bubble"}>
+        {speaker && <strong className="journey-dialogue__speaker">{speaker}<span aria-hidden="true"> · </span></strong>}
+        <div className="journey-dialogue__copy">{children}</div>
+      </div>
+    </div>
+  </div>;
 }
 
 function MotionCanvas({ scene, state }: { readonly scene: Scene; readonly state: MotionState }) {

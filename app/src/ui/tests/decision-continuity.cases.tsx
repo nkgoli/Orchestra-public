@@ -46,7 +46,7 @@ export async function verifyDecisionContinuity() {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field(), "Change the sky");
       field()!.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(container.textContent).toContain("Approved by default at");
+    expect(container.textContent).toContain("Approves automatically at");
     click("Next");
     expect(field()).toBeNull();
     click("Previous");

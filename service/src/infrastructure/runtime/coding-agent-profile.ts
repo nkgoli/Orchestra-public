@@ -701,11 +701,11 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
     ...(action === "work"
       ? [
           // ADR-305: the Agent's instructions carry its findings; confirm them rather than rediscover them.
-          "The Agent's Task instructions carry what it already found. Start from the files and cause they name, confirm them, and search only for what they leave out.",
-          "This `work` action authorizes only the assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Preview targets open only in bundled Playwright. If it was replaced, report that limitation; never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
+          "The Agent's Task instructions carry what it already found. Start from the files and cause they name, verify them and fill gaps.",
+          "`work` allows only assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Previews require bundled Playwright. Report its absence and never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
           // Creation tools require a local Output Task. Keep guidance out of unrelated Tasks and fetch it from the current provider.
           ...(artifactPolicy === "projectOutput" ? [
-            "For art, audio, 3D, video, lessons, documents, slides, dashboards, workflows or CAD, first discover via mcp_connections. Read mcp_tools. Use mcp_call with the active binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test the render.",
+            "For art, audio, 3D, video, lessons, documents, slides, dashboards, workflows or CAD, first discover via mcp_connections. Read mcp_tools. Use mcp_call with the active binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test renders. For media, play the exported video or open each final image. Cite exact output/ paths in completion files.",
           ] : []),
           artifactPolicy === "evidenceOnly"
             ? "This evidence-only Task may submit typed findings and references without manufacturing a workspace patch or project output."
@@ -713,12 +713,12 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
               ? executionContract?.git !== undefined
                 ? "This Git Task reports its observed committed result and the required self-check evidence. Verification, an explicit push or already-applied work may leave an unchanged tree. Populate output/ only when the objective requires a managed Preview deliverable."
                 : "This Task must leave a reviewable workspace change; it does not need to populate output/ unless its objective also requires a managed Preview deliverable."
-              : "Complete `output/` before submission. If managed Preview is required, verify the declaration against local files, publish via the typed Preview command and test the required behavior.",
+              : "Finish `output/` before submitting. If managed Preview is required, match the declaration to local files, publish via the typed command and test the required behavior.",
         ]
       : []),
     ...(action === "publishPreview"
       ? [
-          "Publish the intended existing deliverable. If output/ has no sealed input, capture the authorized deliverable there in this same Task without changing its content. Ask only when the intended input is ambiguous. Publish, wait for readiness, and confirm it opens; no separate verification Task is needed for that self-check.",
+          "Publish the intended existing deliverable. If output/ has no sealed input, capture the authorized deliverable there in this same Task without changing its content. Ask only when the intended input is ambiguous. Publish, wait for readiness, and confirm it opens; no separate verification Task is needed for that self-check. For human review, leave the project Preview READY. Confirm the reviewed revision and report how to play without sharing its URL.",
           "Select the declaration from the Task's artifact kind. For static web output, locate the exact workspace-relative root and confirm the selected HTML entry point exists directly inside it; use --entry-point for a filename other than index.html. For a web app requiring a Node server, confirm the selected package script exists. Do not assume dist, a universal entry filename, or that a non-web artifact needs Preview.",
           "After FAILED, ENOENT, or another rejected declaration, do not repeat the same root or package script. Submit a typed blocker with the observed reason unless current workspace facts first prove a materially corrected declaration.",
         ]

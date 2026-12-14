@@ -53,6 +53,14 @@ export class DeliveryPreviewClient implements DeliveryPreviewClientPort {
     return this.#command("start", projectId);
   }
 
+  /** Authorize a review by its pending decision only. The service selects the revision and files. */
+  async review(projectId: string, approvalId: string): Promise<DeliveryPreviewProjection> {
+    return parseProjection(await this.#request(new URL("/phase5/delivery-preview/review", this.#base), {
+      method: "POST",
+      body: JSON.stringify({ projectId: identifier(projectId), approvalId: identifier(approvalId) }),
+    }));
+  }
+
   /** Request an explicit managed restart for the identified project. */
   restart(projectId: string): Promise<DeliveryPreviewProjection> {
     return this.#command("restart", projectId);

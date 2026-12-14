@@ -21,6 +21,7 @@ export interface DeliveryPreviewRouteDependencies {
     "observe" | "publishNodeWeb" | "start" | "restart" | "stop"
   >;
   readonly authorizer: DeliveryPreviewRouteAuthorizer;
+  readonly review?: (projectId: string, approvalId: string) => Promise<DeliveryPreviewProjection | undefined>;
   /** ADR-498: the project's running Preview page drawn once and mapped for pointing; absent when it cannot be drawn. */
   readonly snapshot?: (projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }) => Promise<{
     readonly path: string; readonly width: number; readonly height: number; readonly png: Uint8Array; readonly elements: readonly object[];
@@ -66,6 +67,22 @@ export function registerDeliveryPreviewRoutes(
     }
     await reply.header("Cache-Control", "no-store").send({ snapshot: { path: drawn.path, width: drawn.width, height: drawn.height,
       image: Buffer.from(drawn.png).toString("base64"), elements: drawn.elements } });
+  });
+
+  // A local playtest can only name the pending approval. Never accept a URL, path, revision or command.
+  server.post("/phase5/delivery-preview/review", async (request, reply) => {
+    const body = object(request.body);
+    exactKeys(body, ["projectId", "approvalId"]);
+    const projectId = identifier(body["projectId"]);
+    const approvalId = identifier(body["approvalId"]);
+    await authorize(request, dependencies, projectId);
+    const result = await dependencies.review?.(projectId, approvalId);
+    if (result === undefined) {
+      throw Object.assign(new Error("DELIVERY_PREVIEW_REVIEW_UNAVAILABLE"), {
+        statusCode: 409, orchestraReasonCode: "DELIVERY_PREVIEW_REVIEW_UNAVAILABLE",
+      });
+    }
+    await reply.send(result);
   });
 
   server.post("/phase5/delivery-preview/node", async (request, reply) => {

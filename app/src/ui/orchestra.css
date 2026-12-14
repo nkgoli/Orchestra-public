@@ -5218,7 +5218,7 @@ button.team-activity-status__agent:hover { color: var(--o-accent); }
   font: inherit; font-size: 14px; line-height: 1.5; letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word;
 }
 .agent-mention-composer__overlay { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--factory-ink); }
-.factory-chat__composer .agent-mention-composer textarea { position: relative; display: block; color: transparent; caret-color: var(--factory-ink); background: transparent; }
+.factory-chat__composer .agent-mention-composer textarea { field-sizing: content; position: relative; display: block; color: transparent; caret-color: var(--factory-ink); background: transparent; }
 .factory-chat__composer .agent-mention-composer textarea::placeholder { color: var(--factory-muted); }
 .agent-mention { color: var(--factory-accent); background: color-mix(in srgb, var(--factory-accent) 14%, transparent); border-radius: 4px; }
 .agent-mention-composer__choices { position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 8; width: min(360px, 100%); max-height: 240px; overflow: auto;
@@ -8511,8 +8511,9 @@ body.factory-rail-resizing {
   .factory-rail[data-minimized] .factory-rail__agents > ul { justify-items: center; gap: 2px; }
   .factory-rail[data-minimized] .factory-rail__agent-row { display: block; }
 
+  /* The Recents dialog stays inside the rail in the DOM. Only its trigger belongs to the icon strip. */
   .factory-workspace .factory-rail[data-minimized] :is(.factory-rail__agent-select, .factory-rail__agents-more,
-    .factory-rail__channels button, .factory-rail__utility button) {
+    .factory-rail__channels > button, .factory-rail__utility > button, .factory-recents > button) {
     position: relative;
     display: grid;
     place-items: center;
@@ -8597,7 +8598,10 @@ body.factory-rail-resizing .factory-rail { transition: none; }
 /* A phone-width window keeps the docked rail a slim strip of its dock button across the top. */
 @media (max-width: 600px) {
   .factory-rail[data-minimized] { width: 100%; flex-basis: auto; }
-  .factory-rail[data-minimized] > :not(.factory-rail__project-brand) { display: none; }
+  /* File → Recent projects can still open the modal. Hide the icons, never the dialog's ancestors. */
+  .factory-rail[data-minimized] > :not(.factory-rail__project-brand, .factory-rail__utility),
+  .factory-rail[data-minimized] :is(.factory-rail__utility, .factory-recents) > button { display: none; }
+  .factory-rail[data-minimized] :is(.factory-rail__utility, .factory-recents) { display: contents; }
   .factory-rail[data-minimized] .factory-rail__project-brand { justify-content: center; padding-inline: 0; }
   .factory-rail[data-minimized] .factory-rail__project-brand > :not(.factory-rail__dock) { display: none; }
 }

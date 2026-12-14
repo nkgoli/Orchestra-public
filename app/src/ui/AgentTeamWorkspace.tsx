@@ -15,6 +15,7 @@ import { ReportToolWaits, usePermissionActivity } from "./tool-permission-activi
 import { useDecisionNavigation } from "./decision-navigation.js";
 import { useProjectSearchShortcut } from "./use-project-search-shortcut.js";
 import { useWorkspaceConversation } from "./use-workspace-conversation.js";
+import { PhaseReviewAccess } from "./phase-review-access.js";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import { CodeReviewContext, ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
@@ -477,6 +478,11 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   }
 
   return (
+    <PhaseReviewAccess.Provider value={{
+      projectId: project, game: projection.journeyKind === "game", client: deliveryPreview?.client, openPreview,
+      deliveries: projection.taskOutputSummaries ?? (projection.deliverySummary?.output ? [projection.deliverySummary] : []),
+      openFile: openOutputFile, openArtifact: artifacts.openArtifact,
+    }}>
     <OpenAssetReview.Provider value={commands.b ? designTalk.review : undefined}>
     <ReportToolWaits.Provider value={report}>
     <ApplicationMenuBar actions={menuActions} extra={artifacts} disabled={otherDialogOpen} onOpenChange={setMenuOpen}>
@@ -695,5 +701,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     </ApplicationMenuBar>
     </ReportToolWaits.Provider>
     </OpenAssetReview.Provider>
+    </PhaseReviewAccess.Provider>
   );
 }

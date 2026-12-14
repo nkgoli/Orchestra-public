@@ -16,6 +16,7 @@ import { CopyTextButton } from "./CopyTextButton.js";
 import { ReviewBrowserChecks, type LoadScreenshot } from "./ReviewBrowserChecks.js";
 import { ReviewDesigns } from "./ReviewDesigns.js";
 import type { LoadDesign } from "./use-design-loader.js";
+import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { ReviewSpend } from "./ReviewSpend.js";
 import "./chat-action-flyout.css";
 
@@ -34,7 +35,7 @@ type FlyoutAction =
 
 /** ADR-337: what happens when the human does not answer in time, by kind of request. ADR-374: a used-up recovery has no default. */
 const DEFAULT_LINE: Readonly<Record<FlyoutAction["kind"], string>> = {
-  review: "Approved by default at",
+  review: "Approves automatically at",
   proposal: "Accepted by default at",
   question: "The Agent goes on without an answer at",
   takeover: "Allowed by default at",
@@ -255,6 +256,8 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
           {unsent}
           <h2>{title}</h2>
           {action.kind === "review" && <>
+            <PhaseReviewResults key={action.review.approvalId} review={action.review} plan={plan}
+              onOpenPreview={onOpenPreview} onOpenDesign={onOpenDesign} />
             <p>{action.review.summary}</p>
             {action.review.criteria.length > 0 && (
               <ul className="action-flyout__criteria" aria-label="The Agent's check of what finishes this phase">
@@ -271,10 +274,6 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
             {action.review.browserChecks !== undefined && (
               <ReviewBrowserChecks checks={action.review.browserChecks} onLoadScreenshot={onLoadScreenshot} onLoadDesign={onLoadDesign}
                 onOpenDesign={onOpenDesign} />
-            )}
-            {action.review.artifacts.length > 0 && <p className="action-flyout__caption">Artifacts: {action.review.artifacts.join(", ")}</p>}
-            {action.review.previews !== undefined && onOpenPreview !== undefined && (
-              <p className="action-flyout__caption action-flyout__previews">To play: {action.review.previews.join(" · ")}</p>
             )}
             {/* ADR-352: what the phase spent, and what the phase approving starts may cost, right above the decision. */}
             {action.review.spend !== undefined && (
@@ -362,9 +361,6 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
             </footer>
           ) : <>
             <footer className="action-flyout__actions">
-              {action.review.previews !== undefined && onOpenPreview !== undefined && (
-                <button type="button" className="action-flyout__link" onClick={onOpenPreview}>Play the Preview</button>
-              )}
               {openPlan}
               <span className="action-flyout__spacer" />
               {onPlanDecision !== undefined && plan !== undefined && <>

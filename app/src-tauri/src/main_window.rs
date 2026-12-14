@@ -341,6 +341,54 @@ mod tests {
     use super::RecoveryState;
     use std::time::{Duration, Instant};
 
+    /// A pending focus change is dispatched inside PeekMessage during key release.
+    /// The window must return to its message loop even when the callback reenters Tao.
+    #[cfg(windows)]
+    #[test]
+    fn ui_169_key_release_handles_a_nested_focus_change() {
+        use std::{sync::mpsc, thread};
+        use tauri_runtime_wry::tao::{
+            event_loop::EventLoopBuilder,
+            platform::windows::{EventLoopBuilderExtWindows, WindowExtWindows},
+            window::WindowBuilder,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetQueueStatus, SendMessageW, SendNotifyMessageW, QS_SENDMESSAGE, WM_KEYUP,
+            WM_KILLFOCUS,
+        };
+
+        // A regression can deadlock this thread. Keep the test runner on a bounded wait.
+        let (done, result) = mpsc::channel();
+        let desktop = thread::spawn(move || {
+            let events = EventLoopBuilder::new().with_any_thread(true).build();
+            let window = WindowBuilder::new()
+                .with_visible(false)
+                .build(&events)
+                .unwrap();
+            let hwnd = window.hwnd();
+            // SAFETY: only the test's hidden window is addressed. It stays alive until
+            // both sends return. Neither message passes pointers or changes system focus.
+            thread::spawn(move || {
+                let sent = unsafe { SendNotifyMessageW(hwnd as _, WM_KILLFOCUS, 0, 0) };
+                assert_ne!(sent, 0);
+            })
+            .join()
+            .unwrap();
+            let pending = || unsafe { GetQueueStatus(QS_SENDMESSAGE) >> 16 & QS_SENDMESSAGE };
+            assert_ne!(pending(), 0, "focus change was not queued");
+            // Release A once (scan code 0x1e, previous state and transition bits set).
+            unsafe { SendMessageW(hwnd as _, WM_KEYUP, 0x41, 0xc01e_0001_u32 as i32 as isize) };
+            assert_eq!(pending(), 0, "nested focus change was not handled");
+            drop(window);
+            drop(events);
+            done.send(()).unwrap();
+        });
+        if let Err(mpsc::RecvTimeoutError::Timeout) = result.recv_timeout(Duration::from_secs(10)) {
+            panic!("keyboard processing stopped responding during a focus change");
+        }
+        desktop.join().unwrap();
+    }
+
     #[test]
     fn nfr_rel_001_reopening_coalesces_probes_and_ignores_a_retired_window() {
         let mut state = RecoveryState::default();

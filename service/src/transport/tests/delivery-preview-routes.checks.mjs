@@ -45,6 +45,10 @@ export async function verifyContract() {
       registerRoutes(instance) {
         registerDeliveryPreviewRoutes(instance, {
           supervisor,
+          review: async (projectId, approvalId) => {
+            assert.equal(projectId, projection.projectId);
+            return approvalId === "approval:play" ? projection : undefined;
+          },
           authorizer: {
             /** Permit Preview access only to the fixture project. */
             async authorize({ projectId }) {
@@ -67,6 +71,15 @@ export async function verifyContract() {
         headers: { "x-orchestra-session": "session" },
       });
       assert.equal(observed.statusCode, 200);
+
+      const review = (payload, session = "session") => server.inject({ method: "POST",
+        url: "/phase5/delivery-preview/review", headers: { "x-orchestra-session": session }, payload });
+      const play = { projectId: projection.projectId, approvalId: "approval:play" };
+      assert.equal((await review(play, "wrong")).statusCode, 401);
+      assert.equal((await review({ ...play, projectId: "project:hidden" })).statusCode, 404);
+      assert.equal((await review({ ...play, path: "other/index.html" })).statusCode, 400);
+      assert.equal((await review({ ...play, approvalId: "approval:expired" })).statusCode, 409);
+      assert.deepEqual((await review(play)).json(), projection);
 
       const started = await server.inject({
         method: "POST",

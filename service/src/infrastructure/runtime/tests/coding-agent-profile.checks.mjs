@@ -1,6 +1,7 @@
 // Verifies the runtime profiles' ACP prompts and the Manager surfaces.
 import assert from "node:assert/strict";
 import { ORCHESTRA_GIT_WORKFLOW } from "../../../../dist/infrastructure/runtime/orchestra-git-workflow.js";
+import { ORCHESTRA_AGENT_SKILLS } from "../../../../dist/infrastructure/runtime/orchestra-agent-skills.js";
 import { taskManagerResponsePrompt } from "../../../../dist/infrastructure/runtime/coding-agent-profile.js";
 import { retainedConversationTaskPrompt } from "../../../../dist/infrastructure/runtime/local-coding-agent-work-executor.js";
 import { taskDesignSkillInstructions } from "../../../../dist/domain/index.js";
@@ -30,9 +31,22 @@ export async function verifyContract() {
         for (const limit of [1, undefined]) {
           const prompt = taskPrompt(provider, task, resolved, limit);
           assert.equal(guide.test(prompt), operation === "work" && policy === "projectOutput");
+          assert.equal(/play the exported video or open each final image.*exact output\/ paths in completion files/u.test(prompt),
+            operation === "work" && policy === "projectOutput");
           assert.doesNotMatch(prompt, /scene_export|scene_create/u, "the provider owns its tool names");
         }
       }
+    }
+  });
+  await assertContractCase("UI-131: a playable review survives the Task and keeps its private target out of reports", () => {
+    const guide = ORCHESTRA_AGENT_SKILLS.find(skill => skill.name === "orchestra-managed-preview").contents.replace(/\s+/gu, " ");
+    assert.match(guide, /private project Preview.*without `--task` when authorized.*Leave it READY.*without sharing the URL/u);
+    assert.match(guide, /isolated self-checks.*`--task`.*stops when this attempt ends/u);
+    for (const operation of ["publishPreview", "verifyPreview"]) {
+      const { task, resolved } = taskInstructionFixture(operation, "projectOutput");
+      const prompt = taskPrompt("Codex", task, resolved, 1);
+      assert.equal(prompt.includes("leave the project Preview READY"), operation === "publishPreview");
+      if (operation === "verifyPreview") assert.match(prompt, /Never publish or modify the product/u);
     }
   });
   await assertContractCase("A reviewed 3D Task names its pinned local input on every provider, including compact packets", () => {

@@ -6,3 +6,9 @@ members = ["runner", "app/src-tauri", "app/src-tauri/cli"]
 # Byte-level integrity checks remain identical to release verification.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Tao 0.35.3 can dispatch nested Windows focus messages while it holds the
+# keyboard lock. Pin the upstream fix until Tauri selects a fixed Tao release.
+# https://github.com/tauri-apps/tao/pull/1215
+[patch.crates-io]
+tao = { git = "https://github.com/tauri-apps/tao.git", rev = "c704261c519c58cfdd0bc2d58ba24e06a0b71c92" }

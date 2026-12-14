@@ -2,11 +2,13 @@
 import { useState } from "react";
 import type { ProjectJourneyInput } from "./use-project-journey.js";
 import { journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
-import { FactoryIcon, type FactoryIconName } from "./FactoryWorkspaceShared.js";
+import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { AgentStatusAvatar } from "./AgentStatusAvatar.js";
 import { taskStatus } from "./task-execution.js";
 import { journeyActivity } from "./journey-activity.js";
-import { useJourneyMotion } from "./JourneyMotion.js";
+import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
+import { PhaseReviewResults } from "./PhaseReviewResults.js";
+import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
 import "./journey-overview.css";
 
 interface OverviewProps {
@@ -25,7 +27,6 @@ interface OverviewProps {
 
 interface Stage {
   readonly view: "map" | "design" | "plan" | "work";
-  readonly icon: FactoryIconName;
   readonly label: string;
   readonly status: string;
   readonly reference?: string | undefined;
@@ -52,26 +53,26 @@ function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput
     : phase ? "Phase " + phase.position + " of " + phase.of : code?.state === "building" ? "In progress" : "Not started";
   return [
     {
-      view: "map", icon: "mindmap", label: mapLabel, current: flow?.current === "mindmap",
+      view: "map", label: mapLabel, current: flow?.current === "mindmap",
       available: mapped, status: mapped ? "Saved" : "Not started", detail: map?.title,
       reference: map && "Diagrams/" + map.name,
       revision: work?.diagrams?.find(d => d.kind === "mindmap" && d.name === map?.name)?.revision,
     },
     {
-      view: "design", icon: "palette", label: designLabel, current: flow?.current === "design",
+      view: "design", label: designLabel, current: flow?.current === "design",
       available: designed, status: designed ? "Saved" : "Not started", detail: design?.title,
       reference: design && "Designs/" + design.name,
       revision: work?.designs?.find(d => d.name === design?.name)?.revision,
     },
     {
-      view: "plan", icon: "file", label: planLabel, current: flow?.current === "plan",
+      view: "plan", label: planLabel, current: flow?.current === "plan",
       available: !!plan && plan.state !== "notStarted",
       status: plan?.state === "accepted" ? "Approved" : plan?.state === "draft" ? "Draft"
         : plan?.state === "inReview" ? "In review" : "Not started",
       revision: work?.plan?.version, detail: plan?.phases ? plan.phases + (plan.phases === 1 ? " phase" : " phases") : undefined,
     },
     {
-      view: "work", icon: "activity", label: buildLabel, current: flow?.current === "code",
+      view: "work", label: buildLabel, current: flow?.current === "code",
       available: true, status, detail: phase?.title,
     },
   ];
@@ -107,18 +108,104 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
     ?? (starting ? taskStatus(starting.task) : queued.length ? "Waiting to start" : blocked ? "Work is blocked"
       : work?.flow?.code.state === "done" ? "Plan complete"
       : focus.status === "Saved" ? focus.label + " saved" : "Project overview");
+  const speaker = working ? running[0]?.entry.agent.name ?? input.manager?.name ?? "Manager" : undefined;
   const detail = unavailable ? "Showing the last saved update while Orchestra reconnects."
     : resuming ? "Waiting for the project to resume." : paused ? "You can still review saved work."
     : pending?.detail || (waiting ? "Open Chat to see the request." : undefined)
-      || active?.currentActivity?.label || (active ? running[0]?.entry.agent.name : undefined)
-      || (busy ? input.manager?.name : undefined) || starting?.task.title || queued[0]?.task.title || blocked?.task.title || work?.plan?.goal;
-  const [draft, setDraft] = useState("");
-  const [target, setTarget] = useState<Stage>();
+      || (working ? active?.currentActivity?.label : (busy ? input.manager?.name : undefined)
+        || starting?.task.title || queued[0]?.task.title || blocked?.task.title || work?.plan?.goal);
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [sent, setSent] = useState<Stage>();
   const disconnected = input.manager?.runtimeKind === undefined;
   const locked = stopped || switching || sending || !input.communicable || disconnected;
+
+  return <section className="journey-overview" aria-label="Project progress">
+    <div className="journey-overview__body">
+      <header>
+        <div className="journey-overview__project"><FactoryIcon name="folder" />
+          <strong>{project ?? "Project progress"}</strong>
+          {mode && projectKind && <span>{journeyProfile(projectKind).label}</span>}
+        </div>
+        <JourneyModeSwitch mode={mode} locked={locked} onMode={onMode} />
+      </header>
+      {switching && <p role="status">Sending your mode change to the Manager…</p>}
+      {error && <p role="alert">{error}</p>}
+      <div className="journey-overview__hero">
+        <div className="journey-overview__strip">
+          <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
+            <span aria-hidden="true" className="journey-overview__pulse"><i /><i /><i /><i /><i /></span>
+            {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
+              : working ? "In progress" : queued.length ? "Queued" : "Current status"}
+          </div>
+          {picker}
+        </div>
+        <JourneyDialogue picture={picture} speaker={speaker}>
+          <h1>{summary}</h1>
+          {detail && <p>{detail}</p>}
+          {pending?.deadline && <p>{pending.deadline}</p>}
+        </JourneyDialogue>
+        {pending?.review && <PhaseReviewResults key={pending.review.approvalId} plan={work?.plan} review={pending.review}
+          game={projectKind === "game"} onOpenDesign={input.openDesign} overview />}
+        <div className="journey-overview__actions">
+          {disconnected && !stopped && onConnect
+            ? <button type="button" className="journey-overview__primary" onClick={onConnect}>Connect {input.manager?.name ?? "Manager"}</button>
+            : paused && onResume && !unavailable ? <button type="button" className="journey-overview__primary" disabled={resuming} onClick={onResume}>Resume</button>
+            : null}
+          <button type="button" className={!stopped && !disconnected && !pending?.review ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
+            <FactoryIcon name="messages" />{pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
+          </button>
+          {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}
+        </div>
+      </div>
+      <div className="journey-overview__heading">
+        <h2>Project stages</h2>
+        {input.commands.b && <button type="button" onClick={() => onOpen("assets")}><FactoryIcon name="image" />Artifacts</button>}
+      </div>
+      <ol className="journey-overview__stages" data-kind={mode && projectKind} data-motion={!!picture && working}>
+        {stages.map((stage, index) => <li key={stage.view} data-stage={stage.view}>
+          <button type="button" disabled={!stage.available && mode !== "guided"} aria-current={stage.current ? "step" : undefined}
+            onClick={() => onOpen(stage.view)}>
+            <span aria-hidden="true" className="journey-stage__scene" data-number={"0" + (index + 1)}>
+              <span className="journey-stage__item" />
+            </span>
+            <strong>{stage.label}{(stage.available || mode === "guided") && <FactoryIcon name="arrowRight" />}</strong>
+            <span className="journey-stage__status">{stage.current && stage.status === "Not started" && stage.view !== "work"
+              ? "No draft yet" : stage.status}{stage.revision !== undefined && " · v" + stage.revision}</span>
+            {stage.detail && <small title={stage.detail}>{stage.detail}</small>}
+          </button>
+        </li>)}
+      </ol>
+      <ProgressFeedback focus={focus} stages={stages} locked={locked} sending={sending}
+        setSending={setSending} onFeedback={onFeedback} />
+      {tasks.length > 0 && <>
+        <div className="journey-overview__heading">
+          <h2>{stopped ? "Last known Tasks" : "Team activity"}</h2>
+          <button type="button" onClick={() => onOpen("work")}>View work <FactoryIcon name="arrowRight" /></button>
+        </div>
+        <ul className="journey-overview__team">
+          {[...running, ...tasks.filter(row => row.state !== "running")].slice(0, 4).map(({ entry, task }) =>
+            <li key={entry.agent.id + task.id}>
+              <AgentStatusAvatar agent={entry.agent} status={entry.status} unavailable={stopped} />
+              <strong>{entry.agent.name}</strong><span>{task.title}</span><small>{taskStatus(task)}</small>
+            </li>)}
+        </ul>
+      </>}
+    </div>
+  </section>;
+}
+
+/** Editing a note must not reproject every Task and active scene on each keystroke. */
+function ProgressFeedback({ focus, stages, locked, sending, setSending, onFeedback }: {
+  readonly focus: Stage;
+  readonly stages: readonly Stage[];
+  readonly locked: boolean;
+  readonly sending: boolean;
+  readonly setSending: (sending: boolean) => void;
+  readonly onFeedback: OverviewProps["onFeedback"];
+}) {
+  const [draft, setDraft] = useState("");
+  const [target, setTarget] = useState<Stage>();
+  const [failed, setFailed] = useState(false);
+  const [sent, setSent] = useState<Stage>();
   const selected = target ?? focus;
   const changed = (stage: Stage) => stages.some(s => s.view === stage.view && context(s) !== context(stage));
 
@@ -140,104 +227,32 @@ function Progress({ input, mode, projectKind, progress, busy, switching, error, 
     }
   }
 
-  return <section className="journey-overview" aria-label="Project progress">
-    <div className="journey-overview__body">
-      <header>
-        <div className="journey-overview__project"><FactoryIcon name="folder" />
-          <strong>{project ?? "Project progress"}</strong>
-          {mode && projectKind && <span>{journeyProfile(projectKind).label}</span>}
-        </div>
-        <div role="group" aria-label="Project mode" className="journey-overview__mode">
-          {(["oneShot", "guided"] as const).map(choice => <button type="button" key={choice} aria-pressed={mode === choice}
-            disabled={locked} onClick={() => { if (mode !== choice) onMode(choice); }}
-            title={choice === "oneShot" ? "Let the Manager run the project and ask for required decisions" : "Review each stage before continuing"}>
-            {choice === "oneShot" ? "One shot" : "Guided"}
-          </button>)}
-        </div>
-      </header>
-      {switching && <p role="status">Sending your mode change to the Manager…</p>}
-      {error && <p role="alert">{error}</p>}
-      <div className="journey-overview__hero">
-        <div className="journey-overview__strip">
-          <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
-            <span aria-hidden="true" className="journey-overview__pulse"><i /><i /><i /><i /><i /></span>
-            {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
-              : working ? "In progress" : queued.length ? "Queued" : "Current status"}
-          </div>
-          {picker}
-        </div>
-        {picture}
-        <div role="status" aria-atomic="true">
-          <h1>{summary}</h1>
-          {detail && <p>{detail}</p>}
-          {pending?.deadline && <p>{pending.deadline}</p>}
-        </div>
-        <div className="journey-overview__actions">
-          {disconnected && !stopped && onConnect
-            ? <button type="button" className="journey-overview__primary" onClick={onConnect}>Connect {input.manager?.name ?? "Manager"}</button>
-            : paused && onResume && !unavailable ? <button type="button" className="journey-overview__primary" disabled={resuming} onClick={onResume}>Resume</button>
-            : null}
-          <button type="button" className={!stopped && !disconnected ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
-            <FactoryIcon name="messages" />{waiting && !stopped ? "Review in Chat" : "Watch me work"}
-          </button>
-          {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}
-        </div>
-      </div>
-      <div className="journey-overview__heading">
-        <h2>Project stages</h2>
-        {input.commands.b && <button type="button" onClick={() => onOpen("assets")}><FactoryIcon name="image" />Artifacts</button>}
-      </div>
-      <ol className="journey-overview__stages">
-        {stages.map(stage => <li key={stage.view}>
-          <button type="button" disabled={!stage.available && mode !== "guided"} aria-current={stage.current ? "step" : undefined}
-            onClick={() => onOpen(stage.view)}>
-            <span><FactoryIcon name={stage.icon} size={19} />{(stage.available || mode === "guided") && <FactoryIcon name="arrowRight" />}</span>
-            <strong>{stage.label}</strong>
-            <span>{stage.current && stage.status === "Not started" && stage.view !== "work"
-              ? "No draft yet" : stage.status}{stage.revision !== undefined && " · v" + stage.revision}</span>
-            {stage.detail && <small title={stage.detail}>{stage.detail}</small>}
-          </button>
-        </li>)}
-      </ol>
-      <div className="journey-overview__heading">
-        <h2>Feedback</h2>
-        {!target && <button type="button" onClick={() => { setTarget(focus); setSent(undefined); }}>
-          <FactoryIcon name="pencil" />Give feedback
-        </button>}
-      </div>
-      {target && <form className="journey-overview__feedback" onSubmit={event => { event.preventDefault(); void send(); }}>
-        <label>About
-          <select disabled={sending} value={target.view} onChange={e => setTarget(stages.find(s => s.view === e.target.value))}>
-            {stages.map(stage => <option key={stage.view} value={stage.view}>{stageName(stage.view === target.view ? target : stage)}</option>)}
-          </select>
-        </label>
-        {changed(target) && <p role="status">This stage changed while you were writing. Your feedback still refers to the original version.</p>}
-        <textarea aria-label="Feedback for the Manager" autoFocus readOnly={sending} rows={3} value={draft}
-          placeholder="What should the Manager change or keep?" onChange={e => setDraft(e.target.value)} />
-        {failed && <p role="alert">Delivery unconfirmed. Check Chat before sending again.</p>}
-        {locked && !sending && <p role="status">Sending will be available when the Manager is connected and the project is running.</p>}
-        <div className="journey-overview__actions">
-          <button type="submit" className="journey-overview__primary" disabled={locked || !draft.trim()}>
-            <FactoryIcon name="send" />{sending ? "Sending…" : "Send feedback"}
-          </button>
-          <button type="button" disabled={sending} onClick={() => { setTarget(undefined); setDraft(""); setFailed(false); }}>Cancel</button>
-        </div>
-      </form>}
-      {!target && (sent ? <p role="status">Feedback sent to the Manager for {stageName(sent)}. {changed(sent) && "The stage has changed. Review the latest version above."}</p>
-        : <p>Send notes on any stage while work continues.</p>)}
-      {tasks.length > 0 && <>
-        <div className="journey-overview__heading">
-          <h2>{stopped ? "Last known Tasks" : "Team activity"}</h2>
-          <button type="button" onClick={() => onOpen("work")}>View work <FactoryIcon name="arrowRight" /></button>
-        </div>
-        <ul className="journey-overview__team">
-          {[...running, ...tasks.filter(row => row.state !== "running")].slice(0, 4).map(({ entry, task }) =>
-            <li key={entry.agent.id + task.id}>
-              <AgentStatusAvatar agent={entry.agent} status={entry.status} unavailable={stopped} />
-              <strong>{entry.agent.name}</strong><span>{task.title}</span><small>{taskStatus(task)}</small>
-            </li>)}
-        </ul>
-      </>}
+  return <>
+    <div className="journey-overview__heading">
+      <h2>Feedback</h2>
+      {!target && <button type="button" onClick={() => { setTarget(focus); setSent(undefined); }}>
+        <FactoryIcon name="pencil" />Give feedback
+      </button>}
     </div>
-  </section>;
+    {target && <form className="journey-overview__feedback" onSubmit={event => { event.preventDefault(); void send(); }}>
+      <label>About
+        <select disabled={sending} value={target.view} onChange={e => setTarget(stages.find(s => s.view === e.target.value))}>
+          {stages.map(stage => <option key={stage.view} value={stage.view}>{stageName(stage.view === target.view ? target : stage)}</option>)}
+        </select>
+      </label>
+      {changed(target) && <p role="status">This stage changed while you were writing. Your feedback still refers to the original version.</p>}
+      <textarea aria-label="Feedback for the Manager" autoFocus readOnly={sending} rows={3} value={draft}
+        placeholder="What should the Manager change or keep?" onChange={e => setDraft(e.target.value)} />
+      {failed && <p role="alert">Delivery unconfirmed. Check Chat before sending again.</p>}
+      {locked && !sending && <p role="status">Sending will be available when the Manager is connected and the project is running.</p>}
+      <div className="journey-overview__actions">
+        <button type="submit" className="journey-overview__primary" disabled={locked || !draft.trim()}>
+          <FactoryIcon name="send" />{sending ? "Sending…" : "Send feedback"}
+        </button>
+        <button type="button" disabled={sending} onClick={() => { setTarget(undefined); setDraft(""); setFailed(false); }}>Cancel</button>
+      </div>
+    </form>}
+    {!target && (sent ? <p role="status">Feedback sent to the Manager for {stageName(sent)}. {changed(sent) && "The stage has changed. Review the latest version above."}</p>
+      : <p>Send notes on any stage while work continues.</p>)}
+  </>;
 }

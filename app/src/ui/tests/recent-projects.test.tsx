@@ -159,6 +159,39 @@ it("UI-157/NFR-MNT-001: recent-projects scenario", async () => {
         expect([panel("chat").hidden, panel("code").hidden]).toEqual([false, true]);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+    await assertUICase("UI-159: the minimized rail sizes its icon buttons without shrinking the Recent projects dialog", async () => {
+      const bootstrap = { serviceBaseUrl: "http://127.0.0.1:12000", sessionAuthorization: "session" } as ConnectionBootstrap;
+      container.className = "factory-workspace";
+      await act(async () => root.render(<DecisionNavigation.Provider value={{ bootstrap, open: vi.fn(), target: undefined, clear: vi.fn() }}>
+        <FactoryWorkspaceRail railMinimized projects={[{ id: "pond", name: "Lotus Rest", attentionCount: 0 }]} loadedProjectId="pond"
+          screen="workspace" workspaceLaunched manager={undefined} projectArchive={archiveControls()}
+          onSelectProject={vi.fn()} onCreateProject={vi.fn()} onImportProject={vi.fn()} onDeleteProject={vi.fn()}
+          onShowSetup={vi.fn()} onShowSettings={vi.fn()} onSelectChannel={vi.fn()} onRecentsOpenChange={vi.fn()} />
+      </DecisionNavigation.Provider>));
+      const trigger = open();
+      expect(sheetButton("Lotus Rest").getAttribute("aria-current")).toBe("true");
+      expect(sheetButton("Needs you")).toBeDefined();
+      expect(sheetButton("Import a project file")).toBeDefined();
+
+      // JSDOM has no layout. Match the actual desktop strip selector against the mounted controls.
+      const compact = [...workspaceStyles.matchAll(/(\.factory-workspace \.factory-rail\[data-minimized\][^{}]+)\{([^}]+)\}/gu)]
+        .filter(([, , style]) => /\bwidth:\s*36px;/u.test(style)).map(([, selector]) => selector.trim()).join(", ");
+      expect(trigger.matches(compact)).toBe(true);
+      expect(button("Settings").matches(compact)).toBe(true);
+      expect([...container.querySelectorAll("dialog button")].filter(control => control.matches(compact))).toEqual([]);
+
+      // Apply the phone rules directly. The File menu can open the sheet even when its rail trigger is hidden.
+      const phone = document.createElement("style");
+      phone.textContent = workspaceStyles.match(/@media \(max-width: 600px\) \{(\s*\.factory-rail\[data-minimized\] \{[\s\S]*?)\n\}/u)?.[1] ?? "";
+      container.append(phone);
+      expect(getComputedStyle(trigger).display).toBe("none");
+      const dialog = container.querySelector<HTMLDialogElement>("dialog[open]")!;
+      for (let node: HTMLElement | null = dialog; node && node !== container; node = node.parentElement) {
+        expect(getComputedStyle(node).display).not.toBe("none");
+      }
+      expect(getComputedStyle(sheetButton("Needs you")).display).not.toBe("none");
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("UI-159: the rail docks away to its dock button and back, keeping its panels", () => {
         const onRailMinimizedChange = vi.fn();
         render({ onRailMinimizedChange });
