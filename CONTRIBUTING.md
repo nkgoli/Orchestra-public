@@ -52,10 +52,12 @@ Run the local gates before opening a pull request:
 
 ```powershell
 npm.cmd run verify -- --quick   # checks and focused tests, while you work
-npm.cmd run verify              # the full gate: also builds and tests every workspace and the Rust crates
+npm.cmd run verify              # full verification with strict Clippy, builds and tests
 ```
 
-`verify` reports every gate instead of stopping at the first failure. It covers release and setup tests, production reachability, service boundaries, schema compatibility and ACP adapter conformance, and in full mode the builds and tests. Format Rust code with `cargo fmt`. Changes to native windows, the credential store or installed agents also need a check in the desktop build.
+`verify` reports every gate instead of stopping at the first failure. It covers release and setup tests, production reachability, service boundaries, schema compatibility and ACP adapter conformance, and in full mode the builds and tests. Changes to native windows, the credential store or installed agents also need a check in the desktop build.
+
+Format Rust code with `cargo fmt`. Full verification runs `cargo clippy --workspace --all-targets -- -D warnings` for the desktop, CLI and runner, including tests and examples. A warning or a missing Clippy component fails this check. On machines without Cargo, the summary marks all Rust checks as skipped. Quick verification leaves them out.
 
 Tests use generated data. Never commit real credentials, prompts or project content, and enter provider secrets only through the app's secure prompt.
 

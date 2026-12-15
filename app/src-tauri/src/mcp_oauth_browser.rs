@@ -17,11 +17,11 @@ fn authorization_url(value: &str) -> Result<tauri::Url, &'static str> {
         || params.get("code_challenge_method").map(String::as_str) != Some("S256")
         || params
             .get("code_challenge")
-            .map_or(true, |value| value.len() < 43 || value.len() > 128)
+            .is_none_or(|value| value.len() < 43 || value.len() > 128)
         || params
             .get("state")
-            .map_or(true, |value| value.len() < 32 || value.len() > 256)
-        || redirect.as_ref().map_or(true, |redirect| {
+            .is_none_or(|value| value.len() < 32 || value.len() > 256)
+        || redirect.as_ref().is_none_or(|redirect| {
             redirect.scheme() != "http"
                 || redirect.host_str() != Some("127.0.0.1")
                 || redirect.path() != "/oauth/callback"
@@ -147,6 +147,9 @@ mod tests {
             valid.replace("https://", "file://"),
             valid.replace("127.0.0.1", "example.test"),
             valid.replace("S256", "plain"),
+            valid.replace("&code_challenge=", "&missing_challenge="),
+            valid.replace("&state=", "&missing_state="),
+            valid.replace("&redirect_uri=", "&missing_redirect="),
             format!("{valid}&client_secret=forbidden"),
         ] {
             assert!(authorization_url(&invalid).is_err());

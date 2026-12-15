@@ -3,7 +3,7 @@
 #[cfg(windows)]
 fn main() {
     use std::{fs, time::Duration};
-    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2Profile7, ICoreWebView2_13},
