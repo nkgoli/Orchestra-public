@@ -30,6 +30,15 @@ function safePath(path: string): boolean {
     !/^(?:con|aux|prn|nul|com\d|lpt\d)(?:\.|$)/iu.test(part) && (!PRIVATE_NAME.test(part) || (/\.css$/iu.test(path) && /^(?:tokens|tokens\.css)$/iu.test(part))));
 }
 
+/** Old Preview receipts carry a project and a digest, but no launch descriptor.
+ * Reopen only self-contained static sites with one root entry, never a server package or a mixed output tree. */
+export function canReopenStaticPreview(files: readonly { readonly path: string; readonly bytes: Buffer }[]): boolean {
+  return files.length <= MAX_FILES && files.some(file => file.path === "index.html") &&
+    files.every(({ path, bytes }) => safePath(path) &&
+      (path === "index.html" || WEB_ASSET.test(path) || /\.(?:glb|txt)$/iu.test(path)) &&
+      !PRIVATE_CONTENT.test(bytes.toString("latin1")));
+}
+
 /** Read only Git object metadata and bytes. The submitted SHA, never HEAD, anchors every lookup. */
 async function git(repositoryRoot: string, deadline: number, args: string[], maxBuffer: number, input?: Buffer): Promise<Buffer> {
   const timeout = deadline - Date.now();

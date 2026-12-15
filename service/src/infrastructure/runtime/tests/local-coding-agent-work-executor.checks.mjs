@@ -1082,6 +1082,7 @@ export async function verifyContract() {
       assert.equal(await workspace.currentOutputRoot(), undefined, "Preview needs no administrative output selection");
       // Reproduce saved Output from before the Preview input pointer existed.
       await rm(join(root, "project", "project-output", "preview-input.json"));
+      assert.equal(await workspace.savedStaticPreviewRoot("project-output-gate"), undefined, "never guess from a submission alone");
       const restarted = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "project"), now: () => "2026-08-10T18:00:00.000Z" });
       const publisher = await restarted.allocate({
         projectId: "project-output-gate",
@@ -1149,10 +1150,23 @@ export async function verifyContract() {
       assert.match(await readFile(join(second.path, "index.html"), "utf8"), /two build/u);
       assert.notEqual(first.revision, second.revision);
       await assert.rejects(readFile(join(store, "preview-input.json")), { code: "ENOENT" }, "the project's Preview input is unchanged");
+      assert.equal(await workspace.savedStaticPreviewRoot("project-task-preview"), undefined);
       assert.deepEqual(await readdir(join(store, "submissions")).catch(() => []), [], "no receipt joins the project's Preview candidates");
       // The project's own Preview still records its input as before.
       await workspace.sealOutput(one.assignment.attemptId, { forPreview: true });
       assert.match(await readFile(join(store, "preview-input.json"), "utf8"), new RegExp(first.revision, "u"));
+      const next = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "project") });
+      const project = "project-task-preview";
+      assert.equal(await next.savedStaticPreviewRoot(project), first.path, "the exact project input survives a restart");
+      assert.equal(await next.currentOutputRoot(), undefined, "reopening does not select or promote Output");
+      await assert.rejects(next.savedStaticPreviewRoot("other-project"), /PROJECT_OUTPUT_SEAL_INVALID/u);
+      const staging = await workspace.writableOutputRoot(one);
+      await writeFile(join(staging, "package.json"), "{}");
+      const server = await workspace.sealOutput(one.assignment.attemptId, { forPreview: true });
+      assert.equal(await readFile(join(server.path, "package.json"), "utf8"), "{}");
+      assert.equal(await next.savedStaticPreviewRoot(project), undefined, "do not serve a server package as a static build");
+      await writeFile(join(store, "preview-input.json"), JSON.stringify({ projectId: project, revision: "../other" }));
+      await assert.rejects(next.savedStaticPreviewRoot(project), /PROJECT_OUTPUT_SEAL_INVALID/u);
     } finally {
       await workspace.removeAll();
       await rm(root, { recursive: true, force: true });

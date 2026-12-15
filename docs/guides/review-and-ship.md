@@ -113,6 +113,8 @@ Select **Open Preview** in the toolbar to run what the team built. Preview start
 
 Each project keeps its own private static Preview, including game playtests. Opening, reloading or stopping one leaves other projects’ static Previews running. A project that runs a Node server still shares one server slot with other Node projects.
 
+After restarting Orchestra, choose **Open Preview** to reopen a saved static game. A selected project Output takes priority. If none is selected, Orchestra checks the last private Preview for a self-contained build with a single `index.html` at its root. This leaves the project’s Output selection and approvals unchanged.
+
 | Preview shows | Meaning |
 | --- | --- |
 | **Preparing preview**, **Starting server** | It's starting. |

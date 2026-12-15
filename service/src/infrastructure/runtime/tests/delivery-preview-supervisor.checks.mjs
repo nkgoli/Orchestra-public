@@ -723,6 +723,47 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("UI-159/160: private static recovery is lazy, scoped and yields to a newer stop", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "orchestra-preview-restore-"));
+    const pending = deferred();
+    const requested = deferred();
+    const reads = [];
+    const supervisor = new DeliveryPreviewSupervisor({
+      rootFor: id => id === "project:selected" ? parent : undefined,
+      savedStaticRootFor: async id => {
+        reads.push(id);
+        if (id === "project:slow") {
+          requested.resolve();
+          return pending.promise;
+        }
+        return id === "project:saved" ? parent : undefined;
+      },
+    });
+    try {
+      await writeFile(join(parent, "index.html"), "<h1>Retained pond</h1>");
+      assert.equal(supervisor.observe("project:saved").state, "absent");
+      assert.equal((await supervisor.start("project:selected")).state, "ready");
+      const task = { workItemId: "task:a", attemptId: "attempt:a" };
+      const declaration = { kind: "staticWeb", outputRoot: ".", entryPoint: "index.html" };
+      assert.equal((await supervisor.publishStaticWeb("project:saved", declaration, undefined, task)).state, "absent");
+      assert.deepEqual(reads, [], "observation, selected output and Task scopes bypass recovery");
+      const ready = await supervisor.start("project:saved");
+      assert.equal(ready.state, "ready");
+      assert.match(await (await fetch(ready.url)).text(), /Retained pond/u);
+      assert.equal((await supervisor.start("project:unrelated")).state, "absent");
+      const slow = supervisor.start("project:slow");
+      await requested.promise;
+      await supervisor.stop("project:slow");
+      pending.resolve(parent);
+      assert.equal((await slow).state, "stopped");
+      assert.deepEqual(reads, ["project:saved", "project:unrelated", "project:slow"]);
+      assert.deepEqual(supervisor.observe("project:saved"), ready);
+    } finally {
+      await supervisor.close();
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
   // ADR-482: each Task attempt may run its own Preview beside the project's.
   await assertContractCase("ADR-482: parallel Tasks each serve their own Preview without replacing the project's or each other's", async () => {
     const parent = await mkdtemp(join(tmpdir(), "orchestra-task-preview-"));

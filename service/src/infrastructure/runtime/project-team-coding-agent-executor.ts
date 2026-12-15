@@ -1832,6 +1832,11 @@ export class ProjectTeamCodingAgentExecutor
     return this.#workspace(projectId).currentOutputRoot();
   }
 
+  /** Resolve a previously sealed project Preview without changing the current Output. */
+  savedStaticPreviewRoot(projectId: string): Promise<string | undefined> {
+    return this.#workspace(projectId).savedStaticPreviewRoot(projectId);
+  }
+
   /** Expose the legacy current-output pointer’s revision when still present. */
   legacyOutputRevision(projectId: string): Promise<string | null> {
     return this.#workspace(projectId).legacyOutputRevision();

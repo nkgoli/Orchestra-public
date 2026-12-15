@@ -1028,6 +1028,7 @@ export interface StartSidecarOptions {
         ) => Promise<readonly string[]>;
         readonly ensureOutputDirectory?: (projectId: string) => Promise<string>;
         readonly outputRoot?: (projectId: string) => string | undefined | Promise<string | undefined>;
+        readonly savedStaticPreviewRoot?: (projectId: string) => Promise<string | undefined>;
         readonly outputCustody?: import("../../ports/index.js").ProjectOutputCustodyPort;
         readonly workingOutputFiles?: (
           projectId: string,
@@ -2252,6 +2253,7 @@ export async function startSidecar(
         ) => Promise<readonly string[]>;
         readonly ensureOutputDirectory?: (projectId: string) => Promise<string>;
         readonly outputRoot?: (projectId: string) => string | undefined | Promise<string | undefined>;
+        readonly savedStaticPreviewRoot?: (projectId: string) => Promise<string | undefined>;
         readonly outputCustody?: import("../../ports/index.js").ProjectOutputCustodyPort;
         readonly workingOutputFiles?: (
           projectId: string,
@@ -2503,6 +2505,8 @@ export async function startSidecar(
   };
   const deliveryPreview = new DeliveryPreviewSupervisor({
     rootFor: (projectId) => workOutputRoot?.(projectId),
+    ...(workRuntime && "savedStaticPreviewRoot" in workRuntime && workRuntime.savedStaticPreviewRoot
+      ? { savedStaticRootFor: workRuntime.savedStaticPreviewRoot } : {}),
     ...(options.nodePreviewRuntime === undefined
       ? {}
       : { nodeRuntime: options.nodePreviewRuntime }),

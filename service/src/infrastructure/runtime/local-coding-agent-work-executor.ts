@@ -2,6 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { taskWorkspacePreparationTiming } from "../../application/index.js";
 import { TaskScratchDirectories } from "./task-scratch-directory.js";
+import { canReopenStaticPreview } from "./review-preview.js";
 import {
   chmod,
   lstat,
@@ -650,6 +651,12 @@ export class LocalCodingAgentWorkspacePool {
     this.#latestFiles = [];
   }
 
+  /** Read only a project Preview's own sealed input on demand. Never select an Output or infer one from submissions. */
+  async savedStaticPreviewRoot(projectId: string): Promise<string | undefined> {
+    const saved = await this.#savedPreviewInput(projectId);
+    return saved?.captured && canReopenStaticPreview(saved.captured) ? saved.path : undefined;
+  }
+
   /** Return the legacy current-output pointer, which is separate from revision selection through the application port. */
   outputPath(): string {
     return join(this.#outputStorePath(), "current");
@@ -1122,6 +1129,13 @@ export class LocalCodingAgentWorkspacePool {
   async #previewOutputRevision(projectId: string): Promise<ProjectOutputRevision | null> {
     const current = await this.#currentOutputRevision();
     if (current !== null) return current;
+    const saved = await this.#savedPreviewInput(projectId);
+    if (saved !== null) return saved;
+    return this.#unambiguousSubmission(projectId);
+  }
+
+  /** Validate the project binding and recapture the exact sealed revision before reuse. */
+  async #savedPreviewInput(projectId: string): Promise<ProjectOutputRevision | null> {
     const head = join(this.#outputStorePath(), "preview-input.json");
     const metadata = await lstat(head).catch((error: unknown) => { if (isMissingPath(error)) return undefined; throw error; });
     if (metadata !== undefined) {
@@ -1130,6 +1144,11 @@ export class LocalCodingAgentWorkspacePool {
       if (saved["projectId"] !== projectId || typeof saved["revision"] !== "string" || !/^[a-f0-9]{64}$/u.test(saved["revision"])) throw new Error("PROJECT_OUTPUT_SEAL_INVALID");
       return this.#reviewOutputRevision([`artifact:project-output-revision:${saved["revision"]}`]);
     }
+    return null;
+  }
+
+  /** Only a publisher Task may prepare a Preview from an otherwise unselected submission. */
+  async #unambiguousSubmission(projectId: string): Promise<ProjectOutputRevision | null> {
     const directory = join(this.#outputStorePath(), "submissions");
     const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
       if (isMissingPath(error)) return [];

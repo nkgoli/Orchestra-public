@@ -519,6 +519,7 @@ async function startReadySidecar() {
         availability: (projectId: string) => executor.availability(projectId),
         outputFiles: (projectId: string) => executor.outputFiles(projectId),
         outputRoot: (projectId: string) => executor.outputRoot(projectId),
+        savedStaticPreviewRoot: (projectId: string) => executor.savedStaticPreviewRoot(projectId),
         ensureOutputDirectory: (projectId: string) => executor.ensureOutputDirectory(projectId),
         outputCustody: {
           legacyRevision: (projectId: string) => executor.legacyOutputRevision(projectId),
