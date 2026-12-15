@@ -73,6 +73,39 @@ function sidecar({ failPosts = 0, mode = () => undefined, headCommit = async () 
 export async function verifyContract() {
   const plans = new FakeProjectPlanFactory();
 
+  await assertContractCase("PM-125: a newly discovered quota takeover is due even when the snapshot takes time", async () => {
+    let tick = 0;
+    const calls = [];
+    const defaults = createHumanWaitDefaults({
+      now: () => new Date(tick).toISOString(), minutes: () => 10, digest: () => "x".repeat(64),
+      snapshot: async () => ({ waits: [{ kind: "takeover", id: "task:1", since: new Date(++tick).toISOString(), immediate: true }],
+        taskVersions: new Map([["task:1", 7]]) }),
+      allowTakeover: async (_project, input) => calls.push(input),
+    });
+    assert.equal(await defaults.sweep({ id: "test" }, { immediateOnly: true }), 0);
+    assert.equal(await defaults.sweep({ id: "test" }), 1);
+    assert.deepEqual(calls.map(c => [c.workItemId, c.expectedVersion, c.providerQuota]), [["task:1", 7, true]]);
+  });
+
+  await assertContractCase("PM-125: ordinary takeover requests never default without a matching project opt-in", async () => {
+    const item = { id: "task:1", takeover: { profileId: "lead" }, overlay: { startedAt: "2026-01-01T00:00:00.000Z" } };
+    for (const journeyMode of ["oneShot", "guided", undefined]) {
+      for (const automaticManagerId of [undefined, "old-lead", "lead"]) {
+        const waits = projectHumanWaits({ items: [item], journeyMode, automaticManagerId, questions: [] });
+        assert.equal(waits.length, 1);
+        assert.equal(waits[0].manualOnly, automaticManagerId === "lead" ? undefined : true);
+        const calls = [];
+        const defaults = createHumanWaitDefaults({
+          now: () => "2026-01-02T00:00:00.000Z", minutes: () => 10, digest: () => "x".repeat(64),
+          snapshot: async () => ({ waits, taskVersions: new Map([[item.id, 3]]) }),
+          allowTakeover: async (_project, input) => calls.push(input.workItemId),
+        });
+        await defaults.sweep({ id: "test" });
+        assert.deepEqual(calls, automaticManagerId === "lead" ? [item.id] : []);
+      }
+    }
+  });
+
   await assertContractCase("PM-104: One shot immediately accepts a routine plan and wakes the Agent exactly once", async () => {
     const s = sidecar({ mode: () => "oneShot" });
     await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });

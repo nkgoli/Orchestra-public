@@ -55,7 +55,11 @@ export interface ProjectRegistryRouteDependencies {
    * ADR-373: the human's Reset and retry. Restarts each stuck Task, or the named ones, as a fresh copy for a new subagent and wakes
    * the Agent with what was reset.
    */
-  readonly resetProject?: (projectId: string, input: { readonly idempotencyKey: string; readonly workItemIds?: readonly string[] }) => Promise<ProjectResetResult>;
+  readonly resetProject?: (projectId: string, input: {
+    readonly idempotencyKey: string;
+    readonly workItemIds?: readonly string[];
+    readonly providerRetry?: { readonly expectedVersion: number; readonly expectedAgentId: string };
+  }) => Promise<ProjectResetResult>;
   /** Fails with a typed conflict while project-owned execution is still active. */
   readonly assertDeletable: (projectId: string) => Promise<void>;
   /** Role/owner changes wait for the current project work to reach a safe boundary. */
@@ -245,17 +249,23 @@ export function registerProjectRegistryRoutes(
     const authority = await authorize(request, dependencies);
     const projectId = identifier(object(request.params)["projectId"]);
     const body = object(request.body ?? {});
-    if (Object.keys(body).some(key => key !== "idempotencyKey" && key !== "workItemIds")) throw invalid();
+    if (Object.keys(body).some(key => key !== "idempotencyKey" && key !== "workItemIds" && key !== "providerRetry")) throw invalid();
     const idempotencyKey = identifier(body["idempotencyKey"]);
     const workItemIds = body["workItemIds"];
     if (workItemIds !== undefined && (!Array.isArray(workItemIds) || workItemIds.length === 0 || workItemIds.length > 32)) {
       throw Object.assign(new Error("PROJECT_RESET_TASKS_INVALID"), { statusCode: 400, orchestraReasonCode: "PROJECT_RESET_TASKS_INVALID" });
+    }
+    const retry = body["providerRetry"] === undefined ? undefined : object(body["providerRetry"]);
+    if (retry) {
+      exactKeys(retry, ["expectedVersion", "expectedAgentId"]);
+      if (!Array.isArray(workItemIds) || workItemIds.length !== 1) throw invalid();
     }
     const registry = await dependencies.registry.load(authority);
     if (dependencies.resetProject === undefined || registry === undefined || !registry.projects.some(({ id }) => id === projectId)) {
       throw notFound();
     }
     await reply.send(await dependencies.resetProject(projectId, { idempotencyKey,
+      ...(retry ? { providerRetry: { expectedVersion: positiveInteger(retry["expectedVersion"]), expectedAgentId: identifier(retry["expectedAgentId"]) } } : {}),
       ...(workItemIds === undefined ? {} : { workItemIds: [...new Set((workItemIds as unknown[]).map(identifier))] }) }));
   });
 

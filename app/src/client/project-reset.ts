@@ -21,7 +21,8 @@ export class ProjectResetClient {
     const response = await this.#fetch(new URL(`/projects/${encodeURIComponent(projectId)}/reset`, this.#base), {
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-Orchestra-Session": this.#session },
-      body: JSON.stringify({ idempotencyKey, ...(request.taskIds === undefined ? {} : { workItemIds: request.taskIds }) }),
+      body: JSON.stringify({ idempotencyKey, ...(request.taskIds === undefined ? {} : { workItemIds: request.taskIds }),
+        ...(request.providerRetry === undefined ? {} : { providerRetry: request.providerRetry }) }),
       cache: "no-store",
       credentials: "omit",
       redirect: "error",

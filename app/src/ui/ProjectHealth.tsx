@@ -67,7 +67,7 @@ export function ProjectHealth(props: OverviewProps) {
   const row = ({ item, task, state }: typeof tasks[number]) =>
     <button className="overview-row" key={item.id} onClick={() => leave(() => props.onTask(item))}>
       <span><strong>{item.title}</strong><small>{item.key} · {task ? taskStatus(task) : EXECUTION_LABELS[state]}
-        {task && (task.timing || providerReset(task)) && <> · <TaskTime className="overview-age" task={task} /></>}</small>
+        {task && !task.signInRequired && !task.usageLimit && (task.timing || providerReset(task)) && <> · <TaskTime className="overview-age" task={task} /></>}</small>
         {(task ? taskLine(task) : item.waitReason) && <small>{task ? taskLine(task) : item.waitReason}</small>}</span>
       <span>View</span></button>;
   return <div className="overview-stack">

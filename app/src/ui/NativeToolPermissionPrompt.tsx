@@ -203,7 +203,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     (!hasToolbar && projectApproval?.enabled);
   const task = tasks?.find(item => item.id === current?.workItemId);
   return <>
-    {hasToolbar && createPortal(<ProjectApprovalControl grant={projectApproval} projectName={projectName}
+    {hasToolbar && createPortal(<ProjectApprovalControl client={client} grant={projectApproval} projectName={projectName}
       busy={sending !== undefined} saving={sending === "project"} unavailable={refreshFailed}
       error={projectError} onDismiss={() => setProjectError(undefined)}
       onChange={() => void changeProjectApproval(projectApproval)} />, approvalSlot)}
@@ -312,11 +312,74 @@ function PermissionDeadline({ at, automatic }: { readonly at: string; readonly a
   </time>;
 }
 
+/** Load on disclosure only. The tool request poll must never infer, enable or overwrite takeover consent. */
+function ManagerTakeoverControl({ client }: { readonly client: ToolPermissionsClient }) {
+  const description = useId();
+  const [setting, setSetting] = useState<ProjectToolApproval | "loading" | "unavailable">("loading");
+  const [refresh, setRefresh] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const lifetime = useRef<AbortController | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    setSetting("loading");
+    setSaving(false);
+    void client.managerTakeover(AbortSignal.any([controller.signal, AbortSignal.timeout(6_000)])).then(value => {
+      if (!controller.signal.aborted) setSetting(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSetting("unavailable");
+    });
+    return () => controller.abort();
+  }, [client, refresh]);
+
+  /** Never infer a successful change from a click, a version conflict or an interrupted request. */
+  async function change() {
+    const controller = lifetime.current;
+    if (typeof setting === "string" || saving || !controller || controller.signal.aborted) return;
+    setSaving(true);
+    setNotice(undefined);
+    try {
+      const result = await client.setManagerTakeover(!setting.enabled, setting.version,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
+      if (controller.signal.aborted) return;
+      if (result === "conflict") {
+        setNotice("Takeover changed elsewhere. Check the latest setting before trying again.");
+        setRefresh(value => value + 1);
+      } else setSetting(result);
+    } catch {
+      if (!controller.signal.aborted) {
+        setNotice("Orchestra couldn’t confirm your change. Check the latest setting before trying again.");
+        setRefresh(value => value + 1);
+      }
+    } finally {
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  return <div className="chat-approval__takeover">
+    {typeof setting === "string" ? <div role="status">
+      <strong>Automatic Manager takeover</strong>
+      {setting === "loading" ? " · Checking…" : <p>Couldn’t load this setting.{" "}
+        <button type="button" onClick={() => setRefresh(value => value + 1)}>Try again</button></p>}
+    </div> : <button type="button" role="switch" aria-checked={setting.enabled} aria-disabled={saving}
+      className="chat-approval__switch" aria-describedby={description} onClick={() => void change()}>
+      Automatic Manager takeover
+      <span aria-hidden="true">{saving ? "Saving…" : setting.enabled ? "On" : "Off"}</span>
+    </button>}
+    <p id={description}>Approve takeover requests when their timer expires. If a subagent runs out of provider quota,
+      the Manager can take over immediately using a different account. This uses the Manager’s model quota. Turn it off anytime.</p>
+    {notice && <p role="status">{notice}</p>}
+  </div>;
+}
+
 /** Only the switch changes permission. Opening the disclosure never grants access. */
-function ProjectApprovalControl({ grant, projectName, busy, saving, unavailable, error, onChange, onDismiss }: {
+function ProjectApprovalControl({ client, grant, projectName, busy, saving, unavailable, error, onChange, onDismiss }: {
   readonly onDismiss: () => void;
   readonly unavailable: boolean;
   readonly error: string | undefined;
+  readonly client: ToolPermissionsClient;
   readonly grant: ProjectToolApproval;
   readonly projectName: string | undefined;
   readonly busy: boolean;
@@ -356,7 +419,7 @@ function ProjectApprovalControl({ grant, projectName, busy, saving, unavailable,
         : grant.enabled && <FactoryIcon name="check" size={16} />}
       <span>Approve for me</span><FactoryIcon name="chevronDown" size={16} />
     </button>
-    {open && <div className="chat-approval__panel" id={id} role="group" aria-label="Project tool approvals" tabIndex={-1}>
+    {open && <div className="chat-approval__panel" id={id} role="group" aria-label="Project approvals" tabIndex={-1}>
       <button type="button" role="switch" aria-checked={grant.enabled} aria-disabled={busy || unavailable}
         aria-describedby={id + "-scope"} className="chat-approval__switch"
         onClick={() => { if (!busy && !unavailable) onChange(); }}>
@@ -367,6 +430,7 @@ function ProjectApprovalControl({ grant, projectName, busy, saving, unavailable,
         including pending requests. This stays on across restarts.</p>
       <p>Release approvals stay with you.</p>
       {unavailable ? <p role="status">Reconnecting to check the latest setting…</p> : error && <p role="status">{error}</p>}
+      <ManagerTakeoverControl client={client} />
     </div>}
     {!open && error && <div className="chat-approval__notice" role="status">
       <span>{error}</span>

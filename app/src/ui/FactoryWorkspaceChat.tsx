@@ -160,6 +160,7 @@ export interface FactoryWorkspaceChatProps {
   /** ADR-337: when each request waiting on the human goes ahead by default. */
   readonly humanWaitDefaults?: readonly import("../core/agent-question.js").HumanWaitDefault[] | undefined;
   readonly onOpenPlan?: () => void;
+  readonly onOpenTask?: ((item: import("../core/work-hierarchy.js").WorkHierarchyItem) => void) | undefined;
   /** A new project's starter: shows the mind map in Plan mode, entering it when needed. */
   readonly onStartPlan?: (view?: import("./plan-tabs.js").PlanView) => void;
   /** ADR-491: opens the Connect dialog for the Agent, which the welcome offers while the Agent has no model. */
@@ -263,6 +264,7 @@ export function FactoryWorkspaceChat({
   agentQuestions,
   humanWaitDefaults,
   onOpenPlan,
+  onOpenTask,
   onStartPlan,
   onConnectAgent,
   onGuidedStart,
@@ -720,7 +722,7 @@ export function FactoryWorkspaceChat({
                 decisionsDisabled={projectControlsUnavailable}
                 agents={[...(manager === undefined ? [] : [manager]), ...consultants]} agentId={manager?.id}
                 onPlanDecision={commands.decideProjectPlan} onTakeoverDecision={commands.decideTaskTakeover} onReset={commands.resetProject}
-                onQuestionAnswer={commands.answerAgentQuestion} onOpenPlan={onOpenPlan}
+                onQuestionAnswer={commands.answerAgentQuestion} onOpenPlan={onOpenPlan} onOpenTask={onOpenTask}
                 onOpenPreview={previewLaunch?.onOpen} onLoadScreenshot={commands.loadEvidenceImage} onLoadDesign={loadDesign} onOpenDesign={onOpenDesign}
                 welcome={connectAgent ? <Suspense fallback={null}>
                   <ConnectAgentWelcome agentName={manager.name} onConnect={onConnectAgent} />

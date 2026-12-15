@@ -69,7 +69,13 @@ In Windows Credential Manager. You type them into a native Windows prompt, and t
 No. They help with a new product or a large goal. A folder with existing code opens in Chat so you can ask for a fix immediately. If you're already in the guide, select **Leave the guide** to ask in Chat. See [Project flow](concepts/project-flow.md#the-guided-start).
 
 **What happens if I don't answer the Agent?**
-After your wait time, 10 minutes by default, things go ahead under your standing default: a phase review is approved, a plan change accepted, a takeover allowed, and a question goes back to the Agent to decide. See [Recovery](concepts/recovery.md#when-you-dont-answer).
+Timed requests show their deadline, usually 10 minutes. An unanswered question goes back to the Agent and a plan change is accepted. Guided phase reviews wait for you. Manager takeover requests also wait unless you enabled **Automatic Manager takeover** for that project. See [Recovery](concepts/recovery.md#when-you-dont-answer).
+
+**How do I resume after an agent signs out?**
+Select **Open sign-in settings** on the **Sign-in required** card, reconnect the provider in **Settings → Agents**, then return and select **Resume after sign-in**. Your Task and its saved work stay with the current owner. For the Manager, use the same controls in **All agents**. Never paste passwords, codes, keys or tokens into chat. See [Provider sign-in](concepts/recovery.md#when-a-provider-needs-sign-in).
+
+**Why didn't a Task restart when the provider reset?**
+A subagent that exhausted its quota needs a decision. Open **Work → Recovery options** to retry after the reset or let the Manager take over if offered. For future handoffs, open **Approve for me → Automatic Manager takeover** in Project Chat. This lets the Manager pick up eligible work on a different account at the next recovery check. A Task that reached its own token limit still needs you to grant more in **Work → Token usage**. See [Usage limits](concepts/recovery.md#when-a-task-reaches-a-usage-limit).
 
 **How do I see everything that's waiting on me?**
 Select **Needs you** in the sidebar or **Recents**. It lists what waits on you in every project, such as phase reviews, questions, takeovers and tool requests, earliest deadline first. Opening one shows its card in the project and doesn't answer it. See [Answer what waits on you](guides/working-with-the-agent.md#answer-what-waits-on-you).

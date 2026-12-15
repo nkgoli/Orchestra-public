@@ -21,7 +21,8 @@ import { isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FIND
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
   taskRecoveryLimits, taskRecoveryRepeatsModel, taskRecoveryStep, untriedModelProfileIds, activeTasksByProfile, spawnSubagentId, dependencySatisfied,
   subagentProfileId, validateTaskGitContract, type TaskGitContract, type TaskRecoveryStep } from "../domain/index.js";
-import type { ManagerContextBridgeTurn, ManagerConsultantResponse, ManagerJiraAction, ManagerProjectContext } from "../ports/index.js";
+import { executionHoldKind, requiresProviderSignIn, type TaskExecutionDecision, type ManagerContextBridgeTurn,
+  type ManagerConsultantResponse, type ManagerJiraAction, type ManagerProjectContext } from "../ports/index.js";
 import type { ManagerGitUpstreamAuthority } from "./manager-context-bridge-service.js";
 import type { ManagerJiraCommandService, ManagerJiraActivation } from "./manager-jira-command-service.js";
 import type { WorkItemCommandAuthority, WorkItemService } from "./work-item-service.js";
@@ -83,6 +84,8 @@ export interface ManagerMcpControllerDependencies {
   readonly receipts: (projectId: string, sessionKind?: "human" | "project") => Promise<unknown>;
   readonly execution?: (state: WorkItemState) => Promise<JsonObject | undefined>;
   readonly checkout?: (state: WorkItemState) => Promise<JsonObject | undefined>;
+  /** Distinguish a spent allowance from lost sign-in. Neither authorizes another attempt. */
+  readonly usageLimit?: (project: RegisteredProject, state: WorkItemState) => TaskExecutionDecision | undefined;
   /** Absolute reset only while Orchestra holds a continuation for this exact assignment. */
   readonly providerResetAt?: (project: RegisteredProject, state: WorkItemState) => string | undefined;
   readonly prepareRetry: (project: RegisteredProject, state: WorkItemState, targetAgentId?: string) => Promise<void>;
@@ -317,7 +320,7 @@ function diagramRefusalInstruction(code: string, kind: unknown): string | undefi
 }
 
 const RETRY_PREFLIGHT_REJECTIONS = new Set([
-  "TASK_RETRY_AUTHORITY_UNAVAILABLE", "TASK_RETRY_ATTEMPT_STILL_RUNNING", "TASK_TOKEN_BUDGET_REACHED",
+  "TASK_RETRY_AUTHORITY_UNAVAILABLE", "TASK_RETRY_ATTEMPT_STILL_RUNNING",
   "PROJECT_BUDGET_REACHED", "PROJECT_BUDGET_UNAVAILABLE",
   "TASK_RECOVERY_AUTHORITY_CHANGED", "TASK_RECOVERY_WORKSPACE_UNAVAILABLE",
   "TASK_RECOVERY_LEASE_INVALID", "TASK_RECOVERY_OUTPUT_INVALID",
@@ -334,18 +337,25 @@ const RETRY_PREFLIGHT_REJECTIONS = new Set([
   "ACP_RUNTIME_DESCRIPTOR_INVALID", "ACP_RUNTIME_RECOVERY_SCAN_LIMIT",
   "TASK_RETRY_RUNTIME_UNAVAILABLE", "MANAGED_LIFECYCLE_PROJECT_INACTIVE",
   "PROJECT_RUNTIME_PROVIDER_PROFILE_UNAVAILABLE", "PROJECT_RUNTIME_AGENT_UNAVAILABLE",
-  "PROJECT_RUNTIME_NOT_AUTHENTICATED", "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
+  "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
 ]);
 
 /** A known preflight refusal leaves Task authority unchanged and can be returned as a definite conflict. */
 export function isTaskRetryPreflightRejection(code: string): boolean {
-  return RETRY_PREFLIGHT_REJECTIONS.has(code);
+  return executionHoldKind(code) !== undefined || RETRY_PREFLIGHT_REJECTIONS.has(code);
 }
+
+const SIGN_IN_GUIDANCE = "Keep the Task and its saved work. Ask the user to sign in to the affected provider under Settings → Agents, "
+  + "then select Resume after sign-in on this same Task in Work. Never ask for passwords, codes, keys or tokens. "
+  + "Do not retry, reset, reassign, take over or replace this Task. Continue independent work.";
 
 /** Give actionable advice only while the original Task is provably unchanged. */
 function retryPreflightFailure(code: string): Error {
-  const instruction = code === "PROJECT_RUNTIME_NOT_AUTHENTICATED"
-    ? "The provider needs sign-in. The Task and saved work are unchanged. Ask the user to sign in under Settings → Agents, then retry this same Task with a new request ID."
+  if (code === "TASK_TOKEN_BUDGET_REACHED" || code === "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED") {
+    return managerToolFailure(code, 409, "Usage limit reached. If still pending, ask the user to decide in Work under Token usage for Task tokens or Recovery options for provider quota. Keep the saved work.");
+  }
+  const instruction = requiresProviderSignIn(code)
+    ? SIGN_IN_GUIDANCE
     : code === "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE"
       ? "The provider is unavailable. The Task and saved work are unchanged. Retry the same Task with a new request ID when the provider is ready."
       : undefined;
@@ -448,8 +458,26 @@ export class ManagerMcpController {
       limits: taskRecoveryLimits(this.#limits), activeTasks: jira === undefined ? undefined : activeTasksByProfile(jira.items) });
   }
 
-  /** A scheduled provider wait keeps the same owner and does not spend recovery attempts. */
-  #providerWait(project: RegisteredProject, state: WorkItemState) {
+  /** A reset time is useful context, never authorization to spend more tokens on an exhausted Task. */
+  #executionDecision(project: RegisteredProject, state: WorkItemState) {
+    const limit = this.dependencies.usageLimit?.(project, state);
+    if (!limit) return undefined;
+    if (limit.signInRequired) return { status: "awaitingHuman", workItemId: state.id, signInRequired: true,
+      reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED", attention: SIGN_IN_GUIDANCE } as const;
+    const reason = limit.usageLimit === "task" ? "The Task reached its token budget." : "The subagent reached its provider's usage limit.";
+    const control = limit.usageLimit === "task" ? "Token usage" : "Recovery options";
+    const reset = limit.providerResetAt ? ` The provider reported a reset at ${limit.providerResetAt}.` : "";
+    return { status: "awaitingHuman", workItemId: state.id, usageLimit: limit.usageLimit,
+      ...(limit.providerResetAt ? { providerResetAt: limit.providerResetAt } : {}),
+      reasonCode: limit.usageLimit === "task" ? "TASK_TOKEN_BUDGET_REACHED" : "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED",
+      attention: reason + reset + ` If the decision is still pending, tell the user the saved work is retained and ask them to choose in Work under ${control}. `
+        + "Do not retry, reassign, repair, restart or replace this Task. Continue independent work." } as const;
+  }
+
+  /** A sign-in or usage decision takes priority over scheduled waits on the same provider account. */
+  #recoveryHold(project: RegisteredProject, state: WorkItemState) {
+    const decision = this.#executionDecision(project, state);
+    if (decision) return decision;
     const providerResetAt = this.dependencies.providerResetAt?.(project, state);
     if (providerResetAt === undefined) return undefined;
     return { status: "waiting", reasonCode: "TASK_PROVIDER_LIMIT_WAIT", providerResetAt, workItemId: state.id,
@@ -1050,7 +1078,7 @@ export class ManagerMcpController {
         return managerToolJson(managerContextDocument(sections[section], `${project.id}:${state.id}:${section}`, this.dependencies.digest, args.cursor, this.#limits));
       }
       if (args.cursor !== undefined) throw managerToolFailure("MANAGER_CONTEXT_SECTION_REQUIRED");
-      const wait = this.#providerWait(project, state);
+      const wait = this.#recoveryHold(project, state);
       return managerToolJson({ work: summarizeWork(state), execution: wait ?? await this.#execution(state),
         supersedes: state.links.filter(link => link.kind === "supersedes").map(link => link.targetId),
         ...(state.lifecycle === "CLOSED" && state.resolutions.at(-1)?.code === "WONT_DO" ? {
@@ -1062,7 +1090,8 @@ export class ManagerMcpController {
           ? await (async () => {
             const restarts = await this.#agentRestarts(state, workAuthority);
             if (wait) return { restarts: { usedByYou: restarts, limit: this.#limits.value("taskRestarts") },
-              recovery: { next: "wait", providerResetAt: wait.providerResetAt, ifStalled: wait.attention } };
+              recovery: { next: wait.status === "awaitingHuman" ? "human" : "wait", ifStalled: wait.attention,
+                ...("providerResetAt" in wait ? { providerResetAt: wait.providerResetAt } : {}) } };
             const step = await this.#recoveryStep(project, state, workAuthority, false, restarts);
             return { restarts: { usedByYou: restarts, limit: this.#limits.value("taskRestarts") },
               recovery: { ...step, ifStalled: taskRecoveryInstruction(step) } };
@@ -1094,7 +1123,7 @@ export class ManagerMcpController {
       if (!state.executionContract || owner?.kind !== "agent" || !["IN_PROGRESS", "VERIFYING"].includes(state.lifecycle) || state.reconciliationRequired) {
         throw managerToolFailure("MANAGER_TOOL_TASK_NOT_REPAIRABLE", 409);
       }
-      const waiting = this.#providerWait(project, state);
+      const waiting = this.#recoveryHold(project, state);
       if (waiting) return waiting;
       if (args.action === "dependencies" && (state.lifecycle !== "IN_PROGRESS" || state.executionContract.git?.operation !== "work" ||
           state.executionContract.git.targetRef !== undefined || !state.executionContract.git.sourceCandidates?.length)) {
@@ -1110,7 +1139,7 @@ export class ManagerMcpController {
           "The Task changed during repair. Read get_work again; its saved work and assignment are retained.");
       };
       await validate();
-      const deferred = this.#providerWait(project, state);
+      const deferred = this.#recoveryHold(project, state);
       if (deferred) return deferred;
       let result: JsonObject;
       try {
@@ -1148,7 +1177,7 @@ export class ManagerMcpController {
         throw managerToolFailure("MANAGER_TOOL_REPLACEMENT_EXISTS", 409, successor === undefined ? TASK_RESTART_GUIDANCE.TASK_RESTART_ALREADY_REPLACED!
           : `This Task already has a replacement, ${successor}, with fresh limits. Recover ${successor} instead; get_work names its next step. Nothing was changed.`);
       }
-      const waiting = replaced === undefined && this.#providerWait(project, state);
+      const waiting = replaced === undefined && this.#recoveryHold(project, state);
       if (waiting) return waiting;
       // ADR-374: every copy starts each step over, so the Agent's restarts of one Task's line are bounded and
       // a Task that keeps failing comes to the human. Their Reset is not bounded, and resuming a restart cut
@@ -1175,7 +1204,7 @@ export class ManagerMcpController {
       // ADR-385: the copy keeps the old Task's recorded review policy, and a fix's copy is still that request's fix.
       const manualReview = group?.manualWorkItemIds.includes(state.id) === true || state.kind === "approval";
       await authority.validate();
-      const deferred = replaced === undefined && this.#providerWait(project, state);
+      const deferred = replaced === undefined && this.#recoveryHold(project, state);
       if (deferred) return deferred;
       let restarted: TaskRestartResult;
       try {
@@ -1203,7 +1232,7 @@ export class ManagerMcpController {
       if (!contract || !state.planTask || owner?.kind !== "agent" || state.kind === "feature" || state.kind === "epic") {
         throw managerToolFailure("MANAGER_TOOL_TASK_NOT_RETRYABLE");
       }
-      // ADR-319/358: with profileId a fresh subagent from that profile takes the Task over; only the Agent's own rescue asks the human.
+      // ADR-319/358: with profileId a fresh subagent from that profile takes the Task over; only the Agent's own rescue needs consent.
       const profileId = args.profileId === undefined ? undefined : managerToolText(args.profileId, "profile", 512);
       const paths = retryOwnedPaths(args.paths);
       const historyPolicy = managerHistoryPolicy(args.historyPolicy);
@@ -1235,15 +1264,14 @@ export class ManagerMcpController {
           : taskRecoveryRepeatsModel(project.team, state, profileId) ? repeatedModelWarning(untriedModelProfileIds(project.team, state)) : undefined;
       if (expectedVersion === state.version) {
         if (taskTakeoverRequest(state) !== undefined) {
-          throw managerToolFailure("MANAGER_TOOL_TAKEOVER_AWAITING_HUMAN", 409, "The human has not answered your takeover request yet. "
-            + "The Task waits for them, and their answer wakes you.");
+          throw managerToolFailure("MANAGER_TOOL_TAKEOVER_AWAITING_HUMAN", 409, "A takeover decision is pending. Wait for the result.");
         }
         // ADR-373: a Task that never started can be retried too; it starts as soon as the Tasks it depends on allow.
         const neverStarted = state.lifecycle === "CLAIMED";
         if ((!neverStarted && state.lifecycle !== "IN_PROGRESS") || state.reconciliationRequired || state.waitKind !== "NONE") {
           throw managerToolFailure("MANAGER_TOOL_TASK_NOT_RETRYABLE");
         }
-        const waiting = this.#providerWait(project, state);
+        const waiting = this.#recoveryHold(project, state);
         if (waiting) return waiting;
         if (neverStarted) {
           const { ended, waiting } = await this.#dependencyBlockers(project, state, workAuthority);
@@ -1298,20 +1326,20 @@ export class ManagerMcpController {
         if (paths !== undefined) await this.#assertRetryWriterPaths(state, paths);
         await authority.validate();
         // The prior turn can report a limit while retry preparation is in flight.
-        const deferred = this.#providerWait(project, state);
+        const deferred = this.#recoveryHold(project, state);
         if (deferred) return deferred;
       }
       // The old receipt/version fence is checked by actions, including a retry
       // whose handover committed before the MCP response could be persisted.
       if (profileId !== undefined && rescue !== undefined) {
-        // ADR-319/358: the Agent's own rescue hands nothing over until the human allows it; the Task waits for their answer.
+        // ADR-319/358: the Agent's own rescue needs a decision from the project setting or the user.
         const receipts = await this.dependencies.actions(project, sourceId, [{ clientRef: "takeover-request", action: "requestTakeover", workItemId,
           expectedVersion: expectedVersion as number, profileId, reason }]);
         const committed = receipts.some(receipt => receipt.status === "committed");
         if (committed && warning !== undefined) this.#recoveryWarning(project, workItemId, "agentRescue", authority.correlationId);
         return managerToolJson({ status: committed ? "awaitingHuman" : "rejected", workItemId, receipts, ...(warning === undefined ? {} : { warning }),
-          attention: "The human now sees a card in the conversation asking whether you may take this Task over through a fresh subagent of yours, with its saved work. "
-            + "The Task waits for their answer, which wakes you. Tell them in a sentence why you asked." });
+          attention: committed ? "This Task keeps its saved work. The user’s project setting can approve your takeover automatically. "
+            + "Otherwise the user decides in Chat. Wait for the result." : "Takeover request rejected. Check the receipt." });
       }
       if (profileId !== undefined) {
         // ADR-358: a fresh subagent takes the Task over at once, with the same contract and saved checkout,
@@ -1380,6 +1408,8 @@ export class ManagerMcpController {
       const reason = managerToolText(args.reason ?? "Agent review requested changes.", "reason");
       await authority.validate();
       if (paths !== undefined) await this.#assertRetryWriterPaths(state, paths);
+      const decision = this.#executionDecision(project, state);
+      if (decision) return decision;
       // Review repair must reconcile the exact submitted generation before findings change its contract or ownership.
       try { await this.dependencies.prepareRetry(project, state); }
       catch (error) {
@@ -1395,6 +1425,8 @@ export class ManagerMcpController {
       }
       if (paths !== undefined) await this.#assertRetryWriterPaths(state, paths);
       await authority.validate();
+      const deferred = this.#executionDecision(project, state);
+      if (deferred) return deferred;
       const receipts = await this.dependencies.actions(project, sourceId, [
         { clientRef: "review-changes", action: "requestChanges", workItemId, expectedVersion: state.version,
           affectedCheckKeys: [...new Set(state.checks.map(({ key }) => key))], reason },
@@ -1436,6 +1468,9 @@ export class ManagerMcpController {
     if (owner?.kind !== "agent") throw managerToolFailure("MANAGER_TOOL_TASK_OWNER_UNAVAILABLE");
     if (state.executionContract?.humanDirection) throw managerToolFailure("MANAGER_TOOL_HUMAN_DIRECTION_REQUIRED", 403);
     await authority.validate();
+    // A response can wake the same subagent just as a retry would. Preserve reconciliation of an earlier receipt.
+    const decision = expectedVersion === state.version && this.#executionDecision(project, state);
+    if (decision) return decision;
     const messageId = await this.dependencies.respond(project, sourceId, managerToolText(args.message, "message", 12000),
       { clientRef: "response", agentId: owner.id, workItemId, expectedVersion: expectedVersion as number });
     return { status: "committed", messageId, workItemId };
@@ -1475,8 +1510,10 @@ export class ManagerMcpController {
       if ((error as { orchestraReasonCode?: unknown }).orchestraReasonCode === "TASK_RETRY_ATTEMPT_STILL_RUNNING") return "busy";
       throw error;
     }
-    if (result["reasonCode"] === "TASK_PROVIDER_LIMIT_WAIT") {
-      throw managerToolFailure("TASK_PROVIDER_LIMIT_WAIT", 409, String(result["attention"]));
+    // A queued decision cannot bypass a new sign-in or usage hold. Preserve its typed reason in the receipt.
+    const code = result["reasonCode"];
+    if (typeof code === "string" && (code === "TASK_PROVIDER_LIMIT_WAIT" || executionHoldKind(code) !== undefined)) {
+      throw managerToolFailure(code, 409, String(result["attention"]));
     }
     if (result["status"] === "rejected") {
       const receipts = Array.isArray(result["receipts"]) ? result["receipts"] as unknown as readonly ManagerCommandReceipt[] : [];

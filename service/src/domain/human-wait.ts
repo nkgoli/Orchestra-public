@@ -30,7 +30,7 @@ export interface HumanWait {
   readonly kind: HumanWaitKind;
   /** Keep the pending review visible to recovery without scheduling an automatic decision. */
   readonly manualOnly?: true;
-  /** A review that the service can settle immediately under the saved One shot mode. */
+  /** A routine One shot review or a separately authorized quota takeover. */
   readonly immediate?: true;
   /** The phase approval, proposal, question, Task or planned task it is about. */
   readonly id: string;
@@ -50,6 +50,8 @@ export type HumanWaitItem = ProjectPlanFiledTask & Pick<ProjectJiraItem, "takeov
 export function projectHumanWaits(input: {
   /** Guided reviews stay in the inbox until the human decides. Other clocks are independent. */
   readonly journeyMode?: "oneShot" | "guided" | undefined;
+  /** Only the local user's separate opt-in can arm a takeover for this Manager. */
+  readonly automaticManagerId?: string | undefined;
   readonly plan?: ProjectPlanState | undefined;
   readonly items: readonly HumanWaitItem[];
   readonly questions: readonly { readonly questionId: string; readonly askedAt: string }[];
@@ -69,7 +71,8 @@ export function projectHumanWaits(input: {
     ...(plan?.proposal === undefined ? [] : [{ kind: "proposal" as const, id: plan.proposal.id, since: plan.proposal.proposedAt }]),
     ...input.questions.map(({ questionId, askedAt }) => ({ kind: "question" as const, id: questionId, since: askedAt })),
     ...input.items.flatMap((item) => item.takeover === undefined || item.overlay === undefined ? []
-      : [{ kind: "takeover" as const, id: item.id, since: item.overlay.startedAt }]),
+      : [{ kind: "takeover" as const, id: item.id, since: item.overlay.startedAt,
+        ...(input.automaticManagerId && item.takeover.profileId === input.automaticManagerId ? {} : { manualOnly: true as const }) }]),
     ...(plan === undefined ? [] : projectPlanOpenYouTasks(plan, input.items)
       .map((task) => ({ kind: "task" as const, id: task.id, since: openedAt(plan, task, input.items, input.stateSince) }))),
   ];

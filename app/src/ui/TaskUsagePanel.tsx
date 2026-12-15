@@ -116,7 +116,7 @@ function TaskUsageBody({ usage, continuing, onContinue }: {
       </div>
       {budget.reached && (
         <div className="task-usage__paused" role="alert">
-          <p>Paused: this execution reached its token budget. An explicit retry starts a new execution budget.</p>
+          <p>This Task reached its token budget. Grant more tokens to continue with the current owner.</p>
           <button type="button" disabled={continuing} onClick={() => onContinue(grant)}>
             {continuing ? "Continuing…" : `Continue with ${grant.toLocaleString()} more`}
           </button>

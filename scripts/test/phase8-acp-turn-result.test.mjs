@@ -57,6 +57,34 @@ test("P10REFLECTIONHISTORY-01/FR-RUNTIME-008: exact history failures remain term
   }
 });
 
+test("FR-RUNTIME-008: a confirmed account limit needs a decision even when no usable reset time was reported", () => {
+  const muse = "turn failed (terminal 'failed', kind 'modelError'): API error 429 [request_id=abc-123]: Subscription quota exhausted.";
+  for (const error of [
+    { message: "Subscription quota exhausted" },
+    { message: "Billing hard limit has been reached." },
+    { message: "billing_hard_limit_reached" },
+    { message: muse + " (rate_limit_error). The host marks this non-retryable" },
+    { code: "PROVIDER_RATE_LIMITED", message: muse + " Your usage window resets at 2026-11-04T22:58:28Z." },
+    { code: "PROVIDER_RATE_LIMITED", message: "You've hit your session limit" },
+    { message: "Internal error: You’ve hit your session limit · resets 8pm" },
+    { cause: { data: { message: "You've hit your usage limit." } } },
+  ]) {
+    const result = normalizeTurnResult({ status: "failed", error: { ...error, retryable: true } });
+    assert.equal(result.error.code, "PROVIDER_QUOTA_EXHAUSTED");
+    assert.equal(result.error.retryable, false);
+    assert.equal(turnFailureRetryable(error, result.error.code), false);
+    assert.equal(result.error.message, error.message ?? error.cause.data.message);
+  }
+  for (const message of [
+    "Warning: You've hit your session limit", "Previous error: Subscription quota exhausted.",
+    "You've hit your session limit for requests per minute", "Too many tokens per minute", "API error 429: Busy",
+    "Context window exceeded", "OAuth token expired", " ".repeat(4000) + muse,
+  ]) assert.notEqual(normalizedFailureCode({ message }), "PROVIDER_QUOTA_EXHAUSTED", message);
+  for (const code of ["AUTHENTICATION_REQUIRED", "PERMISSION_DENIED", "CANCELLED", "CONTEXT_WINDOW_EXCEEDED", "TURN_LIMIT_EXCEEDED"]) {
+    assert.equal(normalizedFailureCode({ code, message: muse }), code);
+  }
+});
+
 test("P10LIMITGUIDANCE-01/FR-RUNTIME-003/008: local request limits reach one controller explanation, not OpenRouter error prose", () => {
   const wrapped = { message: 'Internal error: Unprocessable Entity: {"error":{"code":"TURN_LIMIT_EXCEEDED","retryable":false}}' };
   assert.equal(openRouterFailureMessage(wrapped), undefined);
@@ -134,6 +162,52 @@ test("P8-33/FR-RUNTIME-005: malformed ACP terminal results fail closed", () => {
   });
 });
 
+test("FR-RUNTIME-003/008: explicit provider sign-in failures survive ACP wrappers and never invite replay", () => {
+  for (const failure of [
+    { code: "RUNTIME", detailCode: "AUTH_REQUIRED" },
+    { code: "AUTHENTICATION_FAILED" },
+    { code: "LOGIN_REQUIRED" },
+    { code: "CREDENTIALS_EXPIRED" },
+    { code: "RUNTIME", acp: { code: -32000, data: { authRequired: true } } },
+    { code: "RUNTIME", cause: { code: -32000, message: "Authentication required" } },
+    { code: "RUNTIME", acp: { code: -32603, data: { message: "Missing or expired credentials" } } },
+    { code: "RUNTIME", message: "Not logged in · Please run /login" },
+    { message: "Session expired. Please run /login to sign in again." },
+    { message: "Ollama cloud requires sign-in" },
+    { message: "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again." },
+    { message: "Provider credentials are missing or expired." },
+    { message: "API Error: 401 Unauthorized" },
+    { code: "RUNTIME", cause: { data: { details: "Not authenticated" } } },
+    { code: "RUNTIME", detailCode: "missing_credentials" },
+    { message: "Internal error: CUSTOM_MODEL_HTTP_401" },
+    { message: 'Internal error: {"error":{"code":"invalid_api_key"}}' },
+    { message: "Invalid API key. Please sign in again." },
+  ]) {
+    const result = normalizeTurnResult({ status: "failed", error: { ...failure, retryable: true } });
+    assert.equal(result.error.code, "AUTHENTICATION_REQUIRED", JSON.stringify(failure));
+    assert.equal(result.error.retryable, false);
+    assert.equal(turnFailureRetryable(failure, result.error.code), false);
+  }
+  for (const failure of [
+    { code: "PERMISSION_DENIED", message: "Authentication required" },
+    { code: "MCP_AUTHENTICATION_FAILED", message: "Sign in required" },
+    { message: "MCP server requires authentication" },
+    { message: "Authorization denied. Permission required." },
+    { message: "Tool permission denied. Login required to use this tool." },
+    { message: "Your account is not authorized to use this model" },
+    { message: "API Error: 403 Forbidden" },
+    { message: "CUSTOM_MODEL_HTTP_403" },
+    { code: "PROVIDER_PROXY_UNAUTHORIZED" },
+    { code: "NATIVE_CREDENTIAL_BROKER_UNAVAILABLE" },
+    { code: "ACP_RUNTIME_PROVIDER_UNAVAILABLE", message: "Authentication required" },
+    { code: "ECONNRESET", message: "Sign-in required" },
+    { message: "OAuth token refresh timed out" },
+    { message: "Authentication service unavailable" },
+    { message: "Credential request failed due to a network error" },
+    { code: -32000, message: "Internal server error" },
+  ]) assert.notEqual(normalizedFailureCode(failure), "AUTHENTICATION_REQUIRED", JSON.stringify(failure));
+});
+
 test("P8-35/FR-RUNTIME-002: prompt-free session failures use the same bounded classifier", () => {
   assert.equal(
     normalizedFailureCode(
@@ -191,6 +265,8 @@ test("ADR-260: provider conditions are named before the generic model/configurat
     ["You exceeded your current quota, please check your plan and billing details.", "PROVIDER_QUOTA_EXHAUSTED"],
     ["Your credit balance is too low to access the API", "PROVIDER_QUOTA_EXHAUSTED"],
     ["CUSTOM_MODEL_HTTP_429: You exceeded your current quota", "PROVIDER_QUOTA_EXHAUSTED"],
+    ["HTTP 429: Too many requests. See the billing page.", "PROVIDER_RATE_LIMITED"],
+    ["Maximum context length exceeded. Check the billing settings.", "CONTEXT_WINDOW_EXCEEDED"],
     ["The model gpt-9 does not exist", "CONFIGURATION_INVALID"],
     ["OAuth token expired", "AUTHENTICATION_REQUIRED"],
   ];

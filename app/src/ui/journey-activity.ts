@@ -1,9 +1,10 @@
 /** Bind decorative movement to the same live execution and decision signals as Project progress. */
 import { planAttention } from "../core/project-plan.js";
+import { requiresSignIn } from "./ProviderSignIn.js";
 import { chatFlyoutActions } from "./ChatActionFlyout.js";
 import { currentManagerExecution } from "./AgentProgressLine.js";
 import { managerSteerTarget } from "./factory-chat-projection.js";
-import { firstProviderWait, taskExecutionGroup, withProviderLabel } from "./task-execution.js";
+import { firstProviderWait, recoveryHeading, taskExecutionGroup, usageLimitNote, withProviderLabel } from "./task-execution.js";
 import type { ProjectJourneyInput } from "./use-project-journey.js";
 import type { MotionState } from "./journey-motion/playback.js";
 
@@ -22,8 +23,11 @@ function decision(input: ActivityInput) {
       case "proposal": return { title: "Review the plan change", detail: first.proposal.summary, id: first.proposal.proposalId, ending: "Auto-acceptance at " };
       case "question": return { title: "A question for you", detail: first.question.question, id: first.question.questionId, ending: "Continues without an answer at " };
       case "task": return { title: "Your Task", detail: first.task.title, id: first.task.taskId, ending: "Continues without it at " };
-      case "takeover": return { title: "Review a takeover", detail: first.item.title, id: first.item.id, ending: "Auto-approval at " };
-      case "recovery": return { title: "Choose how to continue", detail: first.item.title };
+      case "takeover": return { title: "Review a takeover", detail: first.item.title, id: first.item.usageLimit ? undefined : first.item.id, ending: "Auto-approval at " };
+      case "recovery": return first.item.signInRequired || first.item.usageLimit
+        ? { title: recoveryHeading(first.item),
+          detail: first.item.title + " · " + usageLimitNote(first.item) }
+        : { title: "Choose how to continue", detail: first.item.title };
     }
   })();
   const deadline = input.paused || input.resuming || input.unavailable || !id ? undefined
@@ -35,7 +39,8 @@ function decision(input: ActivityInput) {
     : first.kind === "task" && first.task.choices?.length && work?.plan && decideProjectPlan
       ? { kind: first.kind, key: first.key, task: first.task, version: work.plan.version, send: decideProjectPlan } as const
       : undefined;
-  return { title, detail, reply, assets: first.kind === "assets", review: first.kind === "review" ? first.review : undefined,
+  const usage = first.kind === "recovery" && (first.item.signInRequired || first.item.usageLimit) ? first.item : undefined;
+  return { title, detail, reply, usage, assets: first.kind === "assets", review: first.kind === "review" ? first.review : undefined,
     deadline: deadline && ending + new Date(deadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) };
 }
 
@@ -53,7 +58,9 @@ export function journeyActivity(input: ActivityInput) {
   const pending = decision(input);
   const attention = planAttention(work?.plan, projection.humanWaitDefaults);
   const inReview = work?.flow?.plan.state === "inReview" || work?.flow?.code.state === "inReview";
-  const waiting = !!pending || tasks.some(row => row.state === "waitingOnYou") || attention.waiting > 0
+  const managerSignIn = !pending && projection.managerCommunication?.state === "failed" &&
+    requiresSignIn(projection.managerCommunication.reasonCode);
+  const waiting = managerSignIn || !!pending || tasks.some(row => row.state === "waitingOnYou") || attention.waiting > 0
     || (inReview && !attention.continuing);
   const continuing = !waiting && attention.continuing;
   const stopped = paused || unavailable || resuming;
@@ -79,5 +86,5 @@ export function journeyActivity(input: ActivityInput) {
   }
   const motion: MotionState = !working ? "rest" : toolRunning() ? "tools" : "active";
   const providerWait = stopped || waiting || working ? undefined : firstProviderWait(tasks.map(row => row.task));
-  return { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding, providerWait };
+  return { tasks, running, queued, pending, managerSignIn, waiting, continuing, stopped, working, motion, responding, providerWait };
 }

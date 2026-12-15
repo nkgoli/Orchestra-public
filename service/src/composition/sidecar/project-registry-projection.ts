@@ -11,7 +11,7 @@ import type {
 } from "../../domain/index.js";
 import { isHumanSessionIdentity, subagentProfileId, teamAgentName } from "../../domain/index.js";
 import type { SqliteCockpitProjectionStore } from "../../infrastructure/index.js";
-import type { ActiveAgentAttemptControl, AgentRecoveryObservation } from "../../ports/index.js";
+import type { ActiveAgentAttemptControl, AgentRecoveryObservation, TaskExecutionDecision } from "../../ports/index.js";
 import {
   projectRoomChannelId,
   taskReasonLine,
@@ -58,6 +58,7 @@ export interface AgentActivityProjectionInput {
   readonly slotProgress?: ReadonlyMap<string, SubagentTurnProgress>;
   readonly paused?: (agentId: string) => boolean;
   readonly recoveryNeedsYou?: ReadonlySet<string>;
+  readonly usageLimits?: ReadonlyMap<string, TaskExecutionDecision>;
   readonly managerReviews?: ReadonlySet<string>;
   /** Exact starts and automatic recoveries still owned by a service queue; never inferred from an error's retryability. */
   readonly pendingProgress?: readonly { readonly agentId: string; readonly workItemId?: string; readonly state: "starting" | "recovering"; readonly providerResetAt?: string }[];
@@ -538,6 +539,10 @@ export function agentActivityProjection(
           if (input.paused?.(agent.id)) return { ...summary, executionPhase: "profilePaused" };
           if (input.paused?.(subagentId)) return { ...summary, executionPhase: "paused" };
           if (executing.execution === "queued") return { ...summary, ...executing };
+          const limit = input.usageLimits?.get(task.id);
+          if (limit?.signInRequired) return { ...summary, executionPhase: "needsYou", signInRequired: true };
+          if (limit) return { ...summary, executionPhase: "needsYou", usageLimit: limit.usageLimit,
+            ...(limit.providerResetAt ? { providerResetAt: limit.providerResetAt } : {}) };
           const pending = pendingProgress?.find(progress => progress.workItemId === task.id && progress.agentId === subagentId);
           if (pending?.providerResetAt) return { ...summary, executionPhase: "recovering", providerResetAt: pending.providerResetAt };
           if (pending !== undefined) {

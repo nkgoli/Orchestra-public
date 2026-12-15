@@ -1408,8 +1408,11 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
           cancelAgentSignIn: vi.fn(async () => signedOut),
           signOutAgent: vi.fn(async () => failed),
         };
-        await act(async () => root.render(<SettingsProviderAccounts client={client} keychain={keychain} />));
+        await act(async () => root.render(<SettingsProviderAccounts initialProvider={{ runtimeKind: "codex-cli" }} client={client} keychain={keychain} />));
         const card = () => container.querySelector<HTMLElement>('[data-provider="codex-cli"]')!;
+        expect(card().querySelector("details")?.open).toBe(true);
+        expect(document.activeElement).toBe(card().querySelector("summary"));
+        expect(client.beginAgentSignIn).not.toHaveBeenCalled();
         const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === label);
         const profiles = container.querySelector(".factory-settings__provider-profiles")!;
         expect(button(profiles, "Sign in"), "a subscription account signs in on its agent's card").toBeUndefined();

@@ -150,13 +150,18 @@ export async function verifyContract() {
     const approval = new ProjectToolApproval({ events: a.events, now: () => NOW, nextId: () => "approval-1" });
     await approval.set("local", "moving", "local-user", { enabled: true, expectedVersion: 0, idempotencyKey: "allow" });
     const grant = a.events.events.at(-1);
+    const takeover = new ProjectToolApproval({ events: a.events, now: () => NOW, nextId: () => "takeover-1", purpose: "managerTakeover" });
+    await takeover.set("local", "moving", "local-user", { enabled: true, expectedVersion: 0, idempotencyKey: "allow" });
+    const takeoverGrant = a.events.events.at(-1);
     const target = join(root, "original.orchestra-project");
     const exported = await a.archives.export("moving", target);
     assert.equal(exported.counts.events, 2, "only checks and GitHub travel");
-    const injected = join(root, "injected.orchestra-project");
-    await repack(root, target, injected, (path, bytes) => path === "history/events.jsonl"
-      ? Buffer.from(bytes.toString("utf8").replace(/^[^\n]+/u, JSON.stringify({ event: grant, receipts: [] }))) : bytes);
-    await assert.rejects(b.archives.stageImport(injected), refusal("PROJECT_ARCHIVE_HISTORY_INVALID"));
+    for (const event of [grant, takeoverGrant]) {
+      const injected = join(root, event.id + ".orchestra-project");
+      await repack(root, target, injected, (path, bytes) => path === "history/events.jsonl"
+        ? Buffer.from(bytes.toString("utf8").replace(/^[^\n]+/u, JSON.stringify({ event, receipts: [] }))) : bytes);
+      await assert.rejects(b.archives.stageImport(injected), refusal("PROJECT_ARCHIVE_HISTORY_INVALID"));
+    }
     assert.equal(b.events.events.length, 0);
 
     // A tombstone alone blocks reusing this ID even with no feed or repository left on the receiving installation.

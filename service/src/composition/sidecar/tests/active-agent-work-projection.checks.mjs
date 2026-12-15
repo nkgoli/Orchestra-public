@@ -100,6 +100,14 @@ export async function verifyContract() {
     const capability = { workItemId: "work-item", expectedVersion: 1, agentId: "agent-c1", agentAttemptId: "failed-attempt" };
     const taskRetries = new Map([["work-item", capability]]);
     assert.deepEqual(project({ taskRetries }).tasks[0].retry, capability);
+    const limit = { usageLimit: "provider", providerResetAt: "2026-12-15T02:00:00.000Z" };
+    const stopped = project({ taskRetries, usageLimits: new Map([["work-item", limit]]) }).tasks[0];
+    assert.equal(stopped.executionPhase, "needsYou");
+    assert.equal(stopped.usageLimit, "provider");
+    assert.equal(stopped.providerResetAt, limit.providerResetAt);
+    assert.equal(stopped.retry, undefined, "a previous retry control must not survive a usage decision");
+    const login = project({ taskRetries, usageLimits: new Map([["work-item", { signInRequired: true }]]) }).tasks[0];
+    assert.deepEqual([login.executionPhase, login.signInRequired, login.usageLimit, login.retry], ["needsYou", true, undefined, undefined]);
     assert.equal(project({ taskRetries, queuedWorkItemIds: ["work-item"] }).tasks[0].retry, undefined);
     assert.equal(project({ taskRetries, activeAttemptControls: [{ ...control, workItemId: "work-item", phase: "working" }] }).tasks[0].retry, undefined);
     for (const change of [{ expectedVersion: 2 }, { agentId: "agent-c2" }, { workItemId: "replacement" }]) {

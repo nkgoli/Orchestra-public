@@ -11,6 +11,8 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { findTeamAgent } from "../core/subagent.js";
+import { OpenProviderSettings } from "./ProviderSignIn.js";
 import { planAttention } from "../core/project-plan.js";
 import { ReportToolWaits, usePermissionActivity } from "./tool-permission-activity.js";
 import { useDecisionNavigation } from "./decision-navigation.js";
@@ -279,7 +281,9 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const reviews = useMemo<ReviewCache>(() => reviewCache ?? { drafts: new Map() },
     [reviewCache, project, projection.scope.authorizationGeneration]);
   const designTalk = useDesignConversation(project, sidebar.designActive, openDesign);
-  const journey = useWorkspaceJourney({ projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
+  const openTask = (item: { readonly id: string; readonly key: string; readonly title: string }) =>
+    openDetailTab(workItemTab(item.id, item.key, item.title));
+  const journey = useWorkspaceJourney({ onOpenTask: openTask, projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
     onOpenWork: openWork, onOpenAssets: commands.b ? () => designTalk.review() : undefined, onProjectChat: () => setActiveChannel({ kind: "team" }),
     // Read the draft only at a phase transition. Typing must never subscribe the workspace to each keystroke.
     canReturnToProgress: () => {
@@ -345,7 +349,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       manager={manager} consultants={consultants} showProvisional={showProvisional} loadingClosedTasks={loadingClosedTasks}
       files={workspaceFiles} revision={sidebar.searchScope.workspaceRevision} loadEarlier={commands.loadEarlierMessages}
       onClose={() => setSearching(false)}
-      onTask={task => openDetailTab(workItemTab(task.id, task.key, task.title))}
+      onTask={openTask}
       onMessage={(id, route) => {
         sidebar.showChat();
         setScreen("workspace");
@@ -492,6 +496,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
       deliveries: projection.taskOutputSummaries ?? (projection.deliverySummary?.output ? [projection.deliverySummary] : []),
       openFile: openOutputFile, openArtifact: artifacts.openArtifact,
     }}>
+    <OpenProviderSettings.Provider value={id => openAppSettings("agents", id ? findTeamAgent(agents, id) : manager)}>
     <OpenAssetReview.Provider value={commands.b ? designTalk.review : undefined}>
     <ReportToolWaits.Provider value={report}>
     <ApplicationMenuBar actions={menuActions} extra={artifacts} disabled={otherDialogOpen} onOpenChange={setMenuOpen}>
@@ -573,7 +578,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         requirementReview={projection.requirementReview}
         planReview={projection.planReview}
         projectPlan={projection.workHierarchy?.plan}
-        workItems={projection.workHierarchy?.items}
+        workItems={projection.workHierarchy?.items} onOpenTask={openTask}
         agentQuestions={projection.agentQuestions}
         humanWaitDefaults={projection.humanWaitDefaults}
         researchRuns={projection.researchRuns} codeOrigin={projection.codeOrigin}
@@ -710,6 +715,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     </ApplicationMenuBar>
     </ReportToolWaits.Provider>
     </OpenAssetReview.Provider>
+    </OpenProviderSettings.Provider>
     </PhaseReviewAccess.Provider>
   );
 }

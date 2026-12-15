@@ -1,8 +1,45 @@
 /** Normalize adapter terminal outcomes without confusing loop exhaustion with completion; provider explanations remain bounded user-visible output, separate from diagnostics. */
 import { providerFailureDetails } from "./provider-request-retry.js";
 
-const AUTHENTICATION_PATTERN =
-  /auth|oauth|log[ -]?in|credential|token.*(?:expir|refresh)/iu;
+// ACPX exposes AUTH_REQUIRED as a detailCode. The JSON-RPC number
+// alone is ambiguous, as some adapters use -32000 for unrelated failures.
+const AUTH_CODES = new Set([
+  "AUTH_REQUIRED", "AUTHENTICATION_REQUIRED", "AUTHENTICATION_FAILED", "LOGIN_REQUIRED", "SIGN_IN_REQUIRED",
+  "CREDENTIALS_MISSING", "CREDENTIALS_EXPIRED", "MISSING_CREDENTIALS", "INVALID_CREDENTIALS",
+  "INVALID_API_KEY", "API_KEY_INVALID", "API_KEY_MISSING", "PROVIDER_API_KEY_INVALID", "CUSTOM_MODEL_HTTP_401",
+  "TOKEN_EXPIRED", "ACCESS_TOKEN_EXPIRED", "REFRESH_TOKEN_EXPIRED", "REFRESH_TOKEN_REUSED", "INVALID_GRANT",
+]);
+
+const PROVIDER_SIGN_IN_MESSAGES = [
+  /\b(?:auth(?:entication)?|log[ -]?in|sign[ -]?in) (?:is )?required\b|\brequires? (?:sign[ -]?in|authentication)\b/iu,
+  /\bnot (?:logged in|signed in|authenticated)\b|\bplease (?:run \/login|(?:log out and )?sign in again)\b/iu,
+  /\b(?:credentials?|api[ _-]?key|(?:oauth |access |refresh )token|oauth session) (?:(?:is|are|has|have) )?(?:missing|expired|invalid|required|revoked)\b/iu,
+  /\b(?:invalid|missing(?: or expired)?|expired) (?:credentials?|api[ _-]?key|(?:oauth |access |refresh )token)\b/iu,
+  /\b(?:CUSTOM_MODEL_HTTP_401|API error:?\s*401|401 Unauthorized)\b/iu,
+  /"(?:code|type)"\s*:\s*"(?:invalid_api_key|authentication_error|refresh_token_reused|token_expired)"/iu,
+];
+
+/** Check only terminal provider envelopes. Never treat a tool's access refusal,
+ * a controller lease error or a network failure as a reason to replace an account. */
+function providerSignInRequired(error) {
+  if (typeof error.code === "string" && /^(?:MCP_|ACP_PERMISSION_|PERMISSION_|NATIVE_CREDENTIAL_|PROVIDER_PROXY_)/u.test(error.code)) return false;
+  if (providerFailureDetails(error).causeCode !== undefined) return false;
+  for (const detail of [error, error.acp, error.cause]) {
+    if (!isRecord(detail)) continue;
+    if ([detail.code, detail.detailCode, detail.data?.code].some(code =>
+      typeof code === "string" && AUTH_CODES.has(code.toUpperCase()))) return true;
+    if (detail.code === -32000 && (detail.data?.authRequired === true ||
+        typeof detail.data?.methodId === "string" && detail.data.methodId.trim() ||
+        Array.isArray(detail.data?.methods) && detail.data.methods.length > 0)) return true;
+    for (const value of [detail.message, detail.data?.message, detail.data?.details]) {
+      if (typeof value !== "string") continue;
+      const message = value.slice(0, 4000);
+      if (/\b(?:mcp|permission denied|tool permission|connection (?:failed|refused|reset)|network error|timed? ?out|timeout)\b/iu.test(message)) continue;
+      if (PROVIDER_SIGN_IN_MESSAGES.some(pattern => pattern.test(message))) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Reduces adapter-owned terminal results to Orchestra's closed vocabulary.
@@ -58,7 +95,7 @@ function isLoopExhaustionStopReason(value) {
  */
 const PROVIDER_CONDITIONS = [
   // Quota and billing exhaustion needs a human; it never clears by retrying.
-  ["PROVIDER_QUOTA_EXHAUSTED", /insufficient[_ ]quota|quota (?:has been )?exceeded|exceeded your current quota|out of budget|billing|credit balance is too low|usage limit reached|monthly usage limit|FreeUsageLimitError|GoUsageLimitError/iu],
+  ["PROVIDER_QUOTA_EXHAUSTED", /insufficient[_ ]quota|quota (?:has been )?exceeded|exceeded your current quota|out of budget|billing[_ ](?:hard[_ ])?limit[_ ](?:(?:has been|was) )?(?:reached|exceeded)|credit balance is too low|usage limit reached|monthly usage limit|FreeUsageLimitError|GoUsageLimitError/iu],
   // The request no longer fits the model's context window. Rate-limit wording
   // ("too many tokens per minute") is excluded first.
   ["CONTEXT_WINDOW_EXCEEDED", /prompt (?:is )?too long|request_too_large|input is too long for requested model|exceeds the context window|maximum context length|context[_ ](?:window|length)[_ ]exceeded|context window exceeds limit|exceeded model token limit|longer than the model'?s context length|exceeds the available context size|greater than the context length|input token count.*exceeds the maximum|model_context_window_exceeded|exceeds (?:the )?maximum allowed input length/iu],
@@ -77,9 +114,24 @@ function providerCondition(diagnostic) {
   return undefined;
 }
 
+/** A provider can report an exhausted allowance as HTTP 429 without a reset time.
+ * Match only its terminal message through known adapter wrappers. Keep any reset
+ * text intact for the service to validate against the original event time. */
+function exhaustedProviderWindow(error) {
+  const message = runtimeErrorMessage(error);
+  if (!message) return false;
+  const reason = message.trim()
+    .replace(/^(?:runtime error:\s*)?(?:internal error:\s*)?/iu, "")
+    .replace(/^turn failed \(terminal 'failed', kind 'modelError'\):\s*/iu, "")
+    .replace(/^api error 429(?: \[request_id=[\w-]{1,128}\])?:\s*/iu, "");
+  return /^subscription quota exhausted\.?(?:\s+(?:your usage window resets at\b|\(rate_limit_error\)|the host marks this non-retryable\b).*)?$/iu.test(reason) ||
+    /^you['’]ve hit your (?:session|usage) limit[.!]?(?:\s*·\s*resets\b.*)?$/iu.test(reason);
+}
+
 /** Prefer explicit cancellation/request-size codes, then classify adapter failure details into Orchestra's terminal vocabulary. */
 export function normalizedFailureCode(error) {
-  if (["PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_RATE_LIMITED", "PROVIDER_REFUSED", "TURN_TIMEOUT", "AUTHENTICATION_REQUIRED", "PERMISSION_DENIED"].includes(error.code)) return error.code;
+  if (error.code === "PROVIDER_RATE_LIMITED") return exhaustedProviderWindow(error) ? "PROVIDER_QUOTA_EXHAUSTED" : error.code;
+  if (["PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "TURN_TIMEOUT", "AUTHENTICATION_REQUIRED", "PERMISSION_DENIED"].includes(error.code)) return error.code;
   // These explicit protocol causes take precedence over words in provider prose.
   if (error.code === "SHELL_TOOL_TIMEOUT") return "SHELL_TOOL_TIMEOUT";
   if (["MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED"].includes(error.code)) return error.code;
@@ -99,6 +151,7 @@ export function normalizedFailureCode(error) {
     .join(" ");
   // A reviewed provider-transport outage keeps its own retry policy (ADR-253).
   if (error.code === "ACP_RUNTIME_PROVIDER_UNAVAILABLE") return "ACP_RUNTIME_FAILURE";
+  if (exhaustedProviderWindow(error)) return "PROVIDER_QUOTA_EXHAUSTED";
   const condition = providerCondition(diagnostic);
   if (condition !== undefined) return condition;
   // ADR-459: only a concrete model/client compatibility error warrants installed-runtime discovery.
@@ -107,7 +160,7 @@ export function normalizedFailureCode(error) {
       .some(value => typeof value === "string" && /\b(?:model_not_found|unsupported_model|model_not_supported)\b|Claude Code [0-9.]+ does not support this model; version [0-9.]+ or newer is required|The '[A-Za-z0-9._:-]{1,128}' model is not supported when using Codex with a ChatGPT account\./iu.test(value.slice(0, 4000)))) {
     return "MODEL_UNSUPPORTED";
   }
-  if (AUTHENTICATION_PATTERN.test(diagnostic)) {
+  if (providerSignInRequired(error)) {
     return "AUTHENTICATION_REQUIRED";
   }
   if (/timeout|timed.?out/iu.test(diagnostic)) return "TURN_TIMEOUT";

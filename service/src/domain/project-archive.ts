@@ -198,8 +198,9 @@ export function parseArchivedEvent(line: string, expected: { readonly tenantId: 
   const aggregate = record(event["aggregate"]);
   exactKeys(aggregate, ["type", "id", "sequence"]);
   text(aggregate["type"], 256); text(aggregate["id"], 512);
-  // Tool approval is local consent. A project archive cannot grant it, even via a record outside the feed.
-  if (aggregate["type"] === "project_tool_approval" || aggregate["type"] === "project_budget") refuse("PROJECT_ARCHIVE_HISTORY_INVALID");
+  // Local grants and spending limits never travel, even through a record outside the feed.
+  if (aggregate["type"] === "project_tool_approval" || aggregate["type"] === "project_manager_takeover" ||
+      aggregate["type"] === "project_budget") refuse("PROJECT_ARCHIVE_HISTORY_INVALID");
   if (!Number.isSafeInteger(aggregate["sequence"]) || (aggregate["sequence"] as number) < 1) refuse("PROJECT_ARCHIVE_HISTORY_INVALID");
   if (event["projectFeed"] !== undefined) {
     const feed = record(event["projectFeed"]);

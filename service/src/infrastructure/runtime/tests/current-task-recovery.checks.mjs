@@ -1686,6 +1686,8 @@ export async function verifyEventStreamReconnection() {
       const rejected = [
         ["redirect", () => new Response(null, { status: 302, headers: { location: "https://example.invalid/" } }), "ACP_RUNTIME_REDIRECT_REJECTED"],
         ["authentication", () => Response.json({ error: { code: "AUTHENTICATION_REQUIRED" } }, { status: 401 }), "AUTHENTICATION_REQUIRED"],
+        ["provider", () => new Response('event: failure\ndata: {"code":"AUTHENTICATION_REQUIRED"}\n\n'), "AUTHENTICATION_REQUIRED"],
+        ["lease", () => Response.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 }), "UNAUTHORIZED"],
         ["fenced", () => Response.json({ error: { code: "ACP_RUNTIME_CONTROLLER_FENCED" } }, { status: 409 }), "ACP_RUNTIME_CONTROLLER_FENCED"],
         ["terminal", () => new Response('event: failure\ndata: {"code":"MODEL_IDLE_TIMEOUT"}\n\n'), "MODEL_IDLE_TIMEOUT"],
         ["sequence", () => new Response(eventFrame(2)), "ACP_RUNTIME_EVENT_SEQUENCE_INVALID"],
@@ -1701,6 +1703,9 @@ export async function verifyEventStreamReconnection() {
           const failure = (await events.next()).value;
           assert.equal(failure.kind, "failure", label);
           assert.equal(failure.reasonCode, reason, label);
+          assert.equal(failure.code, reason === "AUTHENTICATION_REQUIRED" ? reason : "TRANSPORT_FAILURE", label);
+          assert.equal(failure.retryable, false, label);
+          assert.deepEqual(client.terminalFailure, failure, label);
           assert.equal(calls.filter(call => call.path === "/runtime/v1/events").length, 1, label);
           assert.equal((await events.next()).value.kind, "disconnected", label);
         } finally { await client.close(); await events.return(); }

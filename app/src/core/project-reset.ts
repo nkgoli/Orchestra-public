@@ -4,6 +4,8 @@
  */
 export interface ProjectResetRequest {
   readonly taskIds?: readonly string[];
+  /** Retry just the displayed failed assignment without interrupting any live turn. */
+  readonly providerRetry?: { readonly expectedVersion: number; readonly expectedAgentId: string };
 }
 
 /** What a reset did, as counts the app can say back to the human. */

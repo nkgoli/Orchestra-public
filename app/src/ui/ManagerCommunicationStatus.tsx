@@ -1,4 +1,5 @@
 /** Present transient Manager communication and delivery status; idle readiness remains silent. */
+import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
 import type { ProvisionalActivity } from "../core/chat-activity.js";
 import type { ManagerCommunicationProjection } from "@orchestra/schemas/wire";
 import {
@@ -31,7 +32,8 @@ export function ManagerCommunicationStatus({
   hold,
 }: ManagerCommunicationStatusProps) {
   const rosterStartingLabel = `Starting ${actorName}'s runtime`;
-  const rosterFailedLabel = `${actorName}'s runtime is not ready`;
+  const signIn = !sending && communication?.state === "failed" && requiresSignIn(communication.reasonCode);
+  const rosterFailedLabel = signIn ? `${actorName} needs you to sign in under Settings → Agents.` : `${actorName}'s runtime is not ready`;
   const active =
     communication?.state === "responding"
       ? latestActivity(activities)
@@ -82,12 +84,13 @@ export function ManagerCommunicationStatus({
       {/* ADR-348: the same small spinner as the Agent's progress line. */}
       {tone === "busy" && <span className="chat-progress__spinner" aria-hidden="true" />}
       <span>{label}</span>
-      {communication?.state === "failed" &&
+      {signIn && <ProviderSignInButton />}
+      {!signIn && communication?.state === "failed" &&
         communication.reasonCode !== undefined && (
           <code>{communication.reasonCode}</code>
         )}
       {/* ADR-373: a project whose start failed tries again on its own at the projected time. */}
-      {communication?.state === "failed" && communication.retryAt !== undefined && (
+      {!signIn && communication?.state === "failed" && communication.retryAt !== undefined && (
         <span className="factory-chat__communication-retry">
           Trying again at {new Date(communication.retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
         </span>

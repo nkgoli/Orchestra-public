@@ -14,11 +14,11 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | Message or symptom | Fix |
 | --- | --- |
 | **Not installed** on an agent's card | Install that agent on this computer, then restart Orchestra. Orchestra uses your installation; it doesn't install agents for you. |
-| **Sign-in required**; "Sign in to Claude Code from its card in Settings → Agents." | Sign in from the agent's card in **Settings → Agents**. Codex works the same way. |
+| **Sign-in required** | Choose **Open sign-in settings**. Reconnect the affected provider in **Settings → Agents**. Select **Resume after sign-in** on the original Task, or in **All agents** if the Manager stopped. Keep credentials out of chat. See [Provider sign-in](concepts/recovery.md#when-a-provider-needs-sign-in). |
 | "Install GitHub Copilot, sign in with copilot login, then restart Orchestra." | Install the GitHub Copilot CLI, run `copilot login` in a terminal, then restart Orchestra. |
 | "This installed version of the agent has no ACP server. Update the agent, then restart Orchestra." | Update the agent to a version that supports the Agent Client Protocol. |
 | "The selected model is unavailable. Refresh its provider in Settings > Agents." | Select **Refresh** in **Settings → Agents**, then pick an available model with **Change runtime** in Team setup. |
-| "The provider is rate limited or out of quota. Retry later or update the account." | Wait, or add credit to the provider account. The Agent's stopped turns retry on their own; Tasks retry within their limits. |
+| "The provider is rate limited or out of quota. Retry later or update the account." | Temporary rate limits can clear on their own. For **Provider usage limit**, open the Task in **Work → Recovery options**. You can retry once the provider account has quota again or let the Manager take over if offered. |
 | "Resume the project to use agent runtimes" | Select **Resume** beside the project name. |
 | A model you expect isn't in the picker | In **Settings → Agents**, refresh the provider, check the model is offered for new selections, and select **Save models**. |
 | Two Tasks on one Ollama server run one after another | That's by design: Tasks on a model server on this computer or your network run one at a time per server. Raise it in [`limits.json`](reference/limits.md) if your hardware allows. |
@@ -30,12 +30,12 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 
 | Message or symptom | Fix |
 | --- | --- |
-| "Paused: this execution reached its token budget." | Raise **Tokens per execution** in **Settings → Token budget** if the Task was making progress, then select **Retry**. A retry renews the Task allowance only. |
+| "Paused: this execution reached its token budget." | Open the Task in **Work → Token usage**. Review the amount and select **Continue with … more** to grant those tokens to its current owner. This preserves earlier usage and leaves the project budget unchanged. |
 | `PROJECT_BUDGET_REACHED` | Open **Settings → Token budget**, raise the shared limit or choose **Reset period**, then retry the work. See [Project budget](reference/limits.md#project-budget). |
 | A Task on OpenRouter, Ollama, NVIDIA or a custom API stops after many model requests | Raise **Model requests per execution** in **Settings → Token budget**, then retry the Task. |
 | A Task shows **Stale** | It has made no recent progress. Check **Details**; select **Retry** if it's stuck. |
-| A Task shows a provider limit and a countdown | Leave it assigned. Orchestra resumes eligible work after the reset, even if you reopen the app. A paused Task stays paused. If the provider gave no usable reset time, open **Details** to see the reported failure. |
-| A Task keeps failing | Follow the [recovery ladder](concepts/recovery.md): retry the same subagent, hand it to a fresh subagent of another model, let the Agent take over, then **Reset and retry**. |
+| A provider reset time passed but my Task is still waiting | Tasks queued behind a provider limit can start after the reset. The Task that reached the limit waits for your decision unless [Automatic Manager takeover](concepts/recovery.md#automatic-manager-takeover) is on and a different eligible account is available. |
+| A Task keeps failing for reasons other than sign-in or usage limits | Follow the [recovery ladder](concepts/recovery.md): retry the same subagent, hand it to a fresh subagent of another model, let the Agent take over, then **Reset and retry**. |
 | The Agent stopped responding | Select **Retry Agent** in the agent activity list. Turns stopped by a rate limit, a silent model or a lost connection also continue on their own. |
 | “Delivery is unconfirmed. Check Chat before retrying this draft.” | Orchestra checked for a saved copy and kept your draft. Check Chat after reconnecting. If the message is missing, resend the unchanged draft. Orchestra checks its original message ID again before sending. |
 | A Task retry stops at provider sign-in | Sign in under **Settings → Agents**, then retry the same Task. Its assignment and saved work are unchanged. |

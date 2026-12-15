@@ -83,7 +83,7 @@ export async function verifyContract() {
     assert.deepEqual(slots.observe('p').queued, ['queued']);
     refuse.resolve();
     await Promise.all(owner.pending());
-    assert.deepEqual(reconciled, [['first', false]], 'the failed owner released custody before recovery');
+    assert.deepEqual(reconciled, [], 'a usage stop does not queue an automatic continuation');
     queue('late', 'peer');
     queue('handed-over', 'peer');
     queue('independent', 'other');
@@ -93,13 +93,14 @@ export async function verifyContract() {
     assert.deepEqual(timers, [deadline]);
     assert.deepEqual(slots.observe('p'), { limit: 1, running: 0, queued: [] });
     assert.equal(diagnostics.some(e => e.code === 'TASK_ACTIVATION_SLOT_ACQUIRED' && e.workItemId === 'late'), false);
-    for (const id of ['first', 'queued', 'late', 'handed-over']) assert.equal(providerWaits.resetAt(project, states.get(id)), deadline);
+    assert.deepEqual(providerWaits.decision(project, states.get('first')), { usageLimit: 'provider', providerResetAt: deadline });
+    for (const id of ['queued', 'late', 'handed-over']) assert.equal(providerWaits.resetAt(project, states.get(id)), deadline);
     states.get('handed-over').assignmentGeneration++;
     now = deadline;
     wake.resolve(true);
     await new Promise(resolve => setImmediate(resolve));
     await Promise.all(owner.pending());
-    assert.deepEqual(resumed, ['first'], 'the retained attempt uses reconciliation, never a second activation');
+    assert.deepEqual(resumed, [], 'only unstarted peers wake when the account resets');
     assert.deepEqual(starts, ['first', 'independent', 'queued', 'late']);
     assert.deepEqual(alerts, []);
     assert.equal(diagnostics.some(e => e.code.endsWith('_FAILED')), false);
@@ -226,6 +227,7 @@ export async function verifyContract() {
     const uncertain = { version: 1, stage: 'transport', cause: 'CONNECTION_LOST', effect: 'uncertain', recovery: 'reconcile', identity: {} };
     const exhausted = { ...uncertain, stage: 'reporting', cause: 'AGENT_BRIDGE_UPDATE_MISSING', effect: 'completed', recovery: 'none', budget: { owner: 'reporting', attemptsUsed: 2, maximumAttempts: 2 } };
     const auth = { ...uncertain, stage: 'admission', cause: 'AUTHENTICATION_REQUIRED', effect: 'notStarted', recovery: 'none' };
+    const expired = { ...uncertain, stage: 'execution', cause: 'PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED', recovery: 'none' };
     const transport = { ...uncertain, cause: 'NOT_SENT', effect: 'notStarted', recovery: 'retryTransport', budget: { owner: 'transport', attemptsUsed: 1, maximumAttempts: 3 } };
     const reporting = { ...exhausted, cause: 'REPORT_PENDING', recovery: 'continueReporting', budget: { ...exhausted.budget, attemptsUsed: 1 } };
     const cancelled = ['CANCELLED', 'USER_CANCELLED', 'ABORTED'].map(code => ({ ...uncertain,
@@ -233,7 +235,7 @@ export async function verifyContract() {
     const cancelledTransport = { ...cancelled[0], stage: 'transport' };
     const spentCancellation = { ...cancelled[0], budget: { owner: 'reporting', attemptsUsed: 2, maximumAttempts: 2 } };
     const scan = Promise.withResolvers(), started = Promise.withResolvers(), calls = [];
-    const failures = [uncertain, exhausted, auth, transport, reporting, ...cancelled, cancelledTransport, spentCancellation].map(executionFailure => ({ sourceKind: 'managerTurnFailure',
+    const failures = [uncertain, exhausted, auth, expired, transport, reporting, ...cancelled, cancelledTransport, spentCancellation].map(executionFailure => ({ sourceKind: 'managerTurnFailure',
       managerTurnFailure: { sourceMessageId: `${executionFailure.stage}:${executionFailure.cause}:${executionFailure.budget?.owner ?? 'none'}`, executionFailure } }));
     let pause = false;
     const owner = new ManagerTurnOwner({ tenantId: 't', now: () => '2026-09-19T12:00:00Z', execute: async input => { calls.push(input.sourceMessageId); },
@@ -246,8 +248,8 @@ export async function verifyContract() {
     await started.promise;
     assert.equal(owner.recover('p', true), automatic, 'human retry joins and upgrades a pending readiness scan');
     scan.resolve();
-    assert.equal(await automatic, 4);
-    assert.deepEqual(calls, ['admission:AUTHENTICATION_REQUIRED:none', ...cancelled.map(failure => `execution:${failure.cause}:none`)],
+    assert.equal(await automatic, 5);
+    assert.deepEqual(calls, ['admission:AUTHENTICATION_REQUIRED:none', 'execution:PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED:none', ...cancelled.map(failure => `execution:${failure.cause}:none`)],
       'human retry continues terminal cancellations; lost transport, reporting and spent budgets remain fenced');
     calls.length = 0;
     pause = false;
@@ -761,7 +763,7 @@ export async function verifyContract() {
       assert.equal(receipts.get('reply').status, 'failed', 'the original uncertain attempt never claims a successful delivery');
       assert.equal(receipts.get('reply').reasonCode, cause);
       assert.equal(receipts.get('reply').actor.kind, human ? 'user' : 'agent');
-      assert.equal(providerWaits.resetAt(project, state), deadline);
+      assert.deepEqual(providerWaits.decision(project, state), { usageLimit: 'provider', providerResetAt: deadline });
       owner.queue(input);
       await Promise.all(owner.pending());
       assert.deepEqual(resumed, []);
@@ -769,7 +771,7 @@ export async function verifyContract() {
       wake.resolve(true);
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(calls, [agent]);
-      assert.deepEqual(resumed, ['task']);
+      assert.deepEqual(resumed, [], 'an invoked answer cannot be retried on the timer');
       assert.deepEqual(alerts, []);
     }
   });

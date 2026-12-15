@@ -83,10 +83,12 @@ export function WorkRecovery({ context, activity, item, agents }: {
 }) {
   if (!context || item.state === "CLOSED" || item.state === "CANCELLED") return null;
   const scope = `${context.projectId}:${item.id}:${item.version}`;
-  if (item.takeover !== undefined || item.recovery === "needsYou") {
-    if (!context.onTakeoverDecision && (!context.onReset || item.takeover)) return null;
-    return <details className="work-recovery work-recovery--decision" key={scope}>
-      <summary>{item.takeover ? "Review takeover" : "Recovery options"}</summary>
+  // A Task budget needs a token grant via Token usage in the open Task.
+  if (item.usageLimit === "task" && !item.takeover && !item.signInRequired) return null;
+  if (item.signInRequired || item.takeover !== undefined || item.recovery === "needsYou") {
+    if (!item.signInRequired && !context.onTakeoverDecision && (!context.onReset || item.takeover)) return null;
+    return <details className="work-recovery work-recovery--decision" key={scope} open={item.signInRequired}>
+      <summary>{item.signInRequired ? "Sign-in required" : item.takeover ? "Review takeover" : "Recovery options"}</summary>
       <ChatActionFlyout workItems={[item]} agents={agents} agentId={context.agentId} defaults={context.defaults}
         onTakeoverDecision={context.onTakeoverDecision} onReset={context.onReset} />
     </details>;

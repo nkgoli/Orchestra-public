@@ -59,7 +59,19 @@ export interface WorkHierarchyItem {
      */
     readonly agentTakeover?: true;
     /**
-     * ADR-374: every recovery step for this stalled Task is used up, so the human decides how to go on; absent otherwise.
+     * The assigned provider requires sign-in. Preserve the Task until the user reconnects and requests continuation.
+     */
+    readonly signInRequired?: true;
+    /**
+     * A confirmed provider quota or Task token budget stopped execution. The human chooses how to continue.
+     */
+    readonly usageLimit?: "provider" | "task";
+    /**
+     * Provider-reported UTC reset for this retained Task. Existing ownership and approvals still apply.
+     */
+    readonly providerResetAt?: string;
+    /**
+     * ADR-374: the human decides how to continue a stopped Task after a usage limit or exhausted recovery steps.
      */
     readonly recovery?: "needsYou";
     /**

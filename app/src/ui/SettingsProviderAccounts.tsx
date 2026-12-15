@@ -1,6 +1,7 @@
 /** Manage explicit provider account actions and model preferences using service versions and native-only credential entry. */
 
-import { memo, useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
+import type { WorkspaceAgentBinding } from "../core/project-registry.js";
 
 import type { ProviderAccountClientPort } from "../client/provider-accounts.js";
 import { ServiceRequestError } from "../client/service-request-error.js";
@@ -53,17 +54,40 @@ const AUTH_METHOD: Record<ProviderProfile["authenticationMethod"], string> = {
 };
 
 export interface SettingsProviderAccountsProps {
+  readonly initialProvider?: Pick<WorkspaceAgentBinding, "runtimeKind" | "providerProfileId"> | undefined;
   readonly client: ProviderAccountClientPort;
   readonly keychain: KeychainPort;
 }
 
 /** Present cached/provider-refreshed observations and explicit account actions, retaining the last view when refresh fails. */
 function SettingsProviderAccountsView({
+  initialProvider,
   client,
   keychain,
 }: SettingsProviderAccountsProps) {
   const [projection, setProjection] = useState<ProviderAccountProjection | undefined>(() => client.cachedProjection);
   const [loading, setLoading] = useState(() => client.cachedProjection === undefined);
+  const providerList = useRef<HTMLDivElement>(null);
+  const located = useRef(false);
+  // Open the exact account first, then its runtime. Background refreshes must not steal focus.
+  useEffect(() => {
+    if (!initialProvider || !providerList.current || located.current) return;
+    const cards = Array.from(providerList.current.querySelectorAll<HTMLElement>("[data-provider]"));
+    const account = initialProvider.providerProfileId;
+    const card = (account ? cards.find(row => row.dataset.profile === account) : undefined) ??
+      cards.find(row => row.dataset.provider === initialProvider.runtimeKind &&
+        !(account && initialProvider.runtimeKind === "custom-api"));
+    const details = card?.querySelector("details");
+    if (!details) return;
+    located.current = true;
+    details.open = true;
+    // Settings resets each new tab's scroll position in its own effect.
+    queueMicrotask(() => {
+      if (!details.isConnected) return;
+      details.querySelector("summary")?.focus();
+      card?.scrollIntoView?.({ block: "start" });
+    });
+  }, [initialProvider, projection]);
   const accountFormId = useId();
   const [addingAccount, setAddingAccount] = useState(false);
   const [label, setLabel] = useState("");
@@ -438,7 +462,7 @@ function SettingsProviderAccountsView({
         <p className="factory-settings__provider-status" role="status">Loading saved providers…</p>
       ) : projection === undefined ? null : (
         <>
-          <div className="factory-settings__provider-list" aria-label="Available AI providers">
+          <div ref={providerList} className="factory-settings__provider-list" aria-label="Available AI providers">
             <SettingsApiAccounts client={client} keychain={keychain} projection={projection} busy={busyProfileId !== undefined}
               onBusy={busy => setBusyProfileId(busy ? "api-accounts" : undefined)} onChange={setProjection}
               {...(newApiAccountId === undefined ? {} : { newProfileId: newApiAccountId })} />

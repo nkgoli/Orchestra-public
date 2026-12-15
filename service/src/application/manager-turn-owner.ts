@@ -1,6 +1,6 @@
 /** Serialize each Manager conversation independently so project work cannot delay human conversation. In-memory deduplication supplements durable attention; retry-layer ownership prevents uncertain effects from becoming fresh turns. */
 import type { ManagerAttentionService, ManagerAttentionSourceKind } from "./manager-attention-service.js";
-import { MANAGER_DECISION_FEEDBACK_REASON_CODES, type ExecutionFailure } from "../ports/index.js";
+import { MANAGER_DECISION_FEEDBACK_REASON_CODES, requiresProviderSignIn, type ExecutionFailure } from "../ports/index.js";
 import { wakeUpSessionKind } from "../domain/index.js";
 
 /** A terminal cancellation may be continued by human direction after inspecting saved effects; transport loss remains separately reconciled. */
@@ -385,6 +385,10 @@ export class ManagerTurnOwner {
         const explicit = this.#explicitRecoveries.has(projectId) || resumed &&
           (isCancelledManagerTurn(failure) || failure?.cause === "AGENT_EXECUTION_PAUSED");
         if (failure === undefined) return false;
+        // A mid-turn login failure keeps any existing tool receipts. Only a
+        // human continuation may ask the Manager to proceed from current state.
+        if (requiresProviderSignIn(failure.cause) && failure.recovery === "none" && failure.stage === "execution" &&
+            failure.effect === "uncertain" && !failure.budget) return !explicit;
         // ADR-373: your Retry also continues a turn a transient cause stopped, from current state and receipts, and
         // decides afresh a wake-up whose corrections ran out. Readiness cannot grant either.
         if (explicit &&

@@ -1,6 +1,6 @@
 /** Durable admission retries for the exact managed Task assignment. The journal owns the retry budget and records executor entry so restart cannot replay uncertain agent effects. */
 import { ADJUSTABLE_LIMITS, DEFAULT_ADJUSTABLE_LIMITS, type AdjustableLimitsPort, type JsonObject } from "../domain/index.js";
-import { executionFailureOf, executionFailureReason, type ExecutionFailure } from "../ports/index.js";
+import { executionFailureOf, executionFailureReason, requiresProviderSignIn, type ExecutionFailure } from "../ports/index.js";
 import type { ManagerHierarchyCommandAuthority, ManagerHierarchyCommandJournalService } from "./manager-hierarchy-command-journal-service.js";
 
 /** The wait before each retry; ADR-327: the human sets how many attempts a start gets (three by default), up to one per wait plus the first. */
@@ -137,7 +137,7 @@ export class ManagedTaskActivationService {
           identity: { taskId: input.workItemId }, budget: activationBudget };
         const delay = attempt < this.#maximumAttempts() ? RETRY_DELAYS_MS[attempt - 1] : undefined;
         // A lower layer’s budget or an uncertain effect cannot consume another automatic start retry here.
-        const retryHere = failure.effect === "notStarted" && failure.recovery === "retryTask" && failure.budget?.owner === "activation" &&
+        const retryHere = !requiresProviderSignIn(failure.cause) && failure.effect === "notStarted" && failure.recovery === "retryTask" && failure.budget?.owner === "activation" &&
           failure.budget.attemptsUsed < failure.budget.maximumAttempts;
         const savedFailure = JSON.parse(JSON.stringify(failure)) as JsonObject;
         if ((!executing || preDispatchPersistenceFailure) && delay !== undefined && retryHere) {

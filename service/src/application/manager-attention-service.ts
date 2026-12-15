@@ -982,6 +982,12 @@ export class ManagerAttentionService {
     return readCommandReceipt(append.event.payload);
   }
 
+  /** Look up one authored command by its stable coordinates, even after its notification was consumed. */
+  async readSourceReceipt(tenantId: string, projectId: string, sourceId: string, clientRef: string): Promise<ManagerCommandReceipt | undefined> {
+    const receipt = await this.readCommandReceipt({ tenantId, projectId, receiptId: this.#receiptId(projectId, sourceId, clientRef) });
+    return receipt?.sourceId === sourceId && receipt.clientRef === clientRef ? receipt : undefined;
+  }
+
   /** Read one immutable outcome without walking the project's receipt history. */
   async readCommandReceipt(input: {
     readonly tenantId: string;

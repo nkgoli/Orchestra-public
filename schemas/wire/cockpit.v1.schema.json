@@ -2444,6 +2444,16 @@
             "queued"
           ]
         },
+        "signInRequired": {
+          "type": "boolean",
+          "const": true,
+          "description": "The assigned provider requires sign-in. Preserve the Task until the user reconnects and requests continuation."
+        },
+        "usageLimit": {
+          "type": "string",
+          "enum": ["provider", "task"],
+          "description": "A confirmed provider quota or Task token budget stopped execution. The human chooses how to continue."
+        },
         "providerResetAt": {
           "description": "Provider-reported UTC reset for this retained Task. Existing ownership and approvals still apply.",
           "type": "string",
@@ -4308,10 +4318,25 @@
           "const": true,
           "description": "ADR-356: the human may hand this Task to a fresh subagent of the Agent now; absent otherwise."
         },
+        "signInRequired": {
+          "type": "boolean",
+          "const": true,
+          "description": "The assigned provider requires sign-in. Preserve the Task until the user reconnects and requests continuation."
+        },
+        "usageLimit": {
+          "type": "string",
+          "enum": ["provider", "task"],
+          "description": "A confirmed provider quota or Task token budget stopped execution. The human chooses how to continue."
+        },
+        "providerResetAt": {
+          "description": "Provider-reported UTC reset for this retained Task. Existing ownership and approvals still apply.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$"
+        },
         "recovery": {
           "type": "string",
           "const": "needsYou",
-          "description": "ADR-374: every recovery step for this stalled Task is used up, so the human decides how to go on; absent otherwise."
+          "description": "ADR-374: the human decides how to continue a stopped Task after a usage limit or exhausted recovery steps."
         },
         "detail": {
           "type": "string",

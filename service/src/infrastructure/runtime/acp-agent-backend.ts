@@ -409,6 +409,7 @@ export class AcpAgentBackend implements AgentBackend {
           this.#confirmNativeSteering(binding);
           return true;
         }
+        if (error instanceof AcpRuntimeHostClientError && error.code === "AUTHENTICATION_REQUIRED") throw this.#operationError("send", error, state);
         throw error;
       }
       if (binding.pending.some(payload => this.#isNativeSteeringAcknowledgement(binding, payload))) {
@@ -516,12 +517,14 @@ export class AcpAgentBackend implements AgentBackend {
       return { session: structuredClone(state.session), request: structuredClone(restored.request),
         ...(input === undefined ? {} : { input: structuredClone(input) }) };
     } catch (error) {
-      const reason = error instanceof AcpRuntimeHostClientError ? error.reasonCode ?? error.code
+      const reason = (error instanceof AcpRuntimeHostClientError || error instanceof AgentBackendError) &&
+        error.code === "AUTHENTICATION_REQUIRED" ? error.code
+        : error instanceof AcpRuntimeHostClientError ? error.reasonCode ?? error.code
         : error instanceof AgentBackendError ? error.detailCode ?? error.code : "ACP_RUNTIME_RECOVERY_FAILED";
       // An unavailable lookup is not evidence that the original execution never started.
       throw runtimeExecutionFailure(error, {
         cause: /^[A-Z][A-Z0-9_]{0,127}$/u.test(reason) ? reason : "ACP_RUNTIME_RECOVERY_FAILED",
-        stage: "recovery", effect: "uncertain", recovery: "reconcile",
+        stage: "recovery", effect: "uncertain", recovery: reason === "AUTHENTICATION_REQUIRED" ? "none" : "reconcile",
         identity: { taskId: binding.taskId, attemptId: binding.attemptId },
       });
     }
@@ -576,8 +579,7 @@ export class AcpAgentBackend implements AgentBackend {
             }
           }
           const failedHost = this.#client.terminalFailure;
-          if (failedHost !== undefined) this.#failAll(runtimeFailureReason(failedHost.reasonCode) ?? failedHost.code,
-            failedHost.retryable, "acp-runtime-host-failed", runtimeFailureCounters(failedHost.counters));
+          if (failedHost !== undefined) this.#failHost(failedHost);
           if (state.terminal) return;
           this.#emit(state, cancellation.receipt, {
             type: "TaskFailed", inputId: cancellation.inputId, code: "CANCELLED",
@@ -814,6 +816,7 @@ export class AcpAgentBackend implements AgentBackend {
       if (!state.terminal && state.turns.length === 0 && completed !== undefined) {
         void this.#completeTurn(completed);
       }
+      if (error instanceof AcpRuntimeHostClientError && error.code === "AUTHENTICATION_REQUIRED") throw this.#operationError("send", error, state);
       throw error;
     }
   }
@@ -935,22 +938,15 @@ export class AcpAgentBackend implements AgentBackend {
             "acp-runtime-host-disconnected",
           );
         } else if (event.kind === "failure") {
-          this.#failAll(
-            runtimeFailureReason(event.reasonCode) ?? event.code,
-            event.retryable,
-            "acp-runtime-host-failed",
-            runtimeFailureCounters(event.counters),
-          );
+          this.#failHost(event);
         } else {
           this.#handlePayload(event.payload);
         }
       }
-    } catch {
-      this.#failAll(
-        "TRANSPORT_FAILURE",
-        true,
-        "acp-runtime-event-stream-failed",
-      );
+    } catch (error) {
+      if (error instanceof AcpRuntimeHostClientError && error.code === "AUTHENTICATION_REQUIRED") {
+        this.#failAll(error.code, false, runtimeTaskFailureSummary(error.code));
+      } else this.#failAll("TRANSPORT_FAILURE", true, "acp-runtime-event-stream-failed");
     }
   }
 
@@ -1324,10 +1320,20 @@ export class AcpAgentBackend implements AgentBackend {
       type: "TaskFailed",
       inputId: turn.inputId,
       code,
-      retryable,
+      retryable: code !== "AUTHENTICATION_REQUIRED" && retryable,
       summaryCode,
     });
     this.#finish(turn.state, code === "CANCELLED" ? "cancelled" : "failed");
+  }
+
+  /** The live stream and the host's retained terminal must agree, even for an older host's generic envelope. */
+  #failHost(failure: NonNullable<AcpRuntimeHostClientPort["terminalFailure"]>): void {
+    if (failure.code === "AUTHENTICATION_REQUIRED" || failure.reasonCode === "AUTHENTICATION_REQUIRED") {
+      this.#failAll("AUTHENTICATION_REQUIRED", false, runtimeTaskFailureSummary("AUTHENTICATION_REQUIRED"));
+      return;
+    }
+    this.#failAll(runtimeFailureReason(failure.reasonCode) ?? failure.code, failure.retryable,
+      "acp-runtime-host-failed", runtimeFailureCounters(failure.counters));
   }
 
   /** Fail unfinished sessions on a shared host failure while retaining each session's current receipt. */

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import type { WorkspaceAgentBinding } from "../core/project-registry.js";
 import type { AgentTeamWorkspaceProps } from "./AgentTeamWorkspace.js";
 import type { useProjectEntry } from "./project-creation.js";
 import { useCodingAgentDiagnostics } from "./useCodingAgentDiagnostics.js";
@@ -15,6 +16,7 @@ export function useWorkspaceSettings({ projection, commands, onAppSettingsVisibi
   const { observations: autonomousObservations, observe: observeReadiness } =
     useRuntimeReadiness(autonomousReadiness, settingsOpen, setConnectionStatus, connectionDiagnostics);
   const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support" | "agents" | "phone" | "token-budget">("personalization");
+  const [initialProvider, setInitialProvider] = useState<WorkspaceAgentBinding>();
   const settingsScope = useMemo(
     () => projection.scope,
     [
@@ -57,7 +59,8 @@ export function useWorkspaceSettings({ projection, commands, onAppSettingsVisibi
     [observeReadiness],
   );
   /** Select the requested settings landing page and open the settings surface. */
-  const openAppSettings = (landing: typeof settingsLanding = "personalization"): void => {
+  const openAppSettings = (landing: typeof settingsLanding = "personalization", provider?: WorkspaceAgentBinding): void => {
+    setInitialProvider(provider);
     setSettingsLanding(landing);
     setAppSettingsVisible(true);
   };
@@ -65,6 +68,7 @@ export function useWorkspaceSettings({ projection, commands, onAppSettingsVisibi
     <Suspense fallback={<div role="status">Opening Settings…</div>}>
       <FactoryWorkspaceSettings
         initialTab={settingsLanding}
+        initialProvider={initialProvider}
         scope={settingsScope}
         {...(commands.projectArchive === undefined ? {} : { archiveControls: {
           archive: commands.projectArchive, openProject: commands.selectProject,

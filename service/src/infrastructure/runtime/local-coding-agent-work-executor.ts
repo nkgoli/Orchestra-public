@@ -19,7 +19,7 @@ import {
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
-import { executionFailureOf, executionFailureProviderResetAt, executionFailureRetryable } from "../../ports/index.js";
+import { executionFailureOf, executionHoldKind, executionFailureRetryable } from "../../ports/index.js";
 import { contextWindowExceeded, providerHistoryInvalid, repeatedTaskRuntimeFailure, runtimeExecutionFailure, taskRuntimeLaunchNotStarted } from "./execution-failure.js";
 
 import type {
@@ -1484,7 +1484,7 @@ export class LocalCodingAgentWorkExecutor
       // provider stop on that turn must survive restart just like a warm reply.
       const observedFailure = executionFailureOf(error);
       if (input.recovery === undefined || this.#reconnectionObserved ||
-          input.recovery === "continuation" && executionFailureProviderResetAt(observedFailure) !== undefined) {
+          input.recovery === "continuation" && executionHoldKind(observedFailure?.cause) !== undefined) {
         const record = this.#preparedRecovery as TaskRuntimeRecoveryRecord | undefined;
         if (record !== undefined && record.phase !== "waiting" && record.assignment.attemptId === input.assignment?.attemptId) {
           const failure = observedFailure === undefined ? undefined : {
@@ -1499,7 +1499,7 @@ export class LocalCodingAgentWorkExecutor
           const repeated = failure !== undefined && repeatedTaskRuntimeFailure(previous, record, failure);
           await this.#options.workspace.saveRecovery({
             ...record, phase: "failed", updatedAt: this.#options.now(),
-            ...(executionFailureProviderResetAt(failure) === undefined ? {} : {
+            ...(!["provider", "signIn"].includes(executionHoldKind(failure?.cause) ?? "") ? {} : {
               providerWaitDigest: providerWaitDigest(this.#options.profile.runtimeKind, this.#options),
             }),
             ...(repeated ? { repeatedRuntimeFailure: true } : {}),

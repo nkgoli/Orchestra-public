@@ -70,6 +70,7 @@ export async function verifyContract() {
     const client = new FakeAcpRuntimeHostClient(async ({ method, params }) => {
       if (options.runtime) {
         if (method === "execution.bind") { options.runtime.request = params.request; return { bound: true }; }
+        if (method === "execution.restore" && options.restoreError) throw options.restoreError;
         if (method === "execution.restore") return { request: options.runtime.request,
           ...(options.runtime.input === undefined ? {} : { input: options.runtime.input }),
           ...(options.runtime.pendingInputs === undefined ? {} : { pendingInputs: options.runtime.pendingInputs }) };
@@ -1221,7 +1222,7 @@ export async function verifyContract() {
         requestId: "request-1",
         result: {
           status: "failed",
-          error: { code: "AUTHENTICATION_REQUIRED", retryable: false, message: "Ollama cloud requires sign-in" },
+          error: { code: "AUTHENTICATION_REQUIRED", retryable: true, message: "Ollama cloud requires sign-in" },
         },
       },
     });
@@ -1236,6 +1237,41 @@ export async function verifyContract() {
     assert.equal(events.at(-1).code, "AUTHENTICATION_REQUIRED");
     assert.equal(events.at(-1).retryable, false);
     assert.equal(events.at(-1).summaryCode, "acp-authentication-required");
+    await fixture.backend.close(session.sessionId);
+    for (const kind of ["failure", "legacy", "turn.failure"]) {
+      const login = createFixture("completion");
+      const active = await login.backend.start(login.request);
+      await login.readyToSend;
+      login.client.emit(kind === "turn.failure" ? { kind: "event", payload: { kind, requestId: "request-1",
+        sessionKey: login.client.requests[0].params.sessionKey, code: "AUTHENTICATION_REQUIRED", retryable: true } }
+        : { kind: "failure", code: kind === "legacy" ? "PROTOCOL_FAILURE" : "AUTHENTICATION_REQUIRED",
+          reasonCode: "AUTHENTICATION_REQUIRED", retryable: true });
+      login.client.emit({ kind: "disconnected" });
+      const terminal = (await drain(login.backend.events(active.sessionId))).filter(({ type }) => type === "TaskFailed");
+      assert.equal(terminal.length, 1);
+      assert.equal(terminal[0].code, "AUTHENTICATION_REQUIRED", kind);
+      assert.equal(terminal[0].summaryCode, "acp-authentication-required", kind);
+      assert.equal(terminal[0].retryable, false, kind);
+      await login.backend.close(active.sessionId);
+    }
+    // A refused follow-up or restore can have a retained earlier execution. Preserve its identity without another prompt.
+    const signIn = new AcpRuntimeHostClientError("TRANSPORT_FAILURE", true, "AUTHENTICATION_REQUIRED");
+    const runtime = {};
+    const followUp = createFixture("completion", { runtime, beforeInput: () => { throw signIn; } });
+    const retained = await followUp.backend.start(followUp.request);
+    await followUp.readyToSend;
+    await assert.rejects(followUp.backend.send(retained.sessionId, followUp.input),
+      { operation: "send", code: "AUTHENTICATION_REQUIRED", retryable: false });
+    assert.equal(followUp.client.requests.filter(request => request.method === "turn.start").length, 1);
+    const restore = createFixture("completion", { runtime, restoreError: signIn });
+    await assert.rejects(restore.backend.recover(followUp.request.binding), error => {
+      assert.equal(error.failure.cause, "AUTHENTICATION_REQUIRED");
+      assert.equal(error.failure.effect, "uncertain");
+      assert.equal(error.failure.recovery, "none");
+      return true;
+    });
+    assert.deepEqual(restore.client.requests.map(request => request.method), ["execution.restore"]);
+    await Promise.all([followUp.client.close(), restore.client.close()]);
     const unsupported = createFixture("completion");
     const unsupportedSession = await unsupported.backend.start(unsupported.request);
     await unsupported.readyToSend;

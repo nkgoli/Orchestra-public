@@ -831,6 +831,9 @@ function TaskDetails({
       <TaskResult task={task} results={results} />
       {taskUsage && <TaskExecution key={task.id} taskId={task.id} projectId={taskUsage.projectId} agents={results?.agents ?? []}
         requested={contract?.helperProfileIds} client={taskUsage.client} />}
+      {taskUsage && task.usageLimit === "task" && (
+        <TaskUsagePanel projectId={taskUsage.projectId} taskId={task.id} client={taskUsage.client} />
+      )}
       <WorkItemBrief item={task} />
       <details className="work-hierarchy__details">
         <summary aria-label={`Task details: ${task.title}`}>Task details</summary>
@@ -899,7 +902,7 @@ function TaskDetails({
             />
           )}
 
-          {taskUsage !== undefined && (
+          {taskUsage !== undefined && task.usageLimit !== "task" && (
             <TaskUsagePanel projectId={taskUsage.projectId} taskId={task.id} client={taskUsage.client} />
           )}
 

@@ -246,7 +246,7 @@ export async function verifyContract() {
 
         queueMicrotask(() => child.stdout.emit("data", Buffer.from(`${JSON.stringify({
           protocolVersion: "orchestra.acp-runtime-host.v1", kind: "response", id: request.id, ok: false,
-          error: { code, retryable: code === "ACP_RUNTIME_FAILURE", preparationReasonCode: reason,
+          error: { code, retryable: code === "ACP_RUNTIME_FAILURE" || code === "AUTHENTICATION_REQUIRED", preparationReasonCode: reason,
             message: canary, cause: { message: canary }, arbitrary: canary },
         })}\n`)));
       };
