@@ -5,23 +5,74 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contrast, luminance } from "./lib/design-theme-colors.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STYLESHEET = join(REPO_ROOT, "app", "src", "ui", "orchestra.css");
 const TEAM_STYLESHEET = join(REPO_ROOT, "app", "src", "ui", "team-setup.css");
+
+/** Read explicit root declarations in source order. A swatch or commented example cannot supply a missing token. */
+function rootTokens(css, selector) {
+  const tokens = new Map();
+  for (const [, block] of css.matchAll(selector)) {
+    for (const [, name, value] of block.matchAll(/(?:^|;)\s*(color-scheme|--o-[\w-]+)\s*:\s*([^;]+)/gu)) {
+      tokens.set(name, value.trim());
+    }
+  }
+  return tokens;
+}
+
+/** Check the actual text and surface pairs so tuning a hue does not require rewriting the gate. */
+function inspectDarkPalette(tokens, failures) {
+  if (tokens.get("color-scheme") !== "dark") failures.push("Dark requires an explicit dark color-scheme.");
+  const missing = new Set();
+  function color(name) {
+    const value = tokens.get("--o-" + name);
+    if (/^#[0-9a-f]{6}$/iu.test(value)) return value;
+    if (!missing.has(name)) failures.push("Dark requires an opaque hex color for --o-" + name + ".");
+    missing.add(name);
+  }
+  function above(foreground, background, minimum) {
+    const ink = color(foreground);
+    const base = color(background);
+    if (ink && base && (luminance(ink) <= luminance(base) || contrast(ink, base) < minimum)) {
+      failures.push(`Dark --o-${foreground} must be lighter than --o-${background} with at least ${minimum}:1 contrast.`);
+    }
+  }
+
+  // Normal text and focus rings on their supported surfaces.
+  for (const surface of ["bg", "nav", "surface", "surface-soft", "accent-soft"]) {
+    for (const text of ["ink", "ink-muted", "accent", "accent-strong"]) above(text, surface, 4.5);
+    above("focus", surface, 3);
+  }
+  for (const surface of ["reading-rail", "reading-bg", "reading-selected"]) {
+    for (const text of ["reading-ink", "reading-muted", "rail-ink", "rail-ink-muted", "accent-strong"]) above(text, surface, 4.5);
+    above("focus", surface, 3);
+  }
+
+  // Product-specific depth and hierarchy checks. Subtle surface steps are separate from text contrast.
+  above("reading-bg", "reading-rail", 1.08);
+  above("reading-selected", "reading-rail", 1.3);
+  above("reading-line", "reading-bg", 1.2);
+  above("surface", "bg", 1.08);
+  above("surface", "nav", 1.05);
+  above("surface-soft", "surface", 1.12);
+  above("accent-soft", "surface", 1.15);
+  above("line", "surface", 1.2);
+  above("line-strong", "line", 1.4);
+  above("ink", "ink-muted", 1.4);
+  above("reading-ink", "reading-muted", 1.4);
+  above("rail-ink", "rail-ink-muted", 1.4);
+  above("accent-strong", "accent", 1.1);
+}
 
 /** Collects failures for explicit themes, shared layout, readable navigation, and status/reduced-motion rules. */
 export function inspectWorkspaceTheme(stylesheet, rosterStylesheet = stylesheet) {
   const failures = [];
   // Only unqualified root declarations define Graphite. A preview swatch or an
   // opt-in palette elsewhere in the stylesheet must not satisfy this check.
-  const defaults = new Map();
   const css = stylesheet.replace(/\/\*[\s\S]*?\*\//gu, "");
-  for (const [, block] of css.matchAll(/^\s*:root\s*\{([^{}]*)\}/gmu)) {
-    for (const [, name, value] of block.matchAll(/(?:^|;)\s*(color-scheme|--o-[\w-]+)\s*:\s*([^;]+)/gu)) {
-      defaults.set(name, value.trim());
-    }
-  }
+  const defaults = rootTokens(css, /^\s*:root\s*\{([^{}]*)\}/gmu);
   for (const [name, value] of Object.entries({
     "color-scheme": "only light",
     "--o-bg": "#ffffff",
@@ -31,13 +82,7 @@ export function inspectWorkspaceTheme(stylesheet, rosterStylesheet = stylesheet)
   })) {
     if (defaults.get(name) !== value) failures.push(`Graphite requires ${value} for ${name} in the default palette.`);
   }
-  if (
-    !/:root\[data-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark\s*;[^}]*--o-bg:\s*#1b1e19\s*;[^}]*--o-nav:\s*#242820\s*;[^}]*--o-surface:\s*#1e211c\s*;[^}]*--o-surface-soft:\s*#292d24\s*;[^}]*--o-ink:\s*#e5e7dd\s*;[^}]*--o-ink-muted:\s*#abb09f\s*;[^}]*--o-line:\s*#3c4236\s*;[^}]*--o-line-strong:\s*#59614f\s*;[^}]*--o-accent:\s*#a8bd71\s*;[^}]*--o-accent-strong:\s*#c2d892\s*;[^}]*--o-accent-soft:\s*#38432a\s*;[^}]*--o-focus:\s*#c2d892\s*;/su.test(
-      stylesheet,
-    )
-  ) {
-    failures.push("The explicit dark editor theme must retain its olive-charcoal surface, readable text, and distinct accent and focus tokens.");
-  }
+  inspectDarkPalette(rootTokens(css, /^\s*:root\[data-theme="dark"\]\s*\{([^{}]*)\}/gmu), failures);
   if (
     !/\.factory-rail\s*\{[^}]*\bheight:\s*100%\s*;[^}]*\bmargin:\s*0\s*;[^}]*\bborder-right:[^;]+;[^}]*\bborder-radius:\s*0\s*;[^}]*\bbox-shadow:\s*none\s*;[^}]*\bbackdrop-filter:\s*blur\(/su.test(
       stylesheet,
@@ -172,9 +217,6 @@ export function inspectWorkspaceTheme(stylesheet, rosterStylesheet = stylesheet)
     );
   }
   if (
-    !/:root\[data-theme="dark"\]\s*\{[^}]*--o-rail-ink:\s*#d6d9cc\s*;[^}]*--o-rail-ink-muted:\s*#b8beaa\s*;/su.test(
-      stylesheet,
-    ) ||
     !/\/\* P10UX-17[^]*?\.factory-rail__channels button,[^}]*\{[^}]*color:\s*var\(--o-rail-ink\)\s*;[^]*?\.factory-rail > h2,[^}]*\{[^}]*color:\s*var\(--o-rail-ink-muted\)\s*;/u.test(
       stylesheet,
     )

@@ -338,27 +338,68 @@ test("Graphite defaults cannot be supplied by a swatch or another palette", () =
   }
 });
 
+const darkRoot = `:root[data-theme="dark"] {
+  color-scheme: dark;
+  --o-reading-bg: #1b1d23;
+  --o-reading-rail: #101116;
+  --o-reading-ink: #ebedf3;
+  --o-reading-muted: #a7adbe;
+  --o-reading-selected: #333449;
+  --o-reading-line: #343842;
+  --o-bg: #14161b;
+  --o-nav: #171920;
+  --o-surface: #20232b;
+  --o-surface-soft: #2b2f3a;
+  --o-ink: #eff1f6;
+  --o-ink-muted: #aab1c1;
+  --o-rail-ink: #e1e4ee;
+  --o-rail-ink-muted: #a0a6b6;
+  --o-line: #393e4a;
+  --o-line-strong: #626b80;
+  --o-accent: #b3acff;
+  --o-accent-strong: #c9c4ff;
+  --o-accent-soft: #363455;
+  --o-focus: #b9caff;
+}`;
+
+test("UI-157: Dark accepts a different readable accent and guards text, focus and pane hierarchy", () => {
+  const css = readFileSync(new URL("../../app/src/ui/orchestra.css", import.meta.url), "utf8") + "\n" + darkRoot;
+  const roster = readFileSync(new URL("../../app/src/ui/team-setup.css", import.meta.url), "utf8");
+  const change = (name, value) => css + `\n:root[data-theme="dark"] { --o-${name}: ${value}; }`;
+  const blue = change("accent", "#80b6ee") + '\n:root[data-theme="dark"] { --o-accent-strong: #bbdaff; }';
+  assert.deepEqual(inspectWorkspaceTheme(blue, roster), []);
+  for (const [name, value, against] of [
+    ["ink-muted", "#777777", "surface"],
+    ["reading-muted", "#595959", "reading-bg"],
+    ["rail-ink-muted", "#6e7681", "reading-rail"],
+    ["rail-ink", "#a0a6b6", "rail-ink-muted"],
+    ["focus", "#484952", "surface-soft"],
+    ["accent", "#373849", "accent-soft"],
+    ["reading-bg", "#111217", "reading-rail"],
+    ["reading-selected", "#16171e", "reading-rail"],
+    ["surface-soft", "#21232a", "surface"],
+    ["line-strong", "#393e4a", "line"],
+  ]) {
+    const failures = inspectWorkspaceTheme(change(name, value), roster);
+    assert.ok(failures.some(message => message.includes(`--o-${name} must be lighter than --o-${against} `)), name);
+  }
+});
+
+test("UI-157: Dark requires its own scheme and opaque tokens, independent of light and preview colors", () => {
+  const dark = darkRoot.replace("color-scheme: dark;", "color-scheme: light;")
+    .replace("--o-focus: #b9caff;", "/* --o-focus: #b9caff; */")
+    .replace("--o-rail-ink: #e1e4ee;", "--o-rail-ink: #e1e4ee44;");
+  const failures = inspectWorkspaceTheme(`${graphiteRoot}\n${dark}\n.preview { --o-focus: #b9caff; }`);
+  assert.ok(failures.includes("Dark requires an explicit dark color-scheme."));
+  assert.ok(failures.includes("Dark requires an opaque hex color for --o-focus."));
+  assert.ok(failures.includes("Dark requires an opaque hex color for --o-rail-ink."));
+});
+
 test("the approved Graphite workspace passes", () => {
   assert.deepEqual(
     inspectWorkspaceTheme(`
       ${graphiteRoot}
-      :root[data-theme="dark"] {
-        color-scheme: dark;
-        --o-bg: #1b1e19;
-        --o-nav: #242820;
-        --o-surface: #1e211c;
-        --o-surface-soft: #292d24;
-        --o-ink: #e5e7dd;
-        --o-ink-muted: #abb09f;
-        --o-line: #3c4236;
-        --o-line-strong: #59614f;
-        --o-accent: #a8bd71;
-        --o-accent-strong: #c2d892;
-        --o-accent-soft: #38432a;
-        --o-focus: #c2d892;
-        --o-rail-ink: #d6d9cc;
-        --o-rail-ink-muted: #b8beaa;
-      }
+      ${darkRoot}
       .factory-rail {
         height: 100%;
         margin: 0;
@@ -746,21 +787,7 @@ test("a purple floating startup shell fails", () => {
 test("boxed conversation and live-output streams fail", () => {
   const failures = inspectWorkspaceTheme(`
     ${graphiteRoot}
-    :root[data-theme="dark"] {
-      color-scheme: dark;
-      --o-bg: #1b1e19;
-      --o-nav: #242820;
-      --o-surface: #1e211c;
-      --o-surface-soft: #292d24;
-      --o-ink: #e5e7dd;
-      --o-ink-muted: #abb09f;
-      --o-line: #3c4236;
-      --o-line-strong: #59614f;
-      --o-accent: #a8bd71;
-      --o-accent-strong: #c2d892;
-      --o-accent-soft: #38432a;
-      --o-focus: #c2d892;
-    }
+    ${darkRoot}
     .factory-rail {
       height: 100%;
       margin: 0;

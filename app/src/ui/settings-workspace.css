@@ -261,16 +261,16 @@
   --preview-accent: #a14728;
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview[data-preview-theme="dark"] {
-  --preview-rail-ink: #e6e6dd;
-  --preview-selection: #3a4236;
-  --preview-sky: #464963;
-  --preview-hills: #363e51;
-  --preview-forest: #262e3d;
-  --preview-page: #20221f;
-  --preview-rail: #262823;
-  --preview-tint: #454f3d;
-  --preview-ink: #ecece1;
-  --preview-accent: #a8bd71;
+  --preview-rail-ink: #e1e4ee;
+  --preview-selection: #363455;
+  --preview-sky: #585777;
+  --preview-hills: #413f61;
+  --preview-forest: #292b40;
+  --preview-page: #1b1d23;
+  --preview-rail: #101116;
+  --preview-tint: #2b2f3a;
+  --preview-ink: #ebedf3;
+  --preview-accent: #b3acff;
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__theme-preview svg { display: block; width: 100%; height: 100%; }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__preview-window { filter: drop-shadow(0 3px 4px rgb(27 32 24 / 22%)); }

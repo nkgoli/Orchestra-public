@@ -32,7 +32,7 @@ Choose an **Editor theme**. The change applies immediately to all projects on th
 
 - **Graphite** is the default. It pairs a charcoal sidebar with a white canvas and amber activity indicators. If you previously chose Light, you’ll see Graphite.
 - **Paper** uses a warm ivory canvas, clay accents and serif text for agent replies.
-- **Dark** uses charcoal surfaces with olive accents.
+- **Dark** uses a deep charcoal sidebar, slate panels and lilac selections. Blue highlights work in progress, green marks completed work, and amber calls out items that need attention.
 - **Match system** switches between Graphite and Dark when your device changes appearance.
 
 Orchestra keeps your existing Dark or Match system preference. This setting leaves your project's designs and previews unchanged.
