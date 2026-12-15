@@ -24,7 +24,7 @@ const turn = { sourceMessageId: "message-1", attemptId: "attempt-1", contextRece
 const human = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "human", id: "human:owner" }, correlationId: "correlation:human", classification: ["internal"] };
 
 /** The Agent's tools over one event store shared by Tasks, the plan and approvals; a test may record their plan traces or break a plan command. */
-function fixture({ planTrace, planOverrides, reports, afterStageSubmission } = {}) {
+function fixture({ planTrace, planOverrides, reports, afterStageSubmission, readPhaseMode = async () => undefined } = {}) {
   const events = new FakeEventStore();
   let sequence = 0;
   let tick = 0;
@@ -74,7 +74,7 @@ function fixture({ planTrace, planOverrides, reports, afterStageSubmission } = {
     propose: plans.propose.bind(plans), submitStage: plans.submitStage.bind(plans), ...planOverrides };
   const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, plans: controllerPlans, overviewContext: context, taskList: async () => (await context()).jira, delegationContext: context,
     authority: () => workAuthority, receipts: async () => [], activate: () => {}, prepareRetry: async () => {}, respond: async () => "reply", actions,
-    afterStageSubmission, ...(planTrace === undefined ? {} : { planTrace }) });
+    readPhaseMode, afterStageSubmission, ...(planTrace === undefined ? {} : { planTrace }) });
   const service = new ManagerMcpService({ journal, digest, execute: (...args) => controller.execute(...args) });
   let request = 0;
   /** One Agent tool call with a fresh request identity unless one is given. */
@@ -218,6 +218,114 @@ export async function verifyContract() {
     assert.equal((await f.projectJira()).items.length, 0);
     const notActive = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission({ stageId: "mechanics" }) });
     assert.equal(notActive.code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+  });
+
+  await assertContractCase("PM-104: One shot keeps an interactive private preview available without a phase stop", async () => {
+    let modeReads = 0;
+    const f = fixture({
+      readPhaseMode: async id => {
+        assert.equal(id, "project-1");
+        modeReads++;
+        return "oneShot";
+      },
+      afterStageSubmission: async (_project, plan, stageId) => (await f.plans.decideStage(human, {
+        expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
+        decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "continue-" + stageId,
+      })).state,
+    });
+    const preview = { op: "addStage", id: "preview", title: "Realism and private Review",
+      goal: "Let me interact with the game and give feedback before approving the project.",
+      doneWhen: ["The private build opens in Review"] };
+    const goal = { op: "setGoal", goal: "Make a playable aquarium" };
+    const unqualified = { expectedVersion: 0, ops: [goal, { ...preview, gate: "human" }] };
+    const rejected = await f.call("plan_edit", unqualified, "ambiguous-stop");
+    assert.equal(rejected.code, "PLAN_APPROVAL_BASIS_REQUIRED");
+    assert.match(rejected.instruction, /private preview or feedback.*omit gate.*new requestId/u);
+    assert.deepEqual(await f.call("plan_edit", unqualified, "ambiguous-stop"), rejected);
+    assert.equal(await f.plans.read("tenant-1", "project-1"), undefined, "the rejected batch does not write the goal or stage");
+    const draft = await f.call("plan_edit", { expectedVersion: 0, ops: [goal, preview] });
+    assert.equal(draft.action, "created");
+    assert.equal(modeReads, 1, "normal drafts and command replay require no extra mode lookup");
+    const plan = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    assert.equal(plan.plan.activeStageId, preview.id);
+    const result = await f.call("submit_stage", { expectedVersion: plan.plan.version, ...fixtures.stageSubmission({
+      stageId: preview.id, summary: "The game is playable in Review.", artifacts: ["index.html"],
+      criteria: [{ criterion: preview.doneWhen[0], met: true, note: "Opened the private preview" }],
+    }) });
+    assert.equal(result.action, "stageApproved");
+    const saved = await f.plans.read("tenant-1", "project-1");
+    assert.equal(saved.review, undefined);
+    assert.equal(saved.stages.at(-1).completion.byDefault, true);
+    assert.deepEqual(saved.stages.at(-1).completion.artifacts, ["index.html"]);
+  });
+
+  await assertContractCase("PM-104: an automatic review remains visible without prompting the Manager to ask the human", async () => {
+    let mode = "oneShot";
+    const f = fixture({ readPhaseMode: async () => mode, afterStageSubmission: async () => "continuing" });
+    await f.call("plan_edit", { expectedVersion: 0, ops: fixtures.gamePlanOps() });
+    const receipt = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    assert.match(receipt.attention, /processing the review/u);
+    assert.deepEqual(receipt.plan.waitingOnYou, []);
+    const plan = await f.plans.read("tenant-1", "project-1");
+    const overview = async () => managerPlanOverview(plan, await f.projectJira(), undefined, mode);
+    const read = await f.call("plan_read", {});
+    assert.equal(read.reviews[0].stageId, "phase-0");
+    assert.deepEqual(read.waitingOnYou, []);
+    assert.deepEqual((await overview()).waitingOnYou, []);
+    mode = "guided";
+    assert.equal((await f.call("plan_read", {})).waitingOnYou.length, 1);
+    assert.equal((await overview()).waitingOnYou.length, 1);
+  });
+
+  await assertContractCase("PM-104: a pending status read cannot suppress a decision or prompt the Manager to resubmit", async () => {
+    const f = fixture({ readPhaseMode: async () => "oneShot", afterStageSubmission: async () => "pending" });
+    await f.call("plan_edit", { expectedVersion: 0, ops: fixtures.gamePlanOps([
+      { op: "setGate", stageId: "phase-0", gate: "human", approvalBasis: "userRequestedStop" },
+    ]) });
+    const receipt = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    assert.match(receipt.attention, /do not ask for routine approval or resubmit/iu);
+    assert.equal(receipt.plan.waitingOnYou.length, 1);
+    assert.equal((await f.call("plan_read", {})).waitingOnYou.length, 1);
+  });
+
+  await assertContractCase("PM-104: a One shot approval basis applies to one manual gate and never grants approval", async () => {
+    const f = fixture({ readPhaseMode: async () => "oneShot" });
+    const stop = { op: "setGate", stageId: "phase-0", gate: "human" };
+    const manual = { op: "addStage", id: "release", title: "Authorize release", gate: "human", approvalBasis: "requiredAuthorization" };
+    const draft = change => f.call("plan_edit", { expectedVersion: 0, ops: [
+      { op: "setGoal", goal: "Prepare a private build" }, manual, change,
+    ] });
+    assert.equal((await draft(stop)).code, "PLAN_APPROVAL_BASIS_REQUIRED");
+    assert.equal((await draft({ ...stop, approvalBasis: "feedback" })).code, "PLAN_APPROVAL_BASIS_INVALID");
+    assert.equal((await draft({ ...stop, gate: "agent", approvalBasis: "userRequestedStop" })).code, "PLAN_APPROVAL_BASIS_INVALID");
+    assert.equal((await draft({ ...stop, approvalBasis: "userRequestedStop" })).action, "created");
+    const saved = await f.plans.read("tenant-1", "project-1");
+    assert.ok(saved.stages.every(s => s.explicitReview && !Object.hasOwn(s, "approvalBasis")));
+    const pending = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    assert.equal(pending.action, "stageSubmitted");
+    assert.match(pending.attention, /waits for the human/u);
+    const review = (await f.plans.read("tenant-1", "project-1")).review;
+    await f.plans.decideStage(human, { expectedVersion: 2, stageId: "phase-0", approvalId: review.approvalId,
+      decision: "approve", idempotencyKey: "approve-plan" });
+    const propose = op => f.call("plan_propose", { expectedVersion: 3, summary: "Add license review", ops: [op] });
+    const license = { op: "addStage", id: "license", title: "License review", gate: "human" };
+    assert.equal((await propose(license)).code, "PLAN_APPROVAL_BASIS_REQUIRED");
+    assert.equal((await propose({ ...license, approvalBasis: "userRequestedStop" })).action, "changeProposed");
+    const proposal = (await f.plans.read("tenant-1", "project-1")).proposal;
+    assert.deepEqual(proposal.ops, [license]);
+    const accepted = await f.plans.decideProposal(human, { expectedVersion: 4, proposalId: proposal.id, decision: "accept", idempotencyKey: "approve-change" });
+    assert.equal(accepted.state.stages.at(-1).explicitReview, true);
+  });
+
+  await assertContractCase("PM-104: Guided and legacy drafts still accept existing human gates", async () => {
+    for (const mode of ["guided", undefined]) {
+      const f = fixture({ readPhaseMode: async () => mode });
+      const draft = await f.call("plan_edit", { expectedVersion: 0, ops: [
+        { op: "addStage", id: "demo", title: "Demo", gate: "human" },
+      ] });
+      assert.equal(draft.action, "created");
+      assert.equal((await f.plans.read("tenant-1", "project-1")).stages.at(-1).explicitReview, true);
+    }
   });
 
   await assertContractCase("PM-104: One shot returns the advanced plan to the Manager and never asks for a second decision", async () => {
@@ -417,6 +525,8 @@ export async function verifyContract() {
     assert.ok(game.playbook.phases.flatMap(({ tasks }) => tasks).every(task => Object.keys(task).every(key => ["id", "title", "owner", "doneWhen", "after"].includes(key))));
     assert.match(game.guidance, /"op":"applyPlaybook","playbookId":"game"/u);
     assert.ok(game.guidance.includes(MANAGER_TASK_OUTCOME_GUIDANCE));
+    assert.match(game.guidance, /One shot.*Keep You tasks only for decisions the human reserved or must make/u);
+    assert.match((await f.call("plan_read", {})).guidance, /Never copy a default human gate/u);
     await assert.rejects(f.call("get_playbook", { playbookId: "novel" }), { orchestraReasonCode: "MANAGER_TOOL_PLAYBOOK_NOT_FOUND", statusCode: 404 });
     const started = await f.call("plan_edit", { expectedVersion: 0, ops: [...fixtures.playbookOps("game"), { op: "setGoal", goal: "A cozy farming game" },
       { op: "removeStage", stageId: "polish" }] });

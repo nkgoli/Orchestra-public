@@ -17,7 +17,7 @@ import { managerDesignTemplates } from "./project-design-templates-view.js";
 import { dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
 import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
-  ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanStageReview, projectPlanStageStatus,
+  ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanReviews, projectPlanStageReview, projectPlanStageStatus,
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
   taskRecoveryLimits, taskRecoveryRepeatsModel, taskRecoveryStep, untriedModelProfileIds, activeTasksByProfile, spawnSubagentId, dependencySatisfied,
   subagentProfileId, validateTaskGitContract, type TaskGitContract, type TaskRecoveryStep } from "../domain/index.js";
@@ -115,9 +115,11 @@ export interface ManagerMcpControllerDependencies {
     readonly reason: string; readonly stageId?: string; readonly planTaskId?: string; readonly fixOf?: string; readonly manualReview: boolean }) => Promise<TaskRestartResult>;
   /** ADR-311: the shared plan; absent where plans are not composed. */
   readonly plans?: Pick<ProjectPlanCommandService, "read" | "edit" | "propose" | "submitStage">;
+  /** Only the persisted human selection determines the current journey mode. */
+  readonly readPhaseMode: (projectId: string) => Promise<"oneShot" | "guided" | undefined>;
   /** Service-owned review policy. Tool arguments never choose whether a checkpoint is automatic. */
   readonly afterStageSubmission?: (project: RegisteredProject, submitted: ProjectPlanState, stageId: string) =>
-    Promise<ProjectPlanState | "continuing" | undefined>;
+    Promise<ProjectPlanState | "continuing" | "pending" | undefined>;
   /** Records one content-free trace of the Agent's plan command or refused phase work; stable codes and counts only. */
   readonly planTrace?: (event: ManagerPlanTrace) => void;
   /** ADR-315: the project's diagrams, which the Agent draws and reads; absent where they are not composed. */
@@ -567,19 +569,53 @@ export class ManagerMcpController {
     }
   }
 
+  /**
+   * A plan read shows gate=human even for default checkpoints. Require a deliberate
+   * reason before a Manager can turn one into a manual stop in One shot. Never
+   * silently drop a possible approval requirement or infer permission from prose.
+   * The tool journal keeps the declaration. The plan accepts only its existing fields.
+   */
+  async #planOperations(projectId: string, input: unknown): Promise<unknown> {
+    if (!Array.isArray(input)) return input;
+    let missingBasis = false;
+    const ops = input.map(value => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      const op = managerToolObject(value);
+      const humanGate = (op.op === "addStage" || op.op === "setGate") && op.gate === "human";
+      if (!Object.hasOwn(op, "approvalBasis")) {
+        if (humanGate) missingBasis = true;
+        return op;
+      }
+      const { approvalBasis, ...change } = op;
+      if (!humanGate || (approvalBasis !== "userRequestedStop" && approvalBasis !== "requiredAuthorization")) {
+        throw managerToolFailure("PLAN_APPROVAL_BASIS_INVALID", 400,
+          "Use approvalBasis only with a human gate on addStage or setGate. Use userRequestedStop for an explicit stop or requiredAuthorization for a mandatory decision.");
+      }
+      return change;
+    });
+    if (missingBasis && await this.dependencies.readPhaseMode(projectId) === "oneShot") {
+      throw managerToolFailure("PLAN_APPROVAL_BASIS_REQUIRED", 400,
+        "No changes saved. For a private preview or feedback, omit gate on addStage and remove optional setGate operations. "
+        + "Continue in One shot without asking the user. Keep a human gate only with approvalBasis userRequestedStop for an explicit instruction to wait "
+        + "or requiredAuthorization for a mandatory decision. Never switch to agent to skip approval. Send the corrected batch with a new requestId.");
+    }
+    return ops;
+  }
+
   /** The Agent's plan tool itself; typed plan rejections become tool failures with their HTTP meaning. */
   async #planTool(plans: NonNullable<ManagerMcpControllerDependencies["plans"]>, planAuthority: ProjectPlanAuthority, project: RegisteredProject,
     command: "plan_edit" | "plan_propose" | "submit_stage", args: Record<string, unknown>, sourceId: string) {
     try {
+      const ops = command === "submit_stage" ? undefined : await this.#planOperations(project.id, args.ops);
       // The filed Tasks, read before any change: they say which of the human's tasks are asked, and a plan change files none.
       const { items } = await this.dependencies.taskList(project.id);
       if (command === "plan_edit") {
-        const result = await plans.edit(planAuthority, { expectedVersion: args.expectedVersion, ops: args.ops, idempotencyKey: sourceId });
+        const result = await plans.edit(planAuthority, { expectedVersion: args.expectedVersion, ops, idempotencyKey: sourceId });
         return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
           ...(result.state.acceptedAt === undefined ? { attention: "Phase 0 is active. Follow the current journey mode and submit_stage(phase-0) when the plan is ready." } : {}) };
       }
       if (command === "plan_propose") {
-        const result = await plans.propose(planAuthority, { expectedVersion: args.expectedVersion, summary: args.summary, ops: args.ops, idempotencyKey: sourceId });
+        const result = await plans.propose(planAuthority, { expectedVersion: args.expectedVersion, summary: args.summary, ops, idempotencyKey: sourceId });
         return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
           attention: "The human accepts or declines this change; their decision wakes you. Tell them what you propose and why." };
       }
@@ -590,8 +626,11 @@ export class ManagerMcpController {
       const submitted = String(args.stageId);
       if (result.action === "stageSubmitted") {
         const current = await this.dependencies.afterStageSubmission?.(project, result.state, submitted);
-        if (current === "continuing") return { status: "recorded", action: result.action, plan: planSummary(result.state, items),
-          attention: "The submission is saved. Orchestra is processing the review. Do not ask for routine approval or resubmit." };
+        if (current === "continuing" || current === "pending") {
+          // Only a confirmed automatic review can suppress a human decision. A read failure leaves the policy unknown.
+          return { status: "recorded", action: result.action, plan: planSummary(result.state, items, current === "continuing" ? "oneShot" : undefined),
+            attention: "The submission is saved. Orchestra is processing the review. Do not ask for routine approval or resubmit." };
+        }
         if (current !== undefined) {
           const completed = current.stages.find(stage => stage.id === submitted)?.completion;
           return { status: "recorded", action: completed ? "stageApproved" : result.action, plan: planSummary(current, items),
@@ -891,8 +930,11 @@ export class ManagerMcpController {
     // ADR-393: the human session reads the plan and playbooks from its own context, with its own guidance.
     if (command === "plan_read") {
       const plan = await this.#plans().read(authority.tenantId, project.id);
-      return managerToolJson(managerPlanRead(plan, await this.dependencies.taskList(project.id), this.#limits,
-        authority.sessionKind));
+      const [jira, mode] = await Promise.all([
+        this.dependencies.taskList(project.id),
+        plan && projectPlanReviews(plan).length ? this.dependencies.readPhaseMode(project.id) : undefined,
+      ]);
+      return managerToolJson(managerPlanRead(plan, jira, this.#limits, authority.sessionKind, mode));
     }
     if (command === "get_playbook") {
       const playbook = managerPlaybookRead(args.playbookId === undefined ? undefined : managerToolText(args.playbookId, "playbook_id", 64),
@@ -1630,11 +1672,11 @@ function browserChecksLine(items: readonly ProjectJiraItem[], stageId: string): 
 }
 
 /** A short view of an edited plan: its version, phases and their task ids, and what waits on the human. */
-function planSummary(plan: ProjectPlanState, items: readonly ProjectJiraItem[]) {
+function planSummary(plan: ProjectPlanState, items: readonly ProjectJiraItem[], mode?: "oneShot" | "guided") {
   return { version: plan.version, activeStageId: plan.activeStageId ?? null, activeStageIds: projectPlanActiveStageIds(plan), accepted: plan.acceptedAt !== undefined,
     phases: plan.stages.map((stage, index) => ({ phase: index, id: stage.id, title: stage.title,
       status: projectPlanStageStatus(plan, stage.id), tasks: stage.tasks.map(({ id }) => id) })),
-    waitingOnYou: projectPlanWaitingOnYou(plan, items) };
+    waitingOnYou: projectPlanWaitingOnYou(plan, items, mode) };
 }
 
 /** Projects a bounded work summary with the active owner and explicit omitted dependency count. */

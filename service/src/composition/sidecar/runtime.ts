@@ -5815,6 +5815,7 @@ export async function startSidecar(
     activate: (project, sourceId, activation) => queueManagerActivation({ project, sourceMessageId: sourceId, activation }),
     actions: (project, sourceId, actions) => applyManagerJiraActions(project, sourceId, actions),
     plans: projectPlanCommands,
+    readPhaseMode,
     async afterStageSubmission(project, submitted, stageId) {
       const review = projectPlanReviews(submitted).find(candidate => candidate.stageId === stageId);
       if (!review) return undefined;
@@ -5822,7 +5823,7 @@ export async function startSidecar(
         // An ordinary submission and a replay both reconcile the original, exact review.
         if (await readPhaseMode(project.id) === "oneShot") await queueWaitSweep(project, true);
         const current = await projectPlanCommands.read(TENANT_ID, project.id);
-        if (!current) return "continuing";
+        if (!current) return "pending";
         if (!projectPlanReviews(current).some(candidate => candidate.approvalId === review.approvalId)) return current;
         const waits = projectHumanWaits({ plan: current, items: [], questions: [], journeyMode: await readPhaseMode(project.id) });
         return waits.some(wait => wait.id === review.approvalId && wait.immediate) ? "continuing" : undefined;
@@ -5831,7 +5832,7 @@ export async function startSidecar(
         await recordDiagnostic(options.diagnostics, { code: "PHASE_CONTINUATION_PENDING", severity: "warning",
           subsystem: "collaboration", stage: "projectPlan:continue", projectId: project.id, outcome: "failed",
           reasonCode: projectPlanFailureCode(error) });
-        return "continuing";
+        return "pending";
       }
     },
     // ADR-315: the Agent draws diagrams and reads them.

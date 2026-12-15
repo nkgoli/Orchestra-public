@@ -186,6 +186,29 @@ fn owner_of(projection: &Value, item: &Value) -> String {
     }
 }
 
+/// Only an immediate default for this exact approval takes it out of the human's inbox.
+fn phase_reviews_needing_you(projection: &Value) -> usize {
+    let plan = &projection["workHierarchy"]["plan"];
+    let reviews = match plan["reviews"].as_array() {
+        Some(reviews) => reviews.as_slice(),
+        None if plan["review"].is_object() => std::slice::from_ref(&plan["review"]),
+        None => return 0,
+    };
+    let Some(defaults) = projection["humanWaitDefaults"].as_array() else {
+        return reviews.len();
+    };
+    reviews
+        .iter()
+        .filter(|review| {
+            let id = text(review, "approvalId");
+            id.is_empty()
+                || !defaults.iter().any(|wait| {
+                    wait["kind"] == "review" && wait["id"] == id && wait["immediate"] == true
+                })
+        })
+        .count()
+}
+
 fn status(service: &Service, chosen: &Chosen, as_json: bool) -> Result<(), CliError> {
     let cockpit = service.cockpit(&chosen.id)?;
     let active = service.active(&chosen.id)?;
@@ -201,9 +224,7 @@ fn status(service: &Service, chosen: &Chosen, as_json: bool) -> Result<(), CliEr
         .collect();
     let plan = &projection["workHierarchy"]["plan"];
     let questions = projection["agentQuestions"].as_array().map_or(0, Vec::len);
-    let reviews = plan["reviews"]
-        .as_array()
-        .map_or(usize::from(plan["review"].is_object()), Vec::len);
+    let reviews = phase_reviews_needing_you(projection);
     let plan_change = plan["proposal"].is_object();
     let your_tasks = plan["yourTasks"].as_array().map_or(0, Vec::len);
     if as_json {
@@ -808,6 +829,28 @@ mod tests {
                 { "id": "f1", "key": "EMB-F", "level": "feature", "state": "READY", "title": "Legacy" }
             ] }
         })
+    }
+
+    #[test]
+    fn status_counts_only_phase_reviews_that_need_a_decision() {
+        let mut view = projection();
+        let routine = json!({ "approvalId": "routine" });
+        let manual = json!({ "approvalId": "manual" });
+        view["workHierarchy"]["plan"] = json!({ "review": routine });
+        assert_eq!(phase_reviews_needing_you(&view), 1);
+
+        view["humanWaitDefaults"] = json!([
+            { "kind": "review", "id": "routine", "immediate": true },
+            { "kind": "review", "id": "manual" },
+            { "kind": "takeover", "id": "manual", "immediate": true }
+        ]);
+        assert_eq!(phase_reviews_needing_you(&view), 0);
+        view["workHierarchy"]["plan"]["reviews"] = json!([routine, manual]);
+        assert_eq!(phase_reviews_needing_you(&view), 1);
+        view["humanWaitDefaults"][0]["immediate"] = json!(false);
+        assert_eq!(phase_reviews_needing_you(&view), 2);
+        view["workHierarchy"]["plan"]["reviews"] = json!([]);
+        assert_eq!(phase_reviews_needing_you(&view), 0);
     }
 
     #[test]

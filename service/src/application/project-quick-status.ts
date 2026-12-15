@@ -16,7 +16,7 @@ export interface QuickStatusInput {
   /** False while the project is paused: its Agent and subagents take no turns. */
   readonly running: boolean;
   readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "agentQuestions" | "workspaceTeam" | "managerCommunication" |
-    "agentActivity" | "startupRecovery">;
+    "agentActivity" | "startupRecovery" | "humanWaitDefaults">;
   /** The Agent's running turns, at most one per session. */
   readonly turns?: readonly QuickStatusTurn[];
   /** ADR-391/393: the Agent has a conversation with the human and a project coordination, and the status names each. */
@@ -110,9 +110,12 @@ export function renderQuickStatus(input: QuickStatusInput): StatusAnswerView {
   }
 
   const plan = projection.workHierarchy?.plan;
+  // Only the exact approval One shot handles immediately can leave the human's inbox.
+  const reviews = (plan?.reviews ?? (plan?.review === undefined ? [] : [plan.review])).filter(review =>
+    !projection.humanWaitDefaults?.some(wait => wait.kind === "review" && wait.id === review.approvalId && wait.immediate === true));
   const needsYou: StatusAnswerItem[] = [
     ...(projection.agentQuestions ?? []).map(({ question }) => ({ text: clip(`The Agent asks: “${question.trim()}”`, 600) })),
-    ...(plan?.reviews ?? (plan?.review === undefined ? [] : [plan.review])).map(review => {
+    ...reviews.map(review => {
       const phase = plan?.phases.find(({ id }) => id === review.stageId);
       return { text: clip(phase === undefined ? "A phase waits for your review." : `Phase ${phase.number} “${phase.title.trim()}” waits for your review.`, 600) };
     }),

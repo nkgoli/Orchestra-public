@@ -13,6 +13,7 @@ import {
   projectPlanRoundsSince,
   projectPlanTask,
   type ProjectPlanFiledTask,
+  type ProjectPlanStageReview,
   type ProjectPlanState,
   type ProjectPlanTask,
 } from "./project-plan.js";
@@ -46,6 +47,15 @@ export interface HumanWaitDeadline extends HumanWait {
 /** A filed Task as the waits read it: the plan's view, its takeover request and when its wait began. */
 export type HumanWaitItem = ProjectPlanFiledTask & Pick<ProjectJiraItem, "takeover" | "overlay">;
 
+/** The Manager and the decision queue must agree on who handles a submitted phase. */
+export function phaseReviewWait(plan: ProjectPlanState, review: ProjectPlanStageReview, mode?: "oneShot" | "guided"): HumanWait {
+  const wait = { kind: "review" as const, id: review.approvalId, since: review.submittedAt };
+  if (mode === undefined) return wait;
+  const stage = plan.stages.find(candidate => candidate.id === review.stageId);
+  return mode === "oneShot" && stage && isRoutinePhaseReview(stage, review)
+    ? { ...wait, immediate: true } : { ...wait, manualOnly: true };
+}
+
 /** Every request waiting on the human, in the flyout's order. A request without a valid time is left out. */
 export function projectHumanWaits(input: {
   /** Guided reviews stay in the inbox until the human decides. Other clocks are independent. */
@@ -61,13 +71,7 @@ export function projectHumanWaits(input: {
   const plan = input.plan;
   const waits: HumanWait[] = [
     // ADR-359: each phase waiting for review has its own wait.
-    ...(plan === undefined ? [] : projectPlanReviews(plan).map((review): HumanWait => {
-      const wait = { kind: "review" as const, id: review.approvalId, since: review.submittedAt };
-      if (input.journeyMode === undefined) return wait;
-      const stage = plan.stages.find(candidate => candidate.id === review.stageId);
-      return input.journeyMode === "oneShot" && stage && isRoutinePhaseReview(stage, review)
-        ? { ...wait, immediate: true } : { ...wait, manualOnly: true };
-    })),
+    ...(plan === undefined ? [] : projectPlanReviews(plan).map(review => phaseReviewWait(plan, review, input.journeyMode))),
     ...(plan?.proposal === undefined ? [] : [{ kind: "proposal" as const, id: plan.proposal.id, since: plan.proposal.proposedAt }]),
     ...input.questions.map(({ questionId, askedAt }) => ({ kind: "question" as const, id: questionId, since: askedAt })),
     ...input.items.flatMap((item) => item.takeover === undefined || item.overlay === undefined ? []

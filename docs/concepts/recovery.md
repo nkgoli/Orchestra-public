@@ -122,7 +122,7 @@ If a step is refused, nothing changes. A reset that was cut short resumes the ne
 
 ## When you don't answer
 
-**One shot** continues routine phases immediately. It waits for your review if you requested it, a check is unmet or a required step is still yours. **Guided** phase reviews always wait for you. You can give feedback as work continues.
+**One shot** continues routine phases immediately. You can [ask for a preview](../guides/plans-and-review.md#try-the-work-before-completion) and give feedback along the way. Orchestra waits if you asked it to stop, your approval is required, a check is unmet or a required step is still yours. **Guided** phase reviews always wait for you.
 
 For cards with a deadline, Orchestra records the following defaults if you don't answer in time.
 

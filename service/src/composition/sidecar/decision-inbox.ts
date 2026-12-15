@@ -1,3 +1,4 @@
+/** Summarize outstanding local decisions without starting approvals or changing project state. */
 import type { ProjectDecision, ProjectDecisionInbox, ProjectToolPermissionSummary } from "@orchestra/schemas/wire/tool-permissions";
 import { projectPlanReviews, type ProjectJiraProjection, type ProjectPlanState } from "../../domain/index.js";
 import type { AgentQuestionProjection } from "./project-room.js";
@@ -16,20 +17,22 @@ export function projectDecisionInbox(input: {
   tasks: ProjectJiraProjection["items"];
   needsYou: ReadonlySet<string>;
   permissions: readonly ProjectToolPermissionSummary[];
-  deadlines: readonly { kind: string; id: string; decidesAt: string }[];
+  deadlines: readonly { kind: string; id: string; decidesAt: string; immediate?: boolean }[];
   agentName: (id?: string) => string | undefined;
 }): ProjectDecisionInbox {
   const { projectId, paused, plan } = input;
   const items: ProjectDecision[] = [];
-  const deadlines = new Map(input.deadlines.map(wait => [wait.kind + "/" + wait.id, wait.decidesAt]));
+  const deadlines = new Map(input.deadlines.map(wait => [wait.kind + "/" + wait.id, wait]));
   function add(kind: ProjectDecision["kind"], id: string, title: string, owner?: string, permission?: ProjectToolPermissionSummary) {
-    const deadline = permission ? permission.autoApproveAt ?? permission.expiresAt : paused ? undefined : deadlines.get(kind + "/" + id);
+    const deadline = permission ? permission.autoApproveAt ?? permission.expiresAt : paused ? undefined : deadlines.get(kind + "/" + id)?.decidesAt;
     const name = owner && label(owner);
     items.push({ kind, id, title: label(title) || "Open request", ...(name ? { owner: name } : {}),
       ...(deadline ? { deadline } : {}), ...(permission && !permission.autoApproveAt ? { expires: true } : {}) });
   }
   if (plan) {
     for (const review of projectPlanReviews(plan)) {
+      // Pausing hides deadlines but leaves One shot responsible for the same approvals on resume.
+      if (deadlines.get("review/" + review.approvalId)?.immediate === true) continue;
       add("review", review.approvalId, plan.stages.find(stage => stage.id === review.stageId)?.title ?? review.summary, input.agentName());
     }
     if (plan.proposal) add("proposal", plan.proposal.id, plan.proposal.summary, input.agentName());

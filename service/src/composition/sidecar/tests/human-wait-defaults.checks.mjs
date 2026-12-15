@@ -129,31 +129,41 @@ export async function verifyContract() {
     assert.doesNotMatch(s.wakes[0].content, /No answer|minutes/u);
   });
 
-  await assertContractCase("PM-104: final build approval leaves private assets usable through Phase 8 and stops only at the final review", async () => {
-    const s = sidecar({ mode: () => "oneShot" });
-    const ops = [{ op: "setGoal", goal: "Make a playable private game",
-      guardrails: ["Use private Review for feedback on assets and the final playable aquarium."] }];
-    for (let i = 1; i <= 8; i++) ops.push({ op: "addStage", id: "step-" + i, title: "Step " + i, doneWhen: ["Playable"] });
-    ops.push({ op: "addStage", id: "final", title: "Realism and private Review", gate: "human",
-      goal: "Leave the playable build in Review for approval.", doneWhen: ["Ready in private Review"] });
-    await s.commands.edit(agent, { expectedVersion: 0, ops, idempotencyKey: "draft" });
-    const library = { assets: [{ kind: "model3d", feedback: [], revisions: [{ revision: 1, verifiedOutput: true }] }] };
-    for (let i = 0; i <= 9; i++) {
-      const plan = await s.read();
-      const stageId = i === 0 ? "phase-0" : i === 9 ? "final" : "step-" + i;
-      assert.equal(plan.activeStageId, stageId);
-      if (i >= 8) assert.equal(availableReviewAssets(library, "oneShot", plan).assets[0].oneShotRevision, 1);
-      const criteria = plan.stages[i].doneWhen.map(criterion => ({ criterion, met: true, note: "" }));
-      await s.commands.submitStage(agent, { expectedVersion: plan.version, ...plans.stageSubmission({ stageId, criteria }),
-        idempotencyKey: "submit-" + i });
-      assert.equal(await s.defaults.sweep(project, { immediateOnly: true }), i === 9 ? 0 : 1);
-    }
-    const pending = await s.read();
-    assert.equal(pending.stages[8].completion.byDefault, true);
-    assert.equal(pending.review.stageId, "final");
-    assert.equal(pending.stages[9].completion, undefined);
-    assert.equal(s.wakes.length, 9);
-  });
+  for (const mustStop of [false, true]) {
+    const scenario = mustStop ? "waits for explicit approval" : "continues through a private preview";
+    await assertContractCase("PM-104: One shot keeps private assets usable through Phase 8 and " + scenario, async () => {
+      const s = sidecar({ mode: () => "oneShot" });
+      const ops = [{ op: "setGoal", goal: "Make a playable private game",
+        guardrails: [mustStop ? "Wait for my approval before finishing." : "Offer the playable aquarium for artistic review before completion."] }];
+      for (let i = 1; i <= 8; i++) ops.push({ op: "addStage", id: "step-" + i, title: "Step " + i, doneWhen: ["Playable"] });
+      ops.push({ op: "addStage", id: "final", title: "Realism and private Review", ...(mustStop ? { gate: "human" } : {}),
+        goal: "Make the playable build available in Review.", doneWhen: ["Ready in private Review"] });
+      await s.commands.edit(agent, { expectedVersion: 0, ops, idempotencyKey: "draft" });
+      const library = { assets: [{ kind: "model3d", feedback: [], revisions: [{ revision: 1, verifiedOutput: true }] }] };
+      for (let i = 0; i <= 9; i++) {
+        const plan = await s.read();
+        const stageId = i === 0 ? "phase-0" : i === 9 ? "final" : "step-" + i;
+        assert.equal(plan.activeStageId, stageId);
+        if (i >= 8) assert.equal(availableReviewAssets(library, "oneShot", plan).assets[0].oneShotRevision, 1);
+        const criteria = plan.stages[i].doneWhen.map(criterion => ({ criterion, met: true, note: "" }));
+        await s.commands.submitStage(agent, { expectedVersion: plan.version, ...plans.stageSubmission({ stageId, criteria }),
+          idempotencyKey: "submit-" + i });
+        assert.equal(await s.defaults.sweep(project, { immediateOnly: true }), mustStop && i === 9 ? 0 : 1);
+      }
+      const result = await s.read();
+      assert.equal(result.stages[8].completion.byDefault, true);
+      if (mustStop) {
+        assert.equal(result.review.stageId, "final");
+        assert.equal(result.stages[9].completion, undefined);
+        assert.equal(s.wakes.length, 9);
+      } else {
+        assert.equal(result.review, undefined);
+        assert.equal(result.stages[9].completion.byDefault, true);
+        assert.equal(s.wakes.length, 10);
+        assert.equal(await s.defaults.sweep(project), 0);
+      }
+    });
+  }
 
   await assertContractCase("PM-104: One shot keeps explicit planning reviews, unfinished You tasks and unmet criteria open", async () => {
     for (const { label, ops, criteria } of [

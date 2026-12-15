@@ -1,5 +1,5 @@
 /** ADR-311: the shared plan as the Agent reads it: phases with status and rounds, planned and filed tasks, and what waits on whom. Derived from committed state only. */
-import { projectPlanActiveStageIds, projectPlanOpenYouTasks, projectPlanPhaseLabel, projectPlanReviews, projectPlanRoundsSince, projectPlanStagePrerequisites,
+import { phaseReviewWait, projectPlanActiveStageIds, projectPlanOpenYouTasks, projectPlanPhaseLabel, projectPlanReviews, projectPlanRoundsSince, projectPlanStagePrerequisites,
   projectPlanStageStatus, projectPlaybook, projectPlaybookCatalog, type ProjectJiraItem, type ProjectJiraWorkListItem, type ProjectJiraProjection, type ProjectPlanStage,
   type ProjectPlanState, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type AgentSessionKind } from "../domain/index.js";
 
@@ -9,8 +9,15 @@ const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)
 /** ADR-472: the same outcome rule governs both planning and direct delegation. */
 export const MANAGER_TASK_OUTCOME_GUIDANCE = "Default to one Task per outcome. One subagent implements, verifies and submits it. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task.";
 
+// Use the same rule when drafting a plan and when working from one.
+const ONE_SHOT_PLAN_GUIDANCE = "One shot: omit gate on routine stages. Never copy a default human gate from plan_read into an edit. "
+  + "A human gate without explicitReview is the default. For QA, artistic review before completion or a chance to give feedback, "
+  + "make a verified private preview available and continue automatically. Use doneWhen to check that the working result is accessible. "
+  + "Never add a You task or require a reply for optional feedback. Only if the human explicitly requires approval or a pause, "
+  + "or a binding rule requires human approval, use gate \"human\" on addStage or setGate \"human\" on an existing stage (including Phase 0). Supply the matching approvalBasis.";
+
 /** The fixed guidance that turns the plan into rounds of work. */
-export const MANAGER_PLAN_GUIDANCE = `Guided: work only the requested stage, submit it for human review or wait for the human before submitting an agent-gated stage. One shot: omit gate on routine stages. Only if the human explicitly requires approval, use gate "human" on addStage or setGate "human" on an existing stage (including Phase 0). Work independent active phases in parallel. List only required predecessors in after ([] starts right after Phase 0). ${MANAGER_TASK_OUTCOME_GUIDANCE} Before delegating, use plan_read if omitted guardrails, phases or Tasks could affect this work. File only active work with delegate_work(stageId, plus planTaskId for planned tasks). New work you file while its Tasks still run joins the current round. Have the builder test each done-when flow in Preview in the same Task and report browser checks with screenshots. For review, cite a verified single-Task static game's index.html in submit_stage artifacts. Otherwise cite 'Preview: what to play' only for the verified READY build, or exact media paths such as output/movie.mp4. If unavailable, report the gap. Screenshots of tests alone cannot satisfy delivery. File a separate test Task only if required. When a round's request ends, review it once against done-when. Combine changes in one fix Task (delegate_work with fixes) in the same round. No second review of the fix. Then file the next round or submit_stage when done-when is met or rounds run out. Add a You task (owner you, choices for options) only for required input. Resolve it before submission. In One shot, submit_stage advances routine phases immediately, including Phase 0. Report plan readiness honestly and leave approval recording to Orchestra. Explicit human approval, unmet criteria or unresolved You tasks require review. Continue only in active phases.`;
+export const MANAGER_PLAN_GUIDANCE = `Guided: work only the requested stage, submit it for human review or wait for the human before submitting an agent-gated stage. ${ONE_SHOT_PLAN_GUIDANCE} Work independent active phases in parallel. List only required predecessors in after ([] starts right after Phase 0). ${MANAGER_TASK_OUTCOME_GUIDANCE} Before delegating, use plan_read if omitted guardrails, phases or Tasks could affect this work. File only active work with delegate_work(stageId, plus planTaskId for planned tasks). New work you file while its Tasks still run joins the current round. Have the builder test each done-when flow in Preview in the same Task and report browser checks with screenshots. For review, cite a verified single-Task static game's index.html in submit_stage artifacts. Otherwise cite 'Preview: what to play' only for the verified READY build, or exact media paths such as output/movie.mp4. If unavailable, report the gap. Screenshots of tests alone cannot satisfy delivery. File a separate test Task only if required. When a round's request ends, review it once against done-when. Combine changes in one fix Task (delegate_work with fixes) in the same round. No second review of the fix. Then file the next round or submit_stage when done-when is met or rounds run out. Add a You task (owner you, choices for options) only for required input. Resolve it before submission. In One shot, submit_stage advances routine phases immediately, including Phase 0. Report plan readiness honestly and leave approval recording to Orchestra. Explicit human approval, unmet criteria or unresolved You tasks require review. Continue only in active phases.`;
 
 /** Project flow follows the latest human choice on every wake-up. Gate decisions stay with the plan. */
 export const MANAGER_FLOW_GUIDANCE = "For a new product or large goal: Mind map, Design, Plan, Code. Honor the human's latest scope and order. Use current journeyMode across turns. Keep saved work when modes switch. "
@@ -51,9 +58,10 @@ export function projectPlanOpenWork(items: readonly ProjectJiraItem[], stageId: 
 }
 
 /** What waits on the human, from the plan and its filed Tasks: a You task waits once the tasks it comes after are done. Empty when nothing does. */
-export function projectPlanWaitingOnYou(plan: ProjectPlanState, items: readonly ProjectJiraItem[]): readonly string[] {
+export function projectPlanWaitingOnYou(plan: ProjectPlanState, items: readonly ProjectJiraItem[], mode?: "oneShot" | "guided"): readonly string[] {
   return [
-    ...projectPlanReviews(plan).map(review => `Approve ${projectPlanPhaseLabel(plan, review.stageId)}, or ask for another round`),
+    ...projectPlanReviews(plan).filter(review => !phaseReviewWait(plan, review, mode).immediate)
+      .map(review => `Approve ${projectPlanPhaseLabel(plan, review.stageId)}, or ask for another round`),
     ...(plan.proposal === undefined ? [] : [`Accept or decline the change: ${plan.proposal.summary}`]),
     ...projectPlanOpenYouTasks(plan, items).map(task => task.choices === undefined ? `Your task: ${task.title}` : `Choose: ${task.title}`),
   ];
@@ -78,12 +86,12 @@ function filed(items: readonly ProjectJiraItem[], stageId: string) {
 
 /** `plan_read`: the whole plan for the Agent, bounded to one tool reply. ADR-393: the human session reads it with its own guidance. */
 export function managerPlanRead(plan: ProjectPlanState | undefined, jira: ProjectJiraProjection,
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, sessionKind?: AgentSessionKind) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, sessionKind?: AgentSessionKind, mode?: "oneShot" | "guided") {
   const human = sessionKind === "human";
   if (plan === undefined) {
     if (human) return { plan: null, guidance: `This project has no plan yet. ${MANAGER_HUMAN_PLAN_GUIDANCE}` };
     // ADR-405: the plan comes after the mind map and the designs, and builds what they show.
-    return { plan: null, guidance: `This project has no plan. When the plan step is requested or reached, draft one with plan_edit(expectedVersion 0): a goal, phases after Phase 0 Planning, and planned tasks that cite the Designs/<name> artifacts and Diagrams/<name> branches they build, usually by adapting a playbook (get_playbook). ${MANAGER_TASK_OUTCOME_GUIDANCE} Use submit_stage(phase-0) with the mind map and applicable designs unless asked for a draft only. In One shot omit gate for routine phases and continue automatically once active.` };
+    return { plan: null, guidance: `This project has no plan. When the plan step is requested or reached, draft one with plan_edit(expectedVersion 0): a goal, phases after Phase 0 Planning, and planned tasks that cite the Designs/<name> artifacts and Diagrams/<name> branches they build, usually by adapting a playbook (get_playbook). ${MANAGER_TASK_OUTCOME_GUIDANCE} Use submit_stage(phase-0) with the mind map and applicable designs unless asked for a draft only. ${ONE_SHOT_PLAN_GUIDANCE}` };
   }
   const result = {
     version: plan.version, goal: plan.goal, guardrails: plan.guardrails, accepted: plan.acceptedAt !== undefined,
@@ -99,11 +107,11 @@ export function managerPlanRead(plan: ProjectPlanState | undefined, jira: Projec
       tasks: stage.tasks, filedTasks: filed(jira.items, stage.id),
       ...(stage.completion === undefined ? {} : { completion: stage.completion }),
     })),
-    // ADR-359: every phase waiting for the human's review.
+    // Keep each submission visible while One shot handles it. Only genuine decisions go in waitingOnYou.
     ...((reviews) => reviews.length === 0 ? {} : { reviews: reviews.map(review => ({ stageId: review.stageId, submittedAt: review.submittedAt,
       summary: review.summary.slice(0, 600), criteria: review.criteria, artifacts: review.artifacts })) })(projectPlanReviews(plan)),
     ...(plan.proposal === undefined ? {} : { proposal: { id: plan.proposal.id, summary: plan.proposal.summary, ops: plan.proposal.ops } }),
-    waitingOnYou: projectPlanWaitingOnYou(plan, jira.items),
+    waitingOnYou: projectPlanWaitingOnYou(plan, jira.items, mode),
     decisions: plan.decisions.slice(-10),
     omittedDecisions: Math.max(0, plan.decisions.length - 10),
     guidance: human ? MANAGER_HUMAN_PLAN_GUIDANCE : MANAGER_PLAN_GUIDANCE,
@@ -132,13 +140,13 @@ export function managerPlaybookRead(playbookId: string | undefined, sessionKind?
   return {
     playbook: { id: playbook.id, title: playbook.title, summary: playbook.summary,
       phases: playbook.phases.map((phase, index) => ({ phase: index, id: phase.id, title: phase.title, goal: phase.goal, doneWhen: phase.doneWhen, tasks: phase.tasks })) },
-    guidance: human ? MANAGER_HUMAN_PLAN_GUIDANCE : `Start the plan with plan_edit ops [{"op":"applyPlaybook","playbookId":"${playbook.id}"}] while it holds only Phase 0 (expectedVersion 0 creates it): this copies these phases and planned tasks. In the same batch or later, adapt it to the goal with the human: set the goal, and rename, add or remove phases and tasks. ${MANAGER_TASK_OUTCOME_GUIDANCE} A playbook only plans work; it files nothing.`,
+    guidance: human ? MANAGER_HUMAN_PLAN_GUIDANCE : `Start the plan with plan_edit ops [{"op":"applyPlaybook","playbookId":"${playbook.id}"}] while it holds only Phase 0 (expectedVersion 0 creates it): this copies these phases and planned tasks. Set the goal and rename, add or remove phases and tasks as needed. In One shot adapt the template in the same edit. Keep You tasks only for decisions the human reserved or must make. Assign routine choices and tests to the team and replace optional sign-offs in doneWhen with verifiable checks. Preserve required approvals. In other modes adapt the template with the human in this edit or later. ${MANAGER_TASK_OUTCOME_GUIDANCE} A playbook only plans work. It files nothing.`,
   };
 }
 
 /** Keep active phases and constraints in view, identifying omitted rows within the plan's byte budget. */
 export function managerPlanOverview(plan: ProjectPlanState | undefined, jira: ProjectJiraProjection,
-  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS) {
+  limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, mode?: "oneShot" | "guided") {
   if (plan === undefined) return undefined;
   const blockBytes = limitAmount(limits, "agentPlanOverviewKib");
   const running = (stage: ProjectPlanStage) => {
@@ -167,7 +175,7 @@ export function managerPlanOverview(plan: ProjectPlanState | undefined, jira: Pr
     phases: plan.stages.map((candidate, index) => ({ phase: index, id: candidate.id, title: candidate.title, status: projectPlanStageStatus(plan, candidate.id),
       ...(index === 0 || candidate.after === undefined ? {} : { after: projectPlanStageAfter(plan, candidate.id) }) })),
     ...(active.length === 0 ? { finished: true } : { active }),
-    waitingOnYou: [...projectPlanWaitingOnYou(plan, jira.items)],
+    waitingOnYou: [...projectPlanWaitingOnYou(plan, jira.items, mode)],
     decisions: plan.decisions.slice(-3).map(({ at, by, text, byDefault }) => ({
       at, by, ...(byDefault ? { byDefault } : {}), text,
     })),

@@ -28,7 +28,7 @@ The scene and the five bars beside **In progress** or **Using tools** move durin
 To switch modes on **Progress**, select the other mode and read what will change. **Preview message** shows exactly what the Manager will receive in Project Chat. Confirm the switch to send it, or choose **Cancel** to keep your mode without sending anything. Existing assignments continue.
 
 - **Guided** asks the Manager to wait at the next checkpoint for your review.
-- **One shot** resumes from saved work. A routine phase already waiting for review can continue immediately. If you requested a review, a check failed or a Task needs your input, Orchestra still waits for your decision on that phase. Publishing and spending still require your approval.
+- **One shot** resumes from saved work. A routine phase already waiting for review can continue immediately. You can [ask to try the work](../guides/plans-and-review.md#try-the-work-before-completion) while the Manager continues. Orchestra still waits if you asked it to stop, your approval is required, a check failed or a Task needs your input. Publishing and spending still require your approval.
 
 ## The four steps
 
