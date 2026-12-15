@@ -1011,7 +1011,7 @@ it("UI-157/NFR-MNT-001: project-registry scenario", async () => {
       }, { before: [], after: [] });
 
     await assertUICase("NFR-REL-001/003: preserves restart status without requiring an error body and classifies interrupted reads", async () => {
-        for (const status of [401, 502, 503, 504]) {
+        for (const status of [401, 429, 500, 502, 503, 504]) {
           const client = new ProjectRegistryClient(bootstrap, async () => new Response("temporarily unavailable", { status }));
           await expect(client.load()).rejects.toMatchObject({ status, message: "PROJECT_REGISTRY_REQUEST_FAILED" });
         }

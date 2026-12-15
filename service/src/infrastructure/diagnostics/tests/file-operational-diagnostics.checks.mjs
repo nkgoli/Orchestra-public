@@ -213,8 +213,8 @@ export async function verifyContract() {
     const { diagnostics, root, close } = await fixture();
     t.after(close);
     const base = { severity: "info", projectId: "p", workItemId: "t", attemptId: "attempt-one", durationMs: 3 };
-    const codes = ["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_RESUMED_RUNTIME_ACTIVITY"];
-    for (const code of codes) await diagnostics.record({ ...base, code, stage: "arbitrary", counters: { unsupported: 35 } });
+    const codes = ["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_FIRST_VISIBLE_OUTPUT", "TASK_RESUMED_RUNTIME_ACTIVITY"];
+    for (const code of codes) await diagnostics.record({ ...base, code, assignmentGeneration: "2", stage: "arbitrary", counters: { unsupported: 35 } });
     await diagnostics.record({ ...base, code: codes[0], attemptId: undefined });
     const setup = { ...base, code: "TASK_WORKSPACE_PREPARATION_STAGE", outcome: "succeeded" };
     await diagnostics.record({ ...setup, stage: "workspacePreparation:gitMaterializeFiles",
@@ -234,8 +234,9 @@ export async function verifyContract() {
     assert.equal(records.filter(row => row.code === codes[0]).length, 1, "unpaired observations never acquire an attempt");
     assert.deepEqual(records.filter(row => row.stage).map(row => row.stage), ["workspacePreparation:gitMaterializeFiles",
       "workspacePreparation:gitPrepareDirectories", "workspacePreparation:refreshBridge"]);
-    assert.deepEqual(records[3].counters, { files: 3, batches: 1, checkoutIndexMs: 1, copyFilesMs: 1 });
-    assert.deepEqual(records[4].counters, { directories: 2, levels: 1, directoriesCreated: 2 });
+    assert.ok(records.filter(row => row.attemptId).every(row => row.assignmentGeneration === "2"));
+    assert.deepEqual(records[codes.length].counters, { files: 3, batches: 1, checkoutIndexMs: 1, copyFilesMs: 1 });
+    assert.deepEqual(records[codes.length + 1].counters, { directories: 2, levels: 1, directoriesCreated: 2 });
     assert.equal(records.at(-1).counters.firstOutputMs, 1);
     assert.equal(records.at(-1).counters.firstToolMs, 2);
   });

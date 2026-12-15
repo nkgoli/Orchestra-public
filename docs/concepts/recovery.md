@@ -6,6 +6,7 @@ Agents fail in ordinary ways. A provider rate-limits a request, a model goes sil
 
 | Situation | What happens | Limit (default) |
 | --- | --- | --- |
+| Claude Code or Muse Code stops a Task and reports a supported session or subscription reset time | Tasks on that account wait without holding an execution slot. At reset, Orchestra checks the assignment and saved work before continuing. Other accounts can keep working. | The provider sets the time. Waiting uses no retries. |
 | A Task fails to start because of a known temporary problem, before the agent runs | Orchestra tries the start again | **Task start attempts** (3) |
 | The Agent's turn stops: rate limit, silent model or lost connection | The Agent continues in a new turn that starts from the current state and the recorded receipts. The stopped turn is never replayed. | **Automatic retries of a stopped Agent turn** (3) |
 | The Agent makes a decision Orchestra can't accept, such as a malformed command | The Agent receives the exact reason and corrects it | **Corrections of an invalid Agent decision** (3) |

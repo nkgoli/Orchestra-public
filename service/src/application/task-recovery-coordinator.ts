@@ -9,7 +9,8 @@
  */
 import type { JsonObject, RegisteredProject, WorkItemState } from "../domain/index.js";
 import { subagentProfileId } from "../domain/index.js";
-import { executionFailureOf, executionFailureNeedsRuntimeReconciliation, type ManagedWorkExecutorPort, type OperationalDiagnosticEvent } from "../ports/index.js";
+import type { ProviderSessionWaits } from "./provider-session-waits.js";
+import { executionFailureOf, executionFailureProviderResetAt, executionFailureNeedsRuntimeReconciliation, type ExecutionFailure, type ManagedWorkExecutorPort, type OperationalDiagnosticEvent } from "../ports/index.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
 /** Runtime/transport losses a later readiness transition may resume; authority and workspace failures stay final. */
@@ -57,6 +58,9 @@ export interface TaskRecoveryChannel {
 
 /** Everything the coordinator reads or tells; the composition root binds these to real stores and runtimes. */
 export interface TaskRecoveryCoordinatorDependencies {
+  readonly providerWaits?: ProviderSessionWaits;
+  /** Re-read decisions and terminal notifications after a long provider wait. */
+  readonly recoveryChannel?: (projectId: string) => Promise<TaskRecoveryChannel | undefined>;
   readonly resumeReceipt?: (projectId: string, agentId: string, taskId: string, attemptId: string | undefined) => Promise<string | undefined>;
   readonly paused?: (projectId: string, agentId: string) => Promise<boolean>;
   readonly executor: () => ManagedWorkExecutorPort | undefined;
@@ -110,13 +114,14 @@ type Candidate = {
   readonly state: WorkItemState;
   readonly assignment: NonNullable<WorkItemState["assignments"][number]>;
   readonly recovery?: Awaited<ReturnType<NonNullable<ManagedWorkExecutorPort["taskRecoveryObservation"]>>>;
+  readonly quotaReceipt?: string;
 };
 
 /** Selects and resumes retained consultant attempts; one instance per sidecar. */
 export class TaskRecoveryCoordinator {
   /** Settled or running resumes by exact Task coordinate. */
   readonly #activeOwners = new Map<string, string>();
-  readonly #runs = new Map<string, { run: Promise<unknown>; resumeReceipt: string | undefined; duplicateObserved?: boolean }>();
+  readonly #runs = new Map<string, { run: Promise<unknown>; resumeReceipt: string | undefined; quotaReceipt: string | undefined; duplicateObserved?: boolean }>();
   /** Coordinates a later readiness transition may reopen. */
   readonly #readinessWaits = new Map<string, string>();
 
@@ -154,7 +159,7 @@ export class TaskRecoveryCoordinator {
       const assignment = state.assignments.findLast(value => value.active);
       if (assignment?.owner.kind !== "agent" || state.executionContract === undefined) continue;
       if (pass.eligibleAgentIds !== undefined && !pass.eligibleAgentIds.has(subagentProfileId(assignment.owner.id))) continue;
-      if (this.deps.ownerHasLiveAttempt(project.id, assignment.owner.id) || await this.deps.paused?.(project.id, assignment.owner.id)) continue;
+      if (this.deps.ownerHasLiveAttempt(project.id, assignment.owner.id)) continue;
       // An activation that never began has no interrupted execution to resume.
       // Keep its original activation/reconciliation facts with the decision owner;
       // do not turn absence of a recovery packet into a replacement-Task policy.
@@ -163,22 +168,33 @@ export class TaskRecoveryCoordinator {
       const recovery = await executor.taskRecoveryObservation?.({
         projectId: project.id, workItemId: state.id, assignmentGeneration: state.assignmentGeneration, targetAgentId: assignment.owner.id,
       });
+      // A quota refusal ends the turn, but leaves the current assignment and
+      // checkout in custody. Rebuild the shared window even if this owner is paused.
+      const reset = recovery?.status === "current" && recovery.phase === "failed" &&
+        recovery.failure?.identity.taskId === state.id && recovery.failure.identity.attemptId === recovery.attemptId
+        ? executionFailureProviderResetAt(recovery.failure) : undefined;
+      if (reset && !this.deps.providerWaits?.admits(reset)) continue;
+      if (reset) this.deps.providerWaits?.observe(project, assignment.owner.id, reset);
+      if (await this.deps.paused?.(project.id, assignment.owner.id)) continue;
       const resumeReceipt = this.deps.resumeReceipt !== undefined
         ? await this.deps.resumeReceipt(project.id, assignment.owner.id, state.id, recovery?.attemptId)
         : pass.resumeAfterPause?.has(assignment.owner.id) === true ? recovery?.attemptId : undefined;
       const resumeAfterPause = resumeReceipt !== undefined;
       const runtimeLost = recovery?.phase === "failed" && executionFailureNeedsRuntimeReconciliation(recovery.failure);
       if (execution && (execution["status"] !== "pending" || execution["executionStarted"] !== true) &&
-          !resumeAfterPause && !runtimeLost) continue;
+          !resumeAfterPause && !runtimeLost && !reset &&
+          !(recovery?.phase === "executing" && executionFailureProviderResetAt(execution["failure"] as ExecutionFailure | undefined))) continue;
+      if (reset && (state.waitKind !== "NONE" || state.reconciliationRequired)) continue;
       if (recovery !== undefined) {
         if (recovery.status !== "current" || recovery.phase !== "executing" && !(recovery.phase === "failed" &&
-          (runtimeLost ||
+          (runtimeLost || reset !== undefined ||
           taskRecoveryReasonCanWaitForReadiness(recovery.failureReasonCode, recovery.failureRetryable) ||
           resumeAfterPause && /^(?:PERSISTENT_BACKEND_)?(?:CANCELLED|AGENT_EXECUTION_PAUSED)$/u.test(recovery.failureReasonCode ?? "")))) continue;
       } else if (execution?.["executionStarted"] !== true && await executor.taskActivationState?.({
         projectId: project.id, workItemId: state.id, assignmentGeneration: state.assignmentGeneration,
       }) === "notStarted") continue;
-      candidates.push({ state, assignment, resumeReceipt, ...(recovery === undefined ? {} : { recovery }) });
+      candidates.push({ state, assignment, resumeReceipt, ...(recovery === undefined ? {} : { recovery }),
+        ...(reset && recovery ? { quotaReceipt: JSON.stringify([recovery.attemptId, reset]) } : {}) });
     }
 
     const byOwner = new Map<string, Candidate[]>();
@@ -204,7 +220,7 @@ export class TaskRecoveryCoordinator {
 
   /** Start one resume unless this coordinate already ran; its outcome settles attention or reaches the decision owner. */
   async #resume(project: RegisteredProject, channel: TaskRecoveryChannel | undefined, executor: ManagedWorkExecutorPort,
-    { state, assignment, recovery, resumeReceipt }: Candidate, afterReadiness: boolean): Promise<void> {
+    { state, assignment, recovery, resumeReceipt, quotaReceipt }: Candidate, afterReadiness: boolean): Promise<void> {
     const key = `${project.id}\0${state.id}\0${state.assignmentGeneration}`;
     if (this.#activeOwners.has(key)) return;
     const previous = this.#runs.get(key);
@@ -212,7 +228,10 @@ export class TaskRecoveryCoordinator {
       // The durable receipt is visible to every scan until the next Pause.
       // It authorizes one recovery, not another workspace copy on each scan.
       const newResume = resumeReceipt !== undefined && resumeReceipt !== previous.resumeReceipt;
-      if (!newResume && !(afterReadiness && this.#readinessWaits.has(key))) {
+      // Answering a question may hit a new limit on an already recovered assignment.
+      // Reopen only for a new failed turn or deadline, never a repeated startup scan.
+      const newLimit = quotaReceipt !== undefined && quotaReceipt !== previous.quotaReceipt;
+      if (!newResume && !newLimit && !(afterReadiness && this.#readinessWaits.has(key))) {
         if (resumeReceipt !== undefined && !previous.duplicateObserved) {
           previous.duplicateObserved = true;
           await this.deps.record({ severity: "info", code: "CURRENT_TASK_RECOVERY_DUPLICATE_SKIPPED", subsystem: "runtime",
@@ -225,6 +244,12 @@ export class TaskRecoveryCoordinator {
       this.#runs.delete(key);
     }
     const sourceId = `runtime-recovery:${state.id}:${state.version}`;
+    const defer = () => this.deps.providerWaits?.defer(project, assignment.owner.id, state.id, state.assignmentGeneration, async () => {
+      if (!await this.#isCurrent(project, sourceId, state, assignment.owner.id)) return;
+      const latest = this.deps.recoveryChannel ? await this.deps.recoveryChannel(project.id) : channel;
+      await this.queue(project, latest, { workItemIds: new Set([state.id]) });
+    });
+    if (defer()) return;
     this.#activeOwners.set(key, assignment.owner.id);
     const endpointKey = await (async () => {
       try {
@@ -241,12 +266,29 @@ export class TaskRecoveryCoordinator {
       ? { kind, committedAt: latestUpdate.committedAt } as const : undefined;
     // recover() checks isCurrent first, so authority is revalidated after any wait for a slot.
     const run = this.deps.slots.run(project.id, state.id, state.executionContract?.humanDirection === undefined ? "resume" : "immediate",
-      () => executor.recover!({ projectId: project.id, targetAgentId: assignment.owner.id,
-        workItem: state, ...(resumeReceipt !== undefined ? { resumeAfterPause: true } : {}), isCurrent: () => this.#isCurrent(project, sourceId, state, assignment.owner.id),
-        ...(terminalUpdate === undefined ? {} : { terminalUpdate }) }), endpointKey)
+      async () => {
+        if (defer()) return "providerWait" as const;
+        try {
+          return await executor.recover!({ projectId: project.id, targetAgentId: assignment.owner.id,
+            workItem: state, ...(resumeReceipt !== undefined ? { resumeAfterPause: true } : {}),
+            isCurrent: () => this.#isCurrent(project, sourceId, state, assignment.owner.id),
+            ...(terminalUpdate === undefined ? {} : { terminalUpdate }) });
+        } catch (error) {
+          const reset = executionFailureProviderResetAt(executionFailureOf(error));
+          if (reset) {
+            this.deps.providerWaits?.observe(project, assignment.owner.id, reset);
+            if (defer()) return "providerWait" as const;
+          }
+          throw error;
+        }
+      }, endpointKey)
       .then(async turn => {
         // Shutdown while queued: the retained attempt is selected again on restart.
         if (turn.status === "closed") return undefined;
+        if (turn.value === "providerWait") {
+          this.#runs.delete(key);
+          return;
+        }
         const result = turn.value;
         this.#readinessWaits.delete(key);
         await this.deps.settled(project, sourceId);
@@ -268,7 +310,7 @@ export class TaskRecoveryCoordinator {
         await this.deps.blocked({ project, state, ownerId: assignment.owner.id, sourceId, reasonCode });
       });
     void run.finally(() => { if (this.#runs.get(key)?.run === run || !this.#runs.has(key)) this.#activeOwners.delete(key); }).catch(() => undefined);
-    this.#runs.set(key, { run, resumeReceipt });
+    this.#runs.set(key, { run, resumeReceipt, quotaReceipt });
     void run.catch(() => undefined);
   }
 
@@ -277,10 +319,11 @@ export class TaskRecoveryCoordinator {
    * started, so its dependency links and their state no longer gate the resume; the dependency gate is for starting.
    */
   async #isCurrent(project: RegisteredProject, sourceId: string, state: WorkItemState, ownerId: string): Promise<boolean> {
-    if (!this.deps.projectActive(project)) return false;
+    if (!this.deps.projectActive(project) || await this.deps.paused?.(project.id, ownerId)) return false;
     const current = await this.deps.readWorkItem(project, sourceId, state.id);
     const owner = current?.assignments.findLast(value => value.active)?.owner;
     return current?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === ownerId &&
+      (current.waitKind === undefined || current.waitKind === "NONE") && !current.reconciliationRequired &&
       current.assignmentGeneration === state.assignmentGeneration &&
       current.descriptionRef === state.descriptionRef && current.titleRef === state.titleRef && current.parentId === state.parentId &&
       current.aclSnapshotId === state.aclSnapshotId &&

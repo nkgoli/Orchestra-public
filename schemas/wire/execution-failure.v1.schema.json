@@ -11,6 +11,7 @@
     "cause": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,127}$" },
     "effect": { "enum": ["notStarted", "completed", "uncertain"] },
     "recovery": { "enum": ["none", "retryTransport", "continueReporting", "retryTask", "reconcile"] },
+    "providerResetAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$" },
     "budget": {
       "type": "object", "additionalProperties": false,
       "required": ["owner", "attemptsUsed", "maximumAttempts"],

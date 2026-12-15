@@ -1298,6 +1298,8 @@ export function registerAgentBridgeRoutes(
           projectId: state.projectId,
           taskId: state.id,
           allowed: availableReferences,
+          // Report the schema field only, never the rejected ID or path.
+          onMissing: field => { reply.header("X-Orchestra-Checkpoint-Field", field); },
         });
         const subjectRevisions = mergeTaskWorkingSetReferences(
           currentReferences,
@@ -2089,6 +2091,7 @@ function taskWorkingSetSemanticPayload(
     readonly projectId: string;
     readonly taskId: string;
     readonly allowed: readonly TaskWorkingSetReference[];
+    readonly onMissing: (field: string) => void;
   },
 ): SemanticTaskWorkingSetPayload {
   const body = object(value, "TASK_WORKING_SET_PAYLOAD_INVALID");
@@ -2106,25 +2109,26 @@ function taskWorkingSetSemanticPayload(
   ]));
 
   /** Resolve a compact reference only from the current allowlist; agents cannot provide their own revision or scope metadata. */
-  const reference = (candidate: unknown): TaskWorkingSetReference => {
+  const reference = (candidate: unknown, field: string): TaskWorkingSetReference => {
     const compact = compactWorkingSetReference(candidate);
     const authorized = allowed.get(workingSetReferenceKey(compact));
     if (authorized === undefined) {
+      scope.onMissing(field);
       throw forbidden("TASK_WORKING_SET_REFERENCE_UNAUTHORIZED");
     }
     return structuredClone(authorized);
   };
 
   /** Bound each evidence/subject list before resolving every reference through the allowlist. */
-  const references = (candidate: unknown, maximum = 64) =>
-    boundedArray(candidate, maximum, "TASK_WORKING_SET_REFERENCE_INVALID")
-      .map(reference);
+  const references = (candidate: unknown, field: string) =>
+    boundedArray(candidate, 64, "TASK_WORKING_SET_REFERENCE_INVALID")
+      .map(value => reference(value, field));
   const workUnits = boundedArray(
     body["workUnits"],
     128,
     "TASK_WORKING_SET_PAYLOAD_INVALID",
     true,
-  ).map((candidate) => {
+  ).map((candidate, index) => {
     const item = object(candidate, "TASK_WORKING_SET_PAYLOAD_INVALID");
     exactKeys(item, [
       "workUnitId", "workKind", "label", "status", "subject", "evidence",
@@ -2138,13 +2142,13 @@ function taskWorkingSetSemanticPayload(
       workKind: boundedCoordinate(item["workKind"]),
       label: text(item["label"], 4_096, "TASK_WORKING_SET_PAYLOAD_INVALID"),
       status: status as "completed" | "active" | "pending" | "skipped",
-      subject: reference(item["subject"]),
-      evidence: references(item["evidence"]),
+      subject: reference(item["subject"], `workUnits[${index}].subject`),
+      evidence: references(item["evidence"], `workUnits[${index}].evidence`),
     };
   });
   const observations = boundedArray(
     body["observations"], 128, "TASK_WORKING_SET_PAYLOAD_INVALID",
-  ).map((candidate) => {
+  ).map((candidate, index) => {
     const item = object(candidate, "TASK_WORKING_SET_PAYLOAD_INVALID");
     exactKeys(item, ["observationId", "standing", "summary", "subjects", "evidence"],
       "TASK_WORKING_SET_PAYLOAD_INVALID");
@@ -2156,13 +2160,13 @@ function taskWorkingSetSemanticPayload(
       observationId: identifier(item["observationId"], "TASK_WORKING_SET_PAYLOAD_INVALID"),
       standing: item["standing"] as "observation" | "provisionalConclusion",
       summary: text(item["summary"], 4_096, "TASK_WORKING_SET_PAYLOAD_INVALID"),
-      subjects: references(item["subjects"]),
-      evidence: references(item["evidence"]),
+      subjects: references(item["subjects"], `observations[${index}].subjects`),
+      evidence: references(item["evidence"], `observations[${index}].evidence`),
     };
   });
   const verifications = boundedArray(
     body["verifications"], 128, "TASK_WORKING_SET_PAYLOAD_INVALID",
-  ).map((candidate) => {
+  ).map((candidate, index) => {
     const item = object(candidate, "TASK_WORKING_SET_PAYLOAD_INVALID");
     exactKeys(item, ["verificationId", "checkKind", "outcome", "receipt", "limitations"],
       "TASK_WORKING_SET_PAYLOAD_INVALID");
@@ -2174,7 +2178,7 @@ function taskWorkingSetSemanticPayload(
       verificationId: identifier(item["verificationId"], "TASK_WORKING_SET_PAYLOAD_INVALID"),
       checkKind: boundedCoordinate(item["checkKind"]),
       outcome: outcome as "passed" | "failed" | "inconclusive" | "notRun",
-      receipt: item["receipt"] === null ? null : reference(item["receipt"]),
+      receipt: item["receipt"] === null ? null : reference(item["receipt"], `verifications[${index}].receipt`),
       limitations: boundedArray(
         item["limitations"], 64, "TASK_WORKING_SET_PAYLOAD_INVALID",
       ).map((limitation) =>
@@ -2184,7 +2188,7 @@ function taskWorkingSetSemanticPayload(
   });
   const unresolvedItems = boundedArray(
     body["unresolvedItems"], 128, "TASK_WORKING_SET_PAYLOAD_INVALID",
-  ).map((candidate) => {
+  ).map((candidate, index) => {
     const item = object(candidate, "TASK_WORKING_SET_PAYLOAD_INVALID");
     exactKeys(item, ["unresolvedItemId", "kind", "summary", "subjects", "evidence"],
       "TASK_WORKING_SET_PAYLOAD_INVALID");
@@ -2195,13 +2199,13 @@ function taskWorkingSetSemanticPayload(
       unresolvedItemId: identifier(item["unresolvedItemId"], "TASK_WORKING_SET_PAYLOAD_INVALID"),
       kind: kind as "question" | "blocker" | "uncertainty" | "unknownSideEffect",
       summary: text(item["summary"], 4_096, "TASK_WORKING_SET_PAYLOAD_INVALID"),
-      subjects: references(item["subjects"]),
-      evidence: references(item["evidence"]),
+      subjects: references(item["subjects"], `unresolvedItems[${index}].subjects`),
+      evidence: references(item["evidence"], `unresolvedItems[${index}].evidence`),
     };
   });
   const changedResources = boundedArray(
     body["changedResources"], 128, "TASK_WORKING_SET_PAYLOAD_INVALID",
-  ).map((candidate) => {
+  ).map((candidate, index) => {
     const item = object(candidate, "TASK_WORKING_SET_PAYLOAD_INVALID");
     exactKeys(item, ["disposition", "resource"], "TASK_WORKING_SET_PAYLOAD_INVALID");
     if (item["disposition"] !== "produced" && item["disposition"] !== "changed") {
@@ -2209,7 +2213,7 @@ function taskWorkingSetSemanticPayload(
     }
     return {
       disposition: item["disposition"] as "produced" | "changed",
-      resource: reference(item["resource"]),
+      resource: reference(item["resource"], `changedResources[${index}].resource`),
     };
   });
   return {

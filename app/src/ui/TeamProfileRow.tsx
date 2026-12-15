@@ -2,20 +2,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { AgentActivityEntry } from "../core/agent-activity.js";
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
-import type { CodingAgentRuntimeKind } from "../core/project-registry.js";
 import { agentRoleLabel, TEAM_ROLE_LABELS } from "../core/project-team.js";
 import { AgentFace, FactoryIcon, runtimeModelLabel, type WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import { teamAgentStatus } from "./agent-status-presentation.js";
-import { agentRuntimeReadiness, runtimeDisplayName, runtimeReadinessReason } from "./runtime-readiness-labels.js";
+import { agentRuntimeReadiness, PROVIDER_NAMES, runtimeDisplayName, runtimeReadinessReason } from "./runtime-readiness-labels.js";
 import "./team-profile-row.css";
-
-/** Saved bindings remain identifiable before the provider supplies its display name. */
-const PROVIDER_NAMES: Record<CodingAgentRuntimeKind, string> = {
-  "codex-cli": "Codex", "claude-code-cli": "Claude Code", "github-copilot-cli": "GitHub Copilot",
-  "muse-code-cli": "Muse Code", "gemini-cli": "Gemini CLI", "qwen-code-cli": "Qwen Code",
-  "grok-build-cli": "Grok Build", "openrouter-api": "OpenRouter", "custom-api": "Custom API",
-  "nvidia-kimi-api": "NVIDIA Kimi", "ollama-local": "Ollama",
-};
 
 interface ProfileCommands {
   readonly onEdit: () => void;

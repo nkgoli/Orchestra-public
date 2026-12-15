@@ -45,5 +45,15 @@ export async function verifyOverview() {
     const recovering = { ...projection, agentActivity: { agents: [{ tasks: [{ ...item, executionPhase: "recovering" }] }] } } as unknown as ProjectCockpitProjection;
     expect(projectHealth(recovering).attention).toHaveLength(0);
     expect(projectHealth(recovering).running).toBe(0);
+
+    const limited = { ...item, executionPhase: "recovering", attention: "STALE", providerResetAt: "2026-12-15T04:00:00Z" };
+    const active = { ...item, id: "other", execution: "running" };
+    const mixed = projectHealth({ workHierarchy: { items: [item, active] }, agentActivity: { agents: [
+      { agent: { runtimeKind: "claude-code-cli" }, tasks: [limited] },
+      { agent: { runtimeKind: "codex-cli" }, tasks: [active] },
+    ] } } as unknown as ProjectCockpitProjection);
+    expect(mixed.running).toBe(1);
+    expect(mixed.attention).toHaveLength(0);
+    expect(mixed.tasks[0]).toMatchObject({ state: "waiting", task: { providerLabel: "Claude Code" } });
   }, { before: [], after: [] });
 }

@@ -832,6 +832,7 @@ export { projectReportReference } from "./project-report.js";
 
 export { taskReportNeedsWork } from "./task-self-check.js";
 
+export { MAX_PROVIDER_RESET_MS, providerSessionAccount, providerSessionResetAt } from "./provider-session-limit.js";
 export { refreshCustomProviderProfile } from "./provider-account.js";
 
 export { parseMcpConfiguration, parseMcpDiscovery, normalizeMcpUrl, validateMcpCredential, validateMcpAuthentication, mcpError } from "./mcp-connection.js";

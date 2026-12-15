@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import {
   AGENT_TASK_MANIFEST_VERSION,
   AgentBackendError,
+  providerSessionResetAt,
   type AgentCapability,
   type AgentEvent,
   type AgentReceiptBinding,
@@ -511,8 +512,11 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
       let usage: CodingAgentTurnCompletion["usage"];
       let outputLimited = false;
       let activityObserved = false;
+      let visibleOutputPending = recovered === undefined && turn.onFirstVisibleOutput !== undefined;
       let terminalNotificationAccepted = false;
       let inputDelivered = false;
+      const originalInputId = recovered?.input?.inputId ?? request.requestId;
+      let pendingResetAt: string | undefined;
       const explicitInputDelivery = this.#backend.inputDeliveryMode?.(session.sessionId) === "explicit";
       // ADR-400: a turn that sends its caller's most complete prompt restores the baseline once the runtime has that prompt.
       let baselinePending = recovered === undefined && (fresh || turn.freshPrompt === undefined);
@@ -521,14 +525,27 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
         turnDeadline,
       )) {
         eventTypes.push(event.type);
-        if (event.type === "UsageReported" && this.#originBudget && event.sessionId === session.sessionId &&
-            event.binding.tenantId === binding.tenantId && event.binding.projectId === binding.projectId &&
-            event.binding.taskId === binding.taskId && event.binding.attemptId === binding.attemptId &&
-            event.binding.workReceiptId === binding.workReceiptId) {
+        // ACP emits its reserved runtime error immediately before the matching failure.
+        // Anchor relative resets to the original observation even during reattachment.
+        const resetAt = pendingResetAt;
+        pendingResetAt = undefined;
+        if (event.type === "PublicCommentaryDelta" && event.inputId === originalInputId &&
+            event.messageId === `runtime-error:${originalInputId}` && belongsToTurn(event, session.sessionId, binding)) {
+          const timestamp = providerSessionResetAt(event.text, Date.parse(event.observedAt));
+          if (timestamp !== undefined) pendingResetAt = new Date(timestamp).toISOString();
+        }
+        // Measure receipt of public text before asynchronous projection. MessageDelta may contain private protocol output.
+        if (visibleOutputPending && (event.type === "AssistantVisibleDelta" || event.type === "PublicCommentaryDelta") &&
+            !event.replayed && event.inputId === request.requestId && belongsToTurn(event, session.sessionId, binding) &&
+            event.messageId !== `runtime-error:${event.inputId}` && event.text.trim()) {
+          visibleOutputPending = false;
+          try { turn.onFirstVisibleOutput?.(); } catch { /* Timing never controls execution. */ }
+        }
+        if (event.type === "UsageReported" && this.#originBudget && belongsToTurn(event, session.sessionId, binding)) {
           try { this.#originBudget.record(event, capability.modelId); } catch { /* Usage observation cannot replace a provider result. */ }
         }
         if (event.type === "InputDelivered") {
-          const original = event.inputId === (recovered?.input?.inputId ?? request.requestId);
+          const original = event.inputId === originalInputId;
           if (original && baselinePending) { baselinePending = false; this.#compactedSinceFullPrompt = false; }
           try { await turn.onInputDelivered?.(original ? event.receipt.causationId : event.inputId, event.delivery, event.receipt); if (original) inputDelivered = true; }
           catch { /* Retained acknowledgements can repair delivery projection after reconnect. */ }
@@ -734,7 +751,8 @@ class AgentBackendPersistentSession implements PersistentCodingAgentSession {
               { runtimeSessionId: session.sessionId },
             );
           }
-          throw backendFailure(event, timedOut);
+          throw backendFailure(event, timedOut,
+            event.inputId === originalInputId && belongsToTurn(event, session.sessionId, binding) ? resetAt : undefined);
         } else if (event.type === "TaskCompleted") {
           if (event.summaryCode === "acp-turn-output-limit") outputLimited = true;
           this.#resolveControlledShutdown({ status: "terminal" });
@@ -1079,6 +1097,14 @@ async function* boundedBackendEvents(
   }
 }
 
+/** Attribute observations only to the runtime session and exact Task attempt that produced them. */
+function belongsToTurn(event: AgentEvent, sessionId: string, binding: AgentEvent["binding"]): boolean {
+  return event.sessionId === sessionId &&
+    event.binding.tenantId === binding.tenantId && event.binding.projectId === binding.projectId &&
+    event.binding.taskId === binding.taskId && event.binding.attemptId === binding.attemptId &&
+    event.binding.workReceiptId === binding.workReceiptId;
+}
+
 /** Count visible output and tool, approval or artifact activity, excluding transport status and usage-only events. */
 function isTurnActivity(event: AgentEvent): boolean {
   switch (event.type) {
@@ -1180,14 +1206,24 @@ async function turnManifest(
 function backendFailure(
   event: Extract<AgentEvent, { readonly type: "TaskFailed" }>,
   timedOut: boolean,
+  providerResetAt?: string,
 ): PersistentCodingAgentSessionError {
+  const limited = !timedOut && providerResetAt !== undefined &&
+    ["ACP_RUNTIME_FAILURE", "PROVIDER_RATE_LIMITED", "PROVIDER_QUOTA_EXHAUSTED"].includes(event.code);
+  const cause = limited ? "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED"
+    : timedOut ? "PERSISTENT_TURN_TIMEOUT" : `PERSISTENT_BACKEND_${event.code}`;
   return new PersistentCodingAgentSessionError(
-    timedOut ? "PERSISTENT_TURN_TIMEOUT" : `PERSISTENT_BACKEND_${event.code}`,
+    cause,
     undefined,
     {
       runtimeSessionId: event.sessionId,
       ...(event.counters === undefined ? {} : { counters: event.counters }),
     },
+    undefined,
+    limited ? {
+      version: 1, cause, stage: "execution", effect: "uncertain", recovery: "reconcile",
+      identity: { sessionId: event.sessionId }, providerResetAt,
+    } : undefined,
   );
 }
 
@@ -1254,6 +1290,7 @@ function workingSetCheckpointRequest(reason: string, retry = false): string {
         ]
       : []),
     "Call checkpoint_working_set now with the bounded semantic state needed to continue this exact Task.",
+    "Prefer summary and nextAction with optional files and checks. Use structured evidence only with exact current Task references.",
     "Make checkpoint_working_set the only tool call in the next tool step; do not call a terminal or another tool concurrently, and wait for its acknowledgement before continuing.",
     "Keep unknown side effects, unresolved questions, limitations, and pending verification explicit; do not include prompts, hidden reasoning, credentials, raw tool output, or bulk source content.",
     "This checkpoint is non-terminal. After it is acknowledged, continue the current Task and still finish with exactly one typed terminal notification.",

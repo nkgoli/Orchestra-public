@@ -19,7 +19,7 @@ import {
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
-import { executionFailureOf, executionFailureRetryable } from "../../ports/index.js";
+import { executionFailureOf, executionFailureProviderResetAt, executionFailureRetryable } from "../../ports/index.js";
 import { contextWindowExceeded, providerHistoryInvalid, repeatedTaskRuntimeFailure, runtimeExecutionFailure, taskRuntimeLaunchNotStarted } from "./execution-failure.js";
 
 import type {
@@ -48,6 +48,7 @@ import {
   taskReportPath,
   type AdjustableLimitsPort,
   projectAgentBillingIdentity,
+  providerSessionAccount,
   type ProjectAgentBilling,
   type ProjectAgentReasoningEffort,
   type ProjectAgentSpeed,
@@ -657,6 +658,37 @@ export class LocalCodingAgentWorkspacePool {
     return saved?.captured && canReopenStaticPreview(saved.captured) ? saved.path : undefined;
   }
 
+  /** Promote only this project's sealed, self-contained build after its listener
+   * passed the current probe. The legacy pointer remains readable on upgrade. */
+  async saveReadyStaticPreview(projectId: string, sourceRoot: string, isCurrent: () => boolean): Promise<void> {
+    const revision = relative(await realpath(this.#revisionsPath()), sourceRoot);
+    if (!/^[a-f0-9]{64}$/u.test(revision)) throw new Error("PROJECT_OUTPUT_SEAL_INVALID");
+    if (!isCurrent()) return;
+    const saved = await this.#reviewOutputRevision([`artifact:project-output-revision:${revision}`]);
+    if (!saved?.captured || !canReopenStaticPreview(saved.captured)) return;
+    await this.#writePreviewInput("preview-input.json", projectId, revision, isCurrent);
+  }
+
+  async #writePreviewInput(
+    name: "preview-staged.json" | "preview-input.json",
+    projectId: string,
+    revision: string,
+    isCurrent?: () => boolean,
+  ): Promise<void> {
+    const head = join(this.#outputStorePath(), name);
+    const pending = `${head}.${randomUUID()}.tmp`;
+    const handle = await open(pending, "wx", 0o600);
+    try {
+      try { await handle.writeFile(JSON.stringify({ projectId, revision })); await handle.sync(); }
+      finally { await handle.close(); }
+      // The probe can be superseded while the new receipt is being flushed.
+      if (isCurrent && !isCurrent()) return;
+      await rename(pending, head);
+    } finally {
+      await rm(pending, { force: true });
+    }
+  }
+
   /** Return the legacy current-output pointer, which is separate from revision selection through the application port. */
   outputPath(): string {
     return join(this.#outputStorePath(), "current");
@@ -928,12 +960,9 @@ export class LocalCodingAgentWorkspacePool {
       finally { await file.close(); }
       await rename(temporary, receiptPath);
       if (options.forPreview === true) {
-        const head = join(this.#outputStorePath(), "preview-input.json");
-        const pending = `${head}.${randomUUID()}.tmp`;
-        const handle = await open(pending, "wx", 0o600);
-        try { await handle.writeFile(JSON.stringify({ projectId: lease.projectId, revision })); await handle.sync(); }
-        finally { await handle.close(); }
-        await rename(pending, head);
+        // Keep failed builds available to their publisher for repairs. They
+        // must not replace the last playable build the human can reopen.
+        await this.#writePreviewInput("preview-staged.json", lease.projectId, revision);
       }
     }
     if (options.preserveStaging !== true && options.forPreview !== true) {
@@ -1129,14 +1158,16 @@ export class LocalCodingAgentWorkspacePool {
   async #previewOutputRevision(projectId: string): Promise<ProjectOutputRevision | null> {
     const current = await this.#currentOutputRevision();
     if (current !== null) return current;
+    const staged = await this.#savedPreviewInput(projectId, "preview-staged.json");
+    if (staged !== null) return staged;
     const saved = await this.#savedPreviewInput(projectId);
     if (saved !== null) return saved;
     return this.#unambiguousSubmission(projectId);
   }
 
   /** Validate the project binding and recapture the exact sealed revision before reuse. */
-  async #savedPreviewInput(projectId: string): Promise<ProjectOutputRevision | null> {
-    const head = join(this.#outputStorePath(), "preview-input.json");
+  async #savedPreviewInput(projectId: string, name: "preview-staged.json" | "preview-input.json" = "preview-input.json"): Promise<ProjectOutputRevision | null> {
+    const head = join(this.#outputStorePath(), name);
     const metadata = await lstat(head).catch((error: unknown) => { if (isMissingPath(error)) return undefined; throw error; });
     if (metadata !== undefined) {
       if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 16_384) throw new Error("PROJECT_OUTPUT_SEAL_INVALID");
@@ -1449,10 +1480,13 @@ export class LocalCodingAgentWorkExecutor
       });
       return result;
     } catch (error) {
-      if (input.recovery === undefined || this.#reconnectionObserved) {
+      // A reply restored from a waiting packet starts its own turn. A confirmed
+      // provider stop on that turn must survive restart just like a warm reply.
+      const observedFailure = executionFailureOf(error);
+      if (input.recovery === undefined || this.#reconnectionObserved ||
+          input.recovery === "continuation" && executionFailureProviderResetAt(observedFailure) !== undefined) {
         const record = this.#preparedRecovery as TaskRuntimeRecoveryRecord | undefined;
         if (record !== undefined && record.phase !== "waiting" && record.assignment.attemptId === input.assignment?.attemptId) {
-          const observedFailure = executionFailureOf(error);
           const failure = observedFailure === undefined ? undefined : {
             ...observedFailure,
             identity: {
@@ -1465,6 +1499,9 @@ export class LocalCodingAgentWorkExecutor
           const repeated = failure !== undefined && repeatedTaskRuntimeFailure(previous, record, failure);
           await this.#options.workspace.saveRecovery({
             ...record, phase: "failed", updatedAt: this.#options.now(),
+            ...(executionFailureProviderResetAt(failure) === undefined ? {} : {
+              providerWaitDigest: providerWaitDigest(this.#options.profile.runtimeKind, this.#options),
+            }),
             ...(repeated ? { repeatedRuntimeFailure: true } : {}),
             ...(failure === undefined ? {} : { failure }),
           });
@@ -2125,6 +2162,22 @@ export class LocalCodingAgentWorkExecutor
     this.#options.onAttemptChanged?.(input.projectId);
     const { recovery: _recovery, assignmentDeliveredAtMs: _delivery, ...storedInput } = input;
     let firstActivityPending = activityOrigin !== undefined && Number.isFinite(activityOrigin);
+    let firstVisibleOutputPending = firstPacketForAttempt && firstActivityPending;
+    // Both observations share the dispatch clock and attempt. Invalid clock pairs are missing samples, never artificial zeroes.
+    const recordDispatch = (signal: "firstActivity" | "firstVisibleOutput") => {
+      if (activityOrigin === undefined || !Number.isSafeInteger(activityOrigin) || activityOrigin < 0) return;
+      const durationMs = Date.parse(this.#options.now()) - activityOrigin;
+      if (!Number.isSafeInteger(durationMs) || durationMs < 0) return;
+      void this.#options.diagnostics?.record({
+        severity: "info", subsystem: "runtime", stage: `executionDispatch:${signal}`, outcome: "succeeded",
+        code: signal === "firstVisibleOutput" ? "TASK_FIRST_VISIBLE_OUTPUT"
+          : continuation ? "TASK_RESUMED_RUNTIME_ACTIVITY" : "TASK_FIRST_RUNTIME_ACTIVITY",
+        projectId: input.projectId, workItemId: input.workItemId, attemptId: assignment.attemptId,
+        operationId: input.workItemId, correlationId: input.journeyId,
+        ...(taskContext.assignmentGeneration === undefined ? {} : { assignmentGeneration: String(taskContext.assignmentGeneration) }),
+        durationMs,
+      }).catch(() => undefined);
+    };
     const { assignment: _assignment, retryPredecessor: _retryPredecessor, retryPrepared: _retryPrepared, ...storedWorkspace } = lease;
     let recoveryRecord: TaskRuntimeRecoveryRecord = {
       schemaVersion: "orchestra.task-runtime-recovery.v1", projectId: input.projectId, workItemId: input.workItemId,
@@ -2209,18 +2262,16 @@ export class LocalCodingAgentWorkExecutor
             ? assignment.attemptId
             : `${input.managerResponse.sourceMessageId}:${input.managerResponse.clientRef}`,
           timeoutMs: wallClockMs,
+          onFirstVisibleOutput: () => {
+            if (!firstVisibleOutputPending) return;
+            firstVisibleOutputPending = false;
+            recordDispatch("firstVisibleOutput");
+          },
           onFirstActivity: () => {
             observeActivity();
-            if (firstActivityPending && activityOrigin !== undefined) {
+            if (firstActivityPending) {
               firstActivityPending = false;
-              void this.#options.diagnostics?.record({
-                severity: "info", code: continuation ? "TASK_RESUMED_RUNTIME_ACTIVITY" : "TASK_FIRST_RUNTIME_ACTIVITY", subsystem: "runtime",
-                stage: "executionDispatch:firstActivity", outcome: "succeeded",
-                projectId: input.projectId, workItemId: input.workItemId, attemptId: assignment.attemptId,
-                operationId: input.workItemId, correlationId: input.journeyId,
-                ...(taskContext.assignmentGeneration === undefined ? {} : { assignmentGeneration: String(taskContext.assignmentGeneration) }),
-                durationMs: Math.max(0, Date.parse(this.#options.now()) - activityOrigin),
-              }).catch(() => undefined);
+              recordDispatch("firstActivity");
             }
             this.#options.onRecovered?.(input.workItemId);
             const active = this.#activeTurn;
@@ -3044,6 +3095,12 @@ function validateBinding(
   ) {
     throw new Error("LOCAL_CODING_EXECUTION_BINDING_CHANGED");
   }
+}
+
+/** Scope a saved deadline without requiring runtime discovery during startup. */
+export function providerWaitDigest(runtimeKind: string,
+  selection: Pick<LocalCodingAgentWorkExecutorOptions, "executionBackendId" | "providerProfileId" | "billing">): string {
+  return sha256(providerSessionAccount(runtimeKind, selection));
 }
 
 /** Keep the existing v1 conversation digest identical for publication and same-attempt recovery. */

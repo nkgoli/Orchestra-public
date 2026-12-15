@@ -262,6 +262,15 @@ export async function verifyChatAgentWorkContract(): Promise<void> {
         timing: { basis: "activity", since: "2026-12-10T12:01:00Z" } })])} />));
       expect(age()).toBe("Last activity 5s ago");
       expect(container.textContent).not.toContain("Local model busy");
+      const limits = clocked([task("window", { executionPhase: "recovering", providerResetAt: "2026-12-10T12:03:05Z" })]);
+      const limited = { ...limits.agents[0]!, agent: { ...limits.agents[0]!.agent, runtimeKind: "claude-code-cli" as const } };
+      act(() => root.render(<ChatAgentWork projection={{ ...limits, agents: [limited] }} onReset={vi.fn()} agentTakeover={() => vi.fn()} />));
+      expect(spotlight()).toContain("Claude Code usage limit");
+      expect(age()).toBe("2m left");
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0]?.textContent).toContain("Automatic resume scheduled");
+      expect(container.querySelector(".chat-progress__spinner, .chat-agent-work__reset-button")).toBeNull();
+      expect(container.textContent).not.toContain("Let the Agent take over");
       act(() => root.render(<ChatAgentWork projection={clocked([])} />));
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }

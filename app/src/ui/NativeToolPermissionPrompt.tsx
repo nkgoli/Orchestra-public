@@ -50,6 +50,7 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
   const [selected, setSelected] = useState<string>();
   const [sending, setSending] = useState<string>();
   const [error, setError] = useState<string>();
+  const [retryPermission, setRetryPermission] = useState<string>();
   const [projectError, setProjectError] = useState<string>();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const answered = useRef(new Set<string>());
@@ -79,13 +80,14 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
         const grant = next?.projectApproval;
         setProjectApproval(previous => previous && grant && previous.version >= grant.version ? previous : grant);
         const visible = (next?.requests ?? EMPTY).filter(request => !answered.current.has(request.permissionId));
+        setRetryPermission(id => id && visible.some(request => request.permissionId === id) ? id : undefined);
         const approvals = next?.autoApprovals ?? NO_AUTO_APPROVALS;
         setAutoApprovals(previous => previous.length === approvals.length &&
           previous.every((approval, index) => approval.permissionId === approvals[index]?.permissionId) ? previous : approvals);
         setRequests(previous => previous.length === visible.length &&
           previous.every((request, index) => request.permissionId === visible[index]?.permissionId &&
             request.agentId === visible[index]?.agentId && request.workItemId === visible[index]?.workItemId &&
-            request.autoApproveAt === visible[index]?.autoApproveAt &&
+            request.expiresAt === visible[index]?.expiresAt && request.autoApproveAt === visible[index]?.autoApproveAt &&
             request.approveForTurn === visible[index]?.approveForTurn) ? previous : visible);
       } catch {
         if (!controller.signal.aborted && !refreshRequested) {
@@ -135,6 +137,8 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
     const controller = lifetime.current;
     if (controller === undefined || controller.signal.aborted || sending !== undefined) return;
     setSending(permissionId);
+    setRetryPermission(undefined);
+    let refresh = decision === "allowTurn" || decision === "stopAutoApproval";
     setError(undefined);
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]);
@@ -146,17 +150,22 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
         setAutoApprovals(previous => previous.filter(approval => approval.permissionId !== permissionId));
         return;
       }
+      // A stale authority check leaves the tool waiting. Re-read the list without resending the choice.
+      if (result === "stale") {
+        setRetryPermission(permissionId);
+        refresh = true;
+        return;
+      }
       answered.current.add(permissionId);
       if (answered.current.size > 128) answered.current.delete(answered.current.values().next().value!);
       setRequests(previous => previous.filter(item => item.permissionId !== permissionId));
-      if (result === "stale") setError("This request’s Task is no longer current.");
-      else if (result !== "recorded") setError("That request is no longer waiting for your decision.");
+      if (result !== "recorded") setError("That request is no longer waiting for your decision.");
     } catch {
       if (!controller.signal.aborted) setError("Orchestra couldn’t confirm your choice. Check the current request before trying again.");
     } finally {
       if (!controller.signal.aborted) {
         setSending(undefined);
-        if (decision === "allowTurn" || decision === "stopAutoApproval") void reload.current?.();
+        if (refresh) void reload.current?.();
       }
     }
   }
@@ -230,20 +239,25 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
             <button type="button" aria-label="Next permission request" onClick={() => change(1)}>›</button>
           </div>}
         </div>
-        {task !== undefined && <span className="native-tool-permission__detail">{task.title}</span>}
+        <span className="native-tool-permission__detail">Waiting Task · <strong>{task?.title ?? current.workItemId}</strong></span>
+        <span className="native-tool-permission__detail">
+          {projectGrant && (hasToolbar || activityOwner || !projectGrant.enabled) &&
+            (projectGrant.enabled ? "Project approval is on for eligible requests. " : "Project approval is off. ")}
+          Independent Tasks can continue.
+        </span>
         <span className="native-tool-permission__detail">{current.tool}</span>
         {"details" in current && <pre className="native-tool-permission__command" dir="ltr" tabIndex={0}>{current.details}</pre>}
         {"directory" in current && current.directory !== undefined &&
           <span className="native-tool-permission__detail">Working folder <code dir="ltr">{current.directory}</code></span>}
         {"command" in current && current.command !== undefined &&
           <pre className="native-tool-permission__command" dir="ltr" tabIndex={0}><code>{current.command}</code></pre>}
+        {current.permissionId === retryPermission && <p role="status">
+          Orchestra couldn’t verify this Task. Your choice wasn’t applied. Check the request and try again.
+        </p>}
         {promptError !== undefined && <p role="status">{promptError}</p>}
         <div className="action-flyout__actions">
-          <time className="native-tool-permission__detail native-tool-permission__expiry"
-            dateTime={current.autoApproveAt ?? current.expiresAt}>
-            {current.autoApproveAt === undefined ? "Expires " : "Auto-approves at "}
-            {formatCommittedInstant(current.autoApproveAt ?? current.expiresAt)}
-          </time>
+          <PermissionDeadline key={current.autoApproveAt ?? current.expiresAt}
+            at={current.autoApproveAt ?? current.expiresAt} automatic={current.autoApproveAt !== undefined} />
           <button type="button" disabled={sending !== undefined} onClick={() => void decide(current.permissionId, "deny")}>Deny</button>
           <button type="button" className={current.approveForTurn === true ? undefined : "action-flyout__primary"}
             disabled={sending !== undefined} onClick={() => void decide(current.permissionId, "allow")}>Allow once</button>
@@ -265,6 +279,37 @@ export default function NativeToolPermissionPrompt({ bootstrap, projectId, agent
       </div>}
     </section>}
   </>;
+}
+
+/** Only this label ticks. The service owns both the deadline and any decision,
+ * including when the window is hidden or the local clock disagrees. */
+function PermissionDeadline({ at, automatic }: { readonly at: string; readonly automatic: boolean }) {
+  const deadline = Date.parse(at);
+  const label = useMemo(() => formatCommittedInstant(at), [at]);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: number | undefined;
+    const tick = () => {
+      window.clearTimeout(timer);
+      if (document.visibilityState === "hidden") return;
+      const time = Date.now();
+      setNow(time);
+      if (time < deadline) timer = window.setTimeout(tick, Math.min(1_000, deadline - time));
+    };
+    tick();
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [deadline]);
+  const remaining = Math.ceil((deadline - now) / 1_000);
+  return <time className="native-tool-permission__detail native-tool-permission__expiry" dateTime={at}>
+    {automatic ? "Auto-approves at " : "Expires "}{label}
+    <span role="timer" aria-live="off"> · {remaining > 0
+      ? `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")} left`
+      : "Checking status…"}</span>
+  </time>;
 }
 
 /** Only the switch changes permission. Opening the disclosure never grants access. */

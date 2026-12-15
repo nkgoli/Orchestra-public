@@ -1,7 +1,7 @@
 /** P10STRUCTURE-01/ADR-257: the Task recovery coordinator selects one exact attempt per owner, revalidates authority, and reopens only on readiness. */
 
 import assert from "node:assert/strict";
-import { SubagentTurnSlots, TaskRecoveryCoordinator, taskRecoveryReasonCanWaitForReadiness, taskRecoveryCanWaitForReadiness } from "../../../dist/application/index.js";
+import { ProviderSessionWaits, SubagentTurnSlots, TaskRecoveryCoordinator, taskRecoveryReasonCanWaitForReadiness, taskRecoveryCanWaitForReadiness } from "../../../dist/application/index.js";
 import { ExecutionFailureError } from "../../../dist/ports/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
@@ -9,7 +9,7 @@ const project = { id: "project-1", revision: 3, team: { manager: { id: "lead" },
 
 /** A managed in-progress Task owned by `owner`. */
 function task(id, owner, extra = {}) {
-  return { id, kind: "task", lifecycle: "IN_PROGRESS", version: 4, assignmentGeneration: 1, titleRef: "t", descriptionRef: "d",
+  return { id, kind: "task", lifecycle: "IN_PROGRESS", waitKind: "NONE", version: 4, assignmentGeneration: 1, titleRef: "t", descriptionRef: "d",
     parentId: "feature-1", aclSnapshotId: "acl", links: [], classification: [], planTask: { workKind: "work" },
     executionContract: { action: "work" },
     assignments: [{ generation: 1, owner: { kind: "agent", id: owner }, responsibilityAssignmentId: "r", assignedAt: "2026-09-23T00:00:00.000Z", active: true }],
@@ -18,7 +18,7 @@ function task(id, owner, extra = {}) {
 
 /** Fakes for every port, with a controllable executor. */
 function fixture({ states, recoveryFor = () => ({ status: "current", phase: "executing", recordedAt: "2026-09-23T00:01:00.000Z", attemptId: "a" }),
-  slots = new SubagentTurnSlots(), paused = async () => false, resumeReceipt,
+  slots = new SubagentTurnSlots(), providerWaits, recoveryChannel, paused = async () => false, resumeReceipt,
   activationObservation = async () => ({ status: "pending", executionStarted: true }) }) {
   const events = { recovered: [], settled: [], blocked: [], diagnostics: [] };
   let outcome = async () => ({ status: "completed" });
@@ -28,7 +28,7 @@ function fixture({ states, recoveryFor = () => ({ status: "current", phase: "exe
     async taskRecoveryObservation({ workItemId }) { return recoveryFor(workItemId); },
   };
   const coordinator = new TaskRecoveryCoordinator({
-    executor: () => executor, paused, resumeReceipt,
+    executor: () => executor, paused, resumeReceipt, providerWaits, recoveryChannel,
     slots,
     recoveryStates: async () => states,
     isManagedActivation: () => true,
@@ -46,8 +46,210 @@ function fixture({ states, recoveryFor = () => ({ status: "current", phase: "exe
   return { coordinator, events, works, settle, run: next => { outcome = next; }, fail: (error) => { outcome = async () => { throw error; }; }, succeed: () => { outcome = async () => ({ status: "completed" }); } };
 }
 
+const resetAt = "2026-09-23T02:00:00.000Z";
+const hosted = { ...project, team: { ...project.team, consultants: [
+  { id: "worker", runtimeKind: "claude-code-cli", providerProfileId: "shared" },
+  { id: "writer", runtimeKind: "claude-code-cli", providerProfileId: "shared", executionBackendId: "acp-runtime", billing: { kind: "subscription" } },
+  { id: "api", runtimeKind: "claude-code-cli", providerProfileId: "shared", billing: { kind: "anthropicApi" } },
+  { id: "separate", runtimeKind: "claude-code-cli", providerProfileId: "other" },
+  { id: "remote", runtimeKind: "claude-code-cli", providerProfileId: "shared", executionBackendId: "remote" },
+  { id: "independent", runtimeKind: "codex-cli", providerProfileId: "shared" },
+] } };
+
+/** The persisted observation for a retained turn with an explicit provider reset. */
+function quotaObservation(taskId) {
+  const attemptId = "attempt-" + taskId;
+  const failure = { version: 1, cause: "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED", stage: "execution",
+    effect: "uncertain", recovery: "reconcile", identity: { taskId, attemptId }, providerResetAt: resetAt };
+  return { status: "current", phase: "failed", attemptId, failure, failureRetryable: false, failureReasonCode: failure.cause };
+}
+
+/** Drive the real session scheduler without changing process time or sleeping. */
+function providerClock(now = "2026-09-23T01:00:00.000Z") {
+  const timers = [], diagnostics = [], changes = [];
+  const providerWaits = new ProviderSessionWaits({ now: () => now, changed: id => changes.push(id),
+    record: async event => { diagnostics.push(event); },
+    waitUntil: at => new Promise(resolve => timers.push({ at, resolve })) });
+  return { providerWaits, diagnostics, changes, deadlines: () => timers.map(timer => timer.at),
+    async wake(at, running = true) {
+      now = at;
+      assert.equal(timers.length, 1, "one timer serves all assignments sharing the account");
+      timers.shift().resolve(running);
+      await new Promise(resolve => setImmediate(resolve));
+    } };
+}
+
 /** Run every coordinator contract. */
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-008: provider waits share a clock across projects, extend once and isolate accounts and backends", async () => {
+    const clock = providerClock();
+    const waits = clock.providerWaits;
+    const other = { ...hosted, id: "project-2" };
+    const resumed = [];
+    const worker = "worker.sub-0123456789ab";
+    const state = task("same-id", worker);
+    const defer = (p, owner, marker) => waits.defer(p, owner, state.id, 1, async () => { resumed.push(marker); });
+    for (const invalid of ["invalid", "2026-09-22T22:00:00.000Z", "2027-01-01T00:00:00.000Z"]) waits.observe(hosted, worker, invalid);
+    assert.deepEqual(clock.deadlines(), []);
+    waits.observe(hosted, worker, resetAt);
+    for (const owner of ["independent", "separate", "remote", "api"]) assert.equal(defer(hosted, owner, owner), false);
+    assert.equal(defer(hosted, worker, "obsolete"), true);
+    assert.equal(defer(hosted, worker, "latest"), true);
+    assert.equal(defer(other, "writer", "other project"), true);
+    assert.deepEqual(clock.changes, [hosted.id, other.id]);
+    assert.equal(waits.resetAt(hosted, state), resetAt);
+    assert.equal(waits.resetAt(hosted, { ...state, assignmentGeneration: 2 }), undefined);
+    assert.equal(waits.resetAt(hosted, task(state.id, "writer")), undefined);
+    const later = "2026-09-23T03:30:00.000Z";
+    waits.observe(other, "writer", later);
+    waits.observe(hosted, worker, resetAt);
+    assert.equal(waits.resetAt(hosted, state), later);
+    await clock.wake(resetAt);
+    assert.deepEqual(clock.deadlines(), [later]);
+    assert.deepEqual(resumed, []);
+    await clock.wake(later);
+    assert.deepEqual(resumed, ["latest", "other project"]);
+    assert.deepEqual(clock.deadlines(), []);
+    assert.equal(waits.resetAt(hosted, state), undefined);
+    assert.equal(defer(hosted, worker, "late"), false);
+    assert.deepEqual(clock.diagnostics.map(event => event.code),
+      ["TASK_PROVIDER_LIMIT_WAIT", "TASK_PROVIDER_LIMIT_WAIT", "TASK_PROVIDER_LIMIT_RELEASED", "TASK_PROVIDER_LIMIT_RELEASED"]);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: a later reply can enter a new quota wait on the same recovered assignment", async () => {
+    const clock = providerClock();
+    const state = task("held", "worker");
+    let recovery = { status: "current", phase: "executing", attemptId: "first" };
+    const f = fixture({ states: [state], providerWaits: clock.providerWaits, recoveryFor: () => recovery });
+    await f.coordinator.queue(hosted);
+    await f.settle();
+    assert.deepEqual(f.events.recovered, ["held"]);
+    recovery = quotaObservation("held");
+    await f.coordinator.queue(hosted);
+    await f.coordinator.queue(hosted);
+    assert.equal(clock.providerWaits.resetAt(hosted, state), resetAt);
+    await clock.wake(resetAt);
+    await f.coordinator.queue(hosted);
+    await f.settle();
+    assert.deepEqual(f.events.recovered, ["held", "held"]);
+    assert.deepEqual(f.events.blocked, []);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: startup restores a saved quota wait and rechecks the same assignment once after reset", async () => {
+    const state = task("held", "worker", { executionContract: { action: "work", stopCondition: "Keep the saved result." } });
+    const before = structuredClone(state);
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const start = clock => fixture({ states: [state], slots, providerWaits: clock.providerWaits, recoveryFor: quotaObservation,
+      activationObservation: async () => ({ status: "failed", executionStarted: true }),
+      recoveryChannel: async () => ({ messages: [{ authorId: "worker", committedAt: "2026-09-23T01:45:00.000Z",
+        consultantUpdate: { workItemId: state.id, kind: "submission" } }] }) });
+    const oldClock = providerClock();
+    const old = start(oldClock);
+    await old.coordinator.queue(hosted);
+    await oldClock.wake("2026-09-23T01:25:00.000Z", false);
+    assert.deepEqual(old.events.recovered, [], "shutdown cancels the wake without running a turn");
+    const clock = providerClock("2026-09-23T01:30:00.000Z");
+    const f = start(clock);
+    let resumed;
+    f.run(async input => { resumed = input; return undefined; });
+    for (const afterReadiness of [false, true, true]) await f.coordinator.queue(hosted, undefined, { afterReadiness });
+    assert.deepEqual(clock.deadlines(), [resetAt]);
+    assert.equal(clock.providerWaits.resetAt(hosted, state), resetAt);
+    assert.equal(f.coordinator.busyAgent(hosted.id, "worker"), false);
+    assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
+    assert.deepEqual(f.events.recovered, []);
+    await clock.wake(resetAt);
+    await f.coordinator.queue(hosted, undefined, { afterReadiness: true });
+    await f.settle();
+    assert.deepEqual(f.events.recovered, ["held"]);
+    assert.equal(resumed.current, true);
+    assert.equal(resumed.targetAgentId, "worker");
+    assert.deepEqual(resumed.workItem, before);
+    assert.deepEqual(resumed.terminalUpdate, { kind: "submission", committedAt: "2026-09-23T01:45:00.000Z" });
+    assert.deepEqual(f.events.blocked, []);
+    const expired = providerClock("2026-09-23T02:01:00.000Z");
+    const later = start(expired);
+    await later.coordinator.queue(hosted);
+    await later.settle();
+    assert.deepEqual(later.events.recovered, ["held"], "a reset that elapsed during shutdown needs no second delay");
+    assert.deepEqual(expired.deadlines(), []);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: a paused owner restores the shared limit without auto-resuming itself", async () => {
+    const clock = providerClock();
+    const states = [task("peer", "writer"), task("paused", "worker")];
+    const f = fixture({ states, providerWaits: clock.providerWaits, paused: async (_project, owner) => owner === "worker",
+      recoveryFor: id => id === "paused" ? quotaObservation(id) : { status: "current", phase: "executing", attemptId: "peer-attempt" } });
+    assert.deepEqual([...await f.coordinator.queue(hosted)], ["peer"]);
+    assert.deepEqual(f.events.recovered, []);
+    assert.equal(clock.providerWaits.resetAt(hosted, states[0]), resetAt);
+    assert.equal(clock.providerWaits.resetAt(hosted, states[1]), undefined);
+    await clock.wake(resetAt);
+    assert.deepEqual(f.events.recovered, ["peer"]);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: reset respects later pauses, ownership, submitted work and outstanding decisions", async () => {
+    for (const change of [{ paused: true }, { assignmentGeneration: 2 }, { owner: "writer" }, { lifecycle: "VERIFYING" },
+      { waitKind: "USER_INPUT" }, { reconciliationRequired: true }]) {
+      const clock = providerClock();
+      let paused = false;
+      const state = task("held", "worker");
+      const f = fixture({ states: [state], providerWaits: clock.providerWaits, paused: async () => paused, recoveryFor: quotaObservation });
+      await f.coordinator.queue(hosted);
+      paused = !!change.paused;
+      f.works.set(state.id, change.owner ? task(state.id, change.owner) : { ...state, ...change });
+      await clock.wake(resetAt);
+      assert.deepEqual(f.events.recovered, [], JSON.stringify(change));
+      assert.deepEqual(f.events.blocked, []);
+      assert.equal(clock.providerWaits.resetAt(hosted, state), undefined);
+    }
+  });
+
+  await assertContractCase("FR-RUNTIME-008: a live quota stop frees its slot and prevents a queued peer using the same account", async () => {
+    const clock = providerClock();
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const gate = Promise.withResolvers();
+    const states = [task("active", "worker"), task("peer", "writer"), task("unaffected", "independent")];
+    const f = fixture({ states, providerWaits: clock.providerWaits, slots });
+    let first = true;
+    f.run(async input => {
+      if (first) {
+        first = false;
+        await gate.promise;
+        throw new ExecutionFailureError(quotaObservation(input.workItem.id).failure);
+      }
+      return { status: "completed" };
+    });
+    try {
+      await f.coordinator.queue(hosted);
+      assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 1, queued: ["peer", "unaffected"] });
+    } finally { gate.resolve(); await f.settle(); }
+    assert.deepEqual(f.events.recovered, ["active", "unaffected"], "the waiting peer yields to independent work");
+    assert.deepEqual(f.events.blocked, []);
+    assert.deepEqual(f.events.settled, ["runtime-recovery:unaffected:4"]);
+    assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
+    assert.deepEqual(states.map(state => clock.providerWaits.resetAt(hosted, state)), [resetAt, resetAt, undefined]);
+    await clock.wake(resetAt);
+    assert.deepEqual(f.events.recovered.slice(2).sort(), ["active", "peer"]);
+    assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
+    assert.equal(f.events.settled.length, 3);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: only a matching failed attempt with an admitted reset can stop other provider work", async () => {
+    for (const patch of [{ status: "stale" }, { attemptId: "other" }, { failure: quotaObservation("wrong").failure },
+      { failure: { ...quotaObservation("held").failure, providerResetAt: undefined } },
+      { failure: { ...quotaObservation("held").failure, providerResetAt: "2027-01-01T00:00:00.000Z" } },
+      { failure: { ...quotaObservation("held").failure, budget: { attemptsUsed: 1, maximumAttempts: 1 } } }]) {
+      const clock = providerClock();
+      const f = fixture({ states: [task("held", "worker")], providerWaits: clock.providerWaits,
+        recoveryFor: id => ({ ...quotaObservation(id), ...patch }) });
+      await f.coordinator.queue(hosted);
+      await f.settle();
+      assert.deepEqual(clock.deadlines(), []);
+      assert.deepEqual(f.events.recovered, []);
+    }
+  });
+
   await assertContractCase("FR-RUNTIME-008: a recorded runtime loss reconciles one exact Task without replay permission", async () => {
     const failure = { version: 1, cause: "PERSISTENT_BACKEND_ACP_RUNTIME_HOST_EXITED", stage: "transport",
       effect: "uncertain", recovery: "reconcile", identity: { taskId: "t1", attemptId: "a" } };

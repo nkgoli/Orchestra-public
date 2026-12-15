@@ -4,6 +4,7 @@ import type {
   ProjectWorkspaceTeam,
   RegisteredProject,
 } from "../core/project-registry.js";
+import type { ExecutionFailure } from "@orchestra/schemas/wire/runtime";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import { serviceRequestFailure } from "./service-request-error.js";
 import { readResponseBytes, serviceRead } from "./service-read.js";
@@ -148,7 +149,7 @@ export class ProjectRegistryClient {
       throw new Error("PROJECT_MANAGER_RETRY_RESPONSE_INVALID");
     }
     return { retried: retried as number, status: status as "completed" | "failed" | "nothingToRetry" | "unknown",
-      ...(result["failure"] === undefined ? {} : { failure: (await import("@orchestra/schemas/wire")).parseExecutionFailure(result["failure"]) }),
+      ...(result["failure"] === undefined ? {} : { failure: (await import("@orchestra/schemas/wire/runtime")).parseExecutionFailure(result["failure"]) }),
       ...(reasonCode === undefined ? {} : { reasonCode: reasonCode as string }),
       ...(diagnosticId === undefined ? {} : { diagnosticId: diagnosticId as string }) };
   }
@@ -258,7 +259,8 @@ export class ProjectRegistryClient {
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw new Error("PROJECT_REGISTRY_TRANSPORT_FAILED", { cause: error });
     }
-    if ([401, 502, 503, 504].includes(response.status)) {
+    if ([401, 502, 503, 504].includes(response.status) ||
+      (method === "GET" && path === "/projects" && [429, 500].includes(response.status))) {
       void response.body?.cancel().catch(() => undefined);
       throw serviceRequestFailure(response, "PROJECT_REGISTRY_REQUEST_FAILED");
     }
@@ -414,4 +416,3 @@ function instant(value: unknown): string {
   }
   return result;
 }
-import type { ExecutionFailure } from "@orchestra/schemas/wire";

@@ -447,6 +447,56 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(input.commands.decideProjectPlan).not.toHaveBeenCalled();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
+  await assertUICase("UI-157: checking Chat preserves unsent feedback, its revision and its delivery state only for this grant", async () => {
+    const flow: WorkFlow = { ...flowOf({ mindMaps: 1, designs: 1, screens: 1 }), current: "design" };
+    writeJourney("p1", { status: "active", mode: "oneShot", projectKind: "game", skipped: [] });
+    const input = setup(flow);
+    const send = vi.mocked(input.commands.sendMessage).mockResolvedValueOnce(false);
+    const show = async (revision: number, authorizationGeneration = "original") => {
+      const scope = { authorizationGeneration } as NonNullable<ProjectJourneyInput["projection"]["scope"]>;
+      await act(async () => root.render(<RoutedJourney {...input} projection={{ ...setup(flow, { revision }).projection, scope }} />));
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    const note = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Feedback for the Manager"]');
+    await show(2);
+    await act(async () => button("Project progress").click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    act(() => button("Give feedback").click());
+    type(note()!, "Keep the original layout");
+    await act(async () => button("Send feedback").click());
+    expect(container.textContent).toContain("Delivery unconfirmed");
+    act(() => button("Watch me work").click());
+    expect(note()).toBeNull();
+    await show(3);
+    act(() => button("Project progress").click());
+    expect(note()?.value).toBe("Keep the original layout");
+    expect(container.textContent).toContain("Delivery unconfirmed");
+    expect(container.textContent).toContain("still refers to the original version");
+    expect(send).toHaveBeenCalledOnce();
+    let accept!: (confirmed: boolean) => void;
+    send.mockReturnValueOnce(new Promise<boolean>(resolve => { accept = resolve; }));
+    await act(async () => button("Send feedback").click());
+    act(() => button("Watch me work").click());
+    act(() => button("Project progress").click());
+    expect(note()?.readOnly).toBe(true);
+    expect(note()?.value).toBe("Keep the original layout");
+    await act(async () => accept(true));
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect(send.mock.calls[1]![0]).toContain("Designs/cozy-farm-ui · revision 2");
+    expect(note()).toBeNull();
+    act(() => button("Give feedback").click());
+    expect(note()?.value).toBe("");
+    type(note()!, "Cancel me");
+    act(() => button("Cancel").click());
+    act(() => button("Give feedback").click());
+    expect(note()?.value).toBe("");
+    type(note()!, "Private review");
+    await show(3, "replacement");
+    expect(note()).toBeNull();
+    expect(JSON.stringify(localStorage)).not.toContain("Private review");
+    expect(send).toHaveBeenCalledTimes(2);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("UI-157: One shot returns from review Chat when work resumes, without replaying the brief or the decision", async () => {
     const review = { stageId: "pond", approvalId: "approval:pond", summary: "Try the pond", artifacts: [], criteria: [] };
     const input = setup(flowOf({ plan: "accepted", phases: 2, code: "inReview" }), {

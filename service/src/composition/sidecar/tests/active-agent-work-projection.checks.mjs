@@ -186,6 +186,17 @@ export async function verifyContract() {
     assert.equal(prep.execution, undefined);
     assert.equal(prep.report, undefined);
     assert.equal(project({ pendingProgress }).timing, undefined, "lifecycle start is not preparation time");
+    const providerResetAt = "2026-12-10T13:00:00.000Z";
+    const held = { pendingProgress: [{ ...current, state: "recovering", providerResetAt }],
+      slotProgress: slot("admitted"), recoveryNeedsYou: new Set(["work-item"]), taskReports };
+    const waiting = project(held);
+    assert.equal(waiting.executionPhase, "recovering");
+    assert.equal(waiting.providerResetAt, providerResetAt);
+    assert.equal(waiting.retry, undefined);
+    assert.equal(waiting.timing, undefined);
+    assert.equal(waiting.report, undefined);
+    assert.equal(project({ ...held, paused: id => id === owner }).providerResetAt, undefined);
+    assert.equal(project(held, { assignedTo: { kind: "agent", id: previous } }).providerResetAt, undefined);
     assert.equal(project({ pendingProgress: [{ ...current, agentId: previous, state: "recovering" }] }).executionPhase, undefined);
     assert.equal(project({ paused: id => id === owner }).executionPhase, "paused");
     assert.equal(project({ paused: id => id === "agent-c1" }).executionPhase, "profilePaused");

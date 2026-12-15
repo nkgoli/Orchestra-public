@@ -542,6 +542,29 @@ export async function verifyContract() {
     assert.equal(appends[1].predecessorCheckpointId, "checkpoint:1");
   });
 
+  await assertContractCase("FR-RUNTIME-008: a refused checkpoint identifies the field and offers a safe summary without replay", async () => {
+    for (const field of ["changedResources[1].resource", "private-value", null]) {
+      let writes = 0;
+      const result = await workingSetCheckpointToolResult(semantic("unit-rejected"), {
+        base: "http://127.0.0.1:1", token: "checkpoint-reference-" + String(field),
+        async fetchImpl(url) {
+          if (url.pathname.endsWith("/working-set")) {
+            return Response.json({ taskId: "task:current", appendAuthorityHash: authorityHash(), checkpoint: null });
+          }
+          writes++;
+          return Response.json({ code: "TASK_WORKING_SET_REFERENCE_UNAUTHORIZED", message: "private-value" },
+            { status: 403, headers: field ? { "X-Orchestra-Checkpoint-Field": field } : {} });
+        },
+      });
+      assert.equal(writes, 1);
+      assert.equal(result.isError, true);
+      const advice = result.content[0].text;
+      assert.match(advice, /TASK_WORKING_SET_REFERENCE_UNAUTHORIZED.*workspace:task:current.*summary and nextAction/u);
+      assert.doesNotMatch(advice, /private-value/u);
+      assert.equal(advice.includes("changedResources[1].resource"), field === "changedResources[1].resource");
+    }
+  });
+
   await assertContractCase("P10RETRYBUDGET-01/FR-RUNTIME-008: unchanged stable checkpoint rejection is not posted or signalled for replay twice", async () => {
     let discoveries = 0;
     let appends = 0;

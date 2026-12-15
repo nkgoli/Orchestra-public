@@ -10,6 +10,7 @@ import {
   executionFailureReason,
   executionFailureRetryable,
   executionFailureNeedsRuntimeReconciliation,
+  executionFailureProviderResetAt,
   executionFailureOf,
   ManagerSessionPreparationError,
   type ProjectGitWorkspacePort,
@@ -67,6 +68,7 @@ import {
   LocalCodingAgentWorkExecutor,
   LocalCodingAgentWorkspacePool,
   providerProfileDigest,
+  providerWaitDigest,
 } from "./local-coding-agent-work-executor.js";
 import { installOrchestraAgentSkills } from "./orchestra-agent-skills.js";
 import {
@@ -165,6 +167,13 @@ interface ResolvedBinding {
   readonly agent: ProjectAgentBinding;
   readonly profile: CodingAgentProfile;
   readonly responsibility: "projectManager" | "consultant";
+}
+
+/** The retained executor pins the exact agent, runtime and team revision.
+ * Resolve this coordinate from saved state even when provider discovery is still cold. */
+function taskExecutorId(agent: ProjectAgentBinding, revision: number): string {
+  const digest = createHash("sha256").update(agent.id, "utf8").digest("hex").slice(0, 16);
+  return `executor:${agent.runtimeKind}:${digest}:project-revision:${revision}`;
 }
 
 /** Use the same model, account and billing identity for admission and launch. */
@@ -1020,6 +1029,15 @@ export class ProjectTeamCodingAgentExecutor
       }),
     } as const;
     if (generation === input.assignmentGeneration && record.assignment.agentId === input.targetAgentId) {
+      if (record.phase === "failed" && executionFailureProviderResetAt(record.failure)) {
+        // Reusing an agent ID after a team edit cannot transfer the previous
+        // provider's quota to the newly selected account or runtime.
+        const project = await this.#options.loadProject(input.projectId);
+        const agent = project && resolveTeamAgent(project.team, input.targetAgentId);
+        if (!project || project.id !== input.projectId || !agent?.runtimeKind ||
+            record.assignment.executorId !== taskExecutorId(agent, project.revision) ||
+            record.providerWaitDigest !== providerWaitDigest(agent.runtimeKind, agent)) return { status: "unknown" };
+      }
       return { status: "current", ...coordinates };
     }
     if (generation !== undefined && generation < input.assignmentGeneration) {
@@ -1400,11 +1418,21 @@ export class ProjectTeamCodingAgentExecutor
 
     const step = (value: AgentRecoveryObservation["step"], reason?: string) =>
       this.#recoveryStep(projectId, targetAgentId, workItem.id, value, reason);
+    const skip = () => {
+      this.#recovery.set(projectId, (this.#recovery.get(projectId) ?? []).filter(value => value.workItemId !== workItem.id));
+      this.#options.onAttemptChanged?.(projectId);
+      return undefined;
+    };
     step("checking");
     try {
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
       const previous = await this.#workspace(projectId).readRecovery(workItem.id);
       if (previous === undefined) throw new Error("TASK_RECOVERY_PACKET_UNAVAILABLE");
+      // A restart or manual resume during the wait needs neither a runtime nor a checkout.
+      // Newer terminal receipts still reconcile immediately and always take precedence.
+      const heldUntil = previous.phase === "failed" ? executionFailureProviderResetAt(previous.failure) : undefined;
+      if (heldUntil && Date.parse(this.#options.now()) < Date.parse(heldUntil) &&
+          (!input.terminalUpdate || input.terminalUpdate.committedAt < previous.updatedAt)) return skip();
       const taskContext = refreshManagedWorkTaskContext(previous.prepared.task, workItem);
       const executor = await this.#executor(projectId, targetAgentId, taskContext.managerTask?.remoteExecution?.executionBackendId);
       if (taskContext.managerTask?.remoteExecution !== undefined) throw new Error("TASK_RECOVERY_REMOTE_REATTACH_UNAVAILABLE");
@@ -1417,11 +1445,18 @@ export class ProjectTeamCodingAgentExecutor
       const pausedFailure = input.resumeAfterPause === true && record.phase === "failed" &&
         /^(?:PERSISTENT_BACKEND_)?(?:CANCELLED|AGENT_EXECUTION_PAUSED)$/u.test(record.failure?.cause ?? "");
       const runtimeLost = record.phase === "failed" && executionFailureNeedsRuntimeReconciliation(record.failure);
-      if (record.phase === "waiting" || record.phase === "terminal" || record.phase === "failed" && !pausedFailure && !runtimeLost ||
+      const resetAt = record.phase === "failed" ? executionFailureProviderResetAt(record.failure) : undefined;
+      const providerReady = resetAt !== undefined && Date.parse(this.#options.now()) >= Date.parse(resetAt);
+      if (providerReady && (record.failure?.identity.taskId !== workItem.id ||
+          record.failure.identity.attemptId !== record.assignment.attemptId ||
+          record.assignment.attemptId !== previous.assignment.attemptId ||
+          record.assignment.agentId !== targetAgentId || record.prepared.task.assignmentGeneration !== workItem.assignmentGeneration)) {
+        throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
+      }
+      if (record.phase === "waiting" || record.phase === "terminal" ||
+          record.phase === "failed" && !pausedFailure && !runtimeLost && !providerReady ||
           input.terminalUpdate !== undefined && input.terminalUpdate.committedAt >= record.updatedAt) {
-        this.#recovery.set(projectId, (this.#recovery.get(projectId) ?? []).filter(value => value.workItemId !== taskContext.workItemId));
-        this.#options.onAttemptChanged?.(projectId);
-        return undefined;
+        return skip();
       }
       const refreshed = await this.#options.refreshTaskContext?.(taskContext, targetAgentId) ?? taskContext;
       const restoredInput = { ...record.input, taskContext: refreshed, assignment: record.assignment };
@@ -1439,22 +1474,31 @@ export class ProjectTeamCodingAgentExecutor
         }
       }
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
-      if (pausedFailure && !(record.failure?.cause === "AGENT_EXECUTION_PAUSED" && record.failure.effect === "notStarted" &&
+      if (providerReady || pausedFailure && !(record.failure?.cause === "AGENT_EXECUTION_PAUSED" && record.failure.effect === "notStarted" &&
           record.prepared.clientTurnId === record.assignment.attemptId && record.firstActivityAt === undefined && record.lastActivityAt === undefined)) {
         if (this.#options.processOwnership === undefined) throw new Error("ACP_PROCESS_OWNERSHIP_UNAVAILABLE");
         step("stopping");
         await this.#options.processOwnership.quiesce(record.assignment.attemptId);
+        if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
       }
       step("copying");
       const assignment = await this.#workspace(projectId).copyRecoveryLease(record, this.#options.diagnostics);
       step("restoring");
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
       step("resuming");
+      // A provider stop is terminal. Keep the checkout, history and outstanding tool
+      // receipts, but give the new attempt a new turn ID and never redeliver an answer.
+      if (providerReady) {
+        const { managerResponse: _priorResponse, ...freshInput } = restoredInput;
+        return await this.execute({ ...freshInput, assignment });
+      }
       return await this.execute({ ...restoredInput, assignment });
     } catch (error) {
       const code = error instanceof Error && /^[A-Z][A-Z0-9_]{0,96}$/u.test(error.message)
         ? error.message : "TASK_RECOVERY_FAILED";
-      step("blocked", code);
+      // The scheduled provider wait is the visible state until the next wake.
+      if (executionFailureProviderResetAt(executionFailureOf(error))) skip();
+      else step("blocked", code);
       throw error;
     }
   }
@@ -1736,7 +1780,7 @@ export class ProjectTeamCodingAgentExecutor
         this.#restorePendingConsultantAttempt(claimed.map(([key, attention]) => [key, {
           ...attention, execution: { ...attention.execution, recovery: "continuation" },
         }] as const));
-      } else {
+      } else if (!executionFailureProviderResetAt(executionFailureOf(error))) {
         const reasonCode = error instanceof Error && /^[A-Z][A-Z0-9_]{0,96}$/u.test(error.message)
           ? error.message : "TASK_CONTINUATION_FAILED";
         this.#recoveryStep(input.projectId, input.targetAgentId, input.workItemId, "blocked", reasonCode);
@@ -1846,6 +1890,11 @@ export class ProjectTeamCodingAgentExecutor
   /** Resolve a previously sealed project Preview without changing the current Output. */
   savedStaticPreviewRoot(projectId: string): Promise<string | undefined> {
     return this.#workspace(projectId).savedStaticPreviewRoot(projectId);
+  }
+
+  /** Record the sealed project build that passed the current Preview probe, without selecting Output. */
+  saveReadyStaticPreview(projectId: string, sourceRoot: string, isCurrent: () => boolean): Promise<void> {
+    return this.#workspace(projectId).saveReadyStaticPreview(projectId, sourceRoot, isCurrent);
   }
 
   /** Expose the legacy current-output pointer’s revision when still present. */
@@ -2320,10 +2369,6 @@ export class ProjectTeamCodingAgentExecutor
     const executionBackendId = executionBackendIdOverride ??
       binding.agent.executionBackendId;
     const workspace = this.#workspace(projectId);
-    const digest = createHash("sha256")
-      .update(binding.agent.id, "utf8")
-      .digest("hex")
-      .slice(0, 16);
     const executorKey = [
       projectId,
       String(binding.projectRevision),
@@ -2381,9 +2426,7 @@ export class ProjectTeamCodingAgentExecutor
       ...(binding.agent.billing === undefined ? {} : { billing: binding.agent.billing }),
       experimentalContextManagement: binding.agent.experimentalContextManagement === true,
       lineageId: `lineage:project-agent:${binding.agent.id}`,
-      executorId:
-        `executor:${binding.profile.runtimeKind}:${digest}:` +
-        `project-revision:${binding.projectRevision}`,
+      executorId: taskExecutorId(binding.agent, binding.projectRevision),
       parentEnvironment: this.#options.parentEnvironment,
       now: this.#options.now,
       ...(this.#options.diagnostics === undefined

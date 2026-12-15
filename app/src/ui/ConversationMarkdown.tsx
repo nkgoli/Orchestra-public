@@ -120,7 +120,6 @@ export function ConversationMarkdown({
   onOpenSavedFile,
   whole = false,
 }: ConversationMarkdownProps) {
-  const bounded = useMemo(() => boundSource(source), [source]);
   const openers = useRef({ onOpenLink, onOpenDesign, onOpenArtifact, onOpenSavedFile });
   // Navigation callbacks can change on every composer render. Publish only committed
   // capabilities while keeping unchanged Markdown outside that render path.
@@ -132,6 +131,20 @@ export function ConversationMarkdown({
   const openDesign = useCallback((name: string) => openers.current.onOpenDesign?.(name), []);
   const openArtifact = useCallback((artifact: ProjectArtifactCitation) => openers.current.onOpenArtifact?.(artifact), []);
   const openSavedFile = useCallback((reference: string) => openers.current.onOpenSavedFile?.(reference), []);
+  return <MessageContent
+    source={source}
+    whole={whole}
+    onOpenLink={onOpenLink === undefined ? undefined : openLink}
+    onOpenDesign={onOpenDesign === undefined ? undefined : openDesign}
+    onOpenArtifact={onOpenArtifact === undefined ? undefined : openArtifact}
+    onOpenSavedFile={onOpenSavedFile === undefined ? undefined : openSavedFile}
+  />;
+}
+
+/** Keep disclosure, copy controls and parsed content together when only the surrounding transcript refreshes.
+ * Replacing a handler updates its committed target above. Adding or revoking a capability still changes these props. */
+const MessageContent = memo(function MessageContent({ source, whole, ...navigation }: ConversationMarkdownProps) {
+  const bounded = useMemo(() => boundSource(source), [source]);
   const body = (visibleSource: string, preview: boolean) => <Suspense
     fallback={
       <p className="conversation-markdown__fallback">{visibleSource}</p>
@@ -140,10 +153,7 @@ export function ConversationMarkdown({
     <MarkdownBody
       key={visibleSource}
       source={visibleSource}
-      onOpenLink={onOpenLink === undefined ? undefined : openLink}
-      {...(onOpenDesign === undefined ? {} : { onOpenDesign: openDesign })}
-      {...(onOpenArtifact === undefined ? {} : { onOpenArtifact: openArtifact })}
-      {...(onOpenSavedFile === undefined ? {} : { onOpenSavedFile: openSavedFile })}
+      {...navigation}
       preview={preview}
     />
   </Suspense>;
@@ -172,7 +182,7 @@ export function ConversationMarkdown({
       <CopyTextButton text={source} />
     </div>
   );
-}
+});
 
 /** Callback-free renderers retain their identity when navigation capabilities change. */
 const STATIC_COMPONENTS: Components = {

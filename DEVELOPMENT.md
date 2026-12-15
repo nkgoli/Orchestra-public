@@ -91,6 +91,12 @@ Each round creates fresh readers for both builds and alternates which runs first
 
 For a live start, inspect the stage counters on `PROJECT_STARTUP_RECONCILIATION_COMPLETED` and `PROJECT_ACTIVATION_ATTENTION_RELEASED`. The latter includes time spent waiting for recovery, so the durations can overlap. Follow a Task attempt through `TASK_WORKSPACE_PREPARATION_STAGE` and `PERSISTENT_BACKEND_START_FINISHED` to distinguish receipt checks, context preparation, bridge setup and provider session startup. A reused session may have no new preparation timings.
 
+### Measure chat while updates arrive
+
+With the local browser pack prepared, run `npm.cmd run benchmark:chat`. This builds the chat interface in memory and runs it in an offline Chromium session with 200 generated messages. It never opens the desktop or connects to a project. The benchmark alternates typing alone and typing with a transcript refresh. After two warmups it reports 60 samples of each, then checks a 40-key burst for lost input.
+
+Compare medians and 95th percentiles on the same machine. The commit time measures input through the updated transcript reaching the page. The frame estimate includes the wait for the browser’s next animation frame and timer. It cannot measure when pixels reach the display.
+
 ### Measure parallel checks and turn waits
 
 Use the saved build above as the serial baseline. Set `$repo` to a local repository. The benchmark pins its current commit, runs three fixed read-only Git inspections in both builds, alternates the order for ten pairs and checks the full output hashes. It measures the check runner and Git processes. It excludes checkout creation, the native command wrapper, project builds and model calls.

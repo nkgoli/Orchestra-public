@@ -1,12 +1,25 @@
-/** Configure the loopback development app, packaged PDF support assets and DOM-based UI tests. */
+/** Configure the loopback development app, packaged PDF and grammar assets and DOM-based UI tests. */
 
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 export default defineConfig({
   plugins: [react(), {
+    name: "packaged-emacs-lisp-grammar",
+    apply: "build",
+    enforce: "pre",
+    // The pinned, self-contained grammar is a large JSON string in a JS module.
+    // Keep the lazy import, but ship the tables as compressed data for WebView2.
+    async load(id) {
+      if (!id.endsWith("/@shikijs/langs/dist/emacs-lisp.mjs")) return;
+      const { default: grammar } = await import("@shikijs/langs/emacs-lisp");
+      const ref = this.emitFile({ type: "asset", name: "emacs-lisp.json.gz", source: gzipSync(JSON.stringify(grammar)) });
+      return `export default import.meta.ROLLUP_FILE_URL_${ref};`;
+    },
+  }, {
     name: "packaged-pdf-support-assets",
 
     /** Serve only enumerated local PDF.js support files under the development asset prefix. */

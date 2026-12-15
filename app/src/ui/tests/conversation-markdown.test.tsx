@@ -3,6 +3,7 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
 import { ConversationMarkdown } from "../ConversationMarkdown.js";
+import * as disclosureView from "../ExpandableText.js";
 import { conversationArtifactLink, parseSavedFileReference } from "../conversation-artifact-link.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 // P10DIFFTEST-01/UI-121/123/157: real parser dependencies are test setup, not
@@ -139,7 +140,10 @@ it("UI-157/NFR-MNT-001: conversation-markdown scenario", async () => {
         await act(async () => { await vi.dynamicImportSettled(); });
       };
       try {
+        const disclosures = vi.spyOn(disclosureView, "ExpandableText");
         await show(false, firstLink, firstDesign, firstArtifact, firstSavedFile);
+        expect(disclosures).toHaveBeenCalled();
+        disclosures.mockClear();
         const first = container.querySelector<HTMLElement>(".conversation-markdown")!;
         const disclosure = first.querySelector<HTMLButtonElement>(".expandable-text__toggle")!;
         act(() => disclosure.click());
@@ -155,6 +159,7 @@ it("UI-157/NFR-MNT-001: conversation-markdown scenario", async () => {
 
         await show(true, nextLink, nextDesign, nextArtifact, nextSavedFile);
         expect(markdownParses.sources).toHaveLength(parsed);
+        expect(disclosures).not.toHaveBeenCalled();
         expect(first.querySelector(".conversation-markdown__code-toolbar button")).toBe(copy);
         expect(first.querySelector('button[title="https://example.test/evidence"]')).toBe(link);
         expect(first.querySelector('button[title="Open Designs/emberfall in Design mode"]')).toBe(design);
@@ -196,8 +201,11 @@ it("UI-157/NFR-MNT-001: conversation-markdown scenario", async () => {
         expect(restoredArtifact).toHaveBeenCalledExactlyOnceWith({ id: "report:memory:demo" });
         expect(restoredSavedFile).toHaveBeenCalledExactlyOnceWith("C:/retained/evidence/REPORT.md");
         const beforeSourceChange = markdownParses.sources.length;
+        disclosures.mockClear();
         await show(false, restoredLink, restoredDesign, restoredArtifact, restoredSavedFile, [sources[0]!, "**Changed second message**", sources[2]!]);
         expect(markdownParses.sources).toHaveLength(beforeSourceChange + 1);
+        expect(disclosures).toHaveBeenCalledOnce();
+        expect(disclosures.mock.calls[0]?.[0].source).toBe("**Changed second message**");
         expect(container.querySelectorAll(".conversation-markdown")[1]?.textContent).toContain("Changed second message");
         expect(first.querySelector(".conversation-markdown__code-toolbar button")).toBe(copy);
         expect(disclosure.getAttribute("aria-expanded")).toBe("true");

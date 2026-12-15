@@ -468,6 +468,53 @@ export async function verifyContract() {
     assert.equal(globalRefreshes, 0); await unsupported.runtime.close();
   });
 
+  await assertContractCase("FR-RUNTIME-008: a timed-out CLI update cannot block a new refresh or publish a late route", async () => {
+    for (const slowStep of ["discovery", "admission"]) {
+      const kind = "codex-cli";
+      const profile = version => ({ runtimeKind: kind, program: "fixture", target: { packageOrBinaryVersion: version } });
+      const timers = [], builds = [], closed = [];
+      const late = Promise.withResolvers(), started = Promise.withResolvers();
+      let probes = 0;
+      const deferred = createDeferredInstalledAcpAgentRuntime([observation(kind, kind, "notInstalled")], {
+        scheduleTimeout: expire => { timers.push(expire); return () => {}; },
+        installedUpdates: { async observe() {
+          if (++probes !== 1) return profile("latest");
+          if (slowStep === "discovery") { started.resolve(); await late.promise; }
+          return profile("expired");
+        } },
+        async selectedRuntime(key, selected = profile("original")) {
+          const version = selected.target.packageOrBinaryVersion;
+          builds.push(version);
+          if (version === "expired") { started.resolve(); await late.promise; }
+          return { backendId: "acp-runtime", readiness: { snapshot: () => [observation(key, key, "available")] },
+            profile: () => selected, sessions: { open: () => ({ version }) }, async close() { closed.push(version); } };
+        },
+      });
+      const { runtime } = deferred;
+      try {
+        await runtime.readiness.ensureReady(kind);
+        const held = runtime.sessions.open({ profile: runtime.profile(kind) });
+        const timedOut = assert.rejects(runtime.readiness.refreshKind(kind), /PROJECT_RUNTIME_STARTUP_TIMEOUT/);
+        await started.promise;
+        timers.at(-1)();
+        await timedOut;
+        const retry = runtime.readiness.refreshKind(kind);
+        await new Promise(setImmediate);
+        assert.equal(probes, 2, "a retry starts fresh even before the expired probe settles");
+        await retry;
+        late.resolve();
+        await new Promise(setImmediate);
+        assert.equal(runtime.profile(kind).target.packageOrBinaryVersion, "latest");
+        assert.equal(held.version, "original");
+        assert.deepEqual(builds, slowStep === "discovery" ? ["original", "latest"] : ["original", "expired", "latest"]);
+        assert.deepEqual(closed, slowStep === "discovery" ? [] : ["expired"], "only the late candidate is disposable");
+      } finally {
+        late.resolve();
+        await runtime.close();
+      }
+    }
+  });
+
   await assertContractCase("P10RETRYAUTHREFRESH-01/FR-RUNTIME-008: scoped retries bound a previously timed-out startup and never detach or respawn after expiry", async () => {
     for (const stop of ["deadline", "close"]) {
       const timers = []; let finishStartup; let launches = 0; let closes = 0;

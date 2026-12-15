@@ -1,6 +1,7 @@
 /** Checks bundled grammar and alias coverage with exact source preservation and rejects arbitrary module identifiers. */
 
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import { gzipSync } from "node:zlib";
 import { highlightSource } from "../source-highlighter.js";
 import { languageNames, languageAliasNames } from "@shikijs/langs";
 import type { LanguageRegistration } from "@shikijs/core";
@@ -47,6 +48,34 @@ it("UI-157/NFR-MNT-001: source-highlighter scenario", async () => {
         expect(reconstructed).toBe(source);
         expect(new Set(lines.flat().map(({ color }) => color)).size).toBeGreaterThan(1);
       }, { before: [], after: [] });
+
+    await assertUICase("UI-159/160: the packaged Emacs grammar loads locally on demand, retries and shares one alias cache", async () => {
+      const { default: grammar } = await import("@shikijs/langs/emacs-lisp");
+      const asset = new URL("/assets/emacs-lisp.json-fixture.gz", location.href).href;
+      const packed = Uint8Array.from(gzipSync(JSON.stringify(grammar)));
+      const read = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 }))
+        .mockResolvedValueOnce(new Response(packed));
+      // Vite's production plugin replaces this specific grammar module with the asset URL.
+      vi.doMock("@shikijs/langs/emacs-lisp", () => ({ default: asset }));
+      vi.stubGlobal("fetch", read);
+      try {
+        expect(sourceLanguageForPath("sample.el")).toBe("emacs-lisp");
+        expect(read).not.toHaveBeenCalled();
+        const source = "(defun answer () 42)";
+        await expect(highlightSource(source, "elisp")).rejects.toThrow("SOURCE_HIGHLIGHT_GRAMMAR_UNAVAILABLE");
+        const [first, second] = await Promise.all([highlightSource(source, "emacs-lisp"), highlightSource(source, "elisp")]);
+        // Token boundaries can vary on cold regex compilation. Both calls must preserve and color the source.
+        for (const lines of [first, second]) {
+          expect(lines.flat().map(token => token.content).join("")).toBe(source);
+          expect(new Set(lines.flat().map(token => token.color)).size).toBeGreaterThan(1);
+        }
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(read).toHaveBeenCalledWith(asset, { mode: "same-origin", credentials: "omit", redirect: "error" });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.doUnmock("@shikijs/langs/emacs-lisp");
+      }
+    }, { before: [], after: [] });
 
     await assertUICase("UI-159/160: every bundled grammar and alias is reachable with exact source preservation", async () => {
       expect(languageNames).toHaveLength(253);

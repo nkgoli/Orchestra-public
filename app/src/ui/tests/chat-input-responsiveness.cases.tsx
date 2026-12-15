@@ -6,6 +6,7 @@ import type { MessageEntry } from "../../core/chat-activity.js";
 import type { AgentMention } from "../../core/human-chat-command.js";
 import { assertUICase } from "../../tests/scenario-case.js";
 import { FactoryWorkspaceChat } from "../FactoryWorkspaceChat.js";
+import * as timestamps from "../committed-instant.js";
 import type { WorkspaceAgent } from "../FactoryWorkspaceShared.js";
 import { useHumanChatComposer } from "../use-human-chat-composer.js";
 
@@ -76,6 +77,7 @@ function fixture(initialEntries: readonly MessageEntry[], nativeSizing = false) 
       after: [() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals(); }],
     },
     render, sendMessage, clear,
+    queueTranscript: (entries: readonly MessageEntry[]) => root.render(<WorkspaceLike entries={entries} />),
     input: () => container.querySelector<HTMLTextAreaElement>("#manager-message")!,
     composer: () => composer,
     text: () => container.textContent,
@@ -108,7 +110,57 @@ export async function verifyChatInputResponsivenessContract(): Promise<void> {
     expect(performance.sendMessage).not.toHaveBeenCalled();
     expect(measure).not.toHaveBeenCalled();
     expect(input.style.height).toBe("");
+    const formatted = vi.spyOn(timestamps, "formatCommittedInstant");
+    try {
+      const changedAt = "2026-11-01T12:30:00.000Z";
+      const refreshed = entries.map((entry, index) => ({ ...entry, ...(index === 19 ? { committedAt: changedAt } : {}) }));
+      await performance.render(refreshed);
+      expect(formatted).toHaveBeenCalledExactlyOnceWith(changedAt);
+    } finally {
+      formatted.mockRestore();
+    }
   }, performance.hooks);
+
+  const streaming = fixture(entries, true);
+  await assertUICase("NFR-PERF-001/UI-169: concurrent live transcript refreshes preserve typing, focus and the caret", () => {
+    const input = streaming.input();
+    input.focus();
+    const measure = process.env["ORCHESTRA_MEASURE_CHAT"] === "1";
+    const samples = measure ? 60 : 8;
+    const edits: number[] = [], updates: number[] = [];
+    let transcript = entries;
+    let value = "";
+    // jsdom has no paint pipeline. Measure input dispatch through React's DOM commit, including
+    // a new 200-message snapshot in every other edit. No wall-clock threshold gates a test.
+    for (let index = 0; index < samples + 2; index++) {
+      const next = [...transcript.slice(1), savedMessage(200 + index)];
+      for (const refreshed of [false, true]) {
+        value += refreshed ? "b" : "a";
+        const before = globalThis.performance.now();
+        act(() => {
+          if (refreshed) streaming.queueTranscript(next);
+          inputText(input, value);
+        });
+        if (index >= 2) (refreshed ? updates : edits).push(globalThis.performance.now() - before);
+        expect(streaming.input()).toBe(input);
+        expect(document.activeElement).toBe(input);
+        expect(input.selectionStart).toBe(value.length);
+        expect(streaming.composer().draft).toBe(value);
+      }
+      transcript = next;
+      expect(streaming.text()).toContain(`Saved conversation message ${200 + index}.`);
+    }
+    expect(streaming.sendMessage).not.toHaveBeenCalled();
+    if (measure) {
+      const summary = (times: number[]) => {
+        const sorted = times.toSorted((a, b) => a - b);
+        const percentile = (p: number) => Number(sorted[Math.ceil(sorted.length * p) - 1]!.toFixed(2));
+        return { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1) };
+      };
+      console.info("Chat input to React commit (jsdom, ms)", { samples, entries: entries.length,
+        typing: summary(edits), typingWithRefresh: summary(updates) });
+    }
+  }, streaming.hooks, 15_000);
 
   const legacy = fixture([]);
   await assertUICase("UI-169: older WebViews can still grow, scroll and shrink a multiline draft", async () => {

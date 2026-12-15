@@ -24,6 +24,7 @@ export * from "./task-activation-owner.js";
 export * from "./human-command-owner.js";
 export * from "./consultant-response-owner.js";
 export * from "./subagent-turn-slots.js";
+export { ProviderSessionWaits } from "./provider-session-waits.js";
 export * from "./task-helpers.js";
 export { readTaskExecution } from "./task-execution-projection.js";
 export * from "./project-settlement-queue.js";

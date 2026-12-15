@@ -7,7 +7,7 @@ ChatHistoryPage
 } from "../core/chat-activity.js";
 import { validateGitChangeReferences } from "@orchestra/schemas/wire/records";
 import type { ConnectionBootstrap } from "../shell/ports.js";
-import { COCKPIT_SECTIONS, COCKPIT_HISTORY_VIEWS, parseCockpitViews, type CockpitDetailView } from "@orchestra/schemas/wire/views";
+import { COCKPIT_SECTIONS, COCKPIT_HISTORY_VIEWS, parseCockpitViews, parseCockpitSnapshot, type CockpitDetailView } from "@orchestra/schemas/wire/views";
 import { isRetryableServiceReadFailure, serviceRequestFailure, type ServiceRequestError } from "./service-request-error.js";
 import { readResponseBytes, serviceRead } from "./service-read.js";
 
@@ -258,7 +258,6 @@ export class LiveCockpitClient {
     });
     const envelope = object(value, "COCKPIT_PROJECTION_INVALID");
     positiveInteger(envelope["version"], "COCKPIT_PROJECTION_INVALID");
-    const { parseCockpitProjection } = await import("@orchestra/schemas/wire");
     signal.throwIfAborted();
     const raw = object(envelope["projection"], "COCKPIT_PROJECTION_INVALID");
     const scope = JSON.stringify(raw["scope"]);
@@ -281,7 +280,7 @@ export class LiveCockpitClient {
       }
     }
     // Revalidate the complete result including references across changed and retained sections.
-    const projection = parseCockpitProjection(raw);
+    const projection = await parseCockpitSnapshot(raw, signal);
     // ADR-301: the service captures this cursor before assembling the snapshot.
     // Starting here avoids historical replay while retaining concurrent changes.
     const cursor = envelope["feedCursor"];
@@ -405,6 +404,21 @@ export class LiveCockpitClient {
     return identifier(envelope["commandId"]);
   }
 
+  /** Check only the authenticated project room after a lost acknowledgement.
+   * CollaborationService derives this message ID from the exact append key.
+   * A missing ID (including retired history) never proves the write failed. */
+  async confirmMessageReceipt(command: PostChannelMessageCommand, generation: string) {
+    return serviceRead(async signal => {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("channel-message:" + command.idempotencyKey));
+      const messageId = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      const { messages, controls } = await this.loadOpeningChat(command.projectId, signal);
+      if (controls?.authorizationGeneration !== generation || controls.channelId !== command.channelId ||
+          !messages.some(entry => entry.kind === "message" && entry.author.kind === "human" &&
+            entry.channelId === command.channelId && entry.messageId === messageId)) return undefined;
+      return { messageId, version: controls.channelVersion };
+    }, "COCKPIT_TRANSPORT_FAILED", AbortSignal.timeout(2_000)).catch(() => undefined);
+  }
+
   /** Preserve the version-only API while sharing one authoritative send with receipt callers. */
   async postMessage(
     command: PostChannelMessageCommand,
@@ -467,7 +481,7 @@ export class LiveCockpitClient {
         signal,
       },
     );
-    const value = await boundedJson(response);
+    const { value } = await boundedJsonWithSize(response, signal);
     if (!response.ok) {
       if (response.status === 409 && typeof value === "object" && value !== null) {
         const code = (value as Record<string, unknown>)["code"];
@@ -681,11 +695,16 @@ export class LiveCockpitClient {
           recovering = false;
         }
         retryDelay = 1_000;
+        let pendingRead: ReturnType<typeof reader.read> | undefined;
         while (!signal.aborted) {
           const result = await serviceRead(async readSignal => {
             const cancel = (): void => { void reader.cancel().catch(() => undefined); };
             readSignal.addEventListener("abort", cancel, { once: true });
-            try { return await reader.read(); }
+            try {
+              const next = pendingRead ?? reader.read();
+              pendingRead = undefined;
+              return await next;
+            }
             finally { readSignal.removeEventListener("abort", cancel); }
           }, "COCKPIT_TRANSPORT_FAILED", signal,
             () => this.#recordPerformance({ kind: "readTimeout", stage: "feedHeartbeat" })).catch((error: unknown) => {
@@ -697,15 +716,32 @@ export class LiveCockpitClient {
             InvalidationFrame,
             { readonly kind: "closed" }
           >[] = [];
-          for (const frame of parser.push(result.value)) {
-            if (frame.kind === "closed") {
-              this.#cursors.clear(projectId);
-              this.#snapshotCursors.delete(projectId);
-              closed = true;
-              break;
+          // Drain only bytes already queued by the browser. Never wait for the next
+          // event to show a permission or refresh a quiet project. One outstanding
+          // read carries over to the normal heartbeat and cancellation path.
+          let bytes = 0;
+          let chunk = result.value;
+          for (let chunks = 1; ; chunks++) {
+            bytes += chunk.byteLength;
+            for (const frame of parser.push(chunk)) {
+              if (frame.kind === "closed") {
+                this.#cursors.clear(projectId);
+                this.#snapshotCursors.delete(projectId);
+                closed = true;
+                break;
+              }
+              invalidations.push(frame);
             }
-            invalidations.push(frame);
+            if (closed || signal.aborted || chunks >= 32 || bytes >= 256 * 1024) break;
+            pendingRead = reader.read();
+            // If lookahead fails, apply the complete frames first. The retained
+            // promise reports its error through the normal transport handler.
+            const next = await Promise.race([pendingRead, Promise.resolve(undefined)]).catch(() => undefined);
+            if (next === undefined || next.done) break;
+            pendingRead = undefined;
+            chunk = next.value;
           }
+          if (signal.aborted) return;
           if (invalidations.some(frame => frame.kind === "resync")) this.#snapshotCursors.delete(projectId);
           if (invalidations.length > 0) {
             // A browser read may contain thousands of independently bounded SSE
@@ -717,6 +753,7 @@ export class LiveCockpitClient {
             if (!scoped) this.#sections = undefined;
             const priorSnapshot = this.#snapshotCursors.get(projectId);
             const reloaded = await onInvalidated(changedViews);
+            if (signal.aborted && reloaded === false) return;
             this.#recordPerformance({
               kind: "invalidationBatch",
               invalidationCount: invalidations.length,
@@ -740,17 +777,17 @@ export class LiveCockpitClient {
               break;
             }
           }
-          // Persist only after the callback succeeds, so a failed reload can replay the same invalidations.
-          for (const frame of invalidations) {
-            if (frame.kind === "committed") {
-              after = frame.id;
-              this.#cursors.write(projectId, frame.id);
-            } else if (frame.kind === "resync") {
-              after = this.#snapshotCursors.get(projectId)?.cursor;
-              this.#cursors.clear(projectId);
-            }
-          }
           if (closed) break;
+          // One durable cursor write per successful batch. Ephemeral notices
+          // never advance the cursor, and a failed reload can replay the batch.
+          const boundary = invalidations.findLast(frame => frame.kind === "committed" || frame.kind === "resync");
+          if (boundary?.kind === "committed") {
+            after = boundary.id;
+            this.#cursors.write(projectId, after);
+          } else if (boundary?.kind === "resync") {
+            after = this.#snapshotCursors.get(projectId)?.cursor;
+            this.#cursors.clear(projectId);
+          }
         }
       } finally {
         // A broken transport must not hold reconnection behind its cleanup promise.

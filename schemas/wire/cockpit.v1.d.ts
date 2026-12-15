@@ -1112,6 +1112,10 @@ export interface AgentActivityTask {
     };
     readonly execution?: "running" | "queued";
     /**
+     * Provider-reported UTC reset for this retained Task. Existing ownership and approvals still apply.
+     */
+    readonly providerResetAt?: string;
+    /**
      * Current Task-specific scheduler, runtime or decision fact. It grants no control or permission to retry.
      */
     readonly executionPhase?: "localModel" | "resource" | "preparing" | "starting" | "recovering" | "stopping" | "paused" | "profilePaused" | "managerReview" | "needsYou";

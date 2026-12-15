@@ -590,6 +590,33 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
   await verifyRetiredChatCommandsContract();
   await verifyCanvasChatContract();
   await verifyChatInputResponsivenessContract();
+  await assertUICase("UI-120/123/159: a same-id refresh keeps selected text while authorship, time, delivery and content stay live", async () => {
+    const show = async (entry: MessageEntry) => {
+      await act(async () => root.render(chat([entry, managerMessage], [])));
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    await show(humanMessage);
+    const row = container.querySelector<HTMLElement>('[data-scroll-anchor="event-user-1"]')!;
+    const text = row.querySelector(".conversation-markdown p")!.firstChild!;
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(text, 0, text, 7);
+    expect(selection.toString()).toBe("Can you");
+    const changed: MessageEntry = { ...humanMessage, author: { kind: "human", displayName: "Alex" },
+      committedAt: "2026-08-01T12:00:00.000Z",
+      humanCommandReceipt: { workItemId: "task-1", status: "rejected", reasonCode: "TASK_CHANGED" } };
+    await show(changed);
+    expect(row.querySelector("header strong")?.textContent).toBe("Alex");
+    expect(row.querySelector("time")?.dateTime).toBe(changed.committedAt);
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain("TASK_CHANGED");
+    expect(row.querySelector(".conversation-markdown p")?.firstChild).toBe(text);
+    expect(selection.toString()).toBe("Can you");
+    await show({ ...changed, body: "Check the updated Task.",
+      humanCommandReceipt: { workItemId: "task-1", commandKind: "question", status: "committed" } });
+    expect(row.textContent).toContain("Check the updated Task.");
+    expect(row.textContent).not.toContain(humanMessage.body);
+    expect(row.textContent).toContain("Question sent");
+    expect(row.querySelector('[role="alert"]')).toBeNull();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   // NFR-UX-001/P10-08: the app's accessibility checks across its views run inside this scenario (P10TEST-01 scenario budget).
   await verifyAccessibilityContract();
   await assertUICase("UI-120/165 projected delivery keeps cancelled text and retries only the queued input", async () => {

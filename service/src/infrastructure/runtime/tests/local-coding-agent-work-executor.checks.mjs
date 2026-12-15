@@ -1080,8 +1080,8 @@ export async function verifyContract() {
       const sealed = await workspace.sealOutput(packager.assignment.attemptId, { forPreview: true });
       assert.equal(await readFile(join(sealed.path, "index.html"), "utf8"), "<!doctype html><title>Accepted workspace result</title>");
       assert.equal(await workspace.currentOutputRoot(), undefined, "Preview needs no administrative output selection");
-      // Reproduce saved Output from before the Preview input pointer existed.
-      await rm(join(root, "project", "project-output", "preview-input.json"));
+      // Reproduce saved Output from before the Preview input pointers existed.
+      await rm(join(root, "project", "project-output", "preview-staged.json"));
       assert.equal(await workspace.savedStaticPreviewRoot("project-output-gate"), undefined, "never guess from a submission alone");
       const restarted = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "project"), now: () => "2026-08-10T18:00:00.000Z" });
       const publisher = await restarted.allocate({
@@ -1152,11 +1152,40 @@ export async function verifyContract() {
       await assert.rejects(readFile(join(store, "preview-input.json")), { code: "ENOENT" }, "the project's Preview input is unchanged");
       assert.equal(await workspace.savedStaticPreviewRoot("project-task-preview"), undefined);
       assert.deepEqual(await readdir(join(store, "submissions")).catch(() => []), [], "no receipt joins the project's Preview candidates");
-      // The project's own Preview still records its input as before.
-      await workspace.sealOutput(one.assignment.attemptId, { forPreview: true });
-      assert.match(await readFile(join(store, "preview-input.json"), "utf8"), new RegExp(first.revision, "u"));
-      const next = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "project") });
       const project = "project-task-preview";
+      const published = await workspace.sealOutput(one.assignment.attemptId, { forPreview: true });
+      assert.equal(await workspace.savedStaticPreviewRoot(project), undefined, "sealing is not proof of a working Preview");
+      const supervisor = new DeliveryPreviewSupervisor({
+        rootFor: () => undefined,
+        saveReadyStaticPreview: workspace.saveReadyStaticPreview.bind(workspace),
+      });
+      const declaration = { kind: "staticWeb", outputRoot: ".", entryPoint: "index.html" };
+      try {
+        assert.equal((await supervisor.publishStaticWeb(project, declaration, published.path)).state, "ready");
+        assert.match(await readFile(join(store, "preview-input.json"), "utf8"), new RegExp(first.revision, "u"));
+        const replacement = await workspace.sealOutput(two.assignment.attemptId, { forPreview: true });
+        const failed = await supervisor.publishStaticWeb(project, { ...declaration, entryPoint: "missing.html" }, replacement.path);
+        assert.equal(failed.state, "failed");
+        assert.match(await readFile(join(store, "preview-staged.json"), "utf8"), new RegExp(second.revision, "u"));
+        let checks = 0;
+        await workspace.saveReadyStaticPreview(project, replacement.path, () => ++checks === 1);
+        assert.equal(checks, 2, "recheck ownership immediately before replacing the saved receipt");
+        assert.equal((await readdir(store)).some(name => name.endsWith(".tmp")), false);
+      } finally {
+        await supervisor.close();
+      }
+      const next = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "project") });
+      const reopened = new DeliveryPreviewSupervisor({
+        rootFor: () => undefined,
+        savedStaticRootFor: next.savedStaticPreviewRoot.bind(next),
+      });
+      try {
+        const ready = await reopened.start(project);
+        assert.equal(ready.state, "ready");
+        assert.match(await (await fetch(ready.url)).text(), /one build/u, "failed replacement does not displace the playable build");
+      } finally {
+        await reopened.close();
+      }
       assert.equal(await next.savedStaticPreviewRoot(project), first.path, "the exact project input survives a restart");
       assert.equal(await next.currentOutputRoot(), undefined, "reopening does not select or promote Output");
       await assert.rejects(next.savedStaticPreviewRoot("other-project"), /PROJECT_OUTPUT_SEAL_INVALID/u);
@@ -1164,7 +1193,10 @@ export async function verifyContract() {
       await writeFile(join(staging, "package.json"), "{}");
       const server = await workspace.sealOutput(one.assignment.attemptId, { forPreview: true });
       assert.equal(await readFile(join(server.path, "package.json"), "utf8"), "{}");
-      assert.equal(await next.savedStaticPreviewRoot(project), undefined, "do not serve a server package as a static build");
+      await workspace.saveReadyStaticPreview(project, server.path, () => true);
+      assert.equal(await next.savedStaticPreviewRoot(project), first.path, "server packages never replace a playable static build");
+      await writeFile(join(store, "preview-input.json"), JSON.stringify({ projectId: project, revision: server.revision }));
+      assert.equal(await next.savedStaticPreviewRoot(project), undefined, "do not serve a legacy server package as a static build");
       await writeFile(join(store, "preview-input.json"), JSON.stringify({ projectId: project, revision: "../other" }));
       await assert.rejects(next.savedStaticPreviewRoot(project), /PROJECT_OUTPUT_SEAL_INVALID/u);
     } finally {
@@ -1603,7 +1635,7 @@ export async function verifyContract() {
       lineageId: "lineage:eli", executorId: "executor:ollama:eli", workspace,
       parentEnvironment: process.env, now: () => "2026-09-16T23:00:00.000Z",
       diagnostics: { async record(event) {
-        if (event.code.endsWith("_RUNTIME_ACTIVITY")) activities.push([event.code, event.durationMs]);
+        if (event.code.endsWith("_RUNTIME_ACTIVITY") || event.code === "TASK_FIRST_VISIBLE_OUTPUT") activities.push([event.code, event.durationMs]);
         return { diagnosticId: "fixture:activity" };
       } },
       agentBridge: { async provision() { return { bearerToken: "fixture-token" }; },
@@ -1618,6 +1650,7 @@ export async function verifyContract() {
             if (consumedTurns.has(turn.clientTurnId)) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_SESSION_BUSY");
             consumedTurns.add(turn.clientTurnId);
             turn.onFirstActivity?.();
+            turn.onFirstVisibleOutput?.();
             turnCount++;
             update = turnCount % 2 ? null : { kind: turnCount === 6 ? "submission" : "question",
               summary: turnCount === 6 ? "Completed." : "Need a decision.",
@@ -1640,8 +1673,8 @@ export async function verifyContract() {
       assert.equal((await executor.execute({ ...execution, managerResponse: reply(2) })).disposition, undefined);
       assert.equal((await store.read(work.workItemId)).phase, "terminal");
       assert.equal(turnCount, 6);
-      assert.deepEqual(activities, [["TASK_FIRST_RUNTIME_ACTIVITY", 1000], ["TASK_RESUMED_RUNTIME_ACTIVITY", 0],
-        ["TASK_RESUMED_RUNTIME_ACTIVITY", 0]]);
+      assert.deepEqual(activities, [["TASK_FIRST_RUNTIME_ACTIVITY", 1000], ["TASK_FIRST_VISIBLE_OUTPUT", 1000],
+        ["TASK_RESUMED_RUNTIME_ACTIVITY", 0], ["TASK_RESUMED_RUNTIME_ACTIVITY", 0]]);
       assert.equal(opens, 1, "all replies retain the same provider session and Task attempt");
       assert.equal(closes, 1);
     } finally { await executor.dispose(); await workspace.removeAll(); await rm(root, { recursive: true, force: true }); }
@@ -3538,7 +3571,7 @@ export async function verifyContract() {
     });
     let rejectTurn;
     let markStarted;
-    let markActivity;
+    let markActivity, markVisible;
     const started = new Promise((resolve) => {
       markStarted = resolve;
     });
@@ -3576,7 +3609,7 @@ export async function verifyContract() {
       parentEnvironment: process.env,
       now: () => new Date(assignedAt + elapsed).toISOString(),
       diagnostics: { record: async event => {
-        if (event.code === "TASK_FIRST_RUNTIME_ACTIVITY") timing.push(event);
+        if (event.code === "TASK_FIRST_RUNTIME_ACTIVITY" || event.code === "TASK_FIRST_VISIBLE_OUTPUT") timing.push(event);
         return { diagnosticId: "fixture:diagnostic" };
       } },
       onAttemptChanged: (projectId) => changes.push(projectId),
@@ -3595,6 +3628,7 @@ export async function verifyContract() {
                 throw new Error("CONCURRENT_PROVIDER_TURN_REACHED");
               }
               markActivity = turnInput.onFirstActivity;
+              markVisible = turnInput.onFirstVisibleOutput;
               markStarted();
               return turn;
             },
@@ -3654,6 +3688,13 @@ export async function verifyContract() {
       assert.equal(timing.length, 1);
       assert.equal(timing[0].durationMs, 2150);
       assert.equal(timing[0].attemptId, assignment.attemptId);
+      elapsed = 3178;
+      markVisible();
+      markVisible();
+      assert.deepEqual(timing.map(row => [row.code, row.durationMs, row.workItemId, row.attemptId]), [
+        ["TASK_FIRST_RUNTIME_ACTIVITY", 2150, executionInput.workItemId, assignment.attemptId],
+        ["TASK_FIRST_VISIBLE_OUTPUT", 3178, executionInput.workItemId, assignment.attemptId],
+      ]);
       assert.deepEqual(executor.activeTurnControl, {
         agentId: "eli",
         agentAttemptId: assignment.attemptId,

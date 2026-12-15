@@ -765,6 +765,41 @@ export async function verifyContract() {
   });
 
   // ADR-482: each Task attempt may run its own Preview beside the project's.
+  await assertContractCase("UI-159/160: shutdown revokes pending Preview starts and releases delayed review bundles", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "orchestra-preview-close-"));
+    const pending = deferred();
+    const requested = deferred();
+    let disposed = 0;
+    let reads = 0;
+    const supervisor = new DeliveryPreviewSupervisor({
+      rootFor: () => { reads += 1; return undefined; },
+      savedStaticRootFor: async () => {
+        requested.resolve();
+        return pending.promise;
+      },
+    });
+    try {
+      await writeFile(join(parent, "index.html"), "<h1>Pond</h1>");
+      const start = supervisor.start("project:saved");
+      const review = supervisor.startReview("project:review", async () => ({
+        root: await pending.promise, dispose: async () => { disposed += 1; },
+      }));
+      await requested.promise;
+      await supervisor.close();
+      pending.resolve(parent);
+      assert.equal((await start).state, "stopped");
+      assert.equal(await review, undefined);
+      assert.equal(disposed, 1);
+      assert.equal((await supervisor.start("project:saved")).state, "stopped");
+      assert.equal((await supervisor.start("project:other")).state, "absent");
+      assert.equal(reads, 1, "no Output reads after shutdown");
+    } finally {
+      pending.resolve(parent);
+      await supervisor.close();
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
   await assertContractCase("ADR-482: parallel Tasks each serve their own Preview without replacing the project's or each other's", async () => {
     const parent = await mkdtemp(join(tmpdir(), "orchestra-task-preview-"));
     const roots = {};

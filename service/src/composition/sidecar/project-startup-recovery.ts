@@ -1,4 +1,35 @@
 /** FR-RUNTIME-008/NFR-PERF-001: bounded background recovery, independent of UI readiness. */
+import type { JsonObject, WorkItemState } from "../../domain/index.js";
+
+/**
+ * Classify existing startup evidence for diagnostics only. A Task lifecycle is
+ * insufficient proof of an interrupted execution. No result authorizes a retry.
+ */
+export function startupTaskDiagnostic(state: WorkItemState, activation: JsonObject | undefined,
+  latest?: { kind: string; committedAt: string }) {
+  if (state.kind === "feature" || state.kind === "epic") return undefined;
+  const reconcile = { counter: "awaitingReconciliation", code: "CODING_CLI_AWAITING_RECONCILIATION" } as const;
+  if (state.reconciliationRequired || state.waitKind === "RECONCILIATION") return reconcile;
+  const update = latest && (typeof activation?.acceptedAt !== "string" || latest.committedAt >= activation.acceptedAt)
+    ? latest.kind : undefined;
+  if (update === "question" || update === "blocked" || state.attention === "BLOCKED" || state.attention === "NEEDS_INPUT" ||
+      ["USER_INPUT", "REVIEW", "APPROVAL"].includes(state.waitKind)) {
+    return { counter: "waitingForDecision", code: "CODING_CLI_WAITING_FOR_DECISION" } as const;
+  }
+  if (update === "submission") return reconcile;
+  if (state.waitKind !== "NONE" || activation?.status === "retry" ||
+      (activation?.status === "pending" && activation.executionStarted === false)) {
+    return { counter: "pendingWork", code: "CODING_CLI_WORK_PENDING" } as const;
+  }
+  const owner = state.assignments.findLast(item => item.active)?.owner;
+  if (activation?.status === "pending" && activation.executionStarted === true && activation.finishedAt === undefined &&
+      owner?.kind === "agent" && (owner.agentAttemptId === undefined || activation.executionAttemptId === undefined ||
+        activation.executionAttemptId === owner.agentAttemptId)) {
+    return { counter: "interruptedWork", code: "CODING_CLI_ATTEMPT_INTERRUPTED" } as const;
+  }
+  return reconcile;
+}
+
 export interface ProjectRecoveryStatus {
   readonly status: "pending" | "recovering" | "ready" | "failed";
   readonly completedSteps: number;

@@ -130,7 +130,7 @@ export async function deliverWorkingSetCheckpoint(input, options = {}) {
         if (DEFINITIVE_LINEAGE_CONFLICTS.has(retryReason)) {
           remember(cacheKey, { ...rebased, rejection: retryReason });
         }
-        throw new Error(retryReason);
+        throw checkpointRefusal(retry, retryReason, rebased.taskId);
       }
       const result = await readCheckpointResult(retry, rebased);
       remember(cacheKey, { ...rebased, result });
@@ -140,7 +140,7 @@ export async function deliverWorkingSetCheckpoint(input, options = {}) {
     if (DEFINITIVE_LINEAGE_CONFLICTS.has(reason)) {
       remember(cacheKey, { ...append, rejection: reason });
     }
-    throw new Error(reason);
+    throw checkpointRefusal(response, reason, append.taskId);
   }
   const result = await readCheckpointResult(response, append);
   remember(cacheKey, { ...append, result });
@@ -293,6 +293,25 @@ function canonicalJson(value) {
   return `{${members.join(",")}}`;
 }
 
+/** Forward only known field coordinates and the Task identity from the authenticated append. */
+function checkpointRefusal(response, reason, taskId) {
+  const error = new Error(reason);
+  if (reason !== "TASK_WORKING_SET_REFERENCE_UNAUTHORIZED") return error;
+  const field = response.headers?.get?.("x-orchestra-checkpoint-field");
+  if (typeof field === "string" && /^(?:workUnits|observations|verifications|unresolvedItems|changedResources)\[\d{1,3}\]\.(?:subject|subjects|evidence|receipt|resource)$/u.test(field)) {
+    error.checkpointField = field;
+  }
+  if (typeof taskId === "string" && /^[a-zA-Z0-9:._-]{1,128}$/u.test(taskId)) error.currentTask = taskId;
+  return error;
+}
+
+/** Help the owner correct the checkpoint without retrying or silently removing evidence. */
+function referenceAdvice(error) {
+  const field = error.checkpointField ?? "a structured reference";
+  const workspace = error.currentTask ? ` The current workspaceSnapshot ID is workspace:${error.currentTask}.` : "";
+  return `The checkpoint was rejected at ${field}.${workspace} Use only current Task references and observed workspace-relative files. For a progress note, send summary and nextAction with optional files and checks. Keep limitations and unknown effects explicit. Do not repeat the rejected input.`;
+}
+
 /** Acknowledge durable continuity state without treating it as Task completion, including optional-reference warnings. */
 export async function workingSetCheckpointToolResult(input, options = {}) {
   try {
@@ -309,6 +328,9 @@ export async function workingSetCheckpointToolResult(input, options = {}) {
     };
   } catch (error) {
     const reason = stableReasonCode(error, "TASK_WORKING_SET_CHECKPOINT_FAILED");
+    if (reason === "TASK_WORKING_SET_REFERENCE_UNAUTHORIZED") {
+      return { isError: true, content: [{ type: "text", text: reason + ". " + referenceAdvice(error) }] };
+    }
     return {
       ...(DEFINITIVE_LINEAGE_CONFLICTS.has(reason) ? {} : { isError: true }),
       content: [{

@@ -45,7 +45,7 @@ export interface McpRequestContext {
 export interface McpConnectionPort {
   discover(connection: McpTransportBinding, context: McpRequestContext): Promise<McpDiscovery>;
   request(connection: McpTransportConnection, context: McpRequestContext, method: string,
-    params: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
+    params: Record<string, unknown>, signal?: AbortSignal, admittedAfterMs?: number): Promise<Record<string, unknown>>;
   closeSession(runtimeSessionId: string): Promise<void>;
   close(): Promise<void>;
 }

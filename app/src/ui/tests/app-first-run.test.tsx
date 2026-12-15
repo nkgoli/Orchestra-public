@@ -6,6 +6,7 @@ import { it, expect, vi } from "vitest";
 import type { ShellPorts } from "../../shell/ports.js";
 import { App, requiresServicePolicyReload } from "../App.js";
 import { ProjectRegistryClient } from "../../client/project-registry.js";
+import { ServiceRequestError } from "../../client/service-request-error.js";
 import { ProjectResumeStore } from "../project-resume-store.js";
 import type { HumanChatDraftSource } from "../human-chat-draft.js";
 import { assertUICase, assertUICases } from "../../tests/scenario-case.js";
@@ -409,6 +410,39 @@ it("UI-157/NFR-MNT-001: app-first-run scenario", async () => {
         expect(container.textContent).toContain("Connected instance-1 recovering");
         expect(container.textContent).not.toContain("Opening your workspace");
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("NFR-REL-001/003: a busy registry retries only the authenticated read and releases backoff on close", async () => {
+      vi.useFakeTimers();
+      const context = shell();
+      await act(async () => root.render(<App shell={context.value} />));
+      const draft = container.querySelector("textarea")!;
+      draft.value = "Keep this during recovery";
+      const busy = (status: number, seconds: string) => new ServiceRequestError("PROJECT_REGISTRY_REQUEST_FAILED",
+        { status, headers: new Headers({ "retry-after": seconds }) });
+      const load = vi.mocked(ProjectRegistryClient.prototype.load).mockClear()
+        .mockRejectedValueOnce(busy(429, "3")).mockRejectedValueOnce(busy(500, "0"));
+      const bootstrap = vi.spyOn(context.value.connection, "bootstrap");
+      await act(async () => context.disconnect());
+      await act(async () => vi.advanceTimersByTimeAsync(2_999));
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(container.textContent).not.toContain("Service needs attention");
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(load).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(load).toHaveBeenCalledTimes(3);
+      expect(bootstrap).toHaveBeenCalledOnce();
+      expect(context.install).toHaveBeenCalledOnce();
+      expect(container.textContent).toContain("Connected instance-2 ready");
+      expect(container.querySelector("textarea")).toBe(draft);
+      expect(draft.value).toBe("Keep this during recovery");
+      expect(draft.closest("[inert]")).toBeNull();
+      load.mockRejectedValueOnce(busy(429, "999")).mockRejectedValueOnce(busy(500, "20"));
+      await act(async () => context.disconnect());
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(load).toHaveBeenCalledTimes(5);
+      await act(async () => root.render(<div>Closed</div>));
+      expect(vi.getTimerCount()).toBe(0);
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("NFR-REL-001/003: reconnect failures retain the same workspace and recover without a manual restart", async () => {
       vi.useFakeTimers();

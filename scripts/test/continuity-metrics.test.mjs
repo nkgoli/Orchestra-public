@@ -1,4 +1,6 @@
+/** Check measurement joins, clean request boundaries, and aggregate-only log output. */
 import assert from "node:assert/strict";
+import { turnTimingReport } from "../turn-timing.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +25,17 @@ test("replay complete requests only and distinguish report excerpts from exact c
     { excerpts: 1, missing: [a] });
 });
 
+test("browser checks group queue and tool durations without arbitrary labels or repeated copies", async () => {
+  const sample = { code: "MCP_REQUEST_FINISHED", instanceId: "bundled:playwright", diagnosticId: "one", stage: "tools_call",
+    counters: { browserSnapshot: 1, queueMs: 31, executionMs: 250 } };
+  const report = await runtimeMetrics([sample, sample, { ...sample, diagnosticId: "two", instanceId: "other" },
+    { ...sample, diagnosticId: "three", counters: { privateName: 1, queueMs: 0, executionMs: 9000 } },
+    { ...sample, diagnosticId: "four", code: "MCP_REQUEST_FAILED", counters: { browserSnapshot: 1, queueMs: 1, executionMs: 100 } }]);
+  assert.deepEqual(report.browserTimings, { browserSnapshot: {
+    queueMs: { count: 2, median: 1, p95: 31 }, executionMs: { count: 2, median: 100, p95: 250 },
+  } });
+});
+
 test("start time requires the exact Task and attempt, regardless of log order", async () => {
   const start = { code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", workItemId: "A", attemptId: "x", durationMs: 200 };
   const first = { ...start, code: "TASK_FIRST_RUNTIME_ACTIVITY", durationMs: 80 };
@@ -36,21 +49,74 @@ test("start time requires the exact Task and attempt, regardless of log order", 
   assert.equal(result.activitiesWithoutPair, 3);
 });
 
+test("first visible output includes assignment and setup, not the first tool or an ACP terminal offset", async () => {
+  const start = { projectId: "p", workItemId: "private-task", attemptId: "first", assignmentGeneration: "2",
+    code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", durationMs: 200, diagnosticId: "start" };
+  const visible = { ...start, code: "TASK_FIRST_VISIBLE_OUTPUT", durationMs: 500, diagnosticId: "visible" };
+  const records = [visible, { ...start, code: "TASK_FIRST_RUNTIME_ACTIVITY", durationMs: 80, diagnosticId: "tool" },
+    { ...start, code: "ACP_TURN_TIMING", diagnosticId: "terminal", durationMs: 150,
+      counters: { outputMs: 20, reasoningMs: 0, toolWaitMs: 0, permissionWaitMs: 100, quietMs: 30, firstOutputMs: 30 } },
+    start, visible, start];
+  const runtime = await runtimeMetrics(records), turns = await turnTimingReport(records);
+  assert.equal(runtime.assignmentThroughFirstActivityMs.median, 280);
+  assert.equal(turns.firstOutputMs.median, 30);
+  assert.equal(turns.totals.permissionWaitMs, 100);
+  for (const result of [runtime, turns]) {
+    assert.deepEqual(result.deliveredToFirstVisibleOutputMs, { count: 1, median: 500, p95: 500 });
+    assert.deepEqual(result.assignmentThroughFirstVisibleOutputMs, { count: 1, median: 700, p95: 700 });
+    assert.equal(result.assignmentsWithoutVisibleOutput, 0);
+    assert.equal(result.visibleOutputsWithoutAssignment, 0);
+    assert.ok(!JSON.stringify(result).includes("private-task"));
+  }
+  const legacy = await runtimeMetrics(records.filter(row => row.code !== "TASK_FIRST_VISIBLE_OUTPUT"));
+  assert.deepEqual(legacy.assignmentThroughFirstVisibleOutputMs, { count: 0 });
+  assert.equal(legacy.assignmentsWithoutVisibleOutput, 1);
+  const live = await turnTimingReport([start, { ...visible, durationMs: 0 }]);
+  assert.equal(live.turns, 0);
+  assert.equal(live.assignmentThroughFirstVisibleOutputMs.median, 200);
+});
+
+test("visible response measurements reject mismatched, incomplete, invalid and ambiguous dispatch pairs", async () => {
+  const start = { projectId: "p", workItemId: "A", attemptId: "a", assignmentGeneration: "2",
+    code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", durationMs: 1 };
+  const visible = { ...start, code: "TASK_FIRST_VISIBLE_OUTPUT", durationMs: 25 };
+  for (const change of [{ projectId: "other" }, { workItemId: "other" }, { attemptId: "other" },
+    { assignmentGeneration: "3" }, { assignmentGeneration: undefined }]) {
+    const result = await runtimeMetrics([start, { ...visible, ...change }]);
+    assert.equal(result.assignmentThroughFirstVisibleOutputMs.count, 0);
+    assert.equal(result.assignmentsWithoutVisibleOutput, 1);
+    assert.equal(result.visibleOutputsWithoutAssignment, 1);
+  }
+  for (const change of [{ projectId: undefined }, { workItemId: "" }, { attemptId: " " }, { assignmentGeneration: null },
+    { durationMs: -1 }, { durationMs: NaN }, { durationMs: 0.4 }]) {
+    const result = await runtimeMetrics([{ ...start, ...change }, { ...visible, ...change }]);
+    assert.equal(result.assignmentThroughFirstVisibleOutputMs.count, 0);
+  }
+  for (const extra of [start, visible]) {
+    const result = await runtimeMetrics([start, visible, { ...extra, diagnosticId: "duplicate" }]);
+    assert.equal(result.ambiguousVisibleOutputAttempts, 1);
+    assert.equal(result.assignmentThroughFirstVisibleOutputMs.count, 0);
+  }
+});
+
 test("late activity, resumed execution and compact duplicates never inflate launch latency", async t => {
   const folder = await mkdtemp(join(tmpdir(), "continuity-resume-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await mkdir(join(folder, "task-timing"));
   const event = { projectId: "p", workItemId: "A", attemptId: "a", observedAt: "2026-12-12T00:00:00Z",
     code: "TASK_FIRST_RUNTIME_ACTIVITY", diagnosticId: "first", durationMs: 80 };
-  await writeFile(join(folder, "sidecar.jsonl"), JSON.stringify({ ...event, diagnosticId: "late", durationMs: 2200000 }));
+  const visible = { ...event, code: "TASK_FIRST_VISIBLE_OUTPUT", diagnosticId: "visible", durationMs: 410 };
+  await writeFile(join(folder, "sidecar.jsonl"), [visible, { ...event, diagnosticId: "late", durationMs: 2200000 }]
+    .map(row => JSON.stringify(row)).join("\n"));
   await writeFile(join(folder, "task-timing", "sidecar.jsonl"), [
-    event, event, { ...event, diagnosticId: "assignment", code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", durationMs: 100 },
+    visible, event, event, { ...event, diagnosticId: "assignment", code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", durationMs: 100 },
     { ...event, diagnosticId: "resume", code: "TASK_RESUMED_RUNTIME_ACTIVITY", durationMs: 12 },
     { ...event, diagnosticId: "bridge", code: "TASK_WORKSPACE_PREPARATION_STAGE", durationMs: 9, outcome: "succeeded",
       stage: "workspacePreparation:provisionBridge" },
   ].map(row => JSON.stringify(row)).join("\n"));
   const result = await runtimeMetrics(projectRecords(folder, "p", 0));
   assert.equal(result.assignmentThroughFirstActivityMs.p95, 180);
+  assert.deepEqual(result.assignmentThroughFirstVisibleOutputMs, { count: 1, median: 510, p95: 510 });
   assert.equal(result.repeatedActivitySignals, 1);
   assert.deepEqual(result.deliveredToFirstActivityMs, { count: 1, median: 80, p95: 80 });
   assert.equal(result.resumeToActivityMs.median, 12);

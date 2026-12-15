@@ -36,6 +36,17 @@ export function executionFailureRetryable(failure: ExecutionFailure): boolean {
   return failure.budget === undefined || failure.budget.attemptsUsed < failure.budget.maximumAttempts;
 }
 
+/** Only an explicit provider deadline on a retained failed turn permits a scheduled
+ * continuation. Never infer a duration from a generic runtime or transport error. */
+export function executionFailureProviderResetAt(failure: ExecutionFailure | undefined): string | undefined {
+  const reset = failure?.providerResetAt;
+  if (failure?.cause !== "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED" || failure.stage !== "execution" ||
+      failure.recovery !== "reconcile" || failure.effect !== "uncertain" ||
+      failure.budget !== undefined && failure.budget.attemptsUsed >= failure.budget.maximumAttempts ||
+      typeof reset !== "string" || !Number.isFinite(Date.parse(reset)) || new Date(reset).toISOString() !== reset) return undefined;
+  return reset;
+}
+
 /** A lost runtime can be reattached under its retained receipts. This never grants request replay. */
 export function executionFailureNeedsRuntimeReconciliation(failure: ExecutionFailure | undefined): boolean {
   if (failure?.recovery !== "reconcile" ||

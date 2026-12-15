@@ -16,6 +16,7 @@ import type { AgentActivityProjection, AgentActivityTask } from "../../core/agen
 import { AgentExecutionControlClient } from "../../client/agent-execution-control.js";
 import { HumanProjectCommandsClient } from "../../client/human-project-commands.js";
 import { ChatAgentWork } from "../ChatAgentWork.js";
+import { formatCommittedInstant } from "../committed-instant.js";
 import GovernanceWorkspaceView from "../GovernanceWorkspaceView.js";
 import WorkspaceToolbar from "../WorkspaceToolbar.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
@@ -394,6 +395,23 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         show({ state: "VERIFYING", executionPhase: "managerReview" }, { ...work, state: "VERIFYING" });
         same("Awaiting review", "The Agent needs to accept the result or request changes.");
 
+        // All three clocks should share one timer and retire at the deadline, even
+        // when the service hasn't yet delivered the new turn.
+        const providerResetAt = "2026-11-01T13:06:05Z";
+        show({ executionPhase: "recovering", providerResetAt, timing: { basis: "admission", since } });
+        const reset = "Automatic resume scheduled for " + formatCommittedInstant(providerResetAt) + ".";
+        same("Provider usage limit", reset, "1h 5m left");
+        expect(vi.getTimerCount()).toBe(1);
+        act(() => vi.advanceTimersByTime(64 * 60_000));
+        same("Provider usage limit", reset, "1m left");
+        act(() => vi.advanceTimersByTime(60_000));
+        same("Provider usage limit", reset, "Waiting to resume");
+        expect(vi.getTimerCount()).toBe(0);
+        show({ execution: "running", currentActivity: { label: "Resumed", occurredAt: providerResetAt } });
+        same("Working", "Resumed");
+        show({ executionPhase: "recovering", providerResetAt: "invalid" });
+        same("Recovering", "Orchestra is recovering this turn automatically.");
+
         // An older snapshot, a former subagent or another lifecycle must not keep a turn alive in Work.
         const stageOnly = (stage: string) => {
           expect(texts(".work-tree__state")).toEqual([stage, stage]);
@@ -449,6 +467,9 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
       show({ executionPhase: "recovering" });
       expect(boardColumn()).toBe("Recovering");
       expect(rows()).toEqual([]);
+      show({ executionPhase: "recovering", providerResetAt: "2026-12-15T05:30:00Z" });
+      expect(boardColumn()).toBe("Waiting");
+      expect(runLine()).toContain("1 waiting");
       act(() => diagramButton("Show all activity").click());
       expect(rows()).toHaveLength(planItems.length);
       show({ execution: "running", attention: "BLOCKED" });

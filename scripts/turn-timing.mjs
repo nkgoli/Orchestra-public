@@ -1,8 +1,9 @@
 /** Run with node scripts/turn-timing.mjs <log-directory> <project-id> [since-ISO].
  * Durations add up across turns, so parallel agent time can exceed project wall time.
- * Quiet means unobserved, never assumed provider reasoning or wasted time. */
+ * Quiet means unobserved, never assumed provider reasoning or wasted time.
+ * firstOutputMs starts at the provider turn. assignmentThroughFirstVisibleOutputMs includes Task dispatch and preparation. */
 import { pathToFileURL } from "node:url";
-import { distribution, projectRecords } from "./continuity-metrics.mjs";
+import { browserTimings, distribution, firstVisibleOutputTimings, projectRecords } from "./continuity-metrics.mjs";
 
 const buckets = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs"];
 const valid = n => Number.isSafeInteger(n) && n >= 0;
@@ -12,7 +13,11 @@ export async function turnTimingReport(records) {
   const seen = new Set(), durations = [], firstOutput = [], firstTool = [];
   const totals = Object.fromEntries(buckets.map(key => [key, 0]));
   let elapsed = 0, reportingReasoning = 0, awaitingPermission = 0;
-  for await (const { diagnosticId, code, durationMs, counters } of records) {
+  const visibleOutput = firstVisibleOutputTimings(), browser = browserTimings();
+  for await (const record of records) {
+    visibleOutput.observe(record);
+    browser.observe(record);
+    const { diagnosticId, code, durationMs, counters } = record;
     if (code !== "ACP_TURN_TIMING" || seen.has(diagnosticId) || !valid(durationMs) ||
         !buckets.every(key => valid(counters?.[key])) ||
         buckets.reduce((sum, key) => sum + counters[key], 0) !== durationMs) continue;
@@ -25,8 +30,9 @@ export async function turnTimingReport(records) {
     if (valid(counters.reasoningEvents) && counters.reasoningEvents > 0) reportingReasoning++;
     if (valid(counters.permissions) && counters.permissions > 0) awaitingPermission++;
   }
-  if (durations.length === 0) return { turns: 0, status: "no recorded turn timings" };
-  return { turns: durations.length, turnsReportingReasoning: reportingReasoning, turnsAwaitingPermission: awaitingPermission,
+  const startup = { ...visibleOutput.summary(), ...browser.summary() };
+  if (durations.length === 0) return { turns: 0, status: "no recorded turn timings", ...startup };
+  return { turns: durations.length, ...startup, turnsReportingReasoning: reportingReasoning, turnsAwaitingPermission: awaitingPermission,
     durationMs: distribution(durations), firstOutputMs: distribution(firstOutput), firstToolMs: distribution(firstTool),
     totalAgentMs: elapsed, totals,
     sharePercent: elapsed === 0 ? null : Object.fromEntries(buckets.map(key => [key, Number((100 * totals[key] / elapsed).toFixed(2))])) };

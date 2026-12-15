@@ -331,7 +331,7 @@ const verifyProjectApproval = () => assertContractCase(
   "UI-125/NFR-SEC-001: project approval sends single live decisions, fences revocation and never grants a turn",
   { timeout: 10_000 }, async t => {
     const timers = new Map(), sent = [];
-    let now = 0, authority = true, checking, listing;
+    let now = 0, authority = true, checking, listing, loseReceipt = false;
     const schedule = (run, delay) => { timers.set(run, now + delay); return () => timers.delete(run); };
     const advance = async delay => {
       now += delay;
@@ -360,6 +360,7 @@ const verifyProjectApproval = () => assertContractCase(
           return permissions.list(input);
         }
         sent.push(input);
+        if (loseReceipt) throw new Error("FIXTURE_RECEIPT_UNAVAILABLE");
         return permissions.decide(input);
       },
     } });
@@ -444,9 +445,14 @@ const verifyProjectApproval = () => assertContractCase(
     const paused = ask();
     await advance(750);
     assert.equal(permissions.list().length, 1, "paused or stale work cannot be approved");
-    end();
-    assert.equal((await paused).decision, "cancel");
+    const beforeResume = sent.length;
+    await advance(750);
+    assert.equal(sent.length, beforeResume, "failed authority checks do not reach the host");
     authority = true;
+    await advance(750);
+    assert.equal(sent.length, beforeResume + 1, "the saved project grant resumes without a ten-minute wait");
+    assert.equal((await paused).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    end();
     end = permissions.begin("session", new AbortController().signal, undefined, now + 60_000);
     const short = ask();
     await advance(750);
@@ -454,6 +460,18 @@ const verifyProjectApproval = () => assertContractCase(
     assert.equal((await short).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
     assert.notEqual(sent.at(-1).turnId, sent[0].turnId);
     assert.equal(sent.filter(item => item.decision === "allowTurn").length, 1, "only the human granted a whole turn");
+    const uncertain = ask();
+    loseReceipt = true;
+    await advance(750);
+    loseReceipt = false;
+    const dispatched = sent.length;
+    await advance(750);
+    const [unresolved] = await list();
+    await advance(0);
+    assert.equal(sent.length, dispatched, "a missing host receipt cannot trigger a second decision");
+    assert.equal(await decide(unresolved, "deny"), "recorded");
+    assert.equal((await uncertain).decision, "deny");
+
     const before = sent.length;
     for (const [index, verify] of [async () => false, async () => { throw new Error("saved choice unavailable"); }].entries()) {
       const unavailable = ask();

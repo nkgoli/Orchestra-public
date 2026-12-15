@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import Ajv from "ajv";
 import Ajv2020 from "ajv/dist/2020.js";
+import generatedShape from "../wire/cockpit.v1.validator.mjs";
+import { parseCockpitSnapshot } from "../wire/cockpit-views.mjs";
 import addFormats from "ajv-formats";
 import { assertContractCase } from "../../testkit/scenarios/contract-case.mjs";
 import { parseCockpitProjection } from "../wire/index.mjs";
@@ -31,7 +34,7 @@ export async function verifyContract() {
   addFormats(ajv);
   ajv.addSchema(common); // shared $defs referenced by $id across the aggregate schemas
 
-  await assertContractCase("P10COCKPITCOMPAT-01/UI-106/NFR-COMP-001: frozen phase items survive public selection without internal fields", () => {
+  await assertContractCase("P10COCKPITCOMPAT-01/UI-106/NFR-COMP-001: frozen phase items survive public selection without internal fields", async () => {
     const item = {
       id: "work:legacy", phaseId: "phase:legacy", title: "Legacy work", ownerRole: "Builder", lifecycle: "closed",
       checks: [{ id: "check:legacy", name: "Review", required: true, outcome: "failed", effectiveOutcome: "waived",
@@ -83,6 +86,37 @@ export async function verifyContract() {
     }
     // P10MANAGERSTATUS-01: the optional active-turn purpose preserves every legacy cockpit and stays content-free.
     const schema = load("../wire/cockpit.v1.schema.json");
+    // Compare the generated checks against the original unsplit schema. Every
+    // top-level property must still be checked, including optional detail panes.
+    const fullShape = new Ajv({ strict: false }).compile(schema);
+    const hierarchy = { asOfPosition: "1", truncated: false, items: [], closedTaskCount: 8 };
+    const memoryInspector = { projectId: expected.loadedProjectId, turnId: "turn:legacy", hasDeliveredTurn: false,
+      observed: [], current: [], delivered: [], knownExclusions: [], nonportableContext: [], completenessNotice: "No turns yet." };
+    const combined = { ...expected, workHierarchy: hierarchy, canvases: [], memoryInspector };
+    for (const value of [expected, { ...expected, memoryInspector }, { ...expected, workHierarchy: hierarchy }, combined]) {
+      assert.equal(fullShape(value), true);
+      const loaded = await parseCockpitSnapshot(value);
+      assert.deepEqual(loaded, parseCockpitProjection(value));
+      assert.notEqual(loaded.projects, value.projects);
+    }
+    for (const key of [...Object.keys(schema.properties), "unexpectedField"]) {
+      const invalid = { ...combined, [key]: null };
+      assert.equal(generatedShape(invalid), fullShape(invalid), key);
+      if (!fullShape(invalid)) await assert.rejects(parseCockpitSnapshot(invalid), /COCKPIT_PROJECTION_INVALID/u, key);
+    }
+    for (const invalid of [{ ...combined, workHierarchy: { ...hierarchy, closedTaskCount: -1 } },
+      { ...combined, canvases: [{ unexpected: true }] }, { ...expected, dashboard: { ...expected.dashboard, totalAttentionCount: 1 } }]) {
+      assert.throws(() => parseCockpitProjection(invalid));
+      await assert.rejects(parseCockpitSnapshot(invalid));
+    }
+    const controller = new AbortController();
+    const pending = parseCockpitSnapshot(combined, controller.signal);
+    controller.abort();
+    await assert.rejects(pending, error => error === controller.signal.reason);
+    const changedDuringLoad = structuredClone(expected);
+    const changing = parseCockpitSnapshot(changedDuringLoad);
+    changedDuringLoad.workHierarchy = {};
+    await assert.rejects(changing, /COCKPIT_PROJECTION_INVALID/u);
     const previousViews = structuredClone(schema.properties.loadedViews);
     previousViews.items.enum = ["memory", "review", "output"];
     previousViews.maxItems = 3;

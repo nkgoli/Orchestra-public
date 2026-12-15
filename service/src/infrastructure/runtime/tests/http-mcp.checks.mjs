@@ -43,6 +43,46 @@ export async function verifyContract() {
       assert.equal(isMcpComponentProvider(connection), wireComponentProvider(connection));
     }
   });
+  await assertContractCase("FR-TOOL-001: time browser setup separately and never reuse changing observations or log tool inputs", async () => {
+    const records = [], servers = [];
+    let calls = 0;
+    const client = new HttpMcpClient({
+      diagnostics: { async record(entry) { records.push(entry); } },
+      fetch: async (url, init) => {
+        const server = new Server({ name: "Fixture", version: "1" }, { capabilities: { tools: {} } });
+        const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+        server.setRequestHandler(CallToolRequestSchema, async () => ({
+          content: [{ type: "text", text: "private-result-" + ++calls }],
+        }));
+        await server.connect(transport);
+        servers.push(server);
+        return transport.handleRequest(new Request(url, init));
+      },
+    });
+    const binding = { id: "bundled:playwright", url: "http://127.0.0.1:9000/mcp", revision: 1, enabled: true };
+    const context = { projectId: "project:timing", runtimeSessionId: "agent:timing", configurationVersion: 1, correlationId: "correlation:timing" };
+    const run = (name, connection = binding) => client.request(connection, context, "tools/call",
+      { name, arguments: { text: "private-argument" } }, undefined, 23);
+    try {
+      const first = await run("browser_snapshot"), second = await run("browser_snapshot");
+      assert.notDeepEqual(first, second);
+      await run("private-tool-name");
+      await run("browser_snapshot", { ...binding, id: "external:browser" });
+      const completed = records.filter(r => r.code === "MCP_REQUEST_FINISHED");
+      assert.equal(completed.length, 4);
+      assert.equal(completed[0].counters.browserSnapshot, 1);
+      assert.equal(completed[2].counters.browserOther, 1);
+      assert.deepEqual(completed[3].counters, { configurationVersion: 1 });
+      for (const { counters } of completed.slice(0, 3)) {
+        assert.equal(counters.admissionMs, 23);
+        assert.ok(counters.queueMs >= 23 + counters.sessionWaitMs && counters.executionMs >= 0);
+      }
+      assert.doesNotMatch(JSON.stringify(records), /private-|127\.0\.0\.1/u);
+    } finally {
+      await client.close();
+      await Promise.all(servers.map(server => server.close()));
+    }
+  });
   await assertContractCase("P10MCPRECEIPTCONTINUITY-01/FR-TOOL-001: configured MCP deadlines apply to the next call and stop it without replay", async () => {
     const clock = fakeDeadlineClock(), deadlines = [], sdkTimeouts = [], servers = [];
     let seconds = 300, effects = 0;

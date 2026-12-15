@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProjectStartupRecovery } from "../../../../dist/composition/sidecar/project-startup-recovery.js";
+import { ProjectStartupRecovery, startupTaskDiagnostic } from "../../../../dist/composition/sidecar/project-startup-recovery.js";
 import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
 import { CollaborationService, ManagerAttentionService } from "../../../../dist/application/index.js";
 import { SqliteEventStore } from "../../../../dist/infrastructure/index.js";
@@ -158,6 +158,31 @@ async function inputRecoveryFixture(t, { decide, diagnostics }) {
 // Verifies isolated recovery, early HTTP readiness, and explicit activation.
 export async function verifyContract() {
   await verifyRecoveryLanesContract();
+  await assertContractCase("FR-RUNTIME-008: startup diagnostics distinguish saved decisions and queued work from executing attempts", () => {
+    const state = { kind: "implementation", waitKind: "NONE", attention: "NORMAL", reconciliationRequired: false,
+      assignments: [{ active: true, owner: { kind: "agent", agentAttemptId: "current" } }] };
+    const started = { status: "pending", executionStarted: true, executionAttemptId: "current", acceptedAt: "2026-01-01T00:00:00Z" };
+    const classify = (patch, activation, update) => startupTaskDiagnostic({ ...state, ...patch }, activation, update)?.counter;
+    for (const kind of ["epic", "feature"]) assert.equal(classify({ kind }, started), undefined);
+    assert.equal(classify({}, { ...started, executionStarted: false }), "pendingWork");
+    assert.equal(classify({}, { ...started, status: "retry" }), "pendingWork");
+    assert.equal(classify({ waitKind: "CAPACITY" }, undefined), "pendingWork");
+    assert.equal(classify({ attention: "BLOCKED" }, started), "waitingForDecision");
+    assert.equal(classify({ waitKind: "APPROVAL" }, started), "waitingForDecision");
+    for (const kind of ["question", "blocked"]) {
+      const recent = { kind, committedAt: "2026-01-02T00:00:00Z" };
+      assert.equal(classify({}, started, recent), "waitingForDecision");
+      assert.equal(classify({}, { ...started, status: "completed" }, recent), "waitingForDecision");
+      assert.equal(classify({}, started, { kind, committedAt: "2025-12-31T00:00:00Z" }), "interruptedWork");
+    }
+    for (const activation of [undefined, { status: "pending" }, { ...started, executionAttemptId: "previous" },
+      { ...started, status: "completed" }, { ...started, status: "failed" }]) {
+      assert.equal(classify({}, activation), "awaitingReconciliation");
+    }
+    assert.equal(classify({ reconciliationRequired: true }, started), "awaitingReconciliation");
+    assert.equal(classify({}, started, { kind: "submission", committedAt: "2026-01-02T00:00:00Z" }), "awaitingReconciliation");
+    assert.equal(classify({}, started), "interruptedWork");
+  });
   await assertContractCase("ADR-341/FR-RUNTIME-008: failed input stays recoverable when its failure owner cannot be saved", { timeout: 30_000 }, async t => {
     const failed = deferred(), turns = [];
     const fixture = await inputRecoveryFixture(t, {

@@ -1,6 +1,6 @@
 // Verifies the workflow owners that serialize turns, commands, activations, and replies.
 import assert from 'node:assert/strict';
-import { ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, TaskActivationOwner,
+import { ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, ProviderSessionWaits, SubagentTurnSlots, TaskActivationOwner,
   isTransientManagerTurnFailure, managerTurnCorrectionsExhausted, managerTurnContinuationDelayMs, supersededManagerTurnFailures,
   turnAnswersHuman, managerTurnSessionKind, steeredInputBelongsToTurn } from '../../../dist/application/index.js';
 import { assertContractCase } from '../../../../testkit/scenarios/contract-case.mjs';
@@ -34,6 +34,75 @@ export async function verifyContract() {
       ['TASK_ACTIVATION_CONTEXT_PREPARED', 30, '2', 'task'],
     ]);
     assert.equal(timing[0].counters.queuedToSlotMs, 500);
+  });
+  await assertContractCase('FR-RUNTIME-008: one provider reset holds sibling starts without an activation retry or Manager alert', async () => {
+    const project = { id: 'p', revision: 1, team: { manager: { id: 'lead' }, consultants: [
+      { id: 'owner', runtimeKind: 'claude-code-cli', configuredModel: 'opus' },
+      { id: 'peer', runtimeKind: 'claude-code-cli', configuredModel: 'sonnet' },
+      { id: 'other', runtimeKind: 'codex-cli' },
+    ] } };
+    const deadline = '2026-12-15T05:30:00.000Z';
+    let now = '2026-12-15T04:30:00.000Z';
+    const wake = Promise.withResolvers(), refuse = Promise.withResolvers();
+    const timers = [], reconciled = [], resumed = [], starts = [], alerts = [], diagnostics = [];
+    const providerWaits = new ProviderSessionWaits({ now: () => now, changed: () => {}, record: async () => {},
+      waitUntil: async at => { timers.push(at); return wake.promise; } });
+    const slots = new SubagentTurnSlots({ limit: 1 });
+    const states = new Map();
+    const owner = new TaskActivationOwner({ tenantId: 't', now: () => now, digest: value => value, providerWaits, slots,
+      commands: { automatedWorkGroups: async () => [{ managerId: 'lead', sourceMessageId: 'request', workItemIds: [...states.keys()] }],
+        activate: async ({ dispatch }, before) => { await before(); starts.push(dispatch.workItemId); } },
+      managedTaskActivations: { run: async ({ workItemId, activate, isCurrent }) => {
+        assert.equal(await isCurrent(), true);
+        await activate();
+        if (workItemId !== 'first') return { status: 'completed' };
+        await refuse.promise;
+        return { status: 'failed', failure: { version: 1, cause: 'PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED',
+          stage: 'execution', effect: 'uncertain', recovery: 'reconcile', providerResetAt: deadline,
+          identity: { taskId: workItemId, attemptId: 'saved' } } };
+      } },
+      interruptedWorkItems: { read: async id => states.get(id) },
+      managerAttention: { recordPending: async () => alerts.push('attention') },
+      managerJiraAuthority: () => ({}), managerAttentionAuthority: () => ({}), refreshTaskContext: async value => value,
+      project: async () => project, active: () => true, recordHumanCommandReceipt: async () => alerts.push('receipt'),
+      queueManagerTurn: () => alerts.push('turn'), safeReasonCode: error => error.message, diagnostic: async event => diagnostics.push(event),
+      reconcileRuntime: async (selected, id) => {
+        reconciled.push([id, owner.busyAgent('p', 'owner')]);
+        providerWaits.defer(selected, 'owner', id, 1, async () => { resumed.push(id); });
+      } });
+    const queue = (workItemId, targetAgentId) => {
+      states.set(workItemId, { id: workItemId, lifecycle: 'IN_PROGRESS', waitKind: 'NONE', version: 1,
+        assignmentGeneration: 1, assignments: [{ active: true, owner: { kind: 'agent', id: targetAgentId } }], links: [] });
+      owner.queue({ project, sourceMessageId: 'request', activation: { dispatch: { targetAgentId, workItemId }, authority: {},
+        taskContext: { workItemVersion: 1, workItemId, assignmentGeneration: 1, scope: { planVersionId: 'plan', taskId: workItemId },
+          requirementRefs: [], acceptanceCriteriaRefs: [], executionContract: { action: 'work' } } } });
+    };
+    queue('first', 'owner');
+    queue('queued', 'peer');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(slots.observe('p').queued, ['queued']);
+    refuse.resolve();
+    await Promise.all(owner.pending());
+    assert.deepEqual(reconciled, [['first', false]], 'the failed owner released custody before recovery');
+    queue('late', 'peer');
+    queue('handed-over', 'peer');
+    queue('independent', 'other');
+    await Promise.all(owner.pending());
+    assert.deepEqual(starts, ['first', 'independent']);
+    assert.deepEqual(resumed, []);
+    assert.deepEqual(timers, [deadline]);
+    assert.deepEqual(slots.observe('p'), { limit: 1, running: 0, queued: [] });
+    assert.equal(diagnostics.some(e => e.code === 'TASK_ACTIVATION_SLOT_ACQUIRED' && e.workItemId === 'late'), false);
+    for (const id of ['first', 'queued', 'late', 'handed-over']) assert.equal(providerWaits.resetAt(project, states.get(id)), deadline);
+    states.get('handed-over').assignmentGeneration++;
+    now = deadline;
+    wake.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    await Promise.all(owner.pending());
+    assert.deepEqual(resumed, ['first'], 'the retained attempt uses reconciliation, never a second activation');
+    assert.deepEqual(starts, ['first', 'independent', 'queued', 'late']);
+    assert.deepEqual(alerts, []);
+    assert.equal(diagnostics.some(e => e.code.endsWith('_FAILED')), false);
   });
   await assertContractCase('FR-RUNTIME-008: runtime reconciliation starts only after the failed activation releases ownership', async () => {
     const project = { id: 'p', revision: 1, team: { manager: { id: 'lead' }, consultants: [{ id: 'worker' }] } };
@@ -653,6 +722,93 @@ export async function verifyContract() {
     gate.resolve(); await run;
     assert.deepEqual(order, ['dispatch', 'committed', 'exact']);
     assert.equal(owner.busy('p'), false);
+  });
+
+  await assertContractCase('FR-RUNTIME-008/PM-124: a refused follow-up uses saved Task recovery and never redelivers an uncertain reply', async () => {
+    const project = { id: 'p', team: { consultants: [{ id: 'worker', runtimeKind: 'claude-code-cli' }] } };
+    const agent = 'worker.sub-0123456789ab';
+    const state = { id: 'task', lifecycle: 'IN_PROGRESS', waitKind: 'NONE', assignmentGeneration: 3,
+      assignments: [{ active: true, owner: { kind: 'agent', id: agent } }] };
+    const deadline = '2026-12-15T05:30:00.000Z';
+    const cause = 'PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED';
+    for (const human of [false, true]) {
+      const wake = Promise.withResolvers(), receipts = new Map(), alerts = [], resumed = [], calls = [];
+      let now = '2026-12-15T04:30:00.000Z';
+      const providerWaits = new ProviderSessionWaits({ now: () => now, changed: () => {}, record: async () => {},
+        waitUntil: async () => wake.promise });
+      const owner = new ConsultantResponseOwner({ tenantId: 't', subjectId: 'u', active: () => true,
+        providerWaits, slots: new SubagentTurnSlots(),
+        workExecutor: { continue: async ({ targetAgentId }) => {
+          calls.push(targetAgentId);
+          throw new ExecutionFailureError({ version: 1, cause, stage: 'execution', effect: 'uncertain', recovery: 'reconcile',
+            providerResetAt: deadline, identity: { taskId: 'task', attemptId: 'existing' } });
+        } },
+        consultantResponseDeliveries: { read: async id => receipts.get(id),
+          settle: async (receipt, authority) => receipts.set(receipt.sourceMessageId, { ...receipt, actor: authority.actor }) },
+        interruptedWorkItems: { read: async () => state }, managerAttention: { recordPending: async () => alerts.push('attention') },
+        managerJiraAuthority: () => ({}), consultantResponseDeliveryAuthority: () => ({ actor: { kind: 'agent', id: 'lead' } }),
+        managerAttentionAuthority: () => ({}), validateManagerConsultantResponse: async () => state,
+        recordHumanCommandReceipt: async () => alerts.push('rejected'),
+        queueManagerTurn: () => alerts.push('retry'), safeReasonCode: error => error.message, diagnostic: async () => {},
+        reconcileRuntime: async (selected, id) => {
+          assert.equal(owner.busy('p'), false);
+          providerWaits.defer(selected, agent, id, 3, async () => { resumed.push(id); });
+        } });
+      const input = { project, ...(human ? { decisionAuthority: 'human' } : {}), sourceMessageId: 'source',
+        responseMessageId: 'reply', content: 'Continue.', response: { agentId: 'worker', workItemId: 'task', clientRef: 'ref', expectedVersion: 1 } };
+      owner.queue(input);
+      await Promise.all(owner.pending());
+      assert.equal(receipts.get('reply').status, 'failed', 'the original uncertain attempt never claims a successful delivery');
+      assert.equal(receipts.get('reply').reasonCode, cause);
+      assert.equal(receipts.get('reply').actor.kind, human ? 'user' : 'agent');
+      assert.equal(providerWaits.resetAt(project, state), deadline);
+      owner.queue(input);
+      await Promise.all(owner.pending());
+      assert.deepEqual(resumed, []);
+      now = deadline;
+      wake.resolve(true);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(calls, [agent]);
+      assert.deepEqual(resumed, ['task']);
+      assert.deepEqual(alerts, []);
+    }
+  });
+
+  await assertContractCase('FR-RUNTIME-008: a new reply waits outside slots and preserves its own delivery receipt', async () => {
+    const project = { id: 'p', team: { consultants: [{ id: 'worker', runtimeKind: 'claude-code-cli' }] } };
+    const agent = 'worker.sub-0123456789ab';
+    const state = { id: 'task', lifecycle: 'IN_PROGRESS', waitKind: 'NONE', assignmentGeneration: 3,
+      assignments: [{ active: true, owner: { kind: 'agent', id: agent } }] };
+    const deadline = '2026-12-15T05:30:00.000Z';
+    const wake = Promise.withResolvers(), receipts = new Map(), calls = [];
+    let now = '2026-12-15T04:30:00.000Z';
+    const providerWaits = new ProviderSessionWaits({ now: () => now, changed: () => {}, record: async () => {},
+      waitUntil: async () => wake.promise });
+    providerWaits.observe(project, agent, deadline);
+    const slots = new SubagentTurnSlots();
+    const owner = new ConsultantResponseOwner({ tenantId: 't', subjectId: 'u', active: () => true,
+      providerWaits, slots: { run: (...args) => { calls.push('slot'); return slots.run(...args); } },
+      workExecutor: { continue: async ({ sourceMessageId }) => { calls.push(sourceMessageId); } },
+      consultantResponseDeliveries: { read: async id => receipts.get(id),
+        settle: async receipt => receipts.set(receipt.sourceMessageId, receipt.status) },
+      consultantResponseDeliveryAuthority: () => ({}), validateManagerConsultantResponse: async () => state,
+      safeReasonCode: error => error.message, diagnostic: async () => {} });
+    for (const id of ['one', 'two', 'two', 'three']) {
+      owner.queue({ project, sourceMessageId: 'source', responseMessageId: id, content: 'Continue.',
+        response: { agentId: 'worker', workItemId: 'task', clientRef: id, expectedVersion: 1 } });
+    }
+    await Promise.all(owner.pending());
+    assert.equal(providerWaits.resetAt(project, state), deadline);
+    assert.deepEqual(calls, []);
+    receipts.set('three', 'superseded');
+    now = deadline;
+    wake.resolve(true);
+    await new Promise(resolve => setImmediate(resolve));
+    await Promise.all(owner.pending());
+    assert.deepEqual(calls, ['slot', 'one', 'slot', 'two']);
+    assert.equal(receipts.get('one'), 'delivered');
+    assert.equal(receipts.get('two'), 'delivered');
+    assert.equal(receipts.get('three'), 'superseded');
   });
 
   // Consultant follow-ups consult the delivery receipt before repeating an effect.

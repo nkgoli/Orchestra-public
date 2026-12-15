@@ -3,6 +3,8 @@ import { useMemo, useSyncExternalStore } from "react";
 import type { AgentActivityTask } from "../core/agent-activity.js";
 import { permissionTool } from "./tool-permission-activity.js";
 import { formatCommittedInstant } from "./committed-instant.js";
+import type { WorkspaceAgentBinding } from "../core/project-registry.js";
+import { PROVIDER_NAMES } from "./runtime-readiness-labels.js";
 
 const ATTENTION: Record<AgentActivityTask["attention"], string> = {
   NORMAL: "", NEEDS_INPUT: "Needs input", AT_RISK: "At risk", BLOCKED: "Blocked",
@@ -51,7 +53,58 @@ function watchClock(update: () => void) {
   };
 }
 
-export function TaskAge({ timing, className }: { readonly timing: TaskTiming; readonly className: string }) {
+/** Display names are local to this exact service snapshot, never inferred from an old failure. */
+type DisplayTask = AgentActivityTask & { readonly providerLabel?: string };
+
+/** Identify a provider only for the projected wait, without copying ordinary Task entries. */
+export function withProviderLabel(task: AgentActivityTask, agent: WorkspaceAgentBinding): DisplayTask {
+  return task.providerResetAt && agent?.runtimeKind ? { ...task, providerLabel: PROVIDER_NAMES[agent.runtimeKind] } : task;
+}
+
+/** Only a timed provider hold replaces recovery. Older snapshots keep their original labels. */
+export function providerReset(task: AgentActivityTask): string | undefined {
+  const at = task.providerResetAt;
+  return task.executionPhase === "recovering" && at && Number.isFinite(Date.parse(at)) ? at : undefined;
+}
+
+/** Select the earliest upcoming recovery when multiple providers have separate windows. */
+export function firstProviderWait(tasks: readonly AgentActivityTask[]): AgentActivityTask | undefined {
+  let next: AgentActivityTask | undefined;
+  let earliest = Infinity;
+  for (const task of tasks) {
+    const at = providerReset(task);
+    if (!at) continue;
+    const time = Date.parse(at);
+    if (time < earliest) {
+      next = task;
+      earliest = time;
+    }
+  }
+  return next;
+}
+
+const noClock = () => () => {};
+
+function ResetCountdown({ at, className }: { readonly at: string; readonly className: string }) {
+  const target = Date.parse(at);
+  // A passed deadline is not evidence the worker has started. Retire just this
+  // clock subscription until another service snapshot supplies a new deadline.
+  const now = useSyncExternalStore(readClock() >= target ? noClock : watchClock, readClock);
+  const minutes = Math.ceil((target - now) / 60_000);
+  const time = minutes < 60 ? minutes + "m" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
+  return <time dateTime={at} className={className} aria-live="off">
+    {minutes > 0 ? time + " left" : "Waiting to resume"}
+  </time>;
+}
+
+/** Show a provider countdown instead of the age of the interrupted attempt. */
+export function TaskTime({ task, className }: { readonly task: AgentActivityTask; readonly className: string }) {
+  const at = providerReset(task);
+  if (at) return <ResetCountdown at={at} className={className} />;
+  return task.timing ? <TaskAge timing={task.timing} className={className} /> : null;
+}
+
+function TaskAge({ timing, className }: { readonly timing: TaskTiming; readonly className: string }) {
   const now = useSyncExternalStore(watchClock, readClock);
   const title = useMemo(() => formatCommittedInstant(timing.since), [timing.since]);
   const seconds = Math.floor((now - Date.parse(timing.since)) / 1_000);
@@ -87,8 +140,9 @@ const PHASES = {
  * Labels describe projected execution, a recorded wait, an open report or prerequisites, and lifecycle separately: an assigned
  * Task need not be running, and a stopped one says why (P10AGENTWORK-01).
  */
-export function taskStatus(task: AgentActivityTask): string {
+export function taskStatus(task: DisplayTask): string {
   if (permissionTool(task)) return "Waiting for approval";
+  if (providerReset(task)) return (task.providerLabel ?? "Provider") + " usage limit";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][0];
   // A recorded blocker can outlive the turn that reported it. Current execution takes precedence.
   if (task.execution === "running") return "Working";
@@ -106,6 +160,7 @@ export function taskStatus(task: AgentActivityTask): string {
 /** Plan and Work group the same activity Chat displays. A held slot is not a running turn. */
 export function taskExecutionGroup(task: AgentActivityTask) {
   if (permissionTool(task)) return "waitingOnYou";
+  if (providerReset(task)) return "waiting";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][2];
   if (task.execution !== undefined) return task.execution;
   if (task.wait?.kind === "USER_INPUT" || task.wait?.kind === "APPROVAL") return "waitingOnYou";
@@ -137,6 +192,8 @@ export function prerequisiteText(prerequisite: Prerequisite): string {
 export function taskLine(task: AgentActivityTask): string | undefined {
   const tool = permissionTool(task);
   if (tool) return `Tool request · ${tool}`;
+  const at = providerReset(task);
+  if (at) return "Automatic resume scheduled for " + formatCommittedInstant(at) + ".";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][1];
   if (task.execution === "running") return task.currentActivity?.label;
   if (task.execution === "queued") return "Waiting for a free subagent slot";

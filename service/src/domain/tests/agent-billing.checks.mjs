@@ -1,6 +1,7 @@
 /** ADR-496: a Claude Code profile's billing choice and the plan usage windows agents report. */
 
 import assert from "node:assert/strict";
+import { providerSessionResetAt } from "../../../dist/domain/provider-session-limit.js";
 import {
   ProjectRegistryInvariantError,
   applyProjectRegistryTransition,
@@ -119,6 +120,37 @@ export async function verifyContract() {
     assert.equal(epochToIso(1_765_500_000), "2025-12-12T00:40:00.000Z", "seconds since 1970");
     assert.equal(epochToIso(1_765_500_000_000), "2025-12-12T00:40:00.000Z", "or milliseconds");
     assert.equal(epochToIso("1765500000"), undefined);
+  });
+
+  await assertContractCase("FR-RUNTIME-002: session refusals resolve against the reported zone at failure time", () => {
+    const failure = "Runtime error: Internal error: You've hit your session limit · resets 9:30pm (America/Los_Angeles)";
+    assert.equal(providerSessionResetAt(failure, Date.parse("2026-12-15T01:39:32.060Z")), Date.parse("2026-12-15T05:30:00Z"));
+    const clock = (time, now) => providerSessionResetAt("You've hit your session limit · resets " + time, Date.parse(now));
+    assert.equal(clock("12am (Pacific/Auckland)", "2026-12-31T09:30:00Z"), Date.parse("2026-12-31T11:00:00Z"));
+    assert.equal(clock("12:15 PM (Asia/Kathmandu)", "2026-12-15T05:00:00Z"), Date.parse("2026-12-15T06:30:00Z"));
+    assert.equal(clock("3:30am (America/Los_Angeles)", "2026-03-08T09:55:00Z"), Date.parse("2026-03-08T10:30:00Z"));
+    assert.equal(clock("2:30am (America/Los_Angeles)", "2026-03-08T09:55:00Z"), undefined, "spring clock gap");
+    assert.equal(clock("1:30am (America/Los_Angeles)", "2026-11-01T08:55:00Z"), Date.parse("2026-11-01T09:30:00Z"));
+    assert.equal(clock("9:30pm (UTC)", "2026-12-14T21:30:01Z"), undefined, "never infer a full-day wait");
+    for (const text of ["9pm", "9pm (Missing/Zone)", "9pm (PST)", "13:30pm (UTC)", "9:70pm (UTC)", "tomorrow"]) {
+      assert.equal(clock(text, "2026-12-14T20:00:00Z"), undefined, text);
+    }
+  });
+
+  await assertContractCase("FR-RUNTIME-002: explicit subscription deadlines exclude unrelated, stale and invalid errors", () => {
+    const now = Date.parse("2026-11-04T22:00:00Z");
+    const quota = "Subscription quota exhausted. Your usage window resets at ";
+    const muse = "Runtime error: turn failed (terminal 'failed', kind 'modelError'): API error 429 [request_id=test-1]: " +
+      quota + "2026-11-04T22:58:28Z. (rate_limit_error). The host marks this non-retryable";
+    assert.equal(providerSessionResetAt(muse, now), Date.parse("2026-11-04T22:58:28Z"));
+    assert.equal(providerSessionResetAt(quota + "2026-11-05T04:28:28.125+05:30.", now), Date.parse("2026-11-04T22:58:28.125Z"));
+    assert.equal(providerSessionResetAt(quota + "2026-02-30T14:00:00Z", Date.parse("2026-02-27T10:00:00Z")), undefined);
+    for (const text of [
+      "API error 429: Too many requests. Retry later.", "Provider rate limited", quota + "2026-11-04T22:00:00Z",
+      quota + "2026-11-04T22:58:28", quota + "2026-11-04T24:00:00Z", quota + "2099-12-01T12:00:00Z",
+      "Warning: You've hit your session limit · resets 11pm (UTC)", "The tool returned: " + muse, " ".repeat(4000) + muse,
+    ]) assert.equal(providerSessionResetAt(text, now), undefined, text.slice(0, 64));
+    assert.equal(providerSessionResetAt(muse, NaN), undefined);
   });
 
   await assertContractCase("ADR-496: Codex's rate-limit answer becomes its plan windows; credits and spend limits stay out", () => {

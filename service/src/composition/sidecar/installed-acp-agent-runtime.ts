@@ -162,7 +162,7 @@ export function createDeferredInstalledAcpAgentRuntime(
     /** ADR-459: observe exact installed CLIs only when their caller requests a refresh. */
     readonly installedUpdates?: {
       readonly diagnostics?: OperationalDiagnosticsPort;
-      readonly observe: (kind: CodingAgentReadinessObservation["runtimeKind"]) => Promise<CodingAgentProfile | undefined>;
+      readonly observe: (kind: CodingAgentReadinessObservation["runtimeKind"], current: () => boolean) => Promise<CodingAgentProfile | undefined>;
     };
   } = {},
 ): DeferredInstalledAcpAgentRuntime {
@@ -175,7 +175,6 @@ export function createDeferredInstalledAcpAgentRuntime(
   let closed = false;
   const queuedRoutes: InstalledRemoteAgentRoute[] = [];
   const readiness = new DeferredCodingAgentReadiness(initialObservations, options.selectedRuntime !== undefined, options);
-  const installedRefreshes = new Map<CodingAgentReadinessObservation["runtimeKind"], Promise<"unavailable" | void>>();
   let stopObservations = false;
   const isInstalledCli = (kind: CodingAgentReadinessObservation["runtimeKind"]) =>
     ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli"].includes(kind);
@@ -188,33 +187,26 @@ export function createDeferredInstalledAcpAgentRuntime(
   const localInstalledReady = (kind: CodingAgentReadinessObservation["runtimeKind"], installed: InstalledAcpAgentRuntime) => installed.readiness.snapshot().some(value =>
     value.runtimeKind === kind && value.state === "available" &&
     (value.executionBackendId === undefined || value.executionBackendId === ACP_RUNTIME_BACKEND_ID));
-  /** Keep the current ready delegate until a changed native route has completed disposable admission. */
-  const refreshInstalled = (kind: CodingAgentReadinessObservation["runtimeKind"]): Promise<"unavailable" | void> => {
-    if (closed || stopObservations || options.installedUpdates === undefined || options.selectedRuntime === undefined) return Promise.resolve();
-    let refresh = installedRefreshes.get(kind);
-    if (refresh !== undefined) return refresh;
-    refresh = (async () => {
-      await selectedStartups.get(kind)?.catch(() => undefined);
-      const previous = selected.get(kind);
-      if (closed || stopObservations || previous === undefined) return;
-      const observed = await options.installedUpdates!.observe(kind);
-      if (closed || stopObservations) return;
-      if (observed === undefined) return "unavailable" as const;
-      if (observed.runtimeKind !== kind) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
-      if (installedIdentity(observed) === installedIdentity(previous.profile(kind))) return;
-      const replacement = await options.selectedRuntime!(kind, observed);
-      files.set(replacement, await installedFiles(replacement.profile(kind)));
-      if (closed || stopObservations || selected.get(kind) !== previous || !localInstalledReady(kind, replacement)) {
-        await replacement.close(); return;
-      }
-      try { for (const route of queuedRoutes) replacement.addRemoteRoute(route); }
-      catch (error) { await replacement.close(); throw error; }
-      retained.add(previous);
-      selected.set(kind, replacement);
-      readiness.attachSelected(kind, replacement.readiness);
-    })().finally(() => { installedRefreshes.delete(kind); });
-    installedRefreshes.set(kind, refresh);
-    return refresh;
+  /** refreshKind owns coalescing and expiry. Keep serving existing sessions until a live replacement is admitted. */
+  const refreshInstalled = async (kind: CodingAgentReadinessObservation["runtimeKind"],
+    previous: InstalledAcpAgentRuntime, current: () => boolean): Promise<"unavailable" | void> => {
+    if (closed || stopObservations || !options.installedUpdates || !options.selectedRuntime) return;
+    const live = () => current() && !closed && !stopObservations && selected.get(kind) === previous;
+    const observed = await options.installedUpdates.observe(kind, live);
+    if (!live()) return;
+    if (observed === undefined) return "unavailable";
+    if (observed.runtimeKind !== kind) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+    if (installedIdentity(observed) === installedIdentity(previous.profile(kind))) return;
+    const replacement = await options.selectedRuntime(kind, observed);
+    if (live()) files.set(replacement, await installedFiles(replacement.profile(kind)));
+    if (!live() || !localInstalledReady(kind, replacement)) {
+      await replacement.close(); return;
+    }
+    try { for (const route of queuedRoutes) replacement.addRemoteRoute(route); }
+    catch (error) { await replacement.close(); throw error; }
+    retained.add(previous);
+    selected.set(kind, replacement);
+    readiness.attachSelected(kind, replacement.readiness);
   };
   const ollamaWait = options.ollamaStartupWait === undefined ? undefined : new OllamaStartupWait({ ...options.ollamaStartupWait,
     changed: waiting => readiness.setOllamaWaiting(waiting),
@@ -283,7 +275,7 @@ export function createDeferredInstalledAcpAgentRuntime(
       if (!current()) throw new Error("PROJECT_RUNTIME_STARTUP_TIMEOUT");
       const installed = selected.get(kind);
       if (isInstalledCli(kind) && installed !== undefined && localInstalledReady(kind, installed) && options.installedUpdates !== undefined) {
-        if (await refreshInstalled(kind) !== "unavailable") return;
+        if (await refreshInstalled(kind, installed, current) !== "unavailable") return;
         if (!current()) throw new Error("PROJECT_RUNTIME_STARTUP_TIMEOUT");
       }
       if (installed !== undefined) { retained.add(installed); selected.delete(kind); readiness.detachSelected(kind); }

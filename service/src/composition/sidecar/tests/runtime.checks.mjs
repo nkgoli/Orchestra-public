@@ -5014,6 +5014,8 @@ export async function verifyContract() {
     await recoveryTurn.promise;
     assert.equal(firstRelease.counters.pendingAttention, 1);
     assert.equal(startupCounters().stalledTasks, 1);
+    assert.equal(startupCounters().interruptedWork, 0, "a previously failed execution did not stop on restart");
+    assert.ok(diagnostics.records.some(event => event.code === "CODING_CLI_AWAITING_RECONCILIATION" && event.workItemId === taskId));
     const redelivered = reconciliationTurns.at(-1).workActivationFailures.find(failure => failure.workItemId === taskId);
     assert.equal(redelivered?.reasonCode, "LOCAL_CODING_TERMINAL_NOTIFICATION_MISSING_AFTER_REPAIR",
       "the Agent receives the recorded failure again, not a new one");
@@ -8421,7 +8423,7 @@ export async function verifyContract() {
   const currentTasks = recoveryMode !== "legacy";
   const replaceMissing = recoveryMode === "missing-packet";
   const notStarted = recoveryMode === "not-started";
-  await assertContractCase(`NFR-REL-001/PM-125/UI-103: Resume routes ${recoveryMode} recovery without duplicate work`, async () => {
+  await assertContractCase(`NFR-REL-001/PM-125/UI-103: Resume routes ${recoveryMode} recovery without duplicate work`, { timeout: 20_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-agent-recovery-"));
     let rejectWork;
     let markWorkStarted;
@@ -8514,6 +8516,13 @@ export async function verifyContract() {
         observeRecoveredContext = resolve;
       });
       const diagnostics = new FakeOperationalDiagnostics();
+      const reconciled = deferredPromise();
+      const record = diagnostics.record.bind(diagnostics);
+      diagnostics.record = async event => {
+        const receipt = await record(event);
+        if (event.code === "PROJECT_STARTUP_RECONCILIATION_COMPLETED" && event.projectId === "welcome") reconciled.resolve(event);
+        return receipt;
+      };
       second = await startSidecar({
         dataRoot: root,
         diagnostics,
@@ -8601,13 +8610,17 @@ export async function verifyContract() {
         false,
         "the dumb-pipe service does not impersonate the manager in chat",
       );
-      assert.ok(
-        diagnostics.records.some(
-          ({ code, reasonCode }) =>
-            code === "CODING_CLI_ATTEMPT_INTERRUPTED" &&
-            reasonCode === "SIDECAR_RESTARTED",
-        ),
-      );
+      // The first cockpit can render before background reconciliation has read the activation journal.
+      const completed = await reconciled.promise;
+      assert.equal(completed.counters.interruptedWork, notStarted ? 0 : 1);
+      const interruptedWarnings = diagnostics.records.filter(({ code }) => code === "CODING_CLI_ATTEMPT_INTERRUPTED");
+      assert.equal(interruptedWarnings.length, notStarted ? 0 : 1,
+        "a container and a never-started assignment cannot be interrupted executions");
+      if (!notStarted) assert.equal(interruptedWarnings[0].reasonCode, "SIDECAR_RESTARTED");
+      const summary = diagnostics.records.find(({ code, projectId }) => projectId === "welcome" &&
+        code === (notStarted ? "PROJECT_STARTUP_WORK_CLASSIFIED" : "MANAGER_JIRA_INTERRUPTED_WORK_RECORDED"));
+      assert.deepEqual(summary?.counters, { pendingWork: notStarted ? 1 : 0, waitingForDecision: 0,
+        interruptedWork: notStarted ? 0 : 1, awaitingReconciliation: 0 });
       await new Promise((resolve) => setTimeout(resolve, 40));
       assert.equal(
         recoveredTurns,

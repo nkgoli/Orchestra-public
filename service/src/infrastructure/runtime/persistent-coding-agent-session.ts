@@ -57,6 +57,8 @@ export interface PersistentCodingAgentTurn {
   readonly contextReceiptId?: string;
   /** Fires once after the first observed model output or tool/approval activity. */
   readonly onFirstActivity?: () => void;
+  /** First live, nonblank assistant text or public commentary for this input. Never sends content to the observer. */
+  readonly onFirstVisibleOutput?: () => void;
   /** Bounded observation only; callback failures must not affect execution. */
   readonly onActivity?: () => void;
 }

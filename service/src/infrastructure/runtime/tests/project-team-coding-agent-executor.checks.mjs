@@ -2776,12 +2776,12 @@ export async function verifyContract() {
   });
 
   await assertContractCase("FR-RUNTIME-008/PM-125: restart reattaches the exact Task, copies only a stopped attempt, and preserves waiting replies", async () => {
-    for (const mode of ["reattach", "replacement", "runtime-restart", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
+    for (const mode of ["reattach", "replacement", "runtime-restart", "provider-reset", "provider-settled", "provider-repeat", "provider-reply", "provider-switch", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
       const root = await mkdtemp(join(tmpdir(), "orchestra-task-recovery-"));
       const owner = mode === "retry-self" ? manager : developer;
       const managerStarted = deferred(), releaseManager = deferred();
       let managerRun;
-      const registered = project({ manager, consultants: [{ ...developer, runtimeKind: "codex-cli" }] });
+      const registered = project({ manager, consultants: [{ ...developer, runtimeKind: mode === "provider-switch" ? "claude-code-cli" : "codex-cli" }] });
       const started = deferred(), release = deferred();
       const task = { ...consultantChildTask(registered.id, "task:manager-response"), assignmentGeneration: 1,
         constraints: ["authority:work-item-ledger", "work-item-scope:task"], managerTask: managerTask("implementation") };
@@ -2793,15 +2793,26 @@ export async function verifyContract() {
         taskId: "task:manager-response", workItemId: task.workItemId, workKind: "implementation",
         targetAgentId: owner.id, managerTask: task.managerTask, planVersion: consultantPlan(registered.id) };
       const tasks = new Map(), turns = [], configs = [], contextRefreshes = [];
+      const providerLimit = mode.startsWith("provider-");
+      const startsWithQuestion = mode === "waiting" || mode === "provider-reply";
+      const providerResetAt = "2026-09-11T13:00:00.000Z";
+      const laterResetAt = "2026-09-11T14:00:00.000Z";
+      const providerStop = (attemptId, reset = providerResetAt) => new ExecutionFailureError({
+        version: 1, stage: "execution", cause: "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED",
+        effect: "uncertain", recovery: "reconcile", providerResetAt: reset,
+        identity: { taskId: task.workItemId, attemptId },
+      });
+      let observedAt = "2026-09-11T12:00:00.000Z";
+      let beforeReset = false;
       const ownership = new FakeAgentProcessOwnership();
       const receiptReads = [], diagnostics = [];
       ownership.unknownOperationOutcomes = async attempt => {
         receiptReads.push(attempt);
         if (mode === "replacement") throw new Error("RECEIPTS_UNAVAILABLE");
-        return mode === "runtime-restart" ? 1 : 0;
+        return mode === "runtime-restart" || providerLimit ? 1 : 0;
       };
       let operatorWriter;
-      const options = { executionRoot: root, parentEnvironment: process.env, now: () => "2026-09-11T12:00:00.000Z",
+      const options = { executionRoot: root, parentEnvironment: process.env, now: () => observedAt,
         diagnostics: { async record(event) { diagnostics.push(event); return { diagnosticId: "diagnostic:fixture" }; } },
         ...(mode === "retry-operator" ? { projectGit: { async readProject() { return undefined; }, async readWorkspaceWriter() { return operatorWriter; } } } : {}),
         refreshTaskContext: async (currentTask, agentId, followup) => {
@@ -2811,7 +2822,10 @@ export async function verifyContract() {
           return { ...currentTask, decisionAndSourceRefs: [...currentTask.decisionAndSourceRefs, "context:current"] };
         },
         // Builds the Task prompt for this contract case.
-        loadProject: async () => registered, profile: () => ({ ...executableProfile(),
+        loadProject: async () => {
+          assert.equal(beforeReset, false, "a held task does not select a runtime");
+          return registered;
+        }, profile: kind => ({ ...profile(kind),
           // ADR-266: instructions plus a brief marker, so retained retries exercise compaction.
           buildTaskPrompt(input) {
             const prompt = input.managerResponse === undefined
@@ -2846,10 +2860,20 @@ export async function verifyContract() {
             if (mode === "retry-history") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_PROVIDER_HISTORY_INVALID"); }
             if (mode === "retry-config") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_CONFIGURATION_INVALID"); }
             if (mode === "retry-repeated") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE"); }
+            if (providerLimit && !startsWithQuestion) {
+              await release.promise;
+              throw providerStop(config.authority.attemptId);
+            }
             if (mode === "runtime-restart") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE"); }
-            if (mode !== "waiting") { await release.promise; throw new Error("SYNTHETIC_OLD_CONTROLLER_EXIT"); }
+            if (!startsWithQuestion) { await release.promise; throw new Error("SYNTHETIC_OLD_CONTROLLER_EXIT"); }
           } else {
             if (turn.reconnectExisting && ["replacement", "runtime-restart", "unknown"].includes(mode)) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE");
+            if (mode === "provider-repeat" && turns.length === 2) throw providerStop(config.authority.attemptId, laterResetAt);
+            if (mode === "provider-reply" && turns.length === 2) {
+              assert.equal(turn.clientTurnId, "manager:reply:reply:1");
+              throw providerStop(config.authority.attemptId);
+            }
+            if (mode === "provider-reply") assert.equal(turn.clientTurnId, config.authority.attemptId);
             if (mode === "retry-repeated" && turns.length === 2) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE");
             if (!mode.startsWith("retry")) {
               const packet = JSON.parse(await readFile(join(config.cwd, ".orchestra", "TASK.json"), "utf8"));
@@ -2876,8 +2900,8 @@ export async function verifyContract() {
         void originalRun.catch(() => undefined);
         await started.promise;
         // The scripted waiting turn signals activity before its terminal question is persisted.
-        if (mode === "waiting") assert.equal((await originalRun).disposition, "question");
-        if (mode !== "waiting") await assert.rejects(first.prepareRetry({
+        if (startsWithQuestion) assert.equal((await originalRun).disposition, "question");
+        if (!startsWithQuestion) await assert.rejects(first.prepareRetry({
           projectId: registered.id, workItem: current, executionStarted: true,
         }), /TASK_RETRY_ATTEMPT_STILL_RUNNING/, "a real Task writer still fences retry");
         assert.equal(await next.taskActivationState(activation), "started", "a persisted generation cannot start twice after restart");
@@ -2885,7 +2909,7 @@ export async function verifyContract() {
         assert.equal(await next.taskActivationState({ ...activation, assignmentGeneration: 0 }), "unknown", "a future recovery packet cannot authorize stale execution");
         const retainedCoordinate = await next.taskRecoveryObservation(recoveryCoordinate);
         assert.equal(retainedCoordinate.status, "current");
-        assert.equal(retainedCoordinate.phase, mode === "waiting" ? "waiting" : "executing");
+        assert.equal(retainedCoordinate.phase, startsWithQuestion ? "waiting" : "executing");
         assert.equal(retainedCoordinate.attemptId, assignment.attemptId);
         assert.equal(retainedCoordinate.recordedAt, options.now());
         assert.equal((await next.taskRecoveryObservation({ ...recoveryCoordinate, assignmentGeneration: 2 })).status, "stale");
@@ -3045,6 +3069,83 @@ export async function verifyContract() {
             assert.equal(await readFile(join(configs[1].cwd, "unfinished.txt"), "utf8"), "preserved work", "fresh history keeps the saved source");
             assert.equal(await readFile(join(configs[1].cwd, "output", "partial.txt"), "utf8"), "partial output", "fresh history keeps retained output");
             assert.ok(ownership.calls.includes(assignment.attemptId));
+          }
+        } else if (mode === "provider-reply") {
+          const response = { tenantId: work.tenantId, projectId: registered.id, sourceMessageId: "manager:reply", clientRef: "reply:1",
+            workItemId: task.workItemId, expectedVersion: 4, targetAgentId: owner.id, content: "Resume saved work.", workItem: current };
+          await assert.rejects(next.continue(response), /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
+          const retained = await next.taskRecoveryObservation(recoveryCoordinate);
+          assert.equal(retained.phase, "failed", "an entered reply to a cold question persists the stop");
+          assert.equal(next.observeRecovery(registered.id).some(({ step }) => step === "blocked"), false,
+            "an automatic provider wait does not ask the human to resolve a failed agent");
+          assert.equal(retained.failure.providerResetAt, providerResetAt);
+          observedAt = providerResetAt;
+          assert.equal((await next.recover(recovery)).disposition, "question");
+          assert.equal(turns.length, 3);
+          assert.notEqual(turns[2].attemptId, assignment.attemptId);
+          assert.match(turns[2].prompt, /1 tool call sent/u);
+          assert.doesNotMatch(turns[2].prompt, /Fixture manager reply/u);
+          assert.deepEqual(ownership.calls, [assignment.attemptId]);
+        } else if (providerLimit) {
+          release.resolve();
+          await assert.rejects(originalRun, /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
+          const retained = await next.taskRecoveryObservation(recoveryCoordinate);
+          assert.equal(retained.phase, "failed");
+          assert.equal(retained.failure.providerResetAt, providerResetAt);
+          assert.equal(retained.failureRetryable, false);
+          beforeReset = true;
+          assert.equal(await next.recover({ ...recovery, resumeAfterPause: true }), undefined, "resume cannot bypass a session reset");
+          beforeReset = false;
+          assert.deepEqual(ownership.calls, []);
+          assert.deepEqual(contextRefreshes, []);
+          assert.equal(turns.length, 1);
+          if (mode === "provider-switch") {
+            assert.equal(configs[0].profile.runtimeKind, "claude-code-cli");
+            registered.team.consultants[0].runtimeKind = "muse-code-cli";
+            assert.deepEqual(await next.taskRecoveryObservation(recoveryCoordinate), { status: "unknown" },
+              "a saved Claude limit cannot hold Muse under the same subagent ID");
+            registered.team.consultants[0].runtimeKind = "claude-code-cli";
+            const original = registered.team.consultants[0];
+            for (const change of [{ providerProfileId: "other-account" }, { billing: { kind: "anthropicApi" } },
+              { executionBackendId: "remote-account" }]) {
+              registered.team.consultants[0] = { ...original, ...change };
+              assert.deepEqual(await next.taskRecoveryObservation(recoveryCoordinate), { status: "unknown" },
+                "a team edit can change the account without changing the project revision");
+            }
+            registered.team.consultants[0] = { ...original, billing: { kind: "subscription" } };
+            assert.equal((await next.taskRecoveryObservation(recoveryCoordinate)).failure.providerResetAt, providerResetAt);
+            registered.revision++;
+            assert.deepEqual(await next.taskRecoveryObservation(recoveryCoordinate), { status: "unknown" },
+              "a new team binding cannot inherit an earlier account's limit");
+            assert.equal(turns.length, 1);
+          } else if (mode === "provider-settled") {
+            assert.equal(await next.recover({ ...recovery, terminalUpdate: { kind: "submission", committedAt: observedAt } }), undefined);
+            assert.equal((await next.taskRecoveryObservation(recoveryCoordinate)).phase, "terminal");
+            assert.equal(turns.length, 1);
+            assert.deepEqual(ownership.calls, []);
+          } else if (mode === "provider-repeat") {
+            observedAt = providerResetAt;
+            await assert.rejects(next.recover(recovery), /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
+            const renewed = await next.taskRecoveryObservation(recoveryCoordinate);
+            assert.equal(renewed.failure.providerResetAt, laterResetAt);
+            assert.equal(renewed.failure.identity.attemptId, turns[1].attemptId);
+            assert.equal((await next.taskExecutionObservation(activation)).repeatedRuntimeFailure, undefined);
+            assert.equal(next.observeRecovery(registered.id).some(({ step }) => step === "blocked"), false);
+            assert.equal(await next.recover(recovery), undefined);
+            assert.equal(turns.length, 2);
+          } else {
+            observedAt = providerResetAt;
+            await assert.rejects(next.recover({ ...recovery, workItem: { ...current, assignmentGeneration: 2 } }), /AUTHORITY_CHANGED/u);
+            assert.equal((await next.recover(recovery)).disposition, "question");
+            assert.equal(turns.length, 2, "one fresh continuation, no reconnect or replay");
+            assert.equal(turns[1].reconnect, false);
+            assert.notEqual(turns[1].attemptId, assignment.attemptId);
+            assert.deepEqual(ownership.calls, [assignment.attemptId]);
+            assert.deepEqual(receiptReads, [assignment.attemptId]);
+            assert.match(turns[1].prompt, /1 tool call sent/u);
+            assert.deepEqual(configs[1].providerConversation, configs[0].providerConversation);
+            assert.equal(await next.recover(recovery), undefined, "the new waiting turn wins over a repeated wake");
+            assert.equal(turns.length, 2);
           }
         } else if (mode === "changed" || mode === "unknown") {
           await assert.rejects(next.recover(recovery), mode === "changed" ? /AUTHORITY_CHANGED/ : /OWNER_STILL_RUNNING/);

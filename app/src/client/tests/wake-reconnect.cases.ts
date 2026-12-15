@@ -42,6 +42,20 @@ export async function verifyWakeReconnectContract(): Promise<void> {
     } finally { stop.abort(); vi.useRealTimers(); }
   }, { before: [], after: [] });
 
+  await assertUICase("a retired stream never acknowledges an unapplied batch", async () => {
+    const stop = new AbortController();
+    const checkpoints = { read: () => "last-applied", write: vi.fn(), clear: vi.fn() };
+    const client = new LiveCockpitClient(bootstrap, async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(frame("before-switch"));
+        controller.enqueue(frame("still-pending"));
+      },
+    })), checkpoints);
+    await client.watch("project-1", async () => { stop.abort(); return false; }, stop.signal);
+    expect(checkpoints.write).not.toHaveBeenCalled();
+    expect(checkpoints.clear).not.toHaveBeenCalled();
+  }, { before: [], after: [] });
+
   await assertUICase("snapshot catch-up discards buffered chunks and retains commits racing snapshot assembly", async () => {
     const stop = new AbortController();
     const seeds: (string | null)[] = [];
@@ -75,7 +89,7 @@ export async function verifyWakeReconnectContract(): Promise<void> {
     expect(reads).toBe(3);
     expect(cancelled).toHaveBeenCalledTimes(2);
     expect(checkpoints.write.mock.calls.map(call => call[1])).toEqual(["fresh-boundary", "racing-commit"]);
-    expect(observePerformance).toHaveBeenCalledWith({ kind: "feedCatchup", invalidationCount: 1 });
+    expect(observePerformance).toHaveBeenCalledWith({ kind: "feedCatchup", invalidationCount: 32 });
   }, { before: [], after: [] });
 
   await assertUICase("a failed snapshot retains the old cursor for the next connection", async () => {

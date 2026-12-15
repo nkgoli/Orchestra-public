@@ -5467,7 +5467,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       await act(async () => { button("Send").click(); button("Send").click(); });
       expect(postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         projectId: "project-1", channelId: full.selectedChannelId, expectedVersion: 7, content: "Send before work loads",
-      }));
+      }), expect.any(AbortSignal));
       await act(async () => { snapshot.resolve(full); await vi.dynamicImportSettled(); });
       if (outcome !== "acknowledged") {
         await act(async () => { receipt.reject(new Error("response lost")); });
@@ -5540,7 +5540,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       await act(async () => button("Resume project").click());
       expect(postMessage).not.toHaveBeenCalled();
       await act(async () => button("Send").click());
-      expect(postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: "project-1", content: "Keep typing here" }));
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ projectId: "project-1", content: "Keep typing here" }), expect.any(AbortSignal));
       expect(live.value).toBe("");
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
@@ -6046,7 +6046,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       load.mockRejectedValueOnce(new ServiceRequestError("COCKPIT_PROJECTION_UNAVAILABLE", { status: 500, headers: new Headers() }));
       await act(async () => send().click());
       expect(postMessage).toHaveBeenCalledTimes(1);
-      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ content: "Continue editing while disconnected", attachmentIds: ["attachment:source"] }));
+      expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ content: "Continue editing while disconnected", attachmentIds: ["attachment:source"] }), expect.any(AbortSignal));
       expect(input.value).toBe("");
       expect(decision().disabled).toBe(true);
       act(() => setTextArea(input, "New draft remains available"));
@@ -6585,6 +6585,66 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
         expect(preview()).toBeNull();
         const timeline = container.querySelector(".factory-chat__timeline")!;
         expect(timeline.textContent?.split("Show my message immediately.")).toHaveLength(2);
+      }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+    }
+
+    for (const cause of ["deadline", "reconnect", "committed"] as const) {
+      await assertUICase("NFR-REL-001: " + cause + " retires a stalled send without losing its draft or replaying the write", async () => {
+        const team = { manager: workspaceManager, consultants: [] };
+        const store = new ProjectResumeStore(window.localStorage);
+        store.savePresentation({ id: "project-1", revision: 1, team }, "auth-1", {
+          screen: "workspace", workspaceLaunched: true, activeChannel: { kind: "team" }, activeViewFilter: "committed",
+        });
+        store.selectProject("project-1"); store.markProjectResumed("project-1", "instance-send");
+        const stalled = deferredSend<{ version: number }>();
+        const retry = deferredSend<{ version: number }>();
+        // Neither the retired transport nor diagnostics cooperates with cancellation.
+        const postMessageReceipt = vi.fn().mockReturnValueOnce(stalled.promise).mockReturnValueOnce(retry.promise);
+        const record = vi.fn(() => new Promise<never>(() => {}));
+        const initial = { ...projection([]), workspaceTeam: team };
+        const load = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, selectedChannelVersion: 9 });
+        const watch = vi.fn(async (_project: string, _changed: () => Promise<void>, signal: AbortSignal) =>
+          await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true })));
+        const confirmMessageReceipt = vi.fn().mockResolvedValue(cause === "committed" ? { version: 4, messageId: "message:sent" } : undefined);
+        const clientFactory = () => ({ load, watch, dispatch: vi.fn(), postMessage: vi.fn(), postMessageReceipt, confirmMessageReceipt });
+        const show = (sessionAuthorization: string) => <LiveProjectCockpit clientFactory={clientFactory}
+          diagnostics={{ record, reveal: vi.fn() }} notifications={{ presentAttention: vi.fn() }} bootstrap={{ sessionAuthorization,
+            serviceBaseUrl: "http://127.0.0.1:49152/", contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "instance-send" }} />;
+        await act(async () => { root.render(show("a".repeat(48))); await vi.dynamicImportSettled(); });
+        vi.useFakeTimers();
+        const input = () => container.querySelector<HTMLTextAreaElement>("#manager-message")!;
+        act(() => setInput(input(), "One message only."));
+        await act(async () => button("Send").click());
+        const [command, signal] = postMessageReceipt.mock.calls[0]!;
+        expect(signal.aborted).toBe(false);
+        if (cause === "committed") {
+          await act(async () => vi.advanceTimersByTimeAsync(30_000));
+          expect(confirmMessageReceipt).toHaveBeenCalledWith(command, initial.scope.authorizationGeneration);
+          expect(input().value).toBe("");
+          expect(postMessageReceipt).toHaveBeenCalledOnce();
+          expect(container.textContent).not.toContain("Delivery is unconfirmed");
+          return;
+        }
+        if (cause === "deadline") {
+          await act(async () => vi.advanceTimersByTimeAsync(30_000));
+          expect(container.textContent).toContain("Delivery is unconfirmed");
+          expect(record).toHaveBeenCalledWith(expect.objectContaining({ reasonCode: "COCKPIT_MESSAGE_RECEIPT_TIMEOUT" }));
+        } else {
+          await act(async () => root.render(show("b".repeat(48))));
+        }
+        expect(signal.aborted).toBe(true);
+        expect(input().value).toBe("One message only.");
+        expect(postMessageReceipt).toHaveBeenCalledOnce();
+        expect(container.querySelector("[data-outgoing-message]")).toBeNull();
+        await act(async () => button("Send").click());
+        expect(postMessageReceipt.mock.calls[1]![0]).toEqual(command);
+        expect(postMessageReceipt.mock.calls[1]![1].aborted).toBe(false);
+        await act(async () => stalled.resolve({ version: 4 }));
+        expect(input().value).toBe("One message only.");
+        expect(container.querySelector("[data-outgoing-message]")?.textContent).toContain("Sending");
+        await act(async () => retry.resolve({ version: 4 }));
+        expect(input().value).toBe("");
+        expect(postMessageReceipt).toHaveBeenCalledTimes(2);
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
     }
 

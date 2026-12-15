@@ -1030,6 +1030,91 @@ export async function verifyContract() {
     } finally { await session.close(); }
   });
 
+  await assertContractCase("NFR-PERF-001: only the first live, visible text for this exact turn counts as output", async () => {
+    for (const type of ["AssistantVisibleDelta", "PublicCommentaryDelta"]) {
+      const backend = fakeBackend();
+      const stream = backend.events;
+      const observations = [];
+      let phase;
+      // A tool can precede any public prose. Never count structured data, replay, stale bindings or runtime errors.
+      backend.events = async function* () {
+        for await (const event of stream()) {
+          if (event.type === "PublicCommentaryDelta") {
+            for (const change of [
+              { type: "ToolStarted", toolName: "shell", toolCallId: "first-tool" }, { type: "MessageDelta" }, { replayed: true }, { text: "  \n" },
+              { messageId: "runtime-error:request:turn-1" }, { inputId: "request:turn-0" }, { sessionId: "another-session" },
+              { binding: { ...event.binding, attemptId: "another-attempt" } },
+            ]) {
+              phase = change.type ?? "ignored";
+              yield { ...event, ...change };
+            }
+            phase = type;
+            yield { ...event, type };
+            phase = "later";
+          }
+          yield event;
+        }
+      };
+      const session = new AgentBackendPersistentSessionFactory({ backendId: "acp-runtime", backend }).open(config("acp-runtime"));
+      try {
+        const result = await session.runTurn({ clientTurnId: "turn-1", prompt: "Show progress.", timeoutMs: 5000,
+          onFirstActivity: () => observations.push(phase),
+          onFirstVisibleOutput: (...args) => { observations.push([phase, args]); throw new Error("timing unavailable"); } });
+        assert.deepEqual(observations, ["ToolStarted", [type, []]]);
+        assert.equal(result.finalMessage, '{"kind":"conversation"}');
+      } finally { await session.close(); }
+    }
+  });
+
+  await assertContractCase("FR-RUNTIME-008: a reset follows only the terminal backend error for this exact turn", async () => {
+    const text = "Runtime error: Internal error: You've hit your session limit · resets 9:30pm (America/Los_Angeles)";
+    for (const [name, change, terminal, expected] of [
+      ["session", {}, {}, true],
+      ["replayed", { replayed: true }, { replayed: true, code: "PROVIDER_RATE_LIMITED" }, true],
+      ["quota", {}, { code: "PROVIDER_QUOTA_EXHAUSTED" }, true],
+      ["ordinary", { messageId: "commentary" }, {}],
+      ["assistant", { type: "AssistantVisibleDelta" }, {}],
+      ["tool", { type: "ToolStarted", toolName: "shell", toolCallId: "tool-1" }, {}],
+      ["earlier", { inputId: "request:turn-0", messageId: "runtime-error:request:turn-0" }, {}],
+      ["other session", { sessionId: "other" }, {}],
+      ["other attempt", {}, { binding: { attemptId: "other" } }],
+      ["wrong terminal", {}, { inputId: "request:turn-2" }],
+      ["cancelled", {}, { code: "CANCELLED" }],
+      ["admission", {}, { code: "AUTHENTICATION_REQUIRED" }],
+      ["unrelated", {}, {}],
+    ]) {
+      const backend = fakeBackend();
+      const events = backend.events;
+      backend.events = async function* () {
+        for await (const event of events()) {
+          if (event.type !== "PublicCommentaryDelta") { yield event; continue; }
+          yield { ...event, text, messageId: "runtime-error:request:turn-1", ...change };
+          if (name === "unrelated") yield event;
+          yield { ...event, type: "TaskFailed", code: "ACP_RUNTIME_FAILURE", retryable: true, ...terminal };
+          return;
+        }
+      };
+      const session = new AgentBackendPersistentSessionFactory({ backendId: "acp-runtime", backend }).open(config("acp-runtime"));
+      try {
+        await assert.rejects(session.runTurn({ clientTurnId: "turn-1", prompt: "Check saved work.", timeoutMs: 5000 }), error => {
+          const failure = parseExecutionFailure(executionFailureOf(error));
+          if (expected) {
+            assert.deepEqual(failure, {
+              version: 1, stage: "execution", cause: "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED",
+              effect: "uncertain", recovery: "reconcile", providerResetAt: "2026-08-18T04:30:00.000Z",
+              identity: { taskId: "manager-1", attemptId: "attempt-1", sessionId: "backend-session-1" },
+            }, name);
+            assert.equal(executionFailureRetryable(failure), false);
+          } else {
+            assert.equal(failure.providerResetAt, undefined, name);
+            assert.equal(failure.cause, `PERSISTENT_BACKEND_${terminal.code ?? "ACP_RUNTIME_FAILURE"}`, name);
+          }
+          return true;
+        });
+      } finally { await session.close(); }
+    }
+  });
+
   await assertContractCase("an explicitly selected backend completes a conversational turn through AgentBackend", async () => {
     const backend = fakeBackend();
     const publicActivity = new FakeAgentPublicActivityObserver();

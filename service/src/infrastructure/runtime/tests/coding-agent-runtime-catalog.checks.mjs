@@ -74,6 +74,26 @@ export async function verifyContract() {
     await catalog.refresh(); assert.deepEqual(calls.at(-1), ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli"]);
   });
 
+  await assertContractCase("FR-RUNTIME-008: an expired discovery cannot replace the catalog or clear its retry", async () => {
+    const kind = "codex-cli";
+    const late = Promise.withResolvers(), fresh = Promise.withResolvers();
+    let current = true, calls = 0;
+    const catalog = new CodingAgentRuntimeCatalog(() => (++calls === 1 ? late : fresh).promise);
+    const first = catalog.refreshKind(kind, () => current);
+    current = false;
+    const second = catalog.refreshKind(kind);
+    assert.equal(calls, 2);
+    late.resolve([observed(kind, "loginRequired")]);
+    await first;
+    assert.equal(catalog.snapshot()[0].state, "notInstalled");
+    assert.equal(catalog.installedProgram(kind), undefined);
+    assert.equal(catalog.refreshKind(kind), second);
+    fresh.resolve([observed(kind)]);
+    await second;
+    assert.equal(catalog.snapshot()[0].state, "available");
+    assert.ok(catalog.profile(kind));
+  });
+
   await assertContractCase("refresh replaces stale admission rather than retaining it", async () => {
     let authenticated = true;
     const catalog = new CodingAgentRuntimeCatalog(async () => [
