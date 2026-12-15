@@ -41,7 +41,7 @@ function preDispatchFailure(attemptId, overrides = {}) {
 /** Verify bounded transient retries, restart budgets, cancellation and post-dispatch recovery. */
 export async function verifyContract() {
   await assertContractCase("FR-RUNTIME-008: an authentication failure never spends the activation retry allowance, even on restart", async () => {
-    for (const code of ["PROJECT_RUNTIME_NOT_AUTHENTICATED", "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED"]) {
+    for (const code of ["PROJECT_RUNTIME_NOT_AUTHENTICATED", "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", "AUTHENTICATION_REQUIRED"]) {
       const f = fixture();
       let attempts = 0;
       const input = { ...f.input, activate: async () => {
@@ -51,10 +51,24 @@ export async function verifyContract() {
           budget: { owner: "activation", attemptsUsed: 1, maximumAttempts: 3 } });
       } };
       assert.equal((await f.service().run(input)).reasonCode, code);
-      assert.equal((await f.service().run(input)).reasonCode, code);
+      const restored = await f.service().run(input);
+      assert.equal(restored.reasonCode, code);
+      assert.equal(restored.failure.budget.attemptsUsed, 0);
+      assert.equal((await f.observe(f.service())).attempt, 1, "the exact journal attempt is still present");
       assert.equal(attempts, 1);
       assert.deepEqual(f.waits, []);
     }
+  });
+
+  await assertContractCase("FR-RUNTIME-008: sign-in preserves earlier transient start charges", async () => {
+    const f = fixture();
+    let calls = 0;
+    const result = await f.service().run({ ...f.input, activate: async () => {
+      throw new Error(++calls === 1 ? "PROJECT_GIT_OPERATION_BUSY" : "PROJECT_RUNTIME_NOT_AUTHENTICATED");
+    } });
+    assert.equal(calls, 2);
+    assert.equal(result.failure.budget.attemptsUsed, 1);
+    assert.equal(f.waits.length, 1);
   });
 
   await assertContractCase("ADR-202/FR-RUNTIME-008: native start retries are bounded, deduplicated and retain the exact selection", async () => {
@@ -247,6 +261,7 @@ export async function verifyContract() {
   await assertContractCase("ADR-202/FR-RUNTIME-008: unknown, access, conflict and post-dispatch failures are never blindly retried", async () => {
     for (const [reasonCode, executed] of [["PROVIDER_AUTHENTICATION_FAILED", false], ["PROJECT_GIT_TARGET_CHANGED", false],
       ["UNEXPECTED_RUNTIME_FAILURE", false], ["ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE", false],
+      ["PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE", true],
       ["CONVERSATIONAL_WORKSPACE_EVIDENCE_BOUND_EXCEEDED", false], ["PERSISTENT_BACKEND_CANCELLED", true],
       ["ACP_RUNTIME_PROVIDER_UNAVAILABLE", true]]) {
       const f = fixture(); let starts = 0;
@@ -254,6 +269,7 @@ export async function verifyContract() {
       const expected = await f.service().run(input);
       assert.equal(expected.status, "failed"); assert.equal(expected.reasonCode, reasonCode);
       assert.equal(expected.failure.effect, executed ? "uncertain" : "notStarted");
+      if (reasonCode.endsWith("REQUEST_TOO_LARGE")) assert.equal(expected.failure.budget.attemptsUsed, 0);
       assert.deepEqual(await f.service().run(input), expected);
       assert.equal(starts, 1); assert.equal(f.waits.length, 0);
     }

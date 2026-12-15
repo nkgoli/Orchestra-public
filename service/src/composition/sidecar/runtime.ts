@@ -44,9 +44,9 @@ import { projectCodeOrigin } from "../../application/index.js";
 import { DEFAULT_ENGINEERING_STANDARDS, latestResearchRuns } from "../../domain/index.js";
 import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type CockpitTrim } from "./cockpit-lazy-load.js";
 import { registerResearchRunRoutes } from "../../transport/index.js";
-import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
+import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, taskRecoveryHistory, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
 import { COCKPIT_DETAIL_VIEWS, type CockpitDetailView } from "@orchestra/schemas/wire/views";
-import { executionFailureOf, executionHoldKind, requiresProviderSignIn, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
+import { executionFailureOf, executionHoldKind, preservesRetryAllowance, requiresProviderSignIn, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import { projectCockpitProjection, projectTaskDetail } from "@orchestra/schemas/wire/project";
 import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
@@ -960,6 +960,8 @@ export interface StartSidecarOptions {
       readonly providerRequestLimit: () => Promise<number | null>;
       /** ADR-340: the ceiling counts every request while the token budget is off, else only while the provider reports no token use. */
       readonly providerRequestLimitScope: () => Promise<"all" | "unreportedUsage">;
+      /** Size is tied to the human-selected project type, never a model's request. */
+      readonly isMediaProject: (projectId: string) => Promise<boolean>;
       /** ADR-327: the human-set limits in force, read at each use. */
       readonly limits: AdjustableLimitsPort;
       /** ADR-346: the agent's own MCP servers a project blocks, read when an agent runtime starts. */
@@ -1408,13 +1410,14 @@ export async function startSidecar(
     eventIds: { nextId: () => `event-${randomUUID()}` },
   });
   // ADR-311: one shared plan per project; a human-gated phase is parked in the Approval aggregate.
-  /** Only a persisted human choice in Project Chat can authorize automatic phase continuation. */
-  const readPhaseMode = async (projectId: string) => {
+  /** Read only the persisted human journey selection, independent of the text of the brief. */
+  const readJourneyMessages = async (projectId: string) => {
     const channel = await collaboration.readChannel(projectRoomChannelId(TENANT_ID, projectId), { tenantId: TENANT_ID,
       projectId, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:phase-mode:${projectId}`,
       classification: ["internal"] });
-    return latestJourneyMode(channel?.messages ?? []);
+    return channel?.messages ?? [];
   };
+  const readPhaseMode = async (projectId: string) => latestJourneyMode(await readJourneyMessages(projectId));
   const projectPlanCommands = new ProjectPlanCommandService({
     permitsPhaseDefault: async (projectId, oneShot) => {
       const mode = await readPhaseMode(projectId);
@@ -2355,6 +2358,10 @@ export async function startSidecar(
         assertProjectBudget: binding => projectBudget.assertAvailable(binding),
         providerRequestLimit: async () => (await taskTokenBudget.settings()).executionRequestLimit,
         providerRequestLimitScope: async () => (await taskTokenBudget.settings()).taskTokenLimit === null ? "all" : "unreportedUsage",
+        isMediaProject: async projectId => {
+          const kind = latestJourneyKind(await readJourneyMessages(projectId));
+          return kind === "game" || kind === "video" || kind === "model";
+        },
         limits,
         blockedMcpServers: (projectId) => agentTools.blocked(projectId),
         /** REQ-1/FR-COST-003: persist normalized provider usage attributed to the exact attempt. */
@@ -2617,11 +2624,11 @@ export async function startSidecar(
     const loadByProfile = activeTasksByProfile(jira.items);
     return attention.workActivationFailures.map(failure => {
       const state = workStates.get(failure.workItemId);
-      if (state && providerWaits.decision({ id: state.projectId, team }, state)) {
+      if (state && (providerWaits.decision({ id: state.projectId, team }, state) || providerWaits.repeatedRequestTooLarge(state))) {
         return { ...failure, recovery: { next: "human" as const } };
       }
       return state === undefined || state.lifecycle !== "IN_PROGRESS" ? failure : { ...failure, recovery: taskRecoveryStep({
-        team, task: state, retries: managerTaskRetriesWithoutSubmission(state), takeovers: managerTaskTakeoversWithoutSubmission(state),
+        team, ...taskRecoveryHistory(state, providerWaits.unchargedGenerations(state)),
         restarts: agentRestarts(state, workItemId => workStates.get(workItemId)), limits: recoveryLimits, activeTasks: loadByProfile }) };
     });
   };
@@ -5669,6 +5676,8 @@ export async function startSidecar(
   const managerMcpController = managerJiraCommands === undefined ? undefined : new ManagerMcpController({
     providerResetAt: (project, state) => providerWaits.resetAt(project, state),
     usageLimit: (project, state) => providerWaits.decision(project, state),
+    unchargedGenerations: state => providerWaits.unchargedGenerations(state),
+    repeatedRequestTooLarge: state => providerWaits.repeatedRequestTooLarge(state),
     digest: preimage => createHash("sha256").update(preimage).digest("hex"),
     limits,
     readWarning: async event => {
@@ -7581,16 +7590,16 @@ export async function startSidecar(
         }
       } else if (input.trigger === "managerTurnFailure") {
         if (priorFailure?.continueAt !== undefined) {
-          // ADR-373: an automatic continuation stopped for a reason that does not pass with time: your Stop, a quota or an
-          // unknown error. That is now the wake-up's latest outcome. It keeps the wake-up's counts, never continues on its own,
-          // and Retry handles it like any such failure, so no project start replays the continuation already spent.
+          // The scheduled slot was reserved before this turn. Return only that slot for a sign-in or size stop.
+          // The new failure has no timer, so even an unspent slot cannot replay the turn at startup.
+          const spent = preservesRetryAllowance(executionFailure.cause) ? Math.max(0, continuationsUsed - 1) : continuationsUsed;
           const failureSourceId = managerTurnFailureAttentionSourceId({ projectId: project.id, priorSourceId: priorFailure.attentionSourceId,
             reasonCode, correctionAttemptsUsed: priorFailure.correctionAttemptsUsed ?? 0 });
           try {
             await managerAttention.recordPending({ sourceId: failureSourceId, sourceKind: "managerTurnFailure", managerTurnFailure: {
               attentionSourceId: failureSourceId, sourceMessageId: priorFailure.sourceMessageId, reasonCode,
               ...(priorFailure.correctionAttemptsUsed === undefined ? {} : { correctionAttemptsUsed: priorFailure.correctionAttemptsUsed }),
-              ...(priorFailure.continuationAttemptsUsed === undefined ? {} : { continuationAttemptsUsed: priorFailure.continuationAttemptsUsed }),
+              ...(spent > 0 ? { continuationAttemptsUsed: spent } : {}),
               ...humanWaits, ...failedReview, failedAt: now(), executionFailure,
             } }, managerAttentionAuthority(project.id, failureSourceId));
             await settleFailedInput();
@@ -7814,12 +7823,14 @@ export async function startSidecar(
       try { await prepareTaskRetry(project, state); }
       catch (error) { return result(safeReasonCode(error)); }
       if (!await current()) return result("TASK_RETRY_NOT_CURRENT");
+      const signIn = providerWaits.decision(project, state)?.signInRequired;
       const [receipt] = await applyManagerJiraActions(project, sourceId, [{ ...contract, clientRef, action: "handover",
         workItemId, expectedVersion, agentId: expectedAgentId, kind: state.kind, taskAction: contract.action,
-        reason: providerWaits.decision(project, state)?.signInRequired
+        reason: signIn
           ? "The human requested continuation with the current owner after signing in."
           : "The human requested a retry with the current owner after a provider usage limit." } as unknown as ManagerJiraAction],
-      "human", undefined, { keepCompletionPolicy: true, responsibilityAssignmentId: `responsibility:${sourceId}` });
+      "human", undefined, { keepCompletionPolicy: true, responsibilityAssignmentId: signIn
+        ? `responsibility:sign-in:${sourceId}` : `responsibility:${sourceId}` });
       return result(receipt?.status === "committed" ? undefined : receipt?.reasonCode ?? "TASK_RETRY_NOT_CURRENT");
     }
     const humanAuthority = { tenantId: TENANT_ID, projectId, actorId: SUBJECT_ID, actorKind: "human" as const,
@@ -8824,8 +8835,9 @@ export async function startSidecar(
         },
       );
       if (latestJourneyMode(channel?.messages ?? []) === "oneShot") void queueWaitSweep(project, true);
-      const replyCommands = (await managerHierarchyJournal.projectCommands({ tenantId: TENANT_ID, projectId }))
-        .filter(({ command }) => command["commandKind"] === "humanTaskReply" && command["actorId"] === SUBJECT_ID);
+      const savedCommands = await managerHierarchyJournal.projectCommands({ tenantId: TENANT_ID, projectId });
+      providerWaits.restoreInterruptions(projectId, savedCommands);
+      const replyCommands = savedCommands.filter(({ command }) => command["commandKind"] === "humanTaskReply" && command["actorId"] === SUBJECT_ID);
       const recoveringTasks = new Set(await queueCurrentTaskRecovery(project, channel,
         new Set(replyCommands.map(({ command }) => (command["envelope"] as unknown as HumanTaskFollowupEnvelope).workItemId))));
       timing.mark("taskRecoveryMs");
@@ -10050,8 +10062,10 @@ export async function startSidecar(
       const owner = state.assignments.findLast(({ active }) => active)?.owner;
       if (state.lifecycle !== "IN_PROGRESS" || state.waitKind !== "NONE" || state.reconciliationRequired || owner?.kind !== "agent" ||
         state.executionContract?.humanDirection !== undefined || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) || pendingTaskIds.has(state.id)) return [];
-      const step = taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
-        takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: agentRestarts(state, workItemId => recoveryStates.get(workItemId)),
+      if (usageLimits.has(state.id)) return [];
+      if (providerWaits.repeatedRequestTooLarge(state)) return [state.id];
+      const step = taskRecoveryStep({ team: project.team, ...taskRecoveryHistory(state, providerWaits.unchargedGenerations(state)),
+        restarts: agentRestarts(state, workItemId => recoveryStates.get(workItemId)),
         limits: recoveryLimits, activeTasks: recoveryLoad });
       if (step.next !== "human") return [];
       const activation = await managedTaskActivations.observation(TENANT_ID, projectId, state.id, state.assignmentGeneration).catch(() => undefined);
@@ -11435,7 +11449,7 @@ export async function startSidecar(
           }
           return buildTaskUsage({ projectId: scope.projectId, taskId: scope.taskId, records, budget, now: new Date().toISOString(),
             ...(current === undefined ? {} : { assignments: current.assignments, starts,
-              retries: { usedWithoutSubmission: managerTaskRetriesWithoutSubmission(current), limit: limits.value("taskRetries") } }) });
+              retries: { usedWithoutSubmission: taskRecoveryHistory(current, providerWaits.unchargedGenerations(current, starts)).retries, limit: limits.value("taskRetries") } }) });
         },
         /** ADR-256: the local human alone sets the limit and continues a Task. */
         async authorize(subject, projectId) {

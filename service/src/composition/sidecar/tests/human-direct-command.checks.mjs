@@ -380,6 +380,8 @@ export async function verifyOperatorRetryJourney() {
           const observation = taskRetryObservations([activation]).get(`${id}:2`);
           const capability = { workItemId: id, expectedVersion: before.version, agentId: owner, agentAttemptId: failedAttemptId };
           assert.deepEqual(humanTaskRetryCapability(before, observation), capability);
+          assert.deepEqual(humanTaskRetryCapability(before, { ...observation, failure: { cause: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE" } }),
+            { ...capability, requestTooLarge: true });
           assert.deepEqual(humanTaskRetryCapability(before, taskRetryObservations([{ ...activation,
             completedStepIds: [`execution:${failedAttemptId}`] }]).get(`${id}:2`)), capability,
             "an exact qualified execution checkpoint alone proves entry, as the authoritative observation does");

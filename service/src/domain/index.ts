@@ -841,7 +841,7 @@ export { MCP_SKILL_TOOLS, isMcpSkillCall, isMcpComponentId, isMcpComponentProvid
 
 export { spawnSubagentId, subagentProfileId, subagentShortLabel, isSubagentId, resolveTeamAgent, resolveSubagent, isTeamAgent, teamAgentName, isValidSubagentProfileId, isAgentAssignableProfile, agentAssignableProfileIds, subagentsDoTheWork, activeTasksByProfile, agentRescue, agentModelFailed, subagentModel, triedModels, untriedModelProfileIds, waitsForReview, dependencySatisfied, canUseSubmittedDependency, completedTaskDependency, AGENT_REVIEW_FINDING_PREFIX, localModelEndpointKey, MAX_PARALLEL_SUBAGENTS } from "./subagent.js";
 export type { DependencyState, TaskOwnership } from "./subagent.js";
-export { agentRestarts, taskRecoveryLimits, taskRecoveryProfiles, taskRecoveryRepeatsModel, taskRecoveryStep, TASK_RESTART_REASON_PREFIX } from "./task-recovery.js";
+export { agentRestarts, isSignInContinuation, taskRecoveryLimits, taskRecoveryProfiles, taskRecoveryRepeatsModel, taskRecoveryStep, TASK_RESTART_REASON_PREFIX } from "./task-recovery.js";
 export type { TaskLineState, TaskRecoveryLimits, TaskRecoveryStep } from "./task-recovery.js";
 export { taskTakeoverReasonRef, taskTakeoverRequest, agentTakeoverAvailable } from "./task-takeover.js";
 export { parseAgentInputIntent } from "./agent-input.js";

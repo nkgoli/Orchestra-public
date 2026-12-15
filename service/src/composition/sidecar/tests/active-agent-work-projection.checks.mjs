@@ -100,6 +100,15 @@ export async function verifyContract() {
     const capability = { workItemId: "work-item", expectedVersion: 1, agentId: "agent-c1", agentAttemptId: "failed-attempt" };
     const taskRetries = new Map([["work-item", capability]]);
     assert.deepEqual(project({ taskRetries }).tasks[0].retry, capability);
+    const oversized = new Map([["work-item", { ...capability, requestTooLarge: true }]]);
+    const scoped = project({ taskRetries: oversized }).tasks[0];
+    assert.deepEqual(scoped.retry, capability, "display hints cannot become retry authority");
+    assert.equal(scoped.requestTooLarge, true);
+    assert.equal(project({ taskRetries: oversized, queuedWorkItemIds: ["work-item"] }).tasks[0].requestTooLarge, undefined);
+    for (const change of [{ expectedVersion: 2 }, { agentId: "agent-c2" }]) {
+      const stale = new Map([["work-item", { ...capability, requestTooLarge: true, ...change }]]);
+      assert.equal(project({ taskRetries: stale }).tasks[0].requestTooLarge, undefined);
+    }
     const limit = { usageLimit: "provider", providerResetAt: "2026-12-15T02:00:00.000Z" };
     const stopped = project({ taskRetries, usageLimits: new Map([["work-item", limit]]) }).tasks[0];
     assert.equal(stopped.executionPhase, "needsYou");

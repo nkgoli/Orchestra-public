@@ -7,6 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import { dirname, join } from "node:path";
 import { RuntimeServiceState, RUNTIME_SERVICE_VERSION, runtimeServiceDigest, runtimeServiceError } from "./runtime-service-state.js";
 import { fetchProviderResponse, providerFailureResponse, providerRetryOwner } from "./provider-request-retry.js";
+import { compactProviderMedia } from "./provider-media-context.js";
 import { createProviderUsageCollector } from "./provider-usage.js";
 import {
   ProviderConsumptionGuard, parseProviderRequestLimit, parseProviderRequestLimitScope, parseProviderRequestsPerMinute, waitForRequestRoom,
@@ -26,9 +27,10 @@ import { mcpReceiptDeadlineMs } from "./mcp-deadline.js";
 const HOST_VERSION = "orchestra.acp-runtime-host.v1";
 const MAX_FRAME = 256 * 1024;
 const MAX_COMMAND = 1024 * 1024;
-// Model context includes messages and tool schemas; it is not a control frame. It fits a full 1M-token conversation,
-// and the service's provider adapters accept the same bound (P10ACPREVIEW-01).
+// Only model requests for a saved media project get room for encoded previews.
+// Keep the control channel, tool replies and normal model traffic independently bounded.
 const MAX_PROVIDER_REQUEST = 16 * 1024 * 1024;
+const MAX_MEDIA_PROVIDER_REQUEST = 64 * 1024 * 1024;
 const MAX_PROXY_RESPONSE = 16 * 1024 * 1024;
 const MAX_PENDING = 128;
 /** Provider requests one host forwards at a time. */
@@ -222,7 +224,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
         if (!response.headersSent) {
           const failure = providerFailureResponse(error);
           json(response, failure.status, { error: { ...failure.error,
-            ...(failure.error.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ? { limitBytes: MAX_PROVIDER_REQUEST } : {}) } });
+            ...(failure.error.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ? { limitBytes: error.limitBytes ?? MAX_PROVIDER_REQUEST } : {}) } });
         }
         else response.destroy();
       });
@@ -316,7 +318,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
               // summarizer failed. An observed failed provider request prevents
               // a false successful continuation.
               if (value.event?.tag === "compaction_failed" || value.event?.tag === "compaction_completed" && compacting?.failed) {
-                quarantineTurn(value, "COMPACTION_FAILED");
+                quarantineTurn(value, compacting?.tooLarge ? "PROVIDER_REQUEST_TOO_LARGE" : "COMPACTION_FAILED");
                 continue;
               }
             }
@@ -459,7 +461,8 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
         ? "The shell command or tool call did not finish within its time limit. Recovery must confirm the old runtime stopped and check existing effects before continuing the same Task."
         : code === "MODEL_IDLE_TIMEOUT" ? "The model stopped responding. The turn ended without replaying completed work."
           : code === "COMPACTION_TIMEOUT" ? "Context compaction exceeded its deadline. The turn ended without replaying completed work."
-            : "Context compaction failed. The turn ended without replaying completed work." });
+            : code === "PROVIDER_REQUEST_TOO_LARGE" ? "The conversation was too large to compact. Saved work is preserved."
+              : "Context compaction failed. The turn ended without replaying completed work." });
     for (const stream of streams.values()) stream.flush();
     // A cancellation acknowledgement is not native process-stop proof. Retire this adapter either way;
     // the existing supervised-process receipt must confirm it stopped before recovery starts a writer.
@@ -610,6 +613,18 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     });
   }
 
+  /** Keep only sizes and counts in the turn trace. A chunked rejection reports the first observed excess. */
+  function observeProviderSize(key, limitBytes, observedBytes, sentBytes = 0, removedImages = 0) {
+    if (key === undefined) return;
+    const [sessionKey, requestId] = key.split("\0");
+    if (!state.isActiveTurn({ sessionKey, requestId })) return;
+    state.observe({ kind: "turn.event", sessionKey, requestId, event: {
+      type: "status", tag: "provider_request_size", limitBytes, sentBytes, removedImages,
+      ...(Number.isSafeInteger(observedBytes) ? { observedBytes } : {}),
+    } });
+    for (const stream of streams.values()) stream.flush();
+  }
+
   /** Forward admitted inference/catalog requests through the selected retry owner, then stream with cancellation and byte limits. */
   async function proxyProvider(request, response) {
     if (!authorized(request, providerToken)) { json(response, 401, { error: { code: "UNAUTHORIZED" } }); return; }
@@ -621,23 +636,33 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     providerPending += 1;
     let holdsSlot = true;
     const abort = new AbortController();
-    let consumptionKey;
-    let turnKey;
+    // Pin both the size allowance and budget to the same owner before reading a potentially large upload.
+    const turnKey = request.method === "POST" ? state.activeTurnKey() : undefined;
+    const consumptionKey = request.method === "POST" ? state.providerConsumptionKey() : undefined;
+    const mediaProject = state.isMediaTurn(turnKey);
+    const limitBytes = mediaProject ? MAX_MEDIA_PROVIDER_REQUEST : MAX_PROVIDER_REQUEST;
     let providerBudgetExhausted = false;
     let idle;
     let reader;
     let admitProviderRequest = async () => {};
     response.once("close", () => abort.abort());
     try {
-      if (Number(request.headers["content-length"]) > MAX_PROVIDER_REQUEST) {
+      if (Number(request.headers["content-length"]) > limitBytes) {
         request.resume();
         throw runtimeServiceError("ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE");
       }
-      const body = request.method === "POST"
-        ? await readBytes(request, MAX_PROVIDER_REQUEST, "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE") : undefined;
+      let body;
+      if (request.method === "POST") {
+        const original = await readBytes(request, limitBytes, "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE");
+        if (state.activeTurnKey() !== turnKey || state.providerConsumptionKey() !== consumptionKey) {
+          throw runtimeServiceError("TURN_ALREADY_COMPLETED");
+        }
+        const compacted = compactProviderMedia(original, limitBytes);
+        body = compacted.body;
+        if (body.length > limitBytes) throw runtimeServiceError("ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE");
+        if (compacted.removedImages > 0) observeProviderSize(turnKey, limitBytes, original.length, body.length, compacted.removedImages);
+      }
       requireUsableAdapter();
-      consumptionKey = request.method === "POST" ? state.providerConsumptionKey() : undefined;
-      turnKey = request.method === "POST" ? state.activeTurnKey() : undefined;
       if (request.method === "POST") {
         // Cancelling the turn also ends a request still waiting for the pace.
         if (turnKey !== undefined) {
@@ -712,7 +737,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
         requireUsableAdapter();
         if (!providerRoute) throw runtimeServiceError("ACP_RUNTIME_PROVIDER_UNAVAILABLE");
         return { ...providerRoute, kind: providerKind };
-      }, { method: request.method, path: request.url, body }, abort.signal,
+      }, { method: request.method, path: request.url, body, mediaProject }, abort.signal,
         providerRetryOwner(config.environment.ORCHESTRA_ACP_AGENT, request.method), {
           customRequestRetries: limits.customRequestRetries,
           beforeRetry: async () => {
@@ -781,6 +806,11 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       }
     } catch (error) {
       const compacting = compactions.get(turnKey);
+      if (error.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE") {
+        error.limitBytes = limitBytes;
+        if (compacting) compacting.tooLarge = true;
+        observeProviderSize(turnKey, limitBytes, error.observedBytes ?? Number(request.headers["content-length"]));
+      }
       if (compacting) compacting.failed = true;
       // The budget refusal owns this result even when its Stop races the inactivity wait.
       if (providerBudgetExhausted) throw runtimeServiceError("TURN_LIMIT_EXCEEDED");
@@ -1189,7 +1219,7 @@ async function readBytes(stream, limit, limitCode = "ACP_RUNTIME_REQUEST_FRAME_T
     bytes += chunk.length;
     if (bytes > limit) {
       stream.resume?.();
-      throw runtimeServiceError(limitCode);
+      throw Object.assign(runtimeServiceError(limitCode), { observedBytes: bytes });
     }
     chunks.push(chunk);
   }

@@ -16,6 +16,16 @@ import { parseExecutionFailure } from "@orchestra/schemas/wire";
 
 // Named assertion cases are executed by the owning scenario; this module registers no tests.
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-008: a provider size refusal cannot authorize a replay before or after dispatch", () => {
+    for (const accepted of [false, true]) {
+      const failure = backendExecutionFailure({ category: "PROVIDER_REQUEST_TOO_LARGE", cause: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE",
+        accepted, identity: { taskId: "task", attemptId: "attempt", sessionId: "session" } });
+      assert.equal(failure.stage, "execution");
+      assert.equal(failure.effect, accepted ? "uncertain" : "notStarted");
+      assert.equal(failure.recovery, "none");
+      assert.equal(executionFailureRetryable({ ...failure, recovery: "retryTask", effect: "notStarted" }), false);
+    }
+  });
   await assertContractCase("P10REFLECTIONHISTORY-01/FR-RUNTIME-008: exact typed history failure survives wrappers without authorizing automatic replay", () => {
     for (const accepted of [false, true]) {
       const failure = backendExecutionFailure({ category: "PROVIDER_HISTORY_INVALID", cause: "PERSISTENT_BACKEND_PROVIDER_HISTORY_INVALID",

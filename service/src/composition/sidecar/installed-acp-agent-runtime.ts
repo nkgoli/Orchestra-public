@@ -775,6 +775,8 @@ export type ManagedInstalledAcpAgentRuntimeOptions = Omit<
   readonly providerRequestLimit?: () => Promise<number | null>;
   /** ADR-340: which requests that ceiling counts, from whether the token budget is on. */
   readonly providerRequestLimitScope?: () => Promise<"all" | "unreportedUsage">;
+  /** Use the larger image history budget only for a saved media project. */
+  readonly isMediaProject?: (projectId: string) => Promise<boolean>;
   readonly assertProjectBudget?: (binding: AgentTaskBinding) => Promise<void>;
 };
 
@@ -2352,8 +2354,7 @@ class ManagedAcpAttemptSession implements PersistentCodingAgentSession {
         this.#config.experimentalContextManagement === true,
         conversationBinding,
         this.#options.onUsage,
-        this.#options.providerRequestLimit,
-        this.#options.providerRequestLimitScope,
+        this.#options,
         this.#options.assertProjectBudget,
         this.#options.limits,
         agent === "openrouter" ? openRouterModel?.contextWindowTokens
@@ -2604,8 +2605,7 @@ function createManagedWorkerRoute(
           false,
           undefined,
           input.options.onUsage,
-          input.options.providerRequestLimit,
-          input.options.providerRequestLimitScope,
+          input.options,
           input.options.assertProjectBudget,
           input.options.limits,
         );
@@ -2646,14 +2646,15 @@ function createRoute(
   experimentalContextManagement = false,
   conversationBinding?: AgentTaskBinding,
   onUsage?: ManagedInstalledAcpAgentRuntimeOptions["onUsage"],
-  providerRequestLimit?: ManagedInstalledAcpAgentRuntimeOptions["providerRequestLimit"],
-  providerRequestLimitScope?: ManagedInstalledAcpAgentRuntimeOptions["providerRequestLimitScope"],
+  providerPolicy?: Pick<ManagedInstalledAcpAgentRuntimeOptions,
+    "providerRequestLimit" | "providerRequestLimitScope" | "isMediaProject" | "diagnostics">,
   assertProjectBudget?: ManagedInstalledAcpAgentRuntimeOptions["assertProjectBudget"],
   limits?: ManagedInstalledAcpAgentRuntimeOptions["limits"],
   contextWindowTokens?: number | null,
   readinessProbe?: true,
   onPlanUsage?: (report: import("../../domain/index.js").PlanUsageReport) => void,
 ): AcpAgentBackend {
+  const { providerRequestLimit, providerRequestLimitScope, isMediaProject, diagnostics } = providerPolicy ?? {};
   const canWrite = workspaceAccess === "readWrite";
   const evidenceCollector = new ConversationalTurnEvidenceCollector();
   const discovery = new AcpRuntimeHostDiscovery({
@@ -2709,6 +2710,9 @@ function createRoute(
     ...(providerRequestLimit === undefined ? {} : { providerRequestLimit }),
     ...(assertProjectBudget === undefined ? {} : { assertProjectBudget }),
     ...(providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope }),
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+    ...(isMediaProject === undefined || readinessProbe || !["ollama", "openrouter", "nvidia", "custom"].includes(agent)
+      ? {} : { isMediaProject }),
     ...(limits === undefined ? {} : { providerRequestsPerMinute: () => limits.value("executionRequestsPerMinute") }),
     ...(limits === undefined ? {} : { turnLimits: () => acpTurnLimits(limits) }),
     ...(configuredModel === undefined ? {} : { usageModel: configuredModel }),

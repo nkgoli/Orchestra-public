@@ -32,7 +32,7 @@ export function executionFailureReason(failure: ExecutionFailure): string {
 
 /** Deny replay for uncertain effects, reconciliation-only recovery and exhausted budgets. */
 export function executionFailureRetryable(failure: ExecutionFailure): boolean {
-  if (requiresProviderSignIn(failure.cause) || failure.effect === "uncertain" || failure.recovery === "none" || failure.recovery === "reconcile") return false;
+  if (preservesRetryAllowance(failure.cause) || failure.effect === "uncertain" || failure.recovery === "none" || failure.recovery === "reconcile") return false;
   return failure.budget === undefined || failure.budget.attemptsUsed < failure.budget.maximumAttempts;
 }
 
@@ -41,6 +41,17 @@ export function executionFailureRetryable(failure: ExecutionFailure): boolean {
 export function requiresProviderSignIn(cause: string | undefined): boolean {
   return cause === "PROJECT_RUNTIME_NOT_AUTHENTICATED" || cause === "AUTHENTICATION_REQUIRED" ||
     cause === "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED";
+}
+
+/** Match the bridge's explicit byte-size rejection, never a generic configuration error or a token limit. */
+export function providerRequestTooLarge(cause: string | undefined): boolean {
+  return cause === "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE" || cause === "PROVIDER_REQUEST_TOO_LARGE" ||
+    cause === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE";
+}
+
+/** The agent's work allowance is independent of account access and request packaging. */
+export function preservesRetryAllowance(cause: string | undefined): boolean {
+  return requiresProviderSignIn(cause) || providerRequestTooLarge(cause);
 }
 
 /** A human decision that survives timer expiry and runtime discovery. */

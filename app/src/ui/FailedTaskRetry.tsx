@@ -1,4 +1,8 @@
+/** Route one failed Task's authorized retry or sign-in request without changing its owner. */
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
+import { isModelRequestTooLarge, REQUEST_SIZE_RETRY, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
+import { usageLimitNote } from "./task-execution.js";
 import type { AgentActivityTask } from "../core/agent-activity.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import { HumanProjectCommandsClient } from "../client/human-project-commands.js";
@@ -26,7 +30,7 @@ export function FailedTaskRetry({ compact, task, capability, profileId, bootstra
       readonly expectedVersion: number; readonly expectedAgentId: string; readonly expectedAttemptId: string; readonly clientRef: string };
     pending: boolean; committed: boolean };
   const requestRef = useRef<RetryRequest | undefined>(undefined);
-  const [feedback, setFeedback] = useState<{ readonly scope: object; readonly state: "pending" | "requested" | "failed";
+  const [feedback, setFeedback] = useState<{ readonly scope: object; readonly state: "pending" | "requested" | "failed" | "signIn";
     readonly message: string }>();
   const visibleFeedback = feedback?.scope === scope ? feedback : undefined;
   const retry = async () => {
@@ -58,7 +62,10 @@ export function FailedTaskRetry({ compact, task, capability, profileId, bootstra
         setFeedback({ scope, state: "requested", message: "Retry requested. Waiting for activity to update." });
       } else {
         requestRef.current = undefined;
-        setFeedback({ scope, state: "failed", message: taskRetryRefusalMessage(receipts[0]!.reasonCode) });
+        const reason = receipts[0]!.reasonCode;
+        setFeedback(requiresSignIn(reason)
+          ? { scope, state: "signIn", message: usageLimitNote({ signInRequired: true }) }
+          : { scope, state: "failed", message: taskRetryRefusalMessage(reason) });
       }
     } catch {
       if (isCurrent()) setFeedback({ scope, state: "failed",
@@ -68,8 +75,17 @@ export function FailedTaskRetry({ compact, task, capability, profileId, bootstra
     }
   };
   if (unavailable || bootstrap === undefined || projectId === undefined || projectRevision === undefined) return null;
-  return <div className={compact ? "work-recovery" : "agent-activity-rail__recovery"}>
-    {!compact && <span><strong>{task.key}: {task.title}</strong><small>Retry this Task with its saved work and selected subagent profile.</small></span>}
+  const className = compact ? "work-recovery" : "agent-activity-rail__recovery";
+  // An account can expire between the projected retry and its receipt. Opening Settings never resubmits the command.
+  if (visibleFeedback?.state === "signIn") return <div className={className} role="status">
+    <span>{!compact && <strong>{task.key}: {task.title}</strong>}{visibleFeedback.message}</span>
+    <ProviderSignInButton agentId={profileId} />
+    <button type="button" onClick={() => void retry()}>Resume after sign-in</button>
+  </div>;
+  return <div className={className}>
+    {!compact && <span><strong>{task.key}: {task.title}</strong><small>{task.requestTooLarge
+      ? REQUEST_SIZE_TITLE + ". " + REQUEST_SIZE_RETRY
+      : "Retry this Task with its saved work and selected subagent profile."}</small></span>}
     <button type="button" aria-label={`Retry ${task.key}`} disabled={visibleFeedback?.state === "pending" || visibleFeedback?.state === "requested"}
       onClick={() => void retry()}>{visibleFeedback?.state === "pending" ? "Requesting retry…"
         : visibleFeedback?.state === "requested" ? "Retry requested" : "Retry"}</button>
@@ -79,6 +95,7 @@ export function FailedTaskRetry({ compact, task, capability, profileId, bootstra
 
 /** Explain known typed retry refusals with fixed copy; raw service prose and unknown codes stay private. */
 function taskRetryRefusalMessage(reason: string | undefined): string {
+  if (isModelRequestTooLarge(reason)) return REQUEST_SIZE_TITLE + ". " + REQUEST_SIZE_RETRY;
   switch (reason) {
     case "PROJECT_BUDGET_REACHED":
       return "The project reached its budget. Open Settings → Token budget to raise or reset it before retrying.";

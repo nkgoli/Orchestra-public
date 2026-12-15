@@ -1,6 +1,7 @@
 /** ADR-256/P10TOKENS-01: server-authored token usage for one Task — totals, each measured turn and the budget position. The client renders it; it never re-derives counts. */
 import {
   CACHE_READ_BUDGET_WEIGHT,
+  isSignInContinuation,
   isTaskTokenBudgetContinueAssignment,
   weightedUsageTokens,
   type AssignmentGeneration,
@@ -8,7 +9,8 @@ import {
   type TaskTokenBudgetStatus,
   type UsageTelemetryRecord,
 } from "../domain/index.js";
-import { executionFailureRetryable, type ExecutionFailure } from "../ports/index.js";
+import { executionFailureRetryable, preservesRetryAllowance, requiresProviderSignIn, type ExecutionFailure } from "../ports/index.js";
+import { activationFailureCause } from "./human-task-retry.js";
 import { totals as usageTotals, type UsageCostProvenance } from "./usage-dashboard-projection.js";
 
 /** Token counts by kind; `weightedTokens` is what the budget spends. Mirrors the task-usage.v1 wire schema. */
@@ -145,9 +147,13 @@ export function taskAttemptLedger(
   const generations = [...assignments].sort((left, right) => left.generation - right.generation);
   const ledger = generations.map((assignment, index): TaskAttempt & { usage: MutableCounts } => {
     const previous = generations[index - 1];
+    const sameOwner = previous !== undefined && previous.owner.kind === assignment.owner.kind && previous.owner.id === assignment.owner.id;
+    // Older sign-in continuations have only the failed start receipt. A new owner is still a handover.
+    const afterSignIn = sameOwner && (isSignInContinuation(assignment.responsibilityAssignmentId) ||
+      requiresProviderSignIn(activationFailureCause(starts.get(previous.generation))));
     const trigger: TaskAttemptTrigger = previous === undefined ? "dispatch"
-      : isTaskTokenBudgetContinueAssignment(assignment.responsibilityAssignmentId) ? "humanContinue"
-        : previous.owner.kind === assignment.owner.kind && previous.owner.id === assignment.owner.id ? "retry" : "handover";
+      : afterSignIn || isTaskTokenBudgetContinueAssignment(assignment.responsibilityAssignmentId) ? "humanContinue"
+        : sameOwner ? "retry" : "handover";
     return { generation: assignment.generation, ownerId: assignment.owner.id, trigger, assignedAt: assignment.assignedAt,
       active: assignment.active, start: startRecord(starts.get(assignment.generation)), usage: emptyCounts() };
   });
@@ -166,14 +172,14 @@ function startRecord(observation: JsonObject | undefined): TaskAttemptStart | nu
   const maximum = observation["maximumAttempts"];
   if ((status !== "pending" && status !== "retry" && status !== "completed" && status !== "failed") ||
       !Number.isSafeInteger(attempts) || !Number.isSafeInteger(maximum)) return null;
-  const reasonCode = observation["reasonCode"];
-  const failure = observation["failure"];
+  const saved = observation["failure"];
+  const failure = saved && typeof saved === "object" && !Array.isArray(saved) ? saved as unknown as ExecutionFailure : undefined;
+  const reasonCode = failure && preservesRetryAllowance(failure.cause) ? failure.cause : observation["reasonCode"];
   return {
     status, startAttempts: attempts as number, maximumStartAttempts: maximum as number,
     executionStarted: observation["executionStarted"] === true,
     ...(typeof reasonCode === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(reasonCode) ? { reasonCode } : {}),
-    ...(failure === undefined || typeof failure !== "object" || failure === null || Array.isArray(failure) ? {}
-      : { retryable: executionFailureRetryable(failure as unknown as ExecutionFailure) }),
+    ...(failure ? { retryable: executionFailureRetryable(failure) } : {}),
   };
 }
 

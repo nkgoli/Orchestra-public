@@ -473,6 +473,40 @@ export async function verifyTaskUsageView() {
 
 /** Verify the per-Task attempt ledger. */
 export async function verifyAttemptLedger() {
+  await assertContractCase("FR-RUNTIME-008: continuing after sign-in preserves the receipt and distinguishes retries and handovers", () => {
+    const assignment = (generation, id, marker = "responsibility:t:worker") => ({
+      generation, owner: { kind: "agent", id }, responsibilityAssignmentId: marker, active: generation === 6,
+      assignedAt: `2026-09-23T00:0${generation}:00.000Z`,
+    });
+    const failed = { attempt: 1, maximumAttempts: 3, executionStarted: true, status: "failed" };
+    const view = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n", records: [],
+      budget: { limit: null, granted: 0, spent: 0, remaining: null, reached: false },
+      assignments: [assignment(1, "worker"), assignment(2, "worker"), assignment(3, "worker"),
+        assignment(4, "worker", "responsibility:sign-in:human-provider-retry:resume"), assignment(5, "worker"), assignment(6, "other")],
+      starts: new Map([
+        [1, { ...failed, failure: { version: 1, cause: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", stage: "execution",
+          effect: "uncertain", recovery: "none", identity: { taskId: "t" } } }],
+        [2, { ...failed, reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED", executionStarted: false }],
+        [4, { ...failed, reasonCode: "PERSISTENT_TURN_TIMEOUT" }],
+        [5, { ...failed, reasonCode: "AUTHENTICATION_REQUIRED" }],
+      ]) }));
+    assert.deepEqual(view.attempts.map(row => row.trigger), ["dispatch", "humanContinue", "humanContinue", "humanContinue", "retry", "handover"]);
+    assert.equal(view.attempts[0].start.reasonCode, "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED");
+    assert.equal(view.attempts[0].start.retryable, false);
+    assert.equal(view.attempts[2].start, null, "the continuation marker works without a prior start record");
+  });
+  await assertContractCase("FR-RUNTIME-008: the ledger keeps an oversized request distinct from authentication and token limits", () => {
+    const cause = "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE";
+    const view = parseTaskUsage(buildTaskUsage({ projectId: "p", taskId: "t", now: "n", records: [],
+      budget: { limit: null, granted: 0, spent: 0, remaining: null, reached: false },
+      assignments: [1, 2].map(generation => ({ generation, owner: { kind: "agent", id: "worker" }, active: generation === 2,
+        responsibilityAssignmentId: "responsibility:t:worker", assignedAt: `2026-09-23T00:0${generation}:00.000Z` })),
+      starts: new Map([[1, { attempt: 1, maximumAttempts: 3, executionStarted: true, status: "failed", reasonCode: "OTHER",
+        failure: { version: 1, cause, stage: "execution", effect: "uncertain", recovery: "none", identity: { taskId: "t" } } }]]) }));
+    assert.equal(view.attempts[0].start.reasonCode, cause);
+    assert.equal(view.attempts[0].start.retryable, false);
+    assert.equal(view.attempts[1].trigger, "retry", "the Manager may retry a Task after size recovery without asserting a human sign-in");
+  });
   await assertContractCase("ADR-257: the attempt ledger names how each generation began, its start record and its tokens", () => {
     const agent = (id) => ({ kind: "agent", id });
     const assignments = [

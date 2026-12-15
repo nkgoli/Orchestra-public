@@ -1,6 +1,6 @@
 /** Durable admission retries for the exact managed Task assignment. The journal owns the retry budget and records executor entry so restart cannot replay uncertain agent effects. */
 import { ADJUSTABLE_LIMITS, DEFAULT_ADJUSTABLE_LIMITS, type AdjustableLimitsPort, type JsonObject } from "../domain/index.js";
-import { executionFailureOf, executionFailureReason, requiresProviderSignIn, type ExecutionFailure } from "../ports/index.js";
+import { executionFailureOf, executionFailureReason, preservesRetryAllowance, type ExecutionFailure } from "../ports/index.js";
 import type { ManagerHierarchyCommandAuthority, ManagerHierarchyCommandJournalService } from "./manager-hierarchy-command-journal-service.js";
 
 /** The wait before each retry; ADR-327: the human sets how many attempts a start gets (three by default), up to one per wait plus the first. */
@@ -131,13 +131,18 @@ export class ManagedTaskActivationService {
           Object.keys(existingFailure.identity).every(key => key === "taskId" || key === "attemptId") &&
           existingFailure.budget === undefined;
         const activationBudget = { owner: "activation" as const, attemptsUsed: attempt, maximumAttempts: Math.max(attempt, this.#maximumAttempts()) };
-        const failure: ExecutionFailure = preDispatchPersistenceFailure ? { ...existingFailure!, budget: activationBudget } : existingFailure ?? { version: 1, cause: reasonCode,
+        const outcome: ExecutionFailure = preDispatchPersistenceFailure ? { ...existingFailure!, budget: activationBudget } : existingFailure ?? { version: 1, cause: reasonCode,
           stage: executing ? "execution" : "admission", effect: executing ? "uncertain" : "notStarted",
           recovery: executing ? "reconcile" : TRANSIENT_START_ERRORS.has(reasonCode) ? "retryTask" : "none",
           identity: { taskId: input.workItemId }, budget: activationBudget };
+        // Keep the journal's attempt number for ordering and replay protection. A sign-in or request-size stop
+        // spends no start allowance. Earlier transient starts and other layers' budgets stand.
+        const failure = preservesRetryAllowance(outcome.cause) && outcome.budget?.owner === "activation"
+          ? { ...outcome, budget: { ...outcome.budget, attemptsUsed: Math.min(outcome.budget.attemptsUsed, attempt - 1) } }
+          : outcome;
         const delay = attempt < this.#maximumAttempts() ? RETRY_DELAYS_MS[attempt - 1] : undefined;
         // A lower layer’s budget or an uncertain effect cannot consume another automatic start retry here.
-        const retryHere = !requiresProviderSignIn(failure.cause) && failure.effect === "notStarted" && failure.recovery === "retryTask" && failure.budget?.owner === "activation" &&
+        const retryHere = !preservesRetryAllowance(failure.cause) && failure.effect === "notStarted" && failure.recovery === "retryTask" && failure.budget?.owner === "activation" &&
           failure.budget.attemptsUsed < failure.budget.maximumAttempts;
         const savedFailure = JSON.parse(JSON.stringify(failure)) as JsonObject;
         if ((!executing || preDispatchPersistenceFailure) && delay !== undefined && retryHere) {

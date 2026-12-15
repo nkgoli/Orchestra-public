@@ -4,6 +4,7 @@ import type { AgentActivityTask } from "../core/agent-activity.js";
 import { permissionTool } from "./tool-permission-activity.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { WorkspaceAgentBinding } from "../core/project-registry.js";
+import { REQUEST_SIZE_RETRY, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
 import { PROVIDER_NAMES } from "./runtime-readiness-labels.js";
 
 const ATTENTION: Record<AgentActivityTask["attention"], string> = {
@@ -166,6 +167,7 @@ export function taskStatus(task: DisplayTask): string {
   // A recorded blocker can outlive the turn that reported it. Current execution takes precedence.
   if (task.execution === "running") return "Working";
   if (task.execution === "queued") return "Queued";
+  if (task.requestTooLarge && task.retry) return REQUEST_SIZE_TITLE;
   const execution = task.wait !== undefined ? task.attention === "NORMAL" ? "Waiting" : ATTENTION[task.attention]
     : task.report?.kind === "blocked" ? "Blocked"
     : task.report?.kind === "question" ? "Asked the Agent"
@@ -217,6 +219,7 @@ export function taskLine(task: AgentActivityTask): string | undefined {
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][1];
   if (task.execution === "running") return task.currentActivity?.label;
   if (task.execution === "queued") return "Waiting for a free subagent slot";
+  if (task.requestTooLarge && task.retry) return REQUEST_SIZE_RETRY;
   if (task.wait !== undefined) return `${WAIT_FOR[task.wait.kind]} · ${task.wait.reason}`;
   if (task.report !== undefined) {
     return `${task.report.kind === "blocked" ? "Waiting for the Agent" : "Waiting for the Agent's answer"} · ${task.report.summary}`;

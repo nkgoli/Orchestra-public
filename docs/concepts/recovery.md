@@ -14,9 +14,17 @@ Agents fail in ordinary ways. A provider rate-limits a request, a model goes sil
 
 You can change retry counts in **Settings → Limits**. See [Limits](../reference/limits.md).
 
+## When a model request is too large
+
+As a request approaches [its size limit](../reference/limits.md#model-request-size), Orchestra can leave older tool screenshots out of the copy sent to the model. It keeps the newest capture group, the conversation and saved evidence. You'll still find the original files where the agent saved them.
+
+If the request exceeds the limit, Orchestra can ask OpenCode to shorten the conversation once and continue within the same turn. This uses the existing time and context recovery limits. Orchestra doesn't resend the original instructions or attachments.
+
+If you see **Model request too large**, check whether the latest input itself is unusually large. Reduce that input if necessary. **Retry** on the Task keeps its saved work and starts a fresh conversation with the same subagent. A size refusal leaves that agent's retry allowance intact. A second consecutive size refusal after a fresh start requires your direction.
+
 ## When a provider needs sign-in
 
-**Sign-in required** means an agent lost access to its provider. Orchestra keeps the affected Task with its current owner and preserves the saved work. Neither a timer nor **Automatic Manager takeover** will restart or reassign it. Unrelated work can continue.
+**Sign-in required** means an agent lost access to its provider. Orchestra keeps the affected Task with its current owner and preserves the saved work. Signing in again and resuming leaves the agent's retry allowance intact. Earlier work failures still count. Neither a timer nor **Automatic Manager takeover** will restart or reassign it. Unrelated work can continue.
 
 1. Open **Sign-in required** on the Task in **Work**, or use the card in Chat or One shot. If the Manager needs to reconnect, open its entry in **All agents**.
 2. Select **Open sign-in settings**. In **Settings → Agents**, reconnect the affected provider using its sign-in flow. Keep passwords, codes, keys and tokens out of chat.

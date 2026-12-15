@@ -12,6 +12,14 @@ You can set limits in three places.
 
 Only you can change limits. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
 
+## Model request size
+
+Orchestra's OpenCode bridge accepts up to **64 MiB** per model request for projects saved as Game, Video or 3D model. Other projects, including projects without a saved type, get **16 MiB**. The bridge checks the encoded request, including images, message history and tool definitions. The same limits apply in Guided and One shot.
+
+These limits apply to Ollama, OpenRouter, NVIDIA and custom model routes. The provider can set a lower limit. Task Output capacity, token budgets and the number of requests allowed per execution are separate.
+
+See [Recovering from large requests](../concepts/recovery.md#when-a-model-request-is-too-large).
+
 ## Project budget
 
 Open a project and choose **Settings → Token budget**. The shared budget is off by default. Enter a weighted token limit, a USD cost limit, or both. A blank field turns that limit off. Saving the first limit starts a new accounting period on this device. **Refresh usage** reads the latest totals.

@@ -468,7 +468,7 @@ export * from "./project-creation-progress.js";
 export { compileHumanTaskFollowup, humanTaskFollowupActions, type HumanTaskFollowupEnvelope } from "./human-task-followup.js";
 export { ManagerMcpService } from "./manager-mcp-service.js";
 export { ManagerMcpController, isTaskRetryPreflightRejection, managerTaskRetriesWithoutSubmission,
-  managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, queuedAgentDecisions } from "./manager-mcp-controller.js";
+  managerTaskTakeoversWithoutSubmission, taskRecoveryHistory, keptCheckAcceptances, queuedAgentDecisions } from "./manager-mcp-controller.js";
 export type { ManagerQuestion, KeptCheckAcceptance, QueuedAgentDecision } from "./manager-mcp-controller.js";
 export { managerContextOverview, managerFailureSection, managerReviewWorkItemIds, managerVisibleTurnFailures, type ManagerContextSection, MANAGER_FINISHED_TASK_GUIDANCE, MANAGER_RECOVERY_NOTIFICATION_GUIDANCE,
   MANAGER_RECOVERY_STEP_GUIDANCE, MANAGER_REVIEW_GUIDANCE, MANAGER_SETTLED_REQUEST_GUIDANCE, MANAGER_SUBAGENT_UPDATES_GUIDANCE } from "./manager-context-view.js";

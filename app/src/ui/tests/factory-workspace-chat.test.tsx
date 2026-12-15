@@ -881,6 +881,13 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
         expect(container.querySelector<HTMLTextAreaElement>("#manager-message")?.disabled)
           .toBe(false);
         expect(container.textContent).not.toContain("Trying again");
+        await act(async () => {
+          root.render(chat([], [], undefined, [], {
+            state: "failed", observedAt: "2026-08-20T17:00:04.000Z", reasonCode: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE",
+          }));
+        });
+        expect(container.textContent).toContain("Maya's model request was too large");
+        expect(container.textContent).not.toMatch(/runtime is not ready|PROVIDER_REQUEST_TOO_LARGE|Trying again/);
         // ADR-373: a project whose start failed says when Orchestra tries again.
         await act(async () => {
           root.render(chat([], [], undefined, [], {

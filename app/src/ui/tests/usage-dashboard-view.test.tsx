@@ -375,6 +375,44 @@ async function verifyTaskUsagePanel() {
     expect(container.textContent).toContain("999,600 weighted tokens left before the Task pauses");
   }, { before: [mount], after: [unmount] });
 
+  await assertUICase("FR-RUNTIME-008: the Task ledger shows sign-in and continuation without charging an agent retry", async () => {
+    const [first, second] = usage().attempts;
+    const client = { loadTask: vi.fn(async () => usage({
+      budget: { limit: null, granted: 0, spent: 1_000_400, remaining: null, reached: false },
+      attempts: [
+        { ...first!, start: { ...first!.start!, status: "failed", reasonCode: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED" } },
+        { ...second!, trigger: "humanContinue", start: first!.start },
+      ],
+      retries: { usedWithoutSubmission: 0, limit: 2 },
+    })), continueTask: vi.fn(), loadSettings: vi.fn(), saveSettings: vi.fn() };
+    await act(async () => { root.render(<TaskUsagePanel projectId="project-1" taskId="task-1" client={client} />); });
+    await settle();
+    const ledger = container.querySelector(".task-usage__attempts")!;
+    expect(ledger.textContent).toContain("Agent retries 0 of 2");
+    expect(ledger.textContent).toContain("Sign-in required");
+    expect(ledger.textContent).toContain("Continued after sign-in");
+    expect(ledger.textContent).not.toMatch(/Start failed|Retried|AUTHENTICATION_REQUIRED/);
+    expect(ledger.querySelector(".task-usage__start--failed")).toBeNull();
+  }, { before: [mount], after: [unmount] });
+
+  await assertUICase("FR-RUNTIME-008: a request that exceeded the input limit does not label its owner as failed", async () => {
+    const [first, second] = usage().attempts;
+    const client = { loadTask: vi.fn(async () => usage({
+      attempts: [
+        { ...first!, start: { ...first!.start!, status: "failed", reasonCode: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE" } },
+        { ...second!, trigger: "retry", start: first!.start },
+      ],
+      retries: { usedWithoutSubmission: 0, limit: 2 },
+    })), continueTask: vi.fn(), loadSettings: vi.fn(), saveSettings: vi.fn() };
+    await act(async () => { root.render(<TaskUsagePanel projectId="project-1" taskId="task-1" client={client} />); });
+    await settle();
+    const ledger = container.querySelector(".task-usage__attempts")!;
+    expect(ledger.textContent).toContain("Agent retries 0 of 2");
+    expect(ledger.textContent).toContain("Model request too large");
+    expect(ledger.textContent).toContain("Continued with fresh context");
+    expect(ledger.textContent).not.toMatch(/Start failed|Retried|PROVIDER_REQUEST_TOO_LARGE/);
+  }, { before: [mount], after: [unmount] });
+
   await assertUICase("ADR-347: the Task shows its budget ring, spend, token mix and a chart of its turns by attempt", async () => {
     const client = { loadTask: vi.fn(async () => usage({ cost: { costUsd: "0.034000", costProvenance: "unknown" } })),
       continueTask: vi.fn(), loadSettings: vi.fn(), saveSettings: vi.fn() };

@@ -37,7 +37,7 @@ export function providerFailureResponse(error) {
   const code = error?.code ?? error?.message;
   if (code === "TURN_LIMIT_EXCEEDED") return { status: 422, error: { code, retryable: false } };
   if (code === "TURN_ALREADY_COMPLETED") return { status: 409, error: { code, retryable: false } };
-  if (["SHELL_TOOL_TIMEOUT", "MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED"].includes(code)) return { status: 409, error: { code, retryable: false, attempts: 0 } };
+  if (["SHELL_TOOL_TIMEOUT", "MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED", "PROVIDER_REQUEST_TOO_LARGE"].includes(code)) return { status: 409, error: { code, retryable: false, attempts: 0 } };
   if (code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE") {
     return { status: 413, error: { code, retryable: false, attempts: 0 } };
   }
@@ -85,6 +85,8 @@ export async function fetchProviderResponse(resolveRoute, request, signal, retry
       upstream = await fetch(new URL(request.path, target.baseUrl), {
         method: request.method,
         headers: { "Content-Type": "application/json", Accept: "text/event-stream, application/json",
+          // The private adapter consumes this hint. Never relay it to Ollama or copy inbound model headers.
+          ...(request.mediaProject && target.token && target.kind !== "ollama" ? { "X-Orchestra-Media-Project": "1" } : {}),
           ...(target.token === undefined ? {} : { Authorization: `Bearer ${target.token}` }) },
         ...(request.body === undefined ? {} : { body: request.body }), signal, redirect: "error",
       });

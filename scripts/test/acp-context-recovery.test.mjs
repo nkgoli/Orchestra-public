@@ -42,6 +42,28 @@ test("ACP overflow gets one manual compaction and continuation without replaying
   assert.deepEqual(result.events.filter(event => event.tag?.startsWith("compaction_")).map(event => event.tag), ["compaction_started", "compaction_completed"]);
 });
 
+test("FR-RUNTIME-008: size pressure permits one same-handle continuation, with no replay or extra retry budget", async () => {
+  const large = { status: "failed", error: { message: 'HTTP 413 {"code":"ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"}' } };
+  for (const [scripts, attempts, enabled, status, expected] of [
+    [[large, completed, completed], 1, true, "completed", 3],
+    [[large, completed, large], 4, true, "failed", 3],
+    [[large, large], 1, true, "failed", 2],
+    [[large, { status: "cancelled" }], 1, true, "cancelled", 2],
+    [[large], 1, false, "failed", 1],
+    [[large], 0, true, "failed", 1],
+  ]) {
+    const owner = runtime(scripts), request = input();
+    const { result, events } = await consume(runWithContextRecovery({ runtime: owner, input: request, enabled,
+      limits: { ...RUNTIME_LIMIT_DEFAULTS, overflowCompactionAttempts: attempts } }));
+    assert.equal(result.status, status);
+    if (status === "failed") assert.equal(result.error.code, "PROVIDER_REQUEST_TOO_LARGE");
+    assert.deepEqual(owner.calls.map(call => call.text), [request.text, "/compact", CONTEXT_CONTINUATION].slice(0, expected));
+    assert.ok(owner.calls.every(call => call.handle === request.handle));
+    assert.ok(owner.calls.slice(1).every(call => call.attachments === undefined));
+    if (expected > 1) assert.equal(events.find(e => e.tag === "compaction_started").reason, "requestSize");
+  }
+});
+
 test("a second overflow ends the same turn; recovery can be disabled or given a finite owner limit", async () => {
   for (const attempts of [0, 1, 2]) {
     const scripts = [overflow];

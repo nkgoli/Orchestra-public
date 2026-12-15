@@ -2,7 +2,9 @@
  * taking a slot or spending a retry. Failed attempt records own durability.
  * A wakeup only asks the regular admission/recovery path to recheck authority. */
 import { MAX_PROVIDER_RESET_MS, agentTakeoverAvailable, providerSessionAccount, resolveTeamAgent, subagentProfileId, type RegisteredProject, type WorkItemState } from "../domain/index.js";
-import { executionHoldKind, type TaskExecutionDecision, type OperationalDiagnosticEvent } from "../ports/index.js";
+import { executionHoldKind, preservesRetryAllowance, providerRequestTooLarge, type TaskExecutionDecision, type OperationalDiagnosticEvent } from "../ports/index.js";
+import { activationFailureCause, latestTaskActivations } from "./human-task-retry.js";
+import type { ManagerHierarchyCommandState } from "./manager-hierarchy-command-journal-service.js";
 
 type Project = Pick<RegisteredProject, "team" | "id">;
 
@@ -31,6 +33,8 @@ function coordinate(project: Project, task: string, generation: number, owner: s
 /** One shutdown-aware timer per provider account, shared between starts and retained continuations. */
 export class ProviderSessionWaits {
   readonly #windows = new Map<string, Window>();
+  // Recovery accounting survives a change of owner. Only sign-in creates an account decision.
+  readonly #interruptions = new Map<string, Map<number, "size" | "signIn">>();
   // A timer belongs to an account. A choice belongs to one failed assignment,
   // even after its clock expires. A human retry creates a new generation.
   readonly #choices = new Map<string, { coordinate: string; account: string; decision: TaskExecutionDecision }>();
@@ -41,10 +45,55 @@ export class ProviderSessionWaits {
     readonly record: (event: OperationalDiagnosticEvent) => Promise<void>;
   }) {}
 
+  /** Recovery accounting only. Never use these generations as a hold or as permission to resume. */
+  unchargedGenerations(state: Pick<WorkItemState, "projectId" | "id">,
+    starts?: ReadonlyMap<number, import("../domain/index.js").JsonObject>): ReadonlySet<number> | undefined {
+    const saved = this.#interruptions.get(JSON.stringify([state.projectId, state.id]));
+    if (!starts && !saved) return undefined;
+    // Usage can be opened before project activation. Its ledger already has the exact saved starts.
+    const generations = new Set(saved?.keys());
+    if (starts) for (const [generation, start] of starts) {
+      if (preservesRetryAllowance(activationFailureCause(start))) generations.add(generation);
+    }
+    return generations;
+  }
+
+  /** If even a fresh assignment failed for size, stop Manager loops without charging the agent.
+   * Only consecutive stops of the exact same owner since the last submission can trigger this. */
+  repeatedRequestTooLarge(state: WorkItemState): boolean {
+    const stops = this.#interruptions.get(JSON.stringify([state.projectId, state.id]));
+    if (stops?.get(state.assignmentGeneration) !== "size" || state.lifecycle !== "IN_PROGRESS") return false;
+    const current = state.assignments.at(-1);
+    const prior = state.assignments.at(-2);
+    const submittedAt = state.submissions.at(-1)?.submittedAt;
+    return current?.active === true && current.generation === state.assignmentGeneration && current.owner.kind === "agent" &&
+      prior?.owner.kind === "agent" && prior.owner.id === current.owner.id && stops.get(prior.generation) === "size" &&
+      (submittedAt === undefined || prior.assignedAt > submittedAt);
+  }
+
+  #recordInterruption(projectId: string, workItemId: string, generation: number, cause: string | undefined): void {
+    if (!preservesRetryAllowance(cause)) return;
+    const key = JSON.stringify([projectId, workItemId]);
+    const generations = this.#interruptions.get(key) ?? new Map<number, "size" | "signIn">();
+    generations.set(generation, providerRequestTooLarge(cause) ? "size" : "signIn");
+    this.#interruptions.set(key, generations);
+  }
+
+  /** Rebuild older interrupted assignments from the activation snapshots already read at project start. */
+  restoreInterruptions(projectId: string, commands: readonly ManagerHierarchyCommandState[]): void {
+    if (!commands.some(entry => entry.command["commandKind"] === "managedActivation" &&
+      preservesRetryAllowance(activationFailureCause(entry.result)))) return;
+    for (const { command, status, result } of latestTaskActivations(commands, projectId).values()) {
+      if (status === "completed") this.#recordInterruption(projectId, String(command["workItemId"]),
+        Number(command["assignmentGeneration"]), activationFailureCause(result));
+    }
+  }
+
   /** Retain the exact failed assignment until the user acts, including across
    * startup scans reconstructed from saved failure receipts. No timer retries it. */
   requireChoice(project: Project, agentId: string, workItemId: string, generation: number,
     cause: string | undefined, resetAt?: string): boolean {
+    this.#recordInterruption(project.id, workItemId, generation, cause);
     const kind = executionHoldKind(cause);
     if (!kind) return false;
     const until = kind === "provider" && resetAt && this.admits(resetAt) ? resetAt : undefined;

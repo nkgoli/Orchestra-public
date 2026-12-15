@@ -46,7 +46,7 @@ test("P10REFLECTIONHISTORY-01/FR-RUNTIME-008: exact history failures remain term
   for (const code of ["CANCELLED", "SHELL_TOOL_TIMEOUT", "MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED",
     "CONTEXT_WINDOW_EXCEEDED", "TURN_LIMIT_EXCEEDED", "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"]) {
     assert.equal(normalizedFailureCode({ code, message: `Prior error: ${marker}` }),
-      code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ? "CONFIGURATION_INVALID" : code,
+      code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ? "PROVIDER_REQUEST_TOO_LARGE" : code,
       `${code} keeps priority over a wrapped history marker`);
   }
   for (const message of ["CUSTOM_MODEL_HTTP_400: Field: messages.reasoning_content.",
@@ -104,14 +104,17 @@ test("P8-33/FR-RUNTIME-005: ACP failures preserve provider explanations separate
   for (const code of ["CANCELLED", "ACP_RUNTIME_PROVIDER_ABORTED", "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"]) {
     const result = normalizeTurnResult({ status: "failed", error: { code,
       message: "Prior provider error: authentication timeout", retryable: true } });
-    assert.equal(result.error.code, code.includes("TOO_LARGE") ? "CONFIGURATION_INVALID" : "CANCELLED");
+    assert.equal(result.error.code, code.includes("TOO_LARGE") ? "PROVIDER_REQUEST_TOO_LARGE" : "CANCELLED");
     assert.equal(result.error.retryable, false);
     assert.equal(result.error.message, "Prior provider error: authentication timeout");
   }
   assert.equal(normalizedFailureCode({ code: "SHELL_TOOL_TIMEOUT" }), "SHELL_TOOL_TIMEOUT");
   assert.equal(turnFailureRetryable({ code: "SHELL_TOOL_TIMEOUT" }, "SHELL_TOOL_TIMEOUT"), false);
   assert.equal(normalizeTurnResult({ status: "failed", error: { code: "SHELL_TOOL_TIMEOUT", retryable: true } }).error.retryable, false);
-  assert.equal(normalizedFailureCode({ message: 'Internal error: {"code":"ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"}' }), "CONFIGURATION_INVALID");
+  assert.equal(normalizedFailureCode({ message: 'Internal error: {"code":"ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"}' }), "PROVIDER_REQUEST_TOO_LARGE");
+  assert.equal(normalizedFailureCode({ code: "PROVIDER_REQUEST_TOO_LARGE" }), "PROVIDER_REQUEST_TOO_LARGE");
+  assert.equal(openRouterFailureMessage({ message: '{"code":"ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"}' }), undefined);
+  assert.notEqual(normalizedFailureCode({ message: "HTTP 413" }), "PROVIDER_REQUEST_TOO_LARGE");
   assert.deepEqual(
     normalizeTurnResult({ status: "completed", stopReason: "end_turn" }),
     { status: "completed", stopReason: "end_turn" },

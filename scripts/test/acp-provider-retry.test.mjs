@@ -196,7 +196,7 @@ test("FR-RUNTIME-008/009: compaction inference has its absolute deadline without
 });
 
 test("ACP compaction deadline covers pre-provider work and native summarizer failure prevents continuation", async t => {
-  for (const failureKind of ["deadline", "http", "sse", "json"]) {
+  for (const failureKind of ["deadline", "http", "sse", "json", "size"]) {
     const failedProvider = failureKind !== "deadline";
     const clock = fakeDeadlineClock();
     const f = await fixture(t, "openrouter", "openrouter", { deadlineClock: clock, ignoreCancellation: true, limits: { compactionMs: 15_000 } });
@@ -210,11 +210,14 @@ test("ACP compaction deadline covers pre-provider work and native summarizer fai
         response.end(failureKind === "sse" ? 'data: {"error":{"message":"summary failed"}}\n\ndata: [DONE]\n\n'
           : '{"error":{"message":"context too large to compact"}}');
       });
-      const result = await f.send(); assert.equal(result.status, failureKind === "http" ? 400 : 200); await result.text();
+      const result = await f.send(undefined, failureKind === "size" ? Buffer.alloc(16 * 1024 * 1024 + 1) : BODY);
+      assert.equal(result.status, failureKind === "size" ? 413 : failureKind === "http" ? 400 : 200);
+      await result.text();
       await command("models.list", { testEvent: { kind: "turn.event", ...identity, event: { type: "status", tag: "compaction_completed" } } });
     } else clock.advance(15_000);
     const terminal = f.runtime.state.events(0).filter(event => event.payload.kind === "turn.failure");
-    assert.equal(terminal.length, 1); assert.equal(terminal[0].payload.code, failedProvider ? "COMPACTION_FAILED" : "COMPACTION_TIMEOUT");
+    assert.equal(terminal.length, 1); assert.equal(terminal[0].payload.code,
+      failureKind === "size" ? "PROVIDER_REQUEST_TOO_LARGE" : failedProvider ? "COMPACTION_FAILED" : "COMPACTION_TIMEOUT");
     assert.equal(terminal[0].payload.retryable, false);
     assert.equal((await f.send()).status, 409, "no continuation inference reaches the provider");
   }
@@ -523,6 +526,55 @@ test("FR-RUNTIME-008/009: accepted terminal receipt aborts in-flight inference",
   await Promise.race([providerStopped, wait(3_000).then(() => { throw new Error("provider was not aborted"); })]);
   const outcome = await Promise.allSettled([running]);
   assert.notEqual(outcome[0].status === "fulfilled" ? outcome[0].value.status : 0, 200);
+});
+
+test("FR-RUNTIME-008: only a controller-admitted media turn sets the private adapter hint", async t => {
+  const f = await fixture(t, "custom", "custom");
+  const flags = [];
+  f.setHandler((req, res) => { flags.push(req.headers["x-orchestra-media-project"]); res.end("{}"); });
+  const send = () => fetch(`${f.route.baseUrl}/chat/completions`, { method: "POST", headers: {
+    Authorization: `Bearer ${f.route.token}`, "X-Orchestra-Media-Project": "1" }, body: BODY });
+  const command = (method, params) => f.post("/runtime/v1/request", { method, params }, f.lease);
+  const normal = { sessionKey: "normal", requestId: "a" };
+  assert.equal((await command("turn.start", { ...normal, mediaProject: "true" })).status, 200);
+  assert.equal((await send()).status, 200);
+  await command("models.list", { testEvent: { kind: "turn.result", ...normal, result: { status: "completed" } } });
+  assert.equal((await command("turn.start", { sessionKey: "media", requestId: "b", mediaProject: true })).status, 200);
+  assert.equal((await send()).status, 200);
+  assert.deepEqual(flags, [undefined, "1"]);
+});
+
+test("FR-RUNTIME-008: media allowance is turn-bound, trims prior screenshots and never forwards a project flag to Ollama", async t => {
+  const f = await fixture(t, "ollama", "ollama");
+  const MiB = 1024 * 1024;
+  const id = { sessionKey: "media", requestId: "r1" };
+  const command = (method, params) => f.post("/runtime/v1/request", { method, params }, f.lease);
+  assert.equal((await command("turn.start", { ...id, mediaProject: true })).status, 200);
+  const seen = [];
+  f.setHandler((req, res) => { seen.push(req.headers["x-orchestra-media-project"]); res.end("{}"); });
+  // 14 PNGs like the observed browser history, already larger than the previous ceiling.
+  const image = size => ({ type: "image_url", image_url: { url: "data:image/png;base64," + "ABCD".repeat(size) } });
+  const history = Array.from({ length: 14 }, (_, i) => ({ role: "tool", tool_call_id: "id" + i, content: [image(320_000)] }));
+  const body = JSON.stringify({ model: MODEL, messages: history });
+  assert.ok(body.length > 16 * MiB);
+  assert.equal((await f.send(undefined, body)).status, 200);
+  assert.equal(f.requests[0].body.length, body.length);
+  assert.equal((await f.send(undefined, JSON.stringify({ model: MODEL, messages: [
+    ...history, ...history, ...history, { role: "user", content: "Compare them" },
+  ] }))).status, 200);
+  assert.ok(f.requests[1].body.length < 32 * MiB);
+  assert.ok(f.requests[1].body.endsWith('"Compare them"}]}'));
+  assert.deepEqual(seen, [undefined, undefined]);
+  const trace = f.runtime.state.events(0).find(e => e.payload.event?.tag === "provider_request_size").payload.event;
+  assert.equal(trace.limitBytes, 64 * MiB);
+  assert.ok(trace.removedImages > 0);
+  assert.equal(trace.sentBytes, f.requests[1].body.length);
+  assert.ok(!JSON.stringify(trace).includes("base64"));
+  const refused = await f.send(undefined, Buffer.alloc(64 * MiB + 1));
+  assert.equal(refused.status, 413);
+  assert.deepEqual((await refused.json()).error, { code: "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE",
+    limitBytes: 64 * MiB, retryable: false, attempts: 0 });
+  assert.equal(f.requests.length, 2);
 });
 
 test("FR-RUNTIME-008/009: provider context has its own byte budget and a typed nonretryable size error", async t => {

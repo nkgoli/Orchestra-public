@@ -19,7 +19,7 @@ import {
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { spawn } from "node:child_process";
 import { isDeepStrictEqual } from "node:util";
-import { executionFailureOf, executionHoldKind, executionFailureRetryable } from "../../ports/index.js";
+import { executionFailureOf, executionHoldKind, executionFailureRetryable, providerRequestTooLarge } from "../../ports/index.js";
 import { contextWindowExceeded, providerHistoryInvalid, repeatedTaskRuntimeFailure, runtimeExecutionFailure, taskRuntimeLaunchNotStarted } from "./execution-failure.js";
 
 import type {
@@ -1588,7 +1588,8 @@ export class LocalCodingAgentWorkExecutor
     // ADR-444: only a newly authorized attempt leaves rejected native history
     // behind. Reconnects and replies never reset a conversation automatically.
     const retryRejectedHistory = input.recovery === undefined && input.managerResponse === undefined &&
-      priorConversation?.assignment.attemptId !== assignment.attemptId && providerHistoryInvalid(priorConversation?.failure);
+      priorConversation?.assignment.attemptId !== assignment.attemptId &&
+      (providerHistoryInvalid(priorConversation?.failure) || providerRequestTooLarge(priorConversation?.failure?.cause));
     // Reuse history only for the same Task/owner and compatible runtime profile; history itself grants no authority.
     // ADR-260: a conversation that overflowed the model's context window starts fresh;
     // the Task packet and retained workspace carry the work forward.

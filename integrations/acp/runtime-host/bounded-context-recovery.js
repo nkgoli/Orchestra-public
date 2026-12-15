@@ -69,9 +69,15 @@ export async function* runWithContextRecovery({ runtime, input, enabled, limits,
     if (compacted.status !== "completed") return compacted;
   }
   let result = yield* consume(request(input.text, "prompt", input.attachments), "prompt");
-  while (enabled && result.status === "failed" && result.error.code === "CONTEXT_WINDOW_EXCEEDED" && remaining > 0) {
+  // Byte pressure can precede token pressure. Give it at most one native summary
+  // inside the existing time and overflow budgets, without replaying any input.
+  let sizeRecoveryUsed = false;
+  while (enabled && result.status === "failed" && remaining > 0) {
+    const tooLarge = result.error.code === "PROVIDER_REQUEST_TOO_LARGE";
+    if (tooLarge ? sizeRecoveryUsed : result.error.code !== "CONTEXT_WINDOW_EXCEEDED") break;
+    if (tooLarge) sizeRecoveryUsed = true;
     remaining -= 1;
-    const compacted = yield* compact("overflow");
+    const compacted = yield* compact(tooLarge ? "requestSize" : "overflow");
     if (compacted.status !== "completed") return compacted;
     result = yield* consume(request(CONTEXT_CONTINUATION, "prompt"), "continuation");
   }
