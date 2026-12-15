@@ -11390,6 +11390,7 @@ export async function startSidecar(
           instance,
           {
             snapshot: () => sourceReadiness.snapshot(),
+            recheckInstalled: async () => { await sourceReadiness.recheckInstalled?.(); },
             starting: (kind) => sourceReadiness.starting?.(kind) ?? false,
             discovering: () => managerDiscoveryPending ||
               (sourceReadiness.discovering?.() ?? sourceReadiness.starting?.("codex-cli") ?? false),

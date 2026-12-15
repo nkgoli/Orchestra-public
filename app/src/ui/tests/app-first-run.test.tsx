@@ -37,6 +37,7 @@ let root: Root;
 
 /** Stubs the project registry with an empty account and creates the App mount. */
 const scenarioFixture0 = () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
   vi.spyOn(ProjectRegistryClient.prototype, "load").mockResolvedValue({ id: "projects:user-owner",
     tenantId: "tenant-local", subjectId: "user-owner", version: 1, projects: [] });
   container = document.createElement("div");
@@ -256,6 +257,39 @@ it("UI-157/NFR-MNT-001: app-first-run scenario", async () => {
       expect(container.textContent).toContain("Connected instance-2 ready");
       expect(context.install).not.toHaveBeenCalled();
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+    await assertUICase("FR-RUNTIME-006: opening a running service and waking signal it once each without waiting for providers", async () => {
+      const context = shell();
+      const ready = { serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: "x".repeat(48),
+        contractVersion: "1.0.0", serviceVersion: "0.0.1", instanceId: "instance-1" };
+      vi.spyOn(context.value.connection, "bootstrap").mockResolvedValueOnce(ready)
+        .mockResolvedValue({ ...ready, sessionAuthorization: "y".repeat(48) });
+      const requests = vi.mocked(globalThis.fetch)
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValueOnce(new Response(null, { status: 404, headers: { "x-request-id": "missing-route" } }));
+      await act(async () => root.render(<App shell={context.value} />));
+      await vi.dynamicImportSettled();
+      expect(container.textContent).toContain("Connected instance-1 ready");
+      expect(requests).toHaveBeenCalledTimes(1);
+      const first = requests.mock.calls[0]![1]!;
+      expect(first.signal?.aborted).toBe(false);
+      await act(async () => root.render(<App shell={context.value} />));
+      window.dispatchEvent(new Event("focus"));
+      expect(requests).toHaveBeenCalledTimes(1);
+      await act(async () => { window.dispatchEvent(new Event("online")); });
+      await vi.dynamicImportSettled();
+      expect(first.signal?.aborted).toBe(true);
+      expect(requests).toHaveBeenCalledTimes(2);
+      const [url, init] = requests.mock.calls[1]!;
+      expect(String(url)).toBe("http://127.0.0.1:49152/runtime/coding-agents/reconnect");
+      expect(new Headers(init?.headers).get("x-orchestra-session")).toBe("y".repeat(48));
+      expect(context.recordDiagnostic).toHaveBeenCalledWith(expect.objectContaining({
+        code: "APP_CODING_AGENT_READINESS_FAILED", severity: "warning", requestId: "missing-route",
+      }));
+      expect(container.textContent).toContain("Connected instance-1 ready");
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(context.install).not.toHaveBeenCalled();
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
     await assertUICase("observes, installs, and starts the packaged local service without a user action", async () => {
         const context = shell();
         await act(async () => root.render(<App shell={context.value} />));
@@ -284,6 +318,7 @@ it("UI-157/NFR-MNT-001: app-first-run scenario", async () => {
           await Promise.resolve();
         });
 
+        expect(globalThis.fetch).not.toHaveBeenCalled();
         expect(container.textContent).toContain("Orchestra needs attention");
         expect(container.textContent).toContain(
           "diagnostic-00000000-0000-4000-8000-000000000001",

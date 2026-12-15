@@ -63,6 +63,7 @@ export function App({ shell, cockpit }: AppProps) {
     status: "starting",
     message: "Checking the local service",
   });
+  const liveWorkspace = cockpit === undefined;
   const [bootGeneration, setBootGeneration] = useState(0);
   const activeBootstrap = useRef<ConnectionBootstrap | undefined>(undefined);
   const activeRead = useRef<AbortController | undefined>(undefined);
@@ -190,6 +191,18 @@ export function App({ shell, cockpit }: AppProps) {
         setServiceRecovering(false);
         setRecoveryFailure(undefined);
         setBoot({ status: "ready", bootstrap: connection });
+        // The service may outlive this window or a sleep cycle. Signal only the final
+        // authenticated connection, without holding the workspace for agent discovery.
+        if (liveWorkspace) void import("../client/coding-agent-readiness.js")
+          .then(({ CodingAgentReadinessClient }) => {
+            if (!abort.signal.aborted) return new CodingAgentReadinessClient(connection).reconnect(abort.signal);
+          })
+          .catch(error => {
+            if (abort.signal.aborted) return;
+            void shell.diagnostics.record({ code: "APP_CODING_AGENT_READINESS_FAILED", severity: "warning",
+              reasonCode: "CODING_AGENT_RECONNECT_FAILED", ...diagnosticContext(error),
+              ...(trace === undefined ? {} : { operationId: trace.operationId }) }).catch(() => undefined);
+          });
       })
       .catch((error: unknown) => {
         if (abort.signal.aborted) return;
@@ -220,7 +233,7 @@ export function App({ shell, cockpit }: AppProps) {
       if (!finished && trace !== undefined) void shell.diagnostics.record({ code: "APP_SERVICE_RECONNECT_CANCELLED",
         severity: "info", operationId: trace.operationId, reasonCode: "APP_READ_GENERATION_RETIRED" }).catch(() => undefined);
     };
-  }, [bootGeneration, shell]);
+  }, [bootGeneration, liveWorkspace, shell]);
 
   useEffect(() => {
 

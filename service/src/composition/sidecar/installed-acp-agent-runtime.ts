@@ -1,7 +1,7 @@
 /** Composes installed ACP discovery, provider readiness and exact local/remote persistent sessions, keeping per-attempt authority separate from retained conversation state. */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { dirname, extname, isAbsolute, join } from "node:path";
 import { OllamaStartupWait, type OllamaStartupWaitOptions } from "./ollama-startup-wait.js";
 
 import type {
@@ -15,6 +15,7 @@ import { ADJUSTABLE_LIMITS, AGENT_TASK_MANIFEST_VERSION, AgentBackendError, limi
 import type {
   AgentBackend,
   AgentPublicActivityObserverPort,
+  OperationalDiagnosticsPort,
   AgentTaskEvidenceCollectorPort,
   CodingAgentReadinessObservation,
   CodingAgentReadinessPort,
@@ -114,11 +115,33 @@ export interface InstalledAcpAgentRuntime {
 
 export interface DeferredInstalledAcpAgentRuntime {
   readonly runtime: InstalledAcpAgentRuntime;
+  /** Before binding a new local turn, join a refresh or replace a retired installation. */
+  ensureInstalledCurrent(kind: CodingAgentReadinessObservation["runtimeKind"]): Promise<boolean>;
   attach(runtime: InstalledAcpAgentRuntime): Promise<boolean>;
   /** Settle a failed background discovery without closing separately available API routes. */
   failStartup(): void;
   /** Release startup waits before the service drains its active work. */
   stopStartup(): void;
+}
+
+/** Only a confirmed removal retires a previously admitted executable. */
+async function installedFilePresent(path: string): Promise<boolean | undefined> {
+  try { return (await stat(path)).isFile(); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? false : undefined;
+  }
+}
+
+/** Some Codex distributions ship the tool host separately. Only track it when supplied. */
+async function installedFiles(profile: CodingAgentProfile | undefined): Promise<string[]> {
+  if (!profile || !isAbsolute(profile.program)) return [];
+  const files = [profile.program];
+  if (profile.runtimeKind === "codex-cli") {
+    const host = join(dirname(profile.program), "codex-code-mode-host" + extname(profile.program));
+    if (await installedFilePresent(host)) files.push(host);
+  }
+  return files;
 }
 
 /**
@@ -138,6 +161,7 @@ export function createDeferredInstalledAcpAgentRuntime(
     readonly ollamaStartupWait?: OllamaStartupWaitOptions;
     /** ADR-459: observe exact installed CLIs only when their caller requests a refresh. */
     readonly installedUpdates?: {
+      readonly diagnostics?: OperationalDiagnosticsPort;
       readonly observe: (kind: CodingAgentReadinessObservation["runtimeKind"]) => Promise<CodingAgentProfile | undefined>;
     };
   } = {},
@@ -155,6 +179,9 @@ export function createDeferredInstalledAcpAgentRuntime(
   let stopObservations = false;
   const isInstalledCli = (kind: CodingAgentReadinessObservation["runtimeKind"]) =>
     ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli"].includes(kind);
+  const files = new WeakMap<InstalledAcpAgentRuntime, string[]>();
+  const retired = async (installed: InstalledAcpAgentRuntime) =>
+    (await Promise.all((files.get(installed) ?? []).map(installedFilePresent))).includes(false);
   const installedIdentity = (profile: CodingAgentProfile | undefined) => profile === undefined ? undefined
     : JSON.stringify([profile.program, profile.programArguments ?? [], profile.target.packageOrBinaryVersion,
         profile.installedMuse?.sha256, profile.installedMuse?.configHome]);
@@ -176,6 +203,7 @@ export function createDeferredInstalledAcpAgentRuntime(
       if (observed.runtimeKind !== kind) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
       if (installedIdentity(observed) === installedIdentity(previous.profile(kind))) return;
       const replacement = await options.selectedRuntime!(kind, observed);
+      files.set(replacement, await installedFiles(replacement.profile(kind)));
       if (closed || stopObservations || selected.get(kind) !== previous || !localInstalledReady(kind, replacement)) {
         await replacement.close(); return;
       }
@@ -219,6 +247,7 @@ export function createDeferredInstalledAcpAgentRuntime(
       if (startup === undefined) {
         readiness.beginSelected(kind);
         startup = options.selectedRuntime(kind).then(async installed => {
+          if (options.installedUpdates && isInstalledCli(kind)) files.set(installed, await installedFiles(installed.profile(kind)));
           if (closed) { await installed.close(); throw new Error("PROJECT_RUNTIME_CLOSED"); }
           try { for (const route of queuedRoutes) installed.addRemoteRoute(route); }
           catch (error) { await installed.close(); throw error; }
@@ -241,6 +270,13 @@ export function createDeferredInstalledAcpAgentRuntime(
     await apiStartup;
   }, options.scheduleTimeout, options.startupTimeoutMs?.());
   if (options.selectedRuntime !== undefined) {
+    // A desktop can reconnect to a long-lived service. Cold providers already
+    // discover current installations on first use, including during service startup.
+    readiness.recheckInstalled = async () => {
+      if (!options.installedUpdates || stopObservations) return;
+      const kinds = [...selected.keys()].filter(kind => isInstalledCli(kind) && !selectedStartups.has(kind));
+      await Promise.all(kinds.map(kind => readiness.refreshKind(kind)));
+    };
     readiness.refreshSelectedKind = async (kind, current) => {
       // A startup already in flight predates this retry; wait for it before making a fresh observation.
       await selectedStartups.get(kind)?.catch(() => undefined);
@@ -361,6 +397,40 @@ export function createDeferredInstalledAcpAgentRuntime(
   };
   return {
     runtime,
+    async ensureInstalledCurrent(kind) {
+      if (!options.installedUpdates || !isInstalledCli(kind)) return false;
+      const pending = readiness.ongoingRefresh(kind);
+      // A failed background probe must not displace a still-usable installation.
+      if (pending) await pending.catch(() => undefined);
+      if (closed || stopObservations) throw new Error("PROJECT_RUNTIME_CLOSED");
+      const previous = selected.get(kind);
+      if (!previous) {
+        // A previous refresh can lose its route while an installer is between versions.
+        // A later turn can admit it again without requiring a manual Settings refresh.
+        if (!pending && options.selectedRuntime) await readiness.ensureReady!(kind);
+        return true;
+      }
+      if (!await retired(previous)) return pending !== undefined || previous !== selected.get(kind);
+
+      const start = Date.now();
+      let recovered = false;
+      try {
+        // Other projects may already have replaced this delegate during the file checks.
+        if (selected.get(kind) === previous && !pending) await readiness.refreshKind(kind);
+        const current = selected.get(kind);
+        if (!current || !localInstalledReady(kind, current) || await retired(current)) {
+          throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+        }
+        recovered = true;
+        return true;
+      } finally {
+        void options.installedUpdates.diagnostics?.record({
+          severity: recovered ? "info" : "warning", subsystem: "runtime",
+          code: recovered ? "INSTALLED_CLI_RETIRED_RECOVERED" : "INSTALLED_CLI_RETIRED_UNAVAILABLE",
+          stage: kind, processId: process.pid, outcome: recovered ? "succeeded" : "failed", durationMs: Date.now() - start,
+        }).catch(() => undefined);
+      }
+    },
     stopStartup: () => { stopObservations = true; ollamaWait?.close(); readiness.close(); },
     failStartup: () => readiness.failStartup(),
 
@@ -399,6 +469,7 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
   readonly #loading = new Set<CodingAgentReadinessObservation["runtimeKind"]>();
   readonly #lazy: boolean;
   remoteRoutes: readonly InstalledRemoteAgentRoute[] = [];
+  recheckInstalled?: () => Promise<void>;
   refreshSelected?: () => Promise<void>;
   refreshSelectedKind?: (kind: CodingAgentReadinessObservation["runtimeKind"], current: () => boolean) => Promise<void>;
   readonly #refreshClosures = new Set<() => void>();
@@ -554,6 +625,9 @@ class DeferredCodingAgentReadiness implements CodingAgentReadinessPort {
     }
     return this.snapshot();
   }
+
+  /** A new turn may join this provider's bounded refresh without starting discovery. */
+  ongoingRefresh(kind: CodingAgentReadinessObservation["runtimeKind"]) { return this.#kindRefreshes.get(kind); }
 
   /** Recheck one explicitly retried provider; never use the full catalog refresh as a fallback. */
   refreshKind(kind: CodingAgentReadinessObservation["runtimeKind"]): Promise<readonly CodingAgentReadinessObservation[]> {

@@ -230,6 +230,7 @@ async function startReadySidecar() {
   ], {
     startupTimeoutMs: () => limitAmount(limits, "runtimeStartSeconds") + 30_000,
     installedUpdates: {
+      diagnostics,
       observe: async kind => {
         if (!isLaunchableRuntimeKind(kind)) return undefined;
         await codingAgentRuntimes.refreshKind(kind); return codingAgentRuntimes.profile(kind);
@@ -490,6 +491,7 @@ async function startReadySidecar() {
             ? undefined
             : acpAgentRuntime.profile(runtimeKind),
         ensureRuntimeReady: (kind) => codingAgentReadiness.ensureReady!(kind),
+        ensureInstalledCurrent: deferredRuntime.ensureInstalledCurrent,
         refreshInstalledRuntime: kind => codingAgentReadiness.refreshKind!(kind).then(() => undefined),
         runtimeStarting: (kind) => codingAgentReadiness.starting?.(kind) === true,
         runtimeWaiting: (kind) => codingAgentReadiness.waitingForServer?.(kind) === true,

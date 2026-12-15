@@ -21,6 +21,25 @@ function response(value: unknown): Response {
 }
 
 it("UI-157/NFR-MNT-001: coding-agent-readiness scenario", async () => {
+  await assertUICase("FR-RUNTIME-006: desktop reconnect sends only an authenticated notification and never polls", async () => {
+    const fetchPort = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(response({ runtimes: [], discovering: true }));
+    const client = new CodingAgentReadinessClient(bootstrap, fetchPort);
+    const listener = vi.fn();
+    const stop = client.subscribe(listener);
+    const { signal } = new AbortController();
+    try {
+      await expect(client.reconnect(signal)).resolves.toBeUndefined();
+      const [url, init] = fetchPort.mock.calls[0] as [URL, RequestInit];
+      expect(url.href).toBe("http://127.0.0.1:49152/runtime/coding-agents/reconnect");
+      expect(init).toMatchObject({ method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal });
+      expect(init.body).toBeUndefined();
+      expect(new Headers(init.headers).get("x-orchestra-session")).toBe(bootstrap.sessionAuthorization);
+      await expect(client.reconnect(signal)).rejects.toThrow("CODING_AGENT_RECONNECT_REFUSED");
+      expect(listener).not.toHaveBeenCalled();
+      expect(fetchPort).toHaveBeenCalledTimes(2);
+    } finally { stop(); }
+  }, { before: [], after: [] });
   await assertUICase("P10MUSE-03/UI-157/FR-RUNTIME-006: Muse ACP readiness preserves announced models and controls", async () => {
     const runtimes = [{ runtimeKind: "muse-code-cli", executionBackendId: "acp-runtime", connectionMode: "managedRuntime",
       displayName: "Muse Code", state: "available", reason: "authenticated", version: "1.4.6",
