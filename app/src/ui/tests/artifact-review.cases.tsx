@@ -5,6 +5,7 @@ import { expect, vi } from "vitest";
 import type { ReviewAsset, ReviewCommand, ReviewLibrary, ReviewRevision } from "@orchestra/schemas/wire/artifact-review";
 import { artifactReviewClient, type ArtifactReviewPort } from "../../client/artifact-review.js";
 import { assertUICase } from "../../tests/scenario-case.js";
+import { GameModelGallery } from "../GameModelGallery.js";
 import { AssetLibrary } from "../AssetLibrary.js";
 import { ArtifactInspector } from "../ArtifactInspector.js";
 import ArtifactReviewWorkspace from "../ArtifactReviewWorkspace.js";
@@ -23,6 +24,29 @@ const fixtures = { before: [], after: [] };
 
 /** Replaying an uncertain approval must not submit an extra review or an extra model request. */
 export async function checkArtifactReview() {
+  await assertUICase("UI-160: game model views compare exact builds and keep camera angles aligned", async () => {
+    const element = document.createElement("div");
+    const root = createRoot(element);
+    const builds = [3, 2].map(version => ({ version, workItemId: file.workItemId, outputRevision: String(version).repeat(64),
+      submittedAt: "2026-01-01T00:00:00Z", title: "Game" }));
+    const models = vi.fn(async () => [{ name: "Schools", count: 15, image: new Blob() }, { name: "Pond", count: 2, image: new Blob() }]);
+    const client = { games: async () => builds, models } as unknown as ArtifactReviewPort;
+    const bitmap = { close: vi.fn() };
+    vi.stubGlobal("createImageBitmap", async () => bitmap);
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    try {
+      await act(async () => root.render(<GameModelGallery client={client} query="" hidden={false} feedback={undefined} />));
+      expect(element.textContent).toContain("Schools · 15");
+      const click = (name: string) => act(async () => { [...element.querySelectorAll("button")].find(b => b.textContent?.includes(name))!.click(); });
+      await click("Pond");
+      const select = element.querySelector<HTMLSelectElement>('select[aria-label="Compare with"]')!;
+      await act(async () => { select.value = builds[1]!.outputRevision; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(models.mock.calls.map(call => (call as unknown[])[0])).toEqual(builds.map(build => build.outputRevision));
+      await click("Side");
+      expect(element.querySelectorAll('canvas[aria-label="Pond · Side view"]')).toHaveLength(2);
+    } finally { await act(async () => root.unmount()); context.mockRestore(); vi.unstubAllGlobals(); }
+  }, fixtures);
+
   await assertUICase("UI-160: review bytes are project scoped, with redirects refused and stale app responses rejected", async () => {
     const fetcher = vi.fn(async (_url: URL | RequestInfo, _options?: RequestInit) => Response.json(state));
     const client = artifactReviewClient(bootstrap, "project:a", fetcher);

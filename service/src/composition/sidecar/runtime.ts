@@ -26,7 +26,7 @@ import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply,
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
 import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
-import { ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
+import { VerifiedGameBuilds, ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
@@ -2538,7 +2538,11 @@ export async function startSidecar(
   const requireCurrentOutputAuthority = (project: RegisteredProject) => {
     if (activatedProjects.get(project.id) !== project.revision) throw new Error("PROJECT_OUTPUT_PROJECT_NOT_CURRENT_OR_ACTIVE");
   };
+  const verifiedGames = projectOutputs && new VerifiedGameBuilds(TENANT_ID,
+    async projectId => latestJourneyKind(await readJourneyMessages(projectId)) === "game"
+      ? (await readManagerTaskSources(projectId, false)).map(source => source.state) : [], projectOutputs);
   const deliveryPreview = new DeliveryPreviewSupervisor({
+    ...(verifiedGames && { verifiedBuildFor: (projectId: string) => verifiedGames.resolve(projectId) }),
     rootFor: (projectId) => workOutputRoot?.(projectId),
     ...(workRuntime && "savedStaticPreviewRoot" in workRuntime && workRuntime.savedStaticPreviewRoot
       ? { savedStaticRootFor: workRuntime.savedStaticPreviewRoot } : {}),
@@ -2553,6 +2557,40 @@ export async function startSidecar(
     now,
     limits,
   });
+  // Inspection never takes over the user's Preview, even for a historical comparison. Deduplicate
+  // concurrent requests, then retain only the sealed submission as the durable source of truth.
+  const gameRenderer = options.designRender?.renderer;
+  const inspections = new Map<string, ReturnType<NonNullable<NonNullable<typeof gameRenderer>["models"]>>>();
+  const inspectGame = async (projectId: string, revision: string) => {
+    const key = JSON.stringify([projectId, revision]);
+    const pending = inspections.get(key);
+    if (pending) return pending;
+    const run = (async () => {
+      const source = await verifiedGames?.resolve(projectId, revision);
+      if (!source || !gameRenderer?.models) reviewFailure("ARTIFACT_REVIEW_FILE_NOT_FOUND", 404);
+      const maxBytes = Math.min(8 * 1024 * 1024, limitAmount(limits, "designImageMegabytes"));
+      const saved = await designImageStore.gameModels(projectId, revision, maxBytes);
+      if (saved) return saved;
+      const isolated = new DeliveryPreviewSupervisor({ rootFor: () => source.root, limits });
+      try {
+        const view = await isolated.start(projectId);
+        if (view.state !== "ready" || !view.url) reviewFailure("ARTIFACT_REVIEW_FILE_NOT_FOUND", 404);
+        const models = await gameRenderer.models({ url: view.url, timeoutMs: limitAmount(limits, "designRenderSeconds"), maxBytes });
+        if (models.length && !closing) {
+          await designImageStore.keepGameModels(projectId, revision, models).catch(() => recordDiagnostic(options.diagnostics, {
+            severity: "warning", code: "GAME_MODEL_CACHE_FAILED", subsystem: "runtime", stage: "artifacts:models", projectId, outcome: "failed" }));
+        }
+        return models;
+      } finally { await isolated.close(); }
+    })();
+    inspections.set(key, run);
+    try { return await run; }
+    catch (error) {
+      await recordDiagnostic(options.diagnostics, { severity: "warning", code: "GAME_MODEL_INSPECTION_FAILED",
+        subsystem: "runtime", stage: "artifacts:models", projectId, outcome: "failed", reasonCode: safeReasonCode(error) });
+      throw error;
+    } finally { inspections.delete(key); }
+  };
   // ADR-498: the project's own Preview page drawn by the packaged Chromium for pointing; never a Task's Preview.
   const previewSnapshots = options.designRender?.renderer.snapshot === undefined ? undefined : new PreviewSnapshotService({
     observe: (projectId) => deliveryPreview.observe(projectId), renderer: options.designRender.renderer, limits });
@@ -2611,7 +2649,11 @@ export async function startSidecar(
         },
       }),
     });
-    return { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory };
+    // A scoped mention survives conversation trimming. Carry only the tool name, never old
+    // message text or permissions. The Manager reconciles intent with newer instructions.
+    const blenderMentioned = channel?.messages.some(message => message.authorKind === "human" &&
+      message.tombstone === undefined && /\bblender\b/iu.test(message.body ?? "")) === true;
+    return { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory, blenderMentioned };
   };
   const managerActivationFailures = (
     team: Parameters<typeof taskRecoveryStep>[0]["team"],
@@ -2747,7 +2789,7 @@ export async function startSidecar(
     const hierarchyRead = settled(managerJiraCommands?.completedHierarchyContext({ tenantId: TENANT_ID, projectId }) ??
       Promise.resolve({ projectPlans: [], reviewGroups: [] }));
     const repositoryRead = settled(promptOnly ? Promise.resolve(undefined) : managerRepository(projectId));
-    const { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory } =
+    const { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory, blenderMentioned } =
       await projectKnowledgeContext(projectId, retrieval, readerId, true);
     const attention = projectManagerAttention(page.events);
     const materialUpdates: readonly ManagerConsultantUpdate[] =
@@ -2765,6 +2807,7 @@ export async function startSidecar(
       reviewGroups, outputs: projectOutputContext });
     return {
       truncated,
+      ...(blenderMentioned && { assetToolMention: "Blender" as const }),
       ...(promptOnly ? { deferredSections: ["outputs", "repository"] as const } : {}),
       jira,
       ...(repository === undefined ? {} : { projectRepository: repository }),
@@ -5532,7 +5575,14 @@ export async function startSidecar(
         },
       });
       const settled = await lifecycle.reconcile(TENANT_ID, project.id, project.team.manager.id, submittedWorkItemId);
-      if (artifactReviews) void settlementQueue.queue(project.id, () => syncProjectAssets(project.id), "artifact-outputs");
+      if (artifactReviews) void settlementQueue.queue(project.id, async () => {
+        await syncProjectAssets(project.id);
+        // Never launch a game on startup or reopen one the user stopped. A live managed
+        // Preview follows submissions without inheriting the publishing attempt's lifetime.
+        if (submittedWorkItemId && deliveryPreview.observe(project.id).state === "ready") {
+          await deliveryPreview.refreshVerified(project.id);
+        }
+      }, "artifact-outputs");
       return settled;
     });
     managedSettlementRuns.set(project.id, run);
@@ -11146,6 +11196,7 @@ export async function startSidecar(
       });
       registerDeliveryPreviewRoutes(instance, {
         supervisor: deliveryPreview,
+        refreshVerified: projectId => deliveryPreview.refreshVerified(projectId),
         // The browser supplies only a decision id. Resolve the submitted Task and immutable revision here.
         review: (projectId, approvalId) => deliveryPreview.startReview(projectId, async () => {
           const readSource = async () => {
@@ -11184,6 +11235,9 @@ export async function startSidecar(
         },
       });
       if (artifactReviews !== undefined) registerArtifactReviewRoutes(instance, {
+        ...(verifiedGames && gameRenderer?.models && { gameBuilds: {
+          list: (projectId: string) => verifiedGames.list(projectId), inspect: inspectGame,
+        } }),
         reviews: {
           library: async projectId => effectiveAssets(projectId, await artifactReviews.library(projectId)),
           save: artifactReviews.save.bind(artifactReviews),

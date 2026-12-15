@@ -74,10 +74,14 @@ export function workspaceTabNavigation({ openTab, openNewBrowser, setCollapsed, 
       launch();
     },
 
-    /** Open Preview, observe its service state and request a start only for an absent, stopped or failed session. */
+    /** Let the service resolve the latest playtest even if an older game is still running. */
     openPreview(): void {
       reveal(DELIVERY_PREVIEW_TAB);
       if (preview === undefined) return;
+      if (preview.client.latest) {
+        void preview.client.latest(preview.projectId).catch(() => undefined);
+        return;
+      }
       void preview.client.observe(preview.projectId).then((observed) => {
         if (["absent", "stopped", "failed"].includes(observed.state)) void preview.client.start(preview.projectId).catch(() => undefined);
       }, () => undefined);

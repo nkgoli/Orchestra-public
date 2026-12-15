@@ -81,6 +81,14 @@ export async function verifyContract() {
       assert.equal((await review({ ...play, approvalId: "approval:expired" })).statusCode, 409);
       assert.deepEqual((await review(play)).json(), projection);
 
+      const latest = (payload, session = "session") => server.inject({ method: "POST",
+        url: "/phase5/delivery-preview/latest", headers: { "x-orchestra-session": session }, payload });
+      const target = { projectId: projection.projectId };
+      assert.equal((await latest(target, "wrong")).statusCode, 401);
+      assert.equal((await latest({ projectId: "project:hidden" })).statusCode, 404);
+      assert.equal((await latest({ ...target, path: "other/index.html" })).statusCode, 400);
+      assert.deepEqual((await latest(target)).json(), { ...projection, state: "ready", sessionGeneration: 1 });
+
       const started = await server.inject({
         method: "POST",
         url: "/phase5/delivery-preview/start",
@@ -127,6 +135,8 @@ export async function verifyContract() {
       assert.equal(hidden.statusCode, 404);
       assert.deepEqual(supervisor.calls, [
         ["observe", "project:one"],
+        ["observe", "project:one"],
+        ["start", "project:one"],
         ["start", "project:one"],
         [
           "publishNodeWeb",

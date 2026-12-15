@@ -61,6 +61,11 @@ export class DeliveryPreviewClient implements DeliveryPreviewClientPort {
     }));
   }
 
+  /** Reconcile on demand, keeping unchanged sessions alive. */
+  latest(projectId: string): Promise<DeliveryPreviewProjection> {
+    return this.#command("latest", projectId);
+  }
+
   /** Request an explicit managed restart for the identified project. */
   restart(projectId: string): Promise<DeliveryPreviewProjection> {
     return this.#command("restart", projectId);
@@ -90,7 +95,7 @@ export class DeliveryPreviewClient implements DeliveryPreviewClientPort {
 
   /** Post the bounded project identifier to the selected lifecycle operation and validate its response. */
   async #command(
-    operation: "start" | "restart" | "stop",
+    operation: "start" | "restart" | "stop" | "latest",
     projectId: string,
   ): Promise<DeliveryPreviewProjection> {
     return parseProjection(

@@ -72,6 +72,9 @@ export interface PointablePageSnapshot extends PointableElementMap {
 
 /** Draws a design revision's screens as PNGs with the packaged Chromium (ADR-366 decision 3). */
 export interface DesignScreenRendererPort {
+  /** Inspect named game objects in a disposable browser. Each PNG contains three stacked 640 by 400 views. */
+  models?(input: { readonly url: string; readonly timeoutMs: number; readonly maxBytes: number }):
+    Promise<readonly { readonly name: string; readonly count: number; readonly png: Uint8Array }[]>;
   /** Why screens cannot be drawn here, such as a missing browser runtime; undefined when they can. */
   unavailable(): Promise<string | undefined>;
   /** Draws each shot of one revision; a screen that could not be drawn is left out of the result. */

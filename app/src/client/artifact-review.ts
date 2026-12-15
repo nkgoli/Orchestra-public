@@ -4,8 +4,24 @@ import { isStudioRecipePath, STUDIO_RECIPE_BYTES } from "@orchestra/schemas/wire
 import { ProjectOutputClient } from "./project-output.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 
+export interface GameBuild {
+  readonly outputRevision: string;
+  readonly title: string;
+  readonly version: number;
+  readonly submittedAt: string;
+  readonly workItemId: string;
+}
+
+export interface GameModel {
+  readonly name: string;
+  readonly count: number;
+  readonly image: Blob;
+}
+
 /** Reviewers can access exact submitted bytes. A display path alone never authorizes a read. */
 export interface ArtifactReviewPort {
+  games?(signal: AbortSignal): Promise<GameBuild[]>;
+  models?(outputRevision: string, signal: AbortSignal): Promise<GameModel[]>;
   storyboard?(source: ReviewRevision, signal: AbortSignal): Promise<unknown>;
   list(signal: AbortSignal): Promise<ReviewLibrary>;
   decide(command: ReviewCommand, signal: AbortSignal): Promise<ReviewLibrary>;
@@ -97,7 +113,7 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
       base.username || base.password || base.pathname !== "/" || base.search || base.hash || !bootstrap.sessionAuthorization)
     throw new Error("Review connection unavailable.");
   const path = "/projects/" + encodeURIComponent(project) + "/artifact-reviews";
-  async function request(url: URL, signal: AbortSignal, body?: ReviewCommand): Promise<Response> {
+  async function request(url: URL, signal: AbortSignal, body?: ReviewCommand | { outputRevision: string }): Promise<Response> {
     const response = await fetcher(url, { signal, redirect: "error", credentials: "omit", cache: "no-store",
       method: body ? "POST" : "GET", headers: { "X-Orchestra-Session": bootstrap.sessionAuthorization,
         ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -117,6 +133,28 @@ export function artifactReviewClient(bootstrap: ConnectionBootstrap, project: st
   };
   return {
     list: signal => library(signal),
+    async games(signal) {
+      const response = await request(new URL(path + "/games", base), signal);
+      const { builds } = JSON.parse(new TextDecoder().decode(await receive(response, 1024 * 1024))) as { builds: GameBuild[] };
+      if (!Array.isArray(builds) || builds.length > 128 || builds.some(build => !build || !digest(build.outputRevision) ||
+          !coordinate(build.workItemId) || typeof build.title !== "string" || !Number.isSafeInteger(build.version) ||
+          build.version < 1 || !Number.isFinite(Date.parse(build.submittedAt)))) throw bad();
+      return builds;
+    },
+    async models(outputRevision, signal) {
+      if (!digest(outputRevision)) throw bad();
+      const response = await request(new URL(path + "/games", base), signal, { outputRevision });
+      const { models } = JSON.parse(new TextDecoder().decode(await receive(response, 12 * 1024 * 1024))) as {
+        models: { name: string; count: number; png: string }[];
+      };
+      if (!Array.isArray(models) || models.length > 12) throw bad();
+      return models.map(model => {
+        if (!model || typeof model.name !== "string" || model.name.length > 64 || !Number.isSafeInteger(model.count) ||
+            model.count < 1 || typeof model.png !== "string" || !model.png.startsWith("iVBORw0KGgo")) throw bad();
+        return { name: model.name, count: model.count,
+          image: new Blob([Uint8Array.from(atob(model.png), c => c.charCodeAt(0))], { type: "image/png" }) };
+      });
+    },
     decide: (body, signal) => library(signal, body),
     async storyboard(source, signal) {
       // Only a same-directory companion selected by the sealed review manifest is editable.

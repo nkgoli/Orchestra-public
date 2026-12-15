@@ -10,5 +10,7 @@ export interface ProjectOutputCustodyPort {
     readonly revision: string;
     readonly files: readonly string[];
     readonly root: string;
+    /** Verify private static admission only when a human opens Preview or game assets. */
+    readonly canPreview?: () => boolean;
   }>;
 }

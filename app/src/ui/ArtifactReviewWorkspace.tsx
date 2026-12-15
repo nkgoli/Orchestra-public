@@ -352,7 +352,7 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
         : subject ? <ArtifactInspector key={subject.asset ? subject.asset.id + "/" + subject.file.revision : fileKey(subject.file)}
           subject={subject} library={library} client={client} open={open} save={save} drafts={drafts} storyboards={storyboards}
           canShare={!!commands.uploadAttachment} />
-        : <AssetLibrary library={library} client={client} open={open} inspect={open} save={save}
+        : <AssetLibrary feedback={text => send({ text })} library={library} client={client} open={open} inspect={open} save={save}
           request={brief => send({ text: "Create the requested assets for review in Design. Use the saved project style in review_assets where relevant. Return the assets and editable sources in Task Output. Wait for my review before using them in implementation.\n\n" + brief })} />}
     </fieldset>
   </section>;

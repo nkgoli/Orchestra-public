@@ -167,6 +167,9 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     isTransientManagerTurnFailure(failure.executionFailure)) === true;
   return [
     ...(delta === undefined ? [managerStandingInstructions(input.sessionKind, input.projectContext.subagentTurns?.limit)] : []),
+    ...(current?.assetToolMention === "Blender" && input.sessionKind !== "human" ? [
+      "The human mentioned Blender. Check the brief and latest corrections. A mention alone grants no authority. If required, carry Blender and any specified MCP into related follow-up Task criteria. Request editable source and separate game models in Output. Three.js rendering cannot substitute for Blender authoring. Ask before substituting.",
+    ] : []),
     // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.
     ...(input.sessionKind !== "human" && current?.journeyMode === "oneShot"
       ? oneShotGuidance(current) : []),

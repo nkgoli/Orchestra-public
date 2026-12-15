@@ -5,6 +5,7 @@ import { REVIEW_CATEGORIES, type ReviewAsset, type ReviewCandidate, type ReviewK
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import "./asset-library.css";
+import { GameModelGallery } from "./GameModelGallery.js";
 import { approvalMessage, categories, oneShotVersion, type SaveReview } from "./ArtifactReviewPanel.js";
 
 const StudioCover = lazy(() => import("./StudioCover.js"));
@@ -163,7 +164,8 @@ function Thumbnail({ file, client, queue }: {
 }
 
 /** Select the latest draft explicitly for each asset. A refresh never shifts a pending selection to a different revision. */
-export function AssetLibrary({ library, client, open, inspect, save, request }: {
+export function AssetLibrary({ library, client, open, inspect, save, request, feedback }: {
+  feedback?: (text: string) => Promise<boolean>;
   library: ReviewLibrary; client: ArtifactReviewPort; open: (value: ReviewSelection) => void;
   inspect: (value: ReviewCandidate) => void; save: SaveReview; request: (brief: string) => Promise<boolean>;
 }) {
@@ -270,6 +272,8 @@ export function AssetLibrary({ library, client, open, inspect, save, request }: 
           aria-pressed={key === kind} onClick={() => setKind(key)}>{kinds[key]}</button>)}
       </div>
     </>}
+    {client.games && client.models && <GameModelGallery client={client} query={query} feedback={feedback}
+      hidden={!!(status || category || (kind && kind !== "model3d"))} />}
     {(eligible.length > 0 || picks.size > 0) && <div className="ar-batch">
       <div className="ar-row">
         <strong role="status">{selected.length} of {eligible.length} visible drafts selected

@@ -49,7 +49,8 @@ export async function main() {
     // Only the design view listener (or the one running page's own server) answers; anything else is refused.
     await context.route("**/*", (route) => (new URL(route.request().url()).origin === origin ? route.continue() : route.abort()));
     for (const shot of request.shots) {
-      const result = request.mode === "page" ? await snapshot(context, shot, request)
+      const result = request.mode === "models" ? await inspectModels(context, shot, request)
+        : request.mode === "page" ? await snapshot(context, shot, request)
         : request.mode === "elements" ? await mapScreen(context, shot, request) : await capture(context, shot, request);
       process.stdout.write(`${JSON.stringify(result)}\n`);
     }
@@ -116,6 +117,130 @@ async function mapScreen(context, shot, request) {
   } finally {
     await page.close().catch(() => undefined);
   }
+}
+
+/** The page owns its Three objects and shaders. Observe the game's normal render in the isolated
+ * browser, then frame named geometry with its own material. Only inert contact sheets leave the page. */
+function observeModels() {
+  const hook = new EventTarget();
+  window.__THREE_DEVTOOLS__ = hook;
+  window.__orchestraScenes = new Map();
+  hook.addEventListener("observe", ({ detail: renderer }) => {
+    if (!renderer?.isWebGLRenderer) return;
+    const draw = renderer.render.bind(renderer);
+    renderer.render = (scene, camera) => {
+      const result = draw(scene, camera);
+      if (scene?.isScene && camera?.isCamera && window.__orchestraScenes.size < 32)
+        window.__orchestraScenes.set(scene, { renderer, scene, camera, draw });
+      return result;
+    };
+  });
+}
+
+/** Run in the disposable context after initialization. Keep the original instance attributes and
+ * shader uniforms, but replace world transforms with an evenly spaced inspection grid. */
+function modelSheets() {
+  const models = [];
+  const owners = new Map();
+  for (const state of window.__orchestraScenes.values()) state.scene.traverse(node => {
+    if (!node.isMesh || !node.name || !node.geometry?.attributes.position || node.isSkinnedMesh ||
+        !node.material || node.userData?.gltfExtensions || !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(node.name)) return;
+    if (node.isInstancedMesh || node.userData?.orchestraReview === true) {
+      owners.set(node, state);
+      models.push(node);
+    }
+  });
+  // Animated instances and author-tagged features take precedence over repeated scenery.
+  const priority = mesh => (mesh.userData?.orchestraReview === true ? 4 : 0) +
+    (mesh.instanceMatrix?.usage === 35048 ? 2 : 0) + Number(!!mesh.material.isShaderMaterial);
+  models.sort((a, b) => priority(b) - priority(a));
+  const sheets = [];
+  for (const mesh of models.slice(0, 24)) {
+    if (sheets.length >= 12) break;
+    try {
+      const { renderer, scene, camera, draw } = owners.get(mesh);
+      renderer.setPixelRatio(1);
+      renderer.setSize(640, 400, false);
+      renderer.setClearColor(0x6a878b, 1);
+      renderer.setRenderTarget(null);
+      const count = mesh.isInstancedMesh ? mesh.count : 1;
+      if (!count || count > 100000 || sheets.some(sheet => sheet.name === mesh.name)) continue;
+      const stage = new scene.constructor();
+      stage.environment = scene.environment;
+      scene.traverseVisible(node => { if (node.isLight) stage.add(node.clone(false)); });
+      const copy = mesh.clone(false);
+      copy.matrixAutoUpdate = true;
+      copy.position.set(0, 0, 0);
+      copy.rotation.set(0, 0, 0);
+      copy.scale.setScalar(1);
+      copy.visible = true;
+      copy.frustumCulled = false;
+      stage.add(copy);
+      const shown = Math.min(count, 15);
+      const cols = Math.min(shown, Math.ceil(Math.sqrt(shown * 1.5)));
+      const rows = Math.ceil(shown / cols);
+      const geo = copy.geometry;
+      geo.computeBoundingBox();
+      const size = geo.boundingBox.getSize(camera.position.clone());
+      const center = geo.boundingBox.getCenter(camera.position.clone());
+      const step = Math.max(size.x, size.y, size.z) * 1.12;
+      if (!Number.isFinite(step) || step <= 0) continue;
+      if (copy.isInstancedMesh) {
+        copy.count = shown;
+        for (let i = 0; i < shown; i++) {
+          const matrix = copy.matrix.clone().makeTranslation(
+            (i % cols - (cols - 1) / 2) * step - center.x, -center.y,
+            (Math.floor(i / cols) - (rows - 1) / 2) * step - center.z);
+          copy.setMatrixAt(i, matrix);
+        }
+        copy.instanceMatrix.needsUpdate = true;
+      } else copy.position.copy(center).negate();
+      const eye = camera.clone(false);
+      const half = Math.max(rows, cols / 1.6) * step * 0.56;
+      const sheet = document.createElement("canvas");
+      sheet.width = 640;
+      sheet.height = 1200;
+      const ctx = sheet.getContext("2d");
+      for (const [index, pitch] of [Math.PI / 2 - 0.001, Math.PI / 4, 0.12].entries()) {
+        // Stagger rows vertically as the camera lowers so side profiles never overlap.
+        if (copy.isInstancedMesh && rows > 1) {
+          for (let i = 0; i < shown; i++) {
+            const offset = (Math.floor(i / cols) - (rows - 1) / 2) * step;
+            copy.instanceMatrix.array[i * 16 + 13] = -center.y - offset * Math.cos(pitch);
+            copy.instanceMatrix.array[i * 16 + 14] = -center.z + offset * Math.sin(pitch);
+          }
+          copy.instanceMatrix.needsUpdate = true;
+        }
+        eye.position.set(0, Math.sin(pitch) * half * 6, Math.cos(pitch) * half * 6);
+        eye.lookAt(0, 0, 0);
+        eye.projectionMatrix.makeOrthographic(-1.6 * half, 1.6 * half, half, -half, half * 0.01, half * 15);
+        eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+        draw(stage, eye);
+        ctx.drawImage(renderer.domElement, 0, index * 400, 640, 400);
+      }
+      sheets.push({ name: mesh.name, count, png: sheet.toDataURL("image/png").split(",")[1] });
+    } catch { /* An unsupported material must not hide the other models. */ }
+  }
+  return sheets;
+}
+
+/** Inspect only a sealed local game. No session headers, service connection or project file paths enter this browser. */
+async function inspectModels(context, shot, request) {
+  const page = await context.newPage();
+  try {
+    await context.routeWebSocket("**/*", socket => socket.close());
+    await page.setViewportSize({ width: shot.width, height: shot.height });
+    await page.addInitScript(observeModels);
+    await page.goto(shot.url, { waitUntil: "load", timeout: request.timeoutMs });
+    await page.waitForLoadState("networkidle", { timeout: PAGE_SETTLE_MS }).catch(() => undefined);
+    await page.waitForFunction(() => !!window.__orchestraScenes?.size, undefined, { timeout: PAGE_SETTLE_MS }).catch(() => undefined);
+    const models = await page.evaluate(modelSheets);
+    if (!Array.isArray(models) || models.length > 12 || JSON.stringify(models).length > Math.ceil(request.maxBytes / 3) * 4 + 4096)
+      throw new Error("DESIGN_IMAGE_TOO_LARGE");
+    return { ok: true, models };
+  } catch {
+    return { ok: false, code: "DESIGN_RENDER_CAPTURE_FAILED" };
+  } finally { await page.close().catch(() => undefined); }
 }
 
 /** ADR-498: one running page drawn as it is and mapped: its picture and the elements a person can point at in it. */
@@ -210,7 +335,7 @@ function parseRequest(text) {
   const value = JSON.parse(text);
   const shots = value?.shots;
   const mode = value?.mode ?? "images";
-  if (!["images", "elements", "page"].includes(mode) || (mode === "page" && shots?.length !== 1)) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
+  if (!["images", "elements", "page", "models"].includes(mode) || (["page", "models"].includes(mode) && shots?.length !== 1)) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
   if (!Array.isArray(shots) || shots.length === 0 || shots.length > MAX_SHOTS ||
     !Number.isSafeInteger(value.timeoutMs) || value.timeoutMs < 1000 || value.timeoutMs > 600_000 ||
     !Number.isSafeInteger(value.maxBytes) || value.maxBytes < 1024 || value.maxBytes > 128 * 1024 * 1024) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
