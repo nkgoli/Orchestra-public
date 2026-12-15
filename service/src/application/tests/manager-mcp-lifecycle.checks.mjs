@@ -312,6 +312,7 @@ export async function verifyContract() {
       availableReviewAssets(one, "guided"), availableReviewAssets(raw, undefined),
       availableReviewAssets(raw, "oneShot", { ...plan, guardrails: ["Use human-approved asset revisions only. Allow unrelated work to continue."] }),
       availableReviewAssets(raw, "oneShot", { ...plan, stages: [{ tasks: [], explicitReview: true }] }),
+      availableReviewAssets(raw, "oneShot", { ...plan, stages: [{ title: "Model review", goal: "Review the models", doneWhen: [], tasks: [], explicitReview: true }] }),
       availableReviewAssets(raw, "oneShot", { ...plan, stages: [{ tasks: [{ title: "Review audio", owner: "you" }] }] }),
     ]) assert.throws(() => pinReviewedAssets(held, local, args));
     for (const change of [{ rejectedRevisions: [1] }, { feedback: [{ revision: 1, text: "Fix" }] },
@@ -328,6 +329,51 @@ export async function verifyContract() {
       revisions: [source, { ...source, revision: 2 }] }] }, "oneShot");
     assert.equal(chosen.assets[0].oneShotRevision, undefined);
     assert.equal(pinReviewedAssets(chosen, local, args)[0].oneShot, undefined);
+  });
+
+  await assertContractCase("One shot can use an exact private selection from a large feedback library without approving it", async () => {
+    const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
+    const plan = { guardrails: ["Use private Review for feedback on assets and the final playable aquarium."], decisions: [],
+      stages: [
+        { id: "build", title: "The living aquarium", tasks: [] },
+        { id: "polish", title: "Realism and private Review", after: ["build"], gate: "human", explicitReview: true,
+          goal: "Leave the interactive private build in Orchestra Review for approval.",
+          doneWhen: ["The tested build is ready in private Review."], tasks: [] },
+      ] };
+    const groups = [["model3d", "glb", 27, 26], ["audio", "wav", 12, 12], ["image", "png", 44, 10], ["video", "mp4", 8, 0]];
+    const wanted = new Set();
+    const assets = groups.flatMap(([kind, ext, count, required]) => Array.from({ length: count }, (_, index) => {
+      const name = kind + "-" + index;
+      const id = uuid(name, uuid.URL);
+      if (index < required) wanted.add(id);
+      return { id, name, kind, feedback: [], revisions: [{ revision: 1, verifiedOutput: true, workItemId: "task:" + kind,
+        sha256: digest(name), path: name + "." + ext }] };
+    }));
+    const f = fixture({ projectRepository, reviewedAssets: async () => availableReviewAssets({ version: 91, assets }, "oneShot", plan) });
+    let cursor, text = "";
+    do {
+      const page = await f.service().command(authority, turn, "review_assets",
+        { requestId: "media-" + text.length, arguments: cursor ? { cursor } : {} });
+      text += page.text ?? JSON.stringify(page.data);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const library = JSON.parse(text);
+    assert.equal(library.assets.length, 91);
+    assert.match(library.guidance, /oneShotRevision without waiting for approval/u);
+    assert.ok(library.assets.every(item => item.oneShotRevision === 1 && item.approvedRevision === null));
+    const reviewedAssets = library.assets.filter(item => wanted.has(item.assetId))
+      .map(item => ({ assetId: item.assetId, revision: item.oneShotRevision }));
+    const use = assignment("integrate", "worker-b", { paths: ["src"], reviewedAssets });
+    const result = await f.delegate([use], "private-integration");
+    assert.equal(result.status, "committed", JSON.stringify(result));
+    const contract = (await f.workItems.read(result.taskIds[0], workAuthority)).executionContract;
+    assert.equal(contract.reviewedAssets.length, 48);
+    assert.deepEqual(new Set(contract.reviewedAssets.map(pin => pin.assetId)), wanted);
+    assert.ok(contract.reviewedAssets.every(pin => pin.oneShot && contract.git.ownedPaths.includes(pin.projectPath)));
+    assert.ok(assets.every(item => item.approvedRevision === undefined && item.oneShotRevision === undefined));
+    plan.guardrails.push("Wait for my approval before integrating the models.");
+    const refused = await f.delegate([use], "review-required");
+    assert.equal(refused.code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
   });
 
   await assertContractCase("A local implementation inherits only its named producer's 27 verified assets and owns the installed paths", async () => {

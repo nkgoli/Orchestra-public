@@ -10,6 +10,10 @@ Orchestra adds eligible files from verified Task Output to **Assets** automatica
 
 In One shot, **One shot · Available locally** identifies the exact version new Tasks can use privately without waiting for a review. Choose **Available locally · One shot** in the review status menu to find these versions. A newer draft may exist. An explicit review requirement still applies, and Guided continues to require approval before implementation.
 
+In One shot, you can ask for feedback in private Review or require approval of the finished game while the Manager builds with verified files. To pause integration, say “Wait for my approval before using the models.” Approving a phase leaves the approval status of individual files unchanged.
+
+One shot continues automatically when the phase checks pass and no decision is required. If checks remain unmet, Progress shows how many. Open **Feedback and approval** to review the gaps and request another round.
+
 Choose **Approve** to keep a specific version available in either mode, even if newer drafts arrive. **Reject draft** excludes that version from new Tasks. Tasks already assigned keep the copies they received. Neither local use nor approval publishes your work.
 
 ## Review a Studio recipe

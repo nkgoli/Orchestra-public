@@ -46,8 +46,46 @@ export async function verifyContract() {
     const plan = { accepted: true, waitingOnYou: [], stages: [], decisions: [], guardrails: [], phases: [{ status: "active", nodes: [task] }] };
     assert.equal(planNeedsAssetReview(plan, { guardrails: [], decisions: [{ by: "human", text: "Review all assets." }] }),
       true, "an older approval requirement remains active outside the work view's recent decisions");
+    const completed = { ...plan, decisions: [{ by: "human", text: "Approved Phase 2: Editable models." }] };
+    assert.equal(planNeedsAssetReview(completed), false);
+    assert.equal(availableReviewAssets(snapshot, "oneShot", completed).assets[0].oneShotRevision, 1);
+    for (const [summary, held] of [["Integrate the existing assets", false], ["Use only approved models", true]]) {
+      const updated = { ...plan, decisions: [{ by: "human", text: "Accepted the change: " + summary }] };
+      assert.equal(planNeedsAssetReview(updated), held);
+      assert.equal(availableReviewAssets(snapshot, "oneShot", updated).assets[0].oneShotRevision, held ? undefined : 1);
+    }
+    const finalReview = { title: "Final review", explicitReview: true, goal: "Review the playable build", tasks: [], doneWhen: [] };
+    for (const [stage, held] of [
+      [finalReview, false],
+      [{ ...finalReview, title: "Approve sound assets" }, true],
+      [{ ...finalReview, title: "Character models", goal: "Do not integrate them until I approve." }, true],
+      [{ ...finalReview, title: "Textures", goal: "", doneWhen: ["Wait for my approval."] }, true],
+      [{ ...finalReview, doneWhen: ["32 models load in the game."] }, false],
+      [{ ...finalReview, goal: "Wait for human approval of textures" }, true],
+      [{ ...finalReview, doneWhen: ["Only approved models are used."] }, true],
+      [{ ...finalReview, tasks: [{ owner: "team", title: "Confirm approval of audio", doneWhen: "" }] }, true],
+      [{ ...finalReview, goal: "Review the models", completion: { by: "human" } }, false],
+    ]) {
+      const current = { ...plan, stages: [stage] };
+      assert.equal(planNeedsAssetReview(current, current), held, stage.title);
+      assert.equal(availableReviewAssets(snapshot, "oneShot", current).assets[0].oneShotRevision, held ? undefined : 1);
+    }
     for (const [rule, requiresReview] of [
       ["Use free assets. Publishing requires approval.", false],
+      ["Use private Review for feedback on assets and the final playable aquarium.", false],
+      ["Offer the Review panel to collect feedback on models and textures.", false],
+      ["Show assets in private Review for feedback.", false],
+      ["Make the artwork available for optional review and feedback.", false],
+      ["Make the textures available for private review and feedback.", false],
+      ["Use private Review for feedback on assets. Publishing requires approval.", false],
+      ["Do not integrate images without showing them in private Review for feedback.", true],
+      ["Use private Review for feedback on assets before integration.", true],
+      ["Use private Review for feedback on assets. Wait for my approval.", true],
+      ["Use Review for feedback on assets and only use approved models.", true],
+      ["Use private Review for feedback on assets and review each model.", true],
+      ["Review all assets before integration.", true],
+      ["Non-optional review of all models.", true],
+      ["Non-blocking review of all models.", false],
       ["Do not require asset approval.", false],
       ["No asset approval required.", false],
       ["Audio review is optional.", false],
