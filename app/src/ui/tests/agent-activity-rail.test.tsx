@@ -1067,6 +1067,21 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
         expect(container.querySelector(".agent-activity-rail__status")?.textContent).toContain("Claude Code usage limit");
         expect(container.querySelector(".agent-activity-rail__status.is-running, .agent-activity-rail__recovery[role='alert']")).toBeNull();
         expect(container.textContent).toContain("Automatic resume scheduled");
+        const held: AgentActivityProjection = { ...limited, agents: limited.agents.map(entry => ({
+          ...entry, status: "failed", tasks: entry.tasks.map(task => ({ ...task, usageLimit: "provider", executionPhase: "needsYou" })),
+        })) };
+        act(() => root.render(<AgentActivityRail projection={held} onChangeAgent={vi.fn()} />));
+        expect(container.textContent).toContain("The current profile won’t retry automatically");
+        expect(container.textContent).not.toMatch(/Automatic resume|Runtime unavailable|Waiting to resume/);
+        const login: AgentActivityProjection = { ...held, agents: held.agents.map(entry => ({
+          ...entry, status: "failed", reasonCode: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", tasks: entry.tasks.map(task => ({
+            id: task.id, key: task.key, title: task.title, state: task.state, attention: task.attention,
+            signInRequired: true, executionPhase: "needsYou", providerResetAt: "2026-12-15T05:30:00Z",
+          })),
+        })) };
+        act(() => root.render(<AgentActivityRail projection={login} onChangeAgent={vi.fn()} />));
+        expect(container.textContent).toContain("Claude Code sign-in required");
+        expect(container.textContent).not.toMatch(/Automatic resume|Runtime unavailable|Retry Agent|Waiting to resume/);
         act(() => root.render(<AgentActivityRail projection={{ ...recovering,
           agents: recovering.agents.map(({ observed: _old, ...entry }) => ({ ...entry, status: "ready" })) }} />));
         expect(container.querySelector('.agent-activity-rail__status')?.textContent).not.toContain("Recovering");

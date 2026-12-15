@@ -1,4 +1,5 @@
 /** Display the selected agent live stream, exact-attempt interruption and explicit Manager retry. Runtime status, Task state and tool outcomes retain their separate projected meanings. */
+import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
 import { AgentExecutionControls } from "./AgentExecutionControls.js";
 import {
   lazy,
@@ -160,7 +161,8 @@ export function AgentActivityRail({
       if (!isCurrent()) return;
       setManagerRetryFailure(result.status === "failed");
       setManagerRetryResult(result.status === "failed"
-        ? `Agent retry failed${result.reasonCode === undefined ? "." : `: ${result.reasonCode}`}${result.diagnosticId === undefined ? "" : ` · Diagnostic: ${result.diagnosticId}`}`
+        ? requiresSignIn(result.reasonCode) ? "Sign-in is still required. Check the account under Settings → Agents."
+          : `Agent retry failed${result.reasonCode === undefined ? "." : `: ${result.reasonCode}`}${result.diagnosticId === undefined ? "" : ` · Diagnostic: ${result.diagnosticId}`}`
         : result.status === "completed" ? "Agent retry finished."
           : result.status === "nothingToRetry" ? "No failed Agent turns remain to retry."
             : "Retry request finished. Check the Agent's activity for its result.");
@@ -210,11 +212,12 @@ export function AgentActivityRail({
   // A profile can own several Tasks. The Stop button belongs to the observed attempt only.
   const controlWaiting = waiting && entry.tasks.some(task => permissionTool(task) &&
     (entry.control?.workItemId === task.id || entry.control?.agentAttemptId === task.control?.agentAttemptId));
-  const limited = !projectSuspended && !waiting && entry.tasks.length > 0 && entry.tasks.every(providerReset)
-    ? firstProviderWait(entry.tasks) : undefined;
+  const limited = !projectSuspended && !waiting && entry.tasks.length > 0 && entry.tasks.every(task => task.signInRequired || task.usageLimit || providerReset(task))
+    ? entry.tasks.find(task => task.signInRequired) ?? entry.tasks.find(task => task.usageLimit) ?? firstProviderWait(entry.tasks) : undefined;
+  const signIn = entry.status === "failed" && requiresSignIn(entry.reasonCode);
   const receiptRecovery = entry.status === "failed" && isReceiptRecoveryReason(entry.reasonCode);
   const status = projectSuspended ? "Paused" : waiting ? "Waiting for approval" : limited ? taskStatus(withProviderLabel(limited, entry.agent))
-    : receiptRecovery ? "Recovery needed"
+    : signIn ? "Sign-in required" : receiptRecovery ? "Recovery needed"
     : entry.status === "recovering" ? activityStatusLabel(entry) : observedLabel(entry.observed) ?? activityStatusLabel(entry);
   const model = runtimeModelLabel(entry.agent.configuredModel);
   const runtime =
@@ -315,8 +318,17 @@ export function AgentActivityRail({
 
       {limited && <div className="agent-activity-rail__recovery">
         <span>{taskLine(limited)} <TaskTime task={limited} className="work-execution__age" /></span>
+        {limited.signInRequired && <ProviderSignInButton agentId={entry.agent.id} />}
       </div>}
-      {!projectSuspended && !limited && entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined) && (
+      {!projectSuspended && !limited && signIn && <div className="agent-activity-rail__recovery" role="alert">
+        <span>Sign in under Settings → Agents to continue with {entry.agent.name}.</span>
+        <span className="agent-activity-rail__recovery-actions">
+          <ProviderSignInButton agentId={entry.agent.id} />
+          {entry.responsibility === "manager" && bootstrap && projectId &&
+            <button type="button" disabled={retryingManager} onClick={() => void retryManager()}>Resume after sign-in</button>}
+        </span>
+      </div>}
+      {!projectSuspended && !limited && !signIn && entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined) && (
         <div className="agent-activity-rail__recovery" role="alert">
           <span>
             <strong><span aria-hidden="true">!</span> {receiptRecovery ? "Recovery needed" : "Runtime unavailable"}</strong>
@@ -351,7 +363,7 @@ export function AgentActivityRail({
         </div>
       )}
 
-      {entry.tasks.map(task => task.retry === undefined || providerReset(task) ? null : (
+      {entry.tasks.map(task => task.retry === undefined || signIn || task.signInRequired || task.usageLimit || providerReset(task) ? null : (
         <FailedTaskRetry key={task.id} task={task} capability={task.retry} profileId={entry.agent.id}
           bootstrap={bootstrap} projectId={projectId} projectRevision={projectRevision}
           unavailable={projectSuspended || projectControlsUnavailable} />

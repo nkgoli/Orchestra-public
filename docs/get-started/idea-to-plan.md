@@ -141,7 +141,7 @@ Guided phase reviews stay open until you decide. In One shot, the Manager asks o
 | A phase review | Guided waits. One shot continues immediately unless you required approval, a check failed or a Task still needs your input. |
 | A change to the plan | Accepted by default |
 | A question from the Agent | The Agent goes on without an answer |
-| A takeover of a stalled Task | Allowed by default |
+| A Manager takeover request | Waits for you unless you enabled [Automatic Manager takeover](../concepts/recovery.md#automatic-manager-takeover) for this project. |
 | A task the Agent gave you | The Agent goes on without it |
 
 Timed requests give you 10 minutes by default. Change it in **Settings → Limits → Decide by default after**. The Agent never decides its own plan, change or takeover; a default uses your decision path and is marked as a default.

@@ -409,6 +409,13 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         expect(vi.getTimerCount()).toBe(0);
         show({ execution: "running", currentActivity: { label: "Resumed", occurredAt: providerResetAt } });
         same("Working", "Resumed");
+        show({ executionPhase: "needsYou", usageLimit: "provider", providerResetAt, timing: { basis: "admission", since } });
+        same("Provider usage limit", "Provider reset · " + formatCommittedInstant(providerResetAt) + ". Work saved. The current profile won’t retry automatically.");
+        show({ executionPhase: "needsYou", signInRequired: true, providerResetAt });
+        same("Sign-in required", "Work saved. Sign in under Settings → Agents, then return here to resume. Keep passwords, keys and codes out of chat.");
+        show({ executionPhase: "needsYou", usageLimit: "task" });
+        same("Task token limit", "Work saved. Open the Task in Work to review token usage and decide whether to grant more.");
+        expect(vi.getTimerCount()).toBe(0);
         show({ executionPhase: "recovering", providerResetAt: "invalid" });
         same("Recovering", "Orchestra is recovering this turn automatically.");
 
@@ -535,6 +542,13 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         expect(onReset).not.toHaveBeenCalled();
         await act(async () => diagramButton("Restart with a new subagent").click());
         expect(onReset).toHaveBeenCalledWith({ taskIds: [work.id] });
+        onReset.mockClear();
+        show({ executionPhase: "needsYou", signInRequired: true }, { ...work, signInRequired: true, recovery: "needsYou" });
+        expect(container.querySelector<HTMLDetailsElement>(".work-recovery")?.open).toBe(true);
+        expect(container.textContent).not.toMatch(/Restart with a new subagent|Retry with/);
+        expect(onReset).not.toHaveBeenCalled();
+        await act(async () => diagramButton("Resume after sign-in").click());
+        expect(onReset).toHaveBeenCalledWith({ taskIds: [work.id], providerRetry: { expectedVersion: work.version, expectedAgentId: executionAgentId } });
       } finally { load.mockRestore(); change.mockRestore(); submit.mockRestore(); }
     }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
@@ -1182,6 +1196,16 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
           expect(details.open).toBe(true);
         }
       }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+    await assertUICase("UI-159: a token pause exposes exactly one grant panel above the collapsed Task details", async () => {
+      const client = { loadTask: () => new Promise<never>(() => undefined), continueTask: vi.fn() } as unknown as TaskUsageClientPort;
+      const limited = { ...task, state: "IN_PROGRESS", usageLimit: "task", recovery: "needsYou" } as WorkHierarchyItem;
+      await act(async () => root.render(<WorkItemDetailView projection={{ ...projection, items: [limited] }}
+        workItemId={task.id} agents={[manager, consultant]} taskUsage={{ projectId: "project-1", client }} />));
+      expect(container.querySelectorAll(".task-usage")).toHaveLength(1);
+      expect(container.querySelector("details .task-usage")).toBeNull();
+      expect(client.continueTask).not.toHaveBeenCalled();
+    }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
     await assertUICase("ADR-375/UI-120: a closed Task's tab loads the details its summary leaves out, and a failed load can be tried again", async () => {
         const summary = item({ id: task.id, key: task.key, title: task.title, state: "CLOSED", version: 4, detail: "summary",

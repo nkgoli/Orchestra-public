@@ -59,15 +59,18 @@ The **Waiting on you** cards appear above the message box.
 | A question from the Agent | Pick one of its choices or write an answer and select **Send**, or **Skip**. |
 | A plan, or a phase review | **Approve and accept the plan** or **Approve and continue**, or **Another round…** with a note. |
 | A change to the plan | **Accept change** or **Decline**. |
+| **Sign-in required** | **Open sign-in settings**, reconnect the affected provider, then **Resume after sign-in**. Your Task keeps its owner. See [Provider sign-in](../concepts/recovery.md#when-a-provider-needs-sign-in). |
 | A takeover of a stalled Task | **Allow** or **Decline**. When it's offered, **Let the Agent take over** gives the Task to the Agent instead. |
 | A Task whose recovery steps are used up | **Restart with a new subagent**, or, when it's offered, **Let the Agent take over**. |
 | A task for you | Do it, then select **Mark done**. |
 
-Questions pause only the work that depends on them. Each card says what happens by default if you don't answer within your wait time, 10 minutes unless you change it. See [Recovery](../concepts/recovery.md#when-you-dont-answer).
+Questions pause only the work that depends on them. Timed cards show what happens if you leave them unanswered, usually after 10 minutes. By default, a Manager takeover request waits for your answer.
 
-![A Takeover card above the message box asks: Let the Agent take over "Check the catalog with a screen reader"? It gives the reason two subagents stopped, says the takeover is allowed by default at 3:26 PM, and offers Decline and Allow.](../images/takeover-card.png)
+To allow the Manager to take over automatically, open **Approve for me** next to **+** in Project Chat and turn on **Automatic Manager takeover**. Unanswered takeover requests can then go ahead after their deadline. If a subagent runs out of provider quota, the Manager can take over eligible work on a different account at the next recovery check. This uses the Manager’s quota. See [Recovery](../concepts/recovery.md#automatic-manager-takeover).
 
-*A card waiting on you. This one asks to let the Agent take over a stalled Task, and shows when it's allowed by default.*
+![The Takeover card shows the reason for switching agents, a deadline and the Decline and Allow buttons.](../images/takeover-card.png)
+
+*This project has Automatic Manager takeover on. The deadline shows how long you have to decline.*
 
 ### Tool permissions
 

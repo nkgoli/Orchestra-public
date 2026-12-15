@@ -10,7 +10,7 @@ import {
   executionFailureReason,
   executionFailureRetryable,
   executionFailureNeedsRuntimeReconciliation,
-  executionFailureProviderResetAt,
+  executionHoldKind,
   executionFailureOf,
   ManagerSessionPreparationError,
   type ProjectGitWorkspacePort,
@@ -1029,7 +1029,7 @@ export class ProjectTeamCodingAgentExecutor
       }),
     } as const;
     if (generation === input.assignmentGeneration && record.assignment.agentId === input.targetAgentId) {
-      if (record.phase === "failed" && executionFailureProviderResetAt(record.failure)) {
+      if (record.phase === "failed" && ["provider", "signIn"].includes(executionHoldKind(record.failure?.cause) ?? "")) {
         // Reusing an agent ID after a team edit cannot transfer the previous
         // provider's quota to the newly selected account or runtime.
         const project = await this.#options.loadProject(input.projectId);
@@ -1428,10 +1428,9 @@ export class ProjectTeamCodingAgentExecutor
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
       const previous = await this.#workspace(projectId).readRecovery(workItem.id);
       if (previous === undefined) throw new Error("TASK_RECOVERY_PACKET_UNAVAILABLE");
-      // A restart or manual resume during the wait needs neither a runtime nor a checkout.
-      // Newer terminal receipts still reconcile immediately and always take precedence.
-      const heldUntil = previous.phase === "failed" ? executionFailureProviderResetAt(previous.failure) : undefined;
-      if (heldUntil && Date.parse(this.#options.now()) < Date.parse(heldUntil) &&
+      // An elapsed quota window, readiness change or generic Resume cannot
+      // authorize a new attempt. A newer terminal receipt can still settle it.
+      if (previous.phase === "failed" && executionHoldKind(previous.failure?.cause) &&
           (!input.terminalUpdate || input.terminalUpdate.committedAt < previous.updatedAt)) return skip();
       const taskContext = refreshManagedWorkTaskContext(previous.prepared.task, workItem);
       const executor = await this.#executor(projectId, targetAgentId, taskContext.managerTask?.remoteExecution?.executionBackendId);
@@ -1445,16 +1444,8 @@ export class ProjectTeamCodingAgentExecutor
       const pausedFailure = input.resumeAfterPause === true && record.phase === "failed" &&
         /^(?:PERSISTENT_BACKEND_)?(?:CANCELLED|AGENT_EXECUTION_PAUSED)$/u.test(record.failure?.cause ?? "");
       const runtimeLost = record.phase === "failed" && executionFailureNeedsRuntimeReconciliation(record.failure);
-      const resetAt = record.phase === "failed" ? executionFailureProviderResetAt(record.failure) : undefined;
-      const providerReady = resetAt !== undefined && Date.parse(this.#options.now()) >= Date.parse(resetAt);
-      if (providerReady && (record.failure?.identity.taskId !== workItem.id ||
-          record.failure.identity.attemptId !== record.assignment.attemptId ||
-          record.assignment.attemptId !== previous.assignment.attemptId ||
-          record.assignment.agentId !== targetAgentId || record.prepared.task.assignmentGeneration !== workItem.assignmentGeneration)) {
-        throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
-      }
       if (record.phase === "waiting" || record.phase === "terminal" ||
-          record.phase === "failed" && !pausedFailure && !runtimeLost && !providerReady ||
+          record.phase === "failed" && !pausedFailure && !runtimeLost ||
           input.terminalUpdate !== undefined && input.terminalUpdate.committedAt >= record.updatedAt) {
         return skip();
       }
@@ -1474,7 +1465,7 @@ export class ProjectTeamCodingAgentExecutor
         }
       }
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
-      if (providerReady || pausedFailure && !(record.failure?.cause === "AGENT_EXECUTION_PAUSED" && record.failure.effect === "notStarted" &&
+      if (pausedFailure && !(record.failure?.cause === "AGENT_EXECUTION_PAUSED" && record.failure.effect === "notStarted" &&
           record.prepared.clientTurnId === record.assignment.attemptId && record.firstActivityAt === undefined && record.lastActivityAt === undefined)) {
         if (this.#options.processOwnership === undefined) throw new Error("ACP_PROCESS_OWNERSHIP_UNAVAILABLE");
         step("stopping");
@@ -1486,18 +1477,12 @@ export class ProjectTeamCodingAgentExecutor
       step("restoring");
       if (!await input.isCurrent()) throw new Error("TASK_RECOVERY_AUTHORITY_CHANGED");
       step("resuming");
-      // A provider stop is terminal. Keep the checkout, history and outstanding tool
-      // receipts, but give the new attempt a new turn ID and never redeliver an answer.
-      if (providerReady) {
-        const { managerResponse: _priorResponse, ...freshInput } = restoredInput;
-        return await this.execute({ ...freshInput, assignment });
-      }
       return await this.execute({ ...restoredInput, assignment });
     } catch (error) {
       const code = error instanceof Error && /^[A-Z][A-Z0-9_]{0,96}$/u.test(error.message)
         ? error.message : "TASK_RECOVERY_FAILED";
-      // The scheduled provider wait is the visible state until the next wake.
-      if (executionFailureProviderResetAt(executionFailureOf(error))) skip();
+      // The explicit usage decision owns the visible state.
+      if (executionHoldKind(executionFailureOf(error)?.cause)) skip();
       else step("blocked", code);
       throw error;
     }
@@ -1780,7 +1765,7 @@ export class ProjectTeamCodingAgentExecutor
         this.#restorePendingConsultantAttempt(claimed.map(([key, attention]) => [key, {
           ...attention, execution: { ...attention.execution, recovery: "continuation" },
         }] as const));
-      } else if (!executionFailureProviderResetAt(executionFailureOf(error))) {
+      } else if (!executionHoldKind(executionFailureOf(error)?.cause)) {
         const reasonCode = error instanceof Error && /^[A-Z][A-Z0-9_]{0,96}$/u.test(error.message)
           ? error.message : "TASK_CONTINUATION_FAILED";
         this.#recoveryStep(input.projectId, input.targetAgentId, input.workItemId, "blocked", reasonCode);
@@ -3097,7 +3082,7 @@ export class ProjectTeamCodingAgentExecutor
       })
     ) {
       throw new ProjectTeamCodingAgentBindingError(
-        "PROJECT_RUNTIME_NOT_AUTHENTICATED",
+        "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
       );
     }
     const newlyActivatedAgentIds = new Set(
@@ -3163,7 +3148,7 @@ export class ProjectTeamCodingAgentExecutor
           this.#options.profile(target.runtimeKind) === undefined
         ) {
           throw new ProjectTeamCodingAgentBindingError(
-            "PROJECT_RUNTIME_NOT_AUTHENTICATED",
+            "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
           );
         }
         if (
@@ -3209,7 +3194,7 @@ export class ProjectTeamCodingAgentExecutor
       })
     ) {
       throw new ProjectTeamCodingAgentBindingError(
-        "PROJECT_RUNTIME_NOT_AUTHENTICATED",
+        "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
       );
     }
     if (
@@ -3485,7 +3470,7 @@ export function resolveProjectTeamCodingAgentBinding(
     const selectedProfile = profile(agent.runtimeKind);
     if (selectedProfile === undefined) {
       throw new ProjectTeamCodingAgentBindingError(
-        "PROJECT_RUNTIME_NOT_AUTHENTICATED",
+        "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
       );
     }
     const configuredModel = agent.configuredModel?.trim();

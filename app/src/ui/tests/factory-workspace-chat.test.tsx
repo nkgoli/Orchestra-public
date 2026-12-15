@@ -507,6 +507,7 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     const onSubmit = vi.fn();
     const { inits, urls } = stubBrowserFetch((url, init) => {
       if (url.endsWith("/execution-control")) return Response.json({ agentId: manager.id, version: 0, paused: false, state: "running" });
+      if (url.endsWith("/manager-takeover")) return Response.json({ enabled: false, version: 0 });
       if (url.includes("/other/tool-permissions")) return Response.json([]);
       if (init?.method === "POST") {
         if (conflict) {
@@ -583,6 +584,74 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render("other");
     expect(trigger()).toBeNull();
     expect(posts()).toHaveLength(3);
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("UI-125/FR-RUNTIME-008: automatic Manager takeover is opt-in and independent of project tool approval", async () => {
+    const b = { serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: "s".repeat(48),
+      contractVersion: "1.0.0", serviceVersion: "0.0.1", instanceId: "takeover" };
+    let grant = { enabled: false, version: 0 };
+    let conflict = false;
+    let unavailable = false;
+    const { inits, urls } = stubBrowserFetch((url, init) => {
+      if (url.endsWith("/execution-control")) return Response.json({ agentId: manager.id, version: 0, paused: false, state: "running" });
+      if (url.endsWith("/manager-takeover")) {
+        if (unavailable) return new Response(null, { status: 503 });
+        if (init?.method === "POST") {
+          if (conflict) {
+            grant = { enabled: false, version: 4 };
+            return new Response(null, { status: 409 });
+          }
+          grant = { enabled: !grant.enabled, version: grant.version + 1 };
+        }
+        return Response.json(grant);
+      }
+      return Response.json({ requests: [], autoApprovals: [], projectApproval: { enabled: true, version: 8 } });
+    });
+    const render = async (projectId: string) => {
+      await act(async () => {
+        root.render(cloneElement(chat([humanMessage], []), {
+          projectId, projectName: "Aquarium", commands: { promote: vi.fn(), b }, onSubmit: vi.fn(),
+        }));
+      });
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    const posts = () => inits.filter(init => init?.method === "POST");
+    const trigger = () => container.querySelector<HTMLButtonElement>(".chat-approval__trigger")!;
+    const toggle = () => container.querySelector<HTMLButtonElement>(".chat-approval__takeover [role=switch]")!;
+    await render("aquarium");
+    expect(urls.some(url => url.endsWith("/manager-takeover"))).toBe(false);
+    await act(async () => trigger().click());
+    expect(urls).toContain("http://127.0.0.1:49152/projects/aquarium/manager-takeover");
+    expect(trigger().dataset.enabled).toBe("true");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector(".chat-approval__takeover")?.textContent).toContain("different account");
+    expect(posts()).toHaveLength(0);
+    await act(async () => toggle().click());
+    expect(posts()[0]?.body).toBe(JSON.stringify({ enabled: true, expectedVersion: 0 }));
+    const headers = new Headers(posts()[0]?.headers);
+    expect(headers.get("X-Orchestra-Session")).toBe(b.sessionAuthorization);
+    expect(headers.get("Idempotency-Key")).toBeTruthy();
+    await act(async () => trigger().click());
+    await act(async () => trigger().click());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    await act(async () => toggle().click());
+    expect(posts()[1]?.body).toBe(JSON.stringify({ enabled: false, expectedVersion: 1 }));
+    expect(new Headers(posts()[1]?.headers).get("Idempotency-Key")).not.toBe(headers.get("Idempotency-Key"));
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(trigger().dataset.enabled).toBe("true");
+    conflict = true;
+    await act(async () => toggle().click());
+    expect(container.querySelector(".chat-approval__takeover")?.textContent).toContain("changed elsewhere");
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    unavailable = true;
+    await render("other");
+    await act(async () => trigger().click());
+    expect(urls).toContain("http://127.0.0.1:49152/projects/other/manager-takeover");
+    expect(toggle()).toBeNull();
+    unavailable = false;
+    await act(async () => container.querySelector<HTMLButtonElement>(".chat-approval__takeover button")!.click());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(posts()).toHaveLength(3);
+    expect(urls.some(url => url.endsWith("/project-approval"))).toBe(false);
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await verifyResearchRunCardContract();
   await verifyChatAgentWorkContract();
@@ -2698,6 +2767,9 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render({ ...manager, runtimeKind: "codex-cli" });
     expect(card()?.querySelector("h2")?.textContent).toBe("What would you like to make?");
     expect(container.querySelector("#manager-communication-status")?.textContent).toContain("Maya's runtime is not ready");
+    await render({ ...manager, runtimeKind: "codex-cli" }, { managerCommunication: { ...failed, reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED" } });
+    expect(container.querySelector("#manager-communication-status")?.textContent).toContain("Maya needs you to sign in");
+    expect(container.textContent).not.toMatch(/Trying again at|PROJECT_RUNTIME_NOT_AUTHENTICATED/);
     expect(connect).toHaveBeenCalledOnce();
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
@@ -2847,11 +2919,16 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     expect(flyout.textContent).toContain("Eng1 stopped without a result twice.");
     expect(flyout.textContent).toContain("The new one picks up from Eng1's work so far.");
     expect(flyout.querySelector(".action-flyout__default")).toBeNull();
-    // P10DEFAULT-01/ADR-337: the flyout says when the Agent's proposal goes ahead without an answer, unless the project is paused.
+    expect(flyout.textContent).toContain("Waiting for your approval");
+    // A normal takeover can show the project's opt-in deadline. Usage decisions never share that default.
     const decidesAt = "2026-10-02T14:32:00.000Z";
     await render([quiet, asking], true, [{ kind: "takeover", id: "task-1", decidesAt }, { kind: "takeover", id: "task-2", decidesAt: "2026-10-02T15:00:00.000Z" }]);
     expect(flyout.querySelector(".action-flyout__default")?.textContent)
-      .toBe(`Allowed by default at ${new Date(decidesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`);
+      .toBe(`Project settings allow this takeover at ${new Date(decidesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`);
+    expect(flyout.textContent).not.toContain("Waiting for your approval");
+    await render([{ ...asking, usageLimit: "provider" }], true, [{ kind: "takeover", id: "task-1", decidesAt }]);
+    expect(flyout.querySelector(".action-flyout__default")).toBeNull();
+    expect(flyout.textContent).toContain("Waiting for your approval");
     await render([quiet, asking], true, [{ kind: "takeover", id: "task-1", decidesAt }], true);
     expect(flyout.querySelector(".action-flyout__default")).toBeNull();
     await render([quiet, asking]);
@@ -2896,11 +2973,15 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     const failing = { id: "task-7", version: 9, title: "Payment flow", assignedTo: { kind: "agent", id: "agent-eng1.sub-0123456789ab" },
       recovery: "needsYou" } as unknown as Item;
     const quiet = { id: "task-2", version: 3, title: "Settings", assignedTo: null } as unknown as Item;
+    const { OpenProviderSettings } = await import("../ProviderSignIn.js");
+    const settings = vi.fn();
     const render = (workItems: readonly Item[]) => act(async () => root.render(
+      <OpenProviderSettings.Provider value={settings}>
       <FactoryWorkspaceChat channelTitle="Project Chat" selectedAgent={manager} manager={manager} consultants={[eng1, eng2]} canSend
         visibleEntries={[]} teamConversations={[]} visibleProvisional={[]} showProvisional={false} draft="" sending={false}
         workItems={workItems} commands={{ promote: vi.fn(), decideTaskTakeover: decide, resetProject: reset }}
-        onShowProvisional={vi.fn()} onDraftChange={vi.fn()} onSubmit={vi.fn()} onSelectManager={vi.fn()} onOpenOutput={vi.fn()} />));
+        onShowProvisional={vi.fn()} onDraftChange={vi.fn()} onSubmit={vi.fn()} onSelectManager={vi.fn()} onOpenOutput={vi.fn()} />
+      </OpenProviderSettings.Provider>));
     await render([quiet, failing]);
     const flyout = container.querySelector<HTMLElement>(".action-flyout")!;
     expect(flyout.dataset.kind).toBe("recovery");
@@ -2917,6 +2998,44 @@ it("UI-157/NFR-MNT-001: factory-workspace-chat scenario", async () => {
     await render([{ ...failing, agentTakeover: true } as Item]);
     await act(async () => labeled("Let the Agent take over")!.click());
     expect(decide).toHaveBeenLastCalledWith({ taskId: "task-7", expectedVersion: 9, decision: "agent" });
+    // An account limit is a choice even if no reset time was reported. No silent same-profile retry.
+    reset.mockClear(); decide.mockClear();
+    const limited = { ...failing, usageLimit: "provider", agentTakeover: true } as Item;
+    await render([limited]);
+    expect(flyout.querySelector("h2")?.textContent).toBe("How should “Payment flow” continue?");
+    expect(flyout.textContent).toContain("Provider usage limit");
+    expect(flyout.textContent).toContain("The current profile won’t retry automatically");
+    expect(flyout.textContent).not.toMatch(/tried every|Automatic resume|default at|keeps failing/);
+    expect(reset).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    reset.mockResolvedValueOnce(false);
+    await act(async () => labeled("Retry with Eng1")!.click());
+    expect(flyout.querySelector('[role="alert"]')?.textContent).toContain("Check the Task");
+    expect(labeled("Retry with Eng1")?.disabled).toBe(false);
+    expect(labeled("Let the Agent take over")?.disabled).toBe(false);
+    await act(async () => labeled("Retry with Eng1")!.click());
+    expect(flyout.querySelector('[role="alert"]')).toBeNull();
+    expect(reset).toHaveBeenCalledWith({ taskIds: ["task-7"], providerRetry: { expectedVersion: 9, expectedAgentId: "agent-eng1.sub-0123456789ab" } });
+    expect(labeled("Retry with Eng1")?.disabled).toBe(true);
+    await render([{ ...limited, version: 10 }]);
+    await act(async () => labeled("Let the Agent take over")!.click());
+    expect(decide).toHaveBeenCalledWith({ taskId: "task-7", expectedVersion: 10, decision: "agent" });
+    await render([{ ...limited, usageLimit: "task", version: 11 }]);
+    expect(flyout.textContent).toContain("Task token limit");
+    expect(flyout.textContent).not.toMatch(/Let the Agent take over|Retry with|Restart/);
+    reset.mockClear(); decide.mockClear();
+    await render([{ ...failing, version: 12, signInRequired: true, agentTakeover: true,
+      takeover: { profileId: manager.id, reason: "Stale takeover request" } }]);
+    expect(flyout.textContent).toContain("Sign-in required");
+    expect(flyout.textContent).toContain("Keep passwords, keys and codes out of chat");
+    expect(flyout.textContent).not.toMatch(/Retry with|Restart|take over|Stale takeover|automatically/);
+    expect(flyout.querySelector("input,textarea")).toBeNull();
+    await act(async () => labeled("Open sign-in settings")!.click());
+    expect(settings).toHaveBeenCalledWith("agent-eng1.sub-0123456789ab");
+    expect(reset).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    await act(async () => labeled("Resume after sign-in")!.click());
+    expect(reset).toHaveBeenCalledWith({ taskIds: ["task-7"], providerRetry: { expectedVersion: 12, expectedAgentId: "agent-eng1.sub-0123456789ab" } });
     // A takeover card for the same Task wins: the human answers one question about it at a time.
     await render([{ ...failing, takeover: { profileId: manager.id, reason: "Every subagent failed it." } } as Item]);
     expect(flyout.dataset.kind).toBe("takeover");

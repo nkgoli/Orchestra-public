@@ -55,7 +55,7 @@ export const ADJUSTABLE_LIMITS = {
     "How many times the Agent may retry one Task with the same subagent before the Task delivers a result.", "count", "retries", 2, 0, 10),
   // ADR-319: a takeover spawns a fresh subagent with its own retries; this bound keeps the executions per Task bounded.
   taskTakeovers: settings("recovery", "Fresh-subagent takeovers of a Task",
-    "How many times the Agent may ask you to hand one stalled Task to a fresh subagent before it delivers a result.", "count", "takeovers", 2, 0, 10),
+    "How many times the Agent can hand a stalled Task to a fresh subagent before it delivers a result.", "count", "takeovers", 2, 0, 10),
   // ADR-374: the copy starts every step over, so the Agent's restarts are bounded and a Task that keeps
   // failing comes to you.
   taskRestarts: settings("recovery", "Restarts of a Task by the Agent",
@@ -84,9 +84,9 @@ export const ADJUSTABLE_LIMITS = {
     "How long one Git command on the project may run.", "seconds", "seconds", 60, 10, 1800),
   previewSessionHours: settings("time", "Longest Preview session",
     "How long one Preview may keep running.", "hours", "hours", 8, 1, 72),
-  // ADR-337: no request waits on the human indefinitely.
+  // Only requests eligible for a timed decision use this limit.
   humanWaitMinutes: settings("time", "Decide by default after",
-    "How long a request waits for your answer. Eligible tool prompts use Approve for me for the current turn. Phase reviews, plan changes and takeovers go ahead, and unanswered questions and your tasks go back to the Agent.",
+    "Wait before applying a timed decision. Eligible tool prompts allow the current turn. A Manager takeover request needs Automatic Manager takeover on in that project to proceed on timeout.",
     "minutes", "minutes", 10, 1, 10_080),
   // ---- Settings: what the agents see
   executionRequestsPerMinute: settings("context", "Model requests per minute",

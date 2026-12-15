@@ -217,8 +217,9 @@ export class TaskActivationOwner {
         });
         if (result.status === "failed") {
           // Install the shared hold before releasing this slot to the next Task.
-          const reset = executionFailureProviderResetAt(result.failure);
-          if (reset) this.dependencies.providerWaits?.observe(input.project, agentId, reset);
+          if (task.assignmentGeneration !== undefined) this.dependencies.providerWaits?.requireChoice(input.project,
+            agentId, task.workItemId, task.assignmentGeneration, result.failure?.cause ?? result.reasonCode,
+            executionFailureProviderResetAt(result.failure));
           throw result.failure === undefined ? new Error(result.reasonCode) : new ExecutionFailureError(result.failure);
         }
         // Recovery of a dispatched attempt is handled by queueCurrentTaskRecovery.
@@ -235,12 +236,10 @@ export class TaskActivationOwner {
         }
         const reasonCode = this.dependencies.safeReasonCode(error);
         const executionFailure = executionFailureOf(error);
-        const reset = executionFailureProviderResetAt(executionFailure);
-        if (reset && this.dependencies.providerWaits?.admits(reset) && this.dependencies.reconcileRuntime) {
-          this.dependencies.providerWaits.observe(input.project, input.activation.dispatch.targetAgentId, reset);
-          runtimeInterrupted = true;
-          return;
-        }
+        const task = input.activation.taskContext;
+        if (task.assignmentGeneration !== undefined && this.dependencies.providerWaits?.requireChoice(input.project,
+            input.activation.dispatch.targetAgentId, task.workItemId, task.assignmentGeneration,
+            executionFailure?.cause ?? reasonCode, executionFailureProviderResetAt(executionFailure))) return;
         if (this.dependencies.reconcileRuntime !== undefined && executionFailureNeedsRuntimeReconciliation(executionFailure)) {
           runtimeInterrupted = true;
           void this.dependencies.diagnostic({ severity: "warning", code: "TASK_RUNTIME_RECONCILIATION_PENDING",

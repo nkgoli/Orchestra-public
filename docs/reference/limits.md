@@ -22,6 +22,12 @@ Cache reads count at 10%, rounded up per report. Recorded USD amounts include es
 
 To continue, increase the relevant limit or choose **Reset period** and confirm **Start new period**, then retry the work. Editing limits preserves usage. Resetting affects both counters and keeps the original usage history. Only a local human session can change these limits. Project archives do not transfer spending permissions.
 
+## Task limits and provider quota
+
+A Task that spends its token allowance pauses with its saved work. Open it in **Work → Token usage** and choose **Continue with … more** if you want to grant the current owner another allowance. Earlier usage stays in the project totals.
+
+When the provider account runs out of quota, **Work → Recovery options** shows your choices. The provider sets any reset time. That time alone cannot restart the failed Task. With [Automatic Manager takeover](../concepts/recovery.md#automatic-manager-takeover) enabled for the project, an eligible Task can move to the Manager on a different account at the next recovery check. This uses the Manager’s quota and leaves the Task and project budgets in effect.
+
 ## Using `limits.json`
 
 Create `%USERPROFILE%\.orchestra\limits.json` with only the keys you want to change, then restart Orchestra:
@@ -52,7 +58,7 @@ Change these in **Settings → Limits**. The **Takes effect** column says when a
 | Limit | Default | Range | Takes effect | What it controls |
 | --- | --- | --- | --- | --- |
 | **Retries of a Task without a result** | 2 retries | 0–10 | Applies from its next use | How many times the Agent may retry one Task with the same subagent before the Task delivers a result. |
-| **Fresh-subagent takeovers of a Task** | 2 takeovers | 0–10 | Applies from its next use | How many times the Agent may ask you to hand one stalled Task to a fresh subagent before it delivers a result. |
+| **Fresh-subagent takeovers of a Task** | 2 takeovers | 0–10 | Applies from its next use | How many times the Agent can hand a stalled Task to a fresh subagent before it delivers a result. |
 | **Restarts of a Task by the Agent** | 1 restarts | 0–5 | Applies from its next use | How many times the Agent may restart one stuck Task as a fresh copy, whose retries and takeovers start over, before you decide how to go on. |
 | **Task start attempts** | 3 attempts | 1–6 | Applies from its next use | How many times a Task's start is tried when the runtime or Git is briefly unavailable, waiting longer before each try. |
 | **Corrections of an invalid Agent decision** | 3 corrections | 0–6 | Applies from its next use | How many times the Agent is asked to correct a decision Orchestra cannot accept before the turn is reported as failed. |
@@ -68,7 +74,7 @@ Change these in **Settings → Limits**. The **Takes effect** column says when a
 | **Agent runtime start timeout** | 90 seconds | 15–900 | Applies from its next use | How long Orchestra waits for an agent runtime to start. |
 | **Git operation timeout** | 60 seconds | 10–1,800 | Applies from its next use | How long one Git command on the project may run. |
 | **Longest Preview session** | 8 hours | 1–72 | Applies from its next use | How long one Preview may keep running. |
-| **Decide by default after** | 10 minutes | 1–10,080 | Applies from its next use | How long a request waits for your answer. Eligible tool prompts default to **Allow this turn**. Phase reviews, plan changes and takeovers go ahead, and unanswered questions and your tasks go back to the Agent. |
+| **Decide by default after** | 10 minutes | 1–10,080 | Applies from its next use | How long a timed request waits for your answer. Eligible tool prompts default to **Allow this turn**. Manager takeover requests proceed on timeout only with **Automatic Manager takeover** enabled in the project. See [Timed decisions](../concepts/recovery.md#when-you-dont-answer). |
 
 ### What the agents see
 

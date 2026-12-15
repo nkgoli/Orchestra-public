@@ -1331,7 +1331,7 @@ export async function verifyContract() {
           () => undefined,
           "eli",
         ),
-      /PROJECT_RUNTIME_NOT_AUTHENTICATED/u,
+      /PROJECT_RUNTIME_PROVIDER_UNAVAILABLE/u,
     );
   });
 
@@ -2776,7 +2776,7 @@ export async function verifyContract() {
   });
 
   await assertContractCase("FR-RUNTIME-008/PM-125: restart reattaches the exact Task, copies only a stopped attempt, and preserves waiting replies", async () => {
-    for (const mode of ["reattach", "replacement", "runtime-restart", "provider-reset", "provider-settled", "provider-repeat", "provider-reply", "provider-switch", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
+    for (const mode of ["reattach", "replacement", "runtime-restart", "provider-login", "provider-reset", "provider-settled", "provider-reply", "provider-switch", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
       const root = await mkdtemp(join(tmpdir(), "orchestra-task-recovery-"));
       const owner = mode === "retry-self" ? manager : developer;
       const managerStarted = deferred(), releaseManager = deferred();
@@ -2862,13 +2862,15 @@ export async function verifyContract() {
             if (mode === "retry-repeated") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE"); }
             if (providerLimit && !startsWithQuestion) {
               await release.promise;
+              if (mode === "provider-login") throw new ExecutionFailureError({ version: 1, stage: "execution",
+                cause: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", effect: "uncertain", recovery: "none",
+                identity: { taskId: task.workItemId, attemptId: config.authority.attemptId } });
               throw providerStop(config.authority.attemptId);
             }
             if (mode === "runtime-restart") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE"); }
             if (!startsWithQuestion) { await release.promise; throw new Error("SYNTHETIC_OLD_CONTROLLER_EXIT"); }
           } else {
             if (turn.reconnectExisting && ["replacement", "runtime-restart", "unknown"].includes(mode)) throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_TRANSPORT_FAILURE");
-            if (mode === "provider-repeat" && turns.length === 2) throw providerStop(config.authority.attemptId, laterResetAt);
             if (mode === "provider-reply" && turns.length === 2) {
               assert.equal(turn.clientTurnId, "manager:reply:reply:1");
               throw providerStop(config.authority.attemptId);
@@ -3077,21 +3079,19 @@ export async function verifyContract() {
           const retained = await next.taskRecoveryObservation(recoveryCoordinate);
           assert.equal(retained.phase, "failed", "an entered reply to a cold question persists the stop");
           assert.equal(next.observeRecovery(registered.id).some(({ step }) => step === "blocked"), false,
-            "an automatic provider wait does not ask the human to resolve a failed agent");
+            "the quota decision owns the visible state instead of an additional execution error");
           assert.equal(retained.failure.providerResetAt, providerResetAt);
           observedAt = providerResetAt;
-          assert.equal((await next.recover(recovery)).disposition, "question");
-          assert.equal(turns.length, 3);
-          assert.notEqual(turns[2].attemptId, assignment.attemptId);
-          assert.match(turns[2].prompt, /1 tool call sent/u);
-          assert.doesNotMatch(turns[2].prompt, /Fixture manager reply/u);
-          assert.deepEqual(ownership.calls, [assignment.attemptId]);
+          assert.equal(await next.recover(recovery), undefined);
+          assert.equal(turns.length, 2, "a quota-stopped reply is neither replayed nor automatically continued");
+          assert.deepEqual(ownership.calls, []);
         } else if (providerLimit) {
           release.resolve();
-          await assert.rejects(originalRun, /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
+          await assert.rejects(originalRun, mode === "provider-login"
+            ? /PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED/u : /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
           const retained = await next.taskRecoveryObservation(recoveryCoordinate);
           assert.equal(retained.phase, "failed");
-          assert.equal(retained.failure.providerResetAt, providerResetAt);
+          assert.equal(retained.failure.providerResetAt, mode === "provider-login" ? undefined : providerResetAt);
           assert.equal(retained.failureRetryable, false);
           beforeReset = true;
           assert.equal(await next.recover({ ...recovery, resumeAfterPause: true }), undefined, "resume cannot bypass a session reset");
@@ -3123,29 +3123,14 @@ export async function verifyContract() {
             assert.equal((await next.taskRecoveryObservation(recoveryCoordinate)).phase, "terminal");
             assert.equal(turns.length, 1);
             assert.deepEqual(ownership.calls, []);
-          } else if (mode === "provider-repeat") {
-            observedAt = providerResetAt;
-            await assert.rejects(next.recover(recovery), /PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED/u);
-            const renewed = await next.taskRecoveryObservation(recoveryCoordinate);
-            assert.equal(renewed.failure.providerResetAt, laterResetAt);
-            assert.equal(renewed.failure.identity.attemptId, turns[1].attemptId);
-            assert.equal((await next.taskExecutionObservation(activation)).repeatedRuntimeFailure, undefined);
-            assert.equal(next.observeRecovery(registered.id).some(({ step }) => step === "blocked"), false);
-            assert.equal(await next.recover(recovery), undefined);
-            assert.equal(turns.length, 2);
           } else {
             observedAt = providerResetAt;
-            await assert.rejects(next.recover({ ...recovery, workItem: { ...current, assignmentGeneration: 2 } }), /AUTHORITY_CHANGED/u);
-            assert.equal((await next.recover(recovery)).disposition, "question");
-            assert.equal(turns.length, 2, "one fresh continuation, no reconnect or replay");
-            assert.equal(turns[1].reconnect, false);
-            assert.notEqual(turns[1].attemptId, assignment.attemptId);
-            assert.deepEqual(ownership.calls, [assignment.attemptId]);
-            assert.deepEqual(receiptReads, [assignment.attemptId]);
-            assert.match(turns[1].prompt, /1 tool call sent/u);
-            assert.deepEqual(configs[1].providerConversation, configs[0].providerConversation);
-            assert.equal(await next.recover(recovery), undefined, "the new waiting turn wins over a repeated wake");
-            assert.equal(turns.length, 2);
+            assert.equal(await next.recover(recovery), undefined);
+            observedAt = laterResetAt;
+            assert.equal(await next.recover({ ...recovery, resumeAfterPause: true }), undefined);
+            assert.equal(turns.length, 1, "neither reset nor generic Resume authorizes another attempt");
+            assert.deepEqual(ownership.calls, []);
+            assert.deepEqual(receiptReads, []);
           }
         } else if (mode === "changed" || mode === "unknown") {
           await assert.rejects(next.recover(recovery), mode === "changed" ? /AUTHORITY_CHANGED/ : /OWNER_STILL_RUNNING/);

@@ -45,6 +45,7 @@ This is where agents get their models. Every runtime you choose in [Team setup](
 - **Installed agent updates.** A new service checks each installed provider when it first needs it. When the desktop opens or reconnects, Orchestra rechecks the local Codex, Claude Code, GitHub Copilot and Muse Code installations already in use. Active turns finish on their current version. If an update removes an executable or a previously present Codex tool host, Orchestra checks that provider again before starting the next turn. You can also select **Refresh** at any time.
 - **Codex selection on Windows.** Orchestra compares the CLI versions from the Microsoft Store app, the desktop installation, npm and your search path. New turns use the newest working version unless you set `ORCHESTRA_CODEX_BIN` to a specific executable. Choose any new models you want and select **Save models** to enable them.
 - **Sign in.** Claude Code and Codex sign in from their cards with their own sign-in flow, which opens in your browser. Nothing from the sign-in page reaches Orchestra.
+- **Reconnect an agent.** If a Task says **Sign-in required**, choose **Open sign-in settings**, reconnect that provider here, then select **Resume after sign-in** on the Task. If the Manager stopped, use its entry in **All agents**. See [Provider sign-in](../concepts/recovery.md#when-a-provider-needs-sign-in).
 - **Anthropic API account.** The Claude Code card has a second sign-in, for agents whose **Billing** is **Anthropic API**. **Sign in for API billing** opens Claude Code's own Anthropic Console sign-in, and usage is billed to that Console account. Your usual Claude Code sign-in stays as it is. After **Sign out**, agents billed to the API stop until you sign in again. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code).
 - **Plan usage.** The Claude Code and Codex cards show each of your plan's usage windows, such as **5-hour window**, **Weekly** or **Weekly, Opus**. Each one shows how much is used and when it resets. **Limit reached** means the account can't do more work in that window until it resets. When the card says extra usage is in use, further work is billed beyond your plan. Claude Code reports these numbers with its replies on a Claude plan, and Codex when Orchestra checks its sign-in. The meters appear after the first report and start empty when Orchestra restarts. Orchestra only shows them; it never pauses work or switches billing because of them.
 - Under **Provider accounts**, select **Add account** to connect an OpenAI-compatible API. Choose a well-known API, whose base URL is filled in, or **Other OpenAI-compatible API**. Enter an **Account name**, then select **Add account & API key**. You type the key into a native Windows prompt, never into the app window. Orchestra then shows three steps as they run: it saves the key, tests the API and lists its models, then adds the account to your agents.
@@ -75,7 +76,7 @@ The following per-execution controls apply across projects.
 | **Model requests per execution** | 500 | From 1 to 10,000. It counts only while the provider reports no token use, or every request when the token budget is off. |
 | **Use limits.json or default for model requests** | | Uses `executionRequestLimit` from [`limits.json`](limits.md#using-limitsjson) instead of the saved number. |
 
-When a Task pauses at its budget, its card says so. Raise the limit if the Task was making progress, then select **Retry**. A retry renews the Task allowance while keeping earlier usage in the Task history and project budget. Saved changes apply to new executions without restarting the app.
+When a Task reaches its token limit, open it in **Work → Token usage**. Choose **Continue with … more** to grant the current owner the amount shown. The earlier usage stays in the Task history and project budget. Changes to per-execution settings apply to new executions without restarting the app.
 
 ## Limits
 
@@ -97,7 +98,9 @@ Claude Code and Codex can bring MCP servers and connectors from their own settin
 
 **Approve for me** automatically approves eligible tool requests from all agents working on Tasks in the open project. It covers pending requests and future Tasks, even after a restart. It's off by default.
 
-To change the same setting in Project Chat, select **Approve for me** next to **+** and use the **Approve for this project** switch. A check mark beside **Approve for me** means it's on.
+To change the same setting in Project Chat, select **Approve for me** next to **+** and use the **Approve for this project** switch. A check mark beside **Approve for me** means tool approval is on.
+
+The separate **Automatic Manager takeover** switch in this menu is off by default. Turn it on to allow unanswered Manager takeover requests after their deadline and eligible handoffs to another account when a subagent exhausts provider quota. This uses the Manager’s quota. See [Automatic Manager takeover](../concepts/recovery.md#automatic-manager-takeover).
 
 - **Turning it off** brings back the usual prompts. Turn approvals you already gave stay until you end them with **Stop auto-approval**.
 - **While it's off**, **Allow this turn** and the wait for unanswered requests still apply.

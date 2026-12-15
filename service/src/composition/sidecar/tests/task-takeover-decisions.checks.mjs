@@ -41,6 +41,31 @@ function harness(state = waiting(), overrides = {}) {
 
 /** Verify each answer's Task change, message, wake-up and refusals. */
 export async function verifyContract() {
+  await assertContractCase("PM-125: both automatic takeover paths require opt-in at decision and commit, never interrupt work", async () => {
+    for (const decision of ["agent", "allow"]) {
+      const state = decision === "agent" ? waiting({ waitKind: "NONE", waitReasonRef: undefined })
+        : waiting({ waitReasonRef: taskTakeoverReasonRef("lead", "Stalled") });
+      const input = { workItemId: state.id, expectedVersion: 7, decision, idempotencyKey: "authorized", byDefault: { minutes: 10 } };
+      const unset = harness(state);
+      await assert.rejects(unset.decisions.decide(project, input), /TASK_AUTOMATIC_TAKEOVER_NOT_AUTHORIZED/);
+      assert.equal(unset.calls.prepare.length, 0);
+      let enabled = true;
+      const revoked = harness(state, { automaticAllowed: async () => enabled, prepare: async () => { enabled = false; } });
+      await assert.rejects(revoked.decisions.decide(project, input), /TASK_AUTOMATIC_TAKEOVER_NOT_AUTHORIZED/);
+      assert.deepEqual(revoked.calls.apply, []);
+      assert.deepEqual(revoked.calls.wake, []);
+      if (decision === "agent") {
+        const active = harness(state, { automaticAllowed: async () => true, running: () => true,
+          stop: async () => assert.fail("a default must never cancel an active turn") });
+        await assert.rejects(active.decisions.decide(project, input), /TASK_TAKEOVER_TURN_STOPPING/);
+        const ok = harness(state, { automaticAllowed: async (_project, _state, quota) => quota,
+          prepare: async (_project, _state, target) => assert.equal(target, project.team.manager.id) });
+        await ok.decisions.decide(project, input);
+        assert.match(ok.calls.post[0].content, /Automatic Manager takeover/);
+        assert.deepEqual(ok.calls.apply[0].actions[0].git, contract.git);
+      }
+    }
+  });
   await assertContractCase("ADR-319: Allow hands the same Task to a fresh subagent from the named profile in one change and wakes the Agent once", async () => {
     const { decisions, calls } = harness();
     const result = await decisions.decide(project, { workItemId: "task-1", expectedVersion: 7, decision: "allow", idempotencyKey: "allow-1" });
@@ -106,6 +131,7 @@ export async function verifyContract() {
     const frozen = new Map(), delivered = [];
     let current = waiting(), failPost = true;
     const h = harness(undefined, {
+      automaticAllowed: async () => true,
       read: async () => current,
       readAtVersion: async () => waiting(),
       remember: async (_p, key, content) => { frozen.set(key, { content }); },
@@ -194,7 +220,7 @@ export async function verifyContract() {
     await declined.decisions.decide(project, { workItemId: "task-1", expectedVersion: 7, decision: "decline", idempotencyKey: "rescue-decline" });
     assert.deepEqual(declined.calls.post.map(({ content }) => content), ["Declined letting the Agent take over “Core flows”.",
       "Declined letting the Agent take over “Core flows”."]);
-    const byDefault = harness(rescue());
+    const byDefault = harness(rescue(), { automaticAllowed: async () => true });
     await byDefault.decisions.decide(project, { workItemId: "task-1", expectedVersion: 7, decision: "allow", idempotencyKey: "rescue-default", byDefault: { minutes: 10 } });
     assert.deepEqual(byDefault.calls.post.map(({ content }) => content),
       ["No answer in 10 minutes, so the Agent takes over “Core flows” by default, with its work so far."]);

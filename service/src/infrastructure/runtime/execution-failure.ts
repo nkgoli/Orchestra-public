@@ -53,7 +53,8 @@ export function backendExecutionFailure(input: {
   const cancelled = input.category === "CANCELLED" || input.category === "USER_CANCELLED" || input.category === "ABORTED";
   // ADR-260: the model or its provider answered; nothing was lost in transport
   // and resending the same request cannot succeed.
-  if (PROVIDER_CONDITIONS.has(input.category)) {
+  // A login can expire while streaming. Keep possible effects and never replay the admitted request.
+  if (PROVIDER_CONDITIONS.has(input.category) || (input.accepted && input.category === "AUTHENTICATION_REQUIRED")) {
     return parseExecutionFailure({ version: 1, cause: input.cause, stage: "execution",
       effect: input.accepted ? "uncertain" : "notStarted", recovery: "none", identity: input.identity });
   }

@@ -18,7 +18,7 @@ function task(id, owner, extra = {}) {
 
 /** Fakes for every port, with a controllable executor. */
 function fixture({ states, recoveryFor = () => ({ status: "current", phase: "executing", recordedAt: "2026-09-23T00:01:00.000Z", attemptId: "a" }),
-  slots = new SubagentTurnSlots(), providerWaits, recoveryChannel, paused = async () => false, resumeReceipt,
+  slots = new SubagentTurnSlots(), providerWaits, recoveryChannel, taskBudgetReached, paused = async () => false, resumeReceipt,
   activationObservation = async () => ({ status: "pending", executionStarted: true }) }) {
   const events = { recovered: [], settled: [], blocked: [], diagnostics: [] };
   let outcome = async () => ({ status: "completed" });
@@ -28,7 +28,7 @@ function fixture({ states, recoveryFor = () => ({ status: "current", phase: "exe
     async taskRecoveryObservation({ workItemId }) { return recoveryFor(workItemId); },
   };
   const coordinator = new TaskRecoveryCoordinator({
-    executor: () => executor, paused, resumeReceipt, providerWaits, recoveryChannel,
+    executor: () => executor, paused, resumeReceipt, providerWaits, recoveryChannel, taskBudgetReached,
     slots,
     recoveryStates: async () => states,
     isManagedActivation: () => true,
@@ -81,6 +81,84 @@ function providerClock(now = "2026-09-23T01:00:00.000Z") {
 
 /** Run every coordinator contract. */
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-008: a login hold survives startup, timer changes and provider readiness without retry or automatic rescue", async () => {
+    const signedOut = { ...hosted, team: { ...hosted.team, manager: { id: "lead", runtimeKind: "codex-cli" } } };
+    for (const mode of ["admission", "turn", "readiness"]) {
+      const state = task(mode, "worker");
+      const clock = providerClock();
+      const prior = quotaObservation(state.id);
+      const failure = { ...prior.failure, cause: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", providerResetAt: undefined, recovery: "none" };
+      const f = fixture({ states: [state], providerWaits: clock.providerWaits,
+        ...(mode === "admission" ? {
+          activationObservation: async () => ({ status: "failed", executionStarted: false,
+            failure: { stage: "admission", cause: "PROJECT_RUNTIME_NOT_AUTHENTICATED", identity: { taskId: state.id } } }),
+          recoveryFor: () => ({ status: "absent" }),
+        } : mode === "turn" ? { recoveryFor: () => ({ ...prior, failure, failureReasonCode: failure.cause }) } : {}) });
+      if (mode === "readiness") f.fail(new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED"));
+      await f.coordinator.queue(signedOut);
+      await f.settle();
+      assert.deepEqual(clock.providerWaits.decision(signedOut, state), { signInRequired: true });
+      assert.equal(clock.providerWaits.eligibleForManager(signedOut, state), false);
+      assert.deepEqual(clock.deadlines(), []);
+      assert.deepEqual(f.events.blocked, []);
+      f.succeed();
+      await f.coordinator.queue(signedOut, undefined, { afterReadiness: true });
+      await f.settle();
+      assert.deepEqual(f.events.recovered, mode === "readiness" ? [mode] : []);
+      assert.equal(clock.providerWaits.decision(signedOut, { ...state, assignmentGeneration: 2 }), undefined);
+    }
+    assert.equal(taskRecoveryReasonCanWaitForReadiness("PROJECT_RUNTIME_NOT_AUTHENTICATED"), false);
+    const clock = providerClock();
+    for (const reason of ["PERSISTENT_BACKEND_PERMISSION_DENIED", "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE", "ACP_RUNTIME_HOST_FAILED"]) {
+      assert.equal(clock.providerWaits.requireChoice(signedOut, "worker", "other", 1, reason), false);
+    }
+  });
+
+  await assertContractCase("PM-125: a budget interrupt survives restart and only the current grant releases it", async () => {
+    const state = task("interrupted", "worker");
+    const { providerWaits } = providerClock();
+    const prior = quotaObservation(state.id);
+    const failure = { ...prior.failure, cause: "PERSISTENT_BACKEND_CANCELLED", providerResetAt: undefined };
+    const f = fixture({ states: [state], providerWaits, taskBudgetReached: async () => true,
+      recoveryFor: () => ({ ...prior, failure }), resumeReceipt: async () => prior.attemptId });
+    await f.coordinator.queue(hosted);
+    await f.settle();
+    assert.deepEqual(providerWaits.decision(hosted, state), { usageLimit: "task" });
+    assert.deepEqual(f.events.recovered, []);
+    providerWaits.clearTaskBudget(hosted, { ...state, assignmentGeneration: 2 });
+    assert.ok(providerWaits.decision(hosted, state));
+    providerWaits.clearTaskBudget(hosted, state);
+    assert.equal(providerWaits.decision(hosted, state), undefined);
+    const next = fixture({ states: [state], providerWaits, taskBudgetReached: async () => false,
+      recoveryFor: () => ({ ...prior, failure: { ...failure, cause: "TASK_TOKEN_BUDGET_REACHED" } }) });
+    await next.coordinator.queue(hosted);
+    assert.equal(providerWaits.decision(hosted, state), undefined);
+    providerWaits.requireChoice(hosted, "worker", state.id, 1, prior.failure.cause);
+    providerWaits.clearTaskBudget(hosted, state);
+    assert.equal(providerWaits.decision(hosted, state).usageLimit, "provider");
+  });
+
+  await assertContractCase("PM-125: confirmed limits without reset require a choice and only an independent account is eligible", async () => {
+    for (const [cause, kind] of [["PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED", "provider"], ["TASK_TOKEN_BUDGET_REACHED", "task"]]) {
+      const state = task("stopped", "worker");
+      const clock = providerClock();
+      const { providerWaits } = clock;
+      const prior = quotaObservation(state.id);
+      const failure = { ...prior.failure, cause, providerResetAt: undefined, recovery: "none" };
+      const f = fixture({ states: [state], providerWaits, recoveryFor: () => ({ ...prior, failure }) });
+      await f.coordinator.queue(hosted);
+      await f.settle();
+      assert.deepEqual(providerWaits.decision(hosted, state), { usageLimit: kind });
+      assert.deepEqual(clock.deadlines(), []);
+      assert.deepEqual(f.events.recovered, []);
+      const withManager = manager => ({ ...hosted, team: { ...hosted.team, manager } });
+      assert.equal(providerWaits.eligibleForManager(withManager({ id: "lead", runtimeKind: "codex-cli" }), state), kind === "provider");
+      assert.equal(providerWaits.eligibleForManager(withManager({ id: "lead", runtimeKind: "claude-code-cli", providerProfileId: "shared" }), state), false);
+      assert.equal(providerWaits.decision(hosted, task(state.id, "writer")), undefined);
+      assert.equal(providerWaits.decision(hosted, { ...state, lifecycle: "CLOSED" }), undefined);
+    }
+  });
+
   await assertContractCase("FR-RUNTIME-008: provider waits share a clock across projects, extend once and isolate accounts and backends", async () => {
     const clock = providerClock();
     const waits = clock.providerWaits;
@@ -116,7 +194,7 @@ export async function verifyContract() {
       ["TASK_PROVIDER_LIMIT_WAIT", "TASK_PROVIDER_LIMIT_WAIT", "TASK_PROVIDER_LIMIT_RELEASED", "TASK_PROVIDER_LIMIT_RELEASED"]);
   });
 
-  await assertContractCase("FR-RUNTIME-008: a later reply can enter a new quota wait on the same recovered assignment", async () => {
+  await assertContractCase("FR-RUNTIME-008: a later quota failure stops an already recovered assignment", async () => {
     const clock = providerClock();
     const state = task("held", "worker");
     let recovery = { status: "current", phase: "executing", attemptId: "first" };
@@ -127,15 +205,15 @@ export async function verifyContract() {
     recovery = quotaObservation("held");
     await f.coordinator.queue(hosted);
     await f.coordinator.queue(hosted);
-    assert.equal(clock.providerWaits.resetAt(hosted, state), resetAt);
+    assert.deepEqual(clock.providerWaits.decision(hosted, state), { usageLimit: "provider", providerResetAt: resetAt });
     await clock.wake(resetAt);
     await f.coordinator.queue(hosted);
     await f.settle();
-    assert.deepEqual(f.events.recovered, ["held", "held"]);
+    assert.deepEqual(f.events.recovered, ["held"]);
     assert.deepEqual(f.events.blocked, []);
   });
 
-  await assertContractCase("FR-RUNTIME-008: startup restores a saved quota wait and rechecks the same assignment once after reset", async () => {
+  await assertContractCase("FR-RUNTIME-008: startup restores the quota decision without resuming at reset or after readiness", async () => {
     const state = task("held", "worker", { executionContract: { action: "work", stopCondition: "Keep the saved result." } });
     const before = structuredClone(state);
     const slots = new SubagentTurnSlots({ limit: 1 });
@@ -154,24 +232,25 @@ export async function verifyContract() {
     f.run(async input => { resumed = input; return undefined; });
     for (const afterReadiness of [false, true, true]) await f.coordinator.queue(hosted, undefined, { afterReadiness });
     assert.deepEqual(clock.deadlines(), [resetAt]);
-    assert.equal(clock.providerWaits.resetAt(hosted, state), resetAt);
+    assert.deepEqual(clock.providerWaits.decision(hosted, state), { usageLimit: "provider", providerResetAt: resetAt });
     assert.equal(f.coordinator.busyAgent(hosted.id, "worker"), false);
     assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
     assert.deepEqual(f.events.recovered, []);
     await clock.wake(resetAt);
     await f.coordinator.queue(hosted, undefined, { afterReadiness: true });
     await f.settle();
-    assert.deepEqual(f.events.recovered, ["held"]);
-    assert.equal(resumed.current, true);
-    assert.equal(resumed.targetAgentId, "worker");
-    assert.deepEqual(resumed.workItem, before);
-    assert.deepEqual(resumed.terminalUpdate, { kind: "submission", committedAt: "2026-09-23T01:45:00.000Z" });
+    assert.deepEqual(f.events.recovered, []);
+    assert.equal(resumed, undefined);
+    assert.deepEqual(state, before);
+    assert.equal(clock.providerWaits.decision(hosted, state).usageLimit, "provider");
+    assert.equal(clock.providerWaits.decision(hosted, { ...state, assignmentGeneration: 2 }), undefined);
     assert.deepEqual(f.events.blocked, []);
     const expired = providerClock("2026-09-23T02:01:00.000Z");
     const later = start(expired);
     await later.coordinator.queue(hosted);
     await later.settle();
-    assert.deepEqual(later.events.recovered, ["held"], "a reset that elapsed during shutdown needs no second delay");
+    assert.deepEqual(later.events.recovered, [], "shutdown cannot turn a limit into consent");
+    assert.equal(expired.providerWaits.decision(hosted, state).usageLimit, "provider");
     assert.deepEqual(expired.deadlines(), []);
   });
 
@@ -228,11 +307,12 @@ export async function verifyContract() {
     assert.deepEqual(f.events.blocked, []);
     assert.deepEqual(f.events.settled, ["runtime-recovery:unaffected:4"]);
     assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
-    assert.deepEqual(states.map(state => clock.providerWaits.resetAt(hosted, state)), [resetAt, resetAt, undefined]);
+    assert.deepEqual(states.map(state => clock.providerWaits.resetAt(hosted, state)), [undefined, resetAt, undefined]);
     await clock.wake(resetAt);
-    assert.deepEqual(f.events.recovered.slice(2).sort(), ["active", "peer"]);
+    assert.deepEqual(f.events.recovered.slice(2), ["peer"]);
+    assert.equal(clock.providerWaits.decision(hosted, states[0]).usageLimit, "provider");
     assert.deepEqual(slots.observe(hosted.id), { limit: 1, running: 0, queued: [] });
-    assert.equal(f.events.settled.length, 3);
+    assert.equal(f.events.settled.length, 2);
   });
 
   await assertContractCase("FR-RUNTIME-008: only a matching failed attempt with an admitted reset can stop other provider work", async () => {

@@ -9000,7 +9000,8 @@ export async function verifyContract() {
               preparationStarted.resolve();
               if (completion === "overlap" && preparationCount === 1) await blockedPreparation.promise;
               const configured = [project.team.manager, ...project.team.consultants].every((agent) => agent?.runtimeKind !== undefined);
-              const reasonCode = configured ? "PROJECT_RUNTIME_NOT_AUTHENTICATED" : "PROJECT_RUNTIME_BINDING_MISSING";
+              const reasonCode = !configured ? "PROJECT_RUNTIME_BINDING_MISSING" :
+                completion === "timer" ? "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE" : "PROJECT_RUNTIME_NOT_AUTHENTICATED";
               if (!configured || !available) {
                 states.set(projectId, { state: "failed", observedAt: "2026-09-13T00:00:00.000Z", reasonCode });
                 throw new Error(reasonCode);
@@ -9060,6 +9061,12 @@ export async function verifyContract() {
         await rejectedInstruction("PROJECT_ACTIVATION_PENDING");
         await read("/projects"); await read("/client/cockpit?projectId=new-project");
         assert.equal(preparationCount, 1, "ordinary reads never retry unchanged failed preparation");
+        if (completion === "retry" || completion === "readiness") {
+          const { projection } = await read("/client/cockpit?projectId=new-project");
+          assert.deepEqual([projection.managerCommunication.state, projection.managerCommunication.reasonCode, projection.managerCommunication.retryAt],
+            ["failed", "PROJECT_RUNTIME_NOT_AUTHENTICATED", undefined], "sign-in is a user action without a countdown");
+          assert.deepEqual(retryWaits, [], "a missing login never schedules another preparation");
+        }
 
         if (completion === "team") {
           const partial = nextDiagnostic("PROJECT_ROSTER_RUNTIME_PREPARATION_FAILED");
@@ -9078,7 +9085,7 @@ export async function verifyContract() {
         } else if (completion === "timer") {
           const { projection } = await read("/client/cockpit?projectId=new-project");
           assert.deepEqual([projection.managerCommunication.state, projection.managerCommunication.reasonCode, projection.managerCommunication.retryAt],
-            ["failed", "PROJECT_RUNTIME_NOT_AUTHENTICATED", "2026-10-07T10:00:30.000Z"], "the app sees why the project waits and when it tries again");
+            ["failed", "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE", "2026-10-07T10:00:30.000Z"], "the app sees why the project waits and when it tries again");
           assert.deepEqual(retryWaits, ["2026-10-07T10:00:30.000Z"]);
           available = true;
           retryGate.resolve(true);
@@ -9626,6 +9633,20 @@ export async function verifyContract() {
         ),
       );
 
+      let held;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const snapshot = await fetch(`http://127.0.0.1:${runtime.port}/client/cockpit?projectId=${projectId}`, { headers });
+        held = (await snapshot.json()).projection;
+        if (held.managerCommunication?.reasonCode === "PROJECT_RUNTIME_NOT_AUTHENTICATED") break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal(held.managerCommunication?.reasonCode, "PROJECT_RUNTIME_NOT_AUTHENTICATED");
+      assert.equal(held.managerCommunication.retryAt, undefined);
+      const loginNotice = held.committed.find(entry => entry.stableCode === "PROJECT_RUNTIME_NOT_AUTHENTICATED");
+      assert.match(loginNotice?.summary ?? "", /Resume after sign-in/u);
+      assert.doesNotMatch(loginNotice.summary, /Send a follow-up/u);
+      assert.equal(managerTurns, 1);
+
       runtimeReady = true;
       let retryReplied = false;
       const recovery = Promise.all([
@@ -9673,6 +9694,7 @@ export async function verifyContract() {
         ({ kind }) => kind === "error",
       );
       assert.equal(managerResponseFailure, undefined);
+      assert.notEqual(currentCockpit.managerCommunication?.reasonCode, "PROJECT_RUNTIME_NOT_AUTHENTICATED");
       const managerSwitch = await fetch(
         `http://127.0.0.1:${runtime.port}/projects/${projectId}/team`,
         {

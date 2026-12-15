@@ -78,6 +78,7 @@ export async function verifyContract() {
             await options.reconcile?.(state);
           },
           activate: async (projectId) => activated.push(projectId),
+          resetProject: options.resetProject,
           retryManager: async (projectId) => {
             managerRetries.push(projectId);
             if (options.retryManager) return options.retryManager(projectId);
@@ -103,6 +104,29 @@ export async function verifyContract() {
       team: { manager: { id: "manager-one", name: "Manager", role: "Manager", color: "#7ea8ee" }, consultants: [] },
     };
   }
+
+  await assertContractCase("UI-157: a provider retry is scoped to one exact Task, version and owner", async () => {
+    const requests = [];
+    const context = await fixture({ resetProject: async (projectId, command) => {
+      requests.push({ projectId, command });
+      return { status: "reset", restarted: [], failed: [{ workItemId: "task:1", reasonCode: "TASK_RETRY_NOT_CURRENT" }] };
+    } });
+    const headers = { "x-orchestra-session": TOKEN };
+    const retry = { idempotencyKey: "retry-one", workItemIds: ["task:1"],
+      providerRetry: { expectedVersion: 6, expectedAgentId: "worker.sub-0123456789ab" } };
+    const submit = payload => context.server.inject({ method: "POST", url: "/projects/project-one/reset", headers, payload });
+    try {
+      await context.server.inject({ method: "POST", url: "/projects", headers,
+        payload: { project: project(), expectedVersion: 0, idempotencyKey: "create-project-one" } });
+      for (const invalid of [{ workItemIds: undefined }, { workItemIds: ["task:1", "task:2"] },
+        { providerRetry: { expectedVersion: 6 } }, { providerRetry: { ...retry.providerRetry, expectedVersion: 0 } }]) {
+        assert.equal((await submit({ ...retry, ...invalid })).statusCode, 400);
+      }
+      assert.equal(requests.length, 0);
+      assert.equal((await submit(retry)).json().failed[0].reasonCode, "TASK_RETRY_NOT_CURRENT");
+      assert.deepEqual(requests, [{ projectId: "project-one", command: retry }]);
+    } finally { await context.server.close(); }
+  });
 
   await assertContractCase("FR-GIT-001/UI-106: folder open authenticates, returns the actual project and leaves activation explicit", async () => {
     let registered;

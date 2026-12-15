@@ -46,7 +46,7 @@ import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type Cock
 import { registerResearchRunRoutes } from "../../transport/index.js";
 import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
 import { COCKPIT_DETAIL_VIEWS, type CockpitDetailView } from "@orchestra/schemas/wire/views";
-import { executionFailureOf, executionFailureProviderResetAt, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
+import { executionFailureOf, executionHoldKind, requiresProviderSignIn, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import { projectCockpitProjection, projectTaskDetail } from "@orchestra/schemas/wire/project";
 import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
@@ -231,7 +231,7 @@ import {
   type HumanTaskFollowupEnvelope,
   type UsageTelemetryRecord,
   agentAssignableProfileIds, subagentsDoTheWork, waitsForReview, dependencySatisfied, isSubagentId, isTeamAgent, resolveSubagent, resolveTeamAgent, spawnSubagentId, subagentProfileId, teamAgentName,
-  taskTakeoverReasonRef, activeTasksByProfile, agentRestarts, taskRecoveryLimits, taskRecoveryStep,
+  taskTakeoverReasonRef, taskTakeoverRequest, activeTasksByProfile, agentRestarts, taskRecoveryLimits, taskRecoveryStep,
 } from "../../domain/index.js";
 import {
   DeliveryPreviewSupervisor,
@@ -551,10 +551,11 @@ function projectRoomEntries(
             committedAt: failure.failedAt,
             reconcilesProvisionalIds: [],
             stableCode: failure.reasonCode,
-            // ADR-373: a stopped turn that continues on its own says so; the others wait for a follow-up or Retry.
-            summary: failure.continueAt !== undefined
-              ? `${project.team.manager?.name ?? "Project Manager"} stopped before finishing this response. Orchestra continues it on its own shortly (retry ${failure.continuationAttemptsUsed ?? 1}).`
-              : `${project.team.manager?.name ?? "Project Manager"} could not complete this response. Send a follow-up to retry.`,
+            summary: requiresProviderSignIn(failure.reasonCode)
+              ? `Your message is saved. Sign in for ${project.team.manager?.name ?? "Project Manager"} under Settings → Agents, then choose Resume after sign-in in All agents.`
+              : failure.continueAt !== undefined
+                ? `${project.team.manager?.name ?? "Project Manager"} stopped before finishing this response. Orchestra continues it on its own shortly (retry ${failure.continuationAttemptsUsed ?? 1}).`
+                : `${project.team.manager?.name ?? "Project Manager"} could not complete this response. Send a follow-up to retry.`,
           },
         ];
   }))) as JsonObject[];
@@ -1241,8 +1242,19 @@ export async function startSidecar(
       const status = await taskTokenBudget.status({ tenantId: binding.tenantId, projectId: binding.projectId, taskId: binding.taskId });
       if (!status.reached) return;
       const controls = agentAttemptControls?.observeActiveAttempts(binding.projectId)
-        .filter(control => control.workItemId === binding.taskId && control.state === "running") ?? [];
+        .filter(control => control.workItemId === binding.taskId && control.agentAttemptId === binding.attemptId && control.state === "running") ?? [];
       for (const control of controls) {
+        // Usage can arrive after handoff. Record the choice only against the exact
+        // running owner and attempt. A projection failure must not defeat the cap.
+        const project = (await loadRegistry().catch(() => undefined))?.projects.find(item => item.id === binding.projectId);
+        if (project) {
+          const state = await interruptedWorkItems.read(binding.taskId, humanJiraAuthority(project, "budget:" + binding.attemptId)).catch(() => undefined);
+          const owner = state?.assignments.findLast(assignment => assignment.active)?.owner;
+          if (state?.lifecycle === "IN_PROGRESS" && owner?.kind === "agent" && owner.id === control.agentId &&
+              (!owner.agentAttemptId || owner.agentAttemptId === binding.attemptId)) {
+            providerWaits.requireChoice(project, owner.id, state.id, state.assignmentGeneration, "TASK_TOKEN_BUDGET_REACHED");
+          }
+        }
         await agentAttemptControls!.interrupt({ tenantId: TENANT_ID, projectId: binding.projectId, agentId: control.agentId,
           agentAttemptId: control.agentAttemptId, expectedVersion: 1, idempotencyKey: `task-token-budget:${control.agentAttemptId}` });
         await recordDiagnostic(options.diagnostics, { severity: "warning", code: "TASK_TOKEN_BUDGET_REACHED", subsystem: "ledger",
@@ -1788,7 +1800,20 @@ export async function startSidecar(
   // A restart reconstructs durable attention globally, but only an authenticated
   // presentation activation may release work for a project in this process.
   const activatedProjects = new Map<string, number>();
-  // Local-only consent is loaded once per project. A late activation read must never undo a newer human decision.
+  // Read independent local consent again before each automatic handoff.
+  const takeoverStore = new ProjectToolApproval({ events, now, nextId: () => `event-${randomUUID()}`, purpose: "managerTakeover" });
+  const managerTakeover = {
+    read: (projectId: string) => takeoverStore.read(TENANT_ID, projectId),
+    async set(projectId: string, subjectId: string, command: Parameters<ProjectToolApproval["set"]>[3]) {
+      const result = await takeoverStore.set(TENANT_ID, projectId, subjectId, command);
+      projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } });
+      return result;
+    },
+  };
+  // Never infer takeover consent from tool permissions, One shot, or the passage of time.
+  const automaticManagerId = async (project: RegisteredProject, items: ProjectJiraProjection["items"]) =>
+    items.some(item => item.takeover) && (await managerTakeover.read(project.id).catch(() => undefined))?.enabled
+      ? project.team.manager?.id : undefined;
   const approvalStore = new ProjectToolApproval({ events, now, nextId: () => `event-${randomUUID()}` });
   type Approval = Awaited<ReturnType<typeof approvalStore.read>>;
   const approvalState = new Map<string, Approval>();
@@ -1837,7 +1862,7 @@ export async function startSidecar(
   const projectActivationRuns = new Map<string, Promise<void>>();
   // ADR-373: why a requested project has not started and when Orchestra tries again; cleared once it starts.
   const projectActivationFailures = new Map<string, { readonly revision: number; readonly reasonCode: string;
-    readonly failedAt: string; readonly attempts: number; readonly retryAt: string }>();
+    readonly failedAt: string; readonly attempts: number; readonly retryAt?: string }>();
   const agentTaskContextReceipts = new AgentTaskContextReceiptService({
     events,
     diagnostic: (event) => recordDiagnostic(options.diagnostics, event),
@@ -2349,12 +2374,13 @@ export async function startSidecar(
           );
           enforceTaskTokenBudget(observation.binding);
         },
-        providerBindingReady: (providerProfileId, runtimeKind, options) =>
-          providerAccounts.executionBindingReady(
-            { providerProfileId, runtimeKind },
-            { tenantId: TENANT_ID, subjectId: SUBJECT_ID },
-            options,
-          ),
+        providerBindingReady: async (providerProfileId, runtimeKind, options) => {
+          const input = { providerProfileId, runtimeKind };
+          const authority = { tenantId: TENANT_ID, subjectId: SUBJECT_ID };
+          const ready = await providerAccounts.executionBindingReady(input, authority, options);
+          if (!ready && providerAccounts.signInRequired(input, authority)) throw new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED");
+          return ready;
+        },
         customModelBinding: (profileId, modelId) => providerAccounts.customModelBinding(profileId, modelId, { tenantId: TENANT_ID, subjectId: SUBJECT_ID }),
         providerCredentialBinding: (providerProfileId, runtimeKind) =>
           providerAccounts.executionCredentialBinding(
@@ -2591,6 +2617,9 @@ export async function startSidecar(
     const loadByProfile = activeTasksByProfile(jira.items);
     return attention.workActivationFailures.map(failure => {
       const state = workStates.get(failure.workItemId);
+      if (state && providerWaits.decision({ id: state.projectId, team }, state)) {
+        return { ...failure, recovery: { next: "human" as const } };
+      }
       return state === undefined || state.lifecycle !== "IN_PROGRESS" ? failure : { ...failure, recovery: taskRecoveryStep({
         team, task: state, retries: managerTaskRetriesWithoutSubmission(state), takeovers: managerTaskTakeoversWithoutSubmission(state),
         restarts: agentRestarts(state, workItemId => workStates.get(workItemId)), limits: recoveryLimits, activeTasks: loadByProfile }) };
@@ -3344,6 +3373,7 @@ export async function startSidecar(
   /** Prefer an actively responding turn over readiness observations while retaining per-agent readiness details. */
   const managerCommunicationProjection = (
     projectId: string,
+    pendingFailures?: readonly ManagerTurnFailure[],
   ): AgentActivityProjectionInput["managerCommunication"] => {
     const activity = managerTurnOwner.activity(projectId);
     const readiness = managerTurns?.observeReadiness?.(projectId);
@@ -3351,8 +3381,9 @@ export async function startSidecar(
     const startFailure = projectActivationFailures.get(projectId);
     if (activity === undefined && startFailure !== undefined && activatedProjects.get(projectId) !== startFailure.revision) {
       return { ...(readiness ?? {}), state: "failed", observedAt: startFailure.failedAt,
-        reasonCode: readiness?.state === "failed" && readiness.reasonCode !== undefined ? readiness.reasonCode : startFailure.reasonCode,
-        retryAt: startFailure.retryAt };
+        reasonCode: requiresProviderSignIn(startFailure.reasonCode) ? startFailure.reasonCode
+          : readiness?.state === "failed" && readiness.reasonCode !== undefined ? readiness.reasonCode : startFailure.reasonCode,
+        ...(startFailure.retryAt ? { retryAt: startFailure.retryAt } : {}) };
     }
     if (activity !== undefined) {
       return {
@@ -3363,6 +3394,14 @@ export async function startSidecar(
           ? {}
           : { agents: readiness.agents.map((agent) => ({ ...agent })) }),
       };
+    }
+    // A ready chat session does not clear a sign-in hold on a background Manager turn.
+    const login = pendingFailures?.findLast(failure => requiresProviderSignIn(failure.reasonCode));
+    if (login && readiness?.state !== "failed") {
+      const hold = { state: "failed" as const, observedAt: login.failedAt, reasonCode: login.reasonCode };
+      return { ...hold, ...(readiness?.agents === undefined ? {} : {
+        agents: readiness.agents.map(agent => agent.role === "manager" ? { ...agent, ...hold } : agent),
+      }) };
     }
     return readiness === undefined ? undefined : { ...readiness };
   };
@@ -5367,10 +5406,10 @@ export async function startSidecar(
         activate: (sourceId, activation) => queueManagerActivation({ project, sourceMessageId: sourceId, activation }),
         activationState: async state => {
           const execution = await managedTaskActivations.observation(TENANT_ID, project.id, state.id, state.assignmentGeneration);
+          if (providerWaits.decision(project, state)) return "other";
           if (execution?.status === "failed") {
-            // A provider wait has a terminal failure receipt but belongs to
-            // saved-work recovery, even after the deadline. Never start it anew.
-            if (executionFailureProviderResetAt(execution["failure"] as ExecutionFailure | undefined) ||
+            // Only the user resumes a Task stopped for sign-in or a usage decision.
+            if (executionHoldKind((execution["failure"] as ExecutionFailure | undefined)?.cause) ||
                 providerWaits.resetAt(project, state)) return "other";
             // The process may have stopped after saving the failure but before attention.
             const receipt = await managerAttention.read({ tenantId: TENANT_ID, projectId: project.id,
@@ -5547,6 +5586,9 @@ export async function startSidecar(
     const scope = { tenantId: TENANT_ID, projectId: project.id, taskId: state.id };
     const budget = await taskTokenBudget.grant(scope, { subjectId: input.subjectId, correlationId: input.correlationId,
       idempotencyKey: input.idempotencyKey, tokens: input.tokens });
+    // The grant is durable even if continuation later fails preflight. Restore
+    // ordinary recovery controls without requiring a second grant.
+    if (!budget.reached) providerWaits.clearTaskBudget(project, state);
     const running = agentAttemptControls?.observeActiveAttempts(project.id).some(control => control.workItemId === state.id) === true;
     if (running) return { resume: "running" };
     const contract = state.executionContract;
@@ -5626,6 +5668,7 @@ export async function startSidecar(
   };
   const managerMcpController = managerJiraCommands === undefined ? undefined : new ManagerMcpController({
     providerResetAt: (project, state) => providerWaits.resetAt(project, state),
+    usageLimit: (project, state) => providerWaits.decision(project, state),
     digest: preimage => createHash("sha256").update(preimage).digest("hex"),
     limits,
     readWarning: async event => {
@@ -7297,7 +7340,7 @@ export async function startSidecar(
       const decisionFeedback = MANAGER_DECISION_FEEDBACK_CODES.has(reasonCode);
       const executionFailure: ExecutionFailure = executionFailureOf(error) ?? { version: 1, cause: reasonCode,
         stage: decisionFeedback ? "reporting" : "execution", effect: decisionFeedback ? "completed" : "uncertain",
-        recovery: decisionFeedback ? "none" : "reconcile", identity: {} };
+        recovery: decisionFeedback || requiresProviderSignIn(reasonCode) ? "none" : "reconcile", identity: {} };
       // Failure attention must be durable before the human source is retired.
       // A failed replacement write leaves the original delivery recoverable.
       const settleFailedInput = () => (executionFailure.effect === "completed"
@@ -7725,13 +7768,14 @@ export async function startSidecar(
 
   type ManagerRetryResult = { retried: number; status: "completed" | "failed" | "nothingToRetry"; reasonCode?: string; failure?: ExecutionFailure };
   const managerRetryRuns = new Map<string, Promise<ManagerRetryResult>>();
+  type ResetInput = Parameters<NonNullable<import("../../transport/index.js").ProjectRegistryRouteDependencies["resetProject"]>>[1];
   /**
    * ADR-373: the human's Reset and retry. It stops the Agent's running turn, restarts each stuck Task (or the
    * Tasks the human names) as a fresh copy for a new subagent, and wakes the Agent with a note of what was
    * reset. The human's own authority restarts the Tasks; Orchestra chooses nothing beyond what counts as
    * stuck.
    */
-  const performProjectReset = async (projectId: string, input: { readonly idempotencyKey: string; readonly workItemIds?: readonly string[] }):
+  const performProjectReset = async (projectId: string, input: ResetInput):
     Promise<ProjectResetResult> => {
     const project = (await loadRegistry()).projects.find(({ id }) => id === projectId);
     if (project === undefined) throw new Error("PROJECT_REGISTRY_SCOPE_MISSING");
@@ -7740,6 +7784,44 @@ export async function startSidecar(
       throw Object.assign(new Error("PROJECT_RESET_UNAVAILABLE"), { statusCode: 409, orchestraReasonCode: "PROJECT_RESET_UNAVAILABLE" });
     }
     const resetId = `project-reset:${createHash("sha256").update(`${projectId}\0${input.idempotencyKey}`).digest("hex").slice(0, 32)}`;
+    // Resume after login or quota recovery keeps the exact assignment's saved work. Never
+    // enter the reset path below that stops turns or creates a replacement.
+    if (input.providerRetry) {
+      const { expectedVersion, expectedAgentId } = input.providerRetry;
+      const workItemId = input.workItemIds![0]!;
+      const sourceId = `human-provider-retry:${resetId}`;
+      const clientRef = "provider-retry";
+      const result = (reasonCode?: string): ProjectResetResult => ({
+        status: "reset", interruptedAgentTurns: 0, agentRecovery: false,
+        restarted: reasonCode ? [] : [{ workItemId, replacementId: workItemId }], failed: reasonCode ? [{ workItemId, reasonCode }] : [],
+      });
+      const prior = (await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId }))
+        .find(entry => entry.sourceId === sourceId && entry.clientRef === clientRef);
+      if (prior) return result(prior.workItemId === workItemId && prior.expectedVersion === expectedVersion && prior.status === "committed"
+        ? undefined : "TASK_RETRY_NOT_CURRENT");
+      const current = async () => {
+        const state = await interruptedWorkItems.read(workItemId, humanJiraAuthority(project, sourceId));
+        const owner = state?.assignments.findLast(a => a.active)?.owner;
+        const decision = state && providerWaits.decision(project, state);
+        return state?.projectId === projectId && state.version === expectedVersion && owner?.kind === "agent" &&
+          owner.id === expectedAgentId && (decision?.signInRequired || decision?.usageLimit === "provider") &&
+          !taskTurnRunning(projectId, workItemId) && !subagentTurnSlots.observe(projectId).queued.includes(workItemId) &&
+          !taskActivationOwner.active(projectId, workItemId, expectedVersion) ? state : undefined;
+      };
+      const state = await current();
+      const contract = state?.executionContract;
+      if (!state || !contract || contract.remoteExecution) return result("TASK_RETRY_NOT_CURRENT");
+      try { await prepareTaskRetry(project, state); }
+      catch (error) { return result(safeReasonCode(error)); }
+      if (!await current()) return result("TASK_RETRY_NOT_CURRENT");
+      const [receipt] = await applyManagerJiraActions(project, sourceId, [{ ...contract, clientRef, action: "handover",
+        workItemId, expectedVersion, agentId: expectedAgentId, kind: state.kind, taskAction: contract.action,
+        reason: providerWaits.decision(project, state)?.signInRequired
+          ? "The human requested continuation with the current owner after signing in."
+          : "The human requested a retry with the current owner after a provider usage limit." } as unknown as ManagerJiraAction],
+      "human", undefined, { keepCompletionPolicy: true, responsibilityAssignmentId: `responsibility:${sourceId}` });
+      return result(receipt?.status === "committed" ? undefined : receipt?.reasonCode ?? "TASK_RETRY_NOT_CURRENT");
+    }
     const humanAuthority = { tenantId: TENANT_ID, projectId, actorId: SUBJECT_ID, actorKind: "human" as const,
       correlationId: `correlation:${resetId}`, classification: ["internal"] };
     const roomId = projectRoomChannelId(TENANT_ID, projectId);
@@ -7776,7 +7858,7 @@ export async function startSidecar(
         .catch(() => undefined);
     }
     const targets = finished ? [] : states.filter(state => state.projectId === projectId && !handled.has(state.id) &&
-      (named === undefined ? TaskRestartService.stuck(state, read) : named.has(state.id)));
+      (named === undefined ? !providerWaits.decision(project, state) && TaskRestartService.stuck(state, read) : named.has(state.id)));
     // Every target's turn is asked to stop at once and waited for once, so a reset of many Tasks waits one bound, not one each.
     // A Task whose turn still runs after it is refused by its restart (TASK_RESTART_TURN_STOPPING) and named in the note.
     await Promise.all(targets.map(state => interruptTaskTurns(projectId, state.id, `reset-stop:${resetId}`)));
@@ -7798,7 +7880,7 @@ export async function startSidecar(
       if (named === undefined) {
         const dependencies = new Map(await Promise.all(state.links.filter(link => link.kind === "depends_on" && link.hard)
           .map(async link => [link.targetId, await interruptedWorkItems.read(link.targetId, authority)] as const)));
-        if (!TaskRestartService.stuck(state, workItemId => dependencies.get(workItemId))) continue;
+        if (providerWaits.decision(project, state) || !TaskRestartService.stuck(state, workItemId => dependencies.get(workItemId))) continue;
       }
       const owner = state.assignments.findLast(assignment => assignment.owner.kind === "agent")?.owner;
       const refusal = TaskRestartService.refusal(state);
@@ -7852,7 +7934,7 @@ export async function startSidecar(
   };
   const projectResetRuns = new Map<string, { readonly idempotencyKey: string; readonly run: Promise<ProjectResetResult> }>();
   /** Resets of one project run one after another, so two never restart the same Task; the same request sent again joins its run. */
-  const resetProject = (projectId: string, input: { readonly idempotencyKey: string; readonly workItemIds?: readonly string[] }): Promise<ProjectResetResult> => {
+  const resetProject = (projectId: string, input: ResetInput): Promise<ProjectResetResult> => {
     const latest = projectResetRuns.get(projectId);
     if (latest?.idempotencyKey === input.idempotencyKey) return latest.run;
     const run = (latest?.run.catch(() => undefined) ?? Promise.resolve()).then(() => performProjectReset(projectId, input));
@@ -7905,8 +7987,10 @@ export async function startSidecar(
         const readiness = options.codingAgentReadiness;
         // An explicit retry joins selected runtime startup; it never refreshes the catalog.
         if (readiness.ensureReady !== undefined) await readiness.ensureReady(managerRuntimeKind);
-        else if (readiness.snapshot().find(value => value.runtimeKind === managerRuntimeKind)?.state !== "available") {
-          return { retried: 0, status: "failed", reasonCode: "PROJECT_MANAGER_RUNTIME_NOT_READY" };
+        else {
+          const state = readiness.snapshot().find(value => value.runtimeKind === managerRuntimeKind)?.state;
+          if (state !== "available") return { retried: 0, status: "failed",
+            reasonCode: state === "loginRequired" ? "PROJECT_RUNTIME_NOT_AUTHENTICATED" : "PROJECT_MANAGER_RUNTIME_NOT_READY" };
         }
       }
       const latest = (await loadRegistry()).projects.find(value => value.id === projectId);
@@ -7958,8 +8042,10 @@ export async function startSidecar(
     if (current === undefined) throw new Error("PROJECT_REGISTRY_MISSING");
     for (const project of current.projects) {
       if (requestedProjectActivations.has(project.id) && activatedProjects.get(project.id) !== project.revision &&
-          [project.team.manager, ...project.team.consultants].some((agent) =>
-            agent !== undefined && ManagerRuntimeReadinessTransitions.matches(routes, agent))) {
+          // An unrelated provider waking must not poll the signed-out Manager.
+          (requiresProviderSignIn(projectActivationFailures.get(project.id)?.reasonCode)
+            ? [project.team.manager] : [project.team.manager, ...project.team.consultants]).some((agent) =>
+              agent !== undefined && ManagerRuntimeReadinessTransitions.matches(routes, agent))) {
         await activateProject(project.id, { managerFailureAfterTeamChange: true });
         continue;
       }
@@ -8133,7 +8219,7 @@ export async function startSidecar(
           state.waitKind !== "NONE" || state.reconciliationRequired) continue;
       const activation = await managedTaskActivations.observation(TENANT_ID, project.id, state.id, state.assignmentGeneration);
       if (activation) observations.set(state.id, activation);
-      if (activation?.status !== "failed" || executionFailureProviderResetAt(activation["failure"] as ExecutionFailure | undefined)) continue;
+      if (activation?.status !== "failed" || executionHoldKind((activation["failure"] as ExecutionFailure | undefined)?.cause)) continue;
       const deliveries = attentionStates.filter(attention => attention.sourceKind === "reconciliation" &&
         attention.workActivationFailure?.workItemId === state.id && attention.workActivationFailure.workItemVersion === state.version)
         .sort((left, right) => left.recordedAt.localeCompare(right.recordedAt));
@@ -8489,6 +8575,7 @@ export async function startSidecar(
   // ADR-257: retained consultant attempts are resumed by one coordinator; this root binds its ports.
   const taskRecovery = new TaskRecoveryCoordinator({
     providerWaits,
+    taskBudgetReached: async (projectId, taskId) => (await taskTokenBudget.status({ tenantId: TENANT_ID, projectId, taskId })).reached,
     recoveryChannel: async projectId => await collaboration.readChannel(projectRoomChannelId(TENANT_ID, projectId), {
       tenantId: TENANT_ID, projectId, actorId: SUBJECT_ID, actorKind: "human",
       correlationId: `correlation:provider-reset:${projectId}`, classification: ["internal"],
@@ -8654,10 +8741,9 @@ export async function startSidecar(
     reason: safeReasonCode,
   });
 
-  /**
-   * ADR-373: a requested project whose start failed tries again on its own, after 30 seconds, then 1, 2 and
-   * every 5 minutes, while it is still the requested revision. The reason and the next try are projected.
-   */
+  /** Transient start failures keep the existing backoff. A confirmed sign-in
+   * failure has no timer. The user's next sign-in, team change or explicit
+   * retry can recheck admission for this requested project revision. */
   const scheduleProjectActivationRetry = (projectId: string, revision: number, reasonCode: string,
     recovery: { readonly managerFailureAfterTeamChange?: boolean }): { readonly attempts: number; readonly delayMs: number } | undefined => {
     if (closing || requestedProjectActivations.get(projectId) !== revision || activatedProjects.get(projectId) === revision) return undefined;
@@ -8665,6 +8751,11 @@ export async function startSidecar(
     const attempts = (prior?.revision === revision ? prior.attempts : 0) + 1;
     const delayMs = PROJECT_ACTIVATION_RETRY_DELAYS_MS[Math.min(attempts, PROJECT_ACTIVATION_RETRY_DELAYS_MS.length) - 1]!;
     const failedAt = (options.projectActivationRetryTiming?.now ?? now)();
+    if (requiresProviderSignIn(reasonCode)) {
+      projectActivationFailures.set(projectId, { revision, reasonCode, failedAt, attempts: 0 });
+      projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } });
+      return undefined;
+    }
     const retryAt = new Date(Date.parse(failedAt) + delayMs).toISOString();
     projectActivationFailures.set(projectId, { revision, reasonCode, failedAt, attempts, retryAt });
     projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } });
@@ -8907,7 +8998,8 @@ export async function startSidecar(
     })();
     projectActivationRuns.set(projectId, activation);
     void activation.catch(async (error: unknown) => {
-      const retry = scheduleProjectActivationRetry(projectId, project.revision, safeReasonCode(error), recovery);
+      const reasonCode = executionFailureOf(error)?.cause ?? safeReasonCode(error);
+      const retry = scheduleProjectActivationRetry(projectId, project.revision, reasonCode, recovery);
       await recordDiagnostic(options.diagnostics, {
         severity: "error",
         code: "PROJECT_ROSTER_RUNTIME_PREPARATION_FAILED",
@@ -8916,8 +9008,8 @@ export async function startSidecar(
         projectId,
         operationId: `project-roster-runtime:${projectId}`,
         correlationId: `correlation:project-roster-runtime:${projectId}`,
-        reasonCode: safeReasonCode(error),
-        retryable: true,
+        reasonCode,
+        retryable: retry !== undefined,
         durationMs: timing.elapsed(),
         counters: { ...timing.counters, ...(retry === undefined ? {} :
           { activationAttempt: retry.attempts, retryAfterSeconds: retry.delayMs / 1000 }) },
@@ -9639,6 +9731,17 @@ export async function startSidecar(
   };
   // ADR-319: the human's answer to a takeover request is posted as their message and wakes the Agent once.
   const taskTakeoverDecisions = createTaskTakeoverDecisions({
+    automaticAllowed: async (project, state, quota) => {
+      const current = (await loadRegistry()).projects.find(item => item.id === project.id);
+      const manager = current?.team.manager;
+      const owner = state.assignments.findLast(a => a.active)?.owner;
+      if (!current || !manager || current.revision !== project.revision || manager.id !== project.team.manager?.id ||
+          owner?.kind !== "agent" || state.executionContract?.humanDirection || closing ||
+          activatedProjects.get(project.id) !== current.revision || taskTurnRunning(project.id, state.id) ||
+          await executionControl.paused(project.id, manager.id) || await executionControl.paused(project.id, owner.id) ||
+          (quota ? !providerWaits.eligibleForManager(current, state) : taskTakeoverRequest(state)?.profileId !== manager.id)) return false;
+      return (await managerTakeover.read(project.id)).enabled;
+    },
     read: (project, workItemId, sourceId) => interruptedWorkItems.read(workItemId, humanJiraAuthority(project, sourceId)),
     receipts: async (project, sourceId) => (await managerAttention.recentCommandReceipts({ tenantId: TENANT_ID, projectId: project.id }))
       .filter(receipt => (sourceId === undefined || receipt.sourceId === sourceId) && receipt.decisionAuthority === "human"),
@@ -9652,7 +9755,7 @@ export async function startSidecar(
         commandFingerprint: createHash("sha256").update(JSON.stringify(command)).digest("hex") }, authority);
       if (kept.status !== "completed") await managerHierarchyJournal.complete(sourceId, authority);
     },
-    prepare: prepareTaskRetryState,
+    prepare: (project, state, targetAgentId) => prepareTaskRetryState(project, state, undefined, targetAgentId),
     recover: async (project, receipt) => {
       if (closing || activatedProjects.get(project.id) !== project.revision || receipt.action !== "handover" || !managerJiraCommands || !project.team.manager) return;
       const authority = humanJiraAuthority(project, receipt.sourceId);
@@ -9908,6 +10011,7 @@ export async function startSidecar(
         `${project.id}\0${project.revision}\0${failure.attentionSourceId}`))
       .flatMap(failure => [failure.attentionSourceId, failure.sourceMessageId]));
     const pendingProgress: NonNullable<AgentActivityProjectionInput["pendingProgress"]>[number][] = [];
+    const usageLimits = new Map<string, NonNullable<ReturnType<typeof providerWaits.decision>>>();
     if (project.team.manager !== undefined && recoveringSources.size > 0) {
       pendingProgress.push({ agentId: project.team.manager.id, state: "recovering" });
     }
@@ -9917,6 +10021,8 @@ export async function startSidecar(
           runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id)) continue;
       const failure = managerAttentionProjection.workActivationFailures.findLast(failed => failed.workItemId === state.id &&
         failed.workItemVersion === state.version && failed.agentId === owner.id);
+      const limit = providerWaits.decision(project, state);
+      if (limit) { usageLimits.set(state.id, limit); continue; }
       const providerResetAt = providerWaits.resetAt(project, state);
       if (providerResetAt) {
         pendingProgress.push({ agentId: owner.id, workItemId: state.id, state: "recovering", providerResetAt });
@@ -9933,7 +10039,7 @@ export async function startSidecar(
     const pendingTaskIds = new Set(pendingProgress.flatMap(progress => progress.workItemId === undefined ? [] : [progress.workItemId]));
     const taskRetries = new Map(jiraSources.flatMap(({ state }) => {
       if (closing || activatedProjects.get(project.id) !== project.revision || !workExecutor?.prepareRetry || runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id) ||
-          pendingTaskIds.has(state.id)) return [];
+          pendingTaskIds.has(state.id) || usageLimits.has(state.id)) return [];
       const capability = humanTaskRetryCapability(state, retryObservations.get(`${state.id}:${state.assignmentGeneration}`));
       return capability === undefined ? [] : [[state.id, capability] as const];
     }));
@@ -9950,7 +10056,8 @@ export async function startSidecar(
       const activation = await managedTaskActivations.observation(TENANT_ID, projectId, state.id, state.assignmentGeneration).catch(() => undefined);
       return activation?.status === "failed" ? [state.id] : [];
     }))).flat());
-    return { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou };
+    for (const id of usageLimits.keys()) recoveryNeedsYou.add(id);
+    return { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou, usageLimits };
   };
   // Both the project and the decision inbox use the same untimed hint. Only read
   // pinned ledger metadata for an idle plan. Never open Task Output on these paths.
@@ -9981,7 +10088,8 @@ export async function startSidecar(
       projectId: project.id, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:human-wait:${project.id}`,
       classification: ["internal"] });
     const questions = projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id);
-    const waits = projectHumanWaits({ plan, items: jira.items, questions, journeyMode: latestJourneyMode(channel?.messages ?? []),
+    const waits = projectHumanWaits({ plan, items: jira.items, questions, automaticManagerId: await automaticManagerId(project, jira.items),
+      journeyMode: latestJourneyMode(channel?.messages ?? []),
       stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) });
     return { page, plan, jira, jiraSources, questions, waits, activeSince: projectActiveSince.get(project.id) };
   };
@@ -9993,9 +10101,18 @@ export async function startSidecar(
         ? projectHumanWaits({ plan, items: [], questions: [], journeyMode: await readPhaseMode(project.id) }) : [];
       return { ...(plan === undefined ? {} : { plan }), waits, taskVersions: new Map<string, number>() };
     }
-    const { plan, waits, activeSince, jira } = await readWaitState(project, readSnapshotEvents);
-    return { ...(plan === undefined ? {} : { plan }), waits, ...(activeSince === undefined ? {} : { activeSince }),
-      taskVersions: new Map(jira.items.filter((item) => item.takeover !== undefined).map((item) => [item.id, item.version] as const)) };
+    const { plan, waits, activeSince, jira, jiraSources } = await readWaitState(project, readSnapshotEvents);
+    const taskVersions = new Map(jira.items.filter(item => item.takeover !== undefined).map(item => [item.id, item.version]));
+    // Reuse the existing serialized decision queue and exact Task version. No
+    // additional timer, and never start a model from a read of the project view.
+    const stopped = jiraSources.filter(({ state }) => providerWaits.eligibleForManager(project, state));
+    if (stopped.length && (await managerTakeover.read(project.id).catch(() => undefined))?.enabled) {
+      for (const { state } of stopped) {
+        taskVersions.set(state.id, state.version);
+        waits.push({ kind: "takeover", id: state.id, since: now(), immediate: true });
+      }
+    }
+    return { ...(plan === undefined ? {} : { plan }), waits, ...(activeSince === undefined ? {} : { activeSince }), taskVersions };
   };
   // ADR-337: after the human's wait, the Agent's proposal goes ahead through the same decision paths as the human's answers.
   const humanWaitDefaults = createHumanWaitDefaults({
@@ -10006,7 +10123,8 @@ export async function startSidecar(
     approveStage: (project, input) => projectPlanDecisions.decideStage(project, { ...input, decision: "approve" }),
     acceptProposal: (project, input) => projectPlanDecisions.decideProposal(project, { ...input, decision: "accept" }),
     closeTask: (project, input) => projectPlanDecisions.completeTaskByDefault(project, input),
-    allowTakeover: (project, input) => taskTakeoverDecisions.decide(project, { ...input, decision: "allow" }),
+    allowTakeover: (project, { providerQuota, ...input }) =>
+      taskTakeoverDecisions.decide(project, { ...input, decision: providerQuota ? "agent" : "allow" }),
     answerQuestion: (project, input) => agentQuestionAnswers.answer(project, { questionId: input.questionId,
       answer: { kind: "default", minutes: input.byDefault.minutes }, idempotencyKey: input.idempotencyKey }),
     trace: (event) => void recordDiagnostic(options.diagnostics, { subsystem: "collaboration", ...event }),
@@ -10457,7 +10575,7 @@ export async function startSidecar(
     // Acceptance previews recheck current authority/policy; do not cache authorization.
     const requirementReview = !requestedViews.has("review") ? undefined : await projectRequirementReview(project, page.events);
     const planReview = !requestedViews.has("review") ? undefined : await projectPlanReview(project, page.events);
-    const managerCommunication = managerCommunicationProjection(projectId);
+    const managerCommunication = managerCommunicationProjection(projectId, managerTurnFailures);
     // ADR-375/UI-106: optional custody metadata must not prevent an authorized
     // project from opening. Retry this uncached read on every snapshot; retain
     // authority refusals, unknown failures and final projection validation.
@@ -10545,7 +10663,7 @@ export async function startSidecar(
       }));
     }
     const recovery = startupRecovery.observe(projectId);
-    const { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou } = await projectRecoveryView(
+    const { reviewGroups, pendingProgress, taskRetries, recoveryNeedsYou, usageLimits } = await projectRecoveryView(
       project, jira, jiraSources, page.events, managerAttentionProjection, activeAttemptControls, queuedTaskIds);
     // ADR-352: while a phase waits for review, its card shows what the phase spent and a forecast
     // for the phase approving starts. Usage is read only then, and a failed read leaves it out.
@@ -10606,7 +10724,7 @@ export async function startSidecar(
             ...((deadlines) => deadlines.length === 0 ? {} : { humanWaitDefaults: deadlines.map(({ kind, id, decidesAt, immediate }) =>
               ({ kind, id, decidesAt, ...(immediate ? { immediate: true } : {}) })) })(
               humanWaitDeadlines(projectHumanWaits({ plan: latestProjectPlan(page.events, projectId), items: jira.items,
-                journeyMode,
+                journeyMode, automaticManagerId: await automaticManagerId(project, jira.items),
                 questions, stateSince }), limits.value("humanWaitMinutes"),
                 projectActiveSince.get(projectId))),
             // ADR-311/312: Plan mode draws the shared plan beside its Tasks. Without one, it opens on the
@@ -10618,7 +10736,7 @@ export async function startSidecar(
             workHierarchy: JSON.parse(JSON.stringify(((plan, diagrams, designs) => ({ ...jira,
               ...(historyViews === undefined ? {} : { closedTaskCount: lazyWork.closedTaskCount }),
               truncated: jira.truncated || lazyWork.omittedTasks > 0,
-              items: lazyWork.items.map(item => recoveryNeedsYou.has(item.id) ? { ...item, recovery: "needsYou" as const } : item),
+              items: lazyWork.items.map(item => recoveryNeedsYou.has(item.id) ? { ...item, recovery: "needsYou" as const, ...usageLimits.get(item.id) } : item),
               ...(plan === undefined ? { blankPlan: projectWorkPlan(blankProjectPlan(projectId), jira, project.team.manager?.id) } : { plan }),
               playbooks: projectPlaybookCatalog(), ...(diagrams.length === 0 ? {} : { diagrams }), ...(designs.length === 0 ? {} : { designs }),
               flow: projectWorkFlow({ plan: currentPlan, diagrams, designs }) }))(
@@ -10654,7 +10772,7 @@ export async function startSidecar(
               stateSince,
               slotProgress,
               paused: executionControl.projectedPause(project.id, page.events),
-              recoveryNeedsYou,
+              recoveryNeedsYou, usageLimits,
               managerReviews: new Set(reviewGroups.length === 0 ? [] : managerReviewWorkItemIds(reviewGroups, jira.items)),
               pendingProgress,
               taskRetries,
@@ -11201,6 +11319,7 @@ export async function startSidecar(
             agentName: (id = project.team.manager?.id) => id ? teamAgentName(project.team, id) : undefined,
           });
         },
+        managerTakeover,
         ...(toolPermissions ? { projectApproval } : {}),
         async authorize(subject, projectId) {
           return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);
@@ -11330,7 +11449,16 @@ export async function startSidecar(
           const page = await readSnapshotEvents({ projectId });
           const source = projectJiraSources(page.events).find(({ state }) => state.projectId === projectId && state.id === workItemId);
           const item = source === undefined ? undefined : projectJira([source], { asOfPosition: page.nextAfter ?? "0", asOf: now() }).items[0];
-          return item === undefined ? undefined : projectTaskDetail(item, workItemId).item;
+          if (!item || !source) return undefined;
+          // A detail read must retain the same choice as Work and Chat. Closed
+          // Tasks need no team lookup, and active attempts still own their turn.
+          if (source.state.lifecycle === "IN_PROGRESS" && !taskTurnRunning(projectId, workItemId) &&
+              !subagentTurnSlots.observe(projectId).queued.includes(workItemId)) {
+            const project = (await loadRegistry()).projects.find(entry => entry.id === projectId);
+            const limit = project && providerWaits.decision(project, source.state);
+            if (limit) return projectTaskDetail({ ...item, recovery: "needsYou", ...limit }, workItemId).item;
+          }
+          return projectTaskDetail(item, workItemId).item;
         },
         async authorize(subject, projectId) {
           return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);

@@ -9,6 +9,7 @@ import { PhaseReviewAccess } from "../phase-review-access.js";
 import { OpenAssetReview } from "../CanvasModePanes.js";
 import { waitsOnHuman } from "../CanvasChat.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
+import { OpenProviderSettings } from "../ProviderSignIn.js";
 import { JourneyOverview } from "../JourneyOverview.js";
 import { changeModeWords } from "../journey-requests.js";
 import type { ProjectJourneyInput } from "../use-project-journey.js";
@@ -48,7 +49,7 @@ function project(revision = 2, execution: AgentActivityTask["execution"] = "runn
   };
 }
 
-function mount(input: ProjectJourneyInput) {
+function mount(input: ProjectJourneyInput, openProvider?: (agentId?: string) => void) {
   const props: Props = {
     input, mode: "oneShot", projectKind: "game", progress: undefined, busy: false,
     switching: false, error: undefined, onMode: vi.fn(), onOpen: vi.fn(), onPause: vi.fn(),
@@ -56,7 +57,7 @@ function mount(input: ProjectJourneyInput) {
   };
   const render = async (changes: Partial<Props>) => {
     Object.assign(props, changes);
-    await act(async () => root.render(<JourneyOverview {...props} />));
+    await act(async () => root.render(<OpenProviderSettings.Provider value={openProvider}><JourneyOverview {...props} /></OpenProviderSettings.Provider>));
   };
   return { props, render };
 }
@@ -258,6 +259,56 @@ export async function verifyJourneyOverview(): Promise<void> {
     }
     await render({ input: project(2, "running", { resuming: true }) });
     expect(canvas()).toBeNull();
+  }, fixtures);
+
+  await assertUICase("UI-157: One shot asks before retrying at a usage limit and takes grants to the exact Task", async () => {
+    const resetProject = vi.fn().mockResolvedValue(true);
+    const decideTaskTakeover = vi.fn().mockResolvedValue(true);
+    const onOpenTask = vi.fn();
+    const base = project();
+    const entry = base.projection.agentActivity!.agents[0]!;
+    const item = { ...entry.tasks[0]!, assignedTo: { kind: "agent", id: "a" }, version: 3, agentTakeover: true, recovery: "needsYou" };
+    const at = new Date(Date.now() + 90_000).toISOString();
+    const scenario = (usageLimit: "task" | "provider", version = 3): ProjectJourneyInput => ({
+      ...base, onOpenTask, commands: { ...base.commands, resetProject, decideTaskTakeover },
+      projection: { ...base.projection,
+        workHierarchy: { ...base.projection.workHierarchy, items: [{ ...item, usageLimit, version, providerResetAt: at }] },
+        agentActivity: { ...base.projection.agentActivity, agents: [{ ...entry, status: "attention", tasks: [
+          { ...entry.tasks[0], execution: undefined, executionPhase: "needsYou", usageLimit, providerResetAt: at },
+        ] }] },
+      } as never,
+    });
+    const openProvider = vi.fn();
+    const { render, props } = mount(scenario("provider"), openProvider);
+    await render({});
+    expect(container.textContent).toContain("Needs your attention");
+    expect(container.textContent).toContain("Provider reset");
+    expect(container.querySelector(".journey-overview__reset")).toBeNull();
+    expect(container.textContent).not.toMatch(/Auto-approval|Automatic resume|Waiting to resume/);
+    expect(resetProject).not.toHaveBeenCalled();
+    expect(decideTaskTakeover).not.toHaveBeenCalled();
+    await click("Retry with Pixel");
+    expect(resetProject).toHaveBeenCalledWith({ taskIds: ["t"], providerRetry: { expectedVersion: 3, expectedAgentId: "a" } });
+    await render({ input: scenario("provider", 4) });
+    await click("Let the Agent take over");
+    expect(decideTaskTakeover).toHaveBeenCalledWith({ taskId: "t", decision: "agent", expectedVersion: 4 });
+    await render({ input: scenario("task", 5) });
+    expect(container.textContent).not.toMatch(/Retry with|Agent take over|Provider reset/);
+    await click("Review token usage");
+    expect(onOpenTask).toHaveBeenCalledWith(expect.objectContaining({ id: "t", version: 5 }));
+    expect(props.onOpen).not.toHaveBeenCalled();
+    const login = scenario("provider", 6);
+    await render({ input: { ...login, projection: { ...login.projection, workHierarchy: { ...login.projection.workHierarchy,
+      items: [{ ...item, signInRequired: true, version: 6 }] } } as never } });
+    expect(container.textContent).toContain("Sign-in required");
+    expect(container.textContent).not.toMatch(/Retry with|Agent take over|Provider reset/);
+    await click("Open sign-in settings");
+    expect(openProvider).toHaveBeenCalledWith("a");
+    expect(resetProject).toHaveBeenCalledTimes(1);
+    await click("Resume after sign-in");
+    expect(resetProject).toHaveBeenLastCalledWith({ taskIds: ["t"], providerRetry: { expectedVersion: 6, expectedAgentId: "a" } });
+    await render({ input: { ...scenario("provider"), unavailable: true } });
+    expect(container.textContent).not.toContain("Retry with");
   }, fixtures);
 
   await assertUICase("PM-125: only a live Manager turn can animate its tool history", async () => {

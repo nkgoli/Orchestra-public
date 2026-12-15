@@ -37,6 +37,26 @@ export class ToolPermissionsClient {
   async setProjectApproval(enabled: boolean, expectedVersion: number, signal: AbortSignal): Promise<ProjectToolApproval | "conflict"> {
     const url = new URL(this.#url);
     url.pathname += "/project-approval";
+    return this.#saveSetting(url, enabled, expectedVersion, signal);
+  }
+
+  /** Read only this project's Manager takeover choice. An unavailable service never implies consent. */
+  async managerTakeover(signal: AbortSignal): Promise<ProjectToolApproval> {
+    const response = await this.#fetch(new URL("manager-takeover", this.#url), {
+      signal, cache: "no-store", credentials: "omit", redirect: "error",
+      headers: { Accept: "application/json", "X-Orchestra-Session": this.#session },
+    });
+    if (!response.ok) throw new Error("MANAGER_TAKEOVER_UNAVAILABLE");
+    return parseProjectToolApproval(await response.json());
+  }
+
+  /** Save explicit takeover consent independently of the tool approval version and switch. */
+  setManagerTakeover(enabled: boolean, expectedVersion: number, signal: AbortSignal): Promise<ProjectToolApproval | "conflict"> {
+    return this.#saveSetting(new URL("manager-takeover", this.#url), enabled, expectedVersion, signal);
+  }
+
+  /** Each explicit choice has its own key. Reread a conflict before making another choice. */
+  async #saveSetting(url: URL, enabled: boolean, expectedVersion: number, signal: AbortSignal): Promise<ProjectToolApproval | "conflict"> {
     const response = await this.#fetch(url, { signal, method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-Orchestra-Session": this.#session,
         "Idempotency-Key": crypto.randomUUID() },

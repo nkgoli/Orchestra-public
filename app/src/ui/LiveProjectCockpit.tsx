@@ -1638,14 +1638,21 @@ export function LiveProjectCockpit({
     });
 
   /** ADR-373: the human's Reset and retry, reusing one key for the same reset until it is confirmed. */
-  const issueProjectReset = (request: import("../core/project-reset.js").ProjectResetRequest) => decide(
-    pendingProjectReset, JSON.stringify([projection.loadedProjectId, request]), "APP_PROJECT_COMMAND_FAILED",
-    "Orchestra could not reset the work. Retry will reconcile the same reset.",
-    async (idempotencyKey) => {
-      await recordCommandTrace(diagnostics, "APP_PROJECT_COMMAND_STARTED", idempotencyKey);
-      await new (await import("../client/human-decisions.js")).ProjectResetClient(bootstrap).reset(projection.loadedProjectId, request, idempotencyKey);
-      await recordCommandTrace(diagnostics, "APP_PROJECT_COMMAND_COMPLETED", idempotencyKey);
-    });
+  const issueProjectReset = async (request: import("../core/project-reset.js").ProjectResetRequest) => {
+    // Even a refused Task can return a recorded reset receipt. Reconcile that
+    // receipt normally, but keep the failed Task's recovery choices available.
+    let accepted = false;
+    const confirmed = await decide(
+      pendingProjectReset, JSON.stringify([projection.loadedProjectId, request]), "APP_PROJECT_COMMAND_FAILED",
+      "Orchestra could not reset the work. Retry will reconcile the same reset.",
+      async (idempotencyKey) => {
+        await recordCommandTrace(diagnostics, "APP_PROJECT_COMMAND_STARTED", idempotencyKey);
+        const result = await new (await import("../client/human-decisions.js")).ProjectResetClient(bootstrap).reset(projection.loadedProjectId, request, idempotencyKey);
+        accepted = !request.taskIds || (result.failed === 0 && result.restarted === request.taskIds.length);
+        await recordCommandTrace(diagnostics, "APP_PROJECT_COMMAND_COMPLETED", idempotencyKey);
+      });
+    return confirmed && accepted;
+  };
 
   /** Update browser history only for a route admitted by the shared route parser. */
   const navigate = (route: string): void => {

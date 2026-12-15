@@ -58,13 +58,29 @@ type DisplayTask = AgentActivityTask & { readonly providerLabel?: string };
 
 /** Identify a provider only for the projected wait, without copying ordinary Task entries. */
 export function withProviderLabel(task: AgentActivityTask, agent: WorkspaceAgentBinding): DisplayTask {
-  return task.providerResetAt && agent?.runtimeKind ? { ...task, providerLabel: PROVIDER_NAMES[agent.runtimeKind] } : task;
+  return (task.providerResetAt || task.signInRequired || task.usageLimit === "provider") && agent?.runtimeKind ? { ...task, providerLabel: PROVIDER_NAMES[agent.runtimeKind] } : task;
 }
 
-/** Only a timed provider hold replaces recovery. Older snapshots keep their original labels. */
+type AccessDecision = Pick<AgentActivityTask, "usageLimit" | "providerResetAt" | "signInRequired">;
+
+/** A sign-in request takes priority over stale generic retry or takeover controls. */
+export function recoveryHeading(task: AccessDecision): string {
+  return task.signInRequired ? "Sign-in required" : task.usageLimit === "task" ? "Task token limit" : "Provider usage limit";
+}
+
+/** Explain a decision without promising a restart when the provider's clock turns over. */
+export function usageLimitNote(task: AccessDecision): string {
+  if (task.signInRequired) return "Work saved. Sign in under Settings → Agents, then return here to resume. Keep passwords, keys and codes out of chat.";
+  if (task.usageLimit === "task") return "Work saved. Open the Task in Work to review token usage and decide whether to grant more.";
+  const at = task.providerResetAt;
+  const reset = at && Number.isFinite(Date.parse(at)) ? "Provider reset · " + formatCommittedInstant(at) + ". " : "";
+  return reset + "Work saved. The current profile won’t retry automatically.";
+}
+
+/** Only a timed provider hold without a pending user decision counts down. */
 export function providerReset(task: AgentActivityTask): string | undefined {
   const at = task.providerResetAt;
-  return task.executionPhase === "recovering" && at && Number.isFinite(Date.parse(at)) ? at : undefined;
+  return !task.signInRequired && !task.usageLimit && task.executionPhase === "recovering" && at && Number.isFinite(Date.parse(at)) ? at : undefined;
 }
 
 /** Select the earliest upcoming recovery when multiple providers have separate windows. */
@@ -99,6 +115,7 @@ function ResetCountdown({ at, className }: { readonly at: string; readonly class
 
 /** Show a provider countdown instead of the age of the interrupted attempt. */
 export function TaskTime({ task, className }: { readonly task: AgentActivityTask; readonly className: string }) {
+  if (task.signInRequired || task.usageLimit) return null;
   const at = providerReset(task);
   if (at) return <ResetCountdown at={at} className={className} />;
   return task.timing ? <TaskAge timing={task.timing} className={className} /> : null;
@@ -142,7 +159,9 @@ const PHASES = {
  */
 export function taskStatus(task: DisplayTask): string {
   if (permissionTool(task)) return "Waiting for approval";
-  if (providerReset(task)) return (task.providerLabel ?? "Provider") + " usage limit";
+  if (task.signInRequired) return task.providerLabel ? task.providerLabel + " sign-in required" : "Sign-in required";
+  if (task.usageLimit === "task") return "Task token limit";
+  if (task.usageLimit === "provider" || providerReset(task)) return (task.providerLabel ?? "Provider") + " usage limit";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][0];
   // A recorded blocker can outlive the turn that reported it. Current execution takes precedence.
   if (task.execution === "running") return "Working";
@@ -159,7 +178,7 @@ export function taskStatus(task: DisplayTask): string {
 
 /** Plan and Work group the same activity Chat displays. A held slot is not a running turn. */
 export function taskExecutionGroup(task: AgentActivityTask) {
-  if (permissionTool(task)) return "waitingOnYou";
+  if (permissionTool(task) || task.signInRequired || task.usageLimit) return "waitingOnYou";
   if (providerReset(task)) return "waiting";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][2];
   if (task.execution !== undefined) return task.execution;
@@ -175,7 +194,7 @@ export function taskExecutionGroup(task: AgentActivityTask) {
 /** The status's tone: a running Task spins; a blocker is urgent, a question asks, everything else waits. */
 export function taskTone(task: AgentActivityTask): "working" | "blocked" | "asked" | "waiting" {
   if (permissionTool(task)) return "waiting";
-  if (task.executionPhase === "needsYou") return "blocked";
+  if (task.signInRequired || task.usageLimit || task.executionPhase === "needsYou") return "blocked";
   if (task.executionPhase !== undefined) return "waiting";
   if (task.execution === "running") return "working";
   if (task.execution === "queued") return "waiting";
@@ -192,6 +211,7 @@ export function prerequisiteText(prerequisite: Prerequisite): string {
 export function taskLine(task: AgentActivityTask): string | undefined {
   const tool = permissionTool(task);
   if (tool) return `Tool request · ${tool}`;
+  if (task.signInRequired || task.usageLimit) return usageLimitNote(task);
   const at = providerReset(task);
   if (at) return "Automatic resume scheduled for " + formatCommittedInstant(at) + ".";
   if (task.executionPhase !== undefined) return PHASES[task.executionPhase][1];

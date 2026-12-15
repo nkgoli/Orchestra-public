@@ -190,7 +190,7 @@ export function idleProfilesPassedOver(team: ProjectTeam, features: readonly { r
 export function subagentsDoTheWorkInstruction(team: ProjectTeam, profiles: readonly string[] = [...agentAssignableProfileIds(team)]): string {
   return `Subagents do the work while you plan and review. Name one of these profiles instead: ${profiles.join(", ")}. `
     + "For a stalled Task, take the next recovery step that get_work names: a retry, a fresh subagent at once, your own rescue (which the human allows), a restart, and then the human. "
-    + "The human can also hand you a Task. stop_work would end the Task.";
+    + "For provider sign-in, ask the user to reconnect in Settings → Agents then select Resume after sign-in in Work. Never request credentials. If a provider quota or Task token decision is still pending, ask the user. Never bypass it. The human can also hand you a Task. stop_work would end the Task.";
 }
 
 /**
@@ -206,7 +206,7 @@ export function taskRecoveryInstruction(step: TaskRecoveryStep): string {
       return `Next: retry_work with profileId hands the Task and its saved work to a fresh subagent at once. Name the first that fits: ${step.profiles.join(", ")}. `
         + `Profiles of models that have not failed it come first; another is a warning, not a refusal (${left(step.takeoversLeft, "takeover", "takeovers")}).`;
     case "agentRescue":
-      return "Next: retry_work with your own ID asks the human to let a fresh subagent of yours take it over, once.";
+      return "Next: retry_work with your own ID requests one rescue with the user’s project opt-in or explicit approval.";
     case "restart":
       return `Next: restart_work tombstones this Task and files a fresh copy with the same saved work, on which every step starts over. `
         + `Name the first profile that fits: ${step.profiles.join(", ")} (${left(step.restartsLeft, "restart", "restarts")}).`;

@@ -35,7 +35,7 @@ export type AcpRuntimeHostEvent =
   | { readonly kind: "disconnected" }
   | {
       readonly kind: "failure";
-      readonly code: "PROTOCOL_FAILURE" | "TRANSPORT_FAILURE";
+      readonly code: AcpRuntimeHostClientErrorCode;
       readonly retryable: boolean;
       readonly reasonCode?: string;
       readonly counters?: Readonly<Record<string, number>>;
@@ -77,11 +77,13 @@ export class AcpRuntimeHostClientError extends Error {
   ) {
     super("ACP runtime host operation failed");
     this.name = "AcpRuntimeHostClientError";
-    this.code = code;
+    // A retained host may wrap the provider's terminal code in a transport failure.
+    // Local HTTP 401/UNAUTHORIZED alone means no such thing about the provider.
+    this.code = reasonCode === "AUTHENTICATION_REQUIRED" ? "AUTHENTICATION_REQUIRED" : code;
     this.reasonCode = /^[A-Z][A-Z0-9_]{0,96}$/u.test(reasonCode)
       ? reasonCode
       : code;
-    this.retryable = retryable;
+    this.retryable = this.code !== "AUTHENTICATION_REQUIRED" && retryable;
     this.counters = counters === undefined ? undefined : { ...counters };
     this.preparationReasonCode = hostPreparationReasonCode(preparationReasonCode);
   }
@@ -229,7 +231,7 @@ export class StdioAcpRuntimeHostClient implements AcpRuntimeHostClientPort {
   get terminalFailure(): Extract<AcpRuntimeHostEvent, { readonly kind: "failure" }> | undefined {
     const failed = this.#failure;
     return failed === undefined ? undefined : { kind: "failure", retryable: failed.retryable,
-      code: failed.code === "AUTHENTICATION_REQUIRED" ? "PROTOCOL_FAILURE" : failed.code, reasonCode: failed.reasonCode };
+      code: failed.code, reasonCode: failed.reasonCode };
   }
 
   /** A failed transport cannot cancel normally; owned child exit remains the stop authority. */

@@ -61,6 +61,9 @@ export async function verifyTaskTakeoverContract(): Promise<void> {
     expect(fetchPort.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ idempotencyKey: "reset:1" }));
     await client.reset("project:one", { taskIds: ["task:1"] }, "reset:2");
     expect(fetchPort.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ idempotencyKey: "reset:2", workItemIds: ["task:1"] }));
+    const providerRetry = { expectedVersion: 9, expectedAgentId: "eng.sub-0123456789ab" };
+    await client.reset("project:one", { taskIds: ["task:1"], providerRetry }, "reset:3");
+    expect(fetchPort.mock.calls[2]?.[1]?.body).toBe(JSON.stringify({ idempotencyKey: "reset:3", workItemIds: ["task:1"], providerRetry }));
     await expect(new ProjectResetClient(bootstrap, vi.fn<typeof fetch>(async () => new Response("{}", { status: 409 })))
       .reset("project:one", {}, "k")).rejects.toThrow("COCKPIT_PROJECT_RESET_REFUSED");
     await expect(new ProjectResetClient(bootstrap, vi.fn<typeof fetch>(async () => Response.json({ status: "reset" })))

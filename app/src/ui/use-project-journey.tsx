@@ -35,6 +35,7 @@ export interface ProjectJourneyInput {
   readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "codeOrigin" | "agentActivity" | "managerCommunication">
     & Partial<Pick<ProjectCockpitProjection, "scope" | "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
   readonly onOpenWork?: (() => void) | undefined;
+  readonly onOpenTask?: ((item: import("../core/work-hierarchy.js").WorkHierarchyItem) => void) | undefined;
   readonly onOpenAssets?: (() => void) | undefined;
   readonly onProjectChat?: (() => void) | undefined;
   /** Check for drafts, other conversations or decisions before leaving Project Chat automatically. */
@@ -51,7 +52,7 @@ export interface ProjectJourneyInput {
   readonly openChat: () => void;
   /** Minimizes the floating conversation, so a step screen has the canvas when the journey opens it. */
   readonly closeChat?: (() => void) | undefined;
-  readonly commands: Pick<ProjectCockpitCommands, "sendMessage"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "answerAgentQuestion" | "b">;
+  readonly commands: Pick<ProjectCockpitCommands, "sendMessage"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "answerAgentQuestion" | "decideTaskTakeover" | "resetProject" | "b">;
   /** The design port's templates; tests pass a fake, the app reads them through the service. */
   readonly designs?: Pick<ProjectDesignsPort, "templates" | "templateImage"> | undefined;
   /** The Agent can take a message now. */

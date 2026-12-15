@@ -40,6 +40,23 @@ function preDispatchFailure(attemptId, overrides = {}) {
 
 /** Verify bounded transient retries, restart budgets, cancellation and post-dispatch recovery. */
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-008: an authentication failure never spends the activation retry allowance, even on restart", async () => {
+    for (const code of ["PROJECT_RUNTIME_NOT_AUTHENTICATED", "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED"]) {
+      const f = fixture();
+      let attempts = 0;
+      const input = { ...f.input, activate: async () => {
+        attempts++;
+        if (code === "PROJECT_RUNTIME_NOT_AUTHENTICATED") throw new Error(code);
+        throw new ExecutionFailureError({ ...preDispatchFailure("a"), cause: code,
+          budget: { owner: "activation", attemptsUsed: 1, maximumAttempts: 3 } });
+      } };
+      assert.equal((await f.service().run(input)).reasonCode, code);
+      assert.equal((await f.service().run(input)).reasonCode, code);
+      assert.equal(attempts, 1);
+      assert.deepEqual(f.waits, []);
+    }
+  });
+
   await assertContractCase("ADR-202/FR-RUNTIME-008: native start retries are bounded, deduplicated and retain the exact selection", async () => {
     const f = fixture(), worker = f.service();
     let starts = 0, executions = 0;

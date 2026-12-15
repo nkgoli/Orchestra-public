@@ -271,6 +271,11 @@ export async function verifyChatAgentWorkContract(): Promise<void> {
       expect(rows()[0]?.textContent).toContain("Automatic resume scheduled");
       expect(container.querySelector(".chat-progress__spinner, .chat-agent-work__reset-button")).toBeNull();
       expect(container.textContent).not.toContain("Let the Agent take over");
+      const decision = clocked([task("blocked", { executionPhase: "needsYou", usageLimit: "provider", providerResetAt: "2026-12-10T12:03:05Z" })]);
+      act(() => root.render(<ChatAgentWork projection={decision} onReset={vi.fn()} agentTakeover={() => vi.fn()} />));
+      expect(spotlight()).toContain("Provider usage limit");
+      expect(age()).toBeUndefined();
+      expect(container.textContent).not.toMatch(/Reset and retry|Restart with|Automatic resume/);
       act(() => root.render(<ChatAgentWork projection={clocked([])} />));
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }

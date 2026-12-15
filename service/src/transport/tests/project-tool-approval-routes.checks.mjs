@@ -12,6 +12,7 @@ export async function verifyContract() {
     const events = new FakeEventStore();
     const fresh = () => new ProjectToolApproval({ events, now: () => new Date().toISOString(), nextId: () => randomUUID() });
     let store = fresh();
+    const takeover = new ProjectToolApproval({ events, purpose: "managerTakeover", now: () => new Date().toISOString(), nextId: randomUUID });
     const server = await buildHttpServer({
       authenticator: { authenticate: async request => ({ status: "authenticated", subject: {
         tenantId: "local", subjectId: "human", method: request.authorizationHeader ? "agentAttempt" : "localSession",
@@ -22,6 +23,10 @@ export async function verifyContract() {
           authorize: (_, project) => ["first", "second"].includes(project),
           list: async () => [], autoApprovals: () => [],
           decide: async () => "expired", stopAutoApproval: () => "expired",
+          managerTakeover: {
+            read: project => takeover.read("local", project),
+            set: (project, subject, command) => takeover.set("local", project, subject, command),
+          },
           projectApproval: {
             read: project => store.read("local", project),
             set: (project, subject, command) => store.set("local", project, subject, command),
@@ -53,9 +58,31 @@ export async function verifyContract() {
     assert.equal((await read("second")).projectApproval.enabled, false);
     assert.equal((await change("first", enable)).statusCode, 409);
     const stopped = { enabled: false, version: 2 };
+    const request = (project = "first", payload, options = {}) => server.inject({
+      method: payload ? "POST" : "GET", url: "/projects/" + project + "/manager-takeover",
+      ...(payload ? { payload } : {}), headers: { ...(payload ? { "idempotency-key": key } : {}), ...options },
+    });
+    for (const body of [undefined, enable]) {
+      assert.equal((await request("first", body, { authorization: "Bearer fixture" })).statusCode, 404);
+      assert.equal((await request("outside", body)).statusCode, 404);
+    }
+    assert.equal((await request("first", enable, { "idempotency-key": "bad" })).statusCode, 400);
+    for (const payload of [{ ...enable, requestedBy: "human" }, { ...enable, enabled: 1 }, { enabled: true }])
+      assert.equal((await request("first", payload)).statusCode, 400);
+    const initial = await request();
+    assert.equal(initial.headers["cache-control"], "no-store");
+    assert.deepEqual(initial.json(), { enabled: false, version: 0 });
+    const granted = await request("first", enable);
+    assert.equal(granted.headers["cache-control"], "no-store");
+    assert.deepEqual(parseProjectToolApproval(granted.json()), { enabled: true, version: 1 });
+    assert.equal((await request("first", enable, { "idempotency-key": randomUUID() })).statusCode, 409);
+    assert.deepEqual((await request("second")).json(), { enabled: false, version: 0 });
     assert.deepEqual((await change("first", { enabled: false, expectedVersion: 1 })).json(), stopped);
     assert.deepEqual((await change("first", enable, key)).json(), stopped);
     assert.deepEqual((await read("first")).projectApproval, stopped);
+    assert.equal((await request()).json().enabled, true);
+    assert.deepEqual((await request("first", { enabled: false, expectedVersion: 1 }, { "idempotency-key": randomUUID() })).json(), stopped);
+    assert.deepEqual((await request("first", enable)).json(), stopped);
     assert.deepEqual((await server.inject(path("first"))).json(), []);
   });
 

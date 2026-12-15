@@ -1,16 +1,19 @@
-/** Only a local human in the owning project can inspect or answer a live native prompt. */
+/** Only a local human in the owning project can answer native prompts or change its project consent settings. */
 import type { FastifyInstance } from "fastify";
 import { isToolPermissionDecision, isToolPermissionId, type ProjectToolAutoApproval, type ProjectToolPermission, type ToolPermissionDecision,
   type ProjectDecisionInbox, type ProjectToolApproval, type ToolPermissionReceipt } from "@orchestra/schemas/wire/tool-permissions";
 import type { AuthenticatedSubject } from "./auth.js";
 
+interface ProjectConsent {
+  read(projectId: string): Promise<ProjectToolApproval | undefined>;
+  set(projectId: string, subjectId: string,
+    command: { enabled: boolean; expectedVersion: number; idempotencyKey: string }): Promise<ProjectToolApproval>;
+}
+
 interface ToolPermissionRoutes {
   readonly decisionInbox?: (tenantId: string, projectId: string) => Promise<ProjectDecisionInbox>;
-  readonly projectApproval?: {
-    read(projectId: string): Promise<ProjectToolApproval | undefined>;
-    set(projectId: string, subjectId: string,
-      command: { enabled: boolean; expectedVersion: number; idempotencyKey: string }): Promise<ProjectToolApproval>;
-  };
+  readonly projectApproval?: ProjectConsent;
+  readonly managerTakeover?: ProjectConsent;
   readonly authorize: (subject: AuthenticatedSubject, projectId: string) => boolean | Promise<boolean>;
   readonly list: (tenantId: string, projectId: string) => Promise<readonly ProjectToolPermission[]>;
   readonly decide: (tenantId: string, projectId: string, permissionId: string,
@@ -19,6 +22,7 @@ interface ToolPermissionRoutes {
   readonly stopAutoApproval: (tenantId: string, projectId: string, permissionId: string) => ToolPermissionReceipt;
 }
 
+/** Register authenticated project decisions. The route binds each setting to its own consent store. */
 export function registerToolPermissionRoutes(server: FastifyInstance, dependencies: ToolPermissionRoutes): void {
   if (dependencies.decisionInbox) {
     const read = dependencies.decisionInbox;
@@ -45,10 +49,21 @@ export function registerToolPermissionRoutes(server: FastifyInstance, dependenci
     return { requests, autoApprovals: dependencies.autoApprovals(tenantId, projectId),
       ...(projectApproval === undefined ? {} : { projectApproval }) };
   });
-  server.post<{ Params: { projectId: string } }>(
-    path + "/project-approval", { bodyLimit: 1024 }, async (request, reply) => {
+  const takeover = "/projects/:projectId/manager-takeover";
+  server.get<{ Params: { projectId: string } }>(takeover, async (request, reply) => {
+    const { projectId } = request.params;
+    if (request.orchestraAuth.method !== "localSession" || !dependencies.managerTakeover ||
+        !await dependencies.authorize(request.orchestraAuth, projectId)) {
+      throw failure("TOOL_PERMISSION_PROJECT_NOT_FOUND", 404);
+    }
+    reply.header("Cache-Control", "no-store");
+    return await dependencies.managerTakeover.read(projectId) ?? { enabled: false, version: 0 };
+  });
+  // The client never chooses a subject, tenant or grant purpose in the request body.
+  for (const [route, consent] of [[path + "/project-approval", dependencies.projectApproval], [takeover, dependencies.managerTakeover]] as const) {
+    server.post<{ Params: { projectId: string } }>(route, { bodyLimit: 1024 }, async (request, reply) => {
       const { projectId } = request.params;
-      if (request.orchestraAuth.method !== "localSession" || !dependencies.projectApproval ||
+      if (request.orchestraAuth.method !== "localSession" || !consent ||
           !await dependencies.authorize(request.orchestraAuth, projectId)) {
         throw failure("TOOL_PERMISSION_PROJECT_NOT_FOUND", 404);
       }
@@ -60,9 +75,10 @@ export function registerToolPermissionRoutes(server: FastifyInstance, dependenci
         throw failure("TOOL_PERMISSION_DECISION_INVALID", 400);
       }
       reply.header("Cache-Control", "no-store");
-      return dependencies.projectApproval.set(projectId, request.orchestraAuth.subjectId,
+      return consent.set(projectId, request.orchestraAuth.subjectId,
         { enabled: body.enabled, expectedVersion: body.expectedVersion, idempotencyKey });
     });
+  }
   server.post<{ Params: { projectId: string; permissionId: string } }>(
     path + "/:permissionId/decision", { bodyLimit: 1024 }, async (request, reply) => {
       const { projectId, permissionId } = request.params;

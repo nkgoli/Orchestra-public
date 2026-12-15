@@ -25,6 +25,8 @@ const STOP_POLLS = 40, STOP_POLL_MS = 250;
 const DECLINED = "The human declined the takeover.", DECLINED_RESCUE = "The human declined the Agent's takeover.";
 
 export interface TaskTakeoverDecisionDependencies {
+  /** Revalidate project opt-in after preparation, including late delivery retries. */
+  readonly automaticAllowed?: (project: RegisteredProject, state: WorkItemState, quota: boolean) => Promise<boolean>;
   /** The Task as the human's authority reads it. */
   readonly read: (project: RegisteredProject, workItemId: string, sourceId: string) => Promise<WorkItemState | undefined>;
   /** The receipts already committed under one decision, for a retried click. */
@@ -40,7 +42,7 @@ export interface TaskTakeoverDecisionDependencies {
   /** Reconstruct only the receipt's exact, still-current unstarted assignment after activation. */
   readonly recover?: (project: RegisteredProject, receipt: ManagerCommandReceipt) => Promise<void>;
   /** The retry preflight: the stalled turn has ended, its attempt is quiesced and its saved checkout is present. */
-  readonly prepare: (project: RegisteredProject, state: WorkItemState) => Promise<void>;
+  readonly prepare: (project: RegisteredProject, state: WorkItemState, targetAgentId: string) => Promise<void>;
   /** Applies Task actions as the human while keeping the Agent's completion policy. */
   readonly apply: (project: RegisteredProject, sourceId: string, actions: readonly ManagerJiraAction[],
     responsibilityAssignmentId: string) => Promise<readonly ManagerCommandReceipt[]>;
@@ -101,6 +103,9 @@ function title(state: WorkItemState): string {
 /** Wording frozen with the human decision, independently of later Task or team edits. */
 function answerContent(state: WorkItemState, input: Parameters<TaskTakeoverDecisions["decide"]>[1], rescue: boolean): string {
   const taker = rescue ? "the Agent" : "a fresh subagent";
+  if (input.decision === "agent" && input.byDefault) {
+    return `Automatic Manager takeover is enabled. The Agent took over “${title(state)}” with its saved work after a provider usage limit.`;
+  }
   return input.decision === "agent"
     ? `Handed “${title(state)}” to the Agent with its work so far.`
     : input.byDefault !== undefined && input.decision === "allow"
@@ -140,6 +145,12 @@ export function createTaskTakeoverDecisions(dependencies: TaskTakeoverDecisionDe
     const manager = project.team.manager;
     let rescue = receipt !== undefined && manager !== undefined && (input.decision === "decline" ? receipt.reason === DECLINED_RESCUE
       : taskTakeoverRequest(state)?.profileId === manager.id || state.assignments.some(({ owner }) => owner.id === spawnSubagentId(manager.id, "takeover", state!.id, sourceId)));
+    const checkConsent = async () => {
+      if (input.byDefault && !await dependencies.automaticAllowed?.(project, state!, input.decision === "agent")) {
+        throw refuse("TASK_AUTOMATIC_TAKEOVER_NOT_AUTHORIZED", 409);
+      }
+    };
+    if (!receipt) await checkConsent();
     if (receipt === undefined && input.decision === "agent") {
       // ADR-356: the human hands the Task to the Agent at any time: stop a running turn, then hand over as an Allow does.
       const request = taskTakeoverRequest(state);
@@ -148,22 +159,25 @@ export function createTaskTakeoverDecisions(dependencies: TaskTakeoverDecisionDe
         throw refuse("TASK_TAKEOVER_NOT_AVAILABLE", 409);
       }
       if (dependencies.running?.(project.id, state.id) === true) {
+        if (input.byDefault) throw refuse("TASK_TAKEOVER_TURN_STOPPING", 409);
         await dependencies.stop?.(project.id, state.id, sourceId);
         for (let poll = 0; poll < STOP_POLLS && dependencies.running(project.id, state.id); poll++) {
           await (dependencies.pause ?? (() => Promise.resolve()))(STOP_POLL_MS);
         }
         if (dependencies.running(project.id, state.id)) throw refuse("TASK_TAKEOVER_TURN_STOPPING", 409);
       }
-      try { await dependencies.prepare(project, state); }
+      try { await dependencies.prepare(project, state, manager.id); }
       catch (error) {
         const code = error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/u.test(error.message) ? error.message : "TASK_TAKEOVER_PREFLIGHT_FAILED";
         throw refuse(code, 409);
       }
       const agentId = spawnSubagentId(manager.id, "takeover", state.id, sourceId);
       const action = { ...contract, clientRef, action: "handover", workItemId: state.id, expectedVersion: state.version, agentId,
-        kind: state.kind, taskAction: contract.action, reason: "The human handed this Task to the Agent.",
+        kind: state.kind, taskAction: contract.action, reason: input.byDefault
+          ? "The project allows automatic Manager takeover after provider quota exhaustion." : "The human handed this Task to the Agent.",
         ...(request === undefined ? {} : { clearsTakeoverWait: true }) } as unknown as ManagerJiraAction;
       await dependencies.remember?.(project, sourceId, answerContent(state, input, true));
+      await checkConsent();
       [receipt] = await dependencies.apply(project, sourceId, [action], `responsibility:${state.id}:${agentId}`);
       if (receipt?.status !== "committed") throw refuse(receipt?.reasonCode ?? "TASK_TAKEOVER_NOT_AVAILABLE", 409);
       trace({ code: "TASK_TAKEOVER_DECIDED", severity: "info", outcome: "succeeded", ...coordinates,
@@ -179,7 +193,7 @@ export function createTaskTakeoverDecisions(dependencies: TaskTakeoverDecisionDe
       let agentId = owner.id;
       let action: ManagerJiraAction;
       if (input.decision === "allow") {
-        try { await dependencies.prepare(project, state); }
+        try { await dependencies.prepare(project, state, request.profileId); }
         catch (error) {
           const code = error instanceof Error && /^[A-Z][A-Z0-9_]{2,63}$/u.test(error.message) ? error.message : "TASK_TAKEOVER_PREFLIGHT_FAILED";
           throw refuse(code, 409);
@@ -192,6 +206,7 @@ export function createTaskTakeoverDecisions(dependencies: TaskTakeoverDecisionDe
           reason: rescue ? DECLINED_RESCUE : DECLINED };
       }
       await dependencies.remember?.(project, sourceId, answerContent(state, input, rescue));
+      await checkConsent();
       [receipt] = await dependencies.apply(project, sourceId, [action], `responsibility:${state.id}:${agentId}`);
       if (receipt?.status !== "committed") throw refuse(receipt?.reasonCode ?? "TASK_TAKEOVER_NOT_PENDING", 409);
       trace({ code: "TASK_TAKEOVER_DECIDED", severity: "info", outcome: "succeeded", ...coordinates,

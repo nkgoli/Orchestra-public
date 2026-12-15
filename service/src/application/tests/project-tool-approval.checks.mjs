@@ -9,7 +9,7 @@ import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
 import { FakeEventStore } from "../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
-const service = events => new ProjectToolApproval({ events, now: () => "2026-12-11T11:00:00.000Z", nextId: randomUUID });
+const service = (events, purpose) => new ProjectToolApproval({ events, purpose, now: () => "2026-12-11T11:00:00.000Z", nextId: randomUUID });
 const enable = { enabled: true, expectedVersion: 0, idempotencyKey: "first" };
 const disable = { enabled: false, expectedVersion: 1, idempotencyKey: "second" };
 const conflict = error => error.statusCode === 409 && error.orchestraReasonCode === "PROJECT_TOOL_APPROVAL_CHANGED";
@@ -30,6 +30,11 @@ export async function verifyContract() {
     assert.deepEqual(await approval.read("other", "A"), initial);
     assert.deepEqual(await approval.set("local", "B", "human", enable), on);
     assert.deepEqual(await approval.set("other", "A", "human", enable), on);
+    const takeover = service(events, "managerTakeover");
+    assert.deepEqual(await takeover.read("local", "A"), initial, "tool approval never authorizes Manager takeover");
+    assert.deepEqual(await takeover.set("local", "A", "human", enable), on, "same key, independent grant");
+    assert.deepEqual(await takeover.read("local", "B"), initial);
+    assert.deepEqual(await takeover.read("other", "A"), initial);
     assert.deepEqual((await events.readProjectFeed({ tenantId: "local", projectId: "A", limit: 1 })).events, []);
     events.close();
     events = new SqliteEventStore({ dbPath });
@@ -43,6 +48,11 @@ export async function verifyContract() {
     assert.deepEqual(await restarted.set("local", "A", "human", enable), off, "old replay must return the current revocation");
     assert.deepEqual(await restarted.read("local", "B"), on);
     assert.deepEqual(await restarted.read("other", "A"), on);
+    const saved = service(events, "managerTakeover");
+    assert.deepEqual(await saved.read("local", "A"), on, "separate consent survives restart and tool revocation");
+    assert.deepEqual(await saved.set("local", "A", "human", disable), off);
+    assert.deepEqual(await saved.set("local", "A", "human", enable), off);
+    await assert.rejects(saved.set("local", "A", "human", { ...enable, idempotencyKey: "stale" }), /PROJECT_MANAGER_TAKEOVER_CHANGED/u);
   });
 
   await assertContractCase("NFR-SEC-001: only one of two concurrent commands can commit at a version", async () => {
@@ -54,6 +64,17 @@ export async function verifyContract() {
     assert.equal(events.events.length, 1);
     assert.deepEqual(events.events[0].actor, { kind: "human", id: "human" });
     assert.equal(events.events[0].projectFeed, undefined);
+  });
+
+  await assertContractCase("NFR-SEC-001: malformed records and copied tool grants cannot authorize Manager takeover", async () => {
+    const events = new FakeEventStore();
+    await service(events, "managerTakeover").set("local", "A", "human", enable);
+    const [grant] = events.events;
+    for (const patch of [{ schema: "orchestra.project-tool-approval.v1" }, { actor: { kind: "agent", id: "lead" } },
+      { payload: { enabled: "true" } }, { aggregate: { ...grant.aggregate, type: "project_tool_approval" } }, { payload: null }]) {
+      const reader = service({ loadAggregate: async () => [{ ...grant, ...patch }] }, "managerTakeover");
+      assert.equal((await reader.read("local", "A")).enabled, false);
+    }
   });
 
   await assertContractCase("NFR-SEC-001: malformed state never enables consent or rolls back to an older grant", async () => {

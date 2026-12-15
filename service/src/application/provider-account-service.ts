@@ -721,6 +721,21 @@ export class ProviderAccountService {
     }
   }
 
+  /** Read only observed credentials for the selected runtime and profile. A
+   * missing driver, offline host or unrelated account never implies sign-in. */
+  signInRequired(input: { readonly providerProfileId: string | undefined; readonly runtimeKind: ProviderRuntimeKind },
+    authority: Pick<ProviderAccountAuthority, "tenantId" | "subjectId">): boolean {
+    const failure = this.#executionFailures.get(executionFailureKey(input.runtimeKind, input.providerProfileId));
+    if (failure?.reason === "authenticationExpired") return true;
+    const cached = this.#launchability.get(`${authority.tenantId}\0${authority.subjectId}`);
+    if (!cached) return false;
+    if (input.providerProfileId !== undefined) {
+      const profile = cached.profileObservations.get(input.providerProfileId);
+      return profile?.authenticationState === "signedOut" || profile?.reason === "loginRequired";
+    }
+    return preferredRuntimeObservation(cached.observations, input.runtimeKind)?.state === "loginRequired";
+  }
+
   /**
    * Internal execution admission for an already human-selected exact profile.
    * It returns a fact only; it never selects, repairs, or substitutes a profile.

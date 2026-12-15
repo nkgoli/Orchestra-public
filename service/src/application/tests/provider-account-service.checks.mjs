@@ -882,6 +882,8 @@ export async function verifyContract() {
     assert.equal(readiness.refreshCalls, 1);
     assert.equal(failed.launchability[0].state, "actionRequired");
     assert.equal(failed.launchability[0].reason, "authenticationExpired");
+    assert.equal(harness.service.signInRequired({ runtimeKind: "codex-cli", providerProfileId: undefined }, authority), true);
+    assert.equal(harness.service.signInRequired({ runtimeKind: "codex-cli", providerProfileId: "other" }, authority), false);
     assert.equal(await harness.service.executionBindingReady({
       runtimeKind: "codex-cli",
       providerProfileId: undefined,

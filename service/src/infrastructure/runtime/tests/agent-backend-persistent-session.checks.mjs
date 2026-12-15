@@ -45,6 +45,14 @@ export async function verifyContract() {
       assert.equal(failure.recovery, "none");
       assert.equal(executionFailureRetryable(failure), false);
     }
+    for (const accepted of [false, true]) {
+      const failure = backendExecutionFailure({ category: "AUTHENTICATION_REQUIRED", cause: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED",
+        accepted, identity: { taskId: "task", attemptId: "attempt" } });
+      assert.equal(failure.stage, accepted ? "execution" : "admission");
+      assert.equal(failure.effect, accepted ? "uncertain" : "notStarted");
+      assert.equal(failure.recovery, "none");
+      assert.equal(executionFailureRetryable(failure), false);
+    }
     const report = { version: 1, cause: "AGENT_BRIDGE_UPDATE_MISSING", stage: "reporting", effect: "completed", recovery: "continueReporting",
       identity: { taskId: "task", attemptId: "attempt" }, budget: { owner: "reporting", attemptsUsed: 1, maximumAttempts: 2 } };
     assert.equal(executionFailureRetryable(parseExecutionFailure(report)), true);

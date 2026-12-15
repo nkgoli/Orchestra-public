@@ -923,12 +923,14 @@ export async function verifyContract() {
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Default to one Task per outcome\. One subagent implements, verifies and submits it\. Split only for independent deliverables, required independent review or a known runtime limit that prevents completion in one Task\./u);
     // ADR-319/356/358/374: a stalled Task is recovered in order: the same subagent, a fresh subagent (other models first), the Agent's
     // rescue, which asks the human, a restart whose copy starts every step over, then the human. The Agent takes the step Orchestra names.
-    assert.match(MANAGER_MCP_INSTRUCTIONS, /Recover in order: retry_work \(same subagent\), then profileId \(fresh subagent, other models first\), then your ID \(asks the human\), then restart_work \(fresh copy; steps start over\), then the human\. Take the step a failure or refusal names; never poll\./u);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Follow recovery\.next or the refusal\. Never poll\. Normally retry_work \(same owner\), then profileId \(fresh subagent, other models first\), your ID \(needs consent\), restart_work \(fresh copy\), then human\./u);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Provider quota or Task token budget exhausted.*Never retry, restart, reassign, replace or ask for secrets, even after reset/u);
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /Ask the user to sign in via Settings → Agents then Resume in Work/u);
     // ADR-373: the break glass follows the ladder.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Endless turn, or can never start\? restart_work files a fresh copy for a new subagent\./u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /profileId asks the human/u);
-    assert.match(observed.prompt, /Recover failures with available tools and saved work\. Take over blocked steps within your authority and human-set constraints/);
-    assert.match(observed.prompt, /Continue before replying; ask only for decisions or access you need, with ask_human\. Report verified outcomes/);
+    assert.match(observed.prompt, /Recover other failures within your authority using saved work/);
+    assert.match(observed.prompt, /Continue before replying\. Use ask_human only for decisions or access\. Report verified outcomes/);
     // The same project instructions cover initial handoffs and later wake-ups. Explicit steps and
     // Guided wait for the human, One shot advances through authorized work, legacy chat keeps its prompts.
     assert.ok(MANAGER_MCP_INSTRUCTIONS.includes(MANAGER_FLOW_GUIDANCE));
@@ -988,7 +990,7 @@ export async function verifyContract() {
     assert.match(MANAGER_REVIEW_GUIDANCE, /accept_work what meets its criteria and send every other finding in one request_changes to the same subagent/u);
     assert.match(MANAGER_FINISHED_TASK_GUIDANCE, /^finishedTasks: file ready outcomes that can start without an unfinished result/u);
     assert.match(MANAGER_SUBAGENT_UPDATES_GUIDANCE, /^subagentUpdates share this turn: answer each question \(respond_to_agent\) and decide each blocker/u);
-    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /recovery\.next names the step to take now: retry, handover or restart \(with a recovery\.profiles entry\), agentRescue, or human/u);
+    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /recovery\.next=human.*Ask the user to decide in Work only if still pending/u);
     assert.doesNotMatch(managerTools, /their results that change files wait for your review/u, "delegate_work no longer says every result waits for review");
     assert.match(managerTools, /Results settle on submission: their changes merge and their Tasks close without waiting for you\. Review each request once, when it ends/u);
     assert.match(managerTools, /fixes: id\.optional\(\)\.describe\("The requestId of a request you reviewed when it ended: this call files its one fix, a single assignment/u);

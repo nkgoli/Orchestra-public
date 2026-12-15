@@ -19,6 +19,8 @@ import { ReviewDesigns } from "./ReviewDesigns.js";
 import type { LoadDesign } from "./use-design-loader.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { ReviewSpend } from "./ReviewSpend.js";
+import { ProviderSignInButton } from "./ProviderSignIn.js";
+import { recoveryHeading, usageLimitNote } from "./task-execution.js";
 import "./chat-action-flyout.css";
 
 type Review = NonNullable<WorkPlanProjection["review"]>;
@@ -40,7 +42,7 @@ const DEFAULT_LINE: Readonly<Record<Exclude<FlyoutAction["kind"], "assets">, str
   review: "Approves automatically at",
   proposal: "Accepted by default at",
   question: "The Agent goes on without an answer at",
-  takeover: "Allowed by default at",
+  takeover: "Project settings allow this takeover at",
   recovery: "Decided by default at",
   task: "The Agent goes on without it at",
 };
@@ -79,10 +81,10 @@ export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItem
     ...planAttention(plan, defaults).reviews.map((review) => ({ key: JSON.stringify(["review", review.stageId, review.approvalId]), kind: "review" as const, review })),
     ...(plan?.proposal === undefined ? [] : [{ key: `proposal:${plan.proposal.proposalId}`, kind: "proposal" as const, proposal: plan.proposal }]),
     ...(questions ?? []).map((question) => ({ key: question.questionId, kind: "question" as const, question })),
-    ...(workItems ?? []).filter((item) => item.takeover !== undefined)
+    ...(workItems ?? []).filter((item) => item.takeover !== undefined && !item.signInRequired)
       .map((item) => ({ key: `takeover:${item.id}`, kind: "takeover" as const, item })),
     // ADR-374: a stalled Task whose every recovery step is used up waits for the human's choice.
-    ...(workItems ?? []).filter((item) => item.recovery === "needsYou" && item.takeover === undefined)
+    ...(workItems ?? []).filter((item) => item.signInRequired || (item.recovery === "needsYou" && item.takeover === undefined))
       .map((item) => ({ key: `recovery:${item.id}`, kind: "recovery" as const, item })),
     ...(plan?.yourTasks ?? []).map((task) => ({ key: `task:${task.taskId}`, kind: "task" as const, task })),
   ];
@@ -95,9 +97,49 @@ export function chatFlyoutActions(plan: WorkPlanProjection | undefined, workItem
   return actions;
 }
 
-export function ChatActionFlyout({ focusRequest, plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
+/** One explicit decision for the displayed Task in Chat, Work or One shot.
+ * Task token grants belong to the existing Token usage panel. A provider
+ * retry restarts with the same profile and never bypasses a provider reset. */
+export function UsageLimitActions({ item, owner, disabled, onOpenTask, onReset, onTakeoverDecision }: {
+  readonly item: WorkHierarchyItem;
+  readonly owner?: string | undefined;
+  readonly disabled: boolean;
+  readonly onOpenTask?: ((item: WorkHierarchyItem) => void) | undefined;
+  readonly onReset?: ((request: ProjectResetRequest) => Promise<boolean>) | undefined;
+  readonly onTakeoverDecision?: ((decision: TaskTakeoverDecision) => Promise<boolean>) | undefined;
+}) {
+  const [state, setState] = useState<"ready" | "sending" | "sent" | "failed">("ready");
+  if (!item.signInRequired && item.usageLimit === "task") return onOpenTask
+    ? <button type="button" onClick={() => onOpenTask(item)}>Review token usage</button> : null;
+  const expectedAgentId = item.assignedTo?.kind === "agent" ? item.assignedTo.id : undefined;
+  const locked = disabled || state === "sending" || state === "sent";
+  const submit = async (send: () => Promise<boolean>) => {
+    if (locked) return;
+    setState("sending");
+    try { setState(await send() ? "sent" : "failed"); }
+    catch { setState("failed"); }
+  };
+  return <>
+    {state === "failed" && <span role="alert">{item.signInRequired
+      ? "Couldn’t confirm the resume. Check the Task and provider sign-in before trying again."
+      : "Couldn’t confirm your choice. Check the Task before trying again."}</span>}
+    {state === "sent" && <span role="status">Choice sent</span>}
+    {item.signInRequired && <ProviderSignInButton agentId={expectedAgentId} />}
+    {!item.signInRequired && item.agentTakeover && onTakeoverDecision &&
+      <button type="button" disabled={locked} onClick={() => void submit(() =>
+        onTakeoverDecision({ taskId: item.id, expectedVersion: item.version, decision: "agent" }))}>Let the Agent take over</button>}
+    {onReset && expectedAgentId && <button type="button" disabled={locked}
+      onClick={() => void submit(() => onReset({ taskIds: [item.id], providerRetry: {
+        expectedVersion: item.version, expectedAgentId,
+      } }))}>{item.signInRequired ? "Resume after sign-in" : "Retry with " + (owner ?? "the same profile")}</button>}
+  </>;
+}
+
+/** Show a single request with only the actions available in this view. */
+export function ChatActionFlyout({ onOpenTask, focusRequest, plan, workItems, questions, defaults, agents, agentId, onPlanDecision, onTakeoverDecision, onReset, onQuestionAnswer, onOpenPlan,
   onOpenPreview, onLoadScreenshot, onLoadDesign, onOpenDesign, welcome, paused = false, decisionsDisabled = false }: {
   readonly focusRequest?: DecisionTarget | undefined;
+  readonly onOpenTask?: ((item: WorkHierarchyItem) => void) | undefined;
   readonly plan?: WorkPlanProjection | undefined;
   /** The project's Tasks; one waiting on a takeover answer is asked here. */
   readonly workItems?: readonly WorkHierarchyItem[] | undefined;
@@ -195,7 +237,8 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
   };
   const decidePlan = (decision: ProjectPlanDecision) => send(() => onPlanDecision?.(decision));
   // ADR-337: a paused project decides nothing by default, so its requests show no time.
-  const decidesAt = paused ? undefined : defaults?.find(({ kind, id }) => kind === action.kind && id === defaultId(action))?.decidesAt;
+  const usage = (action.kind === "recovery" || action.kind === "takeover") && (action.item.signInRequired || action.item.usageLimit) ? action.item : undefined;
+  const decidesAt = paused || usage ? undefined : defaults?.find(({ kind, id }) => kind === action.kind && id === defaultId(action))?.decidesAt;
   const defaultLine = action.kind === "assets" || decidesAt === undefined ? null : (
     <p className="action-flyout__caption action-flyout__default">
       {DEFAULT_LINE[action.kind]} {new Date(decidesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
@@ -220,14 +263,14 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
     const note = notes[question.questionId]?.trim() ?? "";
     return answerQuestion(question, { kind: "choice", choice, ...(note === "" ? {} : { note }) });
   };
-  const eyebrow = EYEBROW[action.kind === "task" && action.task.choices !== undefined ? "choice" : action.kind];
+  const eyebrow = usage ? recoveryHeading(usage) : EYEBROW[action.kind === "task" && action.task.choices !== undefined ? "choice" : action.kind];
   const title = action.kind === "review" ? `${plan === undefined ? action.review.stageId : phaseName(plan, action.review.stageId)} is ready for your review`
     : action.kind === "proposal" ? "The Agent proposes a change"
       : action.kind === "question" ? action.question.question
         // ADR-358: only the Agent's own rescue still asks; an earlier request may name a subagent profile.
         : action.kind === "takeover" ? (action.item.takeover!.profileId === agentId ? `Let the Agent take over “${action.item.title}”?`
           : `Let a fresh ${teamAgentLabel(agents, action.item.takeover!.profileId) ?? action.item.takeover!.profileId} take over “${action.item.title}”?`)
-          : action.kind === "recovery" ? `“${action.item.title}” keeps failing`
+          : action.kind === "recovery" ? (usage?.signInRequired ? `Sign in to continue “${usage.title}”` : usage ? `How should “${usage.title}” continue?` : `“${action.item.title}” keeps failing`)
             : action.kind === "assets" ? action.title : action.task.title;
   const openPlan = onOpenPlan === undefined ? null
     : <button type="button" className="action-flyout__link" onClick={onOpenPlan}>Open the plan</button>;
@@ -308,12 +351,14 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
           {action.kind === "proposal" && <p>{action.proposal.summary}</p>}
           {action.kind === "takeover" && <>
             <p>{action.item.takeover!.reason}</p>
+            {!paused && !decidesAt && <p>Waiting for your approval. The Task stays with its current owner until you decide.</p>}
             <p className="action-flyout__caption">
               The new one picks up from {((name) => name === undefined ? "the" : `${name}'s`)(findTeamAgent(agents, action.item.assignedTo?.id)?.name)} work so far.
             </p>
           </>}
-          {/* ADR-374: every recovery step was tried, so the human chooses. */}
-          {action.kind === "recovery" && <>
+          {usage && <p>{usageLimitNote(usage)}</p>}
+          {/* Usage limits can require a choice before any retry is spent. */}
+          {action.kind === "recovery" && !usage && <>
             <p>Orchestra tried every recovery step your limits allow (retries, fresh subagents, a restart) and stopped trying on its own. Choose how to go on, or tell the Agent.</p>
             <p className="action-flyout__caption">
               A restart keeps {((name) => name === undefined ? "the" : `${name}'s`)(findTeamAgent(agents, action.item.assignedTo?.id)?.name)} work so far.
@@ -418,7 +463,14 @@ export function ChatActionFlyout({ focusRequest, plan, workItems, questions, def
               </>}
             </footer>
           </>}
-          {action.kind === "recovery" && (
+          {action.kind === "recovery" && usage && (
+            <footer className="action-flyout__actions">
+              <UsageLimitActions key={usage.id + ":" + usage.version} item={usage} disabled={pending || decisionsDisabled || paused}
+                owner={findTeamAgent(agents, usage.assignedTo?.id)?.name} onOpenTask={onOpenTask}
+                onTakeoverDecision={onTakeoverDecision} onReset={onReset} />
+            </footer>
+          )}
+          {action.kind === "recovery" && !usage && (
             <footer className="action-flyout__actions">
               <span className="action-flyout__spacer" />
               {onTakeoverDecision !== undefined && action.item.agentTakeover === true &&

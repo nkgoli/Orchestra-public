@@ -140,14 +140,14 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
         <strong>Agent work<span className="chat-agent-work__counts">
           {owners.length} {owners.length === 1 ? "owner" : "owners"} · {rows.length} {rows.length === 1 ? "Task" : "Tasks"}
         </span></strong>
-        {onReset !== undefined && rows.some(row => !providerReset(row.task)) && <ResetButton label="Reset and retry" onReset={() => onReset({})}
+        {onReset !== undefined && !rows.some(row => row.task.signInRequired || row.task.usageLimit) && rows.some(row => !providerReset(row.task)) && <ResetButton label="Reset and retry" onReset={() => onReset({})}
           question="Stop what is stuck and start it again with fresh subagents?" />}
         <button type="button" className="chat-agent-work__close" aria-label="Close agent work" onClick={close}>×</button>
       </header>
       <ul className="chat-agent-work__list">
         {rows.map(({ entry, task }) => {
           const line = taskLine(task);
-          const limited = providerReset(task) !== undefined;
+          const limited = !!task.signInRequired || !!task.usageLimit || providerReset(task) !== undefined;
           return <li key={`${entry.agent.id}:${task.id}`}
             className="chat-agent-work__row" data-execution={limited || permissionTool(task) ? "waiting" : task.execution ?? "assigned"} data-tone={taskTone(task)}>
             <AgentFace agent={entry.agent} />

@@ -45,11 +45,11 @@ export const MANAGER_REVIEW_GUIDANCE = "awaitingReview keeps its recorded policy
 export const MANAGER_SUBAGENT_UPDATES_GUIDANCE = "subagentUpdates share this turn: answer each question (respond_to_agent) and decide "
   + "each blocker (answer, retry_work, restart_work or stop_work); unanswered ones keep waiting.";
 /**
- * ADR-374: a failed Task's recovery.next is the step to take now. Refusals name the same step, and the human
- * decides only once all are used.
+ * Provider sign-in and usage decisions override the usual recovery sequence.
  */
-export const MANAGER_RECOVERY_STEP_GUIDANCE = "A failed Task's recovery.next names the step to take now: retry, handover or restart "
-  + "(with a recovery.profiles entry), agentRescue, or human (say in one sentence what keeps failing).";
+export const MANAGER_RECOVERY_STEP_GUIDANCE = "For recovery.next=human, explain the failure briefly. Provider quota or Task token budget exhausted? "
+  + "Ask the user to decide in Work only if still pending. Need sign-in? Ask the user to sign in via Settings → Agents then Resume in Work. "
+  + "Never retry, restart, reassign, replace or ask for secrets, even after reset.";
 /** Automatic wake-ups for a failed Task are bounded; at the limit the Agent reports instead of retrying unchanged work. */
 export const MANAGER_RECOVERY_NOTIFICATION_GUIDANCE = "At a recoveryNotifications limit, report the cause and retained work; never "
   + "repeat an unchanged retry.";

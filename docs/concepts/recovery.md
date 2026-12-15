@@ -1,22 +1,47 @@
 # Recovery: when work stops or fails
 
-Agents fail in ordinary ways. A provider rate-limits a request, a model goes silent, a connection drops, or a subagent can't finish its Task. Orchestra's rule for all of them is simple: **record what happened, never repeat an operation whose outcome is uncertain, and name the next step**. Safe steps happen automatically. Steps that change who does the work are taken by the Agent, and the last ones by you.
+Agents fail in ordinary ways. A provider rate-limits a request, a model goes silent, a connection drops, or a subagent can't finish its Task. Orchestra's rule for all of them is simple: **record what happened, never repeat an operation whose outcome is uncertain, and name the next step**. You decide whether the Manager may take over a Task. Orchestra keeps that setting separate from tool approvals.
 
 ## What Orchestra retries on its own
 
 | Situation | What happens | Limit (default) |
 | --- | --- | --- |
-| Claude Code or Muse Code stops a Task and reports a supported session or subscription reset time | Tasks on that account wait without holding an execution slot. At reset, Orchestra checks the assignment and saved work before continuing. Other accounts can keep working. | The provider sets the time. Waiting uses no retries. |
+| A Task is queued behind another Task that exhausted a provider account | If the provider supplied a usable reset time, queued work can start after the reset. The Task that actually exhausted the quota follows the [usage limit rules](#when-a-task-reaches-a-usage-limit). | Waiting uses no retries or execution slots. |
 | A Task fails to start because of a known temporary problem, before the agent runs | Orchestra tries the start again | **Task start attempts** (3) |
 | The Agent's turn stops: rate limit, silent model or lost connection | The Agent continues in a new turn that starts from the current state and the recorded receipts. The stopped turn is never replayed. | **Automatic retries of a stopped Agent turn** (3) |
 | The Agent makes a decision Orchestra can't accept, such as a malformed command | The Agent receives the exact reason and corrects it | **Corrections of an invalid Agent decision** (3) |
 | The service restarts while work is running | Work whose state is known resumes. If an outcome is uncertain, Orchestra reports that and doesn't repeat it. | — |
 
-You can change every limit in **Settings → Limits**. See [Limits](../reference/limits.md).
+You can change retry counts in **Settings → Limits**. See [Limits](../reference/limits.md).
+
+## When a provider needs sign-in
+
+**Sign-in required** means an agent lost access to its provider. Orchestra keeps the affected Task with its current owner and preserves the saved work. Neither a timer nor **Automatic Manager takeover** will restart or reassign it. Unrelated work can continue.
+
+1. Open **Sign-in required** on the Task in **Work**, or use the card in Chat or One shot. If the Manager needs to reconnect, open its entry in **All agents**.
+2. Select **Open sign-in settings**. In **Settings → Agents**, reconnect the affected provider using its sign-in flow. Keep passwords, codes, keys and tokens out of chat.
+3. Return to the Task or the Manager's activity entry and select **Resume after sign-in**. If sign-in is still required, check the account used by that profile before resuming again.
+
+## When a Task reaches a usage limit
+
+Orchestra keeps the Task and its saved work. The Manager skips the usual retry sequence. Unrelated work can continue.
+
+- **Provider usage limit.** Open the Task in **Work → Recovery options**. After the account recovers, choose **Retry with** the original profile. If offered, **Let the Agent take over** hands the work to the Manager. A reset time tells you when the account may be available again. The reset alone never retries this Task.
+- **Task token limit.** Select **Review token usage** or open the Task in **Work → Token usage**. Review the amount and choose **Continue with … more** to grant another allowance to the current owner. You can leave the Task paused. Only you can grant more tokens.
+- **Project budget.** A shared spending limit applies to everyone, including the Manager. See [Project budget](../reference/limits.md#project-budget).
+
+### Automatic Manager takeover
+
+In **Project Chat**, open **Approve for me** beside **+** and turn on **Automatic Manager takeover**. It starts off in each project. The choice stays on this device across restarts. You can turn it off at any time. **Approve for this project** controls tool requests separately.
+
+Enabling this setting lets Orchestra use the Manager’s model quota in two situations.
+
+1. **A subagent exhausts its provider quota.** At the next recovery check, the Manager can take over an eligible Task on a different available provider account, without a countdown. Tasks you assigned directly and Tasks that need more tokens still wait for you.
+2. **The Manager requests a takeover of stalled work.** You can allow or decline the request in Chat. If you leave it unanswered, Orchestra allows it when its decision timer expires. With the switch off, there is no automatic approval.
 
 ## The recovery ladder for a stalled Task
 
-When a Task stops without a result, the Agent works through these steps in order. At each step, Orchestra tells the Agent which step comes next. It does not take the step itself.
+For other failures, the Agent follows the steps below. Sign-in and usage limits have their own recovery controls. At each step, Orchestra reports which options remain.
 
 ```mermaid
 flowchart TD
@@ -25,7 +50,7 @@ flowchart TD
     retry -->|"still failing<br/>Retries of a Task without a result: 2"| fresh
     fresh["2 · Hand the Task to a fresh subagent<br/>of another model, with its saved work"]
     fresh -->|"still failing<br/>Fresh-subagent takeovers of a Task: 2"| rescue
-    rescue["3 · The Agent takes the Task itself<br/>only after you choose Allow"]
+    rescue["3 · The Agent takes the Task itself<br/>with your permission"]
     rescue -->|"still failing"| restart
     restart["4 · Restart the Task<br/>a copy replaces it and starts the ladder again"]
     restart -->|"Restarts of a Task by the Agent: 1"| you
@@ -34,15 +59,13 @@ flowchart TD
 
 1. **Retry the same subagent.** The subagent keeps its conversation and its checkout, so it continues with everything it learned.
 2. **Hand it to a fresh subagent of another model.** The Task and its saved work go to a new subagent from a different profile. Models that haven't failed this Task are chosen first. A model that already failed it can still take it over, with a warning.
-3. **Let the Agent take over.** The Agent can do the Task with its own profile, but only after you allow it. Its request appears as a **Takeover** card in **Project Chat**: select **Allow** or **Decline**. If you don't answer within your wait time, the takeover is allowed by default.
+3. **Let the Agent take over.** Select **Allow** or **Decline** on the **Takeover** card in **Project Chat**. The request waits for your answer unless you enabled [Automatic Manager takeover](#automatic-manager-takeover).
 4. **Restart.** The Agent can replace the Task with a fresh copy. Tasks that waited on the original now wait on the copy, and the original is kept in the record as replaced. The copy starts the ladder from step 1.
 5. **You decide.** When the limits are used up, the choice is yours. A **Recovery** card in **Project Chat** offers **Restart with a new subagent** and, when it's possible, **Let the Agent take over**. This card has no default; it waits for you.
 
-![A Takeover card in Project Chat asks: Let the Agent take over "Check the catalog with a screen reader"? It explains that two subagents stopped at the same step, says the takeover is allowed by default at 3:26 PM, and offers Decline and Allow.](../images/takeover-card.png)
+![A Takeover card for a project with Automatic Manager takeover enabled shows the reason, the deadline and the Decline and Allow buttons.](../images/takeover-card.png)
 
-*Step 3 as you see it: the Agent asks to take over, with its reason and the time its default applies.*
-
-Only the limits and a failing agent backend stop a Task. Orchestra never blocks work because of its own internal state; it records a warning instead.
+*With Automatic Manager takeover on, the card shows when the request will be allowed if you leave it unanswered.*
 
 ## Reading the activity line
 
@@ -72,6 +95,7 @@ For routine status questions the Agent starts with the saved overview, including
 | **Retry Agent** | The Agent's entry in the agent activity list, after its turn stopped | Runs the Agent's stopped turn again. |
 | **Resume** and **Resume profile** | A paused Task in **View → Work** | Continues that Task with its saved work. **Resume profile** clears the pause for every Task of that profile. |
 | **Retry** | A failed Task in **View → Work**, or its agent's activity | Retries the same subagent with the Task's saved work. |
+| **Open sign-in settings** and **Resume after sign-in** | **Sign-in required** in **Work**, Chat or One shot, or the Manager’s activity entry | Reconnect the provider, then resume the same work. |
 | **Recovery options** and **Review takeover** | A Task in **View → Work** whose recovery or takeover waits for you | Shows the same choices as its card above the message box. |
 | **Reset and retry** | The Agent's work list in chat; `orchestra reset` in a terminal | Restarts stuck work with fresh subagents: one Task, several Tasks (up to 32) or the whole project. |
 
@@ -98,7 +122,7 @@ For cards with a deadline, Orchestra records the following defaults if you don't
 | --- | --- |
 | A phase review in a project with no saved mode | Approved |
 | A plan change | Accepted |
-| A takeover | Allowed |
+| A Manager takeover request | Allowed only with **Automatic Manager takeover** on for this project. Otherwise it waits for your answer. |
 | A question from the Agent | Returned to the Agent, which continues on its own judgement |
 
 The wait time is **Settings → Limits → Decide by default after**, 10 minutes by default. The Agent never decides its own phase, plan change or takeover; the default is your decision, applied for you.

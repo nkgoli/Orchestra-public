@@ -39,7 +39,7 @@ const assignment = (ref, agentId, extra = {}) => ({ ref, profileId: agentId, tit
   evidenceRequirements: ["Run the relevant checks"], ...extra });
 
 /** Build the Manager MCP, Jira, Work Item, and lifecycle services over shared events. */
-function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
+function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt, usageLimit } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
   const events = new FakeEventStore();
   let sequence = 0;
   const clock = { now: () => "2026-09-15T12:00:00.000Z" };
@@ -67,7 +67,7 @@ function fixture(contextOverride = {}, retryFailure, { execution, checkout, prov
       ? { state, request: flatTaskRequestFor(requests.get(state.id), state.planTask?.taskKey) } : { state }),
     { asOfPosition: "0", asOf: clock.now(), truncated: false }), materialUpdates: [], outputFiles: [], ...contextOverride };
   };
-  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, execution, checkout, providerResetAt, ...(mergeResult === undefined ? {} : { mergeResult }),
+  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, execution, checkout, providerResetAt, usageLimit, ...(mergeResult === undefined ? {} : { mergeResult }),
     ...(limits === undefined ? {} : { limits }),
     reviewedAssets: contextOverride.reviewedAssets,
     ...(repairWork === undefined ? {} : { repairWork }),
@@ -875,6 +875,74 @@ export async function verifyContract() {
     assert.equal((await command("human-repair", "runtime")).code, "MANAGER_TOOL_HUMAN_DIRECTION_REQUIRED");
     assert.equal(calls, 0);
   });
+  await assertContractCase("PM-124/FR-RUNTIME-009: sign-in and usage holds skip the recovery sequence, even at reset", async () => {
+    for (const limit of [{ signInRequired: true }, { usageLimit: "task" }, { usageLimit: "provider" },
+      { usageLimit: "provider", providerResetAt: "2026-09-15T10:00:00.000Z" }]) {
+      let held;
+      const f = fixture({}, undefined, {
+        usageLimit: (_project, state) => state.id === held ? limit : undefined,
+        providerResetAt: (_project, state) => state.id === held ? "2026-09-15T15:00:00.000Z" : undefined,
+      }, false, {}, {}, undefined, undefined, async () => assert.fail("no repair"));
+      const [id, other] = (await f.delegate([assignment("exhausted", "worker-a"), assignment("independent", "worker-b")])).taskIds;
+      held = id;
+      const before = await f.workItems.read(id, workAuthority);
+      const issue = (tool, requestId, args = {}) => f.service().command(authority, turn, tool,
+        { requestId, arguments: { workItemId: id, expectedVersion: before.version, reason: "Continue saved work.", ...args } });
+      const detail = await f.service().command(authority, turn, "get_work", { requestId: "limit-detail", arguments: { workItemId: id } });
+      assert.equal(detail.execution.status, "awaitingHuman");
+      assert.equal(detail.execution.usageLimit, limit.usageLimit);
+      assert.equal(detail.execution.signInRequired, limit.signInRequired);
+      assert.equal(detail.execution.providerResetAt, limit.providerResetAt);
+      assert.equal(detail.recovery.next, "human");
+      assert.equal(detail.recovery.providerResetAt, limit.providerResetAt);
+      if (limit.signInRequired) {
+        assert.match(detail.recovery.ifStalled, /sign in to the affected provider.*Settings → Agents.*Resume after sign-in.*same Task in Work/u);
+        assert.match(detail.recovery.ifStalled, /Never ask for passwords, codes, keys or tokens.*Do not retry, reset, reassign, take over or replace/u);
+      } else assert.match(detail.recovery.ifStalled, /If the decision is still pending.*ask them to choose.*Do not retry/u);
+      assert.doesNotMatch(detail.recovery.ifStalled, /automatically resume/u);
+      for (const [tool, requestId, args] of [["retry_work", "held-retry"], ["retry_work", "held-transfer", { profileId: "worker-b" }],
+        ["retry_work", "held-rescue", { profileId: "lead" }], ["restart_work", "held-restart"], ["repair_work", "held-repair", { action: "runtime" }],
+        ["respond_to_agent", "held-wake", { message: "Please continue." }]]) {
+        const result = await issue(tool, requestId, args);
+        assert.equal(result.status, "awaitingHuman");
+        assert.equal(result.reasonCode, limit.signInRequired ? "PROJECT_RUNTIME_NOT_AUTHENTICATED"
+          : limit.usageLimit === "task" ? "TASK_TOKEN_BUDGET_REACHED" : "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED");
+        assert.equal(result.attention, detail.recovery.ifStalled);
+      }
+      assert.deepEqual(await f.workItems.read(id, workAuthority), before);
+      assert.deepEqual([f.retryPreparations, f.actionCalls, f.interrupts], [[], [], []]);
+      assert.equal((await issue("retry_work", "unaffected", { workItemId: other,
+        expectedVersion: (await f.workItems.read(other, workAuthority)).version })).status, "recorded");
+      held = undefined;
+      assert.equal((await issue("retry_work", "held-retry")).status, "awaitingHuman", "an old receipt cannot trigger a retry");
+      assert.equal((await issue("retry_work", "new-attempt")).status, "recorded");
+    }
+  });
+  await assertContractCase("PM-124: a queued retry or correction cannot bypass a token limit or lost sign-in", async () => {
+    for (const hold of [{ usageLimit: "task" }, { signInRequired: true }]) for (const review of [false, true]) {
+      const queued = [];
+      let limit, running = true;
+      const f = fixture({}, async () => {
+        if (running) throw new Error("TASK_RETRY_ATTEMPT_STILL_RUNNING");
+        limit = hold;
+      }, { usageLimit: () => limit }, false, {}, {}, undefined, undefined, undefined, undefined, (_project, decision) => queued.push(decision));
+      const id = (await f.delegate([assignment("hits-limit", "worker-a")])).taskIds[0];
+      if (review) await f.submit(id);
+      const before = await f.workItems.read(id, workAuthority);
+      const issue = requestId => f.service().command(authority, turn, review ? "request_changes" : "retry_work",
+        { requestId, arguments: { workItemId: id, expectedVersion: before.version, reason: "Resume work.",
+          ...(review ? { findings: ["One fix"] } : {}) } });
+      assert.equal((await issue("queued-limit")).status, "queued");
+      running = false;
+      assert.equal((await issue("preflight-limit")).status, "awaitingHuman");
+      await assert.rejects(f.controller.applyQueuedDecision(authority, turn, queued[0]),
+        error => hold.signInRequired
+          ? error.orchestraReasonCode === "PROJECT_RUNTIME_NOT_AUTHENTICATED" && error.orchestraInstruction.includes("Resume after sign-in")
+          : error.orchestraReasonCode === "TASK_TOKEN_BUDGET_REACHED" && error.orchestraInstruction.includes("Token usage"));
+      assert.deepEqual(f.actionCalls, []);
+      assert.deepEqual(await f.workItems.read(id, workAuthority), before);
+    }
+  });
   await assertContractCase("PM-124/FR-RUNTIME-009: recovery preserves an automatic provider wait and the exact saved assignment", async () => {
     const deadline = "2026-09-15T15:00:00.000Z";
     let held;
@@ -927,23 +995,26 @@ export async function verifyContract() {
     assert.deepEqual(f.actionCalls, []);
     assert.deepEqual(await f.workItems.read(id, workAuthority), before);
   });
-  await assertContractCase("PM-124: a sign-in refusal before retry is definite and a fresh retry keeps the saved Task", async () => {
-    let signedIn = false;
-    const f = fixture({}, async () => { if (!signedIn) throw new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED"); });
-    const id = (await f.delegate([assignment("retry-sign-in", "worker-a")])).taskIds[0];
-    const before = await f.workItems.read(id, workAuthority);
-    const request = { requestId: "before-sign-in", arguments: { workItemId: id, expectedVersion: before.version, reason: "Resume the Task." } };
-    const retry = request => f.service().command(authority, turn, "retry_work", request);
-    const refusal = await retry(request);
-    assert.equal(refusal.statusCode, 409);
-    assert.equal(refusal.code, "PROJECT_RUNTIME_NOT_AUTHENTICATED");
-    assert.match(refusal.instruction, /sign in.*same Task/u);
-    assert.deepEqual(await f.workItems.read(id, workAuthority), before);
-    signedIn = true;
-    assert.deepEqual(await retry(request), refusal);
-    assert.equal(f.retryPreparations.length, 1);
-    assert.equal((await retry({ ...request, requestId: "after-sign-in" })).status, "recorded");
-    assert.deepEqual(f.retryStates, [before, before]);
+  await assertContractCase("PM-124: a sign-in refusal before retry directs the user to reconnect and preserves the saved Task", async () => {
+    for (const code of ["PROJECT_RUNTIME_NOT_AUTHENTICATED", "AUTHENTICATION_REQUIRED", "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED"]) {
+      let signedIn = false;
+      const f = fixture({}, async () => { if (!signedIn) throw new Error(code); });
+      const id = (await f.delegate([assignment("retry-sign-in", "worker-a")])).taskIds[0];
+      const before = await f.workItems.read(id, workAuthority);
+      const request = { requestId: "before-sign-in", arguments: { workItemId: id, expectedVersion: before.version, reason: "Resume the Task." } };
+      const retry = request => f.service().command(authority, turn, "retry_work", request);
+      const refusal = await retry(request);
+      assert.equal(refusal.statusCode, 409);
+      assert.equal(refusal.code, code);
+      assert.match(refusal.instruction, /sign in.*Settings → Agents.*Resume after sign-in.*same Task.*Never ask for passwords/u);
+      assert.doesNotMatch(refusal.instruction, /retry this same Task|new request ID/u);
+      assert.deepEqual(await f.workItems.read(id, workAuthority), before);
+      signedIn = true;
+      assert.deepEqual(await retry(request), refusal);
+      assert.equal(f.retryPreparations.length, 1);
+      assert.equal((await retry({ ...request, requestId: "after-sign-in" })).status, "recorded");
+      assert.deepEqual(f.retryStates, [before, before]);
+    }
   });
   await assertContractCase("ADR-369/PM-124/125: a selected takeover preflights its target while retaining old Task custody", async () => {
     const f = fixture({}, undefined, undefined, false, {}, { "worker-a": { runtimeKind: "codex-cli" }, "worker-b": { runtimeKind: "claude-code-cli" } });
@@ -1373,7 +1444,7 @@ export async function verifyContract() {
     const rescue = await retry("rescue", { profileId: "lead" });
     assert.equal(rescue.status, "awaitingHuman");
     assert.equal(rescue.warning, undefined, "the Agent's own model has not failed it");
-    assert.match(rescue.attention, /a card in the conversation asking whether you may take this Task over through a fresh subagent of yours/u);
+    assert.match(rescue.attention, /project setting can approve your takeover automatically\. Otherwise the user decides in Chat/u);
     const waiting = await f.workItems.read(id, workAuthority);
     assert.equal(waiting.assignments.at(-1).owner.id, second, "nothing is handed over before the human answers");
     assert.deepEqual([waiting.waitKind, waiting.attention], ["APPROVAL", "NEEDS_INPUT"]);
@@ -1381,7 +1452,7 @@ export async function verifyContract() {
     for (const extra of [{ profileId: "worker-a" }, {}]) {
       const again = await retry(`while-waiting-${Object.keys(extra).length}`, extra);
       assert.equal(again.code, "MANAGER_TOOL_TAKEOVER_AWAITING_HUMAN");
-      assert.match(again.instruction, /their answer wakes you/u);
+      assert.match(again.instruction, /takeover decision is pending/u);
     }
     const detail = await f.service().command(authority, turn, "get_work", { requestId: "inspect-request", arguments: { workItemId: id } });
     assert.equal(detail.work.takeoverRequestedFor, "lead");
@@ -1453,7 +1524,7 @@ export async function verifyContract() {
       "the fresh subagent's own retries come first");
     for (let attempt = 1; attempt <= TASK_RETRIES; attempt++) assert.equal((await retry(`tight-retry-${attempt}`, {}, tight, tightTask)).status, "recorded");
     assert.match((await retry("tight-spent", { profileId: "worker-a" }, tight, tightTask)).instruction,
-      /^Fresh subagents have already taken this Task over 1 time without a result\. Next: retry_work with your own ID asks the human to let a fresh subagent of yours take it over, once\.$/u,
+      /^Fresh subagents have already taken this Task over 1 time without a result\. Next: retry_work with your own ID requests one rescue with the user’s project opt-in or explicit approval\.$/u,
       "then the Agent's rescue, the one past the takeover limit");
 
     // Profiles that share a model count as one model: once a Qwen subagent fails, the other Qwen profile still takes it over, with a warning.
@@ -2883,8 +2954,8 @@ export async function verifyContract() {
     const overview = await f.service().command(authority, turn, "get_project_context", { requestId: "recovery-steps", arguments: {} });
     assert.deepEqual(overview.executionFailures.map(({ workItemId, recovery }) => [workItemId, recovery]), [["work:1", step], ["work:2", undefined]]);
     assert.equal(overview.recoveryStepGuidance, undefined);
-    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /^A failed Task's recovery\.next names the step to take now: retry, handover or restart \(with a recovery\.profiles entry\), agentRescue/u);
-    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /or human \(say in one sentence what keeps failing\)\.$/u);
+    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /recovery\.next=human, explain the failure briefly/u);
+    assert.match(MANAGER_RECOVERY_STEP_GUIDANCE, /Provider quota or Task token budget exhausted.*Ask the user to decide in Work/u);
   });
 
   await assertContractCase("PM-124/125: both sessions see recent successful reports and observed slots from saved state", () => {

@@ -481,7 +481,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
       if (!this.#closed) {
         const failed = runtimeError(error);
         this.#failure = failed;
-        yield { kind: "failure", code: failed.code === "AUTHENTICATION_REQUIRED" ? "PROTOCOL_FAILURE" : failed.code,
+        yield { kind: "failure", code: failed.code,
           reasonCode: failed.reasonCode, retryable: failed.retryable };
       }
     }
@@ -537,7 +537,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
   get terminalFailure(): Extract<AcpRuntimeHostEvent, { readonly kind: "failure" }> | undefined {
     const failed = this.#failure;
     return failed === undefined ? undefined : { kind: "failure", retryable: failed.retryable,
-      code: failed.code === "AUTHENTICATION_REQUIRED" ? "PROTOCOL_FAILURE" : failed.code, reasonCode: failed.reasonCode };
+      code: failed.code, reasonCode: failed.reasonCode };
   }
 
   /** Stop remains available after a latched failure, but lease release alone cannot prove native termination. */

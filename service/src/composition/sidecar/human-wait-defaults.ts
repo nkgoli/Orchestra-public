@@ -46,6 +46,7 @@ export interface HumanWaitDefaultDependencies {
   readonly closeTask: (project: RegisteredProject, input: { readonly expectedVersion: number; readonly taskId: string;
     readonly idempotencyKey: string; readonly byDefault: ProjectPlanDefault }) => Promise<ProjectPlanState>;
   readonly allowTakeover: (project: RegisteredProject, input: { readonly workItemId: string; readonly expectedVersion: number;
+    readonly providerQuota?: true;
     readonly idempotencyKey: string; readonly byDefault: ProjectPlanDefault }) => Promise<unknown>;
   readonly answerQuestion: (project: RegisteredProject, input: { readonly questionId: string; readonly idempotencyKey: string;
     readonly byDefault: ProjectPlanDefault }) => Promise<unknown>;
@@ -116,22 +117,23 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
   };
   return {
     async sweep(project, options) {
-      const now = dependencies.now();
       const minutes = dependencies.minutes();
       const byDefault = { minutes };
       const snapshot = await dependencies.snapshot(project, options?.immediateOnly);
+      // Immediate decisions can originate during the snapshot read itself.
+      const now = dependencies.now();
       let plan = snapshot.plan;
       const waitingUntil = (key: string) => retryAfter.get(key)?.at ?? 0;
       let applied = 0;
       let planDecided = false;
       const offered = new Set<string>();
       for (const wait of dueHumanWaits(humanWaitDeadlines(snapshot.waits, minutes, snapshot.activeSince), now)) {
-        if (options?.immediateOnly && !wait.immediate) continue;
+        if (options?.immediateOnly && (!wait.immediate || wait.kind !== "review")) continue;
         const planVersion = plan?.version;
         // Plan keys carry the plan version, so a changed plan starts a fresh decision.
         const subject = wait.kind === "task" ? `${wait.id}\0${planVersion ?? 0}`
           : wait.kind === "takeover" ? `${wait.id}\0${snapshot.taskVersions.get(wait.id) ?? 0}` : wait.id;
-        const idempotencyKey = wait.immediate ? oneShotReviewKey(project.id, wait.id, dependencies.digest)
+        const idempotencyKey = wait.immediate && wait.kind === "review" ? oneShotReviewKey(project.id, wait.id, dependencies.digest)
           : `human-wait-default:${wait.kind}:${dependencies.digest(`${project.id}\0${subject}`).slice(0, 32)}`;
         offered.add(idempotencyKey);
         const planWait = wait.kind === "review" || wait.kind === "proposal" || wait.kind === "task";
@@ -155,7 +157,8 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
           const expectedVersion = snapshot.taskVersions.get(wait.id);
           if (expectedVersion === undefined) continue;
           decide = async (current) => {
-            await dependencies.allowTakeover(current, { workItemId: wait.id, expectedVersion, idempotencyKey, byDefault });
+            await dependencies.allowTakeover(current, { workItemId: wait.id, expectedVersion, idempotencyKey,
+              ...(wait.immediate ? { providerQuota: true as const } : {}), byDefault });
             return undefined;
           };
         } else {

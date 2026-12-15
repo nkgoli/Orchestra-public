@@ -130,12 +130,12 @@ export class ConsultantResponseOwner {
             });
           } catch (error) {
             const failure = executionFailureOf(error);
-            const reset = executionFailureProviderResetAt(failure);
-            if (reset && failure?.identity.taskId === input.response.workItemId && failure.identity.attemptId &&
-                this.dependencies.providerWaits?.admits(reset) && this.dependencies.reconcileRuntime) {
-              // Install the shared wait before handing this slot to another activation.
-              this.dependencies.providerWaits.observe(input.project, targetAgentId, reset);
-              providerStop = failure.cause;
+            const reason = failure?.cause ?? this.dependencies.safeReasonCode(error);
+            if ((!failure?.identity.taskId || failure.identity.taskId === input.response.workItemId) &&
+                this.dependencies.providerWaits?.requireChoice(input.project, targetAgentId, currentWorkItem.id,
+                  currentWorkItem.assignmentGeneration, reason, executionFailureProviderResetAt(failure))) {
+              // The reply was invoked. Settle it once and leave further execution to the human.
+              providerStop = reason;
             }
             throw error;
           }

@@ -9,6 +9,8 @@ import { providerReset, TaskTime, taskLine, taskStatus } from "./task-execution.
 import { journeyActivity } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
+import { ProviderSignInButton } from "./ProviderSignIn.js";
+import { UsageLimitActions } from "./ChatActionFlyout.js";
 import { JourneyJoke } from "./JourneyJoke.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
@@ -129,7 +131,7 @@ export function JourneyOverview(props: OverviewProps) {
 function Progress({ input, feedbackScope, mode, projectKind, progress, busy, switching, error, onMode, onOpen, onFeedback, onPause }: OverviewProps) {
   const { projection, paused, unavailable, resuming, onConnect, onResume } = input;
   const work = projection.workHierarchy;
-  const { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding, providerWait } = journeyActivity(input);
+  const { tasks, running, queued, pending, managerSignIn, waiting, continuing, stopped, working, motion, responding, providerWait } = journeyActivity(input);
   const stages = milestones(input, projectKind, mode, continuing);
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
@@ -140,7 +142,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const starting = tasks.find(row => row.state === "starting" || row.state === "recovering");
   const limited = starting ? undefined : providerWait;
   const pausedText = unavailable ? "Reconnecting" : resuming ? "Resuming" : paused ? "Project paused" : undefined;
-  const summary = pausedText ?? (pending?.title || (waiting ? "Your input is needed" : undefined))
+  const summary = pausedText ?? (managerSignIn ? "Sign-in required" : undefined) ?? (pending?.title || (waiting ? "Your input is needed" : undefined))
     ?? (continuing ? "Continuing automatically" : undefined)
     ?? (limited && taskStatus(limited))
     ?? (active?.title || (responding ? progress || "Manager is working" : busy ? "Getting ready" : undefined))
@@ -151,6 +153,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const detail = unavailable ? "Showing the last saved update while Orchestra reconnects."
     : resuming ? "Waiting for the project to resume." : paused ? "You can still review saved work."
     : continuing ? "You can give feedback on any stage while work continues."
+    : managerSignIn ? `Sign in under Settings → Agents to continue with ${input.manager?.name ?? "the Manager"}.`
     : limited ? taskLine(limited)
     : pending?.detail || (waiting ? "Open Chat to see the request." : undefined)
       || (working ? active?.currentActivity?.label : (busy ? input.manager?.name : undefined)
@@ -214,8 +217,12 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
           {pending?.assets && !stopped && <button type="button" className="journey-overview__primary" onClick={() => onOpen("assets")}>
             <FactoryIcon name="image" />Review assets
           </button>}
-          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review && !pending?.assets ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
-            <FactoryIcon name="messages" />{pending?.assets ? "Open Chat" : pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
+          {managerSignIn && !stopped && <ProviderSignInButton />}
+          {pending?.usage && !stopped && <UsageLimitActions key={pending.usage.id + ":" + pending.usage.version}
+            item={pending.usage} disabled={switching} owner={tasks.find(row => row.task.id === pending.usage?.id)?.entry.agent.name}
+            onOpenTask={input.onOpenTask} onReset={input.commands.resetProject} onTakeoverDecision={input.commands.decideTaskTakeover} />}
+          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review && !pending?.assets && !pending?.usage && !managerSignIn ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
+            <FactoryIcon name="messages" />{pending?.assets || pending?.usage || managerSignIn ? "Open Chat" : pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
           </button>}
           {inline && giveFeedback}
           {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}

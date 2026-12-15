@@ -134,10 +134,16 @@ fn find_task<'a>(projection: &'a Value, wanted: &str) -> Option<&'a Value> {
 }
 
 fn needs_you(item: &Value) -> Option<&'static str> {
-    if item["recovery"] == "needsYou" {
+    if item["signInRequired"] == true {
+        Some("sign in under Settings → Agents, then choose Resume after sign-in in Work")
+    } else if item["usageLimit"] == "provider" {
+        Some("provider usage limit reached. Choose Recovery options in Work")
+    } else if item["usageLimit"] == "task" {
+        Some("Task token budget reached. Review Token usage in Work")
+    } else if item["recovery"] == "needsYou" {
         Some("every recovery step is used up; decide in the app, or reset it")
     } else if item["takeover"].is_object() {
-        Some("the Agent asks to hand it to a fresh subagent; answer in the app")
+        Some("takeover requested. Review the request in Project Chat")
     } else {
         None
     }
@@ -802,6 +808,16 @@ mod tests {
                 { "id": "f1", "key": "EMB-F", "level": "feature", "state": "READY", "title": "Legacy" }
             ] }
         })
+    }
+
+    #[test]
+    fn usage_decisions_explain_the_limit_instead_of_suggesting_a_reset() {
+        let login = json!({ "signInRequired": true, "recovery": "needsYou" });
+        assert!(needs_you(&login).unwrap().contains("Resume after sign-in"));
+        for (limit, action) in [("provider", "Recovery options"), ("task", "Token usage")] {
+            let item = json!({ "usageLimit": limit, "recovery": "needsYou" });
+            assert!(needs_you(&item).unwrap().contains(action));
+        }
     }
 
     #[test]

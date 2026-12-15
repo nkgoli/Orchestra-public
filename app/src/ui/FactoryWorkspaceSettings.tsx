@@ -25,7 +25,7 @@ import type {
   ProjectWorkspaceSelectionPort,
   RuntimeDependenciesPort,
 } from "../shell/ports.js";
-import { SettingsProviderAccounts } from "./SettingsProviderAccounts.js";
+import { SettingsProviderAccounts, type SettingsProviderAccountsProps } from "./SettingsProviderAccounts.js";
 import { SettingsMcpConnections } from "./SettingsMcpConnections.js";
 import { McpConnectionClient } from "../client/mcp-connections.js";
 import { TaskUsageClient } from "../client/task-usage.js";
@@ -54,6 +54,7 @@ import "./settings-panels.css";
 
 export interface FactoryWorkspaceSettingsProps {
   readonly archiveControls?: SettingsArchiveControls;
+  readonly initialProvider?: SettingsProviderAccountsProps["initialProvider"];
   readonly initialTab?: "personalization" | "general" | "data-support" | "agents" | "phone" | "token-budget";
   readonly scope?: ScopeDescriptor;
   readonly onChooseImportFile: (() => void) | undefined;
@@ -165,6 +166,7 @@ function ThemePreviewSketch() {
 function FactoryWorkspaceSettingsView({
   archiveControls,
   initialTab = "personalization",
+  initialProvider,
   scope,
   onChooseImportFile,
   onClose,
@@ -582,6 +584,7 @@ function FactoryWorkspaceSettingsView({
               ) : (
                 <SettingsProviderAccounts
                   client={providerAccounts}
+                  initialProvider={initialProvider}
                   keychain={keychain}
                 />
               )}

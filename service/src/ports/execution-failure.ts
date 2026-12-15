@@ -32,12 +32,33 @@ export function executionFailureReason(failure: ExecutionFailure): string {
 
 /** Deny replay for uncertain effects, reconciliation-only recovery and exhausted budgets. */
 export function executionFailureRetryable(failure: ExecutionFailure): boolean {
-  if (failure.effect === "uncertain" || failure.recovery === "none" || failure.recovery === "reconcile") return false;
+  if (requiresProviderSignIn(failure.cause) || failure.effect === "uncertain" || failure.recovery === "none" || failure.recovery === "reconcile") return false;
   return failure.budget === undefined || failure.budget.attemptsUsed < failure.budget.maximumAttempts;
 }
 
-/** Only an explicit provider deadline on a retained failed turn permits a scheduled
- * continuation. Never infer a duration from a generic runtime or transport error. */
+/** Match explicit ACP or selected-runtime sign-in signals only. A permission
+ * denial, unavailable provider, or network error is not a credential prompt. */
+export function requiresProviderSignIn(cause: string | undefined): boolean {
+  return cause === "PROJECT_RUNTIME_NOT_AUTHENTICATED" || cause === "AUTHENTICATION_REQUIRED" ||
+    cause === "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED";
+}
+
+/** A human decision that survives timer expiry and runtime discovery. */
+export type TaskExecutionDecision =
+  | { readonly signInRequired: true; readonly usageLimit?: undefined; readonly providerResetAt?: undefined }
+  | { readonly signInRequired?: undefined; readonly usageLimit: "provider" | "task"; readonly providerResetAt?: string };
+
+/** Only confirmed sign-in and usage stops require a choice. Throttling and
+ * context compaction keep their own recovery policies. */
+export function executionHoldKind(cause: string | undefined): "signIn" | "provider" | "task" | undefined {
+  if (requiresProviderSignIn(cause)) return "signIn";
+  if (cause === "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED") return "provider";
+  if (cause === "TASK_TOKEN_BUDGET_REACHED") return "task";
+  return undefined;
+}
+
+/** Only an explicit, valid deadline can hold other starts on this account.
+ * A reset time is never authority to retry the failed turn. */
 export function executionFailureProviderResetAt(failure: ExecutionFailure | undefined): string | undefined {
   const reset = failure?.providerResetAt;
   if (failure?.cause !== "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED" || failure.stage !== "execution" ||
