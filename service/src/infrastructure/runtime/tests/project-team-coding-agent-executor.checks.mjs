@@ -2024,6 +2024,71 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("FR-RUNTIME-008: a removed CLI is replaced before dispatch to a warm Manager or an already assigned subagent", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-retired-cli-"));
+    const registered = project({ manager, consultants: [quality] });
+    const program = version => join(root, `codex-${version}.exe`);
+    let installed = 1, selected = 1;
+    const turns = [];
+    const task = consultantChildTask(registered.id, "task:manager-response");
+    const work = { ...task.scope, workItemId: task.workItemId, targetAgentId: quality.id,
+      managerTask: managerTask("implementation"), planVersion: consultantPlan(registered.id) };
+    const executor = new ProjectTeamCodingAgentExecutor({
+      executionRoot: root, parentEnvironment: process.env, now: () => "2026-12-14T12:00:00.000Z",
+      loadProject: async () => registered,
+      profile: () => {
+        // A session retains its exact program even when discovery later replaces the installed profile.
+        const base = executableProfile(), version = selected;
+        const bind = model => ({ ...base, program: program(version), withConfiguredModel: bind,
+          target: { ...base.target, configuredModel: model, packageOrBinaryVersion: String(version) } });
+        return bind(base.target.configuredModel);
+      },
+      async ensureInstalledCurrent(kind) {
+        assert.equal(kind, "codex-cli");
+        if (existsSync(program(selected))) return false;
+        if (!existsSync(program(installed))) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+        await Promise.resolve();
+        selected = installed;
+        return true;
+      },
+      agentBridge: {
+        async provision() { return { bearerToken: "fixture-token" }; },
+        latestUpdate() { return { kind: "question", summary: "Which variant?", idempotencyKey: "question:variant",
+          artifactRefs: [], checkRefs: [], task }; },
+        async revoke() {},
+      },
+      agentBridgeEndpoint: () => "http://127.0.0.1:1",
+      persistentSessionFactory: { open: config => ({
+        runtimeKind: config.profile.runtimeKind, async prepare() {}, async close() {},
+        async runTurn() {
+          turns.push([config.role, config.profile.program, config.profile.target.packageOrBinaryVersion]);
+          return { eventTypes: ["turn.completed"], finalMessage: "Ready." };
+        },
+      }) },
+    });
+    try {
+      await writeFile(program(1), "fixture");
+      await executor.prepare(registered.id);
+      await rename(program(1), program(++installed));
+      await executor.decide(managerTurnRequest(registered.id, "message:after-update"));
+      assert.deepEqual(turns, [["manager", program(2), "2"]], "the warm conversation switches before its first tool turn");
+
+      const assignment = await executor.assign(work);
+      await rename(program(2), program(++installed));
+      await executor.execute({ ...work, assignment, taskContext: task });
+      assert.deepEqual(turns, [["manager", program(2), "2"], ["consultant", program(3), "3"]],
+        "the existing assignment starts exactly once on the newly observed executable");
+
+      await rm(program(installed));
+      await assert.rejects(executor.decide(managerTurnRequest(registered.id, "message:no-install")), /PROJECT_RUNTIME_PROVIDER_UNAVAILABLE/);
+      await assert.rejects(executor.assign(work), /PROJECT_RUNTIME_PROVIDER_UNAVAILABLE/);
+      assert.equal(turns.length, 2, "a retired installation with no replacement never receives or replays a turn");
+    } finally {
+      await executor.deleteProjectData(registered.id);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   await assertContractCase("ADR-459/FR-RUNTIME-002/008: installed update checks are targeted, coalesced and triggered only by explicit demand or typed model rejection", { timeout: 30_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-runtime-refresh-demand-"));
     let museAvailable = false;
@@ -2075,6 +2140,10 @@ export async function verifyContract() {
         const failed = new ProjectTeamCodingAgentExecutor({ executionRoot: failureRoot, parentEnvironment: {},
           now: () => "2026-11-11T16:00:00.000Z", loadProject: async () => selected, profile,
           executionBackendAvailable: () => true,
+          ensureInstalledCurrent: async kind => {
+            assert.ok(!remote && kind !== "openrouter-api", "remote and API sessions never check a local executable");
+            return false;
+          },
           refreshInstalledRuntime: async kind => { observations.push(kind); },
           persistentSessionFactory: { open: config => ({ runtimeKind: config.profile.runtimeKind, async prepare() { if (preparingFailure) throw failure; },
             async runTurn() { turns++; throw failure; }, async close() {} }) },

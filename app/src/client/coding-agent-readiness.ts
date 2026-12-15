@@ -1,4 +1,4 @@
-/** Read service-owned runtime availability for the model picker. Explicit refresh starts discovery; temporary polling only follows discovery already in progress. */
+/** Read runtime availability for the model picker and signal desktop reconnects separately from full Settings discovery. */
 import { parseModelControls } from "@orchestra/schemas/wire";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type {
@@ -43,7 +43,7 @@ export class CodingAgentReadinessClient implements AutonomousCodingAgentReadines
 
   /** Read saved observations without requesting provider or model rediscovery. */
   observe(): Promise<readonly AutonomousCodingAgentReadiness[]> {
-    return this.#request("GET");
+    return this.#request();
   }
 
   /** Register an observer and release startup polling when the last listener detaches. */
@@ -63,7 +63,15 @@ export class CodingAgentReadinessClient implements AutonomousCodingAgentReadines
 
   /** Request the explicit Settings discovery operation and publish its resulting observations. */
   refresh(): Promise<readonly AutonomousCodingAgentReadiness[]> {
-    return this.#request("POST");
+    return this.#request("refresh");
+  }
+
+  /** Notify a connected service once. No catalog read, subscription or retry is required. */
+  async reconnect(signal: AbortSignal): Promise<void> {
+    const response = await this.#send("reconnect", signal);
+    if (response.status !== 204) {
+      throw serviceRequestFailure(response, "CODING_AGENT_RECONNECT_REFUSED");
+    }
   }
 
   /** Retry a transient loopback read while the last response still said startup was active. */
@@ -76,28 +84,22 @@ export class CodingAgentReadinessClient implements AutonomousCodingAgentReadines
     }, delayMs);
   }
 
+  /** Send only to the authenticated loopback service without following redirects or forwarding cookies. */
+  #send(action?: "refresh" | "reconnect", signal?: AbortSignal): Promise<Response> {
+    const path = action === undefined ? "/runtime/coding-agents" : `/runtime/coding-agents/${action}`;
+    return this.#fetch(new URL(path, this.#base), {
+      method: action === undefined ? "GET" : "POST",
+      headers: { Accept: "application/json", "X-Orchestra-Session": this.#session },
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal,
+    });
+  }
+
   /** Follow the server's actual startup state; late agent and model probes must not strand a provisional snapshot. */
-  async #request(
-    method: "GET" | "POST",
-  ): Promise<readonly AutonomousCodingAgentReadiness[]> {
-    const response = await this.#fetch(
-      new URL(
-        method === "GET"
-          ? "/runtime/coding-agents"
-          : "/runtime/coding-agents/refresh",
-        this.#base,
-      ),
-      {
-        method,
-        headers: {
-          Accept: "application/json",
-          "X-Orchestra-Session": this.#session,
-        },
-        cache: "no-store",
-        credentials: "omit",
-        redirect: "error",
-      },
-    );
+  async #request(action?: "refresh"): Promise<readonly AutonomousCodingAgentReadiness[]> {
+    const response = await this.#send(action);
     if (!response.ok) {
       throw serviceRequestFailure(
         response,

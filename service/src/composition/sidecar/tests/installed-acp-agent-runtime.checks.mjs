@@ -230,6 +230,84 @@ export async function verifyContract() {
     assert.equal(closes.length, before + kinds.length * 2);
   });
 
+  await assertContractCase("FR-RUNTIME-002/008: desktop reconnect and missing Codex files update only the next turn", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-retired-cli-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const kind = "codex-cli";
+    const profile = version => ({ runtimeKind: kind, program: join(root, version, "codex.exe"),
+      target: { packageOrBinaryVersion: version } });
+    const host = version => join(root, version, "codex-code-mode-host.exe");
+    for (const version of ["one", "two", "three", "four"]) {
+      await mkdir(join(root, version));
+      await writeFile(profile(version).program, "fixture");
+      if (version !== "four") await writeFile(host(version), "fixture");
+    }
+    let current = profile("one");
+    const reads = [], events = [], builds = [], closed = [];
+    const gate = Promise.withResolvers();
+    const deferred = createDeferredInstalledAcpAgentRuntime(
+      [kind, "claude-code-cli", "custom-api"].map(key => observation(key, key, "unavailable")), {
+        installedUpdates: {
+          diagnostics: { async record(event) { events.push(event); } },
+          async observe(key) { reads.push(key); await gate.promise; return current; },
+        },
+        async selectedRuntime(key, selected = key === kind ? current : undefined) {
+          if (key === kind && !selected) throw new Error("PROJECT_RUNTIME_PROVIDER_UNAVAILABLE");
+          builds.push(key);
+          return {
+            backendId: "acp-runtime",
+            profile: () => selected,
+            readiness: { snapshot: () => [observation(key, key, "available")] },
+            sessions: { open: () => ({ program: selected.program }) },
+            async close() { closed.push(selected?.program); },
+          };
+        },
+      });
+    t.after(() => deferred.runtime.close());
+    const { readiness } = deferred.runtime;
+    await readiness.recheckInstalled();
+    assert.deepEqual(builds, [], "a fresh service does not warm unused providers");
+    await readiness.ensureReady(kind);
+    await readiness.ensureReady("custom-api");
+    const held = deferred.runtime.sessions.open({ profile: current });
+    assert.equal(await deferred.ensureInstalledCurrent(kind), false);
+    assert.deepEqual(reads, [], "healthy turns do not discover providers");
+    current = profile("two");
+    const reconnect = readiness.recheckInstalled();
+    const next = deferred.ensureInstalledCurrent(kind);
+    gate.resolve();
+    assert.equal(await next, true, "a new turn joins discovery for its installation");
+    await reconnect;
+    assert.equal(deferred.runtime.profile(kind).program, current.program);
+    assert.deepEqual(reads, [kind]);
+    assert.deepEqual(builds, [kind, "custom-api", kind], "no idle CLI or API discovery");
+    assert.equal(held.program, profile("one").program);
+    assert.deepEqual(closed, [], "the previous session is still available to active work");
+
+    await rm(host("two"));
+    current = profile("three");
+    await deferred.ensureInstalledCurrent(kind);
+    assert.equal(deferred.runtime.profile(kind).program, current.program, "the host alone can be removed");
+    await rm(current.program);
+    current = profile("four");
+    await deferred.ensureInstalledCurrent(kind);
+    assert.equal(deferred.runtime.profile(kind).program, current.program);
+    assert.equal(await deferred.ensureInstalledCurrent(kind), false, "no separate host is required for a distribution without one");
+    assert.deepEqual(reads, [kind, kind, kind]);
+    await rm(current.program);
+    await assert.rejects(deferred.ensureInstalledCurrent(kind), /PROJECT_RUNTIME_PROVIDER_UNAVAILABLE/);
+    assert.deepEqual(events.map(event => event.code), ["INSTALLED_CLI_RETIRED_RECOVERED", "INSTALLED_CLI_RETIRED_RECOVERED",
+      "INSTALLED_CLI_RETIRED_UNAVAILABLE"]);
+    assert.ok(!JSON.stringify(events).includes("orchestra-retired-cli-"));
+
+    current = undefined;
+    await assert.rejects(readiness.recheckInstalled(), /PROJECT_RUNTIME_PROVIDER_UNAVAILABLE/);
+    assert.equal(deferred.runtime.profile(kind), undefined, "no route remains during the installation gap");
+    current = profile("one");
+    await deferred.ensureInstalledCurrent(kind);
+    assert.equal(deferred.runtime.profile(kind).program, current.program, "the next use recovers after installation completes");
+  });
+
   for (const kind of ["codex-cli", "claude-code-cli", "github-copilot-cli", "muse-code-cli"]) await assertContractCase(`P10CODEXLIVE-01/FR-RUNTIME-002/008: on-demand ${kind} updates coalesce, publish atomically and preserve held sessions`, async () => {
     const closes = [], builds = [], successful = [], states = [];
     const profile = version => ({ runtimeKind: kind, program: `C:/fake/${kind}.exe`, target: { packageOrBinaryVersion: version },
@@ -268,7 +346,7 @@ export async function verifyContract() {
     assert.equal(reads, 0, "using an installed runtime never creates a polling loop");
     states.length = 0;
     observed = profile("codex-cli 0.167.0"); holdObservation = true; holdAdmission = true;
-    const explicit = readiness.refreshKind(kind);
+    const explicit = readiness.recheckInstalled();
     const joined = readiness.refreshKind(kind);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(reads, 1, "concurrent on-demand refresh joins one observation");

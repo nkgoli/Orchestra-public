@@ -7,10 +7,12 @@ import {
 } from "../../../dist/transport/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
-/** Check cached startup reads, explicit refresh, bounded response fields and removal of the old prewarm route. */
+/** Check cached reads, local reconnect, explicit refresh, bounded response fields and removal of the old prewarm route. */
 export async function verifyContract() {
   await assertContractCase("ADR-066: runtime readiness is authenticated, redacted, and explicitly refreshable", async () => {
     let refreshes = 0;
+    let rechecks = 0;
+    let recheckError;
     let discovering;
     const observation = {
       runtimeKind: "codex-cli",
@@ -25,8 +27,11 @@ export async function verifyContract() {
     const server = await buildHttpServer({
       authenticator: {
 
-        /** Require the fixture local-session header for readiness requests. */
+        /** Distinguish authenticated non-local users from the desktop session. */
         async authenticate(request) {
+          if (request.authorizationHeader === "Bearer sign-in") {
+            return { status: "authenticated", subject: { tenantId: "local", subjectId: "local-user", method: "oidc" } };
+          }
           return request.localSessionHeader === "session"
             ? {
                 status: "authenticated",
@@ -48,6 +53,12 @@ export async function verifyContract() {
           starting: kind => kind === "codex-cli",
           discovering: () => discovering,
           snapshot: () => [observation, unchecked],
+
+          /** Model a local installation check, independent of the full Settings refresh. */
+          async recheckInstalled() {
+            rechecks += 1;
+            if (recheckError) throw recheckError;
+          },
 
           /** Count explicit refreshes and return the fixed observation. */
           async refresh() {
@@ -78,6 +89,24 @@ export async function verifyContract() {
       assert.deepEqual(current.json().runtimes, [observation, unchecked]);
       assert.equal(current.json().runtimes[0].configuredModel, "gpt-5.6-sol");
       assert.doesNotMatch(current.body, /program|path|token|credential|stdout/iu);
+
+      const reconnect = { method: "POST", url: "/runtime/coding-agents/reconnect" };
+      const local = { ...reconnect, headers: { "x-orchestra-session": "session" } };
+      assert.equal((await server.inject(reconnect)).statusCode, 401);
+      const remote = await server.inject({ ...reconnect, headers: { authorization: "Bearer sign-in" } });
+      assert.deepEqual([remote.statusCode, remote.json().code], [403, "RUNTIME_RECONNECT_AUTHORITY_REQUIRED"]);
+      assert.equal((await server.inject({ ...local, payload: { runtimeKind: "custom-api" } })).statusCode, 400);
+      assert.equal(rechecks, 0, "cached reads and rejected requests never trigger discovery");
+
+      const connected = await server.inject(local);
+      assert.equal(connected.statusCode, 204);
+      assert.equal(connected.body, "");
+      assert.equal(rechecks, 1);
+      recheckError = new Error("private installation detail");
+      const failed = await server.inject(local);
+      assert.equal(failed.statusCode, 500, "the route must await the installation check");
+      assert.doesNotMatch(failed.body, /private installation detail/u);
+      assert.equal(refreshes, 0, "reconnect never falls back to probing all providers");
 
       const refreshed = await server.inject({
         method: "POST",
@@ -126,6 +155,8 @@ export async function verifyContract() {
       },
     });
     try {
+      const reconnect = await server.inject({ method: "POST", url: "/runtime/coding-agents/reconnect" });
+      assert.equal(reconnect.statusCode, 204, "services without installed runtimes can reconnect");
       const response = await server.inject({
         method: "POST",
         url: "/runtime/coding-agents/prewarm",

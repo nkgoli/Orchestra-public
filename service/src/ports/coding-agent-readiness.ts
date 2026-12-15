@@ -79,6 +79,8 @@ export interface CodingAgentReadinessPort {
   snapshot(): readonly CodingAgentReadinessObservation[];
   /** Refreshes readiness through the configured adapters and returns normalized observations. */
   refresh(): Promise<readonly CodingAgentReadinessObservation[]>;
+  /** Desktop reconnect rechecks installed providers already in use, without loading idle catalogs. */
+  recheckInstalled?(): Promise<void>;
   /** Explicitly recheck one selected route after failure, without probing other providers or model catalogs. */
   refreshKind?(runtimeKind: CodingAgentReadinessKind): Promise<readonly CodingAgentReadinessObservation[]>;
   /** Join startup/recover one selected route without refreshing provider/model catalogs. */

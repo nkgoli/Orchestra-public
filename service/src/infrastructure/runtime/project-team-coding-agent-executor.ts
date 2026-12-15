@@ -124,6 +124,8 @@ export interface ProjectTeamCodingAgentExecutorOptions {
   readonly persistentSessionFactory: PersistentCodingAgentSessionFactory;
   readonly executionBackendAvailable?: (backendId: string) => boolean;
   readonly ensureRuntimeReady?: (kind: NonNullable<ProjectAgentBinding["runtimeKind"]>) => Promise<void>;
+  /** Join a reconnect or replace a missing local installation before choosing a session. */
+  readonly ensureInstalledCurrent?: (kind: NonNullable<ProjectAgentBinding["runtimeKind"]>) => Promise<boolean>;
   /** ADR-459: explicit lifecycle or model-compatibility observation, never a polling loop or model retry. */
   readonly refreshInstalledRuntime?: (kind: NonNullable<ProjectAgentBinding["runtimeKind"]>) => Promise<void>;
   readonly runtimeStarting?: (kind: NonNullable<ProjectAgentBinding["runtimeKind"]>) => boolean;
@@ -525,6 +527,13 @@ export class ProjectTeamCodingAgentExecutor
     for (const kind of kinds) pending?.delete(kind);
   }
 
+  /** Updates apply at a turn boundary. Never retarget remote work or replay a turn. */
+  async #ensureInstalledCurrent(agent?: ProjectAgentBinding, backend = agent?.executionBackendId): Promise<boolean> {
+    if (!agent?.runtimeKind || !isInstalledRuntimeKind(agent.runtimeKind) ||
+        backend !== undefined && backend !== ACP_RUNTIME_BACKEND_ID) return false;
+    return this.#options.ensureInstalledCurrent?.(agent.runtimeKind) ?? false;
+  }
+
   /** Complete one activation-time installation check when this project first needs that provider. */
   async #refreshDeferredInstallation(projectId: string, agent: ProjectAgentBinding): Promise<void> {
     const kind = agent.runtimeKind;
@@ -565,6 +574,7 @@ export class ProjectTeamCodingAgentExecutor
         if (current?.state !== "ready" || this.#options.runtimeStarting?.(project.team.manager.runtimeKind)) {
           this.#recordManagerReadiness(projectId, "starting");
         }
+        await this.#ensureInstalledCurrent(project.team.manager);
         await this.#options.ensureRuntimeReady(project.team.manager.runtimeKind);
         if ((await this.#options.loadProject(projectId))?.revision !== project.revision) {
           throw new ProjectTeamCodingAgentBindingError("PROJECT_RUNTIME_TEAM_CHANGED");
@@ -613,6 +623,7 @@ export class ProjectTeamCodingAgentExecutor
       const consultantBindings = await Promise.all(selectedConsultants.map(async (consultant) => {
         try {
           await this.#refreshDeferredInstallation(projectId, consultant);
+          await this.#ensureInstalledCurrent(consultant);
           if (consultant.runtimeKind !== undefined && this.#options.runtimeWaiting?.(consultant.runtimeKind)) {
             throw new ProjectTeamCodingAgentBindingError("PROJECT_RUNTIME_OLLAMA_WAITING");
           }
@@ -1984,6 +1995,10 @@ export class ProjectTeamCodingAgentExecutor
         "PROJECT_RUNTIME_PROJECT_MISSING",
       );
     }
+    if (await this.#ensureInstalledCurrent(project.team.manager) &&
+        (await this.#options.loadProject(input.projectId))?.revision !== project.revision) {
+      throw new ProjectTeamCodingAgentBindingError("PROJECT_RUNTIME_TEAM_CHANGED");
+    }
     const binding = resolveProjectTeamCodingAgentBinding(
       project,
       this.#options.profile,
@@ -2920,10 +2935,16 @@ export class ProjectTeamCodingAgentExecutor
       throw new ProjectTeamCodingAgentBindingError("PROJECT_RUNTIME_PROJECT_MISSING");
     }
     const selectedAgent = requireAssignedProjectAgent(project, targetAgentId);
-    await this.#refreshDeferredInstallation(projectId, selectedAgent);
-    if (selectedAgent.runtimeKind !== undefined && this.#options.ensureRuntimeReady !== undefined) {
-      const runtimeKind = selectedAgent.runtimeKind;
-      await step("waitForRuntime", () => this.#options.ensureRuntimeReady!(runtimeKind));
+    const checkedInstallation = await step("waitForRuntime", async () => {
+      let checked = false;
+      if (executionBackendIdOverride === undefined || executionBackendIdOverride === ACP_RUNTIME_BACKEND_ID) {
+        await this.#refreshDeferredInstallation(projectId, selectedAgent);
+        checked = await this.#ensureInstalledCurrent(selectedAgent, executionBackendIdOverride);
+      }
+      if (selectedAgent.runtimeKind !== undefined) await this.#options.ensureRuntimeReady?.(selectedAgent.runtimeKind);
+      return checked;
+    });
+    if (checkedInstallation || (selectedAgent.runtimeKind !== undefined && this.#options.ensureRuntimeReady !== undefined)) {
       await step("recheckTeam", async () => {
         if ((await this.#options.loadProject(projectId))?.revision !== project.revision) {
           throw new ProjectTeamCodingAgentBindingError("PROJECT_RUNTIME_TEAM_CHANGED");
