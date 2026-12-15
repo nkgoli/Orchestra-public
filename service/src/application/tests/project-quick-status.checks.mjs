@@ -181,6 +181,28 @@ export async function verifyContract() {
     assert.equal(answer.sections.find(({ kind }) => kind === "working").items[0].workItemId, "task:EMB-1", "a Task line opens its Task");
   });
 
+  await assertContractCase("UI-132 quick status excludes only the exact reviews One shot handles immediately", () => {
+    const routine = { stageId: "phase:1", approvalId: "approval:1" };
+    const manual = { stageId: "phase:2", approvalId: "approval:2" };
+    const immediate = { kind: "review", id: routine.approvalId, immediate: true, decidesAt: AS_OF };
+    const status = (reviews, humanWaitDefaults, running = true) => renderQuickStatus({
+      projectId: "project:one", asOf: AS_OF, running, queued: { human: 0, routine: 0 },
+      projection: projection([], { humanWaitDefaults, workHierarchy: { items: [], plan: { review: routine, reviews,
+        phases: [{ id: manual.stageId, number: 2, title: "Release" }] } } }),
+    });
+    const mixed = status([routine, manual], [immediate, { ...immediate, kind: "takeover", id: manual.approvalId }]);
+    assert.deepEqual(parseStatusAnswer(mixed, "project:one"), mixed);
+    assert.match(mixed.headline, /1 thing needs you/u);
+    assert.deepEqual(mixed.sections.find(part => part.kind === "needsYou").items,
+      [{ text: "Phase 2 “Release” waits for your review." }]);
+    const paused = status(undefined, [immediate], false);
+    assert.equal(paused.headline, "The project is paused. No open Tasks.");
+    assert.equal(paused.sections.some(part => part.kind === "needsYou"), false);
+    for (const defaults of [undefined, [{ ...immediate, id: "older" }], [{ ...immediate, immediate: false }]]) {
+      assert.match(status([routine], defaults).headline, /1 thing needs you/u);
+    }
+  });
+
   await assertContractCase("UI-131: quick status separates active turns from waiting Tasks with the same lifecycle", () => {
     const snapshot = projection(["local", "new", "idle", "review", "checking"].map(key =>
       task(key, key, { state: ["review", "checking"].includes(key) ? "VERIFYING" : "IN_PROGRESS" })));

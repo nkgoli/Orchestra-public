@@ -211,14 +211,17 @@ export async function verifyContract() {
     assert.deepEqual(JSON.parse(feedback.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: {}, remove: [] });
     const wake = managerMcpPrompt({ ...resumed, trigger: "requestSettled", conversation: [], preparedMcpOverview: JSON.stringify(next) });
     assert.match(wake, reminder);
+    const preview = /review request alone.*interact before approving.*verified private preview.*continue.*Never infer human approval/u;
+    for (const prompt of [baseline, feedback, wake]) assert.match(prompt, preview);
     assert.doesNotMatch(wake, /You are the Agent; subagents do the work|Make the fish/u);
     assert.deepEqual(JSON.parse(wake.split("CURRENT_CONTEXT_DELTA: ")[1]), { replace: { plan: next.plan }, remove: [] });
     for (const input of [base, resumed]) {
       assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /One shot is active/u);
       for (const journeyMode of [undefined, "guided"]) {
         const preparedMcpOverview = JSON.stringify({ ...next, journeyMode });
-        assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview, projectContext: { journeyMode: "oneShot" } }),
-          /One shot is active/u, "only the current prepared overview can activate One shot");
+        const prompt = managerMcpPrompt({ ...input, preparedMcpOverview, projectContext: { journeyMode: "oneShot" } });
+        assert.doesNotMatch(prompt, /One shot is active/u, "only the current prepared overview can activate One shot");
+        assert.doesNotMatch(prompt, preview);
       }
     }
   });
@@ -486,10 +489,21 @@ export async function verifyContract() {
     const tools = new Map();
     registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
     for (const tool of ["plan_edit", "plan_propose"]) {
-      const gate = tools.get(tool).inputSchema.ops.element.shape.gate;
+      const operation = tools.get(tool).inputSchema.ops.element;
+      const gate = operation.shape.gate;
       assert.equal(gate.isOptional(), true);
       assert.match(gate.description, /Omit on routine addStage.*human gate pauses.*setGate.*Phase 0/u);
+      const manual = { op: "setGate", stageId: "phase-0", gate: "human" };
+      assert.deepEqual(operation.parse(manual), manual);
+      for (const approvalBasis of ["userRequestedStop", "requiredAuthorization"]) {
+        const change = { ...manual, approvalBasis };
+        assert.deepEqual(operation.parse(change), change);
+      }
+      assert.equal(operation.safeParse({ ...manual, approvalBasis: "feedback" }).success, false);
     }
+    assert.match(MANAGER_PLAN_GUIDANCE, /Never copy a default human gate.*without explicitReview/u);
+    assert.match(MANAGER_PLAN_GUIDANCE, /QA, artistic review before completion.*verified private preview.*continue automatically/u);
+    assert.match(MANAGER_PLAN_GUIDANCE, /Never add a You task.*optional feedback.*explicitly requires approval or a pause.*binding rule/u);
     for (const guidance of [MANAGER_PLAN_GUIDANCE, tools.get("submit_stage").description]) {
       assert.match(guidance, /One shot.*advances routine phases immediately, including Phase 0/u);
       assert.match(guidance, /Explicit human approval, unmet criteria or unresolved You tasks require review/u);
@@ -499,6 +513,7 @@ export async function verifyContract() {
     assert.match(tools.get("submit_stage").description, /Guided wait for human review of Phase 0 and human-gated phases/u);
     assert.match(tools.get("ask_human").description, /One shot ask only for genuine blockers or required decisions/u);
     assert.match(managerStandingInstructions("human"), /In One shot accept feedback anytime.*Never prompt for routine phase approval/u);
+    assert.match(managerStandingInstructions("human"), /Forward preview and review requests without adding an approval requirement.*Preserve explicit stops/u);
   });
 
   await assertContractCase("UI-131: the Manager requests an accessible deliverable before asking for phase review", () => {

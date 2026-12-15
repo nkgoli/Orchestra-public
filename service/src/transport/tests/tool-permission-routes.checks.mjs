@@ -9,6 +9,29 @@ import { createNativeToolPermissions } from "../../../../integrations/acp/runtim
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 export async function verifyContract() {
+  await assertContractCase("UI-132 the decision inbox skips only immediate One shot reviews even while paused", () => {
+    const decidesAt = "2026-11-06T22:00:00.000Z";
+    const reviews = [
+      { stageId: "first", approvalId: "routine", summary: "Prototype" },
+      { stageId: "second", approvalId: "manual", summary: "Release" },
+      { stageId: "third", approvalId: "timed", summary: "Preview" },
+    ];
+    for (const paused of [false, true]) {
+      const inbox = projectDecisionInbox({
+        projectId: "project-a", paused, plan: { stages: [], reviews }, questions: [], tasks: [], yourTasks: [],
+        needsYou: new Set(), permissions: [], agentName: () => "Maya",
+        deadlines: [
+          { kind: "review", id: "routine", decidesAt, immediate: true },
+          { kind: "takeover", id: "manual", decidesAt, immediate: true },
+          { kind: "review", id: "timed", decidesAt },
+        ],
+      });
+      assert.deepEqual(parseProjectDecisionInbox(inbox, "project-a").items, [
+        { kind: "review", id: "manual", title: "Release", owner: "Maya" },
+        { kind: "review", id: "timed", title: "Preview", owner: "Maya", ...(paused ? {} : { deadline: decidesAt }) },
+      ]);
+    }
+  });
   await verifyPermissionRoutes();
   await verifyHelperPermissions();
   await verifyDefaultApproval();

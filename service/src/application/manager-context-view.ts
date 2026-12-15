@@ -444,7 +444,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
       };
     })(),
     // ADR-311: the shared plan directs the rounds; its block is bounded to 2 KB.
-    ...(source.projectPlan === undefined ? {} : { plan: managerPlanOverview(source.projectPlan, source.jira, limits),
+    ...(source.projectPlan === undefined ? {} : { plan: managerPlanOverview(source.projectPlan, source.jira, limits, source.journeyMode),
       ...(coordinator ? { planGuidance: MANAGER_PLAN_GUIDANCE } : {}) }),
     // ADR-315: the project's diagrams, so the Agent knows the designs it can build from.
     ...(() => {

@@ -54,12 +54,18 @@ Done phases never change, and an active phase can't be deleted.
 
 ## Approve the plan
 
-One shot accepts the initial plan automatically unless you requested approval, a check is unmet or a required step is still yours. When a decision is needed, open **Waiting on you** above the message box.
+**One shot** accepts the initial plan automatically unless you asked it to wait, your approval is required, a check is unmet or a required step is still yours. When a decision is needed, open **Waiting on you** above the message box.
 
 - **Approve and accept the plan** starts building.
 - **Another round…** lets you write a note, then **Send back for another round** returns the plan to the Agent.
 
 Later changes the Agent proposes to an approved plan show as their own card: **Accept change** or **Decline**.
+
+## Try the work before completion
+
+In **One shot**, you can say "Let me try the game before I approve the project" or "Show me the art for review before you finish." The Manager checks that you can open the working result privately and continues once the phase checks pass. Select [**Open Preview**](review-and-ship.md#try-it-in-preview) to play the game. Choose **Give feedback** whenever you want to suggest a change.
+
+To pause a phase, say "Wait for my approval before finishing this phase." Orchestra also waits when a project requirement calls for your approval. Opening a preview or giving feedback never counts as your approval.
 
 ## Review each phase
 
