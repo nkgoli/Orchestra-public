@@ -32,6 +32,7 @@ const steps = [
     { name: "direct CLI and Orchestra comparison", command: ["node", "--no-warnings", "--test", "scripts/test/benchmark-outcomes.test.mjs"] },
     { name: "project activation comparison", command: ["node", "--no-warnings", "--test", "scripts/test/benchmark-activation.test.mjs"] },
     { name: "test all workspaces", command: [npm, "test", "--workspaces", "--if-present"] },
+    { name: "cargo clippy", command: ["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"], optionalTool: "cargo", env: cargoEnvironment },
     { name: "cargo build", command: ["cargo", "build", "--workspace"], optionalTool: "cargo", env: cargoEnvironment },
     { name: "cargo test", command: ["cargo", "test", "--workspace"], optionalTool: "cargo", env: cargoEnvironment },
   ]),

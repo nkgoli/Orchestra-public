@@ -70,9 +70,9 @@ export async function verifyContract() {
           idempotencyKey: "mode-" + state.selectedChannelVersion }) });
       assert.equal(response.status, 202, await response.text());
     };
-    await post("Build a private game.", "oneShot");
+    await post("Build a private game. Wait for my approval at the end of App features.", "oneShot");
     const ops = plans.gamePlanOps().filter(op => op.owner !== "you")
-      .map(op => op.id === "features" ? { ...op, gate: "human" } : op);
+      .map(op => op.id === "features" ? { ...op, gate: "human", approvalBasis: "userRequestedStop" } : op);
     await tool("plan_edit", { expectedVersion: 0, ops });
     const submit = async stageId => {
       const before = await plan();

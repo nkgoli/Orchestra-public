@@ -341,13 +341,14 @@ impl NativeDiagnostics {
         let Ok(Some(marker)) = read_desktop_session(&path) else {
             return;
         };
-        if marker.version == 1
-            && marker.process_id == std::process::id()
-            && &marker.session_id == expected
+        if marker.version != 1
+            || marker.process_id != std::process::id()
+            || &marker.session_id != expected
         {
-            if fs::remove_file(path).is_ok() {
-                *session = None;
-            }
+            return;
+        }
+        if fs::remove_file(path).is_ok() {
+            *session = None;
         }
     }
 

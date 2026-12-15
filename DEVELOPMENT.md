@@ -47,7 +47,7 @@ Before you open a pull request, run the local gates. `verify` reports every gate
 
 ```powershell
 npm.cmd run verify -- --quick   # checks and focused tests
-npm.cmd run verify              # also builds and tests every workspace and the Rust crates
+npm.cmd run verify              # also runs strict Clippy, builds and tests
 ```
 
 See [Contributing](CONTRIBUTING.md) for the repository layout and the rules of the codebase, and the [architecture overview](docs/architecture/overview.md) for how the parts fit together.
