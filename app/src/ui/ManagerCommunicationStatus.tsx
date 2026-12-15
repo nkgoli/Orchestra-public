@@ -1,4 +1,5 @@
 /** Present transient Manager communication and delivery status; idle readiness remains silent. */
+import { isModelRequestTooLarge } from "./provider-request-size.js";
 import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
 import type { ProvisionalActivity } from "../core/chat-activity.js";
 import type { ManagerCommunicationProjection } from "@orchestra/schemas/wire";
@@ -33,7 +34,9 @@ export function ManagerCommunicationStatus({
 }: ManagerCommunicationStatusProps) {
   const rosterStartingLabel = `Starting ${actorName}'s runtime`;
   const signIn = !sending && communication?.state === "failed" && requiresSignIn(communication.reasonCode);
-  const rosterFailedLabel = signIn ? `${actorName} needs you to sign in under Settings → Agents.` : `${actorName}'s runtime is not ready`;
+  const tooLarge = communication?.state === "failed" && isModelRequestTooLarge(communication.reasonCode);
+  const rosterFailedLabel = tooLarge ? `${actorName}'s model request was too large. Your saved work is still available.`
+    : signIn ? `${actorName} needs you to sign in under Settings → Agents.` : `${actorName}'s runtime is not ready`;
   const active =
     communication?.state === "responding"
       ? latestActivity(activities)
@@ -85,7 +88,7 @@ export function ManagerCommunicationStatus({
       {tone === "busy" && <span className="chat-progress__spinner" aria-hidden="true" />}
       <span>{label}</span>
       {signIn && <ProviderSignInButton />}
-      {!signIn && communication?.state === "failed" &&
+      {!signIn && !tooLarge && communication?.state === "failed" &&
         communication.reasonCode !== undefined && (
           <code>{communication.reasonCode}</code>
         )}

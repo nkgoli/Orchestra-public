@@ -127,15 +127,63 @@ export async function verifyContract() {
     assert.equal(calls, 2, "an explicitly renewed assignment does not inherit the prior hold");
   });
 
+  await assertContractCase("FR-RUNTIME-008: restore only terminal sign-in and request-size interruptions within the exact Task and project", () => {
+    const { providerWaits } = providerClock();
+    const saved = (generation, reasonCode, extra = {}) => ({ projectId: hosted.id, status: "completed", completedStepIds: [],
+      command: { commandKind: "managedActivation", assignmentGeneration: generation, workItemId: "task:1", attempt: 1 },
+      version: 1, result: { status: "failed", reasonCode }, ...extra });
+    const login = "PROJECT_RUNTIME_NOT_AUTHENTICATED";
+    const stale = saved(4, login);
+    const receipts = [saved(1, login), saved(2, "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED"),
+      saved(3, login, { projectId: "another" }), { ...stale, command: { ...stale.command, attempt: 2 }, result: undefined, status: "accepted" },
+      stale, saved(5, login, { result: { status: "failed", failure: { cause: "AUTHENTICATION_REQUIRED" } } }),
+      saved(6, "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE"), saved(7, "PERMISSION_DENIED")];
+    providerWaits.restoreInterruptions(hosted.id, receipts);
+    providerWaits.restoreInterruptions(hosted.id, receipts);
+    assert.deepEqual(providerWaits.unchargedGenerations({ projectId: hosted.id, id: "task:1" }), new Set([1, 5, 6]));
+    assert.equal(providerWaits.unchargedGenerations({ projectId: "another", id: "task:1" }), undefined);
+    assert.equal(providerWaits.unchargedGenerations({ projectId: hosted.id, id: "task:2" }), undefined);
+    assert.equal(providerWaits.decision(hosted, task("task:1", "worker")), undefined);
+    const prior = { ...task("task:1", "worker").assignments[0], generation: 6, active: false };
+    const current = { ...prior, generation: 7, active: true };
+    const state = task("task:1", "worker", { projectId: hosted.id, assignmentGeneration: 7, assignments: [prior, current], submissions: [] });
+    assert.equal(providerWaits.repeatedRequestTooLarge(state), false);
+    assert.equal(providerWaits.requireChoice(hosted, "worker", state.id, 7, "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE"), false);
+    assert.equal(providerWaits.repeatedRequestTooLarge(state), true);
+    assert.equal(providerWaits.repeatedRequestTooLarge({ ...state, assignmentGeneration: 8 }), false);
+    assert.equal(providerWaits.repeatedRequestTooLarge({ ...state, assignments: [{ ...prior, owner: { kind: "agent", id: "writer" } }, current] }), false);
+    assert.equal(providerWaits.repeatedRequestTooLarge({ ...state, submissions: [{ submittedAt: prior.assignedAt }] }), false);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: startup never replays an oversized Task or blocks other Tasks on its account", async () => {
+    const state = task("size", "worker", { projectId: hosted.id });
+    const clock = providerClock();
+    const prior = quotaObservation(state.id);
+    const failure = { ...prior.failure, cause: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE", providerResetAt: undefined, recovery: "none" };
+    const f = fixture({ states: [state], providerWaits: clock.providerWaits,
+      recoveryFor: () => ({ ...prior, failure, failureReasonCode: failure.cause }) });
+    await f.coordinator.queue(hosted);
+    await f.coordinator.queue(hosted, undefined, { afterReadiness: true });
+    await f.settle();
+    assert.deepEqual(clock.providerWaits.unchargedGenerations(state), new Set([1]));
+    assert.equal(clock.providerWaits.decision(hosted, state), undefined);
+    assert.equal(clock.providerWaits.limited(hosted, "worker"), false);
+    assert.deepEqual(clock.deadlines(), []);
+    assert.deepEqual(f.events.recovered, []);
+  });
+
   await assertContractCase("FR-RUNTIME-008: a login hold survives startup, timer changes and provider readiness without retry or automatic rescue", async () => {
     const signedOut = { ...hosted, team: { ...hosted.team, manager: { id: "lead", runtimeKind: "codex-cli" } } };
-    for (const mode of ["admission", "turn", "readiness"]) {
+    for (const mode of ["admission", "legacy", "turn", "readiness"]) {
       const state = task(mode, "worker");
       const clock = providerClock();
       const prior = quotaObservation(state.id);
       const failure = { ...prior.failure, cause: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED", providerResetAt: undefined, recovery: "none" };
       const f = fixture({ states: [state], providerWaits: clock.providerWaits,
-        ...(mode === "admission" ? {
+        ...(mode === "legacy" ? {
+          activationObservation: async () => ({ status: "failed", reasonCode: "AUTHENTICATION_REQUIRED" }),
+          recoveryFor: () => ({ status: "absent" }),
+        } : mode === "admission" ? {
           activationObservation: async () => ({ status: "failed", executionStarted: false,
             failure: { stage: "admission", cause: "PROJECT_RUNTIME_NOT_AUTHENTICATED", identity: { taskId: state.id } } }),
           recoveryFor: () => ({ status: "absent" }),
@@ -144,6 +192,7 @@ export async function verifyContract() {
       await f.coordinator.queue(signedOut);
       await f.settle();
       assert.deepEqual(clock.providerWaits.decision(signedOut, state), { signInRequired: true });
+      assert.deepEqual(clock.providerWaits.unchargedGenerations({ id: state.id, projectId: signedOut.id }), new Set([1]));
       assert.equal(clock.providerWaits.eligibleForManager(signedOut, state), false);
       assert.deepEqual(clock.deadlines(), []);
       assert.deepEqual(f.events.blocked, []);

@@ -5413,6 +5413,25 @@ export async function verifyContract() {
   }
   const stoppedTurnFailure = (cause) => new ExecutionFailureError({ version: 1, cause, stage: "execution", effect: "uncertain", recovery: "none", identity: {} });
 
+  await assertContractCase("PM-124/FR-RUNTIME-009: a Manager sign-in stop returns only the current continuation slot and never rearms a timer", { timeout: 30_000 }, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-login-continuation-"));
+    const sidecar = await stoppedTurnSidecar(root, (_input, count) => {
+      throw stoppedTurnFailure(count <= 2 ? "PERSISTENT_BACKEND_PROVIDER_RATE_LIMITED" : "AUTHENTICATION_REQUIRED");
+    });
+    t.after(async () => { await sidecar.runtime.close(); await rm(root, { recursive: true, force: true }); });
+    const projectId = "login-continuation";
+    await sidecar.project(projectId);
+    const ended = sidecar.seen("MANAGER_TURN_FAILURE_ATTENTION_DELIVERY_FAILED");
+    await sidecar.post(projectId, "Continue the plan.", "login-continuation-message");
+    await ended;
+    const failures = pendingTurnFailures(root, projectId);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].reasonCode, "AUTHENTICATION_REQUIRED");
+    assert.equal(failures[0].continuationAttemptsUsed, 1);
+    assert.equal(failures[0].continueAt, undefined);
+    assert.equal(sidecar.turns.length, 3);
+  });
+
   await assertContractCase("ADR-373/PM-124/PM-125/NFR-REL-001: a continuation your Stop ends waits for Retry under that reason, a Retry ended the same way is recorded again, and no restart replays a spent continuation", { timeout: 30_000 }, async (t) => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-stopped-continuation-"));
     const runtimes = [];

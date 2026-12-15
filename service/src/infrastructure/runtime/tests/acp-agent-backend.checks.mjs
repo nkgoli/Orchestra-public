@@ -146,6 +146,8 @@ export async function verifyContract() {
       ...(options.assertProjectBudget === undefined ? {} : { assertProjectBudget: options.assertProjectBudget }),
       ...(options.providerRequestLimit === undefined ? {} : { providerRequestLimit: options.providerRequestLimit }),
       ...(options.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: options.providerRequestLimitScope }),
+      ...(options.isMediaProject === undefined ? {} : { isMediaProject: options.isMediaProject }),
+      ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
       ...(options.providerRequestsPerMinute === undefined ? {} : { providerRequestsPerMinute: options.providerRequestsPerMinute }),
     });
     const request = {
@@ -663,6 +665,20 @@ export async function verifyContract() {
     await fixture.client.close();
   });
 
+  await assertContractCase("FR-RUNTIME-008: project media admission follows the current project binding", async () => {
+    for (const mediaProject of [true, false]) {
+      const projects = [];
+      const fixture = createFixture("attachment", {
+        isMediaProject: async projectId => { projects.push(projectId); return mediaProject; },
+      });
+      await fixture.backend.start(fixture.request);
+      const start = fixture.client.requests.find(({ method }) => method === "turn.start");
+      assert.deepEqual(projects, [fixture.request.binding.projectId]);
+      assert.equal(start.params.mediaProject, mediaProject || undefined);
+      await fixture.client.close();
+    }
+  });
+
   await assertContractCase("ADR-303/ADR-340: saved request limits, including off, and the ceiling's scope reach the admitted runtime turn", async () => {
     for (const [limit, scope] of [[75, "unreportedUsage"], [null, "all"], [75, undefined]]) {
       const fixture = createFixture("attachment", { providerRequestLimit: async () => limit, providerRequestsPerMinute: () => 60,
@@ -747,6 +763,32 @@ export async function verifyContract() {
     assert.deepEqual(reports, [report], "only the report that meets the contract is observed");
     assert.equal(JSON.stringify(events).includes("fiveHour"), false, "no turn event carries the plan");
     assert.equal(events.some(({ type }) => type === "TaskCompleted"), true, "the turn goes on to finish");
+    await fixture.backend.close(session.sessionId);
+  });
+
+  await assertContractCase("FR-RUNTIME-008: recovery is visible, request diagnostics include only counts and cannot break progress", async () => {
+    const records = [];
+    const fixture = createFixture("completion", {
+      diagnostics: { async record(entry) { records.push(entry); throw new Error("log offline"); } },
+      usageEvents: [
+        { type: "status", tag: "provider_request_size", limitBytes: 16777216, observedBytes: 16777221,
+          sentBytes: 0, removedImages: 0, text: "sensitive-canary" },
+        { type: "status", tag: "compaction_started", reason: "requestSize" },
+        { type: "status", tag: "provider_request_size", limitBytes: 16777216, observedBytes: 15400733,
+          sentBytes: 7105990, removedImages: 8, text: "sensitive-canary" },
+      ],
+    });
+    const session = await fixture.backend.start(fixture.request);
+    await fixture.readyToSend;
+    await fixture.backend.send(session.sessionId, fixture.input);
+    await fixture.releaseCompletion();
+    const events = await drain(fixture.backend.events(session.sessionId));
+    assert.ok(events.some(event => event.type === "PublicCommentaryDelta" && event.text.includes("Shortening the conversation")));
+    assert.equal(events.at(-1).type, "TaskCompleted");
+    assert.deepEqual(records.map(r => r.code), ["PROVIDER_REQUEST_TOO_LARGE", "PROVIDER_MEDIA_COMPACTED"]);
+    assert.equal(records[0].workItemId, fixture.request.binding.taskId);
+    assert.deepEqual(records[1].counters, { limitBytes: 16777216, observedBytes: 15400733, outboundBytes: 7105990, removedImages: 8 });
+    assert.equal(JSON.stringify(records).includes("sensitive-canary"), false);
     await fixture.backend.close(session.sessionId);
   });
 
@@ -1120,7 +1162,7 @@ export async function verifyContract() {
   });
 
   await assertContractCase("ADR-260: provider conditions keep their code and an output-limit stop is marked", async () => {
-    for (const code of ["CONFIGURATION_INVALID", "CONTEXT_WINDOW_EXCEEDED", "PROVIDER_HISTORY_INVALID", "PROVIDER_RATE_LIMITED", "PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "SHELL_TOOL_TIMEOUT"]) {
+    for (const code of ["CONFIGURATION_INVALID", "CONTEXT_WINDOW_EXCEEDED", "PROVIDER_HISTORY_INVALID", "PROVIDER_REQUEST_TOO_LARGE", "PROVIDER_RATE_LIMITED", "PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "SHELL_TOOL_TIMEOUT"]) {
       const fixture = createFixture("manual");
       const session = await fixture.backend.start(fixture.request);
       await fixture.readyToSend;
@@ -1128,7 +1170,11 @@ export async function verifyContract() {
       const sessionKey = fixture.client.requests[0].params.sessionKey;
       fixture.client.emit({ kind: "event", payload: { kind: "turn.result", protocolVersion: "orchestra.acp-runtime-host.v1",
         sessionKey, requestId: "input-1", result: { status: "failed", error: { code, retryable: false } } } });
-      const failed = (await drain(fixture.backend.events(session.sessionId))).find(event => event.type === "TaskFailed");
+      const events = await drain(fixture.backend.events(session.sessionId));
+      const failed = events.find(event => event.type === "TaskFailed");
+      if (code === "PROVIDER_REQUEST_TOO_LARGE") {
+        assert.ok(events.some(event => event.type === "PublicCommentaryDelta" && event.text.includes("too large to send")));
+      }
       assert.equal(failed?.code, code, `${code} is not collapsed into TRANSPORT_FAILURE`);
       assert.equal(failed?.retryable, false);
       await fixture.backend.close(session.sessionId);

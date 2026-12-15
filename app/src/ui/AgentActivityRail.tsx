@@ -1,4 +1,5 @@
 /** Display the selected agent live stream, exact-attempt interruption and explicit Manager retry. Runtime status, Task state and tool outcomes retain their separate projected meanings. */
+import { isModelRequestTooLarge, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
 import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
 import { AgentExecutionControls } from "./AgentExecutionControls.js";
 import {
@@ -51,6 +52,7 @@ const STATUS_LABELS: Record<AgentActivityStatus, string> = {
   failed: "Runtime unavailable",
 };
 
+const SIZE_NOTICE = "The model request was too large to send. Your saved work is still available.";
 const LIVE_EDGE_THRESHOLD_PX = 56;
 const SCROLL_KEYS = new Set([
   "ArrowDown",
@@ -162,6 +164,7 @@ export function AgentActivityRail({
       setManagerRetryFailure(result.status === "failed");
       setManagerRetryResult(result.status === "failed"
         ? requiresSignIn(result.reasonCode) ? "Sign-in is still required. Check the account under Settings → Agents."
+          : isModelRequestTooLarge(result.reasonCode) ? SIZE_NOTICE
           : `Agent retry failed${result.reasonCode === undefined ? "." : `: ${result.reasonCode}`}${result.diagnosticId === undefined ? "" : ` · Diagnostic: ${result.diagnosticId}`}`
         : result.status === "completed" ? "Agent retry finished."
           : result.status === "nothingToRetry" ? "No failed Agent turns remain to retry."
@@ -215,9 +218,10 @@ export function AgentActivityRail({
   const limited = !projectSuspended && !waiting && entry.tasks.length > 0 && entry.tasks.every(task => task.signInRequired || task.usageLimit || providerReset(task))
     ? entry.tasks.find(task => task.signInRequired) ?? entry.tasks.find(task => task.usageLimit) ?? firstProviderWait(entry.tasks) : undefined;
   const signIn = entry.status === "failed" && requiresSignIn(entry.reasonCode);
+  const tooLarge = (entry.status === "failed" || entry.status === "attention") && isModelRequestTooLarge(entry.reasonCode);
   const receiptRecovery = entry.status === "failed" && isReceiptRecoveryReason(entry.reasonCode);
   const status = projectSuspended ? "Paused" : waiting ? "Waiting for approval" : limited ? taskStatus(withProviderLabel(limited, entry.agent))
-    : signIn ? "Sign-in required" : receiptRecovery ? "Recovery needed"
+    : signIn ? "Sign-in required" : tooLarge ? REQUEST_SIZE_TITLE : receiptRecovery ? "Recovery needed"
     : entry.status === "recovering" ? activityStatusLabel(entry) : observedLabel(entry.observed) ?? activityStatusLabel(entry);
   const model = runtimeModelLabel(entry.agent.configuredModel);
   const runtime =
@@ -328,14 +332,16 @@ export function AgentActivityRail({
             <button type="button" disabled={retryingManager} onClick={() => void retryManager()}>Resume after sign-in</button>}
         </span>
       </div>}
-      {!projectSuspended && !limited && !signIn && entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined) && (
+      {!projectSuspended && !limited && !signIn && (tooLarge
+        ? !waiting && !entry.tasks.some(task => task.requestTooLarge && task.retry)
+        : entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined)) && (
         <div className="agent-activity-rail__recovery" role="alert">
           <span>
-            <strong><span aria-hidden="true">!</span> {receiptRecovery ? "Recovery needed" : "Runtime unavailable"}</strong>
-            {entry.reasonCode !== undefined && <code>{entry.reasonCode}</code>}
+            <strong><span aria-hidden="true">!</span> {tooLarge ? REQUEST_SIZE_TITLE : receiptRecovery ? "Recovery needed" : "Runtime unavailable"}</strong>
+            {!tooLarge && entry.reasonCode !== undefined && <code>{entry.reasonCode}</code>}
             <small>
-              {receiptRecovery
-                ? `The last tool call’s result could not be confirmed. It needs to be checked before the ${entry.responsibility === "manager" ? "Agent" : "subagent"} can continue.`
+              {tooLarge ? "Your saved work is still available."
+                : receiptRecovery ? `The last tool call’s result could not be confirmed. It needs to be checked before the ${entry.responsibility === "manager" ? "Agent" : "subagent"} can continue.`
                 : entry.reasonCode?.startsWith("PERSISTENT_BACKEND_ACP_RUNTIME_MUSE_SANDBOX_")
                   ? "Muse Code cannot start its shell sandbox. Run muse sandbox windows setup, then retry. If Muse still cannot run commands, repair or update Muse, or choose another subagent profile. Your saved work is preserved."
                   : `Change the ${entry.responsibility === "manager" ? "Agent" : "subagent profile"} or its runtime to continue.`}
@@ -353,7 +359,7 @@ export function AgentActivityRail({
                   {retryingManager ? "Retrying Agent…" : "Retry Agent"}
                 </button>
               )}
-            {!receiptRecovery && onChangeAgent !== undefined && <button
+            {!tooLarge && !receiptRecovery && onChangeAgent !== undefined && <button
               type="button"
               onClick={() => onChangeAgent(entry.agent.id)}
             >
@@ -441,6 +447,19 @@ export function AgentActivityRail({
       )}
     </section>
   );
+}
+
+/** Replace only the reserved envelope from older runtime versions. Historical output never drives controls. */
+function legacySizeFailure(item: AgentLiveStreamEntry): boolean {
+  if (item.source !== "runtime" || item.kind === "toolActivity" ||
+      (item.status !== "failed" && !(item.kind === "publicCommentary" && item.body.startsWith("Runtime error:")))) return false;
+  const match = /^(?:Runtime error:\s*)?(?:Internal error:\s*)?Provider request failed with HTTP 413:\s*(\{.*\})\s*$/su.exec(item.body);
+  if (!match) return false;
+  try {
+    return JSON.parse(match[1]!)?.error?.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE";
+  } catch {
+    return false;
+  }
 }
 
 /** Render service-ordered output and tool groups while allowing the reader to leave and return to the live edge. */
@@ -574,6 +593,8 @@ function AgentLiveOutputStream({
             ? item.provisional === true && item.status === "working"
             : item.toolGroup.runningCount > 0);
           const author = authors[index];
+          const oversized = legacySizeFailure(item);
+          const body = oversized ? SIZE_NOTICE : item.body;
           // Messages always name their author; tool calls only where the author changes.
           const showAuthor = item.kind !== "toolActivity" || (author !== undefined && author !== authors[index - 1]);
           // The entry kind and an ordinary live or finished state stay available to screen readers only.
@@ -611,7 +632,7 @@ function AgentLiveOutputStream({
                         ? item.status === "working"
                           ? projectSuspended ? "Paused" : "Live"
                           : item.status === "failed"
-                            ? "Failed turn"
+                            ? oversized ? REQUEST_SIZE_TITLE : "Failed turn"
                             : "Turn finished"
                         : item.workItemId ?? "Task chat"}
                   </span>
@@ -629,7 +650,7 @@ function AgentLiveOutputStream({
                       </p>
                     )}
                     <pre>
-                      {item.body}
+                      {body}
                       {live && (
                         <span
                           className="agent-work-narrative__cursor"
@@ -637,10 +658,10 @@ function AgentLiveOutputStream({
                         />
                       )}
                     </pre>
-                    <CopyTextButton text={item.body} />
+                    <CopyTextButton text={body} />
                   </div>
                 ) : (
-                  <ConversationMarkdown source={item.body} />
+                  <ConversationMarkdown source={body} />
                 )}
               </article>
             </li>

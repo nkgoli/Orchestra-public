@@ -116,18 +116,28 @@ export async function startProviderHttpProxy(options: ProviderHttpProxyOptions) 
   return { processId: process.pid, baseUrl: `http://127.0.0.1:${address.port}/v1`, routeToken: options.routeToken, close, closed };
 }
 
-/** The runtime host's provider request bound: a model request carries the whole conversation, up to a 1M-token window. */
+// Only the authenticated runtime host knows the private route token. Its per-turn
+// hint is consumed locally and never copied into provider-specific route headers.
 const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
+const MAX_MEDIA_REQUEST_BYTES = 64 * 1024 * 1024;
 
 /** Collect at most the request bound before allowing provider-specific parsing. */
 async function readBody(request: IncomingMessage): Promise<string> {
+  const limit = request.method === "POST" && request.url === "/v1/chat/completions" &&
+    request.headers["x-orchestra-media-project"] === "1" ? MAX_MEDIA_REQUEST_BYTES : MAX_REQUEST_BYTES;
+  const rejectSize = (): never => {
+    request.resume();
+    throw new ProviderHttpError(413, "PROVIDER_REQUEST_TOO_LARGE");
+  };
+  if (Number(request.headers["content-length"]) > limit) rejectSize();
   const chunks: Buffer[] = []; let size = 0;
-  for await (const chunk of request) {
-    const bytes = Buffer.from(chunk); size += bytes.length;
-    if (size > MAX_REQUEST_BYTES) throw new ProviderHttpError(413, "PROVIDER_REQUEST_TOO_LARGE");
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += bytes.length;
+    if (size > limit) rejectSize();
     chunks.push(bytes);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks, size).toString("utf8");
 }
 
 /** Decode and reject alternate model routing before any provider request is sent. */

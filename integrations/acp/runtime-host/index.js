@@ -25,6 +25,7 @@ import {
 } from "acpx/runtime";
 import {
   applyOrReplaceSessionPreferences,
+  markOversizedManagerConversation,
   retainedConversationOptions,
   codexAdapterConfiguration,
 } from "./session-preferences.js";
@@ -614,9 +615,10 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
   let nativeCompletion;
   let endPermissionTurn;
   let delivered = false;
+  const session = sessions.get(sessionKey);
   try {
-    const session = sessions.get(sessionKey);
     if (!session) throw codedError("SESSION_NOT_FOUND");
+    if (session.handle === handle) session.lastFailure = undefined;
     // ADR-327: this turn's limits, as the service sent them.
     const limits = turnLimits(params.limits);
     const attachments = await loadPromptAttachments(
@@ -732,17 +734,20 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
     }
     await turnQueue.settleSteering(sessionKey, signal);
     if (agent === "openrouter" && result?.status === "failed") publishOpenRouterFailure(sessionKey, requestId, result.error);
+    const terminal = normalizeTurnResult(result);
+    if (session.handle === handle) session.lastFailure = terminal.error?.code;
     send({
       protocolVersion: PROTOCOL_VERSION,
       kind: "turn.result",
       sessionKey,
       requestId,
-      result: normalizeTurnResult(result),
+      result: terminal,
     });
-    return normalizeTurnResult(result);
+    return terminal;
   } catch (error) {
     await turnQueue.settleSteering(sessionKey, signal);
     if (agent === "openrouter") publishOpenRouterFailure(sessionKey, requestId, error);
+    if (session?.handle === handle && nativeCompletion !== undefined) session.lastFailure = errorCode(error);
     send({
       protocolVersion: PROTOCOL_VERSION,
       kind: "turn.failure",
@@ -803,7 +808,11 @@ async function closeSession(params) {
       discardPersistentState: session.mode === "oneshot" || params.discardPersistentState === true,
     });
     if (cancellationFailure) throw cancellationFailure;
-    sessions.delete(sessionKey);
+    if (Object.hasOwn(OPEN_CODE_PROVIDERS, agent) && params.discardPersistentState !== true) {
+      await markOversizedManagerConversation(sessionStore, process.env.ORCHESTRA_AGENT_BRIDGE_ROLE, sessionKey, session,
+        () => sessions.get(sessionKey) === session);
+    }
+    if (sessions.get(sessionKey) === session) sessions.delete(sessionKey);
   }
   return { sessionKey, closed: true };
 }
@@ -1079,6 +1088,7 @@ function isRetryable(error) {
     "CONFIGURATION_INVALID",
     "MODEL_UNSUPPORTED",
     "PROVIDER_HISTORY_INVALID",
+    "PROVIDER_REQUEST_TOO_LARGE",
     // ADR-260: these never clear by resending the same request.
     "CONTEXT_WINDOW_EXCEEDED",
     "PROVIDER_QUOTA_EXHAUSTED",

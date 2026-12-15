@@ -138,8 +138,9 @@ export function normalizedFailureCode(error) {
   if (error.detailCode === "ContextOverflowError" || error.code === "CONTEXT_WINDOW_EXCEEDED") return "CONTEXT_WINDOW_EXCEEDED";
   if (error.code === "CANCELLED" || error.code === "ACP_RUNTIME_PROVIDER_ABORTED") return "CANCELLED";
   if (error.code === "TURN_LIMIT_EXCEEDED" || /\bTURN_LIMIT_EXCEEDED\b/u.test(error.message ?? "")) return "TURN_LIMIT_EXCEEDED";
-  if (error.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ||
-      /\bACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE\b/u.test(error.message ?? "")) return "CONFIGURATION_INVALID";
+  if (error.code === "PROVIDER_REQUEST_TOO_LARGE" || error.code === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ||
+      error.detailCode === "ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE" ||
+      /\bACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE\b/u.test(error.message ?? "")) return "PROVIDER_REQUEST_TOO_LARGE";
   // ADR-444: this closed symbol is emitted only by the bounded custom adapter's exact Beam rejection.
   // ACP adapters can wrap the provider's fixed error code in their error message.
   if (error.code === "PROVIDER_HISTORY_INVALID" || error.code === "CUSTOM_MODEL_REASONING_HISTORY_INVALID" ||
@@ -217,7 +218,7 @@ export function runtimeErrorMessage(error) {
 export function openRouterFailureMessage(error) {
   // The controller renders one execution-limit explanation with the proxy's
   // captured count/cap. A wrapped local 422 must not look like an upstream error.
-  if (error && normalizedFailureCode(error) === "TURN_LIMIT_EXCEEDED") return undefined;
+  if (error && ["TURN_LIMIT_EXCEEDED", "PROVIDER_REQUEST_TOO_LARGE"].includes(normalizedFailureCode(error))) return undefined;
   if (typeof error?.message !== "string" || !error.message.trim()) return undefined;
   return error.message.replace(/Bearer\s+[^\s"']+/giu, "Bearer [redacted]")
     .replace(/sk-or-[A-Za-z0-9_-]+/gu, "[redacted]").slice(0, 3900);

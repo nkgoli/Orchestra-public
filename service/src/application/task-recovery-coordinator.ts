@@ -10,7 +10,8 @@
 import type { JsonObject, RegisteredProject, WorkItemState } from "../domain/index.js";
 import { subagentProfileId } from "../domain/index.js";
 import type { ProviderSessionWaits } from "./provider-session-waits.js";
-import { executionFailureOf, executionFailureProviderResetAt, executionHoldKind, executionFailureNeedsRuntimeReconciliation, type ExecutionFailure, type ManagedWorkExecutorPort, type OperationalDiagnosticEvent } from "../ports/index.js";
+import { activationFailureCause } from "./human-task-retry.js";
+import { executionFailureOf, executionFailureProviderResetAt, executionHoldKind, preservesRetryAllowance, providerRequestTooLarge, executionFailureNeedsRuntimeReconciliation, type ExecutionFailure, type ManagedWorkExecutorPort, type OperationalDiagnosticEvent } from "../ports/index.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
 /** Runtime/transport losses a later readiness transition may resume; authority and workspace failures stay final. */
@@ -178,8 +179,10 @@ export class TaskRecoveryCoordinator {
       // A mid-turn budget stop can persist as an interrupted turn. Check the
       // ledger only on these failed attempts. An ordinary cancellation alone
       // never implies exhaustion, and a later human grant supersedes the stop.
+      const legacy = !admission && (!recovery || recovery.status === "absent" || recovery.status === "stale")
+        ? activationFailureCause(execution) : undefined;
       const cause = failure?.cause ?? (recovery?.status === "current" && recovery.phase === "failed" && !recovery.failure
-        ? recovery.failureReasonCode : undefined);
+        ? recovery.failureReasonCode : preservesRetryAllowance(legacy) ? legacy : undefined);
       const budgetStop = cause === "TASK_TOKEN_BUDGET_REACHED";
       const cancelled = /^(?:PERSISTENT_BACKEND_)?CANCELLED$/u.test(cause ?? "");
       let limit = cause;
@@ -191,7 +194,7 @@ export class TaskRecoveryCoordinator {
           continue;
         }
       }
-      if (executionHoldKind(limit)) {
+      if (executionHoldKind(limit) || providerRequestTooLarge(limit)) {
         this.deps.providerWaits?.requireChoice(project, assignment.owner.id, state.id, state.assignmentGeneration,
           limit, executionFailureProviderResetAt(failure));
         this.#readinessWaits.delete(`${project.id}\0${state.id}\0${state.assignmentGeneration}`);

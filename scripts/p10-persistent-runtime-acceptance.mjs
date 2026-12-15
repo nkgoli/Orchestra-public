@@ -20,7 +20,9 @@ await mkdir(join(root, "workspace"));
 // Every module runtime-service.js imports, directly or through another module.
 for (const file of ["service.js", "runtime-service.js", "runtime-service-state.js", "provider-request-retry.js",
   "provider-consumption-guard.js", "provider-usage.js", "open-code-providers.js", "terminal-receipt.js",
-  "shell-command-deadline.js", "runtime-limits.js", "adapter-usage.js"]) {
+  "shell-command-deadline.js", "runtime-limits.js", "adapter-usage.js", "provider-media-context.js",
+  "turn-timing.js", "agent-session-tools.js", "session-preparation-diagnostics.js", "activity-deadline.js",
+  "acp-model-idle.js", "native-awake-clock.js", "mcp-call-trace.js", "mcp-deadline.js"]) {
   await cp(join(repo, "integrations/acp/runtime-host", file), join(runtime, file));
 }
 await writeFile(join(root, "package.json"), '{"type":"module"}');
@@ -40,11 +42,13 @@ createInterface({input:process.stdin}).on('line', async line => {
   send({kind:'turn.event',sessionKey:p.sessionKey,requestId:p.requestId,event:{type:'tool_call',toolCallId:'fixture',status:'running',title:'Synthetic activity'}});
   send({kind:'turn.event',sessionKey:p.sessionKey,requestId:p.requestId,event:{type:'agent_message_chunk',text:'r'.repeat(96*1024)}});
  }
- if(request.method==='turn.cancel') {
+ // A discovery ping signals the synthetic adapter to complete its active turn.
+ // A cancellation would fence both routes before the fixture could use them.
+ if(request.method==='models.list' && active) {
   send({kind:'turn.event',sessionKey:active.sessionKey,requestId:active.requestId,event:{type:'agent_message_chunk',text:'l'.repeat(96*1024)}});
   const callback=await fetch(new URL('/agent/v1/fixture',process.env.ORCHESTRA_AGENT_BRIDGE_URL),{method:'POST',headers:{Authorization:'Bearer '+process.env.ORCHESTRA_AGENT_BRIDGE_TOKEN,'Content-Type':'application/json'},body:'{}'});
   const observed=await callback.json();
-  const model=await fetch(process.env.ORCHESTRA_OLLAMA_BASE_URL+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+process.env.ORCHESTRA_RUNTIME_PROVIDER_ROUTE_TOKEN,'Content-Type':'application/json'},body:'{}'});
+  const model=await fetch(process.env.ORCHESTRA_OLLAMA_BASE_URL+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+process.env.ORCHESTRA_RUNTIME_PROVIDER_ROUTE_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({messages:[{role:'user',content:'x'.repeat(16*1024*1024)}]})});
   const generated=await model.json();
   send({kind:'turn.result',sessionKey:active.sessionKey,requestId:active.requestId,result:{status:'completed',bridge:observed.controller,provider:generated.controller}});
  }
@@ -56,8 +60,11 @@ const bridges = [];
 
 /** Starts a fixture HTTP endpoint that verifies route credentials and identifies the currently bound controller. */
 async function bridge(controller, expectedToken = token) {
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     assert.equal(request.headers.authorization, expectedToken === null ? undefined : `Bearer ${expectedToken}`);
+    let bytes = 0;
+    for await (const chunk of request) bytes += chunk.length;
+    if (expectedToken === null) assert.ok(bytes > 16 * 1024 * 1024, "the media turn retained its request allowance on reconnect");
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ controller }));
   });
@@ -90,7 +97,7 @@ const client=await ReconnectableAcpRuntimeHostClient.connect(options);
 await client.request('health',{});
 await client.request('execution.bind',{request:{requestId:'turn-1',binding:options.binding,receipt:{correlationId:'fixture-attempt'}}});
 await client.request('session.start',{sessionKey:'fixture-session',cwd:options.cwd});
-await client.request('turn.start',{sessionKey:'fixture-session',requestId:'turn-1',text:'SYNTHETIC_ONLY',mode:'prompt'});
+await client.request('turn.start',{sessionKey:'fixture-session',requestId:'turn-1',text:'SYNTHETIC_ONLY',mode:'prompt',mediaProject:true});
 console.log('accepted');
 setInterval(()=>{},1000);
 `);
@@ -133,7 +140,7 @@ try {
   assert.equal(largeReplay.value.payload.event.text, "r".repeat(96 * 1024));
   assert.equal(largeReplay.value.payload.runtimeSequence, 2);
   assert.equal(largeReplay.value.payload.replayed, true);
-  await client.request("turn.cancel", { sessionKey: "fixture-session" });
+  await client.request("models.list", {});
   const largeLive = await Promise.race([events.next(), deadline(5_000)]);
   assert.equal(largeLive.value.kind, "event", "a valid large live event must not close the socket");
   assert.equal(largeLive.value.payload.event.text, "l".repeat(96 * 1024));

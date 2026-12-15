@@ -2776,7 +2776,7 @@ export async function verifyContract() {
   });
 
   await assertContractCase("FR-RUNTIME-008/PM-125: restart reattaches the exact Task, copies only a stopped attempt, and preserves waiting replies", async () => {
-    for (const mode of ["reattach", "replacement", "runtime-restart", "provider-login", "provider-reset", "provider-settled", "provider-reply", "provider-switch", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-history", "retry-config", "retry-operator"]) {
+    for (const mode of ["reattach", "replacement", "runtime-restart", "provider-login", "provider-reset", "provider-settled", "provider-reply", "provider-switch", "waiting", "unknown", "changed", "retry", "retry-repeated", "retry-unknown", "retry-self", "retry-handoff", "retry-overflow", "retry-size", "retry-history", "retry-config", "retry-operator"]) {
       const root = await mkdtemp(join(tmpdir(), "orchestra-task-recovery-"));
       const owner = mode === "retry-self" ? manager : developer;
       const managerStarted = deferred(), releaseManager = deferred();
@@ -2857,6 +2857,7 @@ export async function verifyContract() {
             turn.onActivity?.();
             started.resolve();
             if (mode === "retry-overflow") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_CONTEXT_WINDOW_EXCEEDED"); }
+            if (mode === "retry-size") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE"); }
             if (mode === "retry-history") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_PROVIDER_HISTORY_INVALID"); }
             if (mode === "retry-config") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_CONFIGURATION_INVALID"); }
             if (mode === "retry-repeated") { await release.promise; throw new PersistentCodingAgentSessionError("PERSISTENT_BACKEND_ACP_RUNTIME_FAILURE"); }
@@ -3046,7 +3047,7 @@ export async function verifyContract() {
             assert.notEqual(replacement.attemptId, assignment.attemptId);
             assert.equal((await next.execute({ ...replacementWork, assignment: replacement, taskContext: { ...task, assignmentGeneration: 2 } })).disposition, "question");
             assert.notEqual(configs[1].cwd, configs[0].cwd);
-            if (["retry-overflow", "retry-history"].includes(mode)) {
+            if (["retry-overflow", "retry-size", "retry-history"].includes(mode)) {
               assert.notDeepEqual(configs[1].providerConversation, configs[0].providerConversation,
                 "an unusable provider conversation is not resumed by the explicit retry");
               assert.equal(configs[1].authority.taskId, configs[0].authority.taskId, "fresh history still belongs to the same Task");

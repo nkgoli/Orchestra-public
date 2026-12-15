@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import type { TaskAttempt, TaskUsageProjection, TokenCounts, TurnUsage } from "@orchestra/schemas/wire/task-usage";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
+import { isModelRequestTooLarge, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
+import { requiresSignIn } from "./ProviderSignIn.js";
 import { ColumnChart, Ring, ShareBar, formatCompact, formatCost, type ColumnDatum } from "./usage-charts.js";
 
 /** Tokens granted by Continue when the budget is off or its limit is unknown. */
@@ -245,6 +247,36 @@ const START_LABELS: Record<NonNullable<TaskAttempt["start"]>["status"], string> 
   failed: "Start failed",
 };
 
+/** Keep provider interruptions visible without labelling them as agent failures. */
+function interruption(start: TaskAttempt["start"] | undefined): "signIn" | "size" | undefined {
+  if (start?.status !== "failed") return undefined;
+  if (requiresSignIn(start.reasonCode)) return "signIn";
+  return isModelRequestTooLarge(start.reasonCode) ? "size" : undefined;
+}
+
+/** A handover is still a handover even when the previous attempt hit an input limit. */
+function triggerLabel(attempt: TaskAttempt, previous?: TaskAttempt): string {
+  const cause = interruption(previous?.start);
+  if (attempt.trigger === "humanContinue" && cause === "signIn") return "Continued after sign-in";
+  if ((attempt.trigger === "retry" || attempt.trigger === "humanContinue") && cause === "size") {
+    return "Continued with fresh context";
+  }
+  return TRIGGER_LABELS[attempt.trigger];
+}
+
+function AttemptStart({ start }: { readonly start: TaskAttempt["start"] }) {
+  if (!start) return <>—</>;
+  const cause = interruption(start);
+  if (cause) return <span className="task-usage__start task-usage__start--pending">{cause === "signIn" ? "Sign-in required" : REQUEST_SIZE_TITLE}</span>;
+  return (
+    <span className={`task-usage__start task-usage__start--${start.status}`}>
+      {START_LABELS[start.status]}
+      {start.startAttempts > 1 && ` (${start.startAttempts}/${start.maximumStartAttempts})`}
+      {start.reasonCode !== undefined && <> · <code>{start.reasonCode}</code></>}
+    </span>
+  );
+}
+
 /** Each assignment generation: how it began, its start record and what it spent. */
 function AttemptLedger({ attempts, retries }: {
   readonly attempts: TaskUsageProjection["attempts"];
@@ -261,16 +293,12 @@ function AttemptLedger({ attempts, retries }: {
           <tr><th scope="col">#</th><th scope="col">Began</th><th scope="col">Owner</th><th scope="col">Start</th><th scope="col">Weighted</th></tr>
         </thead>
         <tbody>
-          {attempts.map((attempt) => (
+          {attempts.map((attempt, index) => (
             <tr key={attempt.generation} aria-current={attempt.active ? "true" : undefined}>
               <td><span className="task-usage__generation">{attempt.generation}</span></td>
-              <td>{TRIGGER_LABELS[attempt.trigger]} <time dateTime={attempt.assignedAt}>{formatInstant(attempt.assignedAt)}</time></td>
+              <td>{triggerLabel(attempt, attempts[index - 1])} <time dateTime={attempt.assignedAt}>{formatInstant(attempt.assignedAt)}</time></td>
               <td>{attempt.ownerId}</td>
-              <td>{attempt.start === null ? "—" : <span className={`task-usage__start task-usage__start--${attempt.start.status}`}>
-                {START_LABELS[attempt.start.status]}
-                {attempt.start.startAttempts > 1 && ` (${attempt.start.startAttempts}/${attempt.start.maximumStartAttempts})`}
-                {attempt.start.reasonCode !== undefined && <> · <code>{attempt.start.reasonCode}</code></>}
-              </span>}</td>
+              <td><AttemptStart start={attempt.start} /></td>
               <td>{attempt.usage.weightedTokens.toLocaleString()}</td>
             </tr>
           ))}

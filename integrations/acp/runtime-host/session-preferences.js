@@ -298,6 +298,23 @@ async function prepareEmptySessionReplacement(
   return true;
 }
 
+/** Keep the closed Manager transcript for diagnosis. Only a subsequent authorized
+ * session may start fresh. This marker never dispatches or replays a turn. */
+export async function markOversizedManagerConversation(store, role, sessionKey, session, isCurrent) {
+  if (role !== "manager" || session.mode !== "persistent" ||
+      session.lastFailure !== "PROVIDER_REQUEST_TOO_LARGE" || !isCurrent()) return false;
+  const { handle, cwd } = session;
+  if (handle.sessionKey !== sessionKey || (handle.acpxRecordId ?? sessionKey) !== sessionKey ||
+      !handle.backendSessionId || !cwd || handle.cwd !== cwd) return false;
+  const record = await store.load(sessionKey);
+  if (!isCurrent() || session.lastFailure !== "PROVIDER_REQUEST_TOO_LARGE" ||
+      record?.schema !== "acpx.session.v1" || record.closed !== true ||
+      record.acpxRecordId !== sessionKey || record.acpSessionId !== handle.backendSessionId ||
+      record.cwd !== cwd || record.acpx?.reset_on_next_ensure === true) return false;
+  await store.save({ ...record, acpx: { ...record.acpx, reset_on_next_ensure: true } });
+  return true;
+}
+
 /** Explicitly discard the selected provider cache when the caller has established that replacement is allowed. */
 async function discardProviderSession(runtime, handle, reason) {
   await runtime.close({

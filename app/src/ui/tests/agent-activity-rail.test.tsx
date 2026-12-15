@@ -10,6 +10,7 @@ import type {
 import { AgentExecutionControls } from "../AgentExecutionControls.js";
 import { FakeAgentExecutionControl } from "../../../../testkit/ui/fake-agent-execution-control.js";
 import { AgentActivityRail } from "../AgentActivityRail.js";
+import { OpenProviderSettings } from "../ProviderSignIn.js";
 import { AgentLiveOutput } from "../AgentLiveOutput.js";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import { ProjectRegistryClient } from "../../client/project-registry.js";
@@ -108,9 +109,12 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
           source: "runtime", body: "Older failed output", status: "failed" }] }] });
     type RailProps = Parameters<typeof AgentActivityRail>[0];
     let props: RailProps = { projection: projection(), bootstrap, projectId: "project-1", projectRevision: 7 };
+    const openSettings = vi.fn();
     const render = async (changes: Partial<RailProps> = {}) => {
       props = { ...props, ...changes };
-      await act(async () => root.render(<AgentActivityRail {...props} />));
+      await act(async () => root.render(<OpenProviderSettings.Provider value={openSettings}>
+        <AgentActivityRail {...props} />
+      </OpenProviderSettings.Provider>));
     };
     const retryButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Retry TASK-1"]');
     let resolve!: (result: HumanProjectCommandResult) => void;
@@ -188,6 +192,34 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
         expect(retryButton()?.disabled).toBe(false);
       }
 
+      // A rejected handover is followed by a generic decision receipt. Only the exact Task receipt explains the refusal.
+      act(() => retryButton()!.click());
+      const denied = receipt("rejected", "PROJECT_RUNTIME_NOT_AUTHENTICATED");
+      const rejected = submit.mock.calls.at(-1)!;
+      const count = submit.mock.calls.length;
+      await act(async () => resolve({ ...denied, receipts: [{ ...denied.receipts[0]!, action: "handover" },
+        { clientRef: "decision", workItemId: denied.commandId, action: "humanDecision", status: "rejected",
+          reasonCode: "HUMAN_PROJECT_COMMAND_ACTION_REJECTED" }] }));
+      expect(retryButton()).toBeNull();
+      expect(container.textContent).toContain("Sign in under Settings → Agents");
+      expect(container.textContent).not.toMatch(/Retry was refused|Refresh the Task|PROJECT_RUNTIME_NOT_AUTHENTICATED/);
+      const recoveryAction = (text: string) => [...container.querySelectorAll<HTMLButtonElement>(".agent-activity-rail__recovery button")]
+        .find(button => button.textContent === text)!;
+      act(() => recoveryAction("Open sign-in settings").click());
+      expect(openSettings).toHaveBeenCalledWith("profile-a");
+      await render({ projectRevision: 9 });
+      expect(submit).toHaveBeenCalledTimes(count);
+      expect(retryButton()).toBeNull();
+      act(() => recoveryAction("Resume after sign-in").click());
+      expect(submit).toHaveBeenCalledTimes(count + 1);
+      expect(submit.mock.calls.at(-1)![3]).not.toBe(rejected[3]);
+      expect(submit.mock.calls.at(-1)![2]).toMatchObject({ expectedAgentId: capability.agentId, expectedAttemptId: "attempt-next" });
+      await act(async () => resolve(receipt("rejected", "AUTHENTICATION_REQUIRED")));
+      expect(retryButton()).toBeNull();
+      await render({ projection: projection({ ...capability, agentAttemptId: "resumed-attempt" }) });
+      expect(retryButton()?.disabled).toBe(false);
+      expect(container.textContent).not.toContain("Resume after sign-in");
+
       // Removing a capability hides its action and retires a late acknowledgement.
       act(() => retryButton()!.click());
       const removedResponse = receipt();
@@ -231,6 +263,38 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
       expect(container.textContent).not.toContain("Retry requested");
     } finally { submit.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+  await assertUICase("FR-RUNTIME-008/UI-157: an oversized model call keeps Task custody and never becomes a profile outage", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("fixture-control-unavailable")));
+    const bootstrap = { serviceBaseUrl: "http://127.0.0.1:43123", sessionAuthorization: "test-size-scenario-session",
+      contractVersion: "1", serviceVersion: "test", instanceId: "size-instance" };
+    const failure = 'Runtime error: Internal error: Provider request failed with HTTP 413: {"error":{"code":"ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE","retryable":false,"attempts":0,"limitBytes":16777216}}';
+    const base = rollingProjection([failure, failure, failure.replace("ACP_RUNTIME_PROVIDER_REQUEST_TOO_LARGE", "OTHER_FAILURE")]);
+    const entry = base.agents[0]!;
+    const liveStream = entry.liveStream!.map((row, i) => ({ ...row, status: "failed" as const,
+      kind: i === 1 ? "assistantVisible" as const : "publicCommentary" as const }));
+    const task: AgentActivityTask = { id: "task-large", key: "TASK-2", title: "Check the scene", state: "IN_PROGRESS",
+      attention: "NORMAL", requestTooLarge: true,
+      retry: { workItemId: "task-large", expectedVersion: 3, agentId: "agent-m1.sub-000000000001", agentAttemptId: "attempt" } };
+    const render = async (status: AgentActivityEntry["status"], tasks: readonly AgentActivityTask[]) =>
+      act(async () => root.render(<AgentActivityRail projection={{ ...base, agents: [{ ...entry, responsibility: "consultant",
+        status, tasks, liveStream, reasonCode: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE" }] }}
+        bootstrap={bootstrap} projectId="project" projectRevision={1} onChangeAgent={vi.fn()} />));
+    await render("failed", [task]);
+    expect(container.querySelector(".agent-activity-rail__status")?.textContent).toContain("Model request too large");
+    expect(container.querySelectorAll(".agent-activity-rail__recovery")).toHaveLength(1);
+    expect(container.querySelector(".agent-activity-rail__recovery")?.textContent).toContain("fresh conversation with the same subagent");
+    expect(container.querySelector('button[aria-label="Retry TASK-2"]')).not.toBeNull();
+    const rows = [...container.querySelectorAll(".agent-work-narrative__stream-entry")].map(row => row.textContent);
+    expect(rows[0]).toContain("too large to send");
+    expect(rows[1]).toContain("too large to send");
+    expect(rows[2]).toContain("OTHER_FAILURE");
+    expect(container.textContent).not.toMatch(/PROVIDER_REQUEST_TOO_LARGE|Change subagent profile|Runtime unavailable|Sign-in required/);
+    // The old transcript stays visible when the service takes over recovery, without reviving a retry button.
+    await render("recovering", [{ id: task.id, key: task.key, state: task.state, title: task.title, attention: "NORMAL", executionPhase: "recovering" }]);
+    expect(container.querySelector(".agent-activity-rail__status")?.textContent).toContain("Recovering automatically");
+    expect(container.querySelector(".agent-activity-rail__recovery")).toBeNull();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
   await assertUICase("ADR-383/UI-120: explicit pause/resume retains service truth, handles lost acknowledgement and profile holds", async () => {
     const bootstrap = { serviceBaseUrl: "http://127.0.0.1:43123", sessionAuthorization: "test-human-execution-session", contractVersion: "1", serviceVersion: "test", instanceId: "test" };
     const client = new FakeAgentExecutionControl({ agentId: "worker", version: 0, paused: false, state: "running" });

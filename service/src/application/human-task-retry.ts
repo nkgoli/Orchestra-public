@@ -1,6 +1,6 @@
 /** ADR-413: explicit human retry of one current failed Task execution, retaining its authored owner and work. */
 import type { JsonObject, WorkItemState } from "../domain/index.js";
-import type { ManagerJiraAction } from "../ports/index.js";
+import { providerRequestTooLarge, type ManagerJiraAction } from "../ports/index.js";
 import type { ManagerHierarchyCommandState } from "./manager-hierarchy-command-journal-service.js";
 
 export interface HumanTaskRetryDecision {
@@ -20,6 +20,7 @@ export interface HumanTaskRetryCapability {
   readonly expectedVersion: number;
   readonly agentId: string;
   readonly agentAttemptId: string;
+  readonly requestTooLarge?: true;
 }
 
 /** Only the local authenticated human command parser admits this vocabulary. */
@@ -44,7 +45,8 @@ export function humanTaskRetryCapability(state: WorkItemState | undefined, execu
       !state.executionContract || state.executionContract.remoteExecution || execution?.["status"] !== "failed" ||
       execution["executionStarted"] !== true || typeof execution["finishedAt"] !== "string" ||
       typeof execution["executionAttemptId"] !== "string" || execution["executionAttemptId"].length === 0) return undefined;
-  return { workItemId: state.id, expectedVersion: state.version, agentId: owner.id, agentAttemptId: execution["executionAttemptId"] };
+  return { workItemId: state.id, expectedVersion: state.version, agentId: owner.id, agentAttemptId: execution["executionAttemptId"],
+    ...(providerRequestTooLarge(activationFailureCause(execution)) ? { requestTooLarge: true } : {}) };
 }
 
 /** Reuse the ordinary same-owner handover. The human cannot supply a contract, model, path or completion-policy override. */
@@ -57,10 +59,19 @@ export function humanTaskRetryAction(state: WorkItemState | undefined, decision:
     reason: "The human requested a retry of the failed execution with the same owner and saved work." } as unknown as ManagerJiraAction;
 }
 
-/** Read activation evidence from the cockpit's already cached journal snapshots, including newer pending starts that supersede failures. */
-export function taskRetryObservations(states: readonly ManagerHierarchyCommandState[]): ReadonlyMap<string, JsonObject> {
+/** Read only terminal, typed activation failures. Older receipts may have only a reason code. */
+export function activationFailureCause(execution: JsonObject | undefined): string | undefined {
+  if (execution?.["status"] !== "failed") return undefined;
+  const failure = execution["failure"];
+  const cause = failure && typeof failure === "object" && "cause" in failure ? failure["cause"] : execution["reasonCode"];
+  return typeof cause === "string" ? cause : undefined;
+}
+
+/** Select the current attempt per assignment, including newer pending starts that supersede failures. */
+export function latestTaskActivations(states: readonly ManagerHierarchyCommandState[], projectId?: string): ReadonlyMap<string, ManagerHierarchyCommandState> {
   const latest = new Map<string, ManagerHierarchyCommandState>();
   for (const state of states) {
+    if (projectId !== undefined && state.projectId !== projectId) continue;
     const command = state.command;
     if (command["commandKind"] !== "managedActivation" || typeof command["workItemId"] !== "string" ||
         !Number.isSafeInteger(command["assignmentGeneration"]) || !Number.isSafeInteger(command["attempt"])) continue;
@@ -69,7 +80,12 @@ export function taskRetryObservations(states: readonly ManagerHierarchyCommandSt
     if (previous === undefined || Number(previous.command["attempt"]) < Number(command["attempt"]) ||
         (previous.command["attempt"] === command["attempt"] && previous.version < state.version)) latest.set(key, state);
   }
-  return new Map([...latest].map(([key, state]) => [key, {
+  return latest;
+}
+
+/** Read activation evidence from the cockpit's already cached journal snapshots. */
+export function taskRetryObservations(states: readonly ManagerHierarchyCommandState[]): ReadonlyMap<string, JsonObject> {
+  return new Map([...latestTaskActivations(states)].map(([key, state]) => [key, {
     ...(state.result ?? { status: "pending" }), executionStarted: state.completedStepIds.some(step => step === "execution" || step.startsWith("execution:")),
     ...(state.completedAt === undefined ? {} : { finishedAt: state.completedAt }),
     ...((id) => id === undefined ? {} : { executionAttemptId: id.slice("execution:".length) })(state.completedStepIds.find(step => step.startsWith("execution:"))),

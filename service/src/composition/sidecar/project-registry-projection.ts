@@ -553,8 +553,12 @@ export function agentActivityProjection(
         }
         const retry = input.taskRetries?.get(task.id);
         const retryable = !isManager && task.state === "IN_PROGRESS" && retry?.agentId === subagentId && retry.workItemId === task.id && retry.expectedVersion === task.version;
-        return { ...summary, ...(retryable ? { retry: { ...retry! } } : {}), ...stopped(task),
-          ...(task.state === "IN_PROGRESS" && input.recoveryNeedsYou?.has(task.id) ? { executionPhase: "needsYou" } : {}) };
+        // The explanation is presentation metadata. Keep it out of the retry command's exact capability.
+        const details = { ...summary, ...stopped(task),
+          ...(task.state === "IN_PROGRESS" && input.recoveryNeedsYou?.has(task.id) ? { executionPhase: "needsYou" as const } : {}) };
+        if (!retryable) return details;
+        const { requestTooLarge, ...capability } = retry;
+        return { ...details, retry: capability, ...(requestTooLarge ? { requestTooLarge } : {}) };
       }),
       narrative:
         narrative?.entries.map((entry) => ({

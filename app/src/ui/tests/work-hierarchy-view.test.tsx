@@ -392,6 +392,11 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         same("Blocked", "Waiting for the Agent · Missing account.", "Reported 1m 5s ago");
         show({ execution: "running", attention: "BLOCKED", currentActivity: { label: "Checking deployment", occurredAt: since } });
         same("Working", "Checking deployment");
+        const retry = { workItemId: work.id, expectedVersion: work.version, agentId: executionAgentId, agentAttemptId: "stopped" };
+        show({ requestTooLarge: true, retry });
+        same("Model request too large", "Work saved. Retry uses a fresh conversation with the same subagent.");
+        show({ executionPhase: "recovering" });
+        same("Recovering", "Orchestra is recovering this turn automatically.");
         show({ state: "VERIFYING", executionPhase: "managerReview" }, { ...work, state: "VERIFYING" });
         same("Awaiting review", "The Agent needs to accept the result or request changes.");
 

@@ -13,6 +13,11 @@ import type { WorkItemLink, WorkItemResolution } from "./work-item.js";
 import { agentRescue, isAgentAssignableProfile, resolveTeamAgent, subagentModel, subagentProfileId, subagentsDoTheWork, triedModels,
   type TaskOwnership } from "./subagent.js";
 
+/** A new assignment fences stale turns after login, even for direct Tasks without an activation journal. */
+export function isSignInContinuation(responsibilityAssignmentId: string): boolean {
+  return responsibilityAssignmentId.startsWith("responsibility:sign-in:human-provider-retry:");
+}
+
 /** The human-set bounds of the steps (ADR-327): retries of one subagent, fresh-subagent takeovers, and the Agent's restarts of one Task. */
 export interface TaskRecoveryLimits {
   readonly retries: number;

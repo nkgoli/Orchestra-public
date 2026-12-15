@@ -1085,6 +1085,10 @@ export interface AgentActivityEntry {
  */
 export interface AgentActivityTask {
     /**
+     * The exact failed attempt offered for retry exceeded the provider request size. A new authorized attempt starts with fresh context and keeps the saved work.
+     */
+    readonly requestTooLarge?: true;
+    /**
      * Explicit human retry of the exact current failed Task attempt, with the same owner and saved work. Absent while running, queued or no longer retryable.
      */
     readonly retry?: {

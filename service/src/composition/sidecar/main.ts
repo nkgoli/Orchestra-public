@@ -147,6 +147,7 @@ async function startReadySidecar() {
   let assertProjectBudget: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["assertProjectBudget"];
   let providerRequestLimit: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimit"];
   let providerRequestLimitScope: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimitScope"];
+  let isMediaProject: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["isMediaProject"];
   let terminalSubmissions: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["terminalSubmissions"];
   let providerCredentialBinding:
     | NonNullable<
@@ -265,6 +266,7 @@ async function startReadySidecar() {
         if (providerRequestLimitScope === undefined) throw new Error("PROVIDER_REQUEST_SETTINGS_UNAVAILABLE");
         return providerRequestLimitScope();
       },
+      isMediaProject: async projectId => isMediaProject?.(projectId) ?? false,
       limits,
       terminalSubmissions: binding => terminalSubmissions?.(binding) ?? Promise.resolve([]),
     }),
@@ -450,6 +452,7 @@ async function startReadySidecar() {
         assertProjectBudget = context.assertProjectBudget;
         providerRequestLimit = context.providerRequestLimit;
         providerRequestLimitScope = context.providerRequestLimitScope;
+        isMediaProject = context.isMediaProject;
         terminalSubmissions = context.terminalSubmissions;
         serviceLimits = context.limits;
       // Route each authored agent binding through the shared ACP session factory.
@@ -630,6 +633,7 @@ async function discoverInstalledAgentRuntime(input: {
   readonly assertProjectBudget: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["assertProjectBudget"];
   readonly providerRequestLimit: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimit"];
   readonly providerRequestLimitScope: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["providerRequestLimitScope"];
+  readonly isMediaProject: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["isMediaProject"];
   readonly terminalSubmissions: Parameters<typeof createManagedInstalledAcpAgentRuntime>[0]["terminalSubmissions"];
   readonly limits: AdjustableLimitsPort;
   readonly observedProfile?: CodingAgentProfile;
@@ -730,6 +734,7 @@ async function discoverInstalledAgentRuntime(input: {
       ...(input.assertProjectBudget === undefined ? {} : { assertProjectBudget: input.assertProjectBudget }),
       ...(input.providerRequestLimit === undefined ? {} : { providerRequestLimit: input.providerRequestLimit }),
       ...(input.providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: input.providerRequestLimitScope }),
+      ...(input.isMediaProject === undefined ? {} : { isMediaProject: input.isMediaProject }),
       limits: input.limits,
       ...(input.terminalSubmissions === undefined ? {} : { terminalSubmissions: input.terminalSubmissions }),
     });

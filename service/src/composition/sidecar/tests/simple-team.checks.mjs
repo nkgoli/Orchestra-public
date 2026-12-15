@@ -105,11 +105,17 @@ export async function verifyContract() {
 
   await assertContractCase("PM-121/UI-120: a fresh client can restore the project's type and current mode after service restart", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-journey-"));
-    let runtime;
-    const boot = () => startSidecar({ dataRoot: root, workExecutorFactory: async () => ({
-      executor: { async execute() { assert.fail("No Task was authorized"); } },
-      managerTurns: { async prepare() {}, async decide() { return { kind: "conversation", reply: "Recorded." }; } },
-    }) });
+    let runtime, isMediaProject;
+    const boot = () => startSidecar({
+      dataRoot: root,
+      workExecutorFactory: async context => {
+        isMediaProject = context.isMediaProject;
+        return {
+          executor: { async execute() { assert.fail("No Task was authorized"); } },
+          managerTurns: { async prepare() {}, async decide() { return { kind: "conversation", reply: "Recorded." }; } },
+        };
+      },
+    });
     const load = async () => {
       const response = await fetch(`http://127.0.0.1:${runtime.port}/client/cockpit?projectId=welcome&views=`,
         { headers: { "x-orchestra-session": runtime.sessionToken } });
@@ -120,7 +126,7 @@ export async function verifyContract() {
       const response = await fetch(`http://127.0.0.1:${runtime.port}/phase3/channels/${state.selectedChannelId}/messages`, {
         method: "POST", headers: { "x-orchestra-session": runtime.sessionToken, "content-type": "application/json" },
         body: JSON.stringify({ projectId: "welcome", expectedVersion: state.selectedChannelVersion, content,
-          idempotencyKey: "select-" + selection.journeyMode, ...selection }),
+          idempotencyKey: "select-" + selection.journeyMode + "-" + state.selectedChannelVersion, ...selection }),
       });
       assert.equal(response.status, 202, await response.text());
     };
@@ -128,6 +134,7 @@ export async function verifyContract() {
       runtime = await boot();
       const initial = await load();
       assert.equal("journeyMode" in initial || "journeyKind" in initial, false);
+      assert.equal(await isMediaProject("welcome"), false);
       await post(initial, "Start a game.", { journeyMode: "oneShot", journeyKind: "game" });
       const running = await load();
       assert.deepEqual([running.journeyMode, running.journeyKind], ["oneShot", "game"]);
@@ -136,6 +143,11 @@ export async function verifyContract() {
       runtime = await boot();
       const restored = await load();
       assert.deepEqual([restored.journeyMode, restored.journeyKind], ["guided", "game"]);
+      assert.equal(await isMediaProject("welcome"), true);
+      for (const kind of ["app", "model", "research", "video", "website"]) {
+        await post(await load(), "A video game with images.", { journeyMode: "guided", journeyKind: kind });
+        assert.equal(await isMediaProject("welcome"), ["model", "video"].includes(kind), kind);
+      }
     } finally {
       await runtime?.close();
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

@@ -171,9 +171,35 @@ test("P10CLAUDECAT-01/FR-RUNTIME-006: complete Claude catalog retains overflow I
 import {
   applyAndVerifySessionPreferences,
   applyOrReplaceSessionPreferences,
+  markOversizedManagerConversation,
   codexAdapterConfiguration,
   retainedConversationOptions,
 } from "../../integrations/acp/runtime-host/session-preferences.js";
+
+test("FR-RUNTIME-008: a size-refused Manager starts fresh only after that exact conversation closes", async () => {
+  const key = "manager-key";
+  const session = { cwd: "project", mode: "persistent", lastFailure: "PROVIDER_REQUEST_TOO_LARGE",
+    handle: { cwd: "project", sessionKey: key, acpxRecordId: key, backendSessionId: "provider-thread" } };
+  const record = { schema: "acpx.session.v1", closed: true, cwd: "project", acpxRecordId: key, acpSessionId: "provider-thread",
+    messages: [{ id: "receipt" }], acpx: { retained: true } };
+  const saved = [];
+  const mark = (role = "manager", patch = {}, update = {}, current = () => true) =>
+    markOversizedManagerConversation({
+      async load(id) { assert.equal(id, key); return { ...record, ...update }; },
+      async save(value) { saved.push(value); },
+    }, role, key, { ...session, ...patch }, current);
+  for (const role of ["reader", "subagent", ""]) assert.equal(await mark(role), false);
+  for (const patch of [{ mode: "oneshot" }, { lastFailure: "AUTHENTICATION_REQUIRED" }, { lastFailure: undefined },
+    { handle: { ...session.handle, sessionKey: "another-manager-lane" } }]) assert.equal(await mark("manager", patch), false);
+  for (const update of [{ closed: false }, { acpxRecordId: "another-project" }, { acpSessionId: "renewed" }, { cwd: "moved" }]) {
+    assert.equal(await mark("manager", {}, update), false);
+  }
+  let checks = 0;
+  assert.equal(await mark("manager", {}, {}, () => ++checks === 1), false);
+  assert.equal(saved.length, 0);
+  assert.equal(await mark(), true);
+  assert.deepEqual(saved, [{ ...record, acpx: { retained: true, reset_on_next_ensure: true } }]);
+});
 
 test("P10READINESSPROBE-01/FR-RUNTIME-006/008: rebuilt readiness never resumes an old provider record; Task retries retain it", async () => {
   let reads = 0;

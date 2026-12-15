@@ -14,7 +14,7 @@ import { availableReviewAssets, pinReviewedAssets, reviewedAssetDetails } from "
 import { reviewedAssetInput } from "../../../dist/application/reviewed-asset-input.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
 import { ManagerContextBridgeService } from "../../../dist/application/manager-context-bridge-service.js";
-import { ManagerMcpController, keptCheckAcceptances, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, queuedAgentDecisions } from "../../../dist/application/manager-mcp-controller.js";
+import { ManagerMcpController, keptCheckAcceptances, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, taskRecoveryHistory, queuedAgentDecisions } from "../../../dist/application/manager-mcp-controller.js";
 import { ManagedTaskLifecycleService, TaskResultMergeBlockedError } from "../../../dist/application/managed-task-lifecycle-service.js";
 import { TaskRestartService, moveWaitingTasks, projectResetNote } from "../../../dist/application/task-restart-service.js";
 import { dependencyStartGit } from "../../../dist/application/task-dependency-base.js";
@@ -39,7 +39,7 @@ const assignment = (ref, agentId, extra = {}) => ({ ref, profileId: agentId, tit
   evidenceRequirements: ["Run the relevant checks"], ...extra });
 
 /** Build the Manager MCP, Jira, Work Item, and lifecycle services over shared events. */
-function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt, usageLimit } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
+function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt, usageLimit, unchargedGenerations, repeatedRequestTooLarge } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
   const events = new FakeEventStore();
   let sequence = 0;
   const clock = { now: () => "2026-09-15T12:00:00.000Z" };
@@ -67,7 +67,7 @@ function fixture(contextOverride = {}, retryFailure, { execution, checkout, prov
       ? { state, request: flatTaskRequestFor(requests.get(state.id), state.planTask?.taskKey) } : { state }),
     { asOfPosition: "0", asOf: clock.now(), truncated: false }), materialUpdates: [], outputFiles: [], ...contextOverride };
   };
-  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, execution, checkout, providerResetAt, usageLimit, ...(mergeResult === undefined ? {} : { mergeResult }),
+  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, execution, checkout, providerResetAt, usageLimit, unchargedGenerations, repeatedRequestTooLarge, ...(mergeResult === undefined ? {} : { mergeResult }),
     ...(limits === undefined ? {} : { limits }),
     reviewedAssets: contextOverride.reviewedAssets,
     ...(repairWork === undefined ? {} : { repairWork }),
@@ -1376,6 +1376,60 @@ export async function verifyContract() {
     assert.equal((await change(changing, changingIds[0], ["src/new/file.ts"])).code, "MANAGER_TOOL_OWNED_PATHS_OVERLAP");
     assert.deepEqual(await changing.workItems.read(changingIds[0], workAuthority), previous,
       "a sibling change during old-runtime preflight is rechecked before the versioned handover");
+  });
+  await assertContractCase("PM-124/FR-RUNTIME-009: a second oversized request needs user action without scoring an agent failure", async () => {
+    const stops = new Set([1]);
+    const f = fixture({}, undefined, { unchargedGenerations: () => stops,
+      repeatedRequestTooLarge: state => stops.has(state.assignmentGeneration) && stops.has(state.assignmentGeneration - 1) });
+    const [id] = (await f.delegate([assignment("too-large", "worker-a")])).taskIds;
+    const issue = async (tool, requestId) => f.service().command(authority, turn, tool, { requestId,
+      arguments: { workItemId: id, expectedVersion: (await f.workItems.read(id, workAuthority)).version, reason: "Continue saved work" } });
+    assert.equal((await issue("retry_work", "fresh-context")).status, "recorded");
+    stops.add(2);
+    const detail = await f.service().command(authority, turn, "get_work", { requestId: "check-context", arguments: { workItemId: id } });
+    assert.equal(detail.retries.usedWithoutSubmission, 0);
+    assert.equal(detail.recovery.next, "human");
+    for (const tool of ["retry_work", "restart_work"]) {
+      const result = await issue(tool, "repeated-" + tool);
+      assert.equal(result.status, "awaitingHuman");
+      assert.equal(result.reasonCode, "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE");
+    }
+    assert.equal((await f.workItems.read(id, workAuthority)).assignmentGeneration, 2);
+  });
+  await assertContractCase("PM-124/FR-RUNTIME-009: login interruptions preserve the same owner's real retry count and limit", async () => {
+    const stops = new Set();
+    const f = fixture({}, undefined, { unchargedGenerations: () => stops });
+    const [id] = (await f.delegate([assignment("needs-login", "worker-a")])).taskIds;
+    const detail = requestId => f.service().command(authority, turn, "get_work", { requestId, arguments: { workItemId: id } });
+    const retry = async requestId => f.service().command(authority, turn, "retry_work", { requestId,
+      arguments: { workItemId: id, expectedVersion: (await f.workItems.read(id, workAuthority)).version, reason: "Continue saved work" } });
+    for (let index = 1; index <= TASK_RETRIES; index++) {
+      assert.equal((await retry(`allowed-${index}`)).status, "recorded");
+    }
+    const interrupted = await f.workItems.read(id, workAuthority);
+    stops.add(interrupted.assignmentGeneration);
+    assert.equal((await detail("interrupted")).retries.usedWithoutSubmission, TASK_RETRIES - 1);
+    assert.equal((await retry("after-login")).status, "recorded");
+    assert.equal((await detail("resumed")).retries.usedWithoutSubmission, TASK_RETRIES);
+    assert.equal((await retry("no-extra-retry")).code, "MANAGER_TOOL_TASK_RETRY_LIMIT_REACHED");
+    assert.equal((await f.workItems.read(id, workAuthority)).assignmentGeneration, interrupted.assignmentGeneration + 1);
+  });
+  await assertContractCase("PM-124: a sign-in-only owner does not spend a takeover or mark a model tried", () => {
+    const state = (owners, afterLogin = []) => ({ submissions: [], assignments: owners.map((id, i) => ({
+      generation: i + 1, owner: { kind: "agent", id }, assignedAt: String(i), active: i === owners.length - 1,
+      responsibilityAssignmentId: afterLogin.includes(i + 1) ? `responsibility:sign-in:human-provider-retry:${i}` : "ordinary",
+    })) });
+    const original = state(["a", "b", "b", "c"]);
+    const history = taskRecoveryHistory(original, new Set([2, 3]));
+    assert.equal(history.takeovers, 1);
+    assert.deepEqual(history.task.assignments.map(a => a.owner.id), ["a", "c"]);
+    assert.equal(original.assignments.length, 4);
+    assert.equal(taskRecoveryHistory(state(["a", "a", "a"], [2, 3])).retries, 0);
+    assert.equal(taskRecoveryHistory(state(["a", "a", "a", "a"], [3, 4]), new Set([2, 3])).retries, 1);
+    assert.equal(taskRecoveryHistory(state(["a", "b", "b"], [3])).takeovers, 1);
+    const granted = state(["a", "a", "a", "a"], [4]);
+    granted.assignments[2].responsibilityAssignmentId = "responsibility:task:owner:token-budget-continue:1";
+    assert.equal(taskRecoveryHistory(granted).retries, 0);
   });
   await assertContractCase("P10RETRYLOOP-01/ADR-253: same-Task retries stop at the fence until the owner submits", async () => {
     const f = fixture();

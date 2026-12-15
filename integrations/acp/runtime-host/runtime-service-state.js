@@ -149,6 +149,7 @@ export class RuntimeServiceState {
     if (this.#turns.size >= MAX_TURNS) throw runtimeServiceError("ACP_RUNTIME_TURN_RECEIPT_LIMIT");
     const queued = this.activeTurnKey(params.sessionKey) !== undefined;
     this.#turns.set(key, { fingerprint, sessionKey: params.sessionKey, requestId: params.requestId,
+      mediaProject: params.mediaProject === true,
       status: nativeOnly ? "steering" : queued ? "queued" : "starting", accepted: false });
     return true;
   }
@@ -292,6 +293,11 @@ export class RuntimeServiceState {
           ["starting", "accepted", "running"].includes(turn.status)) return key;
     }
     return undefined;
+  }
+
+  /** Only a controller-admitted turn can raise the model request bound. Queued inputs do not affect the active turn. */
+  isMediaTurn(turnKey) {
+    return this.#turns.get(turnKey)?.mediaProject === true;
   }
 
   /** Retain the captured Task budget until an explicit new execution binding; late work cannot fall back to a fresh budget. */

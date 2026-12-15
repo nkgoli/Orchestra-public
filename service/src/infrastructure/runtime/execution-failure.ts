@@ -51,8 +51,8 @@ export function backendExecutionFailure(input: {
   const refused = new Set(["AUTHENTICATION_REQUIRED", "INVALID_REQUEST", "CAPABILITY_UNSUPPORTED", "RESUME_UNSUPPORTED",
     "CANCEL_UNSUPPORTED", "REQUEST_FRAME_TOO_LARGE", "NATIVE_CREDENTIAL_BROKER_UNAVAILABLE"]);
   const cancelled = input.category === "CANCELLED" || input.category === "USER_CANCELLED" || input.category === "ABORTED";
-  // ADR-260: the model or its provider answered; nothing was lost in transport
-  // and resending the same request cannot succeed.
+  // A definite provider or local size refusal is not a lost transport. Earlier
+  // tools can already have changed the workspace, so never replay an accepted turn.
   // A login can expire while streaming. Keep possible effects and never replay the admitted request.
   if (PROVIDER_CONDITIONS.has(input.category) || (input.accepted && input.category === "AUTHENTICATION_REQUIRED")) {
     return parseExecutionFailure({ version: 1, cause: input.cause, stage: "execution",
@@ -73,7 +73,7 @@ export function backendExecutionFailure(input: {
 }
 
 /** ADR-260: provider conditions reported by the model's provider, never a transport loss. */
-const PROVIDER_CONDITIONS = new Set(["CONFIGURATION_INVALID", "CONTEXT_WINDOW_EXCEEDED", "PROVIDER_RATE_LIMITED",
+const PROVIDER_CONDITIONS = new Set(["CONFIGURATION_INVALID", "CONTEXT_WINDOW_EXCEEDED", "PROVIDER_REQUEST_TOO_LARGE", "PROVIDER_RATE_LIMITED",
   "PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "PROVIDER_HISTORY_INVALID", "MODEL_UNSUPPORTED"]);
 
 /** ADR-260: true when this failure means the retained conversation no longer fits the model's context window. */

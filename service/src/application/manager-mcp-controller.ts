@@ -16,7 +16,7 @@ import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
 import { dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
-import { isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
+import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
   ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanStageReview, projectPlanStageStatus,
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
   taskRecoveryLimits, taskRecoveryRepeatsModel, taskRecoveryStep, untriedModelProfileIds, activeTasksByProfile, spawnSubagentId, dependencySatisfied,
@@ -86,6 +86,8 @@ export interface ManagerMcpControllerDependencies {
   readonly checkout?: (state: WorkItemState) => Promise<JsonObject | undefined>;
   /** Distinguish a spent allowance from lost sign-in. Neither authorizes another attempt. */
   readonly usageLimit?: (project: RegisteredProject, state: WorkItemState) => TaskExecutionDecision | undefined;
+  readonly repeatedRequestTooLarge?: (state: WorkItemState) => boolean;
+  readonly unchargedGenerations?: (state: WorkItemState) => ReadonlySet<number> | undefined;
   /** Absolute reset only while Orchestra holds a continuation for this exact assignment. */
   readonly providerResetAt?: (project: RegisteredProject, state: WorkItemState) => string | undefined;
   readonly prepareRetry: (project: RegisteredProject, state: WorkItemState, targetAgentId?: string) => Promise<void>;
@@ -377,20 +379,33 @@ export function isTaskRepairPreflightRejection(code: string): boolean {
   return isTaskRetryPreflightRejection(code) || REPAIR_PREFLIGHT_REJECTIONS.has(code);
 }
 
-/** Count the current owner's retries since the last submission from existing assignment facts. The owner's first assignment is its start, not a retry, so a deliberate reassignment begins the new owner's own budget. */
-export function managerTaskRetriesWithoutSubmission(state: WorkItemState): number {
+/** The original state remains authoritative for ownership. Only recovery counts and model history
+ * omit generations stopped by sign-in or request size. The next generation takes the place of the interrupted one. */
+export function taskRecoveryHistory(state: WorkItemState, interruptions?: ReadonlySet<number>) {
   const owner = state.assignments.findLast(assignment => assignment.active)?.owner;
-  if (owner === undefined) return 0;
+  const assignments = state.assignments.filter((assignment, index) => {
+    if (interruptions?.has(assignment.generation)) return false;
+    const next = state.assignments[index + 1];
+    return !next || next.owner.kind !== assignment.owner.kind || next.owner.id !== assignment.owner.id ||
+      !isSignInContinuation(next.responsibilityAssignmentId);
+  });
+  const task = { assignments, submissions: state.submissions };
   const submittedAt = state.submissions.at(-1)?.submittedAt;
-  const own = state.assignments.filter(assignment => assignment.owner.kind === owner.kind && assignment.owner.id === owner.id);
-  // ADR-256: a human budget Continue is the human's decision, not a Manager retry; counting restarts after it.
-  const continued = own.findLastIndex(assignment => isTaskTokenBudgetContinueAssignment(assignment.responsibilityAssignmentId));
-  const retries = own.slice(Math.max(1, continued + 1));
-  return retries.filter(assignment => submittedAt === undefined || assignment.assignedAt > submittedAt).length;
+  const sameOwner = (a: WorkItemState["assignments"][number]) => a.owner.kind === owner?.kind && a.owner.id === owner.id;
+  // A budget grant still starts a new allowance if its first start needed sign-in.
+  const grant = state.assignments.findLast(a => sameOwner(a) && isTaskTokenBudgetContinueAssignment(a.responsibilityAssignmentId));
+  const own = assignments.filter(a => sameOwner(a) && (!grant || a.generation >= grant.generation));
+  const retries = own.slice(1).filter(a => submittedAt === undefined || a.assignedAt > submittedAt).length;
+  return { task, retries, takeovers: managerTaskTakeoversWithoutSubmission(task) };
+}
+
+/** The current owner's first start is free. A sign-in continuation preserves every genuine earlier retry. */
+export function managerTaskRetriesWithoutSubmission(state: WorkItemState): number {
+  return taskRecoveryHistory(state).retries;
 }
 
 /** Count the times the Task passed to another owner since its last submission, from existing assignment facts. */
-export function managerTaskTakeoversWithoutSubmission(state: WorkItemState): number {
+export function managerTaskTakeoversWithoutSubmission(state: Pick<WorkItemState, "assignments" | "submissions">): number {
   const submittedAt = state.submissions.at(-1)?.submittedAt;
   let takeovers = 0;
   for (let index = 1; index < state.assignments.length; index++) {
@@ -453,14 +468,17 @@ export class ManagerMcpController {
   async #recoveryStep(project: RegisteredProject, state: WorkItemState, authority: WorkItemCommandAuthority, byLoad = true,
     restarts?: number): Promise<TaskRecoveryStep> {
     const jira = byLoad ? await (this.dependencies.workList?.(project.id) ?? this.dependencies.taskList(project.id)).catch(() => undefined) : undefined;
-    return taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
-      takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: restarts ?? await this.#agentRestarts(state, authority),
+    return taskRecoveryStep({ team: project.team, ...taskRecoveryHistory(state, this.dependencies.unchargedGenerations?.(state)),
+      restarts: restarts ?? await this.#agentRestarts(state, authority),
       limits: taskRecoveryLimits(this.#limits), activeTasks: jira === undefined ? undefined : activeTasksByProfile(jira.items) });
   }
 
   /** A reset time is useful context, never authorization to spend more tokens on an exhausted Task. */
   #executionDecision(project: RegisteredProject, state: WorkItemState) {
     const limit = this.dependencies.usageLimit?.(project, state);
+    if (!limit && this.dependencies.repeatedRequestTooLarge?.(state)) return { status: "awaitingHuman", workItemId: state.id,
+      reasonCode: "PERSISTENT_BACKEND_PROVIDER_REQUEST_TOO_LARGE", attention: "The request exceeded the size limit again after a fresh start. "
+        + "Keep the saved work and ask the user to reduce large inputs before retrying. Do not retry, reassign, restart or replace this Task. Continue independent work." } as const;
     if (!limit) return undefined;
     if (limit.signInRequired) return { status: "awaitingHuman", workItemId: state.id, signInRequired: true,
       reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED", attention: SIGN_IN_GUIDANCE } as const;
@@ -1079,12 +1097,13 @@ export class ManagerMcpController {
       }
       if (args.cursor !== undefined) throw managerToolFailure("MANAGER_CONTEXT_SECTION_REQUIRED");
       const wait = this.#recoveryHold(project, state);
+      const history = taskRecoveryHistory(state, this.dependencies.unchargedGenerations?.(state));
       return managerToolJson({ work: summarizeWork(state), execution: wait ?? await this.#execution(state),
         supersedes: state.links.filter(link => link.kind === "supersedes").map(link => link.targetId),
         ...(state.lifecycle === "CLOSED" && state.resolutions.at(-1)?.code === "WONT_DO" ? {
           replacement: await this.dependencies.jira.replacementFor({ tenantId: authority.tenantId, projectId: project.id, workItemId: state.id }) } : {}),
-        retries: { usedWithoutSubmission: managerTaskRetriesWithoutSubmission(state), limit: this.#limits.value("taskRetries") },
-        takeovers: { usedWithoutSubmission: managerTaskTakeoversWithoutSubmission(state), limit: this.#limits.value("taskTakeovers") },
+        retries: { usedWithoutSubmission: history.retries, limit: this.#limits.value("taskRetries") },
+        takeovers: { usedWithoutSubmission: history.takeovers, limit: this.#limits.value("taskTakeovers") },
         // ADR-374: the step to take if this Task stalls, and the Agent's restarts of its line.
         ...(["CLAIMED", "IN_PROGRESS"].includes(state.lifecycle) && state.assignments.some(({ active, owner }) => active && owner.kind === "agent")
           ? await (async () => {
@@ -1248,10 +1267,10 @@ export class ManagerMcpController {
         ...(paths === undefined ? {} : { ownedPaths: paths }), ...(historyPolicy === undefined ? {} : { historyPolicy }) } };
       if (historyPolicy !== undefined) validateHistoryPolicyPlacement(retryContract.git!, retryContract);
       const takeoverLimit = this.#limits.value("taskTakeovers");
-      const takeovers = managerTaskTakeoversWithoutSubmission(state);
+      const { task: history, takeovers, retries } = taskRecoveryHistory(state, this.dependencies.unchargedGenerations?.(state));
       // ADR-356: while subagents do the work, the Agent's own profile only rescues a Task no subagent is left to try.
       const rescue = profileId !== undefined && !isAgentAssignableProfile(project.team, profileId) && profileId === project.team.manager?.id
-        ? agentRescue(project.team, state, takeovers, takeoverLimit) : undefined;
+        ? agentRescue(project.team, history, takeovers, takeoverLimit) : undefined;
       if (profileId !== undefined && (isSubagentId(profileId) || !isTeamAgent(project.team, profileId))) {
         throw managerToolFailure("MANAGER_JIRA_ACTION_AGENT_NOT_ROSTERED");
       }
@@ -1260,8 +1279,8 @@ export class ManagerMcpController {
       // this warning. A replay reads the Task after its handover, whose new owner would count as a model that
       // failed it, so it carries none.
       const warning = state.lifecycle !== "IN_PROGRESS" || profileId === undefined || expectedVersion !== state.version ? undefined
-        : rescue !== undefined ? agentModelFailed(project.team, state) ? repeatedModelWarning(untriedModelProfileIds(project.team, state), true) : undefined
-          : taskRecoveryRepeatsModel(project.team, state, profileId) ? repeatedModelWarning(untriedModelProfileIds(project.team, state)) : undefined;
+        : rescue !== undefined ? agentModelFailed(project.team, history) ? repeatedModelWarning(untriedModelProfileIds(project.team, history), true) : undefined
+          : taskRecoveryRepeatsModel(project.team, history, profileId) ? repeatedModelWarning(untriedModelProfileIds(project.team, history)) : undefined;
       if (expectedVersion === state.version) {
         if (taskTakeoverRequest(state) !== undefined) {
           throw managerToolFailure("MANAGER_TOOL_TAKEOVER_AWAITING_HUMAN", 409, "A takeover decision is pending. Wait for the result.");
@@ -1297,7 +1316,7 @@ export class ManagerMcpController {
             `You already took this Task over with a fresh subagent of yours since its last submission. ${await nextStep()}`);
         }
         // Checked before preflight so a refused retry touches no runtime custody.
-        if (profileId === undefined && managerTaskRetriesWithoutSubmission(state) >= this.#limits.value("taskRetries")) {
+        if (profileId === undefined && retries >= this.#limits.value("taskRetries")) {
           throw managerToolFailure("MANAGER_TOOL_TASK_RETRY_LIMIT_REACHED", 409, `This subagent has used its retries without a result. ${await nextStep()}`);
         }
         // Each fresh subagent brings its own retries, so takeovers have their own bound; the Agent's rescue is the one past it (ADR-356).

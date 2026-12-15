@@ -102,6 +102,9 @@ export interface AcpAgentBackendOptions {
    * provider reports no token use. The runtime counts every request when this is absent.
    */
   readonly providerRequestLimitScope?: () => Promise<"all" | "unreportedUsage">;
+  /** Use the larger image history budget only for a saved media project. */
+  readonly isMediaProject?: (projectId: string) => Promise<boolean>;
+  readonly diagnostics?: import("../../ports/index.js").OperationalDiagnosticsPort;
   /** A local human's project limit applies equally to Manager, owner and helper prompts. */
   readonly assertProjectBudget?: (binding: AgentTaskBinding) => Promise<void>;
   /** Capture the human's rolling-minute request pace at execution admission. */
@@ -210,6 +213,8 @@ export class AcpAgentBackend implements AgentBackend {
   readonly #usageModel: string | undefined;
   readonly #providerRequestLimit: AcpAgentBackendOptions["providerRequestLimit"];
   readonly #providerRequestLimitScope: AcpAgentBackendOptions["providerRequestLimitScope"];
+  readonly #isMediaProject: AcpAgentBackendOptions["isMediaProject"];
+  readonly #diagnostics: AcpAgentBackendOptions["diagnostics"];
   readonly #assertProjectBudget: AcpAgentBackendOptions["assertProjectBudget"];
   readonly #providerRequestsPerMinute: AcpAgentBackendOptions["providerRequestsPerMinute"];
   readonly #turnLimits: AcpAgentBackendOptions["turnLimits"];
@@ -246,6 +251,8 @@ export class AcpAgentBackend implements AgentBackend {
     this.#usageModel = options.usageModel;
     this.#providerRequestLimit = options.providerRequestLimit;
     this.#providerRequestLimitScope = options.providerRequestLimitScope;
+    this.#isMediaProject = options.isMediaProject;
+    this.#diagnostics = options.diagnostics;
     this.#assertProjectBudget = options.assertProjectBudget;
     this.#providerRequestsPerMinute = options.providerRequestsPerMinute;
     this.#turnLimits = options.turnLimits;
@@ -884,6 +891,7 @@ export class AcpAgentBackend implements AgentBackend {
           timeoutMs: state.request.manifest.budgets.wallClockMs,
           ...(this.#providerRequestLimit === undefined ? {} : { providerRequestLimit: await this.#providerRequestLimit() }),
           ...(this.#providerRequestLimitScope === undefined ? {} : { providerRequestLimitScope: await this.#providerRequestLimitScope() }),
+          ...(await this.#isMediaProject?.(state.session.binding.projectId) ? { mediaProject: true } : {}),
           ...(this.#providerRequestsPerMinute === undefined ? {} : { providerRequestsPerMinute: this.#providerRequestsPerMinute() }),
           ...(this.#turnLimits === undefined ? {} : { limits: this.#turnLimits() }),
           ...(requestId === state.request.requestId && state.request.promptAttachments !== undefined
@@ -1037,6 +1045,10 @@ export class AcpAgentBackend implements AgentBackend {
     }
     const event = isRecord(value.event) ? value.event : undefined;
     if (!event) return;
+    if (event.type === "status" && event.tag === "provider_request_size") {
+      if (!turn.state.replayed) void this.#recordRequestSize(turn, event);
+      return;
+    }
     if (event.type === "status" && event.tag === "provider_budget_exhausted") {
       const counts = isRecord(event.breakdown) ? event.breakdown : undefined;
       const requests = counts?.providerRequests;
@@ -1151,6 +1163,13 @@ export class AcpAgentBackend implements AgentBackend {
       if (!turn.state.replayed && isPlanUsageReport(event.planUsage)) {
         try { this.#onPlanUsage?.(structuredClone(event.planUsage)); } catch { /* an observer never affects the turn */ }
       }
+      return;
+    }
+    if (event.type === "status" && event.tag === "compaction_started" && event.reason === "requestSize") {
+      this.#emit(turn.state, turn.receipt, {
+        type: "PublicCommentaryDelta", inputId: turn.inputId, messageId: `request-size-recovery:${turn.inputId}`,
+        text: "The model request was too large. Shortening the conversation to continue with the saved work.", provisional: true,
+      });
       return;
     }
     if (event.type === "status" && event.tag === "compaction_completed") {
@@ -1289,10 +1308,28 @@ export class AcpAgentBackend implements AgentBackend {
     }
   }
 
+  /** Record only numeric observations, never provider content. Oversize uploads can be stopped mid-stream. */
+  async #recordRequestSize(turn: TurnBinding, event: Record<string, unknown>): Promise<void> {
+    const limitBytes = readTokenCount(event.limitBytes), observedBytes = readTokenCount(event.observedBytes);
+    const outboundBytes = readTokenCount(event.sentBytes), removedImages = readTokenCount(event.removedImages);
+    if (limitBytes === null || observedBytes === null || outboundBytes === null || removedImages === null) return;
+    const { projectId, taskId, attemptId } = turn.state.session.binding;
+    try {
+      await this.#diagnostics?.record({
+        severity: outboundBytes ? "info" : "warning", subsystem: "provider", stage: "requestSize",
+        code: outboundBytes ? "PROVIDER_MEDIA_COMPACTED" : "PROVIDER_REQUEST_TOO_LARGE",
+        outcome: outboundBytes ? "succeeded" : "refused", projectId, workItemId: taskId, attemptId,
+        correlationId: turn.receipt.correlationId, counters: { limitBytes, observedBytes, outboundBytes, removedImages },
+      });
+    } catch { /* A trace failure cannot interrupt the turn or hide a refusal. */ }
+  }
+
   /** Explain execution limits without blaming the model; retain other provider prose as visible output. */
   #reportRuntimeError(turn: TurnBinding, message: unknown, code: string): void {
     let text: string;
-    if (code === "TURN_LIMIT_EXCEEDED") {
+    if (code === "PROVIDER_REQUEST_TOO_LARGE") {
+      text = "The model request was too large to send. Your saved work is preserved.";
+    } else if (code === "TURN_LIMIT_EXCEEDED") {
       const counts = turn.providerBudgetExhausted;
       text = counts === undefined
         ? "This execution reached a request or step limit. If it was making useful progress, explicitly retry this Task or start a new Agent turn. If the model request cap caused the stop, raise or switch it off in Settings → Limits → Model requests per execution and save first. Large Tasks may legitimately need more requests. Saving alone does not restart work."
@@ -1645,6 +1682,7 @@ function runtimeTaskFailureCode(value: unknown): string {
       "CONFIGURATION_INVALID",
       "MODEL_UNSUPPORTED",
       "PROVIDER_HISTORY_INVALID",
+      "PROVIDER_REQUEST_TOO_LARGE",
       "CONTEXT_WINDOW_EXCEEDED",
       "PROVIDER_RATE_LIMITED",
       "PROVIDER_QUOTA_EXHAUSTED",
@@ -1704,6 +1742,7 @@ const PROVIDER_CONDITION_SUMMARIES: Readonly<Record<string, string>> = {
   CONFIGURATION_INVALID: "acp-configuration-invalid",
   MODEL_UNSUPPORTED: "acp-model-unsupported",
   PROVIDER_HISTORY_INVALID: "acp-provider-history-invalid",
+  PROVIDER_REQUEST_TOO_LARGE: "acp-provider-request-too-large",
   CONTEXT_WINDOW_EXCEEDED: "acp-context-window-exceeded",
   PROVIDER_RATE_LIMITED: "acp-provider-rate-limited",
   PROVIDER_QUOTA_EXHAUSTED: "acp-provider-quota-exhausted",

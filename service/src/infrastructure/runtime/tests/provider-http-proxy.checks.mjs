@@ -136,6 +136,12 @@ export async function verifyContract() {
       assert.equal(tooLarge.status, 413);
       assert.equal((await tooLarge.json()).error.code, "PROVIDER_REQUEST_TOO_LARGE");
       assert.deepEqual(sizes, [history.length], "the refused request never reached the provider");
+      const sendMedia = (path, bytes) => fetch(proxy.baseUrl + path, { method: "POST",
+        headers: { ...headers, "X-Orchestra-Media-Project": "1" }, body: Buffer.alloc(bytes, 120) });
+      assert.equal((await sendMedia("/chat/completions", 17 * 1024 * 1024)).status, 200);
+      assert.equal((await sendMedia("/chat/completions", 64 * 1024 * 1024 + 1)).status, 413);
+      assert.equal((await sendMedia("/images/generations", 17 * 1024 * 1024)).status, 413);
+      assert.deepEqual(sizes, [history.length, 17 * 1024 * 1024]);
     } finally { await proxy.close(); }
   });
 }
