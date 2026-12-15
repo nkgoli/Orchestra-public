@@ -1191,6 +1191,8 @@ function WorkspaceMessage({
   const [promoting, setPromoting] = useState(false);
   const [promotionKind, setPromotionKind] =
     useState<PromotionKind>("proposal");
+  // Refreshed projections replace message objects. Reformat only the timestamps that actually changed.
+  const committedAtLabel = useMemo(() => formatCommittedInstant(entry.committedAt), [entry.committedAt]);
   const agent = workspaceAgentForMessage(entry, manager, consultants);
   const name = agent?.name ?? entry.author.displayName;
   const messageModelLabel = entry.author.kind === "agent"
@@ -1227,7 +1229,7 @@ function WorkspaceMessage({
         <header className={human || continuation ? "sr-only" : undefined}>
           <strong>{visibleName}</strong>
           <time dateTime={entry.committedAt} title={entry.committedAt}>
-            {formatCommittedInstant(entry.committedAt)}
+            {committedAtLabel}
           </time>
         </header>
         {showDetails && (

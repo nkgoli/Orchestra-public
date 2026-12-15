@@ -5,6 +5,7 @@ export interface ExecutionFailure {
     readonly cause: string;
     readonly effect: "notStarted" | "completed" | "uncertain";
     readonly recovery: "none" | "retryTransport" | "continueReporting" | "retryTask" | "reconcile";
+    readonly providerResetAt?: string;
     readonly budget?: {
         readonly owner: "activation" | "transport" | "reporting" | "task";
         readonly attemptsUsed: number;

@@ -231,9 +231,9 @@ async function startReadySidecar() {
     startupTimeoutMs: () => limitAmount(limits, "runtimeStartSeconds") + 30_000,
     installedUpdates: {
       diagnostics,
-      observe: async kind => {
+      observe: async (kind, current) => {
         if (!isLaunchableRuntimeKind(kind)) return undefined;
-        await codingAgentRuntimes.refreshKind(kind); return codingAgentRuntimes.profile(kind);
+        await codingAgentRuntimes.refreshKind(kind, current); return codingAgentRuntimes.profile(kind);
       },
     },
     ollamaStartupWait: {
@@ -522,6 +522,8 @@ async function startReadySidecar() {
         outputFiles: (projectId: string) => executor.outputFiles(projectId),
         outputRoot: (projectId: string) => executor.outputRoot(projectId),
         savedStaticPreviewRoot: (projectId: string) => executor.savedStaticPreviewRoot(projectId),
+        saveReadyStaticPreview: (projectId: string, sourceRoot: string, isCurrent: () => boolean) =>
+          executor.saveReadyStaticPreview(projectId, sourceRoot, isCurrent),
         ensureOutputDirectory: (projectId: string) => executor.ensureOutputDirectory(projectId),
         outputCustody: {
           legacyRevision: (projectId: string) => executor.legacyOutputRevision(projectId),

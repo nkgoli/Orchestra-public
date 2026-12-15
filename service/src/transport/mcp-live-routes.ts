@@ -114,6 +114,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
   });
   const execute = async (request: FastifyRequest, reply: FastifyReply, method: "tools/list" | "tools/call",
     params: Record<string, unknown>, revision?: number, component?: unknown) => {
+    const receivedAt = performance.now();
     const { projectId, configuration } = await read(request);
     const id = (request.params as { connectionId: string }).connectionId;
     const builtin = id.startsWith("bundled:");
@@ -180,7 +181,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
         if (revision !== undefined && revision !== connection.revision) throw mcpError("MCP_CONNECTION_CHANGED", 409);
         await checkCurrentBinding();
       }
-      const invoke = (signal: AbortSignal) => dependencies.connections.request(connection, context, method, params, signal);
+      const invoke = (signal: AbortSignal) => dependencies.connections.request(connection, context, method, params, signal, performance.now() - receivedAt);
       const result = method === "tools/call" && usesDesktopControl(configuration, connection)
         ? await dependencies.desktopCall(request.orchestraAuth.subjectId, context.runtimeSessionId, id, controller.signal, async signal => {
           await checkCurrentBinding();

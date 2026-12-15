@@ -507,7 +507,7 @@ function registerWorkingSetTool() {
     "checkpoint_working_set",
     {
       description:
-        "Persist bounded semantic continuity for the current exact Task. This is not progress, completion, a blocker, or a question. Reference the current workspace as referenceKind workspaceSnapshot and referenceId workspace:<current workItemId>; Task, Feature, Iteration, check, and evidence IDs come from the current Task packet. Orchestra supplies current revisions and scope. Never include prompts, hidden reasoning, secrets, raw commands, raw tool output, terminal output, or bulk source content.",
+        "Save continuity for this Task. Prefer summary and nextAction, plus files and checks when relevant. Orchestra binds the workspace automatically. Use structured references only for known current evidence. Use workspaceSnapshot with workspace:<current workItemId> and copy other IDs only from the current Task packet. Never invent IDs. This does not submit a result, question or blocker. Never include prompts, hidden reasoning, secrets, raw commands, raw tool output, terminal output, or bulk source content.",
       inputSchema: {
         summary: z.string().min(1).max(4_096).optional().describe("Brief current state. With this, workUnits can be omitted; Orchestra binds the current workspace automatically."),
         ...taskReportFields(),

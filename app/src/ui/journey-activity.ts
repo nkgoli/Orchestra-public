@@ -3,7 +3,7 @@ import { planAttention } from "../core/project-plan.js";
 import { chatFlyoutActions } from "./ChatActionFlyout.js";
 import { currentManagerExecution } from "./AgentProgressLine.js";
 import { managerSteerTarget } from "./factory-chat-projection.js";
-import { taskExecutionGroup } from "./task-execution.js";
+import { firstProviderWait, taskExecutionGroup, withProviderLabel } from "./task-execution.js";
 import type { ProjectJourneyInput } from "./use-project-journey.js";
 import type { MotionState } from "./journey-motion/playback.js";
 
@@ -47,7 +47,7 @@ export function journeyActivity(input: ActivityInput) {
   const { projection, manager, paused, resuming, unavailable } = input;
   const work = projection.workHierarchy;
   const tasks = (projection.agentActivity?.agents ?? []).flatMap(entry =>
-    entry.tasks.map(task => ({ entry, task, state: taskExecutionGroup(task) })));
+    entry.tasks.map(task => ({ entry, task: withProviderLabel(task, entry.agent), state: taskExecutionGroup(task) })));
   const running = tasks.filter(row => row.state === "running");
   const queued = tasks.filter(row => row.state === "queued");
   const pending = decision(input);
@@ -78,5 +78,6 @@ export function journeyActivity(input: ActivityInput) {
     });
   }
   const motion: MotionState = !working ? "rest" : toolRunning() ? "tools" : "active";
-  return { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding };
+  const providerWait = stopped || waiting || working ? undefined : firstProviderWait(tasks.map(row => row.task));
+  return { tasks, running, queued, pending, waiting, continuing, stopped, working, motion, responding, providerWait };
 }

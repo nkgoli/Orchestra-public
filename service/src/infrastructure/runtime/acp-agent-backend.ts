@@ -1109,7 +1109,8 @@ export class AcpAgentBackend implements AgentBackend {
       this.#emit(turn.state, turn.receipt, {
         type: "PublicCommentaryDelta",
         inputId: turn.inputId,
-        messageId: event.messageId,
+        // Only #reportRuntimeError can issue a runtime error for the active input.
+        messageId: event.messageId === `runtime-error:${turn.inputId}` ? `commentary:${turn.inputId}` : event.messageId,
         text: event.text,
         provisional: true,
       });

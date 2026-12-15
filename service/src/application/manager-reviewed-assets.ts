@@ -18,11 +18,35 @@ export function verifiedRevision(asset: ReviewAsset): number | undefined {
 
 // Legacy plans carry asset decisions as prose. These checks can only withhold convenience, never grant approval.
 const assetTerms = /\b(?:assets?|artwork|media|models?|materials?|textures?|sounds?|music|audio|images?|videos?|sprites?|illustrations?|revisions?)\b/iu;
-const decisionTerms = /\b(?:approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait)\b/iu;
+const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait)\b/iu;
+
+/** Interpret each legacy rule consistently for private use and the review shortcut.
+ * Only an unambiguous waiver removes a hold. "Do not use unapproved assets" and
+ * "Do not skip asset approval" are restrictions, even though both contain "not".
+ */
+function requiresAssetReview(rule: string): boolean {
+  if (!assetTerms.test(rule)) return false;
+  return rule.split(/[.!?;\n]/u).some(part => {
+    if (!decisionTerms.test(part)) return false;
+    // A second sentence can still refer to the assets. Only a separately
+    // scoped publication rule is unambiguously unrelated to local use.
+    if (!assetTerms.test(part)) return !/^(?:publishing|publication|deployment|release) requires (?:my |human |explicit )?approval$/iu.test(part.trim());
+    const clause = part.trim().replace(/\s+/gu, " ").replace(assetTerms, "asset")
+      .replace(/\b(?:human |manual |explicit )?(?:approvals?|reviews?|sign[ -]?off)\b/iu, "approval");
+    return !/^no asset approval (?:is )?(?:needed|required|necessary)$/iu.test(clause) &&
+      !/^(?:do not|don['’]t) require asset approval$/iu.test(clause) &&
+      !/^asset approval (?:is )?(?:optional|waived|unnecessary|not (?:needed|required|necessary))$/iu.test(clause);
+  });
+}
+
+function hasAssetRestriction(plan: Pick<ProjectPlanState, "guardrails" | "decisions">): boolean {
+  return plan.guardrails.some(requiresAssetReview) ||
+    plan.decisions?.some(d => d.by === "human" && !d.byDefault && requiresAssetReview(d.text));
+}
+
 function holdsAssets(plan: ProjectPlanState | undefined) {
   if (!plan) return false;
-  const hold = (text: string) => decisionTerms.test(text) && assetTerms.test(text);
-  return plan.guardrails.some(hold) || plan.decisions.some(d => d.by === "human" && !d.byDefault && hold(d.text)) ||
+  return hasAssetRestriction(plan) ||
     plan.stages.some(stage => !stage.completion && (stage.explicitReview || stage.tasks.some(task =>
       task.owner === "you" && !task.done && assetTerms.test(task.title + " " + task.doneWhen))));
 }
@@ -32,13 +56,11 @@ function holdsAssets(plan: ProjectPlanState | undefined) {
  * when unfinished work also calls for those assets. This hint never grants authority,
  * creates a timed human wait, or prevents the Manager from starting independent work.
  */
-export function planNeedsAssetReview(plan: NonNullable<ReturnType<typeof projectWorkPlan>>): boolean {
+export function planNeedsAssetReview(plan: NonNullable<ReturnType<typeof projectWorkPlan>>,
+  source?: Pick<ProjectPlanState, "guardrails" | "decisions">): boolean {
   if (!plan.accepted || plan.waitingOnYou.length) return false;
-  // Separate clauses so a publication restriction cannot create or mask an asset hold.
-  const requiresReview = plan.guardrails.some(rule => rule.split(/[.!?;\n]/u).some(clause =>
-    assetTerms.test(clause) && /\b(?:approved|approvals?|sign[ -]?off)\b/iu.test(clause) &&
-    !/\b(?:no|not|never|without|skip|waived?|optional|unnecessary|needn['’]t|don['’]t|doesn['’]t)\b/iu.test(clause)));
-  if (!requiresReview) return false;
+  // The work view shows just ten recent decisions. An earlier human restriction still applies.
+  if (!hasAssetRestriction(source ?? plan)) return false;
   return plan.phases.some(phase => phase.status === "active" && phase.nodes.some(node => {
     if (node.owner === "you" || node.execution?.state !== "notStarted") return false;
     const text = node.title + " " + node.doneWhen;

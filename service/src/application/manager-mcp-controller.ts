@@ -83,6 +83,8 @@ export interface ManagerMcpControllerDependencies {
   readonly receipts: (projectId: string, sessionKind?: "human" | "project") => Promise<unknown>;
   readonly execution?: (state: WorkItemState) => Promise<JsonObject | undefined>;
   readonly checkout?: (state: WorkItemState) => Promise<JsonObject | undefined>;
+  /** Absolute reset only while Orchestra holds a continuation for this exact assignment. */
+  readonly providerResetAt?: (project: RegisteredProject, state: WorkItemState) => string | undefined;
   readonly prepareRetry: (project: RegisteredProject, state: WorkItemState, targetAgentId?: string) => Promise<void>;
   /** Repair exact retained custody without changing Task assignment, retry allowances, review or execution. */
   readonly repairWork?: (project: RegisteredProject, state: WorkItemState, action: "dependencies" | "runtime",
@@ -332,11 +334,22 @@ const RETRY_PREFLIGHT_REJECTIONS = new Set([
   "ACP_RUNTIME_DESCRIPTOR_INVALID", "ACP_RUNTIME_RECOVERY_SCAN_LIMIT",
   "TASK_RETRY_RUNTIME_UNAVAILABLE", "MANAGED_LIFECYCLE_PROJECT_INACTIVE",
   "PROJECT_RUNTIME_PROVIDER_PROFILE_UNAVAILABLE", "PROJECT_RUNTIME_AGENT_UNAVAILABLE",
+  "PROJECT_RUNTIME_NOT_AUTHENTICATED", "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE",
 ]);
 
 /** A known preflight refusal leaves Task authority unchanged and can be returned as a definite conflict. */
 export function isTaskRetryPreflightRejection(code: string): boolean {
   return RETRY_PREFLIGHT_REJECTIONS.has(code);
+}
+
+/** Give actionable advice only while the original Task is provably unchanged. */
+function retryPreflightFailure(code: string): Error {
+  const instruction = code === "PROJECT_RUNTIME_NOT_AUTHENTICATED"
+    ? "The provider needs sign-in. The Task and saved work are unchanged. Ask the user to sign in under Settings → Agents, then retry this same Task with a new request ID."
+    : code === "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE"
+      ? "The provider is unavailable. The Task and saved work are unchanged. Retry the same Task with a new request ID when the provider is ready."
+      : undefined;
+  return managerToolFailure(code, 409, instruction);
 }
 
 const REPAIR_PREFLIGHT_REJECTIONS = new Set([
@@ -433,6 +446,15 @@ export class ManagerMcpController {
     return taskRecoveryStep({ team: project.team, task: state, retries: managerTaskRetriesWithoutSubmission(state),
       takeovers: managerTaskTakeoversWithoutSubmission(state), restarts: restarts ?? await this.#agentRestarts(state, authority),
       limits: taskRecoveryLimits(this.#limits), activeTasks: jira === undefined ? undefined : activeTasksByProfile(jira.items) });
+  }
+
+  /** A scheduled provider wait keeps the same owner and does not spend recovery attempts. */
+  #providerWait(project: RegisteredProject, state: WorkItemState) {
+    const providerResetAt = this.dependencies.providerResetAt?.(project, state);
+    if (providerResetAt === undefined) return undefined;
+    return { status: "waiting", reasonCode: "TASK_PROVIDER_LIMIT_WAIT", providerResetAt, workItemId: state.id,
+      attention: `The provider's usage limit resets at ${providerResetAt}. Orchestra will automatically resume this Task with its saved work and current owner. `
+        + "Do not retry, reassign, repair or restart it. Other providers can continue independent work." } as const;
   }
 
   /** ADR-374: a recovery step that went ahead with a warning is logged without content; logging never changes the outcome. */
@@ -1028,7 +1050,8 @@ export class ManagerMcpController {
         return managerToolJson(managerContextDocument(sections[section], `${project.id}:${state.id}:${section}`, this.dependencies.digest, args.cursor, this.#limits));
       }
       if (args.cursor !== undefined) throw managerToolFailure("MANAGER_CONTEXT_SECTION_REQUIRED");
-      return managerToolJson({ work: summarizeWork(state), execution: await this.#execution(state),
+      const wait = this.#providerWait(project, state);
+      return managerToolJson({ work: summarizeWork(state), execution: wait ?? await this.#execution(state),
         supersedes: state.links.filter(link => link.kind === "supersedes").map(link => link.targetId),
         ...(state.lifecycle === "CLOSED" && state.resolutions.at(-1)?.code === "WONT_DO" ? {
           replacement: await this.dependencies.jira.replacementFor({ tenantId: authority.tenantId, projectId: project.id, workItemId: state.id }) } : {}),
@@ -1038,6 +1061,8 @@ export class ManagerMcpController {
         ...(["CLAIMED", "IN_PROGRESS"].includes(state.lifecycle) && state.assignments.some(({ active, owner }) => active && owner.kind === "agent")
           ? await (async () => {
             const restarts = await this.#agentRestarts(state, workAuthority);
+            if (wait) return { restarts: { usedByYou: restarts, limit: this.#limits.value("taskRestarts") },
+              recovery: { next: "wait", providerResetAt: wait.providerResetAt, ifStalled: wait.attention } };
             const step = await this.#recoveryStep(project, state, workAuthority, false, restarts);
             return { restarts: { usedByYou: restarts, limit: this.#limits.value("taskRestarts") },
               recovery: { ...step, ifStalled: taskRecoveryInstruction(step) } };
@@ -1069,6 +1094,8 @@ export class ManagerMcpController {
       if (!state.executionContract || owner?.kind !== "agent" || !["IN_PROGRESS", "VERIFYING"].includes(state.lifecycle) || state.reconciliationRequired) {
         throw managerToolFailure("MANAGER_TOOL_TASK_NOT_REPAIRABLE", 409);
       }
+      const waiting = this.#providerWait(project, state);
+      if (waiting) return waiting;
       if (args.action === "dependencies" && (state.lifecycle !== "IN_PROGRESS" || state.executionContract.git?.operation !== "work" ||
           state.executionContract.git.targetRef !== undefined || !state.executionContract.git.sourceCandidates?.length)) {
         throw managerToolFailure("MANAGER_TOOL_DEPENDENCY_REPAIR_NOT_ADMITTED", 409,
@@ -1083,6 +1110,8 @@ export class ManagerMcpController {
           "The Task changed during repair. Read get_work again; its saved work and assignment are retained.");
       };
       await validate();
+      const deferred = this.#providerWait(project, state);
+      if (deferred) return deferred;
       let result: JsonObject;
       try {
         result = await this.dependencies.repairWork(project, state, args.action, sourceId, validate);
@@ -1119,6 +1148,8 @@ export class ManagerMcpController {
         throw managerToolFailure("MANAGER_TOOL_REPLACEMENT_EXISTS", 409, successor === undefined ? TASK_RESTART_GUIDANCE.TASK_RESTART_ALREADY_REPLACED!
           : `This Task already has a replacement, ${successor}, with fresh limits. Recover ${successor} instead; get_work names its next step. Nothing was changed.`);
       }
+      const waiting = replaced === undefined && this.#providerWait(project, state);
+      if (waiting) return waiting;
       // ADR-374: every copy starts each step over, so the Agent's restarts of one Task's line are bounded and
       // a Task that keeps failing comes to the human. Their Reset is not bounded, and resuming a restart cut
       // short, whoever started it, is not a new restart.
@@ -1144,6 +1175,8 @@ export class ManagerMcpController {
       // ADR-385: the copy keeps the old Task's recorded review policy, and a fix's copy is still that request's fix.
       const manualReview = group?.manualWorkItemIds.includes(state.id) === true || state.kind === "approval";
       await authority.validate();
+      const deferred = replaced === undefined && this.#providerWait(project, state);
+      if (deferred) return deferred;
       let restarted: TaskRestartResult;
       try {
         restarted = await this.dependencies.restartTask(project, state, { sourceId, profileId, reason, manualReview,
@@ -1210,6 +1243,8 @@ export class ManagerMcpController {
         if ((!neverStarted && state.lifecycle !== "IN_PROGRESS") || state.reconciliationRequired || state.waitKind !== "NONE") {
           throw managerToolFailure("MANAGER_TOOL_TASK_NOT_RETRYABLE");
         }
+        const waiting = this.#providerWait(project, state);
+        if (waiting) return waiting;
         if (neverStarted) {
           const { ended, waiting } = await this.#dependencyBlockers(project, state, workAuthority);
           if (ended.length > 0) {
@@ -1257,11 +1292,14 @@ export class ManagerMcpController {
             if (queued !== undefined) return queued;
             throw managerToolFailure(code, 409, "The subagent's turn is still running, so nothing changed. Its outcome reaches you when the turn ends; retry or take over then.");
           }
-          if (isTaskRetryPreflightRejection(code)) throw managerToolFailure(code, 409);
+          if (isTaskRetryPreflightRejection(code)) throw retryPreflightFailure(code);
           throw error;
         }
         if (paths !== undefined) await this.#assertRetryWriterPaths(state, paths);
         await authority.validate();
+        // The prior turn can report a limit while retry preparation is in flight.
+        const deferred = this.#providerWait(project, state);
+        if (deferred) return deferred;
       }
       // The old receipt/version fence is checked by actions, including a retry
       // whose handover committed before the MCP response could be persisted.
@@ -1352,7 +1390,7 @@ export class ManagerMcpController {
           if (queued !== undefined) return queued;
           throw managerToolFailure(code, 409, "The subagent's turn is still running, so nothing changed. When execution has ended, resend your findings with a fresh requestId and the Task's current version.");
         }
-        if (isTaskRetryPreflightRejection(code)) throw managerToolFailure(code, 409);
+        if (isTaskRetryPreflightRejection(code)) throw retryPreflightFailure(code);
         throw error;
       }
       if (paths !== undefined) await this.#assertRetryWriterPaths(state, paths);
@@ -1436,6 +1474,9 @@ export class ManagerMcpController {
     } catch (error) {
       if ((error as { orchestraReasonCode?: unknown }).orchestraReasonCode === "TASK_RETRY_ATTEMPT_STILL_RUNNING") return "busy";
       throw error;
+    }
+    if (result["reasonCode"] === "TASK_PROVIDER_LIMIT_WAIT") {
+      throw managerToolFailure("TASK_PROVIDER_LIMIT_WAIT", 409, String(result["attention"]));
     }
     if (result["status"] === "rejected") {
       const receipts = Array.isArray(result["receipts"]) ? result["receipts"] as unknown as readonly ManagerCommandReceipt[] : [];

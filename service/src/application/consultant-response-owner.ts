@@ -5,9 +5,10 @@ import type { ConsultantResponseDeliveryService, ConsultantResponseDeliveryAutho
 import type { ManagerAttentionService, ManagerAttentionAuthority } from "./manager-attention-service.js";
 import type { WorkItemService, WorkItemCommandAuthority } from "./work-item-service.js";
 import type { QueuedManagerTurn } from "./manager-turn-owner.js";
+import type { ProviderSessionWaits } from "./provider-session-waits.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 import { subagentProfileId } from "../domain/index.js";
-import { executionFailureOf, executionFailureRetryable, type ExecutionFailure } from "../ports/index.js";
+import { executionFailureOf, executionFailureProviderResetAt, executionFailureRetryable, type ExecutionFailure } from "../ports/index.js";
 
 const MANAGER_RESPONSE_SETTLEMENT_RACE_CODES = new Set([
   "MANAGER_CONSULTANT_RESPONSE_NOT_IN_PROGRESS",
@@ -32,6 +33,9 @@ export class ConsultantResponseOwner {
     readonly paused?: (projectId: string, agentId: string) => Promise<boolean>;
     readonly tenantId: string;
     readonly subjectId: string;
+    readonly providerWaits?: ProviderSessionWaits;
+    readonly reconcileRuntime?: (project: RegisteredProject, workItemId: string) => Promise<void>;
+    readonly active?: (project: RegisteredProject) => boolean;
     readonly workExecutor: ManagedWorkExecutorPort | undefined;
     readonly slots: Pick<SubagentTurnSlots, "run">;
     readonly consultantResponseDeliveries: Pick<ConsultantResponseDeliveryService, "read" | "settle">;
@@ -73,6 +77,7 @@ export class ConsultantResponseOwner {
     const prior = this.#runs.get(runKey) ?? Promise.resolve();
     let continuationCompleted = false;
     let continuationInvoked = false;
+    let providerStop: string | undefined;
     const run = prior.catch(() => undefined).then(async () => {
       if (await this.dependencies.paused?.(input.project.id, input.response.agentId)) return;
       const authority = this.dependencies.consultantResponseDeliveryAuthority(
@@ -88,6 +93,17 @@ export class ConsultantResponseOwner {
       if (!input.content.trim()) {
         throw new Error("MANAGER_CONSULTANT_RESPONSE_CONTENT_UNAVAILABLE");
       }
+      // Only an uninvoked reply may re-enter the delivery queue. On release the
+      // original envelope must still be unsettled, current and owned by this recipient.
+      const deferReply = (state: WorkItemState) => {
+        const owner = state.assignments.findLast(a => a.active)?.owner;
+        return owner?.kind === "agent" && this.dependencies.providerWaits?.defer(
+          input.project, owner.id, state.id, state.assignmentGeneration, async () => {
+            if (this.dependencies.active?.(input.project) !== false) this.queue(input);
+          }, JSON.stringify([input.responseMessageId, input.response.clientRef]));
+      };
+      if (this.dependencies.providerWaits?.limited(input.project, input.response.agentId) &&
+          deferReply(await this.dependencies.validateManagerConsultantResponse(input))) return;
       // ADR-276: an Agent reply resumes its subagent in the next free slot, ahead of new starts;
       // validation follows the wait. A human reply never waits but counts.
       // ADR-356: writers of one shared checkout resume in parallel; only a local model server's key admits one turn.
@@ -96,19 +112,33 @@ export class ConsultantResponseOwner {
         input.decisionAuthority === "human" ? "immediate" : "resume", async () => {
           const currentWorkItem = await this.dependencies.validateManagerConsultantResponse(input);
           if (await this.dependencies.paused?.(input.project.id, currentWorkItem.assignments.findLast(value => value.active)?.owner.id ?? input.response.agentId)) return;
+          if (this.dependencies.providerWaits && deferReply(currentWorkItem)) return;
           continuationInvoked = true;
-          await continueWork({
-            tenantId: this.dependencies.tenantId,
-            projectId: input.project.id,
-            sourceMessageId: input.responseMessageId,
-            clientRef: input.response.clientRef,
-            workItemId: input.response.workItemId,
-            expectedVersion: input.response.expectedVersion,
-            // ADR-273: continue the Task's exact subagent even when the response named its profile.
-            targetAgentId: currentWorkItem.assignments?.findLast(({ active }) => active)?.owner.id ?? input.response.agentId,
-            content: input.content,
-            workItem: currentWorkItem,
-          });
+          // A reply may name the profile. Bind the stop to the Task's exact subagent.
+          const targetAgentId = currentWorkItem.assignments?.findLast(({ active }) => active)?.owner.id ?? input.response.agentId;
+          try {
+            await continueWork({
+              tenantId: this.dependencies.tenantId,
+              projectId: input.project.id,
+              sourceMessageId: input.responseMessageId,
+              clientRef: input.response.clientRef,
+              workItemId: input.response.workItemId,
+              expectedVersion: input.response.expectedVersion,
+              targetAgentId,
+              content: input.content,
+              workItem: currentWorkItem,
+            });
+          } catch (error) {
+            const failure = executionFailureOf(error);
+            const reset = executionFailureProviderResetAt(failure);
+            if (reset && failure?.identity.taskId === input.response.workItemId && failure.identity.attemptId &&
+                this.dependencies.providerWaits?.admits(reset) && this.dependencies.reconcileRuntime) {
+              // Install the shared wait before handing this slot to another activation.
+              this.dependencies.providerWaits.observe(input.project, targetAgentId, reset);
+              providerStop = failure.cause;
+            }
+            throw error;
+          }
         }, endpointKey);
       // Shutdown while queued: the unsettled committed response is requeued on restart.
       if (turn.status === "closed" || !continuationInvoked) return;
@@ -134,8 +164,26 @@ export class ConsultantResponseOwner {
         counters: { recipients: 1 },
       });
     });
+    // Settle the original envelope once. A failed continuation may already have
+    // produced effects, so recovery must not redeliver the same answer.
+    const settleFailure = async (reasonCode: string) => {
+      const authority = this.dependencies.consultantResponseDeliveryAuthority(input.project.id, input.responseMessageId);
+      await this.dependencies.consultantResponseDeliveries.settle({
+        sourceMessageId: input.responseMessageId, response: input.response, status: "failed", reasonCode,
+      }, input.decisionAuthority === "human" ? { ...authority, actor: { kind: "user", id: this.dependencies.subjectId } } : authority)
+        .catch(async (settlementError) => {
+          await this.dependencies.diagnostic({
+            severity: "error", code: "MANAGER_CONSULTANT_RESPONSE_SETTLEMENT_FAILED",
+            subsystem: "collaboration", stage: "reconciliation", operationId: input.responseMessageId,
+            correlationId: `correlation:manager-response:${input.responseMessageId}`,
+            projectId: input.project.id, workItemId: input.response.workItemId,
+            reasonCode: this.dependencies.safeReasonCode(settlementError), retryable: true,
+          });
+        });
+    };
     /** Preserve effect certainty before reconciliation; an invoked continuation cannot be treated as an untouched request. */
     const tracked = run.catch(async (error) => {
+      if (providerStop) return settleFailure(providerStop);
       const reasonCode = this.dependencies.safeReasonCode(error);
       if (reasonCode === "AGENT_EXECUTION_PAUSED" || /^(?:PERSISTENT_BACKEND_)?(?:CANCELLED|USER_CANCELLED|ABORTED)$/u.test(reasonCode) && await this.dependencies.paused?.(input.project.id, input.response.agentId)) return;
       const executionFailure: ExecutionFailure = executionFailureOf(error) ?? { version: 1, cause: reasonCode, stage: "delivery",
@@ -276,41 +324,21 @@ export class ConsultantResponseOwner {
           retryable: true,
         });
       }
-      if (!continuationCompleted) {
-        await this.dependencies.consultantResponseDeliveries.settle(
-          {
-            sourceMessageId: input.responseMessageId,
-            response: input.response,
-            status: "failed",
-            reasonCode,
-          },
-          this.dependencies.consultantResponseDeliveryAuthority(
-            input.project.id,
-            input.responseMessageId,
-          ),
-        ).catch(async (settlementError) => {
-          await this.dependencies.diagnostic({
-            severity: "error",
-            code: "MANAGER_CONSULTANT_RESPONSE_SETTLEMENT_FAILED",
-            subsystem: "collaboration",
-            stage: "reconciliation",
-            operationId: input.responseMessageId,
-            correlationId:
-              `correlation:manager-response:${input.responseMessageId}`,
-            projectId: input.project.id,
-            workItemId: input.response.workItemId,
-            reasonCode: this.dependencies.safeReasonCode(settlementError),
-            retryable: true,
-          });
-        });
+      if (!continuationCompleted) await settleFailure(reasonCode);
+    }).finally(async () => {
+      // Only the current tail may release this recipient. The retained attempt
+      // owns reconciliation independently of any later queued reply.
+      if (this.#runs.get(runKey) === tracked) this.#runs.delete(runKey);
+      if (providerStop && this.dependencies.active?.(input.project) !== false) {
+        try { await this.dependencies.reconcileRuntime?.(input.project, input.response.workItemId); }
+        catch (error) {
+          await this.dependencies.diagnostic({ severity: "warning", code: "TASK_RUNTIME_RECONCILIATION_FAILED",
+            subsystem: "runtime", stage: "recovery", projectId: input.project.id, workItemId: input.response.workItemId,
+            reasonCode: this.dependencies.safeReasonCode(error), retryable: true }).catch(() => undefined);
+        }
       }
     });
-    /** Only the current queue tail may remove the recipient entry; an older completion cannot erase newer work. */
-    void tracked.finally(() => {
-      if (this.#runs.get(runKey) === tracked) {
-        this.#runs.delete(runKey);
-      }
-    }).catch(() => undefined);
     this.#runs.set(runKey, tracked);
+    void tracked.catch(() => undefined);
   }
 }

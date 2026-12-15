@@ -33,9 +33,11 @@ browser was replaced, report that private check as unavailable. Never pass those
 
 ## With bundled Playwright
 
-- Start with Playwright's \`browser_navigate\`, then use \`browser_snapshot\` for semantic state.
-- Prefer accessible roles and names from the current snapshot. Refresh the snapshot after navigation
-  or a material DOM change instead of reusing stale references.
+- Start with Playwright's \`browser_navigate\`. Use the fresh semantic snapshot returned by navigation,
+  interaction or a wait when it answers the check. Request \`browser_snapshot\` if it is missing or stale.
+- Prefer accessible roles and names from the current snapshot. Reuse evidence only for the same revision,
+  input, device, account and unchanged browser state. Recheck after changes, and keep every required
+  signed-in, device and interaction check.
 - Use upstream Playwright tools directly for clicks, text entry, key presses, viewport changes,
   waits, screenshots, console/network inspection, and browser code when those improve the assigned
   work.

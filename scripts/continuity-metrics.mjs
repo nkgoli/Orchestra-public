@@ -1,3 +1,4 @@
+/** Aggregate content-free project diagnostics and replay settled-request coverage for continuity benchmarks. */
 import { createReadStream } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -72,7 +73,75 @@ async function* recordsIn(directory, projectId, since) {
   }
 }
 
+/** Join the original assignment and public output intervals, never terminal timestamps or per-turn ACP offsets.
+ * The first runtime activity may instead be a tool or permission request. Require exact, unambiguous attempt pairs. */
+export function firstVisibleOutputTimings() {
+  const attempts = new Map(), seen = new Set();
+  let assignments = 0, outputs = 0;
+  return {
+    /** Accept raw or compact dispatch rows in any order. */
+    observe({ code, diagnosticId, durationMs, projectId, workItemId, attemptId, assignmentGeneration }) {
+      const delivery = code === "MANAGER_JIRA_ASSIGNMENT_DELIVERED";
+      if ((!delivery && code !== "TASK_FIRST_VISIBLE_OUTPUT") || !Number.isSafeInteger(durationMs) || durationMs < 0) return;
+      if (diagnosticId && seen.has(diagnosticId)) return;
+      if (diagnosticId) seen.add(diagnosticId);
+      if (delivery) assignments++;
+      else outputs++;
+      const coordinates = [projectId, workItemId, attemptId];
+      if (!coordinates.every(value => typeof value === "string" && value.trim())) return;
+      if (assignmentGeneration !== undefined && (typeof assignmentGeneration !== "string" || !/^\d+$/u.test(assignmentGeneration))) return;
+      const key = JSON.stringify([...coordinates, assignmentGeneration]);
+      const attempt = attempts.get(key) ?? {};
+      const field = delivery ? "delivery" : "output";
+      // Multiple distinct observations of a first event are ambiguous, even when the values happen to be equal.
+      attempt[field] = attempt[field] === undefined ? durationMs : null;
+      attempts.set(key, attempt);
+    },
+    /** Report missing pairs separately. Older builds did not record a public-output interval. */
+    summary() {
+      const visible = [], paired = [];
+      let ambiguousVisibleOutputAttempts = 0;
+      for (const { delivery, output } of attempts.values()) {
+        if (delivery === null || output === null) ambiguousVisibleOutputAttempts++;
+        if (!validDuration(output)) continue;
+        visible.push(output);
+        if (validDuration(delivery) && Number.isSafeInteger(delivery + output)) paired.push(delivery + output);
+      }
+      return { deliveredToFirstVisibleOutputMs: distribution(visible), assignmentThroughFirstVisibleOutputMs: distribution(paired),
+        assignmentsWithoutVisibleOutput: assignments - paired.length, visibleOutputsWithoutAssignment: outputs - paired.length,
+        ambiguousVisibleOutputAttempts };
+    },
+  };
+}
+
+/** Count completed or failed browser dispatches once, with no arguments or free-form labels. */
+export function browserTimings() {
+  const categories = ["browserNavigation", "browserSnapshot", "browserScreenshot", "browserWait",
+    "browserInspection", "browserScript", "browserInteraction", "browserOther"];
+  const groups = new Map(), seen = new Set();
+  return {
+    observe({ code, stage, instanceId, diagnosticId, counters }) {
+      if (!["MCP_REQUEST_FINISHED", "MCP_REQUEST_FAILED"].includes(code) ||
+          stage !== "tools_call" || instanceId !== "bundled:playwright" ||
+          !validDuration(counters?.queueMs) || !validDuration(counters?.executionMs)) return;
+      const category = categories.filter(name => counters[name] === 1);
+      if (category.length !== 1 || (diagnosticId && seen.has(diagnosticId))) return;
+      if (diagnosticId) seen.add(diagnosticId);
+      const samples = groups.get(category[0]) ?? { queue: [], execution: [] };
+      samples.queue.push(counters.queueMs);
+      samples.execution.push(counters.executionMs);
+      groups.set(category[0], samples);
+    },
+    summary() {
+      return groups.size ? { browserTimings: Object.fromEntries([...groups].map(([operation, samples]) =>
+        [operation, { queueMs: distribution(samples.queue), executionMs: distribution(samples.execution) }])) } : {};
+    },
+  };
+}
+
+/** Measure observed work and coverage without including private project identifiers or tool content. */
 export async function runtimeMetrics(records) {
+  const visibleOutput = firstVisibleOutputTimings(), browser = browserTimings();
   const reads = [], assignments = [], firstActivity = [], resumed = [], promptBytes = [], tokens = [];
   const delivery = new Map(), activity = new Map(), stages = new Map(), turns = new Map(), seen = new Set();
   const checkout = new Map();
@@ -81,6 +150,8 @@ export async function runtimeMetrics(records) {
     const { diagnosticId, code, stage, durationMs, counters, attemptId, workItemId, correlationId } = record;
     if (diagnosticId && seen.has(diagnosticId)) continue;
     if (diagnosticId) seen.add(diagnosticId);
+    visibleOutput.observe(record);
+    browser.observe(record);
     const key = attemptId && workItemId ? JSON.stringify([record.projectId, workItemId, attemptId]) : undefined;
     if (code === "MANAGER_JIRA_ASSIGNMENT_DELIVERED" && validDuration(durationMs)) {
       assignments.push(durationMs);
@@ -130,7 +201,7 @@ export async function runtimeMetrics(records) {
     providerInputTokens: distribution(tokens), assignmentMs: distribution(assignments),
     deliveredToFirstActivityMs: distribution(firstActivity), repeatedActivitySignals,
     resumeToActivityMs: distribution(resumed),
-    assignmentThroughFirstActivityMs: distribution(paired),
+    assignmentThroughFirstActivityMs: distribution(paired), ...visibleOutput.summary(), ...browser.summary(),
     assignmentsWithoutPair: assignments.length - paired.length, activitiesWithoutPair: firstActivity.length - paired.length,
     workspaceStageMs: Object.fromEntries([...stages].map(([name, values]) => [name, distribution(values)])),
     checkoutCounters: Object.fromEntries([...checkout].map(([name, values]) => [name, distribution(values)])),

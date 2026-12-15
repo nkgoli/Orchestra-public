@@ -1,4 +1,5 @@
 // Verifies live cockpit subscriptions, commands, projections, and performance signals.
+import { createHash, webcrypto } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { it, expect, vi } from "vitest";
 import { cockpitProjectionFixture as projection } from "../../tests/cockpit-projection-fixture.js";
@@ -1402,6 +1403,45 @@ it("UI-157/NFR-MNT-001: live-cockpit scenario", async () => {
         ]);
       }, { before: [], after: [scenarioFixture0] });
 
+    await assertUICase("UI-120/NFR-REL-001: retiring a stalled send releases its partially read receipt without resubmitting", async () => {
+      const cancel = vi.fn();
+      const partial = new Response(new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new TextEncoder().encode('{"channel":')); },
+        cancel,
+      }), { status: 202 });
+      const transport = vi.fn(async () => partial);
+      const client = new LiveCockpitClient({ serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: session,
+        contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "instance-1" }, transport);
+      const control = new AbortController();
+      const pending = client.postMessageReceipt({ projectId: "project-1", channelId: "channel-1", expectedVersion: 3,
+        content: "One message.", idempotencyKey: "message-receipt-cancel" }, control.signal);
+      await Promise.resolve();
+      expect(partial.body?.locked).toBe(true);
+      control.abort();
+      await expect(pending).rejects.toBe(control.signal.reason);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(partial.body?.locked).toBe(false);
+      expect(transport).toHaveBeenCalledOnce();
+    }, { before: [], after: [scenarioFixture0] });
+
+    await assertUICase("UI-120: a read can confirm only the exact committed human message for this room and grant", async () => {
+      const command = { projectId: "project-1", channelId: "channel-1", expectedVersion: 3,
+        content: "Repeated words", idempotencyKey: "original-receipt-key" };
+      const messageId = createHash("sha256").update("channel-message:" + command.idempotencyKey).digest("hex");
+      const value = { projectId: command.projectId, history: { hasEarlier: false },
+        controls: { state: "ready", authorizationGeneration: "current", channelId: command.channelId, channelVersion: 7 },
+        messages: [{ kind: "message", eventId: "channel-message:" + messageId, channelId: command.channelId,
+          committedAt: "2026-09-09T00:00:00.000Z", reconcilesProvisionalIds: [], messageId,
+          author: { kind: "human", displayName: "You" }, body: command.content }] };
+      const context = await listen(() => ({ value }));
+      const client = new LiveCockpitClient(context.bootstrap);
+      expect(await client.confirmMessageReceipt(command, "current")).toEqual({ messageId, version: 7 });
+      expect(await client.confirmMessageReceipt(command, "revoked")).toBeUndefined();
+      expect(await client.confirmMessageReceipt({ ...command, channelId: "other" }, "current")).toBeUndefined();
+      expect(await client.confirmMessageReceipt({ ...command, idempotencyKey: "another" }, "current")).toBeUndefined();
+      expect(context.requests.map(r => r.method)).toEqual(["GET", "GET", "GET", "GET"]);
+    }, { before: [() => vi.stubGlobal("crypto", webcrypto)], after: [() => vi.unstubAllGlobals(), scenarioFixture0] });
+
     await assertUICase("UI-120/122: send receipts retain only the authoritative final message identity and preserve version-only sends", async () => {
       const command = { projectId: "project-1", channelId: "channel-1", expectedVersion: 3,
         content: "Show my committed message.", idempotencyKey: "message-receipt-1" };
@@ -1982,8 +2022,13 @@ it("UI-157/NFR-MNT-001: live-cockpit scenario", async () => {
         contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "scoped" },
         async () => new Response('event: cockpit_invalidated\nid: cursor-memory\ndata: {"version":1,"views":["memory"]}\n\n', {
           headers: { "Content-Type": "text/event-stream" },
-        }), undefined, { observePerformance: observation => observations.push(observation) });
-      await client.watch("project-1", async views => { expect(views).toEqual(["memory"]); abort.abort(); return false; }, abort.signal);
+        }), undefined, { observePerformance: observation => {
+          observations.push(observation);
+          // Stop after the hidden update is handled. Aborting inside the callback
+          // represents a retired stream and must leave an unapplied batch replayable.
+          if (observation.kind === "invalidationBatch") abort.abort();
+        } });
+      await client.watch("project-1", async views => { expect(views).toEqual(["memory"]); return false; }, abort.signal);
       expect(localStorage.getItem("orchestra.feed.scoped.project-1")).toBe("cursor-memory");
       expect(observations.find(item => item.kind === "invalidationBatch")).toMatchObject({ reloadCount: 0 });
       const context = await listen(() => ({ value: { version: 1, projection: projection() } }));
@@ -2046,6 +2091,32 @@ it("UI-157/NFR-MNT-001: live-cockpit scenario", async () => {
         expect(new URL(requested).searchParams.get("after")).toBe("opaque-cursor-7");
         expect(localStorage.getItem(cursorKey)).toBe("opaque-cursor-7");
       }, { before: [], after: [scenarioFixture0] });
+
+    await assertUICase("merges queued network chunks without waiting for a future event or dropping a view", async () => {
+      const abort = new AbortController();
+      const batches: number[] = [];
+      const views = new Set<string>();
+      const client = new LiveCockpitClient({
+        serviceBaseUrl: "http://127.0.0.1:49152/", sessionAuthorization: session,
+        contractVersion: "1.0.0", serviceVersion: "1.0.0", instanceId: "burst-instance",
+      }, async () => new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < 32; i++) {
+            const data = JSON.stringify({ version: 1, views: [i % 2 === 0 ? "summary" : "output"] });
+            controller.enqueue(new TextEncoder().encode(`event: cockpit_invalidated\nid: cursor-${i}\ndata: ${data}\n\n`));
+          }
+          // Remain open like a live stream. The final reload must need no timer or additional message.
+        },
+      })), undefined, { observePerformance(event) {
+        if (event.kind !== "invalidationBatch") return;
+        batches.push(event.invalidationCount);
+        if (batches.reduce((sum, count) => sum + count, 0) === 32) abort.abort();
+      } });
+      await client.watch("project-1", async changed => { for (const view of changed ?? []) views.add(view); }, abort.signal);
+      expect([...views]).toEqual(["summary", "output"]);
+      expect(localStorage.getItem("orchestra.feed.burst-instance.project-1")).toBe("cursor-31");
+      expect(batches).toEqual([32]);
+    }, { before: [], after: [scenarioFixture0] });
 
     await assertUICase("coalesces a large network chunk of bounded committed frames into one reload", async () => {
         const frameCount = 6_000;

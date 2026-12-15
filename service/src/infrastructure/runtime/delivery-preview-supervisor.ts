@@ -36,6 +36,7 @@ const NODE_READINESS_INTERVAL_MS = 100;
 export interface DeliveryPreviewSupervisorOptions {
   readonly rootFor: (projectId: string) => string | undefined | Promise<string | undefined>;
   readonly savedStaticRootFor?: (projectId: string) => Promise<string | undefined>;
+  readonly saveReadyStaticPreview?: (projectId: string, sourceRoot: string, isCurrent: () => boolean) => Promise<void>;
   readonly nodeRuntime?: NodeWebPreviewRuntimePort;
   readonly diagnostics?: OperationalDiagnosticsPort;
   readonly now?: () => string;
@@ -117,6 +118,7 @@ export class DeliveryPreviewSupervisor
   /** ADR-482: the most recent ended attempts; attempt ids are never reused. */
   readonly #endedAttempts = new Set<string>();
   #generation = 0;
+  #closed = false;
 
   /** Inject accepted-output lookup, optional isolated Node runtime, diagnostics and readiness clocks. */
   constructor(options: DeliveryPreviewSupervisorOptions) {
@@ -204,11 +206,12 @@ export class DeliveryPreviewSupervisor
   /** Prepare a protected snapshot only on a human click. A later launch or stop wins over a slow read. */
   async startReview(projectId: string, prepare: PrepareReview): Promise<DeliveryPreviewProjection | undefined> {
     const scope = previewScope(projectId);
+    if (this.#closed) return undefined;
     const before = this.#currentGenerations.get(scope.key);
     let bundle: ReviewBundle | undefined;
     try {
       bundle = await prepare();
-      if (!bundle || before !== this.#currentGenerations.get(scope.key)) return undefined;
+      if (!bundle || this.#closed || before !== this.#currentGenerations.get(scope.key)) return undefined;
       const result = await this.#startStatic(scope, bundle.root, undefined, "index.html", { bundle, prepare });
       const current = this.#sessions.get(scope.key);
       return result.state === "ready" && current?.review?.bundle === bundle ? result : undefined;
@@ -241,12 +244,12 @@ export class DeliveryPreviewSupervisor
     if (this.#taskPlacesTaken(scope)) return await this.#refuseTaskPlace(scope);
 
     const generation = this.#nextGeneration(scope);
-    const priorLogs = this.#observe(scope).logs;
+    const prior = this.#observe(scope);
     this.#publish(scope, {
       state: "preparing",
       sessionGeneration: generation,
       files: [],
-      logs: appendLog(priorLogs, {
+      logs: appendLog(prior.logs, {
         observedAt: this.#now(),
         stream: "lifecycle",
         message: "Preparing the generated application preview.",
@@ -303,7 +306,7 @@ export class DeliveryPreviewSupervisor
 
       const running = this.#sessions.get(scope.key);
       if (
-        running !== undefined &&
+        prior.state === "ready" && running !== undefined &&
         review === undefined && running.review === undefined &&
         running.outputRevision === outputRevision &&
         running.descriptor.kind === "staticWeb" &&
@@ -389,6 +392,17 @@ export class DeliveryPreviewSupervisor
       if (!this.#ownsCurrentSession(startedSession)) {
         return this.#observe(scope);
       }
+      // A Task, phase review, or selected Output is not a replacement for the
+      // project's last playable private build. Only root index.html can be restored.
+      if (!scope.task && !review && sourceRoot !== undefined && relativeRoot === "." &&
+          selected.entryPoint === "index.html" && this.#options.saveReadyStaticPreview) {
+        try {
+          await this.#options.saveReadyStaticPreview(scope.projectId, outputRoot, () => this.#ownsCurrentSession(startedSession));
+        } catch {
+          // A local receipt failure cannot undo a successful probe or close a working game.
+          await this.#record(scope, "DELIVERY_PREVIEW_SAVE_FAILED", "failed", "DELIVERY_PREVIEW_RECEIPT_UNAVAILABLE");
+        }
+      }
       return this.#readyProjection(
         startedSession,
         this.#observe(scope).logs,
@@ -433,7 +447,9 @@ export class DeliveryPreviewSupervisor
     declaration: NodeWebDeliveryPreviewDeclaration,
     sourceRoot?: string,
   ): Promise<DeliveryPreviewProjection> {
+    if (this.#ended(scope)) return this.#observe(scope);
     const configuredRoot = await this.#outputRoot(scope, sourceRoot);
+    if (this.#ended(scope)) return this.#observe(scope);
     if (configuredRoot === undefined) {
       return this.#publish(scope, {
         state: "absent",
@@ -443,8 +459,6 @@ export class DeliveryPreviewSupervisor
         reasonCode: "DELIVERY_PREVIEW_OUTPUT_UNAVAILABLE",
       });
     }
-    // ADR-482: an attempt that ended while this publication waited starts nothing.
-    if (this.#ended(scope)) return this.#observe(scope);
     if (this.#taskPlacesTaken(scope)) return await this.#refuseTaskPlace(scope);
     const generation = this.#nextGeneration(scope);
     const priorLogs = this.#observe(scope).logs;
@@ -689,8 +703,16 @@ export class DeliveryPreviewSupervisor
     await this.#forgetTasks((scope) => scope.projectId === projectId);
   }
 
-  /** Close every running preview during supervisor shutdown. */
+  /** Fence new starts before closing listeners. Slow lookups and probes must
+   * lose ownership even if they have not yet created a session to close. */
   async close(): Promise<void> {
+    this.#closed = true;
+    this.#currentGenerations.clear();
+    for (const [key, current] of this.#projections) {
+      if (RUNNING_STATES.has(current.state)) {
+        this.#projections.set(key, { projectId: current.projectId, ...stoppedProjection(current, current.logs) });
+      }
+    }
     for (const key of [...this.#sessions.keys()]) {
       await this.#stopSession(key, "The preview supervisor shut down.");
     }
@@ -806,9 +828,9 @@ export class DeliveryPreviewSupervisor
     });
   }
 
-  /** Whether this is a Task Preview of an attempt that already ended. */
+  /** Shutdown revokes every scope. An ended attempt revokes only its own Task Preview. */
   #ended(scope: PreviewScope): boolean {
-    return scope.task !== undefined && this.#endedAttempts.has(scope.task.attemptId);
+    return this.#closed || (scope.task !== undefined && this.#endedAttempts.has(scope.task.attemptId));
   }
 
   /** Keep a Task scope's identity so its attempt's end can find it. */

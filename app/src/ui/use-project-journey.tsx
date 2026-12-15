@@ -33,7 +33,7 @@ type JourneyView = "map" | "design" | "plan" | "chat";
 export interface ProjectJourneyInput {
   readonly projectId: string;
   readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "codeOrigin" | "agentActivity" | "managerCommunication">
-    & Partial<Pick<ProjectCockpitProjection, "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
+    & Partial<Pick<ProjectCockpitProjection, "scope" | "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
   readonly onOpenWork?: (() => void) | undefined;
   readonly onOpenAssets?: (() => void) | undefined;
   readonly onProjectChat?: (() => void) | undefined;
@@ -113,6 +113,8 @@ const SUBAGENT_ACTIVE = new Set(["starting", "assigned", "responding", "working"
 export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   const { projectId, projection, manager, view, go, commands } = input;
   const record = useJourneyRecord(projectId);
+  // Chat unmounts the progress canvas. Keep a memory-only scope while this project grant is active.
+  const feedbackScope = useMemo(() => ({}), [projectId, projection.scope?.authorizationGeneration]);
   const flow = projection.workHierarchy?.flow;
   const summaries = projection.workHierarchy?.designs ?? [];
   const plan = projection.workHierarchy?.plan;
@@ -311,7 +313,7 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     openProgress,
     showMap: () => open("map"),
     screen: <Suspense fallback={<div role="status">Opening project progress…</div>}>
-      <JourneyOverview input={input} mode={mode} projectKind={record?.projectKind} busy={busy} progress={busy ? progress : undefined}
+      <JourneyOverview input={input} feedbackScope={feedbackScope} mode={mode} projectKind={record?.projectKind} busy={busy} progress={busy ? progress : undefined}
         switching={switching === projectId} onMode={(next) => void switchMode(next)} onOpen={open} onFeedback={(text) => send(text)}
         error={failure === projectId ? "Couldn’t save the change. Your previous mode is still selected. Try again." : undefined} />
     </Suspense>,

@@ -23,7 +23,10 @@ type InstalledAgentKind = (typeof KINDS)[number];
 /** Own the last discovery snapshot and the profiles that passed runtime admission. */
 export class CodingAgentRuntimeCatalog implements CodingAgentReadinessPort {
   readonly #discover: (kinds?: readonly CodingAgentRuntimeKind[]) => Promise<readonly ObservedCodingAgentRuntime[]>;
-  readonly #selected = new Map<CodingAgentRuntimeKind, Promise<readonly CodingAgentReadinessObservation[]>>();
+  readonly #selected = new Map<CodingAgentRuntimeKind, {
+    current: () => boolean;
+    result: Promise<readonly CodingAgentReadinessObservation[]>;
+  }>();
   #observations: readonly CodingAgentReadinessObservation[] = KINDS.map(
     notInstalled,
   );
@@ -52,14 +55,15 @@ export class CodingAgentRuntimeCatalog implements CodingAgentReadinessPort {
     return this.#refreshing;
   }
 
-  /** Probe only the selected agent and merge its facts without waiting for unrelated providers. */
-  refreshKind(kind: CodingAgentRuntimeKind): Promise<readonly CodingAgentReadinessObservation[]> {
-    let pending = this.#selected.get(kind);
-    if (pending === undefined) {
-      pending = this.#refresh([kind]).finally(() => { this.#selected.delete(kind); });
-      this.#selected.set(kind, pending);
-    }
-    return pending;
+  /** Join a live provider probe only. An expired result cannot publish or evict a newer retry. */
+  refreshKind(kind: CodingAgentRuntimeKind, current = () => true): Promise<readonly CodingAgentReadinessObservation[]> {
+    const pending = this.#selected.get(kind);
+    if (pending?.current()) return pending.result;
+    const result = this.#refresh([kind], current).finally(() => {
+      if (this.#selected.get(kind)?.result === result) this.#selected.delete(kind);
+    });
+    this.#selected.set(kind, { current, result });
+    return result;
   }
 
   /** Look up an admitted profile from the last refresh without substituting another runtime. */
@@ -73,7 +77,7 @@ export class CodingAgentRuntimeCatalog implements CodingAgentReadinessPort {
   }
 
   /** Refresh profiles from admission results and UI observations from discovery; authenticated availability alone does not imply admission. */
-  async #refresh(kinds: readonly CodingAgentRuntimeKind[] = KINDS): Promise<readonly CodingAgentReadinessObservation[]> {
+  async #refresh(kinds: readonly CodingAgentRuntimeKind[] = KINDS, current = () => true): Promise<readonly CodingAgentReadinessObservation[]> {
     let discovered: readonly ObservedCodingAgentRuntime[];
     try { discovered = await this.#discover(kinds); }
     catch (error) {
@@ -81,6 +85,7 @@ export class CodingAgentRuntimeCatalog implements CodingAgentReadinessPort {
       if (kinds.length === 1 && this.#profiles.has(kinds[0]!)) return this.snapshot();
       throw error;
     }
+    if (!current()) return this.snapshot();
     const admissions = admitCodingAgentRuntimes(discovered);
     const { eligible } = eligibleRuntimes(admissions);
     const preserved = new Set(kinds.filter(kind => this.#profiles.has(kind) &&

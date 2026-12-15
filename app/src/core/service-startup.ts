@@ -369,7 +369,7 @@ function defaultConfirmationId(): string {
 }
 
 /** Wait between bootstrap attempts while releasing the timer or abort listener on settlement. */
-function abortableSleep(
+export function abortableSleep(
   milliseconds: number,
   signal: AbortSignal,
 ): Promise<void> {

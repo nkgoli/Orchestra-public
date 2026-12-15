@@ -238,6 +238,13 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.querySelector(".journey-joke")).toBeNull();
     await show({ ...task, wait: { kind: "USER_INPUT", reason: "Choose a color" } });
     expect(canvas()?.dataset.motion).toBe("rest");
+    const providerResetAt = new Date(Date.now() + 30 * 60_000).toISOString();
+    await show({ ...task, executionPhase: "recovering", providerResetAt });
+    expect(container.querySelector(".journey-overview__activity")?.textContent).toBe("Waiting");
+    expect(container.querySelector("h1")?.textContent).toBe("Provider usage limit");
+    expect(container.textContent).toContain("Automatic resume scheduled");
+    expect(container.querySelector(".journey-overview__reset")?.getAttribute("datetime")).toBe(providerResetAt);
+    expect(container.querySelector(".journey-joke, canvas")).toBeNull();
     const inactive: AgentActivityTask[] = [
       { ...turn, executionPhase: "starting" }, { ...task, execution: "running", executionPhase: "recovering" },
       { ...task, executionPhase: "paused" }, { ...task, executionPhase: "profilePaused" }, { ...task, execution: "queued" },

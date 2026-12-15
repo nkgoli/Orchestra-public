@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
-import { pendingAssetCount, planNeedsAssetReview, renderQuickStatus } from "../../../dist/application/index.js";
+import { availableReviewAssets, pendingAssetCount, planNeedsAssetReview, renderQuickStatus } from "../../../dist/application/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 const AS_OF = "2026-10-08T12:00:00.000Z";
@@ -40,6 +40,36 @@ const ITEMS = [
 
 /** Verify the Agent's activity and queue, Tasks by state, what waits on the human, focus, and bounded valid output. */
 export async function verifyContract() {
+  await assertContractCase("UI-157: One shot private use and the review shortcut interpret the same asset rules", () => {
+    const snapshot = { assets: [{ kind: "audio", feedback: [], revisions: [{ revision: 1, verifiedOutput: true }] }] };
+    const task = { owner: "team", title: "Integrate sound assets", doneWhen: "Play the sound", execution: { state: "notStarted" } };
+    const plan = { accepted: true, waitingOnYou: [], stages: [], decisions: [], guardrails: [], phases: [{ status: "active", nodes: [task] }] };
+    assert.equal(planNeedsAssetReview(plan, { guardrails: [], decisions: [{ by: "human", text: "Review all assets." }] }),
+      true, "an older approval requirement remains active outside the work view's recent decisions");
+    for (const [rule, requiresReview] of [
+      ["Use free assets. Publishing requires approval.", false],
+      ["Do not require asset approval.", false],
+      ["No asset approval required.", false],
+      ["Audio review is optional.", false],
+      ["Asset approval is not required.", false],
+      ["Never use unapproved assets.", true],
+      ["Use the original assets. Wait for my approval first.", true],
+      ["Do not use models without approval.", true],
+      ["Do not skip asset approval.", true],
+      ["Use only approved assets, do not publish.", true],
+      ["No asset approval required. Wait for human approval of the models.", true],
+    ]) {
+      for (const source of [{ guardrails: [rule] }, { decisions: [{ text: rule, by: "human" }] }]) {
+        const current = { ...plan, ...source };
+        assert.equal(planNeedsAssetReview(current), requiresReview, rule);
+        const [asset] = availableReviewAssets(snapshot, "oneShot", current).assets;
+        assert.equal(asset.oneShotRevision, requiresReview ? undefined : 1, rule);
+        assert.equal(asset.approvedRevision, undefined);
+        assert.equal(availableReviewAssets(snapshot, "guided", current).assets[0].oneShotRevision, undefined);
+      }
+    }
+  });
+
   await assertContractCase("UI-157: an idle plan held for approved assets shows one actionable status without a timed decision", () => {
     const node = { title: "Bind original koi", doneWhen: "Verify approved fish in play.", owner: "team", execution: { state: "notStarted" } };
     const phase = { status: "active", nodes: [node] };

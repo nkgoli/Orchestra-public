@@ -25,6 +25,10 @@
       "types": "./wire/index.d.mts",
       "import": "./wire/index.mjs"
     },
+    "./wire/runtime": {
+      "types": "./wire/runtime.d.mts",
+      "import": "./wire/runtime.mjs"
+    },
     "./wire/semantics": {
       "types": "./wire/cockpit-semantics.d.mts",
       "import": "./wire/cockpit-semantics.mjs"

@@ -1,10 +1,11 @@
 /** Bootstrap the local service and preserve the mounted workspace during supervised reconnection. */
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { diagnosticContext, isServiceConnectionFailure } from "../client/service-request-error.js";
+import { diagnosticContext, isRetryableServiceReadFailure, isServiceConnectionFailure } from "../client/service-request-error.js";
 import { ServiceReadTimeout } from "../client/service-read.js";
 import { observeWorkspaceWake } from "../core/workspace-wake.js";
 import {
+  abortableSleep,
   AutomaticStartupError,
   reconnectLocalService,
   startupDiagnosticContext,
@@ -130,7 +131,20 @@ export function App({ shell, cockpit }: AppProps) {
           if (connection.serviceBaseUrl !== activeBootstrap.current?.serviceBaseUrl) return;
           try {
             const { ProjectRegistryClient } = await import("../client/project-registry.js");
-            await new ProjectRegistryClient(connection).load(signal);
+            const registry = new ProjectRegistryClient(connection);
+            // A busy service already authenticated us. Retry only the read, never service startup or a write.
+            let delayMs = 1_000;
+            for (;;) {
+              signal.throwIfAborted();
+              try {
+                await registry.load(signal);
+                return;
+              } catch (error) {
+                if (signal.aborted || !isRetryableServiceReadFailure(error)) throw error;
+                await abortableSleep(Math.min(30_000, Math.max(delayMs, error.retryAfterMs ?? 0)), signal);
+                delayMs = Math.min(10_000, delayMs * 2);
+              }
+            }
           } catch (error) {
             if (!signal.aborted && error instanceof ServiceReadTimeout) {
               void shell.diagnostics.record({ code: "APP_SERVICE_READ_TIMEOUT", severity: "warning",

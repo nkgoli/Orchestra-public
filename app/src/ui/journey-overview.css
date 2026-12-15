@@ -142,6 +142,11 @@
   text-transform: uppercase;
   letter-spacing: .09em;
 }
+.journey-overview__reset {
+  color: var(--o-reading-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .journey-overview__activity[data-waiting="true"] { color: var(--o-warning); }
 .journey-overview__pulse {
   display: inline-flex;

@@ -2,7 +2,7 @@
 import { BUNDLED_MCP_CREATION_SERVERS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
 import { isDeepStrictEqual } from "node:util";
 
-import { ProjectStartupRecovery } from "./project-startup-recovery.js";
+import { ProjectStartupRecovery, startupTaskDiagnostic } from "./project-startup-recovery.js";
 import { latestConversationMessageId, latestHumanMessageId, managerReplyReconciliationSourceId } from "./manager-reply-reconciliation.js";
 import { createProjectPlanDecisions } from "./project-plan-decisions.js";
 import { createTaskTakeoverDecisions } from "./task-takeover-decisions.js";
@@ -32,7 +32,7 @@ import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../
 import { readLimitsFile } from "../../infrastructure/index.js";
 import { isHumanSessionIdentity, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
   type LimitsFileReading } from "../../domain/index.js";
-import { TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
+import { ProviderSessionWaits, TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
   isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
   assertManagerSessionCommand, steeredInputBelongsToTurn } from "../../application/index.js";
 import { HumanAgentInputOwner, ProjectSettlementQueue, SubagentInbox, queuedAgentDecisions, type QueuedAgentDecision } from "../../application/index.js";
@@ -46,7 +46,7 @@ import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type Cock
 import { registerResearchRunRoutes } from "../../transport/index.js";
 import { TaskRecoveryCoordinator, ProjectBudgetService, TaskTokenBudgetService, UsageTelemetryService, buildTaskUsage, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, keptCheckAcceptances, type KeptCheckAcceptance, buildUsageDashboard, withTaskTokenBudget, usagePreviousRange, usageRangeSince, usageAttributionTasks, projectReviewSpend, type UsageProviderAccount, type UsageTaskTitles } from "../../application/index.js";
 import { COCKPIT_DETAIL_VIEWS, type CockpitDetailView } from "@orchestra/schemas/wire/views";
-import { executionFailureOf, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
+import { executionFailureOf, executionFailureProviderResetAt, executionFailureReason, executionFailureRetryable, type ExecutionFailure } from "../../ports/index.js";
 import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import { projectCockpitProjection, projectTaskDetail } from "@orchestra/schemas/wire/project";
 import { parseStatusAnswer } from "@orchestra/schemas/wire/status-answer";
@@ -1029,6 +1029,7 @@ export interface StartSidecarOptions {
         readonly ensureOutputDirectory?: (projectId: string) => Promise<string>;
         readonly outputRoot?: (projectId: string) => string | undefined | Promise<string | undefined>;
         readonly savedStaticPreviewRoot?: (projectId: string) => Promise<string | undefined>;
+        readonly saveReadyStaticPreview?: (projectId: string, sourceRoot: string, isCurrent: () => boolean) => Promise<void>;
         readonly outputCustody?: import("../../ports/index.js").ProjectOutputCustodyPort;
         readonly workingOutputFiles?: (
           projectId: string,
@@ -2254,6 +2255,7 @@ export async function startSidecar(
         readonly ensureOutputDirectory?: (projectId: string) => Promise<string>;
         readonly outputRoot?: (projectId: string) => string | undefined | Promise<string | undefined>;
         readonly savedStaticPreviewRoot?: (projectId: string) => Promise<string | undefined>;
+        readonly saveReadyStaticPreview?: (projectId: string, sourceRoot: string, isCurrent: () => boolean) => Promise<void>;
         readonly outputCustody?: import("../../ports/index.js").ProjectOutputCustodyPort;
         readonly workingOutputFiles?: (
           projectId: string,
@@ -2507,6 +2509,8 @@ export async function startSidecar(
     rootFor: (projectId) => workOutputRoot?.(projectId),
     ...(workRuntime && "savedStaticPreviewRoot" in workRuntime && workRuntime.savedStaticPreviewRoot
       ? { savedStaticRootFor: workRuntime.savedStaticPreviewRoot } : {}),
+    ...(workRuntime && "saveReadyStaticPreview" in workRuntime && workRuntime.saveReadyStaticPreview
+      ? { saveReadyStaticPreview: workRuntime.saveReadyStaticPreview } : {}),
     ...(options.nodePreviewRuntime === undefined
       ? {}
       : { nodeRuntime: options.nodePreviewRuntime }),
@@ -4277,7 +4281,13 @@ export async function startSidecar(
     return custom === undefined ? undefined : localModelEndpointKey(custom.baseUrl);
   };
 
+  const providerWaits = new ProviderSessionWaits({
+    now, waitUntil: waitForDeadline,
+    changed: projectId => projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } }),
+    record: event => recordDiagnostic(options.diagnostics, event),
+  });
   const taskActivationOwner = new TaskActivationOwner({
+    providerWaits,
     reconcileRuntime: async (project, workItemId) => {
       await taskRecovery.queue(project, undefined, { workItemIds: new Set([workItemId]) });
     },
@@ -4332,6 +4342,11 @@ export async function startSidecar(
   };
 
   const consultantResponseOwner = new ConsultantResponseOwner({
+    providerWaits,
+    active: project => !closing && activatedProjects.get(project.id) === project.revision,
+    reconcileRuntime: async (project, workItemId) => {
+      await taskRecovery.queue(project, undefined, { workItemIds: new Set([workItemId]) });
+    },
     paused: (projectId, agentId) => executionControl.paused(projectId, agentId),
     localModelEndpoint,
     tenantId: TENANT_ID, subjectId: SUBJECT_ID, workExecutor, slots: subagentTurnSlots, consultantResponseDeliveries,
@@ -5353,6 +5368,10 @@ export async function startSidecar(
         activationState: async state => {
           const execution = await managedTaskActivations.observation(TENANT_ID, project.id, state.id, state.assignmentGeneration);
           if (execution?.status === "failed") {
+            // A provider wait has a terminal failure receipt but belongs to
+            // saved-work recovery, even after the deadline. Never start it anew.
+            if (executionFailureProviderResetAt(execution["failure"] as ExecutionFailure | undefined) ||
+                providerWaits.resetAt(project, state)) return "other";
             // The process may have stopped after saving the failure but before attention.
             const receipt = await managerAttention.read({ tenantId: TENANT_ID, projectId: project.id,
               sourceId: `reconciliation:${state.id}:${state.version}` });
@@ -5606,6 +5625,7 @@ export async function startSidecar(
     }
   };
   const managerMcpController = managerJiraCommands === undefined ? undefined : new ManagerMcpController({
+    providerResetAt: (project, state) => providerWaits.resetAt(project, state),
     digest: preimage => createHash("sha256").update(preimage).digest("hex"),
     limits,
     readWarning: async event => {
@@ -8047,59 +8067,48 @@ export async function startSidecar(
         });
     }) ?? (() => undefined);
 
-  /** Identify in-progress managed work from persisted records and report interruptions without examining source files or changing Tasks. */
-  const reconcileInterruptedCodingWork = async (
-    projectId: string,
-  ): Promise<readonly WorkItemState[]> => {
-
-    const interrupted = (await readLatestRecoveryWorkItemStates({
-      events,
-      projectId,
-    })).filter((state) =>
-      state.lifecycle === "IN_PROGRESS" &&
-      isManagedCodingActivation(state)
-    );
-    for (const state of interrupted) {
-      const correlationId =
-        `correlation:interrupted-work-recovery:${state.id}:${state.version}`;
+  /** Reuse activation and room observations already read for recovery. Diagnostics never dispatch or scan a workspace. */
+  const recordStartupWork = async (projectId: string, candidates: readonly WorkItemState[],
+    observations: ReadonlyMap<string, JsonObject>, updates: ReadonlyMap<string, { kind: string; committedAt: string }>) => {
+    const counts = { pendingWork: 0, waitingForDecision: 0, interruptedWork: 0, awaitingReconciliation: 0 };
+    const interrupted: WorkItemState[] = [];
+    for (const state of candidates) {
+      const diagnostic = startupTaskDiagnostic(state, observations.get(state.id), updates.get(state.id));
+      if (!diagnostic) continue;
+      counts[diagnostic.counter] += 1;
+      const started = diagnostic.counter === "interruptedWork";
+      if (started) interrupted.push(state);
       await recordDiagnostic(options.diagnostics, {
-        severity: "warning",
-        code: "CODING_CLI_ATTEMPT_INTERRUPTED",
-        reasonCode: "SIDECAR_RESTARTED",
+        severity: started ? "warning" : "info",
+        code: diagnostic.code,
+        ...(started ? { reasonCode: "SIDECAR_RESTARTED", retryable: true } : {}),
         subsystem: "runtime",
         stage: "startupRecovery",
+        projectId, workItemId: state.id,
         operationId: state.id,
-        correlationId,
-        retryable: true,
+        correlationId: `correlation:${started ? "interrupted-work-recovery" : "startup-work"}:${state.id}:${state.version}`,
       });
     }
-    if (interrupted.length > 0) {
+    // The completion record already uses all twelve counters. Keep the breakdown
+    // in a bounded summary instead of concatenating Task labels into a reason.
+    if (Object.values(counts).some(count => count > 0)) {
+      const hasInterruption = interrupted.length > 0;
       const recoveryId = createHash("sha256")
-        .update(
-          interrupted
-            .map(({ id, version }) => `${id}:${version}`)
-            .sort()
-            .join("|"),
-        )
-        .digest("hex")
-        .slice(0, 24);
-      const labels = interrupted
-        .map(({ key }) => key)
-        .sort()
-        .join(", ");
+        .update((hasInterruption ? interrupted : candidates).map(({ id, version }) => `${id}:${version}`).sort().join("|"))
+        .digest("hex").slice(0, 24);
       await recordDiagnostic(options.diagnostics, {
-        severity: "warning",
-        code: "MANAGER_JIRA_INTERRUPTED_WORK_RECORDED",
+        severity: hasInterruption ? "warning" : "info",
+        code: hasInterruption ? "MANAGER_JIRA_INTERRUPTED_WORK_RECORDED" : "PROJECT_STARTUP_WORK_CLASSIFIED",
+        ...(hasInterruption ? { reasonCode: "SIDECAR_RESTARTED", retryable: true } : {}),
         subsystem: "runtime",
         stage: "startupRecovery",
         operationId: recoveryId,
         correlationId: `correlation:manager-jira-recovery:${projectId}`,
         projectId,
-        reasonCode: `INTERRUPTED:${labels}`,
-        retryable: true,
+        counters: counts,
       });
     }
-    return interrupted;
+    return counts;
   };
 
   /**
@@ -8110,19 +8119,21 @@ export async function startSidecar(
    * attention, so hand the same recorded failure back to the Agent once per sidecar
    * start. The Agent still decides retry, reassignment or stop; nothing is dispatched.
    */
-  const recoverStalledTaskAttention = async (project: RegisteredProject, interrupted: readonly WorkItemState[],
-    attentionStates: readonly ManagerAttentionState[], checkpoint: (step: number) => Promise<void>): Promise<number> => {
+  const recoverStalledTaskAttention = async (project: RegisteredProject, candidates: readonly WorkItemState[],
+    attentionStates: readonly ManagerAttentionState[], checkpoint: (step: number) => Promise<void>,
+    observations: Map<string, JsonObject>): Promise<number> => {
     if (project.team.manager === undefined) return 0;
     const startTag = createHash("sha256").update(instanceId).digest("hex").slice(0, 12);
     let recorded = 0;
-    for (const state of interrupted) {
+    for (const state of candidates) {
       await checkpoint(2);
       const owner = state.assignments.findLast(value => value.active)?.owner;
       if (state.kind === "epic" || state.kind === "feature" || state.executionContract === undefined ||
           state.executionContract.humanDirection !== undefined || owner?.kind !== "agent" ||
           state.waitKind !== "NONE" || state.reconciliationRequired) continue;
       const activation = await managedTaskActivations.observation(TENANT_ID, project.id, state.id, state.assignmentGeneration);
-      if (activation?.status !== "failed") continue;
+      if (activation) observations.set(state.id, activation);
+      if (activation?.status !== "failed" || executionFailureProviderResetAt(activation["failure"] as ExecutionFailure | undefined)) continue;
       const deliveries = attentionStates.filter(attention => attention.sourceKind === "reconciliation" &&
         attention.workActivationFailure?.workItemId === state.id && attention.workActivationFailure.workItemVersion === state.version)
         .sort((left, right) => left.recordedAt.localeCompare(right.recordedAt));
@@ -8179,7 +8190,11 @@ export async function startSidecar(
       });
       try {
         await checkpoint(0);
-        const interrupted = await reconcileInterruptedCodingWork(project.id);
+        const candidates = (await readLatestRecoveryWorkItemStates({ events, projectId: project.id }))
+          .filter(state => state.lifecycle === "IN_PROGRESS" && isManagedCodingActivation(state));
+        const observations = new Map<string, JsonObject>();
+        const assignments = new Map(candidates.map(state => [state.id, state.assignments.findLast(item => item.active)]));
+        const updates = new Map<string, { kind: string; committedAt: string }>();
         timing.mark("interruptedWorkMs");
         await checkpoint(1);
         const authority = {
@@ -8226,6 +8241,13 @@ export async function startSidecar(
         let roomEntriesSinceCheckpoint = 0;
         for (const message of channel?.messages ?? []) {
           if (++roomEntriesSinceCheckpoint === 64) { await checkpoint(2); roomEntriesSinceCheckpoint = 0; }
+          // A prior owner's question must not mask an interruption on a later assignment.
+          const update = message.consultantUpdate;
+          const assignment = update && assignments.get(update.workItemId);
+          if (update && assignment?.owner.kind === "agent" && assignment.owner.id === message.authorId &&
+              message.committedAt >= assignment.assignedAt) {
+            updates.set(update.workItemId, { kind: update.kind, committedAt: message.committedAt });
+          }
           // Reconcile automatic submissions through their lifecycle policy after activation.
           // Questions, blockers, explicit review and actual failed settlement still get attention.
           if (message.consultantUpdate?.kind === "submission" && managedSubmissionIds.has(message.consultantUpdate.workItemId)) {
@@ -8297,11 +8319,12 @@ export async function startSidecar(
           else recreatedAttention += 1;
         }
         stage = "startupRecovery:interruptedAttention";
-        for (const state of interrupted.filter(state => state.executionContract?.humanDirection === undefined && (workExecutor?.recover === undefined ||
+        for (const state of candidates.filter(state => state.executionContract?.humanDirection === undefined && (workExecutor?.recover === undefined ||
           state.kind === "epic" || state.kind === "feature" || state.executionContract === undefined))) {
           if (managedWorkIds.has(state.id)) {
             if (state.kind === "epic" || state.kind === "feature") continue;
             const activation = await managedTaskActivations.observation(TENANT_ID, project.id, state.id, state.assignmentGeneration);
+            if (activation) observations.set(state.id, activation);
             // Only suppress attention when routine settlement can deliver the saved
             // failure or resume a never-started dispatch. An executed attempt with
             // no recovery adapter still needs a visible recovery decision.
@@ -8331,8 +8354,9 @@ export async function startSidecar(
           else recreatedAttention += 1;
         }
         stage = "startupRecovery:stalledTask";
-        stalledTasks = await recoverStalledTaskAttention(project, interrupted,
-          recoveryAttention, checkpoint);
+        stalledTasks = await recoverStalledTaskAttention(project, candidates,
+          recoveryAttention, checkpoint, observations);
+        const workCounts = await recordStartupWork(project.id, candidates, observations, updates);
         timing.mark("attentionRecoveryMs");
         await checkpoint(3);
         stage = "startupRecovery:commandReceiptRead";
@@ -8369,7 +8393,7 @@ export async function startSidecar(
           counters: {
             ...timing.counters,
             messagesVisited,
-            interruptedWork: interrupted.length,
+            interruptedWork: workCounts.interruptedWork,
             existingAttention,
             recreatedAttention,
             stalledTasks,
@@ -8464,6 +8488,11 @@ export async function startSidecar(
   /** Recover existing started Tasks under current owner, contract and dependency fences; skip active or never-started attempts. */
   // ADR-257: retained consultant attempts are resumed by one coordinator; this root binds its ports.
   const taskRecovery = new TaskRecoveryCoordinator({
+    providerWaits,
+    recoveryChannel: async projectId => await collaboration.readChannel(projectRoomChannelId(TENANT_ID, projectId), {
+      tenantId: TENANT_ID, projectId, actorId: SUBJECT_ID, actorKind: "human",
+      correlationId: `correlation:provider-reset:${projectId}`, classification: ["internal"],
+    }) ?? undefined,
     paused: (projectId, agentId) => executionControl.paused(projectId, agentId),
     resumeReceipt: (projectId, agentId, taskId, attemptId) => executionControl.resumeReceipt(projectId, agentId, taskId, attemptId),
     localModelEndpoint,
@@ -9888,7 +9917,10 @@ export async function startSidecar(
           runningTaskIds.has(state.id) || queuedTaskIds.includes(state.id)) continue;
       const failure = managerAttentionProjection.workActivationFailures.findLast(failed => failed.workItemId === state.id &&
         failed.workItemVersion === state.version && failed.agentId === owner.id);
-      if (taskRecovery.owns(project.id, state.id, owner.id, state.assignmentGeneration) ||
+      const providerResetAt = providerWaits.resetAt(project, state);
+      if (providerResetAt) {
+        pendingProgress.push({ agentId: owner.id, workItemId: state.id, state: "recovering", providerResetAt });
+      } else if (taskRecovery.owns(project.id, state.id, owner.id, state.assignmentGeneration) ||
           failure !== undefined && (managerTurnOwner.handling(project.id, failure.attentionSourceId) ||
           recoveringSources.has(failure.attentionSourceId))) {
         pendingProgress.push({ agentId: owner.id, workItemId: state.id, state: "recovering" });
@@ -9923,12 +9955,12 @@ export async function startSidecar(
   // Both the project and the decision inbox use the same untimed hint. Only read
   // pinned ledger metadata for an idle plan. Never open Task Output on these paths.
   const pendingAssetReview = async (projectId: string, page: ProjectSnapshotEventPage, jira: ProjectJiraProjection,
-    ready: boolean, getPlan: () => ReturnType<typeof projectWorkPlan>): Promise<number> => {
+    ready: boolean, getPlan: () => ReturnType<typeof projectWorkPlan>, source: ReturnType<typeof latestProjectPlan>): Promise<number> => {
     if (!ready || jira.items.some(item => item.level === "task" && item.state !== "CLOSED" && item.state !== "CANCELLED")) return 0;
     const latest = page.events.findLast(event => event.aggregate.type === REVIEW_AGGREGATE && event.aggregate.id === projectId);
     if (!latest) return 0;
     const workPlan = getPlan();
-    if (!workPlan || !planNeedsAssetReview(workPlan)) return 0;
+    if (!workPlan || !planNeedsAssetReview(workPlan, source)) return 0;
     try {
       return await cockpitReadModels.read(projectId, "assetApprovals", latest.id, async () =>
         pendingAssetCount(await readArtifactReviews(events, TENANT_ID, projectId, latest.aggregate.sequence)));
@@ -10538,7 +10570,7 @@ export async function startSidecar(
       { stateSince, ...(reviewSpends === undefined ? {} : { reviewSpends }),
         ...(reviewDesigns === undefined ? {} : { designs: reviewDesigns }) });
     const assetApprovalCount = await pendingAssetReview(projectId, page, jira,
-      managerCommunication?.state === "ready" && !questions.length, () => workPlan);
+      managerCommunication?.state === "ready" && !questions.length, () => workPlan, currentPlan);
     const finalized = projectCockpitProjection(cockpitMemoryCommands.decorate(
         projectId,
         enrichWithProjectRegistry(
@@ -11161,7 +11193,7 @@ export async function startSidecar(
             [...subagentTurnSlots.progress(project.id)].flatMap(([id, slot]) => slot.kind === "admitted" ? [] : [id]));
           const assetApprovalCount = await pendingAssetReview(projectId, page, jira,
             !!plan && !questions.length && managerCommunicationProjection(projectId)?.state === "ready",
-            () => projectWorkPlan(plan, jira, project.team.manager?.id));
+            () => projectWorkPlan(plan, jira, project.team.manager?.id), plan);
           return projectDecisionInbox({
             projectId, assetApprovalCount, paused: activatedProjects.get(projectId) !== project.revision, plan,
             yourTasks: plan ? projectPlanOpenYouTasks(plan, jira.items) : [], questions, tasks: jira.items,

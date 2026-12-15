@@ -124,7 +124,7 @@ type LiveCockpitPort = Pick<
   "load" | "dispatch" | "postMessage" | "watch"
 > & Partial<Pick<
   LiveCockpitClient,
-  "uploadChatAttachment" | "loadChatAttachmentPreview" | "loadChatImage" | "loadEvidenceImage" | "loadHistory" | "loadOpeningChat" | "postMessageReceipt"
+  "uploadChatAttachment" | "loadChatAttachmentPreview" | "loadChatImage" | "loadEvidenceImage" | "loadHistory" | "loadOpeningChat" | "postMessageReceipt" | "confirmMessageReceipt"
 >>;
 
 type PendingOutgoingChatMessage = import("./outgoing-chat-message.js").OutgoingChatMessage & {
@@ -507,7 +507,6 @@ export function LiveProjectCockpit({
   type PendingRoomMessage = {
     readonly metadata?: import("../core/human-chat-command.js").HumanChatMetadata;
     readonly generation: string;
-    readonly serviceInstanceId: string;
     readonly projectId: string;
     readonly channelId: string;
     readonly content: string;
@@ -515,7 +514,12 @@ export function LiveProjectCockpit({
     readonly idempotencyKey: string;
     readonly expectedVersion: number;
   };
-  const roomAttempts = useRef(new Map<string, { pending: PendingRoomMessage | undefined; sending: string | undefined }>());
+  const roomAttempts = useRef(new Map<string, { pending: PendingRoomMessage | undefined; sending: AbortController | undefined }>());
+  useEffect(() => {
+    const attempts = roomAttempts.current;
+    // Retire the transport when its session is replaced. The durable command stays with its project and grant.
+    return () => { for (const attempt of attempts.values()) attempt.sending?.abort(); };
+  }, [bootstrap.instanceId, bootstrap.sessionAuthorization, bootstrap.serviceBaseUrl]);
   const pendingRequirementReview = useRef<{
     readonly key: string;
     readonly idempotencyKey: string;
@@ -594,6 +598,7 @@ export function LiveProjectCockpit({
     const prior = reviewCaches.current.get(id);
     reviewCaches.current.delete(id);
     void prior?.archive?.clear().catch(() => { /* Revocation is immediate even if local storage is unavailable. */ });
+    roomAttempts.current.get(id)?.sending?.abort();
     roomAttempts.current.delete(id);
     setOpeningProject(current => current.projectId === id ? { projectId: id } : current);
     workspacePresentations.current.delete(id);
@@ -1139,20 +1144,21 @@ export function LiveProjectCockpit({
     const pending = roomAttempt.pending;
     // The opening composer cannot see the active attempt. A normal Send after hydration can acquire
     // automatic steering, but retrying a lost receipt must send the original command byte for byte.
-    const automaticSteerOnly = metadata?.agentInput?.mode === "steer" && Object.keys(metadata).length === 1;
+    // Only automatic steering can change as turns come and go. An explicit redirect is a different command.
+    const intent = (value: PendingRoomMessage["metadata"]) => JSON.stringify(
+      value?.agentInput?.mode === "steer" ? { ...value, agentInput: undefined } : value ?? {},
+    );
     const retry =
       pending?.projectId === room.projectId &&
       pending.channelId === room.channelId &&
       pending.generation === room.generation &&
-      pending.serviceInstanceId === bootstrap.instanceId &&
       pending.content === content &&
       JSON.stringify(pending.attachmentIds) === JSON.stringify(attachmentIds) &&
-      (JSON.stringify(pending.metadata) === JSON.stringify(metadata) || pending.metadata === undefined && automaticSteerOnly);
+      intent(pending.metadata) === intent(metadata);
     const attempt = retry ? pending : {
       expectedVersion: room.version,
       ...(metadata === undefined ? {} : { metadata }),
       generation: room.generation,
-      serviceInstanceId: bootstrap.instanceId,
       projectId: room.projectId,
       channelId: room.channelId,
       content,
@@ -1161,10 +1167,11 @@ export function LiveProjectCockpit({
     };
     const { idempotencyKey, expectedVersion } = attempt;
     roomAttempt.pending = attempt;
-    roomAttempt.sending = idempotencyKey;
+    const delivery = new AbortController();
+    roomAttempt.sending = delivery;
     const currentSendScope = () => !activeServiceRecovering.current && activeInstanceId.current === bootstrap.instanceId &&
       activeSessionAuthorization.current === bootstrap.sessionAuthorization &&
-      chatScope.current?.projectId === room.projectId &&
+      roomAttempts.current.get(room.projectId) === roomAttempt && chatScope.current?.projectId === room.projectId &&
       chatScope.current.generation === room.generation;
     setOutgoingMessages(current => [...current.filter(message => message.idempotencyKey !== idempotencyKey), {
       idempotencyKey, projectId: room.projectId, channelId: room.channelId, content,
@@ -1181,9 +1188,25 @@ export function LiveProjectCockpit({
         ...(attempt.attachmentIds.length === 0 ? {} : { attachmentIds: attempt.attachmentIds }),
         idempotencyKey,
       };
-      const receipt = client.postMessageReceipt === undefined
-        ? { version: await client.postMessage(command) }
-        : await client.postMessageReceipt(command);
+      // A lost response can follow a committed write. Check its exact identity
+      // before offering a retry, and again if the user retries after reconnect.
+      const confirm = () => client.confirmMessageReceipt?.(command, room.generation);
+      const receipt = await waitForMessageReceipt(delivery, async signal => {
+        if (retry && client.confirmMessageReceipt) {
+          const committed = await confirm();
+          if (committed) return committed;
+          signal.throwIfAborted();
+          if (!currentSendScope()) throw new Error("COCKPIT_MESSAGE_SCOPE_CHANGED");
+        }
+        return client.postMessageReceipt === undefined
+          ? { version: await client.postMessage(command, signal) }
+          : client.postMessageReceipt(command, signal);
+      }).catch(async (error: unknown) => {
+        if (!currentSendScope() || (error instanceof ServiceRequestError && error.status !== undefined && error.status < 500)) throw error;
+        const committed = await confirm();
+        if (!committed) throw error;
+        return committed;
+      });
       if (roomAttempt.pending?.idempotencyKey === idempotencyKey) roomAttempt.pending = undefined;
       if (!currentSendScope()) {
         setOutgoingMessages(current => current.filter(message => message.idempotencyKey !== idempotencyKey));
@@ -1205,19 +1228,23 @@ export function LiveProjectCockpit({
         roomAttempt.pending = undefined;
         setReload(value => value + 1);
       }
-      const diagnosticId = await recordFailure(diagnostics, "APP_MESSAGE_SEND_FAILED", error);
-      if (!currentSendScope()) return false;
-      setCommandDiagnosticId(diagnosticId);
+      setCommandDiagnosticId(undefined);
       setCommandFailure(
         error instanceof Error && error.message === "PROJECT_ACTIVATION_PENDING"
           ? "Your project is finishing team setup. Once its agents are ready, send this draft again."
           : error instanceof Error && error.message === "PROJECT_PAUSED_RESUME_REQUIRED"
             ? "Resume this project before sending a work instruction. Your draft is still available."
-            : "That message could not be sent. Your draft is still available.",
+            : delivery.signal.aborted ? "Delivery is unconfirmed. Check Chat before retrying this draft."
+              : "That message could not be sent. Your draft is still available.",
       );
+      // A diagnostics outage must never keep the composer locked after a lost receipt.
+      const generation = commandFailureGeneration.current;
+      void recordFailure(diagnostics, "APP_MESSAGE_SEND_FAILED", error, idempotencyKey).then(id => {
+        if (currentSendScope() && commandFailureGeneration.current === generation) setCommandDiagnosticId(id);
+      });
       return false;
     } finally {
-      if (roomAttempt.sending === idempotencyKey) roomAttempt.sending = undefined;
+      if (roomAttempt.sending === delivery) roomAttempt.sending = undefined;
     }
   };
 
@@ -2290,11 +2317,28 @@ function uniqueEntries<T extends CommittedChatEntry>(values: readonly T[]): read
   }).map(value => current.get(value.eventId)!);
 }
 
+/** Bound both the request and receipt body, even if a retired transport ignores cancellation. Never replay a write. */
+async function waitForMessageReceipt(delivery: AbortController,
+  send: (signal: AbortSignal) => Promise<{ readonly version: number; readonly messageId?: string }>) {
+  const { signal } = delivery;
+  let rejectReceipt!: (reason: unknown) => void;
+  const retired = new Promise<never>((_, reject) => { rejectReceipt = reject; });
+  const cancel = () => rejectReceipt(signal.reason);
+  signal.addEventListener("abort", cancel, { once: true });
+  const timeout = setTimeout(() => delivery.abort(new Error("COCKPIT_MESSAGE_RECEIPT_TIMEOUT")), 30_000);
+  try {
+    return await Promise.race([retired, send(signal)]);
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 /** Let cancellation end a backoff immediately; the next read checks abort before the feed can acknowledge anything. */
 async function waitForProjectionRetry(milliseconds: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   await new Promise<void>(resolve => {
-    const timer = setTimeout(finish, milliseconds);
+    const timer = setTimeout(finish, Math.min(30_000, milliseconds));
     function finish(): void {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);

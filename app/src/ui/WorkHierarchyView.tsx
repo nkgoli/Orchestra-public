@@ -4,7 +4,7 @@ import { LIFECYCLE_LABELS } from "./task-stage-labels.js";
 import { teamAgentLabel } from "../core/subagent.js";
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-activity.js";
-import { TaskAge, taskLine, taskStatus, taskTone } from "./task-execution.js";
+import { TaskTime, taskLine, taskStatus, taskTone, withProviderLabel } from "./task-execution.js";
 import type {
   WorkHierarchyItem,
   WorkHierarchyLifecycle,
@@ -63,7 +63,7 @@ function useTaskActivity(position: string, activity: AgentActivityProjection | u
     const active = new Map<string, { owner: string; task: AgentActivityTask }>();
     if (activity?.asOfPosition === position) {
       for (const { agent, tasks } of activity.agents) {
-        for (const task of tasks) active.set(task.id, { owner: task.executionAgentId ?? agent.id, task });
+        for (const task of tasks) active.set(task.id, { owner: task.executionAgentId ?? agent.id, task: withProviderLabel(task, agent) });
       }
     }
     return (item: WorkHierarchyItem): AgentActivityTask | undefined => {
@@ -93,7 +93,7 @@ function WorkExecution({ activity }: { readonly activity: AgentActivityTask }) {
   const line = taskLine(activity);
   if (line === undefined && activity.timing === undefined) return null;
   return <span className="work-execution">
-    {activity.timing !== undefined && <TaskAge className="work-execution__age" timing={activity.timing} />}
+    <TaskTime className="work-execution__age" task={activity} />
     {line !== undefined && <span className="work-execution__step" title={line}>{line}</span>}
   </span>;
 }

@@ -46,7 +46,9 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     expect(step.querySelector("pre")?.textContent).toBe(command);
     expect(step.querySelector("img")).toBeNull();
     expect(step.textContent).toContain("Sleepy Pixel");
-    expect(step.textContent).toContain("Verify study guides");
+    expect(step.textContent).toContain("Waiting Task · Verify study guides");
+    expect(step.textContent).toContain("Independent Tasks can continue.");
+    expect(step.textContent).not.toContain("Project approval is off");
     expect(step.textContent).toContain("Working folder work");
     await act(async () => root.render(<NativeToolPermissionPrompt bootstrap={bootstrap} projectId="p" agents={[]}
       focusRequest={{ projectId: "p", kind: "permission", id: secondId }} />));
@@ -56,7 +58,16 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     await act(async () => root.render(<NativeToolPermissionPrompt bootstrap={bootstrap} projectId="p" agents={[{ id: "codex", name: "Sleepy Pixel" }]} />));
     const allow = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Allow once");
     expect(allow).toBeDefined();
+    fetch.mockImplementationOnce(async () => Response.json({ status: "stale" }));
     await act(async () => allow?.click());
+    expect(fetch.mock.calls.at(-1)?.[1]?.method).not.toBe("POST");
+    expect(step.textContent).toContain("Your choice wasn’t applied");
+    expect(step.querySelector("pre")?.textContent).toBe(command);
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    const retry = Array.from(step.querySelectorAll("button")).find(button => button.textContent === "Allow once");
+    expect(retry?.disabled).toBe(false);
+    await act(async () => retry!.click());
     const last = fetch.mock.calls.at(-1);
     expect(last?.[0].pathname).toBe("/projects/p/tool-permissions/" + permissionId + "/decision");
     expect(last?.[1]?.headers).toMatchObject({ "Idempotency-Key": permissionId, "X-Orchestra-Session": "local-session" });
@@ -100,6 +111,7 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     const button = (label: string) => Array.from(step.querySelectorAll("button")).find(item => item.textContent === label);
     await act(async () => root.render(display("project-1")));
     expect(button("Allow once")).toBeDefined();
+    expect(step.textContent).toContain("Project approval is off.");
     expect(button("Approve for this project")).toBeUndefined();
     eligible = true;
     await act(async () => document.dispatchEvent(new Event("visibilitychange")));
@@ -128,6 +140,41 @@ export async function verifyNativeToolPermissionContract(): Promise<void> {
     expect(posts()[1]![1]?.body).toBe(JSON.stringify({ enabled: false, expectedVersion: 1 }));
     expect(step.querySelector("section")).toBeNull();
     await verifyPermissionWaits(root, step, { ...bootstrap, sessionAuthorization: "s".repeat(48) });
+
+    // A countdown ending is a display change only. The desktop never issues a decision.
+    vi.useFakeTimers();
+    const slot = document.createElement("div");
+    step.after(slot);
+    try {
+      vi.setSystemTime(Date.parse(autoApproveAt) - 600_000);
+      const clock = vi.fn(async () => Response.json({
+        requests: [{ ...prompt, permissionId, approveForTurn: true, autoApproveAt }], autoApprovals: [],
+        projectApproval: { enabled: false, version: 1 },
+      }));
+      vi.stubGlobal("fetch", clock);
+      await act(async () => root.render(<NativeToolPermissionPrompt key="countdown" bootstrap={bootstrap} projectId="p"
+        approvalSlot={slot} agents={[]} />));
+      expect(step.textContent).toContain("Waiting Task · task:a");
+      expect(step.querySelector('[role="timer"]')?.textContent).toContain("10:00 left");
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(step.querySelector('[role="timer"]')?.textContent).toContain("9:59 left");
+      expect(clock).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.parse(autoApproveAt));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(step.querySelector('[role="timer"]')?.textContent).toContain("Checking status");
+      clock.mockImplementation(async () => Response.json({
+        requests: [{ ...prompt, permissionId }], autoApprovals: [], projectApproval: { enabled: true, version: 2 },
+      }));
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+      expect(step.textContent).toContain("Project approval is on for eligible requests.");
+      expect(step.querySelector("time")?.dateTime).toBe(prompt.expiresAt);
+      expect(step.textContent).not.toContain("Auto-approves at");
+      expect(clock.mock.calls.some((call: unknown[]) => (call[1] as RequestInit | undefined)?.method === "POST")).toBe(false);
+    } finally {
+      await act(async () => root.render(null));
+      slot.remove();
+      vi.useRealTimers();
+    }
   } finally {
     await act(async () => root.unmount());
     step.remove();
@@ -194,6 +241,12 @@ async function verifyPermissionWaits(root: ReturnType<typeof createRoot>, step: 
   expect(step.querySelector("[data-work]")?.textContent).toBe("waitingOnYou");
   expect(step.querySelector('[aria-label="Agent work"]')?.textContent).toContain("Produce task:b — Working");
   await act(async () => button("Allow once")!.click());
+  expect(step.querySelector("pre")?.textContent).toBe(first.command);
+  expect(step.textContent).toContain("Your choice wasn’t applied");
+  expect(step.textContent).toContain("1 of 2");
+  requests = [old, second];
+  await refresh();
+  expect(step.textContent).not.toContain("Your choice wasn’t applied");
   expect(step.querySelector("pre")?.textContent).toBe(second.command);
   expect(strip().textContent).toContain("Waiting for approval");
   requests = [old];

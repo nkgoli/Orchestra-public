@@ -324,7 +324,13 @@ export class NativeToolPermissionDirectory {
 
   async #applyDefault(id: string, routed: RoutedRequest, current: CheckAuthority, automatic: AutomaticDecision): Promise<void> {
     try {
-      await this.#decide(id, routed, automatic.project ? "allow" : "allowTurn", current, automatic);
+      const result = await this.#decide(id, routed, automatic.project ? "allow" : "allowTurn", current, automatic);
+      // Only a failed preflight is known to have sent nothing. A live project grant
+      // may check eligibility again on the next poll. Never replay a host request,
+      // a human choice, a revoked grant or the ten-minute turn fallback.
+      if (result === "stale" && automatic.project && routed.defaultDecision === automatic) {
+        delete routed.defaultDecision;
+      }
     } catch {
       // The live controller may have gone away. An individual choice remains available if it is still current.
     } finally {

@@ -131,9 +131,13 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const projectImport = useWorkspaceImport(commands, projectEntry.openImport, projection.projects); // ADR-491
   const [connectingAgentId, setConnectingAgentId] = useState<string>();
   const [connectionStatus, setConnectionStatus] = useState("");
-  // ADR-415: also read while an agent runs on a user-added endpoint, so its card names the model.
+  const agents = useMemo(
+    () => (manager === undefined ? consultants : [manager, ...consultants]),
+    [consultants, manager],
+  );
+  // ADR-415: resolve custom model names while agents run.
   const providerAccountState = useProviderAccountState(providerAccountBootstrap, connectingAgentId,
-    [manager, ...consultants].some((agent) => agent?.runtimeKind === "custom-api"));
+    agents.some((agent) => agent.runtimeKind === "custom-api"));
   const { openAppSettings, settingsOpen, settingsDialog, connectionDiagnostics, autonomousObservations } =
     useWorkspaceSettings(props, setProjectEditor, setConnectionStatus);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -148,10 +152,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const workspaceTabs = useWorkspaceTabs(project);
   const taskUsageClient = useTaskUsageClient(commands.b,
     workspaceTabs.tabs.some((tab) => tab.kind === "workItem" || tab.kind === "work"));
-  const agents = useMemo(
-    () => (manager === undefined ? consultants : [manager, ...consultants]),
-    [consultants, manager],
-  );
   const agentModelLabels = observedAgentModelLabels(agents, autonomousObservations, providerAccountState.projection);
   const connectingAgent = agents.find(({ id }) => id === connectingAgentId);
   const [localRecentsOpen, setLocalRecentsOpen] = useState(false);

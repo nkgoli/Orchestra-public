@@ -9,10 +9,18 @@ const THEME = "github-dark-default";
 
 // Fixed at build time from the pinned dependency. Only a registry-recognized ID
 // selects a local lazy loader; project paths and text never become import URLs.
-const languageModules = import.meta.glob<LanguageRegistration[]>(
+const languageModules = import.meta.glob<LanguageRegistration[] | string>(
   ["../../../node_modules/@shikijs/langs/dist/*.mjs", "!../../../node_modules/@shikijs/langs/dist/index.mjs"],
   { import: "default" },
 );
+
+/** Only the production asset plugin returns a URL. Retry failed reads through the ordinary language cache. */
+async function readGrammar(entry: LanguageRegistration[] | string): Promise<LanguageRegistration[]> {
+  if (typeof entry !== "string") return entry;
+  const response = await fetch(entry, { mode: "same-origin", credentials: "omit", redirect: "error" });
+  if (!response.ok || !response.body) throw new Error("SOURCE_HIGHLIGHT_GRAMMAR_UNAVAILABLE");
+  return new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).json();
+}
 
 const highlighter = createHighlighterCore({
   engine: createJavaScriptRegexEngine(),
@@ -47,6 +55,7 @@ export async function highlightSource(
   let loaded = languageLoads.get(canonical);
   if (loaded === undefined) {
     loaded = loader()
+      .then(readGrammar)
       .then((registration) => instance.loadLanguage(registration))
       .catch((error: unknown) => {
         languageLoads.delete(canonical);

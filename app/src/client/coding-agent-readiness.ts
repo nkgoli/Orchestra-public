@@ -1,5 +1,5 @@
 /** Read runtime availability for the model picker and signal desktop reconnects separately from full Settings discovery. */
-import { parseModelControls } from "@orchestra/schemas/wire";
+import { parseModelControls } from "@orchestra/schemas/wire/runtime";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type {
   AutonomousCodingAgentModel,

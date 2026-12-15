@@ -7,7 +7,7 @@ import { ProjectArchiveClient } from "../client/project-archive.js";
 import { DecisionNavigation } from "./decision-navigation.js";
 import { teamAgentStatus } from "./agent-status-presentation.js";
 import { agentRuntimeReadiness } from "./runtime-readiness-labels.js";
-import { taskLine, taskStatus, TaskAge } from "./task-execution.js";
+import { providerReset, taskLine, taskStatus, TaskTime } from "./task-execution.js";
 import { EXECUTION_LABELS } from "./plan-execution.js";
 import { projectHealth } from "./project-overview-model.js";
 import { SettingsProjectStorage } from "./SettingsProjectStorage.js";
@@ -67,7 +67,7 @@ export function ProjectHealth(props: OverviewProps) {
   const row = ({ item, task, state }: typeof tasks[number]) =>
     <button className="overview-row" key={item.id} onClick={() => leave(() => props.onTask(item))}>
       <span><strong>{item.title}</strong><small>{item.key} · {task ? taskStatus(task) : EXECUTION_LABELS[state]}
-        {task?.timing && <> · <TaskAge className="overview-age" timing={task.timing} /></>}</small>
+        {task && (task.timing || providerReset(task)) && <> · <TaskTime className="overview-age" task={task} /></>}</small>
         {(task ? taskLine(task) : item.waitReason) && <small>{task ? taskLine(task) : item.waitReason}</small>}</span>
       <span>View</span></button>;
   return <div className="overview-stack">

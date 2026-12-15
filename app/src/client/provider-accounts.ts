@@ -1,5 +1,5 @@
 /** Manage provider profiles through authenticated loopback HTTP. Parse service projections, preserve version ordering and send vault references rather than credential values. */
-import { parseModelControls } from "@orchestra/schemas/wire";
+import { parseModelControls } from "@orchestra/schemas/wire/runtime";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type {
   ProviderAccountProjection,

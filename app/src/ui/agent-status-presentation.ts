@@ -2,6 +2,7 @@
 import type { AgentActivityEntry, AgentActivityStatus } from "../core/agent-activity.js";
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
 import type { WorkspaceAgentBinding } from "../core/project-registry.js";
+import { providerReset } from "./task-execution.js";
 import { agentRuntimeReadiness, runtimeCannotRun, runtimeDiscoveryState, runtimeReadinessStatus } from "./runtime-readiness-labels.js";
 
 /** A runtime the service observes cannot take a turn, named on the agent's card instead of an idle status (P10UXFIX-01). */
@@ -32,6 +33,7 @@ const STATUS_LABELS: Record<AgentActivityStatus, string> = {
 
 /** UI-152/162: both roster surfaces render the same service-observed vocabulary. */
 export function activityStatusLabel(entry: AgentActivityEntry): string {
+  if (entry.tasks.length && entry.tasks.every(providerReset)) return "Waiting for usage reset";
   if (entry.status === "ready" && entry.responsibility === "consultant") {
     return "Runtime available";
   }

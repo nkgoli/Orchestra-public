@@ -6,10 +6,11 @@ import type { ManagedTaskActivationService } from "./managed-task-activation-ser
 import type { ManagerAttentionService, ManagerAttentionAuthority } from "./manager-attention-service.js";
 import type { WorkItemService, WorkItemCommandAuthority } from "./work-item-service.js";
 import type { QueuedManagerTurn } from "./manager-turn-owner.js";
+import type { ProviderSessionWaits } from "./provider-session-waits.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 import { AgentExecutionPausedError } from "./agent-execution-control.js";
 import { subagentProfileId } from "../domain/index.js";
-import { ExecutionFailureError, executionFailureOf, executionFailureRetryable, executionFailureNeedsRuntimeReconciliation } from "../ports/index.js";
+import { ExecutionFailureError, executionFailureOf, executionFailureRetryable, executionFailureProviderResetAt, executionFailureNeedsRuntimeReconciliation } from "../ports/index.js";
 
 /** Owns addressed dispatch, exact-assignee fences and activation-failure delivery. */
 export class TaskActivationOwner {
@@ -21,6 +22,7 @@ export class TaskActivationOwner {
     /** ADR-293: the turn lock of a model server on this machine or network the agent's profile uses, if any. */
     readonly localModelEndpoint?: (project: RegisteredProject, agentId: string) => Promise<string | undefined>;
     readonly paused?: (projectId: string, agentId: string) => Promise<boolean>;
+    readonly providerWaits?: ProviderSessionWaits;
     readonly reconcileRuntime?: (project: RegisteredProject, workItemId: string) => Promise<void>;
     readonly tenantId: string;
     readonly now: () => string;
@@ -128,6 +130,18 @@ export class TaskActivationOwner {
         });
       };
       const task = input.activation.taskContext;
+      const agentId = input.activation.dispatch.targetAgentId;
+      // A deferred start has no execution checkpoint. Re-enter normal admission
+      // with the original assignment and fresh authority when the provider resets.
+      const deferStart = () => task.assignmentGeneration !== undefined && this.dependencies.providerWaits?.defer(
+        input.project, agentId, task.workItemId, task.assignmentGeneration, async () => {
+          if (!this.dependencies.active(input.project)) return;
+          const state = await this.dependencies.interruptedWorkItems.read(task.workItemId, input.activation.authority);
+          const owner = state?.assignments.findLast(item => item.active)?.owner;
+          if (state?.lifecycle === "IN_PROGRESS" && state.waitKind === "NONE" && !state.reconciliationRequired &&
+              state.assignmentGeneration === task.assignmentGeneration && owner?.kind === "agent" && owner.id === agentId) this.queue(input);
+        });
+      if (deferStart()) return;
       const groups = await managerJiraCommands.automatedWorkGroups({ tenantId: this.dependencies.tenantId, projectId: input.project.id });
       const group = groups.find(value => value.managerId === input.project.team.manager?.id && value.workItemIds.includes(task.workItemId));
       const managed = group !== undefined && task.executionContract?.humanDirection === undefined;
@@ -149,6 +163,7 @@ export class TaskActivationOwner {
           queuedToSlotMs: Math.max(0, Date.parse(this.dependencies.now()) - queuedAtMs),
         });
         await assertRunning();
+        if (deferStart()) return; // A sibling may have hit the limit while we waited for a slot.
         if (!managed) {
           await invoke(task.executionContract?.humanDirection === undefined ? undefined : async () => {
             const current = await this.dependencies.project(input.project.id);
@@ -200,7 +215,12 @@ export class TaskActivationOwner {
           },
           activate: invoke,
         });
-        if (result.status === "failed") throw result.failure === undefined ? new Error(result.reasonCode) : new ExecutionFailureError(result.failure);
+        if (result.status === "failed") {
+          // Install the shared hold before releasing this slot to the next Task.
+          const reset = executionFailureProviderResetAt(result.failure);
+          if (reset) this.dependencies.providerWaits?.observe(input.project, agentId, reset);
+          throw result.failure === undefined ? new Error(result.reasonCode) : new ExecutionFailureError(result.failure);
+        }
         // Recovery of a dispatched attempt is handled by queueCurrentTaskRecovery.
         activationSucceeded = result.status === "completed";
       // ADR-356: writers of one shared checkout run in parallel; only a local model server's key admits one turn (ADR-293).
@@ -215,6 +235,12 @@ export class TaskActivationOwner {
         }
         const reasonCode = this.dependencies.safeReasonCode(error);
         const executionFailure = executionFailureOf(error);
+        const reset = executionFailureProviderResetAt(executionFailure);
+        if (reset && this.dependencies.providerWaits?.admits(reset) && this.dependencies.reconcileRuntime) {
+          this.dependencies.providerWaits.observe(input.project, input.activation.dispatch.targetAgentId, reset);
+          runtimeInterrupted = true;
+          return;
+        }
         if (this.dependencies.reconcileRuntime !== undefined && executionFailureNeedsRuntimeReconciliation(executionFailure)) {
           runtimeInterrupted = true;
           void this.dependencies.diagnostic({ severity: "warning", code: "TASK_RUNTIME_RECONCILIATION_PENDING",

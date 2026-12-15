@@ -384,6 +384,7 @@ export function registerMcpAgentRoutes(
     method: ["GET", "POST", "DELETE"],
     url: "/agent/v1/mcp/:connectionId",
     handler: async (request, reply) => {
+      const receivedAt = performance.now();
       // GET is the MCP notification subscription; POST tool calls still drain normally.
       if (request.method === "GET" && !trackReadStream(reply.raw)) return;
       const { configuration, projectId } = await dependencies.configuration(request.orchestraAuth);
@@ -484,6 +485,7 @@ export function registerMcpAgentRoutes(
               method,
               params,
               abort,
+              performance.now() - receivedAt,
             );
           if (bundled && method === "tools/list" && params["cursor"] === undefined) {
             const listed = await invoke();

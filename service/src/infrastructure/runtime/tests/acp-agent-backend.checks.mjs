@@ -1193,6 +1193,21 @@ export async function verifyContract() {
     );
   });
 
+  await assertContractCase("FR-RUNTIME-008: provider commentary cannot claim the reserved runtime-error id", async () => {
+    const fixture = createFixture("completion");
+    const session = await fixture.backend.start(fixture.request);
+    await fixture.readyToSend;
+    const sessionKey = fixture.client.requests[0].params.sessionKey;
+    fixture.client.emit({ kind: "event", payload: { kind: "turn.event", sessionKey, requestId: "request-1",
+      event: { type: "public_commentary", messageId: "runtime-error:request-1", text: "Ordinary commentary." } } });
+    fixture.client.emit({ kind: "event", payload: { kind: "turn.result", sessionKey, requestId: "request-1",
+      result: { status: "failed", error: { code: "ACP_RUNTIME_FAILURE", retryable: false, message: "Provider error" } } } });
+    const events = await drain(fixture.backend.events(session.sessionId));
+    assert.equal(events[1].messageId, "commentary:request-1");
+    assert.equal(events[2].messageId, "runtime-error:request-1");
+    assert.equal(events[3].type, "TaskFailed");
+  });
+
   await assertContractCase("P8-33/FR-RUNTIME-005: typed adapter failures reach Project Lead recovery", async () => {
     const fixture = createFixture("completion");
     const session = await fixture.backend.start(fixture.request);

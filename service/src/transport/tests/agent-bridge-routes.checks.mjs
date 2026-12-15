@@ -2727,6 +2727,7 @@ export async function verifyContract() {
     const absent = await checkpoint({ ...simplePayload, changedResources: [changed("assets/missing.png")] });
     assert.equal(absent.statusCode, 403, absent.body);
     assert.equal(absent.json().code, "TASK_WORKING_SET_REFERENCE_UNAUTHORIZED");
+    assert.equal(absent.headers["x-orchestra-checkpoint-field"], "changedResources[0].resource");
     assert.deepEqual(selections.at(-1), ["src/main.ts", "assets/missing.png"]);
     const beforeInvalid = selections.length;
     for (const path of ["../outside.txt", "C:\\outside.txt", "/outside.txt", "assets/icon.png:stream"]) {

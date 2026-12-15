@@ -16,6 +16,8 @@ export interface TaskRuntimeRecoveryRecord {
   readonly assignment: ManagedWorkAssignment;
   readonly phase: "prepared" | "executing" | "waiting" | "terminal" | "failed";
   readonly failure?: ExecutionFailure;
+  /** A quota deadline belongs only to the original provider account, even across team edits. */
+  readonly providerWaitDigest?: string;
   /** Advisory only. The preceding attempt failed on this same runtime and Task contract with the same typed cause. */
   readonly repeatedRuntimeFailure?: true;
   readonly updatedAt: string;

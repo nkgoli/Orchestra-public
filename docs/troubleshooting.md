@@ -34,8 +34,12 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | `PROJECT_BUDGET_REACHED` | Open **Settings → Token budget**, raise the shared limit or choose **Reset period**, then retry the work. See [Project budget](reference/limits.md#project-budget). |
 | A Task on OpenRouter, Ollama, NVIDIA or a custom API stops after many model requests | Raise **Model requests per execution** in **Settings → Token budget**, then retry the Task. |
 | A Task shows **Stale** | It has made no recent progress. Check **Details**; select **Retry** if it's stuck. |
+| A Task shows a provider limit and a countdown | Leave it assigned. Orchestra resumes eligible work after the reset, even if you reopen the app. A paused Task stays paused. If the provider gave no usable reset time, open **Details** to see the reported failure. |
 | A Task keeps failing | Follow the [recovery ladder](concepts/recovery.md): retry the same subagent, hand it to a fresh subagent of another model, let the Agent take over, then **Reset and retry**. |
 | The Agent stopped responding | Select **Retry Agent** in the agent activity list. Turns stopped by a rate limit, a silent model or a lost connection also continue on their own. |
+| “Delivery is unconfirmed. Check Chat before retrying this draft.” | Orchestra checked for a saved copy and kept your draft. Check Chat after reconnecting. If the message is missing, resend the unchanged draft. Orchestra checks its original message ID again before sending. |
+| A Task retry stops at provider sign-in | Sign in under **Settings → Agents**, then retry the same Task. Its assignment and saved work are unchanged. |
+| “Orchestra couldn’t verify this Task.” | The permission request is checked again. Confirm the Task and tool shown before choosing again. Other independent Tasks can keep running. |
 | The Agent is busy and your message waits | Your messages run before any other queued work, but a running turn finishes first. Send your message anyway: it joins the running turn when the runtime allows. |
 | You want everything to stop | Select **Pause** on the Agent's progress line, or **Stop** on one agent's current step. From a terminal: `npm.cmd run orchestra -- stop <task or agent>`. |
 | "Project approval changed elsewhere. Check the latest setting before trying again." | The setting changed in Chat or Settings at the same time. Check **Settings → Tool approvals**, then try again. |
@@ -68,6 +72,7 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 
 | Message | Fix |
 | --- | --- |
+| A private game opens an older version after a failed launch | Without a selected Output, Orchestra can reopen the last static version that passed its startup check. Open the intended Output and start Preview again. |
 | **Nothing to preview yet** | The project has nothing runnable yet. Ask the Agent for a web app it can preview. |
 | **Needs attention**; "Preview couldn't start" | Select **Reload preview**, or ask the Agent to check how the app starts. |
 | "The preview server has stopped. Reload to start it again." | Select **Reload preview**. |

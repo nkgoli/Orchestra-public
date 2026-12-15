@@ -1,7 +1,8 @@
 /** Checks non-secret account state, endpoint discovery metadata, and bounded model preferences. */
 
 import assert from "node:assert/strict";
-import { parseModelControls } from "../wire/index.mjs";
+import { parseModelControls, parseExecutionFailure } from "@orchestra/schemas/wire/runtime";
+import * as wire from "@orchestra/schemas/wire";
 import { diffSchema } from "../../scripts/check-schema-compat.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -103,6 +104,18 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("NFR-COMP-001: the runtime subpath shares the original detached parsers and recovery constraints", () => {
+    assert.equal(wire.parseModelControls, parseModelControls);
+    assert.equal(wire.parseExecutionFailure, parseExecutionFailure);
+    const failure = { version: 1, stage: "reporting", cause: "AGENT_BRIDGE_UPDATE_MISSING", effect: "completed",
+      recovery: "continueReporting", identity: { taskId: "task-1", attemptId: "attempt-1" } };
+    const parsed = parseExecutionFailure(failure);
+    assert.deepEqual(parsed, failure);
+    assert.notEqual(parsed.identity, failure.identity);
+    assert.throws(() => parseExecutionFailure({ ...failure, effect: "uncertain" }), /EXECUTION_FAILURE_INVALID/u);
+    assert.throws(() => parseExecutionFailure({ ...failure, prompt: "forbidden" }), /EXECUTION_FAILURE_INVALID/u);
+  });
+
   await assertContractCase("P10MODELREFRESH-01/NFR-SEC-001: saved discovery snapshots are bounded metadata without credentials", () => {
     const current = { ...valid, modelCatalogs: [{ runtimeKind: "codex-cli", observedAt: "2026-09-23T00:00:00.000Z",
       models: [{ id: "gpt-6-sol", label: "GPT-6 Sol", description: "Available" }] }] };
@@ -113,7 +126,9 @@ export async function verifyContract() {
     const withControls = { ...current, modelCatalogs: [{ ...current.modelCatalogs[0],
       models: [{ ...current.modelCatalogs[0].models[0], controls }] }] };
     assert.equal(validate(withControls), true, JSON.stringify(validate.errors));
-    assert.deepEqual(parseModelControls(controls), controls);
+    const parsed = parseModelControls(controls);
+    assert.deepEqual(parsed, controls);
+    assert.notEqual(parsed.reasoningEfforts, controls.reasoningEfforts);
     for (const invalid of [{ ...controls, token: "secret" }, { reasoningEfforts: ["low", "low"] },
       { speeds: ["turbo"] }, { reasoningEfforts: ["low"], defaultReasoningEffort: "ultra" }]) {
       assert.throws(() => parseModelControls(invalid), /MODEL_CONTROLS_INVALID/u);

@@ -60,7 +60,7 @@ export interface AgentActivityProjectionInput {
   readonly recoveryNeedsYou?: ReadonlySet<string>;
   readonly managerReviews?: ReadonlySet<string>;
   /** Exact starts and automatic recoveries still owned by a service queue; never inferred from an error's retryability. */
-  readonly pendingProgress?: readonly { readonly agentId: string; readonly workItemId?: string; readonly state: "starting" | "recovering" }[];
+  readonly pendingProgress?: readonly { readonly agentId: string; readonly workItemId?: string; readonly state: "starting" | "recovering"; readonly providerResetAt?: string }[];
   readonly taskRetries?: ReadonlyMap<string, import("../../application/index.js").HumanTaskRetryCapability>;
   readonly recovery?: readonly AgentRecoveryObservation[];
   readonly managerCommunication?: {
@@ -539,6 +539,7 @@ export function agentActivityProjection(
           if (input.paused?.(subagentId)) return { ...summary, executionPhase: "paused" };
           if (executing.execution === "queued") return { ...summary, ...executing };
           const pending = pendingProgress?.find(progress => progress.workItemId === task.id && progress.agentId === subagentId);
+          if (pending?.providerResetAt) return { ...summary, executionPhase: "recovering", providerResetAt: pending.providerResetAt };
           if (pending !== undefined) {
             const slot = input.slotProgress?.get(task.id);
             return { ...summary, executionPhase: pending.state === "recovering" ? "recovering" : "preparing",

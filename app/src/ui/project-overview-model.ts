@@ -1,17 +1,18 @@
 import type { GitChangeReference, ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import type { ReleaseNote } from "@orchestra/schemas/wire/project-library";
 import { workExecution } from "./plan-execution.js";
+import { providerReset, withProviderLabel } from "./task-execution.js";
 
 /** Use the same scheduler and wait categories as Work. A Task with no current turn is never counted as running. */
 export function projectHealth(projection: ProjectCockpitProjection) {
-  const live = new Map(projection.agentActivity?.agents.flatMap(agent => agent.tasks.map(task => [task.id, task] as const)));
+  const live = new Map(projection.agentActivity?.agents.flatMap(agent => agent.tasks.map(task => [task.id, withProviderLabel(task, agent.agent)] as const)));
   const tasks = (projection.workHierarchy?.items ?? []).filter(item =>
     item.level === "task" && item.state !== "CLOSED" && item.state !== "CANCELLED").map(item => {
     const task = live.get(item.id);
     const state = workExecution(item, task);
     const attention = task?.attention ?? item.attention;
     const needsHelp = ["retry", "failed", "blocked", "waitingOnYou"].includes(state) ||
-      (["STALE", "AT_RISK", "ESCALATED", "NEEDS_INPUT"].includes(attention) &&
+      (!(task && providerReset(task)) && ["STALE", "AT_RISK", "ESCALATED", "NEEDS_INPUT"].includes(attention) &&
         !["paused", "recovering", "starting", "running", "queued"].includes(state));
     return { item, task, state, needsHelp } as const;
   });

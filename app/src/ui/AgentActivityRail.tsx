@@ -32,6 +32,7 @@ import {
 import { formatObservedDuration } from "./ObservedActivityCapsule.js";
 import { FailedTaskRetry } from "./FailedTaskRetry.js";
 import { permissionTool } from "./tool-permission-activity.js";
+import { firstProviderWait, providerReset, taskLine, taskStatus, TaskTime, withProviderLabel } from "./task-execution.js";
 
 const NativeToolPermissionPrompt = lazy(() => import("./NativeToolPermissionPrompt.js"));
 
@@ -209,8 +210,11 @@ export function AgentActivityRail({
   // A profile can own several Tasks. The Stop button belongs to the observed attempt only.
   const controlWaiting = waiting && entry.tasks.some(task => permissionTool(task) &&
     (entry.control?.workItemId === task.id || entry.control?.agentAttemptId === task.control?.agentAttemptId));
+  const limited = !projectSuspended && !waiting && entry.tasks.length > 0 && entry.tasks.every(providerReset)
+    ? firstProviderWait(entry.tasks) : undefined;
   const receiptRecovery = entry.status === "failed" && isReceiptRecoveryReason(entry.reasonCode);
-  const status = projectSuspended ? "Paused" : waiting ? "Waiting for approval" : receiptRecovery ? "Recovery needed"
+  const status = projectSuspended ? "Paused" : waiting ? "Waiting for approval" : limited ? taskStatus(withProviderLabel(limited, entry.agent))
+    : receiptRecovery ? "Recovery needed"
     : entry.status === "recovering" ? activityStatusLabel(entry) : observedLabel(entry.observed) ?? activityStatusLabel(entry);
   const model = runtimeModelLabel(entry.agent.configuredModel);
   const runtime =
@@ -234,7 +238,7 @@ export function AgentActivityRail({
     agentRoleLabel(entry.agent.role),
     runtimeIdentity || entry.responsibility,
   ].filter(Boolean).join(" · ");
-  const animated = !projectSuspended && !waiting && ["recovering", "starting", "responding", "working", "checking"].includes(
+  const animated = !projectSuspended && !waiting && !limited && ["recovering", "starting", "responding", "working", "checking"].includes(
     entry.status,
   );
   const projectedStream: readonly AgentLiveStreamEntry[] =
@@ -247,7 +251,7 @@ export function AgentActivityRail({
       source: note.source,
         ...(note.workItemId === undefined ? {} : { workItemId: note.workItemId }),
       }));
-  const statusClassName = `agent-activity-card__status agent-activity-card--${projectSuspended ? "quiet" : waiting ? "attention" : statusTone(entry.status)}${animated ? " is-running" : ""}`;
+  const statusClassName = `agent-activity-card__status agent-activity-card--${projectSuspended || limited ? "quiet" : waiting ? "attention" : statusTone(entry.status)}${animated ? " is-running" : ""}`;
 
   return (
     <section className="agent-activity-rail agent-activity-rail--primary" aria-labelledby="agent-activity-title">
@@ -276,7 +280,7 @@ export function AgentActivityRail({
             <strong key={status} className="agent-activity-card__status-copy">
               {status}
             </strong>
-            {!projectSuspended && !waiting && entry.observed?.elapsedMs !== undefined && (
+            {!projectSuspended && !waiting && !limited && entry.observed?.elapsedMs !== undefined && (
               <span>{formatObservedDuration(entry.observed.elapsedMs)}</span>
             )}
           </p>
@@ -309,7 +313,10 @@ export function AgentActivityRail({
         </div>
       )}
 
-      {!projectSuspended && entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined) && (
+      {limited && <div className="agent-activity-rail__recovery">
+        <span>{taskLine(limited)} <TaskTime task={limited} className="work-execution__age" /></span>
+      </div>}
+      {!projectSuspended && !limited && entry.status === "failed" && (receiptRecovery || onChangeAgent !== undefined) && (
         <div className="agent-activity-rail__recovery" role="alert">
           <span>
             <strong><span aria-hidden="true">!</span> {receiptRecovery ? "Recovery needed" : "Runtime unavailable"}</strong>
@@ -344,7 +351,7 @@ export function AgentActivityRail({
         </div>
       )}
 
-      {entry.tasks.map(task => task.retry === undefined ? null : (
+      {entry.tasks.map(task => task.retry === undefined || providerReset(task) ? null : (
         <FailedTaskRetry key={task.id} task={task} capability={task.retry} profileId={entry.agent.id}
           bootstrap={bootstrap} projectId={projectId} projectRevision={projectRevision}
           unavailable={projectSuspended || projectControlsUnavailable} />

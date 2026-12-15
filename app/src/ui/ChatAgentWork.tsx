@@ -7,7 +7,7 @@ import { AgentFace } from "./FactoryWorkspaceShared.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { ProjectResetRequest } from "../core/project-reset.js";
 import { permissionTool } from "./tool-permission-activity.js";
-import { prerequisiteText, TaskAge, taskLine, taskStatus, taskTone, WAIT_FOR } from "./task-execution.js";
+import { prerequisiteText, providerReset, TaskTime, taskLine, taskStatus, taskTone, WAIT_FOR, withProviderLabel } from "./task-execution.js";
 import "./chat-agent-work.css";
 
 type Row = { readonly entry: AgentActivityProjection["agents"][number]; readonly task: AgentActivityTask };
@@ -97,7 +97,7 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
     if (open) setOpen(false);
     return null;
   }
-  const rows = owners.flatMap((entry) => entry.tasks.map((task) => ({ entry, task })));
+  const rows = owners.flatMap((entry) => entry.tasks.map((task) => ({ entry, task: withProviderLabel(task, entry.agent) })));
   const shown = spotlight(rows);
   const shownLine = taskLine(shown.task) ?? shown.task.title;
   const close = (): void => { setOpen(false); strip.current?.focus(); };
@@ -117,7 +117,7 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
       {/* Each subagent's face, then one dot per Task it owns in the tone of that Task's state. */}
       <span className="chat-agent-work__owners" aria-hidden="true">
         {owners.slice(0, STRIP_OWNERS).map((entry) => <span key={entry.agent.id} className="chat-agent-work__owner"
-          title={[entry.agent.name, ...entry.tasks.map((task) => `${taskStatus(task)} — ${task.title}`)].join("\n")}>
+          title={[entry.agent.name, ...entry.tasks.map((task) => `${taskStatus(withProviderLabel(task, entry.agent))} — ${task.title}`)].join("\n")}>
           <AgentFace agent={entry.agent} />
           <span className="chat-agent-work__dots">
             {entry.tasks.slice(0, OWNER_DOTS).map((task) => <span key={task.id} className="chat-agent-work__dot" data-tone={taskTone(task)} />)}
@@ -132,7 +132,7 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
         <span className="chat-agent-work__status" data-tone={taskTone(shown.task)}>{taskStatus(shown.task)}</span>
         <span className="chat-agent-work__spotlight-text">{shownLine}</span>
       </span>
-      {shown.task.timing !== undefined && <TaskAge className="chat-agent-work__age" timing={shown.task.timing} />}
+      <TaskTime className="chat-agent-work__age" task={shown.task} />
       <span className="chat-agent-work__open">{open ? "Hide" : "All agents"}</span>
     </button>
     {open && <section id={listId} className="chat-agent-work__panel" aria-label="Current agent work">
@@ -140,26 +140,27 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
         <strong>Agent work<span className="chat-agent-work__counts">
           {owners.length} {owners.length === 1 ? "owner" : "owners"} · {rows.length} {rows.length === 1 ? "Task" : "Tasks"}
         </span></strong>
-        {onReset !== undefined && <ResetButton label="Reset and retry" onReset={() => onReset({})}
+        {onReset !== undefined && rows.some(row => !providerReset(row.task)) && <ResetButton label="Reset and retry" onReset={() => onReset({})}
           question="Stop what is stuck and start it again with fresh subagents?" />}
         <button type="button" className="chat-agent-work__close" aria-label="Close agent work" onClick={close}>×</button>
       </header>
       <ul className="chat-agent-work__list">
         {rows.map(({ entry, task }) => {
           const line = taskLine(task);
+          const limited = providerReset(task) !== undefined;
           return <li key={`${entry.agent.id}:${task.id}`}
-            className="chat-agent-work__row" data-execution={permissionTool(task) ? "waiting" : task.execution ?? "assigned"} data-tone={taskTone(task)}>
+            className="chat-agent-work__row" data-execution={limited || permissionTool(task) ? "waiting" : task.execution ?? "assigned"} data-tone={taskTone(task)}>
             <AgentFace agent={entry.agent} />
             <div className="chat-agent-work__copy">
               <div className="chat-agent-work__identity">
                 <strong>{entry.agent.name}</strong>
-                <span className="chat-agent-work__status" data-attention={task.attention} data-tone={taskTone(task)}>
+                <span className="chat-agent-work__status" data-attention={limited ? undefined : task.attention} data-tone={taskTone(task)}>
                   {taskTone(task) === "working" && <span className="chat-progress__spinner" aria-hidden="true" />}
                   {taskStatus(task)}
                 </span>
               </div>
               <span className="chat-agent-work__task" title={task.title}>{task.title}</span>
-              {task.timing !== undefined && <TaskAge className="chat-agent-work__age" timing={task.timing} />}
+              <TaskTime className="chat-agent-work__age" task={task} />
               {line !== undefined && <span className="chat-agent-work__step" title={line}>{line}</span>}
               <details className="chat-agent-work__details">
                 <summary>Details</summary>
@@ -177,7 +178,7 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
                   <p>{task.wait.reason}</p>
                   <small>{WAIT_FOR[task.wait.kind]}.</small>
                 </>}
-                {task.execution === undefined && task.report !== undefined && <>
+                {!limited && task.execution === undefined && task.report !== undefined && <>
                   <p>{task.report.summary}</p>
                   <small>{task.report.kind === "blocked" ? "Reported a blocker to the Agent" : "Asked the Agent"}{" "}
                     <time dateTime={task.report.reportedAt}>{formatCommittedInstant(task.report.reportedAt)}</time>.
@@ -198,9 +199,9 @@ export function ChatAgentWork({ projection, onSelectAgent, agentTakeover, onRese
                   onClick={() => onSelectAgent(entry.agent.id)}>
                   Open {entry.agent.name}&apos;s activity
                 </button>}
-                {((handOver) => handOver === undefined ? null : <AgentTakeoverButton onHandOver={handOver} />)(agentTakeover?.(task.id))}
+                {!limited && ((handOver) => handOver === undefined ? null : <AgentTakeoverButton onHandOver={handOver} />)(agentTakeover?.(task.id))}
                 {/* ADR-373: a result waiting for review is finished work, so only Tasks still working or waiting restart. */}
-                {onReset !== undefined && task.state !== "VERIFYING" && task.state !== "RESOLVED" &&
+                {!limited && onReset !== undefined && task.state !== "VERIFYING" && task.state !== "RESOLVED" &&
                   <ResetButton label="Restart with a new subagent" onReset={() => onReset({ taskIds: [task.id] })}
                     question="Stop this Task and start it again with a fresh subagent?" />}
               </details>

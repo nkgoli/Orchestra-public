@@ -1,6 +1,14 @@
 /** Describe a runtime's service-observed readiness in one vocabulary, so Settings → Agents and Team setup use the same words (UI-152/162). */
 import type { AutonomousCodingAgentReadiness } from "../core/coding-agent-readiness.js";
-import type { WorkspaceAgentBinding } from "../core/project-registry.js";
+import type { CodingAgentRuntimeKind, WorkspaceAgentBinding } from "../core/project-registry.js";
+
+/** Saved bindings remain identifiable before the provider supplies its display name. */
+export const PROVIDER_NAMES: Record<CodingAgentRuntimeKind, string> = {
+  "codex-cli": "Codex", "claude-code-cli": "Claude Code", "github-copilot-cli": "GitHub Copilot",
+  "muse-code-cli": "Muse Code", "gemini-cli": "Gemini CLI", "qwen-code-cli": "Qwen Code",
+  "grok-build-cli": "Grok Build", "openrouter-api": "OpenRouter", "custom-api": "Custom API",
+  "nvidia-kimi-api": "NVIDIA Kimi", "ollama-local": "Ollama",
+};
 
 /** The service's observation for the agent's exact runtime and execution route; undefined when none was observed. */
 export function agentRuntimeReadiness(

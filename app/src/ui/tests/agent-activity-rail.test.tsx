@@ -1059,6 +1059,14 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
         expect(container.querySelector('.agent-activity-rail__recovery[role="alert"]')).toBeNull();
         expect(container.textContent).not.toContain("Runtime unavailable");
         expect(container.textContent).toContain("The earlier attempt stopped.");
+        const limited: AgentActivityProjection = { ...recovering, agents: [{ ...recovering.agents[0]!,
+          agent: { ...recovering.agents[0]!.agent, runtimeKind: "claude-code-cli" }, responsibility: "consultant",
+          activeTaskCount: 1, tasks: [{ id: "t", key: "TASK-1", title: "Check", state: "IN_PROGRESS", attention: "NORMAL",
+            executionPhase: "recovering", providerResetAt: "2026-12-15T05:30:00Z" }] }] };
+        act(() => root.render(<AgentActivityRail projection={limited} onChangeAgent={vi.fn()} />));
+        expect(container.querySelector(".agent-activity-rail__status")?.textContent).toContain("Claude Code usage limit");
+        expect(container.querySelector(".agent-activity-rail__status.is-running, .agent-activity-rail__recovery[role='alert']")).toBeNull();
+        expect(container.textContent).toContain("Automatic resume scheduled");
         act(() => root.render(<AgentActivityRail projection={{ ...recovering,
           agents: recovering.agents.map(({ observed: _old, ...entry }) => ({ ...entry, status: "ready" })) }} />));
         expect(container.querySelector('.agent-activity-rail__status')?.textContent).not.toContain("Recovering");
