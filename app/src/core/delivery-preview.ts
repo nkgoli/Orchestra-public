@@ -50,6 +50,8 @@ export interface DeliveryPreviewClientPort {
     projectId: string,
     signal?: AbortSignal,
   ): Promise<DeliveryPreviewProjection>;
+  /** Reconcile the newest verified submission when opening an already running Preview. */
+  latest?(projectId: string): Promise<DeliveryPreviewProjection>;
   start(projectId: string): Promise<DeliveryPreviewProjection>;
   /** Open only the submitted web bundle of the named pending phase review. */
   review?(projectId: string, approvalId: string): Promise<DeliveryPreviewProjection>;

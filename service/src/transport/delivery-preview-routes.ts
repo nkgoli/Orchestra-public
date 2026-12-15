@@ -21,6 +21,7 @@ export interface DeliveryPreviewRouteDependencies {
     "observe" | "publishNodeWeb" | "start" | "restart" | "stop"
   >;
   readonly authorizer: DeliveryPreviewRouteAuthorizer;
+  readonly refreshVerified?: (projectId: string) => Promise<DeliveryPreviewProjection | undefined>;
   readonly review?: (projectId: string, approvalId: string) => Promise<DeliveryPreviewProjection | undefined>;
   /** ADR-498: the project's running Preview page drawn once and mapped for pointing; absent when it cannot be drawn. */
   readonly snapshot?: (projectId: string, request: { readonly width: number; readonly height: number; readonly path?: string }) => Promise<{
@@ -67,6 +68,18 @@ export function registerDeliveryPreviewRoutes(
     }
     await reply.header("Cache-Control", "no-store").send({ snapshot: { path: drawn.path, width: drawn.width, height: drawn.height,
       image: Buffer.from(drawn.png).toString("base64"), elements: drawn.elements } });
+  });
+
+  // Opening an existing tab should not displace a Node server, a review or an unchanged session.
+  server.post("/phase5/delivery-preview/latest", async (request, reply) => {
+    const body = object(request.body);
+    exactKeys(body, ["projectId"]);
+    const projectId = identifier(body["projectId"]);
+    await authorize(request, dependencies, projectId);
+    const observed = dependencies.supervisor.observe(projectId);
+    const result = ["absent", "stopped", "failed"].includes(observed.state)
+      ? await dependencies.supervisor.start(projectId) : await dependencies.refreshVerified?.(projectId);
+    await reply.send(result ?? dependencies.supervisor.observe(projectId));
   });
 
   // A local playtest can only name the pending approval. Never accept a URL, path, revision or command.

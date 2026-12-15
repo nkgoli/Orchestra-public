@@ -720,9 +720,11 @@ export class LocalCodingAgentWorkspacePool {
   }
 
   /** Resolve and verify one submitted output reference, returning its revision root and relative file inventory. */
-  async submittedOutput(revision: string): Promise<{ revision: string; root: string; files: readonly string[] }> {
+  async submittedOutput(revision: string) {
     const output = requireProjectOutputRevision(await this.#reviewOutputRevision([`artifact:project-output-revision:${revision}`]));
-    return { revision: output.revision, root: output.path, files: (output.captured ?? await this.#verifiedOutputFiles(output)).map(({ path }) => path) };
+    const captured = output.captured ?? await this.#verifiedOutputFiles(output);
+    return { revision: output.revision, root: output.path, files: captured.map(({ path }) => path),
+      canPreview: () => canReopenStaticPreview(captured) };
   }
 
   /** Read the saved output manifest by revision without recapturing file contents. */

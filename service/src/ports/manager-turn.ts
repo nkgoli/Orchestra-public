@@ -144,6 +144,8 @@ export interface ManagerProjectRepositoryContext {
 
 /** Supplies current project projections, receipts and failures for Manager decisions, with explicit truncation state. */
 export interface ManagerProjectContext {
+  /** Context for reconciling follow-ups only. Mentioning a tool never authorizes its use. */
+  readonly assetToolMention?: "Blender";
   /** The latest saved project workflow preference, independent of tool permissions and approval decisions. */
   readonly journeyMode?: NonNullable<import("../domain/index.js").ChannelMessage["journeyMode"]>;
   /** Sections not loaded for this overview; their absence is not evidence of an empty project. */

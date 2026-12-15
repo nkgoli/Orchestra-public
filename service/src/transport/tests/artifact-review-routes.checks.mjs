@@ -57,6 +57,14 @@ export async function verifyContract() {
       } }, requestIds: { nextId: () => "request:review" }, correlationIds: { nextId: () => "correlation:review" },
       registerRoutes(instance) {
         registerArtifactReviewRoutes(instance, { get reviews() { return service(); }, changed() { changes++; },
+          gameBuilds: {
+            list: async id => { assert.equal(id, projectId); return [{ outputRevision: second.outputRevision }]; },
+            inspect: async (id, revision) => {
+              assert.equal(id, projectId);
+              assert.equal(revision, second.outputRevision);
+              return [{ name: "Minnows", count: 15, png: Buffer.from([1, 2, 3]) }];
+            },
+          },
           authorize: async (_, id) => id === projectId });
       },
     });
@@ -82,6 +90,15 @@ export async function verifyContract() {
       assert.equal((await file({ path: "notes.png" })).statusCode, 404);
       assert.equal((await file({ path: "missing.glb" })).statusCode, 404);
       assert.equal((await file({ submissionId: second.submissionId })).statusCode, 404);
+      const inspect = { outputRevision: second.outputRevision };
+      assert.equal((await call(null, "/games", "")).statusCode, 401);
+      assert.equal((await call(inspect, "/games", "agentAttempt")).statusCode, 404);
+      assert.equal((await call(inspect, "/games", "localSession", "other")).statusCode, 404);
+      assert.equal((await call({ ...inspect, url: "http://localhost" }, "/games")).statusCode, 400);
+      assert.equal((await call({ outputRevision: "latest" }, "/games")).statusCode, 400);
+      assert.deepEqual((await call(null, "/games")).json(), { builds: [inspect] });
+      assert.deepEqual((await call(inspect, "/games")).json(), { models: [{ name: "Minnows", count: 15, png: "AQID" }] });
+      assert.equal(changes, 0, "viewing a game cannot approve or register files");
       const listing = (await call()).json();
       assert.equal(listing.version, 0);
       assert.deepEqual(listing.candidates.map(item => [item.path, item.recipe, item.thumbnail]),

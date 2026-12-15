@@ -4,6 +4,14 @@ Select **Assets** in the sidebar or open **Artifacts → Assets** to review imag
 
 Search by asset name, Task title or file path. Choose **Approved versions** to open the exact version you approved, even when a newer draft exists. **Reset filters** returns to the full library.
 
+## Play and compare game builds
+
+Open **Preview** to play the most recent eligible private game. Orchestra checks for a submitted static build with a root `index.html`, a passing browser check and no failed required checks. The Task can still be in progress. Preview uses the saved files so ending the agent’s test session leaves the game available. Reopen Preview after restarting Orchestra to restore it. A playtest does not approve assets or publish the project.
+
+For a Three.js game, open **Assets** and look for **In-game models**. Orchestra draws named groups from the submitted game in a separate local browser. Select a group, switch between **Top**, **Angled** and **Side**, or use **Compare with…** to see the same group in another build. **Send feedback** includes the exact build and view. **Refresh models** picks up new submissions.
+
+These views show the game's own geometry and materials, with repeated objects spaced apart. They show up to 15 examples per group and 12 groups per build. They are not editable Blender sources or separately approvable models. For independent approval and reuse, deliver a GLB for each model and keep the editable source. Three.js authors can give an instanced mesh a stable name or set `mesh.userData.orchestraReview = true` on a named mesh. Skinned models should use the GLB viewer.
+
 ## What One shot can use
 
 Orchestra adds eligible files from verified Task Output to **Assets** automatically. Open a saved version to inspect it or give feedback at any time. **Verified Task Output** means Orchestra checked the delivered file. You still decide whether to approve its design.

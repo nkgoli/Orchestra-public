@@ -35,6 +35,8 @@ const NODE_READINESS_INTERVAL_MS = 100;
 
 export interface DeliveryPreviewSupervisorOptions {
   readonly rootFor: (projectId: string) => string | undefined | Promise<string | undefined>;
+  /** Human-opened project Preview alone follows the newest verified, retained build. */
+  readonly verifiedBuildFor?: (projectId: string) => Promise<{ readonly root: string; readonly build: { readonly outputRevision: string } } | undefined>;
   readonly savedStaticRootFor?: (projectId: string) => Promise<string | undefined>;
   readonly saveReadyStaticPreview?: (projectId: string, sourceRoot: string, isCurrent: () => boolean) => Promise<void>;
   readonly nodeRuntime?: NodeWebPreviewRuntimePort;
@@ -57,6 +59,7 @@ type ReviewBundle = { readonly root: string; readonly dispose: () => Promise<voi
 type PrepareReview = () => Promise<ReviewBundle | undefined>;
 
 interface ActiveSession {
+  readonly verifiedRevision?: string;
   readonly review?: { readonly bundle: ReviewBundle; readonly prepare: PrepareReview };
   readonly scope: PreviewScope;
   readonly generation: number;
@@ -183,6 +186,27 @@ export class DeliveryPreviewSupervisor
     );
   }
 
+  /** Refresh a ready project game only on an explicit open or a newly submitted build.
+   * A slow lookup cannot beat Stop, a phase review, a Node launch or another user's selection. */
+  async refreshVerified(projectId: string): Promise<DeliveryPreviewProjection | undefined> {
+    const scope = previewScope(projectId);
+    const lookup = this.#options.verifiedBuildFor;
+    const active = this.#sessions.get(scope.key);
+    if (!lookup || this.#closed || active?.review || this.#nodePublications.has(scope.key) ||
+        ["preparing", "starting", "probing"].includes(this.#observe(scope).state)) return undefined;
+    const before = this.#currentGenerations.get(scope.key);
+    let verified;
+    try { verified = await lookup(projectId); }
+    catch {
+      await this.#record(scope, "DELIVERY_PREVIEW_FAILED", "failed", "DELIVERY_PREVIEW_VERIFIED_UNAVAILABLE");
+      return undefined;
+    }
+    if (this.#closed || before !== this.#currentGenerations.get(scope.key)) return this.#observe(scope);
+    if (!verified) return undefined;
+    if (active?.verifiedRevision === verified.build.outputRevision && this.#observe(scope).state === "ready") return this.#observe(scope);
+    return this.#startStatic(scope, verified.root, ".", "index.html", undefined, verified.build.outputRevision);
+  }
+
   /** Start the retained Node declaration or static publication, using conventional HTML discovery when no static declaration exists. */
   async start(projectId: string): Promise<DeliveryPreviewProjection> {
     const scope = previewScope(projectId);
@@ -194,6 +218,8 @@ export class DeliveryPreviewSupervisor
         nodePublication.sourceRoot,
       );
     }
+    const latest = await this.refreshVerified(projectId);
+    if (latest) return latest;
     const staticPublication = this.#staticPublications.get(scope.key);
     return await this.#startStatic(
       scope,
@@ -238,6 +264,7 @@ export class DeliveryPreviewSupervisor
     relativeRoot?: string,
     declaredEntryPoint = "index.html",
     review?: ActiveSession["review"],
+    verifiedRevision?: string,
   ): Promise<DeliveryPreviewProjection> {
     // ADR-482: an ended attempt starts nothing.
     if (this.#ended(scope)) return this.#observe(scope);
@@ -308,7 +335,7 @@ export class DeliveryPreviewSupervisor
       if (
         prior.state === "ready" && running !== undefined &&
         review === undefined && running.review === undefined &&
-        running.outputRevision === outputRevision &&
+        running.verifiedRevision === verifiedRevision && running.outputRevision === outputRevision &&
         running.descriptor.kind === "staticWeb" &&
         running.descriptor.entryPoint === selected.entryPoint
       ) {
@@ -356,6 +383,7 @@ export class DeliveryPreviewSupervisor
       const port = await listen(server);
       const startedSession: ActiveSession = {
         ...(review === undefined ? {} : { review }),
+        ...(verifiedRevision && { verifiedRevision }),
         scope,
         generation,
         capability,

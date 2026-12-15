@@ -8,11 +8,57 @@ import { createServer } from "node:http";
 import {
   DeliveryPreviewSupervisor,
 } from "../../../../dist/infrastructure/runtime/index.js";
+import { VerifiedGameBuilds } from "../../../../dist/application/index.js";
 import { ADJUSTABLE_LIMITS } from "../../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
 /** Verify output boundaries, scoped URLs, entry-point selection and stale-generation handling with temporary output and injected Node runtimes. */
 export async function verifyContract() {
+
+  await assertContractCase("UI-159: verified playtests follow sealed builds, survive stopAttempt and never select failed reports", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-sealed-game-"));
+    const projectId = "game";
+    const id = "task:one";
+    const submission = (digit, outcome = "passed") => ({
+      id: "submission:" + digit, submittedAt: "2026-05-12T12:00:0" + digit + "Z", submittedBy: { kind: "agent" },
+      artifactRefs: ["artifact:project-output-revision:" + digit.repeat(64)],
+      workReport: { source: "taskOwner", taskId: id, files: [{ path: "output/index.html", digest: "sha256:" + "f".repeat(64) }],
+        checks: [{ kind: "browser", outcome, required: false }] },
+    });
+    const task = { projectId, id, tenantId: "tenant", lifecycle: "IN_PROGRESS", kind: "implementation", titleRef: "title:Garden",
+      executionContract: { action: "work", artifactPolicy: "projectOutput" }, submissions: [submission("1")] };
+    const builds = new VerifiedGameBuilds("tenant", async () => [task], {
+      read: async (_tenant, _project, { outputRevision: revision }) => ({
+        root: join(root, revision[0]), revision, files: ["index.html"], canPreview: () => revision[0] !== "4",
+      }),
+    });
+    const supervisor = new DeliveryPreviewSupervisor({ rootFor: () => undefined, verifiedBuildFor: p => builds.resolve(p) });
+    try {
+      for (const digit of ["1", "2"]) {
+        await mkdir(join(root, digit));
+        await writeFile(join(root, digit, "index.html"), "<p>Revision " + digit + "</p>");
+      }
+      const first = await supervisor.start(projectId);
+      assert.equal(first.state, "ready");
+      const attempt = { attemptId: "attempt:one", workItemId: id };
+      await supervisor.publishStaticWeb(projectId, { kind: "staticWeb", outputRoot: ".", entryPoint: "index.html" }, join(root, "1"), attempt);
+      task.submissions.push(submission("2"), submission("3", "failed"), submission("4"));
+      assert.equal(await builds.resolve("other"), undefined);
+      assert.equal(await builds.resolve(projectId, "3".repeat(64)), undefined);
+      assert.equal(await builds.resolve(projectId, "4".repeat(64)), undefined);
+      const next = await supervisor.refreshVerified(projectId);
+      assert.notEqual(next.url, first.url);
+      await supervisor.stopAttempt(attempt.attemptId);
+      assert.equal((await supervisor.refreshVerified(projectId)).url, next.url);
+      assert.match(await (await fetch(next.url)).text(), /Revision 2/u);
+      task.reconciliationRequired = true;
+      assert.equal(await builds.resolve(projectId), undefined);
+      assert.equal(supervisor.observe(projectId).state, "ready");
+    } finally {
+      await supervisor.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   /** Expose a promise gate so the test controls when a stale probe or exit resumes. */
   function deferred() {

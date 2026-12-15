@@ -152,6 +152,29 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
     }
   }
 
+  /** Render a bounded set of model views on the same queue as design renders. No game markup crosses the boundary. */
+  models(input: { readonly url: string; readonly timeoutMs: number; readonly maxBytes: number }) {
+    const run = this.#queue.then(async () => {
+      const { url, timeoutMs, maxBytes } = input;
+      const lines = await this.#run(JSON.stringify({ mode: "models", shots: [{ screenId: "models", width: 1280, height: 800, url }],
+        timeoutMs, maxBytes }), timeoutMs, Math.ceil(maxBytes / 3) * 4 + 8192);
+      const result = JSON.parse(lines[0] ?? "null") as { ok?: boolean; models?: { name: string; count: number; png: string }[] } | null;
+      const failed = () => new Error("DESIGN_RENDER_MODELS_FAILED");
+      if (!result?.ok || !Array.isArray(result.models) || result.models.length > 12) throw failed();
+      let total = 0;
+      return result.models.map(model => {
+        if (!model || typeof model.name !== "string" || !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,63}$/u.test(model.name) ||
+            !Number.isSafeInteger(model.count) || model.count < 1 || model.count > 100000 || typeof model.png !== "string") throw failed();
+        const png = Buffer.from(model.png, "base64");
+        total += png.length;
+        if (total > maxBytes || !isPngImage(png) || png.length < 33 || png.readUInt32BE(16) !== 640 || png.readUInt32BE(20) !== 1200) throw failed();
+        return { name: model.name, count: model.count, png };
+      });
+    });
+    this.#queue = run.catch(() => undefined);
+    return run;
+  }
+
   /** Runs the worker in its page mode for the one running page and keeps its picture and map when both are valid. */
   async #snapshot({ url, width, height, timeoutMs, maxBytes }: {
     readonly url: string; readonly width: number; readonly height: number; readonly timeoutMs: number; readonly maxBytes: number;

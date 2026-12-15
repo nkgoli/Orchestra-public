@@ -461,6 +461,7 @@ export * from "./project-github-publication-service.js";
 export * from "./human-chat-command-service.js";
 export * from "./project-output-service.js";
 export { readArtifactReviews, parseReviewSource, reviewFailure, REVIEW_AGGREGATE } from "./artifact-review-ledger.js";
+export { VerifiedGameBuilds } from "./verified-game-builds.js";
 export { ArtifactReviewService } from "./artifact-review-service.js";
 export { availableReviewAssets, pendingAssetCount, planNeedsAssetReview, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 export { reviewedAssetInput } from "./reviewed-asset-input.js";

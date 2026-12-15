@@ -194,6 +194,17 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("PM-124: asset authoring reminders follow project context through fresh turns and unchanged wake-ups", () => {
+    const context = JSON.stringify({ assetToolMention: "Blender" });
+    const base = { sessionKind: "project", sourceMessageId: "handoff:feedback", trigger: "projectHandoff",
+      conversation: [], projectContext: {}, preparedMcpOverview: context };
+    for (const input of [base, { ...base, trigger: "requestSettled", previousMcpOverview: context }]) {
+      assert.match(managerMcpPrompt(input), /If required, carry Blender.*follow-up Task criteria.*Three.js rendering cannot substitute for Blender authoring/u);
+      assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: "{}" }), /carry Blender/u);
+      assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /carry Blender/u);
+    }
+  });
+
   await assertContractCase("UI-157/PM-124: One shot survives feedback and later phases on project turns without changing the overview or approval gates", () => {
     const review = { journeyMode: "oneShot", plan: { review: { stageId: "phase-1" } } };
     const next = { journeyMode: "oneShot", plan: { active: [{ stageId: "phase-2" }] } };
