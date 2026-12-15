@@ -495,6 +495,7 @@ export async function verifyContract() {
       assert.match(guidance, /Explicit human approval, unmet criteria or unresolved You tasks require review/u);
       assert.doesNotMatch(guidance, /Submitting Phase 0 asks the human/u);
     }
+    assert.match(tools.get("submit_stage").description, /refresh review_assets.*oneShotRevision.*private work.*final phase approval/u);
     assert.match(tools.get("submit_stage").description, /Guided wait for human review of Phase 0 and human-gated phases/u);
     assert.match(tools.get("ask_human").description, /One shot ask only for genuine blockers or required decisions/u);
     assert.match(managerStandingInstructions("human"), /In One shot accept feedback anytime.*Never prompt for routine phase approval/u);

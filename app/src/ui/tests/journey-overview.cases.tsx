@@ -493,6 +493,35 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.textContent).not.toContain("Plan ready");
   }, fixtures);
 
+  await assertUICase("UI-157: One shot explains an incomplete phase without changing the review decision", async () => {
+    const base = project();
+    const phase = { id: "playtest", title: "Playtest", number: 8, nodes: [] };
+    const make = (met: boolean[], mode: Props["mode"] = "oneShot", stageId = phase.id): ProjectJourneyInput => {
+      const review = { stageId, approvalId: "approval:8", summary: "Inspect the playable build.", artifacts: [],
+        submittedAt: "2026-12-14T10:00:00Z", criteria: met.map((passed, i) => ({ criterion: "Check " + i, met: passed, note: "" })) };
+      return { ...base, projection: { ...base.projection, journeyMode: mode,
+        workHierarchy: { ...base.projection.workHierarchy, plan: { phases: [phase], review, waitingOnYou: [review.summary] } },
+      } as never };
+    };
+    const { props, render } = mount(make([false, true, false, false]));
+    const title = () => container.querySelector("h1")?.textContent;
+    await render({});
+    expect(title()).toBe("Phase 8 has 3 unmet checks");
+    expect(container.textContent).toContain("Inspect the playable build.");
+    expect(container.textContent).not.toContain("Auto-approval");
+    await click("Feedback and approval");
+    expect(props.onOpen).toHaveBeenCalledWith("chat");
+    expect(props.input.commands.sendMessage).not.toHaveBeenCalled();
+    await render({ input: make([true, false]) });
+    expect(title()).toBe("Phase 8 has 1 unmet check");
+    await render({ input: make([false], "oneShot", "other") });
+    expect(title()).toBe("This phase has 1 unmet check");
+    await render({ input: make([true]) });
+    expect(title()).toBe("Review this phase");
+    await render({ input: make([false], "guided"), mode: "guided" });
+    expect(title()).toBe("Review this phase");
+  }, fixtures);
+
   await assertUICase("UI-157: an asset hold opens the library without approving a draft or starting a timer", async () => {
     const base = project();
     const input: ProjectJourneyInput = { ...base, projection: { ...base.projection, agentActivity: undefined,

@@ -20,18 +20,28 @@ export function verifiedRevision(asset: ReviewAsset): number | undefined {
 const assetTerms = /\b(?:assets?|artwork|media|models?|materials?|textures?|sounds?|music|audio|images?|videos?|sprites?|illustrations?|revisions?)\b/iu;
 const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait)\b/iu;
 
+// Review also names the private viewer. Disregard an invitation for feedback
+// only when there is no prerequisite, and still check the rest of the rule.
+const feedbackViewer = /\b(?:use|open|offer|provide|show|in|via|through) (?:the )?(?:private )?review(?: panel| view| screen)? (?:for|to (?:collect|gather|get|leave|give|share|provide)) (?:optional )?feedback\b/giu;
+const optionalReview = /\b(?:optional|non[- ]blocking|available for(?: private)?) review\b/giu;
+const reviewPrerequisite = /\b(?:before|until|unless|without|first|prior to|only after|must|mandatory|prerequisite|pending|await|(?:not |non[- ]?)optional|requir\w*)\b/iu;
+const publicationOnly = /^(?:publishing|publication|deployment|release) requires (?:my |human |explicit )?approval$/iu;
+
 /** Interpret each legacy rule consistently for private use and the review shortcut.
  * Only an unambiguous waiver removes a hold. "Do not use unapproved assets" and
  * "Do not skip asset approval" are restrictions, even though both contain "not".
  */
 function requiresAssetReview(rule: string): boolean {
   if (!assetTerms.test(rule)) return false;
-  return rule.split(/[.!?;\n]/u).some(part => {
+  const parts = rule.split(/[.!?;\n]/u).map(part => part.trim().replace(/\s+/gu, " "))
+    .filter(part => !publicationOnly.test(part));
+  const prerequisite = parts.some(part => reviewPrerequisite.test(part));
+  return parts.some(text => {
+    const part = prerequisite ? text : text.replace(feedbackViewer, "").replace(optionalReview, "");
     if (!decisionTerms.test(part)) return false;
-    // A second sentence can still refer to the assets. Only a separately
-    // scoped publication rule is unambiguously unrelated to local use.
-    if (!assetTerms.test(part)) return !/^(?:publishing|publication|deployment|release) requires (?:my |human |explicit )?approval$/iu.test(part.trim());
-    const clause = part.trim().replace(/\s+/gu, " ").replace(assetTerms, "asset")
+    // A separate instruction like "Wait for my approval" still refers to these assets.
+    if (!assetTerms.test(part)) return true;
+    const clause = part.replace(assetTerms, "asset")
       .replace(/\b(?:human |manual |explicit )?(?:approvals?|reviews?|sign[ -]?off)\b/iu, "approval");
     return !/^no asset approval (?:is )?(?:needed|required|necessary)$/iu.test(clause) &&
       !/^(?:do not|don['’]t) require asset approval$/iu.test(clause) &&
@@ -39,16 +49,30 @@ function requiresAssetReview(rule: string): boolean {
   });
 }
 
-function hasAssetRestriction(plan: Pick<ProjectPlanState, "guardrails" | "decisions">): boolean {
-  return plan.guardrails.some(requiresAssetReview) ||
-    plan.decisions?.some(d => d.by === "human" && !d.byDefault && requiresAssetReview(d.text));
+type ReviewPlan = Pick<ProjectPlanState, "guardrails"> & Partial<Pick<ProjectPlanState, "decisions" | "stages">>;
+
+// A gate controls completion of its own phase. A final playable review must not
+// withhold the inputs needed to build it, even when that phase becomes active.
+function stageHoldsAssets(stage: ProjectPlanState["stages"][number]): boolean {
+  if (stage.completion) return false;
+  if (stage.tasks.some(task => task.owner === "you" && !task.done && assetTerms.test(task.title + " " + task.doneWhen))) return true;
+  if (!stage.explicitReview) return false;
+  // A partial record cannot establish the scope of an explicit approval.
+  if (!stage.title || !stage.doneWhen) return true;
+  // An asset title supplies the subject for rules like "Wait for my approval".
+  // A final build review must not turn an unrelated model check into a hold.
+  const context = assetTerms.test(stage.title) ? stage.title + ". " : "";
+  return requiresAssetReview(stage.title) ||
+    [stage.goal, ...stage.doneWhen].some(rule => requiresAssetReview(context + rule)) ||
+    stage.tasks.some(task => task.owner === "team" && requiresAssetReview(context + task.title + " " + task.doneWhen));
 }
 
-function holdsAssets(plan: ProjectPlanState | undefined) {
-  if (!plan) return false;
-  return hasAssetRestriction(plan) ||
-    plan.stages.some(stage => !stage.completion && (stage.explicitReview || stage.tasks.some(task =>
-      task.owner === "you" && !task.done && assetTerms.test(task.title + " " + task.doneWhen))));
+function hasAssetRestriction(plan: ReviewPlan): boolean {
+  return plan.guardrails.some(requiresAssetReview) ||
+    // Receipt prefixes describe past decisions. The title can still contain an asset restriction.
+    plan.decisions?.some(d => d.by === "human" && !d.byDefault &&
+      requiresAssetReview(d.text.replace(/^(?:Approved Phase \d+|Accepted the change):\s+/u, ""))) ||
+    !!plan.stages?.some(stageHoldsAssets);
 }
 
 /**
@@ -57,7 +81,7 @@ function holdsAssets(plan: ProjectPlanState | undefined) {
  * creates a timed human wait, or prevents the Manager from starting independent work.
  */
 export function planNeedsAssetReview(plan: NonNullable<ReturnType<typeof projectWorkPlan>>,
-  source?: Pick<ProjectPlanState, "guardrails" | "decisions">): boolean {
+  source?: ReviewPlan): boolean {
   if (!plan.accepted || plan.waitingOnYou.length) return false;
   // The work view shows just ten recent decisions. An earlier human restriction still applies.
   if (!hasAssetRestriction(source ?? plan)) return false;
@@ -80,7 +104,7 @@ export function pendingAssetCount(snapshot: ReviewedAssetSnapshot): number {
 
 /** Both the Manager and desktop see the same effective, revocable permission for local use. */
 export function availableReviewAssets<T extends ReviewedAssetSnapshot>(snapshot: T, mode: string | undefined, plan?: ProjectPlanState): T {
-  const automatic = mode === "oneShot" && !holdsAssets(plan);
+  const automatic = mode === "oneShot" && (!plan || !hasAssetRestriction(plan));
   return { ...snapshot, assets: snapshot.assets.map(({ oneShotRevision: _old, ...asset }) => {
     const revision = automatic && verifiedRevision(asset);
     return revision ? { ...asset, oneShotRevision: revision } : asset;
@@ -159,7 +183,7 @@ export function reviewedAssetDetails(snapshot: ReviewedAssetSnapshot, args: Reco
       ...(asset.rejectedRevisions?.length && { rejectedRevisions: asset.rejectedRevisions }),
       ...(asset.oneShotRevision && { oneShotRevision: asset.oneShotRevision }),
       latestRevision: asset.revisions.at(-1)?.revision, approvedRevision: asset.approvedRevision ?? null,
-    })), guidance: "Bind approvedRevision or, only for private local implementation, oneShotRevision via reviewedAssets. Orchestra installs these files in assets/ for the owner to commit. Never ask for ZIPs or re-uploads of saved Output. Other revisions require review in Assets." };
+    })), guidance: "Select only the needed files via reviewedAssets. Use approvedRevision or, for private local implementation, use oneShotRevision without waiting for approval. This does not approve or publish the files. Orchestra installs them in assets/ for the owner to commit. Other revisions need review in Assets. Never ask for ZIPs or re-uploads of saved Output." };
   }
   const asset = snapshot.assets.find(item => item.id === args.assetId);
   const revision = args.revision === undefined ? asset?.revisions.at(-1) : asset?.revisions.find(item => item.revision === args.revision);

@@ -142,7 +142,14 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const starting = tasks.find(row => row.state === "starting" || row.state === "recovering");
   const limited = starting ? undefined : providerWait;
   const pausedText = unavailable ? "Reconnecting" : resuming ? "Resuming" : paused ? "Project paused" : undefined;
-  const summary = pausedText ?? (managerSignIn ? "Sign-in required" : undefined) ?? (pending?.title || (waiting ? "Your input is needed" : undefined))
+  const review = mode === "oneShot" ? pending?.review : undefined;
+  const unmet = review?.criteria.filter(check => !check.met).length;
+  // Concurrent reviews can refer to a different phase than the current milestone.
+  const phase = review && work?.plan?.phases.find(item => item.id === review.stageId);
+  const requestTitle = unmet
+    ? `${phase ? "Phase " + phase.number : "This phase"} has ${unmet} unmet ${unmet === 1 ? "check" : "checks"}`
+    : pending?.title;
+  const summary = pausedText ?? (managerSignIn ? "Sign-in required" : undefined) ?? (requestTitle || (waiting ? "Your input is needed" : undefined))
     ?? (continuing ? "Continuing automatically" : undefined)
     ?? (limited && taskStatus(limited))
     ?? (active?.title || (responding ? progress || "Manager is working" : busy ? "Getting ready" : undefined))
