@@ -35,6 +35,7 @@ const NODE_READINESS_INTERVAL_MS = 100;
 
 export interface DeliveryPreviewSupervisorOptions {
   readonly rootFor: (projectId: string) => string | undefined | Promise<string | undefined>;
+  readonly savedStaticRootFor?: (projectId: string) => Promise<string | undefined>;
   readonly nodeRuntime?: NodeWebPreviewRuntimePort;
   readonly diagnostics?: OperationalDiagnosticsPort;
   readonly now?: () => string;
@@ -235,17 +236,7 @@ export class DeliveryPreviewSupervisor
     declaredEntryPoint = "index.html",
     review?: ActiveSession["review"],
   ): Promise<DeliveryPreviewProjection> {
-    const configuredRoot = await this.#outputRoot(scope, sourceRoot);
-    if (configuredRoot === undefined) {
-      return this.#publish(scope, {
-        state: "absent",
-        sessionGeneration: 0,
-        files: [],
-        logs: [],
-        reasonCode: "DELIVERY_PREVIEW_OUTPUT_UNAVAILABLE",
-      });
-    }
-    // ADR-482: an attempt that ended while this publication waited starts nothing.
+    // ADR-482: an ended attempt starts nothing.
     if (this.#ended(scope)) return this.#observe(scope);
     if (this.#taskPlacesTaken(scope)) return await this.#refuseTaskPlace(scope);
 
@@ -264,6 +255,22 @@ export class DeliveryPreviewSupervisor
 
     let session: ActiveSession | undefined;
     try {
+      // A service restart drops the in-memory publication. Only an undeclared project start
+      // may use the saved static input, and an explicit Output selection always wins.
+      let configuredRoot = await this.#outputRoot(scope, sourceRoot);
+      if (configuredRoot === undefined && !scope.task && relativeRoot === undefined && !review) {
+        configuredRoot = await this.#options.savedStaticRootFor?.(scope.projectId);
+      }
+      if (!this.#isCurrent(scope.key, generation)) return this.#observe(scope);
+      if (configuredRoot === undefined) {
+        return this.#publish(scope, {
+          state: "absent",
+          sessionGeneration: 0,
+          files: [],
+          logs: [],
+          reasonCode: "DELIVERY_PREVIEW_OUTPUT_UNAVAILABLE",
+        });
+      }
       const outputRoot = await realpath(configuredRoot);
       const selected = relativeRoot === undefined
         ? await discoverStaticEntry(outputRoot)
