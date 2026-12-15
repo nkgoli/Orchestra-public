@@ -707,6 +707,8 @@ it("UI-157/NFR-MNT-001: work-hierarchy-view scenario", async () => {
         expect(mixedGroup.textContent).toContain("Request · 2 Tasks");
         expect(mixedGroup.textContent).toContain("1 shown");
         expect(mixedGroup.querySelector(".work-tree__progress")!.textContent).toBe("1/2");
+        expect(mixedGroup.querySelector(".work-tree__meter[data-complete]")).toBeNull();
+        expect(container.querySelector('[data-request="request:closed"] .work-tree__meter[data-complete]')).not.toBeNull();
         expect(container.querySelector('[data-work-item="closed"] .work-tree__row')!.getAttribute("data-opened")).toBe("true");
         expect(container.querySelector('[data-work-item="closed"] .work-tree__disclosure')!.getAttribute("aria-label")).toContain("open in a tab");
         act(() => container.querySelector<HTMLButtonElement>('[data-work-item="closed"] .work-tree__disclosure')!.click());

@@ -378,7 +378,8 @@ export function WorkHierarchyView({
               </span>
             </span>
             <span className="work-tree__trail">
-              <progress className="work-tree__meter" aria-hidden="true" value={closed} max={group.items.length} />
+              <progress className="work-tree__meter" aria-hidden="true" value={closed} max={group.items.length}
+                data-complete={closed === group.items.length ? "true" : undefined} />
               <span className="work-tree__progress" aria-label={`${closed} of ${group.items.length} Tasks closed`}>{closed}/{group.items.length}</span>
             </span>
           </button>

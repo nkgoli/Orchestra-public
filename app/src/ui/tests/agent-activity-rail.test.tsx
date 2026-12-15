@@ -361,6 +361,8 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
     // Kind and ordinary live or finished state are for screen readers; a failed turn stays visible.
     expect(container.querySelector(".agent-work-narrative__entry-kind")).toBeNull();
     expect([...container.querySelectorAll(".agent-work-narrative__entry-source")].map((node) => node.textContent)).toEqual(["Failed turn"]);
+    expect(container.querySelectorAll('[data-turn-status="failed"]')).toHaveLength(1);
+    expect(container.querySelector('[data-turn-status="failed"]')?.textContent).toBe("Failed turn");
     expect(rows[0]!.querySelector("header .sr-only")?.textContent).toBe("Visible output");
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("UI-151/152: the selected-agent transcript leaves Task lists to Work", () => {

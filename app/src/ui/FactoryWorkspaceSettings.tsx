@@ -494,7 +494,7 @@ function FactoryWorkspaceSettingsView({
                 {([
                   ["graphite", "Graphite", "Charcoal and white"],
                   ["paper", "Paper", "Warm ivory, serif replies"],
-                  ["dark", "Dark", "Soft olive on charcoal"],
+                  ["dark", "Dark", "Charcoal, slate and lilac"],
                   ["system", "Match system", "Follows your device"],
                 ] as const).map(([theme, label, description]) => <label className="factory-settings__theme-card" key={theme}>
                   <input

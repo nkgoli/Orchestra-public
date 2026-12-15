@@ -601,6 +601,7 @@ function AgentLiveOutputStream({
                   <span
                     key={`${item.streamId}:${item.source}:${item.status ?? "committed"}`}
                     className={exceptionalSource ? "agent-work-narrative__entry-source" : "sr-only"}
+                    data-turn-status={exceptionalSource ? item.status : undefined}
                   >
                     {item.source === "projectChat"
                       ? "Project Chat"
