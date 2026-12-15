@@ -1,7 +1,9 @@
 /** P10STRUCTURE-01/ADR-257: the Task recovery coordinator selects one exact attempt per owner, revalidates authority, and reopens only on readiness. */
 
 import assert from "node:assert/strict";
-import { ProviderSessionWaits, SubagentTurnSlots, TaskRecoveryCoordinator, taskRecoveryReasonCanWaitForReadiness, taskRecoveryCanWaitForReadiness } from "../../../dist/application/index.js";
+import { createHash } from "node:crypto";
+import { FakeEventStore } from "../../../../testkit/src/index.mjs";
+import { ManagerAttentionService, TaskActivationOwner, ProviderSessionWaits, SubagentTurnSlots, TaskRecoveryCoordinator, taskRecoveryReasonCanWaitForReadiness, taskRecoveryCanWaitForReadiness } from "../../../dist/application/index.js";
 import { ExecutionFailureError } from "../../../dist/ports/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
@@ -18,7 +20,7 @@ function task(id, owner, extra = {}) {
 
 /** Fakes for every port, with a controllable executor. */
 function fixture({ states, recoveryFor = () => ({ status: "current", phase: "executing", recordedAt: "2026-09-23T00:01:00.000Z", attemptId: "a" }),
-  slots = new SubagentTurnSlots(), providerWaits, recoveryChannel, taskBudgetReached, paused = async () => false, resumeReceipt,
+  slots = new SubagentTurnSlots(), providerWaits, restoreHumanHold, recoveryChannel, taskBudgetReached, paused = async () => false, resumeReceipt,
   activationObservation = async () => ({ status: "pending", executionStarted: true }) }) {
   const events = { recovered: [], settled: [], blocked: [], diagnostics: [] };
   let outcome = async () => ({ status: "completed" });
@@ -28,7 +30,7 @@ function fixture({ states, recoveryFor = () => ({ status: "current", phase: "exe
     async taskRecoveryObservation({ workItemId }) { return recoveryFor(workItemId); },
   };
   const coordinator = new TaskRecoveryCoordinator({
-    executor: () => executor, paused, resumeReceipt, providerWaits, recoveryChannel, taskBudgetReached,
+    executor: () => executor, paused, resumeReceipt, providerWaits, restoreHumanHold, recoveryChannel, taskBudgetReached,
     slots,
     recoveryStates: async () => states,
     isManagedActivation: () => true,
@@ -81,6 +83,50 @@ function providerClock(now = "2026-09-23T01:00:00.000Z") {
 
 /** Run every coordinator contract. */
 export async function verifyContract() {
+  await assertContractCase("FR-RUNTIME-008: a direct Task holds for sign-in across restart before it has a workspace", async () => {
+    const store = new FakeEventStore();
+    const digest = value => createHash("sha256").update(value).digest("hex");
+    const now = () => "2026-09-23T01:00:00.000Z";
+    const state = task("direct", "worker", { executionContract: { action: "work", humanDirection: { sourceMessageId: "command" } } });
+    let calls = 0;
+    function start() {
+      const { providerWaits } = providerClock();
+      const managerAttention = new ManagerAttentionService({ events: store, clock: { now }, digest, eventIds: { nextId: () => "activation-receipt" } });
+      const owner = new TaskActivationOwner({ tenantId: "t", digest, providerWaits, managerAttention, now,
+        slots: new SubagentTurnSlots(), project: async () => hosted, active: () => true,
+        commands: { automatedWorkGroups: async () => [], activate: async () => {
+          if (++calls === 1) throw new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED");
+        } },
+        refreshTaskContext: async context => context, safeReasonCode: error => error.message, diagnostic: async () => {},
+        recordHumanCommandReceipt: (p, sourceId, workItemId, status, reasonCode, clientRef) =>
+          managerAttention.recordCommandReceipt({ sourceId, clientRef, action: "createTask", workItemId, status, reasonCode,
+            decisionAuthority: "human", reason: "Direct command needs attention", expectedVersion: 0 },
+          { tenantId: "t", projectId: p.id, actor: { kind: "user", id: "user" }, correlationId: "direct-start", classification: ["internal"] }),
+      });
+      return { providerWaits, owner, async dispatch(generation) {
+        owner.queue({ project: hosted, sourceMessageId: "command", activation: {
+          dispatch: { targetAgentId: "worker", workItemId: state.id }, taskContext: { workItemId: state.id,
+            workItemVersion: state.version, assignmentGeneration: generation, executionContract: state.executionContract } } });
+        await Promise.all(owner.pending());
+      } };
+    }
+    const first = start();
+    await first.dispatch(1);
+    assert.deepEqual(first.providerWaits.decision(hosted, state), { signInRequired: true });
+    const cold = start();
+    const scan = fixture({ states: [state], providerWaits: cold.providerWaits, activationObservation: async () => undefined,
+      recoveryFor: () => ({ status: "absent" }), restoreHumanHold: cold.owner.restoreHumanHold.bind(cold.owner) });
+    await scan.coordinator.queue(hosted);
+    assert.deepEqual(cold.providerWaits.decision(hosted, state), { signInRequired: true });
+    assert.deepEqual(scan.events.recovered, []);
+    const replay = start();
+    await replay.dispatch(1);
+    assert.equal(calls, 1, "replaying the original direct command does not contact the provider");
+    assert.deepEqual(replay.providerWaits.decision(hosted, state), { signInRequired: true });
+    await replay.dispatch(2);
+    assert.equal(calls, 2, "an explicitly renewed assignment does not inherit the prior hold");
+  });
+
   await assertContractCase("FR-RUNTIME-008: a login hold survives startup, timer changes and provider readiness without retry or automatic rescue", async () => {
     const signedOut = { ...hosted, team: { ...hosted.team, manager: { id: "lead", runtimeKind: "codex-cli" } } };
     for (const mode of ["admission", "turn", "readiness"]) {

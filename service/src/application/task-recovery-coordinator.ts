@@ -58,6 +58,7 @@ export interface TaskRecoveryChannel {
 /** Everything the coordinator reads or tells; the composition root binds these to real stores and runtimes. */
 export interface TaskRecoveryCoordinatorDependencies {
   readonly providerWaits?: ProviderSessionWaits;
+  readonly restoreHumanHold?: (project: RegisteredProject, sourceId: string, agentId: string, taskId: string, generation: number) => Promise<boolean>;
   readonly taskBudgetReached?: (projectId: string, taskId: string) => Promise<boolean>;
   /** Re-read decisions and terminal notifications after a long provider wait. */
   readonly recoveryChannel?: (projectId: string) => Promise<TaskRecoveryChannel | undefined>;
@@ -197,6 +198,9 @@ export class TaskRecoveryCoordinator {
         continue;
       }
       if (this.deps.providerWaits?.decision(project, state)) continue;
+      const direct = state.executionContract.humanDirection;
+      if (direct && (!recovery || recovery.status === "absent" || recovery.status === "stale") &&
+          await this.deps.restoreHumanHold?.(project, direct.sourceMessageId, assignment.owner.id, state.id, state.assignmentGeneration)) continue;
       if (await this.deps.paused?.(project.id, assignment.owner.id)) continue;
       const resumeReceipt = this.deps.resumeReceipt !== undefined
         ? await this.deps.resumeReceipt(project.id, assignment.owner.id, state.id, recovery?.attemptId)

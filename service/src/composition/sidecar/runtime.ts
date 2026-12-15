@@ -8588,6 +8588,7 @@ export async function startSidecar(
     recoveryStates: projectId => readLatestRecoveryWorkItemStates({ events, projectId }),
     isManagedActivation: isManagedCodingActivation,
     activationInProgress: (projectId, workItemId, version) => taskActivationOwner.active(projectId, workItemId, version),
+    restoreHumanHold: taskActivationOwner.restoreHumanHold.bind(taskActivationOwner),
     activationObservation: (projectId, workItemId, generation) => managedTaskActivations.observation(TENANT_ID, projectId, workItemId, generation),
     ownerHasLiveAttempt: (projectId, agentId) =>
       agentAttemptControls?.observeActiveAttempts(projectId).some(control => control.agentId === agentId) === true,

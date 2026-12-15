@@ -1,5 +1,5 @@
 /** Addressed Task activation ownership and failure delivery. Human-directed starts preserve the selected agent configuration; managed starts wait for a subagent slot (ADR-276), use durable admission retries and route unresolved failures to Manager attention. */
-import { canonicalize, dependencySatisfied, resolveTeamAgent, sameWorkItemDefinition, type CanonicalValue, type RegisteredProject, type WorkItemState } from "../domain/index.js";
+import { canonicalize, dependencySatisfied, providerSessionAccount, resolveTeamAgent, sameWorkItemDefinition, type CanonicalValue, type RegisteredProject, type WorkItemState } from "../domain/index.js";
 import type { ManagedWorkTaskContext, OperationalDiagnosticEvent } from "../ports/index.js";
 import type { ManagerJiraCommandService, ManagerJiraActivation } from "./manager-jira-command-service.js";
 import type { ManagedTaskActivationService } from "./managed-task-activation-service.js";
@@ -10,7 +10,7 @@ import type { ProviderSessionWaits } from "./provider-session-waits.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 import { AgentExecutionPausedError } from "./agent-execution-control.js";
 import { subagentProfileId } from "../domain/index.js";
-import { ExecutionFailureError, executionFailureOf, executionFailureRetryable, executionFailureProviderResetAt, executionFailureNeedsRuntimeReconciliation } from "../ports/index.js";
+import { ExecutionFailureError, executionHoldKind, executionFailureOf, executionFailureRetryable, executionFailureProviderResetAt, executionFailureNeedsRuntimeReconciliation } from "../ports/index.js";
 
 /** Owns addressed dispatch, exact-assignee fences and activation-failure delivery. */
 export class TaskActivationOwner {
@@ -31,7 +31,7 @@ export class TaskActivationOwner {
     readonly managedTaskActivations: Pick<ManagedTaskActivationService, "run">;
     readonly slots: Pick<SubagentTurnSlots, "run">;
     readonly interruptedWorkItems: Pick<WorkItemService, "read"> & Partial<Pick<WorkItemService, "readAtVersion">>;
-    readonly managerAttention: Pick<ManagerAttentionService, "recordPending">;
+    readonly managerAttention: Pick<ManagerAttentionService, "recordPending" | "readSourceReceipt">;
     readonly managerJiraAuthority: (project: RegisteredProject, sourceId: string) => WorkItemCommandAuthority;
     readonly managerAttentionAuthority: (projectId: string, sourceId: string) => ManagerAttentionAuthority;
     readonly refreshTaskContext: (task: ManagedWorkTaskContext, agentId: string) => Promise<ManagedWorkTaskContext>;
@@ -57,6 +57,24 @@ export class TaskActivationOwner {
   busy(projectId: string): boolean { return [...this.#runs.keys()].some(key => key.startsWith(projectId + ":")); }
   /** Expose a snapshot of tracked activation promises for lifecycle coordination. */
   pending(): readonly Promise<void>[] { return [...this.#runs.values()]; }
+  // Direct commands skip the managed activation journal. Keep a failed admission
+  // tied to its assignment and account without storing any account details.
+  #humanHoldRef(project: RegisteredProject, agentId: string, taskId: string, generation: number): string {
+    const agent = resolveTeamAgent(project.team, agentId);
+    const account = agent?.runtimeKind && providerSessionAccount(agent.runtimeKind, agent);
+    return `human-start:${this.dependencies.digest(JSON.stringify([taskId, generation, agentId, account]))}`;
+  }
+
+  /** Restore a direct Task's provider stop even when admission failed before any workspace existed. */
+  async restoreHumanHold(project: RegisteredProject, sourceId: string, agentId: string, taskId: string, generation: number): Promise<boolean> {
+    const waits = this.dependencies.providerWaits;
+    if (!waits) return false;
+    const ref = this.#humanHoldRef(project, agentId, taskId, generation);
+    const receipt = await this.dependencies.managerAttention.readSourceReceipt(this.dependencies.tenantId, project.id, sourceId, ref);
+    return receipt?.decisionAuthority === "human" && receipt.status === "rejected" && receipt.workItemId === taskId &&
+      waits.requireChoice(project, agentId, taskId, generation, receipt.reasonCode);
+  }
+
   /** Deduplicate one Task version, refresh its context and dispatch under current selection/assignment fences, routing failures by authorship. */
   queue(input: {
     readonly project: RegisteredProject;
@@ -141,6 +159,9 @@ export class TaskActivationOwner {
           if (state?.lifecycle === "IN_PROGRESS" && state.waitKind === "NONE" && !state.reconciliationRequired &&
               state.assignmentGeneration === task.assignmentGeneration && owner?.kind === "agent" && owner.id === agentId) this.queue(input);
         });
+      const direct = task.executionContract?.humanDirection;
+      if (direct && task.assignmentGeneration !== undefined &&
+          await this.restoreHumanHold(input.project, direct.sourceMessageId, agentId, task.workItemId, task.assignmentGeneration)) return;
       if (deferStart()) return;
       const groups = await managerJiraCommands.automatedWorkGroups({ tenantId: this.dependencies.tenantId, projectId: input.project.id });
       const group = groups.find(value => value.managerId === input.project.team.manager?.id && value.workItemIds.includes(task.workItemId));
@@ -237,9 +258,18 @@ export class TaskActivationOwner {
         const reasonCode = this.dependencies.safeReasonCode(error);
         const executionFailure = executionFailureOf(error);
         const task = input.activation.taskContext;
+        const cause = executionFailure?.cause ?? reasonCode;
+        const agentId = input.activation.dispatch.targetAgentId;
         if (task.assignmentGeneration !== undefined && this.dependencies.providerWaits?.requireChoice(input.project,
-            input.activation.dispatch.targetAgentId, task.workItemId, task.assignmentGeneration,
-            executionFailure?.cause ?? reasonCode, executionFailureProviderResetAt(executionFailure))) return;
+            agentId, task.workItemId, task.assignmentGeneration, cause, executionFailureProviderResetAt(executionFailure))) {
+          const direct = task.executionContract?.humanDirection;
+          // The Task budget ledger already records its own holds and grants.
+          if (direct && executionHoldKind(cause) !== "task") {
+            await this.dependencies.recordHumanCommandReceipt(input.project, direct.sourceMessageId, task.workItemId, "rejected",
+              cause, this.#humanHoldRef(input.project, agentId, task.workItemId, task.assignmentGeneration));
+          }
+          return;
+        }
         if (this.dependencies.reconcileRuntime !== undefined && executionFailureNeedsRuntimeReconciliation(executionFailure)) {
           runtimeInterrupted = true;
           void this.dependencies.diagnostic({ severity: "warning", code: "TASK_RUNTIME_RECONCILIATION_PENDING",
