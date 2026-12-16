@@ -82,6 +82,7 @@ export async function verifyContract() {
       assert.deepEqual(context.current, { version: 0, revision: null });
       assert.equal(await readProjectOutputSelection(events, "tenant", "project"), undefined);
       assert.deepEqual((await service().read("tenant", "project", a)).files, ["a.csv"]);
+      assert.equal(custody.observations.at(-1).purpose, "files");
       const reads = custody.observations.length;
       await assert.rejects(service().read("tenant", "other", a), /NOT_FOUND/u);
       await assert.rejects(service().read("tenant", "project", { ...a, submissionId: b.submissionId }), /NOT_FOUND/u);
@@ -92,6 +93,8 @@ export async function verifyContract() {
       await assert.rejects(promote(a, "unknown", { actor: { kind: "unknown", id: "human" } }), /FORBIDDEN/u);
 
       const duplicates = await Promise.all([promote(a), promote(a)]);
+      assert.equal(custody.observations.findLast(entry => entry.operation === "revision").purpose, "snapshot",
+        "a promoted workspace baseline must fit the capture budget");
       assert.deepEqual(duplicates[0], duplicates[1]);
       assert.equal(duplicates[0].version, 1);
       assert.equal((await events.loadAggregate({ tenantId: "tenant", aggregateType: "project_output_selection", aggregateId: "project" }))[0].actor.kind, "user", "retain the authenticated desktop human actor");

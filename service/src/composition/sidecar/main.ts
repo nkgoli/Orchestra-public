@@ -55,7 +55,7 @@ import {
   createManagedInstalledAcpAgentRuntime,
 } from "./installed-acp-agent-runtime.js";
 import { InstalledRemoteExecutionCoordinator } from "./installed-remote-execution.js";
-import type { AgentPublicActivityObserverPort } from "../../ports/index.js";
+import type { AgentPublicActivityObserverPort, ProjectOutputReadPurpose } from "../../ports/index.js";
 import { parseSupervisedRecoveryPort } from "../../transport/index.js";
 import { createRemoteChatAccessBridge, createRemoteChatBridge, readRemoteChatLaunchPacket, remoteChatPairingForUi } from "../remote-chat/bridge-launch.js";
 
@@ -531,7 +531,7 @@ async function startReadySidecar() {
         outputCustody: {
           legacyRevision: (projectId: string) => executor.legacyOutputRevision(projectId),
           recordedRevision: (projectId: string, revision: string) => executor.recordedOutput(projectId, revision),
-          revision: (projectId: string, revision: string) => executor.submittedOutput(projectId, revision),
+          revision: (projectId: string, revision: string, purpose?: ProjectOutputReadPurpose) => executor.submittedOutput(projectId, revision, purpose),
         },
         workingOutputFiles: (projectId: string, attemptId: string) =>
           executor.workingOutputFiles(projectId, attemptId),

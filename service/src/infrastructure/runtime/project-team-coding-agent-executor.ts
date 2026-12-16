@@ -14,6 +14,7 @@ import {
   executionFailureOf,
   ManagerSessionPreparationError,
   type ProjectGitWorkspacePort,
+  type ProjectOutputReadPurpose,
 } from "../../ports/index.js";
 
 import {
@@ -1888,8 +1889,8 @@ export class ProjectTeamCodingAgentExecutor
   }
 
   /** Resolve a submitted output revision within this project’s verified store. */
-  submittedOutput(projectId: string, revision: string) {
-    return this.#workspace(projectId).submittedOutput(revision);
+  submittedOutput(projectId: string, revision: string, purpose?: ProjectOutputReadPurpose) {
+    return this.#workspace(projectId).submittedOutput(revision, purpose);
   }
 
   /** Read an output manifest by project and revision without recapturing file bodies. */

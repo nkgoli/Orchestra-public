@@ -287,11 +287,11 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   const custody = new FakeProjectOutputCustody();
   const outputs = new ProjectOutputService({ events, clock, ids, digest, custody,
     readTask: async (_tenant, _project, id) => tasks.find(task => task.id === id) });
-  const service = () => new ArtifactReviewService({ events, tenantId, clock, ids, digest, outputs, manifests: custody,
+  const service = (overrides = {}) => new ArtifactReviewService({ events, tenantId, clock, ids, digest, outputs, manifests: custody,
     tasks: async () => tasks, manualReviewIds: async () => new Set(["task:manual"]), readFile: async (_, root, source) => {
       reads.push(source.path);
       return { content: contents.get(root)[source.path], mediaType: "image/png" };
-    } });
+    }, ...overrides });
   const commitTask = (id, expectedVersion) => events.append({ expectedVersion, idempotencyKey: id + expectedVersion,
     idempotencyFingerprint: digest(id + expectedVersion), event: { id: "event-" + ids.nextId(),
       schema: "orchestra.workItem.created.v1", tenantId, projectId, aggregateType: "workItem", aggregateId: id,
@@ -375,6 +375,27 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   const edited = (await library()).assets[0];
   assert.equal(edited.revisions[3].workItemId, "task:edit", "an exact revision pin survives a generated filename change");
   assert.equal(edited.approvedRevision, 1);
+  // An oversized earlier receipt must not suppress later deliveries or create an unverified asset.
+  const oversized = await seed("large", { "large.png": Buffer.from("large") });
+  const later = await seed("later", { "later.png": Buffer.from("later") });
+  const skipped = [];
+  const limited = service({
+    outputs: { async read(tenant, project, ref) {
+      if (ref.workItemId === oversized.id) throw new Error("PROJECT_OUTPUT_REVISION_BYTE_LIMIT");
+      return outputs.read(tenant, project, ref);
+    } },
+    onOutputLimit: async (...args) => { skipped.push(args); },
+  });
+  await limited.syncOutputs(projectId);
+  assert.deepEqual(skipped, [[projectId, oversized.id, "PROJECT_OUTPUT_REVISION_BYTE_LIMIT"]]);
+  const registered = (await library()).assets.flatMap(asset => asset.revisions.map(revision => revision.workItemId));
+  assert.ok(registered.includes(later.id));
+  assert.ok(!registered.includes(oversized.id));
+  await sync();
+  assert.ok((await library()).assets.some(asset => asset.revisions[0].workItemId === oversized.id),
+    "the skipped receipt is still eligible after the limit changes");
+  await assert.rejects(service({ outputs: { async read() { throw new Error("CUSTODY_UNAVAILABLE"); } } }).syncOutputs(projectId),
+    /CUSTODY_UNAVAILABLE/u, "unexpected failures remain visible");
   const history = await events.loadAggregate({ tenantId, aggregateType: "project_artifact_review", aggregateId: projectId });
   // Service attribution is permitted only for registration. No receipt grants service approval authority.
   const tampered = { loadAggregate: async () => history.map((event, i) => i === 3 ? { ...event, actor: history[0].actor } : event) };

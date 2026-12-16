@@ -21,8 +21,8 @@ export class FakeProjectOutputCustody {
   }
 
   /** Require a valid digest prefix resolving to exactly one project output, then return it detached. */
-  async revision(projectId, revision) {
-    this.#observe("revision", { projectId, revision });
+  async revision(projectId, revision, purpose = "files") {
+    this.#observe("revision", { projectId, revision, purpose });
     if (typeof revision !== "string" || !/^(?:[a-f0-9]{32}|[a-f0-9]{64})$/u.test(revision)) throw new Error("PROJECT_OUTPUT_REVIEW_REVISION_UNAVAILABLE");
     const matches = [...this.#revisions.entries()].filter(([key]) => key.startsWith(`${projectId}:${revision}`));
     if (matches.length !== 1) throw new Error("PROJECT_OUTPUT_REVIEW_REVISION_UNAVAILABLE");

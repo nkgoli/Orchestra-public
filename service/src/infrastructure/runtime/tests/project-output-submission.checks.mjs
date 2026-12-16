@@ -2,8 +2,9 @@
 
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { chmod, mkdtemp, open, readFile, readdir, stat, writeFile, realpath, symlink, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, open, readFile, readdir, stat, writeFile, realpath, symlink, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,49 @@ const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]
 
 /** Verify sealing never selects output, submissions remain addressable and recovery preserves prior bytes. */
 export async function verifyContract() {
+  await assertContractCase("PM-122/UI-159: verify large historical Output seals without a writable workspace capture", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-saved-output-"));
+    try {
+      // Reproduce a retained revision from before the current capture limit. Hash the original
+      // framing independently, without allocating an entire revision in the test process.
+      const hash = createHash("sha256");
+      const chunk = Buffer.alloc(1024 * 1024);
+      const icon = Buffer.from("image");
+      const names = ["01.pdf", "02.pdf", "icons/café.png"];
+      for (const name of names) {
+        const header = Buffer.alloc(12);
+        header.writeUInt32BE(Buffer.byteLength(name), 0);
+        header.writeBigUInt64BE(BigInt(name.endsWith(".pdf") ? 32 * chunk.length : icon.length), 4);
+        hash.update(header).update(name);
+        if (name.endsWith(".pdf")) {
+          for (let i = 0; i < 32; i++) hash.update(chunk);
+        } else hash.update(icon);
+      }
+      const revision = hash.digest("hex");
+      const directory = join(root, "project-output", "revisions", revision);
+      await mkdir(join(directory, "icons"), { recursive: true });
+      for (const name of names.slice(0, 2)) {
+        const handle = await open(join(directory, name), "wx");
+        try { await handle.truncate(32 * chunk.length); } finally { await handle.close(); }
+      }
+      await writeFile(join(directory, names[2]), icon);
+      const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW });
+      const saved = await pool.submittedOutput(revision.slice(0, 32));
+      assert.equal(saved.revision, revision);
+      assert.deepEqual(saved.files, names);
+      await assert.rejects(pool.submittedOutput(revision, "snapshot"), /LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT/u);
+      const limited = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+        limits: { value(key) { assert.equal(key, "outputVerificationMegabytes"); return 64; } } });
+      await assert.rejects(limited.submittedOutput(revision), /PROJECT_OUTPUT_REVISION_BYTE_LIMIT/u);
+
+      // A changed uncited companion invalidates even an intact, tiny review image.
+      const companion = await open(join(directory, names[1]), "r+");
+      try { await companion.write(Buffer.from([1]), 0, 1, 32 * chunk.length - 1); } finally { await companion.close(); }
+      await assert.rejects(pool.submittedOutput(revision), /PROJECT_OUTPUT_REVISION_CHANGED/u);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   await assertContractCase("FR-RUNTIME-004/NFR-REL-001/UI-159: concurrent identical manifests retain one immutable file and reject conflicting metadata", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-manifest-publication-"));
     const revision = "a".repeat(64), files = ["shared.csv"], path = join(root, "manifests", `${revision}.json`);

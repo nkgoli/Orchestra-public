@@ -4207,6 +4207,10 @@ export async function startSidecar(
   const artifactReviews = projectOutputs === undefined || outputCustody === undefined ? undefined : new ArtifactReviewService({
     tenantId: TENANT_ID, events, clock: { now }, ids: { nextId: () => randomUUID() },
     outputs: projectOutputs, manifests: outputCustody,
+    onOutputLimit: (projectId, workItemId, reasonCode) => recordDiagnostic(options.diagnostics, {
+      severity: "warning", code: "ARTIFACT_OUTPUT_SYNC_SKIPPED", subsystem: "runtime", stage: "artifacts:register",
+      projectId, workItemId, outcome: "degraded", reasonCode,
+    }),
     manualReviewIds: async projectId => {
       if (!managerJiraCommands) throw new Error("ARTIFACT_REVIEW_SYNC_UNAVAILABLE");
       return new Set((await managerJiraCommands.automatedWorkGroups({ tenantId: TENANT_ID, projectId }))
