@@ -14,7 +14,7 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | Message or symptom | Fix |
 | --- | --- |
 | **Not installed** on an agent's card | Install that agent on this computer, then restart Orchestra. Orchestra uses your installation; it doesn't install agents for you. |
-| **Sign-in required** | Choose **Open sign-in settings**. Reconnect the affected provider in **Settings → Agents**. Select **Resume after sign-in** on the original Task, or in **All agents** if the Manager stopped. Keep credentials out of chat. See [Provider sign-in](concepts/recovery.md#when-a-provider-needs-sign-in). |
+| **Sign-in required** | Choose **Open sign-in settings**. Reconnect the affected provider in **Settings → Agents**. A local Codex or Claude Code Manager reconnects automatically after sign-in here. If the warning remains, check the account and select **Retry now** in **All agents**. For an individual Task, select **Resume after sign-in**. Keep credentials out of chat. See [Provider sign-in](concepts/recovery.md#when-a-provider-needs-sign-in). |
 | "Install GitHub Copilot, sign in with copilot login, then restart Orchestra." | Install the GitHub Copilot CLI, run `copilot login` in a terminal, then restart Orchestra. |
 | "This installed version of the agent has no ACP server. Update the agent, then restart Orchestra." | Update the agent to a version that supports the Agent Client Protocol. |
 | "The selected model is unavailable. Refresh its provider in Settings > Agents." | Select **Refresh** in **Settings → Agents**, then pick an available model with **Change runtime** in Team setup. |

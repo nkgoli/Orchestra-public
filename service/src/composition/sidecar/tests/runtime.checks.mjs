@@ -5351,10 +5351,10 @@ export async function verifyContract() {
 
   // ADR-373: the Agent's turn recovery under failure. A sidecar whose Agent turns the test scripts; each continuation wait is
   // recorded and passes at once unless the test holds it.
-  async function stoppedTurnSidecar(root, decide, { hold = false, prepare } = {}) {
+  async function stoppedTurnSidecar(root, decide, { hold = false, prepare, observeReadiness, codingAgentReadiness, agentSignIn } = {}) {
     const diagnostics = new FakeOperationalDiagnostics();
     const waits = [], held = [], turns = [];
-    const runtime = await startSidecar({ dataRoot: root, diagnostics,
+    const runtime = await startSidecar({ dataRoot: root, diagnostics, codingAgentReadiness, agentSignIn,
       managerTurnContinuationTiming: { now: () => "2026-10-07T10:00:00.000Z", waitUntil: async (deadline) => {
         waits.push(deadline);
         if (!hold) return true;
@@ -5364,7 +5364,7 @@ export async function verifyContract() {
       } },
       workExecutorFactory: async (dependencies) => {
         const base = await fakeAgentBridgeExecutorFactory()(dependencies);
-        return { ...base, managerTurns: { ...(prepare === undefined ? {} : { prepare }),
+        return { ...base, managerTurns: { prepare, observeReadiness,
           async decide(input) { turns.push(structuredClone(input)); return decide(input, turns.length); } } };
       } });
     const base = `http://127.0.0.1:${runtime.port}`;
@@ -5412,6 +5412,66 @@ export async function verifyContract() {
     } finally { database.close(); }
   }
   const stoppedTurnFailure = (cause) => new ExecutionFailureError({ version: 1, cause, stage: "execution", effect: "uncertain", recovery: "none", identity: {} });
+
+  await assertContractCase("PM-124/FR-RUNTIME-009: successful local sign-in rechecks a failed Manager and continues its saved turn once without a readiness edge", { timeout: 30_000 }, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-manager-sign-in-"));
+    const projectId = "login-recheck";
+    let login = false, denyPreparation = false, preparations = 0;
+    let readiness;
+    const snapshot = () => [{ runtimeKind: "codex-cli", displayName: "Codex", state: "available", reason: "authenticated" }];
+    const sidecar = await stoppedTurnSidecar(root, (_input, count) => {
+      if (count === 1) throw stoppedTurnFailure("PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED");
+      return { kind: "conversation", reply: "Continued from the saved check." };
+    }, {
+      codingAgentReadiness: { snapshot, refresh: async () => snapshot() },
+      agentSignIn: { signIn: async kind => { if (kind === "codex-cli") login = true; } },
+      observeReadiness: () => readiness,
+      prepare: async () => {
+        if (login) preparations++;
+        if (denyPreparation) throw new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED");
+        readiness = { state: "ready", observedAt: "2026-10-07T10:00:00.000Z" };
+      },
+    });
+    t.after(async () => { await sidecar.runtime.close(); await rm(root, { recursive: true, force: true }); });
+    const signIn = async kind => {
+      const result = await fetch(`${sidecar.base}/settings/provider-accounts/agents/${kind}/sign-in`,
+        { method: "POST", headers: sidecar.headers, body: "{}" });
+      assert.equal(result.status, 202, await result.clone().text());
+    };
+    const cockpit = async () => (await (await fetch(`${sidecar.base}/client/cockpit?projectId=${projectId}`, { headers: sidecar.headers })).json()).projection;
+    await sidecar.project(projectId);
+    await sidecar.post(projectId, "Finish my check.", "login-recheck-message");
+    await sidecar.seen("MANAGER_TURN_FAILED");
+    assert.equal((await cockpit()).managerCommunication.reasonCode, "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED");
+    await signIn("claude-code-cli");
+    await sidecar.seen("AGENT_SIGN_IN_FINISHED");
+    assert.equal(sidecar.turns.length, 1);
+    denyPreparation = true;
+    await signIn("codex-cli");
+    await sidecar.seen("MANAGER_SIGN_IN_RECOVERY_FAILED");
+    assert.equal(sidecar.turns.length, 1, "a failed recheck must leave the hold intact");
+    assert.equal(pendingTurnFailures(root, projectId).length, 1);
+    denyPreparation = false;
+    await signIn("codex-cli");
+    await sidecar.seen("MANAGER_SIGN_IN_RECHECKED");
+    assert.equal(preparations, 2);
+    assert.deepEqual(sidecar.turns.map(turn => turn.trigger), ["humanMessage", "reconciliation"]);
+    assert.equal(sidecar.turns[1].sourceMessageId, sidecar.turns[0].sourceMessageId);
+    assert.deepEqual(pendingTurnFailures(root, projectId), []);
+    const after = await cockpit();
+    assert.equal(after.managerCommunication?.reasonCode, undefined);
+    assert.equal(after.committed.some(entry => entry.kind === "error"), false);
+    assert.equal(after.committed.filter(entry => entry.body === "Continued from the saved check.").length, 1);
+
+    // A stale conversation can need sign-in even when there is no saved failure to resume.
+    readiness = { state: "failed", reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED", observedAt: "2026-10-07T10:01:00.000Z" };
+    assert.equal((await cockpit()).managerCommunication.reasonCode, readiness.reasonCode);
+    await signIn("codex-cli");
+    await sidecar.seen("MANAGER_SIGN_IN_RECHECKED", 2);
+    assert.equal((await cockpit()).managerCommunication.state, "ready");
+    assert.equal(sidecar.turns.length, 2, "clearing the warning does not create another turn");
+    assert.deepEqual(sidecar.waits, []);
+  });
 
   await assertContractCase("PM-124/FR-RUNTIME-009: a Manager sign-in stop returns only the current continuation slot and never rearms a timer", { timeout: 30_000 }, async (t) => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-login-continuation-"));
@@ -8972,7 +9032,7 @@ export async function verifyContract() {
     }
   });
 
-  for (const completion of ["team", "readiness", "retry", "overlap", "timer"]) {
+  for (const completion of ["team", "readiness", "signIn", "retry", "overlap", "timer"]) {
     await assertContractCase(`P10CREATEACTIVE-01/UI-101/106/PM-124/ADR-373: creation activation survives incomplete ${completion} setup without activating inspection`, { timeout: 20_000 }, async () => {
       const root = await mkdtemp(join(tmpdir(), "orchestra-create-active-"));
       const diagnostics = new FakeOperationalDiagnostics();
@@ -9001,6 +9061,7 @@ export async function verifyContract() {
       const options = { dataRoot: root, diagnostics,
         projectActivationRetryTiming: { now: () => "2026-10-07T10:00:00.000Z",
           waitUntil: (deadline) => { retryWaits.push(deadline); return completion === "timer" ? retryGate.promise : new Promise(() => {}); } },
+        agentSignIn: { signIn: async () => { available = true; } },
         codingAgentReadiness: { snapshot: observations,
           // Returns the current fixture-wide runtime observations.
           async refresh() { return observations(); },
@@ -9062,7 +9123,7 @@ export async function verifyContract() {
         assert.equal((await response.json()).code, expectedCode);
       };
       try {
-        const configured = completion === "readiness" || completion === "retry" || completion === "timer";
+        const configured = ["readiness", "signIn", "retry", "timer"].includes(completion);
         const created = await request("/projects", "POST", { project: { id: "new-project", name: "New Project", organization: "Local",
           environment: "Development", dataClassification: "local", definitionSchemaVersion: 1, team: team(configured, configured) },
           expectedVersion: 1, idempotencyKey: "fresh-create" });
@@ -9080,7 +9141,7 @@ export async function verifyContract() {
         await rejectedInstruction("PROJECT_ACTIVATION_PENDING");
         await read("/projects"); await read("/client/cockpit?projectId=new-project");
         assert.equal(preparationCount, 1, "ordinary reads never retry unchanged failed preparation");
-        if (completion === "retry" || completion === "readiness") {
+        if (["retry", "readiness", "signIn"].includes(completion)) {
           const { projection } = await read("/client/cockpit?projectId=new-project");
           assert.deepEqual([projection.managerCommunication.state, projection.managerCommunication.reasonCode, projection.managerCommunication.retryAt],
             ["failed", "PROJECT_RUNTIME_NOT_AUTHENTICATED", undefined], "sign-in is a user action without a countdown");
@@ -9098,6 +9159,12 @@ export async function verifyContract() {
           if (completion === "overlap") await replace("new-project", team(true, false));
           await replace("new-project", team(true, true));
           blockedPreparation.resolve();
+        } else if (completion === "signIn") {
+          const rechecked = nextDiagnostic("MANAGER_SIGN_IN_RECHECKED");
+          const signIn = await request("/settings/provider-accounts/agents/codex-cli/sign-in", "POST", {});
+          assert.equal(signIn.status, 202, await signIn.clone().text());
+          await rechecked;
+          assert.equal((await read("/client/cockpit?projectId=new-project")).projection.managerCommunication.state, "ready");
         } else if (completion === "readiness") {
           available = true;
           publishReadiness(observations());
@@ -9662,7 +9729,7 @@ export async function verifyContract() {
       assert.equal(held.managerCommunication?.reasonCode, "PROJECT_RUNTIME_NOT_AUTHENTICATED");
       assert.equal(held.managerCommunication.retryAt, undefined);
       const loginNotice = held.committed.find(entry => entry.stableCode === "PROJECT_RUNTIME_NOT_AUTHENTICATED");
-      assert.match(loginNotice?.summary ?? "", /Resume after sign-in/u);
+      assert.match(loginNotice?.summary ?? "", /continue automatically/u);
       assert.doesNotMatch(loginNotice.summary, /Send a follow-up/u);
       assert.equal(managerTurns, 1);
 

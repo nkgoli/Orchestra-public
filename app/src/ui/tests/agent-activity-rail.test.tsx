@@ -1225,6 +1225,14 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
         };
         try {
 
+          const signedOut = { ...projection, agents: projection.agents.map(entry => ({ ...entry,
+            agent: { ...entry.agent, runtimeKind: "codex-cli" as const }, reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED" })) };
+          act(() => root.render(<AgentActivityRail projection={signedOut} bootstrap={bootstrap} projectId="project-1" />));
+          expect(container.textContent).toContain("M1 will continue automatically once connected.");
+          expect(container.textContent).toContain("Retry now");
+          expect(container.textContent).not.toContain("Resume after sign-in");
+          expect(retry).not.toHaveBeenCalled();
+
           act(() => root.render(<AgentActivityRail projection={projection} onChangeAgent={onChangeAgent}
             bootstrap={bootstrap} projectId="project-1" />));
           const actions = container.querySelector(".agent-activity-rail__recovery-actions")!;

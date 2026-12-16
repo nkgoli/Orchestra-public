@@ -33,6 +33,8 @@ export class AgentSignInConflictError extends Error {
 
 export interface AgentSignInServiceDependencies {
   readonly port: AgentSignInPort;
+  /** Enqueue recovery after the connector succeeds and the provider refresh has settled. */
+  readonly onSignedIn?: (runtimeKind: AgentSignInRuntimeKind, account?: AgentSignInAccount) => void;
   /** Runs `callback` after `delayMs`; the returned function cancels it. Injected so tests control time. */
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
   readonly timeoutMs?: number;
@@ -117,6 +119,10 @@ export class AgentSignInService {
       if (!this.#closed) await refresh().catch(() => undefined);
       if (outcome !== "signedIn" && outcome !== "AGENT_SIGN_IN_CANCELLED") this.#failures.set(key, outcome);
       this.#running.delete(key);
+      if (!this.#closed && !controller.signal.aborted && outcome === "signedIn" &&
+          (account === undefined || this.accountState(runtimeKind, account) === "signedIn")) {
+        this.#deps.onSignedIn?.(runtimeKind, account);
+      }
       await this.#record(key, "signIn", outcome);
     });
     this.#running.set(key, { controller, settled });

@@ -54,6 +54,22 @@ export async function verifyContract() {
     );
   });
 
+  await assertContractCase("PM-124: connector sign-in only addresses its local Manager account", () => {
+    const matches = ManagerRuntimeReadinessTransitions.matchesSignIn;
+    const local = { runtimeKind: "codex-cli" };
+    assert.ok(matches(local, "codex-cli"));
+    assert.equal(matches({ ...local, executionBackendId: "remote:one" }, "codex-cli"), false);
+    assert.equal(matches({ ...local, providerProfileId: "custom" }, "codex-cli"), false);
+    const claude = { runtimeKind: "claude-code-cli", billing: { kind: "subscription" } };
+    const api = { ...claude, billing: { kind: "anthropicApi" } };
+    assert.equal(matches(claude, "codex-cli"), false);
+    assert.ok(matches(claude, "claude-code-cli"));
+    assert.equal(matches(claude, "claude-code-cli", "anthropicApi"), false);
+    assert.equal(matches(api, "claude-code-cli"), false);
+    assert.ok(matches(api, "claude-code-cli", "anthropicApi"));
+    assert.equal(matches({ ...claude, billing: { kind: "bedrock" } }, "claude-code-cli"), false);
+  });
+
   await assertContractCase("PM-124: an enrolled remote provider cannot wake the same provider on another machine", () => {
     const local = observation("codex-cli", "loginRequired");
     const localUp = { ...observation("codex-cli", "available"), executionBackendId: "acp-runtime" };

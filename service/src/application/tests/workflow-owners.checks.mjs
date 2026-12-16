@@ -222,6 +222,34 @@ export async function verifyContract() {
     assert.equal(await owner.recover('p'), 1);
     assert.deepEqual(calls, ['source:old']);
   });
+  await assertContractCase('FR-RUNTIME-003/008: signing in resumes only the captured authentication stops on an unpaused Manager', async () => {
+    const auth = { version: 1, stage: 'admission', cause: 'AUTHENTICATION_REQUIRED', effect: 'notStarted', recovery: 'none', identity: {} };
+    const expired = { ...auth, stage: 'execution', effect: 'uncertain', cause: 'PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED' };
+    const cancelled = { ...expired, cause: 'PERSISTENT_BACKEND_USER_CANCELLED' };
+    const hold = (source, failure, sourceId = source) => ({ sourceKind: 'managerTurnFailure', sourceId,
+      managerTurnFailure: { sourceMessageId: source, reasonCode: failure.cause, executionFailure: failure } });
+    const failures = [hold('admission', auth), hold('expired', expired), hold('later', expired), hold('ended', cancelled),
+      hold('spent', { ...auth, budget: { owner: 'reporting', attemptsUsed: 2, maximumAttempts: 2 } }),
+      hold('mixed', auth), hold('mixed', cancelled, 'other')];
+    const selected = new Set(['admission', 'expired', 'ended', 'spent', 'mixed']);
+    const calls = [];
+    let paused = true;
+    const owner = new ManagerTurnOwner({ tenantId: 't', now: () => '2026-09-19T12:00:00Z', cachedPaused: () => paused,
+      execute: async input => { calls.push(input.sourceMessageId); },
+      attention: { pending: async () => failures, pendingManagerTurnFailures: async () =>
+        failures.filter(item => !calls.includes(item.managerTurnFailure.sourceMessageId)).map(item => item.managerTurnFailure) } });
+    assert.equal(await owner.recover('p', false, selected), 0);
+    paused = false;
+    const readiness = owner.recover('p');
+    const signedIn = owner.recover('p', false, selected);
+    const overlap = owner.recover('p', false, selected);
+    assert.equal(await readiness, 0);
+    assert.equal(await signedIn, 2);
+    assert.equal(await overlap, 0, 'overlapping sign-in notifications never duplicate a saved turn');
+    assert.equal(await owner.recover('p', false, selected), 0);
+    assert.deepEqual(calls, ['admission', 'expired']);
+  });
+
   // Recovery joins concurrent scans; only human direction can continue terminal cancellations.
   await assertContractCase('FR-RUNTIME-003/008: recovery honors effect certainty and reporting budgets, including joined human retries', async () => {
     const uncertain = { version: 1, stage: 'transport', cause: 'CONNECTION_LOST', effect: 'uncertain', recovery: 'reconcile', identity: {} };
