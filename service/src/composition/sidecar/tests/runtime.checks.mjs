@@ -5351,7 +5351,7 @@ export async function verifyContract() {
 
   // ADR-373: the Agent's turn recovery under failure. A sidecar whose Agent turns the test scripts; each continuation wait is
   // recorded and passes at once unless the test holds it.
-  async function stoppedTurnSidecar(root, decide, { hold = false, prepare, observeReadiness, codingAgentReadiness, agentSignIn } = {}) {
+  async function stoppedTurnSidecar(root, decide, { hold = false, prepare, observeReadiness, supportsConcurrentSessions, codingAgentReadiness, agentSignIn } = {}) {
     const diagnostics = new FakeOperationalDiagnostics();
     const waits = [], held = [], turns = [];
     const runtime = await startSidecar({ dataRoot: root, diagnostics, codingAgentReadiness, agentSignIn,
@@ -5364,7 +5364,7 @@ export async function verifyContract() {
       } },
       workExecutorFactory: async (dependencies) => {
         const base = await fakeAgentBridgeExecutorFactory()(dependencies);
-        return { ...base, managerTurns: { prepare, observeReadiness,
+        return { ...base, managerTurns: { prepare, observeReadiness, supportsConcurrentSessions,
           async decide(input) { turns.push(structuredClone(input)); return decide(input, turns.length); } } };
       } });
     const base = `http://127.0.0.1:${runtime.port}`;
@@ -5412,6 +5412,50 @@ export async function verifyContract() {
     } finally { database.close(); }
   }
   const stoppedTurnFailure = (cause) => new ExecutionFailureError({ version: 1, cause, stage: "execution", effect: "uncertain", recovery: "none", identity: {} });
+
+  await assertContractCase("PM-124/FR-RUNTIME-009: sign-in history cannot override a reconnected Manager or replay earlier actions", { timeout: 30_000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-login-history-"));
+    const projectId = "login-history";
+    const login = "PROJECT_RUNTIME_NOT_AUTHENTICATED";
+    const ready = { state: "ready", observedAt: "2026-12-16T21:18:50.000Z" };
+    let readiness = ready;
+    const sidecar = await stoppedTurnSidecar(root, (_input, count) => {
+      if (count <= 2) throw new ExecutionFailureError({ version: 1, stage: "execution",
+        cause: count === 1 ? login : "PERSISTENT_BACKEND_COMPACTION_FAILED",
+        effect: "uncertain", recovery: "reconcile", identity: {} });
+      if (count === 3) throw stoppedTurnFailure(login);
+      return { kind: "conversation", reply: "Completed the current request." };
+    }, { supportsConcurrentSessions: true, observeReadiness: () => readiness, prepare: async () => {} });
+    t.after(async () => { await sidecar.runtime.close(); await rm(root, { recursive: true, force: true }); });
+    const cockpit = async () => (await (await fetch(`${sidecar.base}/client/cockpit?projectId=${projectId}`, { headers: sidecar.headers })).json()).projection;
+    await sidecar.project(projectId);
+    await sidecar.post(projectId, "First saved request.", "old-login");
+    await sidecar.seen("MANAGER_TURN_FAILED");
+    await sidecar.post(projectId, "Second saved request.", "old-uncertain");
+    await sidecar.seen("MANAGER_TURN_FAILED", 2);
+    const history = pendingTurnFailures(root, projectId);
+    assert.equal(history.length, 2);
+    const before = await cockpit();
+    assert.equal(before.managerCommunication.state, "ready");
+    assert.doesNotMatch(before.committed.find(entry => entry.stableCode === login).summary, /Sign in|Retry now/u);
+    const checked = await (await sidecar.retry(projectId)).json();
+    assert.deepEqual([checked.status, checked.retried], ["nothingToRetry", 0]);
+    assert.equal(sidecar.turns.length, 2);
+    assert.deepEqual(pendingTurnFailures(root, projectId), history);
+    readiness = { ...ready, state: "failed", reasonCode: login };
+    assert.equal((await cockpit()).managerCommunication.reasonCode, login);
+    assert.equal((await (await sidecar.retry(projectId)).json()).reasonCode, login);
+    readiness = ready;
+    await sidecar.post(projectId, "Current request.", "current-login");
+    await sidecar.seen("MANAGER_TURN_FAILED", 3);
+    assert.equal((await cockpit()).managerCommunication.reasonCode, login);
+    const retried = await (await sidecar.retry(projectId)).json();
+    assert.deepEqual([retried.status, retried.retried], ["completed", 1]);
+    assert.equal(sidecar.turns.length, 4);
+    assert.equal(sidecar.turns[3].sourceMessageId, sidecar.turns[2].sourceMessageId);
+    assert.equal((await cockpit()).managerCommunication.state, "ready");
+    assert.deepEqual(pendingTurnFailures(root, projectId), history);
+  });
 
   await assertContractCase("PM-124/FR-RUNTIME-009: successful local sign-in rechecks a failed Manager and continues its saved turn once without a readiness edge", { timeout: 30_000 }, async (t) => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-manager-sign-in-"));
