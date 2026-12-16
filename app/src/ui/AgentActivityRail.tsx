@@ -99,18 +99,24 @@ export function AgentActivityRail({
   const [interruptingAttemptId, setInterruptingAttemptId] = useState<string>();
   const [interruptFailure, setInterruptFailure] = useState(false);
   const [retryingManager, setRetryingManager] = useState(false);
-  const [managerRetryFailure, setManagerRetryFailure] = useState(false);
-  const [managerRetryResult, setManagerRetryResult] = useState<string>();
+  const [managerRetryResult, setManagerRetryResult] = useState<{
+    kind: "signIn" | "failure" | "status"; message: string;
+  }>();
   const retryRequest = useRef<{ projectId: string; instanceId: string } | undefined>(undefined);
   const retryScope = useRef({ projectId, instanceId: bootstrap?.instanceId });
   retryScope.current = { projectId, instanceId: bootstrap?.instanceId };
   useEffect(() => {
     retryRequest.current = undefined;
     setRetryingManager(false);
-    setManagerRetryFailure(false);
     setManagerRetryResult(undefined);
   }, [projectId, bootstrap?.instanceId]);
   useEffect(() => () => { retryRequest.current = undefined; }, []);
+  // A sign-in result belongs to the current warning. Drop it when the session recovers.
+  useEffect(() => {
+    if (entry?.responsibility === "manager" && entry.status !== "failed") {
+      setManagerRetryResult(previous => previous?.kind === "signIn" ? undefined : previous);
+    }
+  }, [entry?.responsibility, entry?.status]);
   /** Use the supplied control callback or typed HTTP client to interrupt the exact observed attempt, returning whether the command was accepted. */
   const interrupt = useCallback(
 
@@ -153,7 +159,6 @@ export function AgentActivityRail({
     const isCurrent = () => retryRequest.current === request &&
       retryScope.current.projectId === projectId && retryScope.current.instanceId === request.instanceId;
     setRetryingManager(true);
-    setManagerRetryFailure(false);
     setManagerRetryResult(undefined);
     try {
       const { ProjectRegistryClient } = await import(
@@ -161,18 +166,19 @@ export function AgentActivityRail({
       );
       const result = await new ProjectRegistryClient(bootstrap).retryManager(projectId);
       if (!isCurrent()) return;
-      setManagerRetryFailure(result.status === "failed");
-      setManagerRetryResult(result.status === "failed"
-        ? requiresSignIn(result.reasonCode) ? "Sign-in is still required. Check the account under Settings → Agents."
-          : isModelRequestTooLarge(result.reasonCode) ? SIZE_NOTICE
-          : `Agent retry failed${result.reasonCode === undefined ? "." : `: ${result.reasonCode}`}${result.diagnosticId === undefined ? "" : ` · Diagnostic: ${result.diagnosticId}`}`
-        : result.status === "completed" ? "Agent retry finished."
+      if (result.status === "failed" && requiresSignIn(result.reasonCode)) {
+        setManagerRetryResult({ kind: "signIn", message: "Sign-in is still required. Check the account under Settings → Agents." });
+      } else if (result.status === "failed") {
+        setManagerRetryResult({ kind: "failure", message: isModelRequestTooLarge(result.reasonCode) ? SIZE_NOTICE
+          : `Agent retry failed${result.reasonCode === undefined ? "." : `: ${result.reasonCode}`}${result.diagnosticId === undefined ? "" : ` · Diagnostic: ${result.diagnosticId}`}` });
+      } else {
+        setManagerRetryResult({ kind: "status", message: result.status === "completed" ? "Agent retry finished."
           : result.status === "nothingToRetry" ? "No failed Agent turns remain to retry."
-            : "Retry request finished. Check the Agent's activity for its result.");
+            : "Retry request finished. Check the Agent's activity for its result." });
+      }
     } catch {
       if (!isCurrent()) return;
-      setManagerRetryFailure(true);
-      setManagerRetryResult("The retry result could not be confirmed. Check the Agent's activity before trying again.");
+      setManagerRetryResult({ kind: "failure", message: "The retry result could not be confirmed. Check the Agent's activity before trying again." });
     } finally {
       if (isCurrent()) {
         retryRequest.current = undefined;
@@ -307,10 +313,11 @@ export function AgentActivityRail({
         </div>
       </header>
 
-      {!projectSuspended && entry.responsibility === "manager" && (retryingManager || managerRetryResult !== undefined) && (
-        <div className="agent-activity-rail__recovery" role={managerRetryFailure ? "alert" : "status"} aria-live="polite" aria-busy={retryingManager}>
+      {!projectSuspended && entry.responsibility === "manager" && !signIn &&
+        (retryingManager || managerRetryResult && managerRetryResult.kind !== "signIn") && (
+        <div className="agent-activity-rail__recovery" role={managerRetryResult?.kind === "failure" ? "alert" : "status"} aria-live="polite" aria-busy={retryingManager}>
           <span>
-            <strong>{retryingManager ? "Retrying Agent…" : managerRetryResult}</strong>
+            <strong>{retryingManager ? "Retrying Agent…" : managerRetryResult?.message}</strong>
             {retryingManager && <small>{receiptRecovery ? "Checking the previous tool result…"
               : entry.status === "failed" || entry.status === "starting" ? "Connecting to the Agent runtime…"
               : entry.status === "ready" || entry.status === "idle" ? "Waiting for the retry to finish…"
@@ -325,8 +332,9 @@ export function AgentActivityRail({
         {limited.signInRequired && <ProviderSignInButton agentId={entry.agent.id} />}
       </div>}
       {!projectSuspended && !limited && signIn && <div className="agent-activity-rail__recovery" role="alert">
-        <span>{entry.responsibility === "manager" ? managerSignInHint(entry.agent)
-          : `Sign in under Settings → Agents to continue with ${entry.agent.name}.`}</span>
+        <span>{entry.responsibility !== "manager" ? `Sign in under Settings → Agents to continue with ${entry.agent.name}.`
+          : retryingManager ? "Checking the Manager’s connection…"
+          : managerRetryResult && managerRetryResult.kind !== "status" ? managerRetryResult.message : managerSignInHint(entry.agent)}</span>
         <span className="agent-activity-rail__recovery-actions">
           <ProviderSignInButton agentId={entry.agent.id} />
           {entry.responsibility === "manager" && bootstrap && projectId &&

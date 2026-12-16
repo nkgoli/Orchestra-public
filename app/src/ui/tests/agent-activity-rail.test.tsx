@@ -1275,6 +1275,17 @@ it("UI-157/NFR-MNT-001: agent-activity-rail scenario", async () => {
           retry.mockResolvedValueOnce({ retried: 1, status: "completed" });
           await act(async () => { [...container.querySelectorAll("button")].find(b => b.textContent === "Retry Agent")!.click(); });
           expect(container.textContent).toContain("Agent retry finished.");
+
+          act(() => root.render(<AgentActivityRail projection={signedOut} bootstrap={bootstrap} projectId="project-1" />));
+          retry.mockResolvedValueOnce({ retried: 0, status: "failed", reasonCode: "PROJECT_RUNTIME_NOT_AUTHENTICATED" });
+          await act(async () => { [...container.querySelectorAll("button")].find(b => b.textContent === "Retry now")!.click(); });
+          expect(container.querySelectorAll(".agent-activity-rail__recovery")).toHaveLength(1);
+          expect(container.textContent).toContain("Sign-in is still required.");
+          renderRetryState("ready");
+          expect(container.querySelector(".agent-activity-rail__recovery")).toBeNull();
+          expect(container.textContent).not.toContain("Sign-in is still required.");
+          renderRetryState("failed");
+
           retry.mockReturnValueOnce(new Promise<RetryResult>((resolve) => { finishRetry = resolve; }));
           await act(async () => { [...container.querySelectorAll("button")].find(b => b.textContent === "Retry Agent")!.click(); });
           renderRetryState("ready", "project-2");

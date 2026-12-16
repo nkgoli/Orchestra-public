@@ -1,7 +1,16 @@
 /** Serialize each Manager conversation independently so project work cannot delay human conversation. In-memory deduplication supplements durable attention; retry-layer ownership prevents uncertain effects from becoming fresh turns. */
-import type { ManagerAttentionService, ManagerAttentionSourceKind } from "./manager-attention-service.js";
+import type { ManagerAttentionService, ManagerAttentionSourceKind, ManagerTurnFailure } from "./manager-attention-service.js";
 import { MANAGER_DECISION_FEEDBACK_REASON_CODES, requiresProviderSignIn, type ExecutionFailure } from "../ports/index.js";
 import { wakeUpSessionKind } from "../domain/index.js";
+
+/**
+ * Older versions recorded login errors as uncertain effects requiring reconciliation.
+ * They preserve the earlier turn, but cannot be resumed by signing in and say nothing
+ * about the current session. Live readiness reports a current credential refusal.
+ */
+export function isManagerSignInHold(failure: ManagerTurnFailure): boolean {
+  return requiresProviderSignIn(failure.reasonCode) && failure.executionFailure?.recovery !== "reconcile";
+}
 
 /** A terminal cancellation may be continued by human direction after inspecting saved effects; transport loss remains separately reconciled. */
 export function isCancelledManagerTurn(failure: ExecutionFailure | undefined): boolean {
@@ -378,7 +387,8 @@ export class ManagerTurnOwner {
       if (source === undefined) continue;
       const failures = sourceFailures.get(source) ?? [];
       failures.push({ failure: attention.managerTurnFailure?.executionFailure,
-        signedIn: signedInFailures?.has(attention.sourceId) === true && requiresProviderSignIn(attention.managerTurnFailure?.reasonCode),
+        signedIn: signedInFailures?.has(attention.sourceId) === true && attention.managerTurnFailure !== undefined &&
+          isManagerSignInHold(attention.managerTurnFailure),
         resumed: await this.dependencies.resumesPausedFailure?.(projectId, attention.sourceId) ?? false });
       sourceFailures.set(source, failures);
     }

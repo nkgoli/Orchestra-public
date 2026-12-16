@@ -33,7 +33,7 @@ import { readLimitsFile } from "../../infrastructure/index.js";
 import { isHumanSessionIdentity, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
   type LimitsFileReading } from "../../domain/index.js";
 import { ProviderSessionWaits, TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
-  isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
+  isManagerSignInHold, isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
   assertManagerSessionCommand, steeredInputBelongsToTurn } from "../../application/index.js";
 import { HumanAgentInputOwner, ProjectSettlementQueue, SubagentInbox, queuedAgentDecisions, type QueuedAgentDecision } from "../../application/index.js";
 import { TaskCheckoutMaintenance, validateTaskCheckoutMaintenanceGuards, candidateTaskCheckouts, pendingTaskCheckoutReferences } from "../../application/index.js";
@@ -551,10 +551,12 @@ function projectRoomEntries(
             committedAt: failure.failedAt,
             reconcilesProvisionalIds: [],
             stableCode: failure.reasonCode,
-            summary: requiresProviderSignIn(failure.reasonCode)
+            summary: isManagerSignInHold(failure)
               ? `Your message is saved. Sign in for ${project.team.manager?.name ?? "Project Manager"} under Settings → Agents.` +
                 (ManagerRuntimeReadinessTransitions.supportsSignIn(project.team.manager)
                   ? " Orchestra will recheck the account and continue automatically." : " Then select Retry now in All agents.")
+              : requiresProviderSignIn(failure.reasonCode)
+                ? "The Manager lost access during this earlier request. Orchestra kept the message without repeating its actions."
               : failure.continueAt !== undefined
                 ? `${project.team.manager?.name ?? "Project Manager"} stopped before finishing this response. Orchestra continues it on its own shortly (retry ${failure.continuationAttemptsUsed ?? 1}).`
                 : `${project.team.manager?.name ?? "Project Manager"} could not complete this response. Send a follow-up to retry.`,
@@ -3444,7 +3446,7 @@ export async function startSidecar(
       };
     }
     // A ready chat session does not clear a sign-in hold on a background Manager turn.
-    const login = pendingFailures?.findLast(failure => requiresProviderSignIn(failure.reasonCode));
+    const login = pendingFailures?.findLast(isManagerSignInHold);
     if (login && readiness?.state !== "failed") {
       const hold = { state: "failed" as const, observedAt: login.failedAt, reasonCode: login.reasonCode };
       return { ...hold, ...(readiness?.agents === undefined ? {} : {
@@ -8074,8 +8076,17 @@ export async function startSidecar(
       } else if (managerTurns?.prepare !== undefined && project.team.manager !== undefined) {
         await prepareManagerCommunication(projectId, "PROJECT_MANAGER_RUNTIME_NOT_READY");
       }
+      // A healthy connection cannot settle earlier uncertain actions. Keep those
+      // records for reconciliation without reporting them as this retry's result.
+      // A new failure, even on the same source, has its own attention ID.
+      const scope = { tenantId: TENANT_ID, projectId };
+      const retained = new Set((await managerAttention.pendingManagerTurnFailures(scope))
+        .filter(failure => failure.executionFailure?.recovery === "reconcile" && !isTransientManagerTurnFailure(failure.executionFailure))
+        .map(failure => failure.attentionSourceId));
       const retried = await managerTurnOwner.recover(project.id, true);
-      const remaining = await managerAttention.pendingManagerTurnFailures({ tenantId: TENANT_ID, projectId });
+      const remaining = (await managerAttention.pendingManagerTurnFailures(scope))
+        .filter(failure => !retained.has(failure.attentionSourceId));
+      const currentReadiness = managerTurns?.observeReadiness?.(projectId);
       await recordDiagnostic(options.diagnostics, {
         severity: "info",
         code: "MANAGER_FAILURE_EXPLICIT_RETRY_FINISHED",
@@ -8083,8 +8094,11 @@ export async function startSidecar(
         stage: "managerRecovery",
         projectId,
         operationId: `manager-retry:${projectId}`,
-        counters: { pendingAttention: retried },
+        counters: { retried, pendingAttention: remaining.length, retainedReconciliations: retained.size },
       });
+      if (currentReadiness?.state === "failed" && requiresProviderSignIn(currentReadiness.reasonCode)) {
+        return { retried, status: "failed", reasonCode: currentReadiness.reasonCode! };
+      }
       return remaining.length > 0
         ? { retried, status: "failed", reasonCode: remaining[0]!.reasonCode,
           ...(remaining[0]!.executionFailure === undefined ? {} : { failure: remaining[0]!.executionFailure }) }
@@ -8115,7 +8129,7 @@ export async function startSidecar(
         try {
           if (await executionControl.paused(id, manager.id)) return;
           const holds = (await managerAttention.pendingManagerTurnFailures({ tenantId: TENANT_ID, projectId: id }))
-            .filter(failure => requiresProviderSignIn(failure.reasonCode));
+            .filter(isManagerSignInHold);
           const start = projectActivationFailures.get(id);
           const blockedStart = start?.revision === revision && requiresProviderSignIn(start.reasonCode);
           const readiness = managerTurns?.observeReadiness?.(id);
@@ -11627,7 +11641,8 @@ export async function startSidecar(
           const { projection } = await projectSnapshot(projectId, []);
           const failures = await managerAttention.pendingManagerTurnFailures({ tenantId: TENANT_ID, projectId }).catch(() => []);
           const superseded = new Set(supersededManagerTurnFailures(failures));
-          const stopped = failures.filter(failure => !superseded.has(failure));
+          const stopped = failures.filter(failure => !superseded.has(failure) &&
+            (!requiresProviderSignIn(failure.reasonCode) || isManagerSignInHold(failure)));
           const continueAt = stopped.every(failure => failure.continueAt !== undefined)
             ? stopped.map(failure => failure.continueAt!).sort()[0] : undefined;
           // ADR-393: both of the Agent's sessions, and the human's requests waiting for coordination apart from routine wake-ups.
