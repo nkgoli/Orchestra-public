@@ -362,6 +362,7 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     name: identity.name?.slice(0, 160), revision: identity.revision, asOfPosition: source.jira.asOfPosition,
     sourceTruncated: source.truncated || source.jira.truncated,
     ...(source.assetToolMention && { assetToolMention: source.assetToolMention }),
+    ...(source.sceneBrief && { sceneBrief: true }),
     ...(source.journeyMode === undefined ? {} : { journeyMode: source.journeyMode }),
     ...(coordinator ? {} : { coordination: MANAGER_HUMAN_SESSION_OVERVIEW_NOTE }),
     team: { agentId: identity.manager.id, total: agents.length, omitted: Math.max(0, agents.length - profileLimit), subagentProfiles: agents.slice(0, profileLimit) },

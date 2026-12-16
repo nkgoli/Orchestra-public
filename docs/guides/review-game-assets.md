@@ -4,6 +4,16 @@ Select **Assets** in the sidebar or open **Artifacts → Assets** to review imag
 
 Search by asset name, Task title or file path. Choose **Approved versions** to open the exact version you approved, even when a newer draft exists. **Reset filters** returns to the full library.
 
+## Ask for a Blender model
+
+Write the tool and deliverables into your brief. For example, “Create a turtle in Blender. Give me the editable model and a preview. Wait for my approval before putting it in the game.”
+
+You can also ask for a standalone model. With the bundled 3D Creation tool, look for `scene.blend` in **Task Output** and review the exported GLB in **Assets**. The Manager is instructed to carry your tool requirement into related revisions and ask before switching if Blender is unavailable.
+
+For a mixed project, name the parts that need Blender. For example, “Build a Three.js pond game. Create the turtles in Blender. Use code for the ripples and reeds.” The project follows the game workflow. You can inspect the turtles in **Assets** and play the combined result in **Preview**.
+
+If you leave the tools open, the team chooses an approach from your description. You can add or change requirements later in Project Chat. If the team needs to know which parts must use Blender, the Manager can ask you to choose. Independent work can continue while you decide.
+
 ## Play and compare game builds
 
 Open **Preview** to play the most recent eligible private game. Orchestra checks for a submitted static build with a root `index.html`, a passing browser check and no failed required checks. The Task can still be in progress. Preview uses the saved files so ending the agent’s test session leaves the game available. Reopen Preview after restarting Orchestra to restore it. A playtest does not approve assets or publish the project.

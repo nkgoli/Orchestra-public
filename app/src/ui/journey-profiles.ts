@@ -82,7 +82,10 @@ const hints: readonly [JourneyKind, RegExp][] = [
 /** Suggest a route locally while typing. An unrecognized brief keeps the familiar app flow. */
 export function inferJourneyKind(brief: string): JourneyKind {
   let first = Infinity;
-  let kind: JourneyKind = /\b3[ -]?d\b/i.test(brief) ? "model" : "app";
+  // A tool can describe one part of a game, site or video. Suggest a standalone
+  // model for "make a turtle in Blender" only when no deliverable takes priority.
+  let kind: JourneyKind = /\b(?:3[ -]?d|(?:in|with|using|use) blender|blender (?:artifacts?|assets?|models?|scenes?|renders?|files?))\b|\.blend\b/i.test(brief)
+    ? "model" : "app";
   for (const [candidate, pattern] of hints) {
     const index = brief.search(pattern);
     if (index >= 0 && index < first) {

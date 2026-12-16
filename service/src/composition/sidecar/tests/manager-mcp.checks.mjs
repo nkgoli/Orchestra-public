@@ -556,7 +556,7 @@ async function verifyCreationOutput() {
           assert.equal(connectionId, component.connectionId);
           assert.equal(revision, 1);
           for (const term of ["scene_get", "scene_preview", "scene_update", "scene_status", "scene_export",
-            "Three.js", "offline", "notDispatched", "explicit human approval"]) assert.ok(guidance.includes(term), term);
+            "include blend", "scene.blend", "Three.js", "offline", "notDispatched", "explicit human approval"]) assert.ok(guidance.includes(term), term);
           assert.match(guidance, /never switch routes or replay/);
         }
         const result = await post(endpoint("mcp/live/bundled:3d-creation/call"), auth(session), { jsonrpc: "2.0", id: 1, method: "tools/call",

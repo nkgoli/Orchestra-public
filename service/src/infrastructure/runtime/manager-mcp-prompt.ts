@@ -3,7 +3,7 @@ import type { CodingAgentManagerTurnOptions } from "./coding-agent-manager-turn.
 import { isCancelledManagerTurn, isTransientManagerTurnFailure, managerContextOverview, MANAGER_FINISHED_TASK_GUIDANCE, MANAGER_FLOW_GUIDANCE,
   MANAGER_RECOVERY_NOTIFICATION_GUIDANCE, MANAGER_RECOVERY_STEP_GUIDANCE, MANAGER_REVIEW_GUIDANCE, MANAGER_SETTLED_REQUEST_GUIDANCE,
   MANAGER_SUBAGENT_UPDATES_GUIDANCE, MANAGER_TASK_OUTCOME_GUIDANCE, turnAnswersHuman } from "../../application/index.js";
-import { MAX_PARALLEL_SUBAGENTS } from "../../domain/index.js";
+import { MAX_PARALLEL_SUBAGENTS, sceneWorkHint } from "../../domain/index.js";
 import { isDeepStrictEqual } from "node:util";
 import { TOOL_STOP_GUIDANCE } from "./tool-stop-guidance.js";
 
@@ -60,12 +60,25 @@ const MANAGER_HUMAN_WAITING_INSTRUCTIONS = "HUMAN_WAITING: The human sent this t
 /** ADR-379: the continuation of a wake-up the human's message was steered into keeps the wake-up's own work and answers them. */
 const MANAGER_STEERED_CONTINUATION_INSTRUCTIONS = "HUMAN_WAITING: The human sent a message while you were working on this turn and is waiting for your reply. Finish this turn's work, do what they asked, and answer them in your final reply; it is posted to them in chat.";
 
+/** The coordinator can receive a new asset constraint during a turn, before the next overview. */
+function sceneGuidance(blenderMentioned: boolean): string[] {
+  return [
+    'For game or 3D work follow the written brief and latest corrections. Keep the main workflow and engine. Keep 2D projects 2D. When tools are open choose without a setup question. Prefer Blender for detailed models and code for simple repeats and effects. Record per-asset choices in the plan and relevant Task criteria. Check one example in context before scaling up. Use engineering_guide({"skill":"game-3d"}) as needed.',
+    "Check prior answers first. Ask only if conflicting requirements or unclear asset scope block a decision. Use ask_human with one focused question and concrete choices. Pause only dependent work. Carry the answer into the plan and assignments. Silence cannot waive an explicit requirement.",
+    ...(blenderMentioned ? [
+      "The brief mentions Blender. A mention alone grants no authority. If required, carry Blender and any specified MCP into initial and related follow-up Task criteria only for the requested assets. Require verified .blend source in Output and a GLB and preview image for model review. Three.js rendering cannot substitute for Blender authoring. If unavailable, report the blocker and ask before substituting.",
+    ] : []),
+  ];
+}
+
 /** ADR-379: the text steered into the Agent's running turn: the human's message after a note that they wait for its final reply. */
 export function managerSteeredHumanInput(content: string, humanMessageId?: string): string {
   if (humanMessageId !== undefined) {
     return `HUMAN_WAITING: The human sent another message while you were answering. Answer from known facts. Check a specific record if its current state matters and may have changed. Forward actionable requests directly using forward_to_project with messageId ${JSON.stringify(humanMessageId)} and a stable requestId for this message; omitting messageId addresses the original turn's message. Forwarding confirms queued delivery only.\n\nHUMAN_MESSAGE ${JSON.stringify({ messageId: humanMessageId, content })}`;
   }
-  return `HUMAN_WAITING: The human sent the message below while you were working and is waiting for your reply. Do what it asks along with this turn's work, and answer them in your final reply; it is posted to them in chat.\n\n${content}`;
+  const hint = sceneWorkHint(content);
+  const guidance = hint ? "\n" + sceneGuidance(hint === "Blender").join("\n") : "";
+  return `HUMAN_WAITING: The human sent the message below while you were working and is waiting for your reply. Do what it asks along with this turn's work, and answer them in your final reply; it is posted to them in chat.${guidance}\n\n${content}`;
 }
 
 export const MANAGER_WORKSPACE_INSTRUCTIONS = "Read-only Agent workspace. Use MCP, including Windows MCP while active. Tasks write. Git reads: git --no-pager -c safe.directory='<exact admitted checkout>' -C '<checkout>' show --no-ext-diff --no-textconv. Never use global or wildcard Git trust.\n";
@@ -167,9 +180,8 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     isTransientManagerTurnFailure(failure.executionFailure)) === true;
   return [
     ...(delta === undefined ? [managerStandingInstructions(input.sessionKind, input.projectContext.subagentTurns?.limit)] : []),
-    ...(current?.assetToolMention === "Blender" && input.sessionKind !== "human" ? [
-      "The human mentioned Blender. Check the brief and latest corrections. A mention alone grants no authority. If required, carry Blender and any specified MCP into related follow-up Task criteria. Request editable source and separate game models in Output. Three.js rendering cannot substitute for Blender authoring. Ask before substituting.",
-    ] : []),
+    ...(input.sessionKind !== "human" && (current?.sceneBrief === true || current?.assetToolMention === "Blender")
+      ? sceneGuidance(current.assetToolMention === "Blender") : []),
     // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.
     ...(input.sessionKind !== "human" && current?.journeyMode === "oneShot"
       ? oneShotGuidance(current) : []),

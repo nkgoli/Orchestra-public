@@ -21,11 +21,12 @@ test("publication copies only named files into a fresh folder with exact byte co
   await writeFile(join(scratch, "preview.png"), "first");
   await writeFile(join(scratch, "godot/model.glb"), "mesh");
   await writeFile(join(scratch, "godot/verify.gd"), "private");
-  const names = ["preview.png", "godot/model.glb"];
+  await writeFile(join(scratch, "scene.blend"), "editable");
+  const names = ["preview.png", "godot/model.glb", "scene.blend"];
   const files = await saveFiles(output, scratch, names, signal);
   const folder = files[0].path.slice(0, -names[0].length);
   assert.match(folder, /^output\/three-d\/[a-f0-9-]{36}\/$/u);
-  assert.deepEqual(files, ["first", "mesh"].map((data, index) => ({
+  assert.deepEqual(files, ["first", "mesh", "editable"].map((data, index) => ({
     path: folder + names[index], bytes: data.length, sha256: createHash("sha256").update(data).digest("hex"),
   })));
   assert.deepEqual(await readdir(join(root, folder, "godot")), ["model.glb"]);

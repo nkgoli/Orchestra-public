@@ -393,7 +393,8 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     beginJourney("p1");
     const input = setup(flowOf(), { onProjectChat: vi.fn() });
     await render(input);
-    type(container.querySelector("textarea")!, "Make a game about climbing a mountain.");
+    const brief = "Make a game about climbing a mountain. Use Blender for the climber and Three.js for motion.";
+    type(container.querySelector("textarea")!, brief);
     act(() => container.querySelector<HTMLInputElement>('input[aria-label="One shot"]')!.click());
     const send = vi.mocked(input.commands.sendMessage);
     send.mockResolvedValueOnce(false);
@@ -405,6 +406,7 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1]?.[2]).toEqual({ journeyMode: "oneShot", journeyKind: "game" });
     const words = send.mock.calls[1]![0];
+    expect(words.startsWith(brief)).toBe(true);
     for (const phrase of ["mountain", "mind map", "gameplay", "Phase 0", "Play through", "private", "without asking for routine reviews", "without explicit approval"]) expect(words).toContain(phrase);
     expect(readJourney("p1")).toMatchObject({ mode: "oneShot", projectKind: "game" });
     const saved = { ...setup(flowOf({ mindMaps: 1, designs: 1, screens: 1 })), commands: input.commands, onProjectChat: input.onProjectChat };

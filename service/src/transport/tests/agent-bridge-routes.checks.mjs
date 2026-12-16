@@ -2864,6 +2864,7 @@ export async function verifyReadInPlaceSourceContract() {
         security: /authorization/u, performance: /baseline/u, formatting: /changed files/u,
         "typescript-javascript": /tsconfig/u, python: /pytest/u, rust: /cargo clippy/u,
         go: /go vet/u, java: /Gradle check/u, csharp: /dotnet test/u,
+        "game-3d": /authoring requirements.*Blender.*Three\.js.*orchestraReview.*gameplay distance.*frame time.*browser check/su,
       };
       assert.deepEqual(catalog.json().skills.map(({ id }) => id), Object.keys(topics));
       for (const entry of catalog.json().skills) {

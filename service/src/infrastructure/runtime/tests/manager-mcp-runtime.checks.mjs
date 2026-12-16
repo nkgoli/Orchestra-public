@@ -195,14 +195,29 @@ export async function verifyContract() {
   });
 
   await assertContractCase("PM-124: asset authoring reminders follow project context through fresh turns and unchanged wake-ups", () => {
-    const context = JSON.stringify({ assetToolMention: "Blender" });
+    const context = JSON.stringify(managerContextOverview({
+      jira: { items: [], asOfPosition: "42", truncated: false }, journeyMode: "oneShot",
+      assetToolMention: "Blender", sceneBrief: true,
+    }, { projectId: "mixed", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] }));
     const base = { sessionKind: "project", sourceMessageId: "handoff:feedback", trigger: "projectHandoff",
       conversation: [], projectContext: {}, preparedMcpOverview: context };
     for (const input of [base, { ...base, trigger: "requestSettled", previousMcpOverview: context }]) {
       assert.match(managerMcpPrompt(input), /If required, carry Blender.*follow-up Task criteria.*Three.js rendering cannot substitute for Blender authoring/u);
-      assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: "{}" }), /carry Blender/u);
-      assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /carry Blender/u);
+      assert.match(managerMcpPrompt(input), /Keep 2D projects 2D.*Task criteria.*one example in context.*game-3d/u);
+      assert.match(managerMcpPrompt(input), /latest corrections.*mention alone grants no authority.*only for the requested assets.*verified \.blend source.*ask before substituting/su);
+      assert.match(managerMcpPrompt(input), /prior answers.*unclear asset scope.*ask_human.*concrete choices.*only dependent work.*plan and assignments/u);
+      assert.match(managerMcpPrompt(input), /One shot is active.*continue automatically/u);
+      const automatic = managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify({ sceneBrief: true }) });
+      assert.match(automatic, /without a setup question.*game-3d/u);
+      assert.doesNotMatch(automatic, /carry Blender|verified \.blend source/u);
+      assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: "{}" }), /carry Blender|game-3d/u);
+      assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /carry Blender|game-3d/u);
     }
+    const correction = "Keep the Three.js game. Only the turtle needs Blender.";
+    const steered = managerSteeredHumanInput(correction);
+    assert.match(steered, /Keep the main workflow and engine.*only for the requested assets.*verified \.blend source/su);
+    assert.ok(steered.endsWith(correction));
+    assert.doesNotMatch(managerSteeredHumanInput(correction, "human-2"), /carry Blender|game-3d/u);
   });
 
   await assertContractCase("UI-157/PM-124: One shot survives feedback and later phases on project turns without changing the overview or approval gates", () => {

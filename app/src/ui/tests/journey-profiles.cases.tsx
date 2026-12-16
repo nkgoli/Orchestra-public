@@ -66,6 +66,9 @@ export async function verifyJourneyProfiles(): Promise<void> {
       ["A video game about running a store", "game"], ["A website about games", "website"],
       ["A short video about research", "video"], ["A 3D model of a game piece", "model"],
       ["An interactive 3D snow globe", "model"], ["A 3D platformer", "game"],
+      ["Create a turtle in Blender", "model"], ["Create Blender artifacts", "model"],
+      ["Use Blender assets in a Three.js game", "game"], ["A website with an animated Blender model", "website"],
+      ["Use Blender to make a video", "video"], ["An app with a 3D model and a dashboard", "app"],
       ["Research the adoption of games", "research"], ["An app for a game studio", "app"], ["A neighborhood library", "app"],
     ] as const) {
       expect(inferJourneyKind(brief)).toBe(kind);
@@ -74,6 +77,19 @@ export async function verifyJourneyProfiles(): Promise<void> {
     }
     for (const input of ["constructor", "__proto__", "Game", [], {}, null]) expect(isJourneyKind(input)).toBe(false);
   }, { before: [], after: [] });
+
+  await assertUICase("Blender can be the deliverable or one part of a game without a tool selection", async () => {
+    const input = props();
+    act(() => root.render(<JourneyScreen {...input} />));
+    type("Create a turtle in Blender.");
+    expect(container.querySelector(".journey-path")?.textContent).toContain("3D preview");
+    const description = "Make a Three.js game. Create only the turtles in Blender.";
+    type(description);
+    expect(container.querySelector(".journey-path")?.textContent).toContain("Playtest");
+    expect(input.onKindChange).not.toHaveBeenCalled();
+    await act(async () => button("Create the mind map").click());
+    expect(input.onAct).toHaveBeenCalledExactlyOnceWith({ mode: "guided", projectKind: "game", description });
+  }, fixtures);
 
   await assertUICase("One shot is explicit and uses the selected path for keyboard submission, retaining a refused draft", async () => {
     const input = props();
