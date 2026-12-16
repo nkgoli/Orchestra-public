@@ -40,7 +40,9 @@ export async function verifyContract() {
     const port = new FakeAgentSignIn();
     const timers = manualSchedule();
     const diagnostics = new FakeOperationalDiagnostics();
-    const service = new AgentSignInService({ port, schedule: timers.schedule, diagnostics });
+    const signedIn = [];
+    const service = new AgentSignInService({ port, schedule: timers.schedule, diagnostics,
+      onSignedIn: (kind, account) => signedIn.push([kind, account, service.status(kind).state]) });
     assert.equal(service.supports("codex-cli"), true);
     assert.equal(service.supports("claude-code-cli"), true);
     assert.equal(service.supports("github-copilot-cli"), false, "Copilot and Muse keep their own sign-in");
@@ -89,6 +91,7 @@ export async function verifyContract() {
     assert.deepEqual(service.status("codex-cli"), { state: "failed", reasonCode: "AGENT_SIGN_IN_EXPIRED" });
     assert.equal(diagnostics.records.at(-1).outcome, "timedOut");
     assert.deepEqual(service.cancel("github-copilot-cli"), { state: "idle" }, "cancelling nothing changes nothing");
+    assert.deepEqual(signedIn, [["codex-cli", undefined, "idle"]], "only a completed sign-in releases recovery after refresh");
   });
 
   await assertContractCase("ADR-419/FR-EXT-004: sign-out waits for the connector, keeps its failure code and shutdown starts nothing", async () => {
@@ -174,7 +177,9 @@ export async function verifyContract() {
     const port = new FakeAgentSignIn({ accountStatuses: ["signedIn", "unreadable", "signedOut"] });
     const timers = manualSchedule();
     const diagnostics = new FakeOperationalDiagnostics();
-    const service = new AgentSignInService({ port, schedule: timers.schedule, diagnostics });
+    const signedIn = [];
+    const service = new AgentSignInService({ port, schedule: timers.schedule, diagnostics,
+      onSignedIn: (kind, account) => signedIn.push([kind, account]) });
     assert.equal(service.supportsAccount("claude-code-cli", "anthropicApi"), true);
     assert.equal(service.supportsAccount("codex-cli", "anthropicApi"), false, "only Claude Code has the API account");
     assert.equal(service.supportsAccount("claude-code-cli", "bedrock"), false, "only named accounts exist");
@@ -206,6 +211,7 @@ export async function verifyContract() {
     assert.deepEqual(port.calls.filter(({ operation }) => operation === "signOut"),
       [{ operation: "signOut", runtimeKind: "claude-code-cli", account: "anthropicApi" }]);
     assert.deepEqual(service.status("claude-code-cli"), { state: "idle" }, "the cancelled usual sign-in left no failure");
+    assert.deepEqual(signedIn, [["claude-code-cli", "anthropicApi"]]);
   });
 
   await assertContractCase("ADR-496/UI-157: the Claude Code card carries its API account and the plan windows its account reported", async () => {

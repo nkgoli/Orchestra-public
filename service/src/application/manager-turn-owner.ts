@@ -327,13 +327,16 @@ export class ManagerTurnOwner {
   pending(): readonly Promise<unknown>[] { return [...[...this.#entries.values()].filter(entry => entry.state === "executing" || !this.dependencies.cachedPaused?.(entry.input.projectId)).map(({ settled }) => settled), ...[...this.#recoveries].filter(([projectId]) => !this.dependencies.cachedPaused?.(projectId) || this.executing(projectId)).map(([, run]) => run)]; }
 
   /** Coalesce recovery per project and retain an explicit retry request even when it joins an existing recovery. */
-  recover(projectId: string, explicit = false): Promise<number> {
+  recover(projectId: string, explicit = false, signedInFailures?: ReadonlySet<string>): Promise<number> {
     if (this.dependencies.cachedPaused?.(projectId)) return Promise.resolve(0);
     if (explicit) this.#explicitRecoveries.add(projectId);
     const existing = this.#recoveries.get(projectId);
-    if (existing !== undefined) return existing;
+    // A generic readiness pass may already have skipped these holds. Re-read the
+    // exact saved failures after it settles, never broaden that pass to a human Retry.
+    if (existing !== undefined) return signedInFailures === undefined ? existing
+      : existing.then(() => this.recover(projectId, false, signedInFailures));
     const sessionKinds = this.dependencies.supportsConcurrentSessions === false ? ["project"] as const : ["human", "project"] as const;
-    const run = Promise.all(sessionKinds.map(kind => this.#recover(projectId, kind)))
+    const run = Promise.all(sessionKinds.map(kind => this.#recover(projectId, kind, signedInFailures)))
       .then(counts => counts.reduce((total, count) => total + count, 0));
     const tracked = run.finally(() => {
       if (this.#recoveries.get(projectId) === tracked) {
@@ -346,7 +349,7 @@ export class ManagerTurnOwner {
   }
 
   /** Wait for the queued turns to settle, filter durable failures by effect and budget ownership, then join permitted retries and remember settled sources. */
-  async #recover(projectId: string, sessionKind: "human" | "project"): Promise<number> {
+  async #recover(projectId: string, sessionKind: "human" | "project", signedInFailures?: ReadonlySet<string>): Promise<number> {
     // A readiness transition and an explicit retry must observe the same settled
     // failure, never the transient source plus its replacement attention.
     await Promise.all([...this.#entries.values()].filter(({ input }) => input.projectId === projectId && this.#sessionKind(input) === sessionKind).map(({ settled }) => settled));
@@ -368,25 +371,32 @@ export class ManagerTurnOwner {
     const matching = pending.filter(item => item.managerTurnFailure !== undefined && failureSessionKind(item.managerTurnFailure) === sessionKind);
     const retried = new Set<string>();
     const candidates: string[] = [];
-    const sourceFailures = new Map<string, { failure: ExecutionFailure | undefined; resumed: boolean }[]>();
+    const sourceFailures = new Map<string, { failure: ExecutionFailure | undefined; resumed: boolean; signedIn: boolean }[]>();
     for (const attention of matching) {
       if (attention.sourceKind !== "managerTurnFailure") continue;
       const source = attention.managerTurnFailure?.sourceMessageId;
       if (source === undefined) continue;
       const failures = sourceFailures.get(source) ?? [];
       failures.push({ failure: attention.managerTurnFailure?.executionFailure,
+        signedIn: signedInFailures?.has(attention.sourceId) === true && requiresProviderSignIn(attention.managerTurnFailure?.reasonCode),
         resumed: await this.dependencies.resumesPausedFailure?.(projectId, attention.sourceId) ?? false });
       sourceFailures.set(source, failures);
     }
     for (const [sourceMessageId, failures] of sourceFailures) {
       // A continuation can add a different failure for the same source. An old
       // cancellation must not override any still-pending recovery fence.
-      const blocked = failures.some(({ failure, resumed }) => {
+      const blocked = failures.some(({ failure, resumed, signedIn }) => {
+        // Continue only the exact authentication stops seen at sign-in. Other
+        // failures on the same source still require their own recovery decision.
+        if (signedInFailures !== undefined && !this.#explicitRecoveries.has(projectId)) {
+          if (!signedIn) return true;
+          if (failure === undefined) return false;
+          if (!requiresProviderSignIn(failure.cause) || failure.recovery !== "none" || failure.budget) return true;
+          return failure.effect !== "notStarted" && !(failure.stage === "execution" && failure.effect === "uncertain");
+        }
         const explicit = this.#explicitRecoveries.has(projectId) || resumed &&
           (isCancelledManagerTurn(failure) || failure?.cause === "AGENT_EXECUTION_PAUSED");
         if (failure === undefined) return false;
-        // A mid-turn login failure keeps any existing tool receipts. Only a
-        // human continuation may ask the Manager to proceed from current state.
         if (requiresProviderSignIn(failure.cause) && failure.recovery === "none" && failure.stage === "execution" &&
             failure.effect === "uncertain" && !failure.budget) return !explicit;
         // ADR-373: your Retry also continues a turn a transient cause stopped, from current state and receipts, and

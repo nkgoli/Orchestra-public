@@ -552,7 +552,9 @@ function projectRoomEntries(
             reconcilesProvisionalIds: [],
             stableCode: failure.reasonCode,
             summary: requiresProviderSignIn(failure.reasonCode)
-              ? `Your message is saved. Sign in for ${project.team.manager?.name ?? "Project Manager"} under Settings → Agents, then choose Resume after sign-in in All agents.`
+              ? `Your message is saved. Sign in for ${project.team.manager?.name ?? "Project Manager"} under Settings → Agents.` +
+                (ManagerRuntimeReadinessTransitions.supportsSignIn(project.team.manager)
+                  ? " Orchestra will recheck the account and continue automatically." : " Then select Retry now in All agents.")
               : failure.continueAt !== undefined
                 ? `${project.team.manager?.name ?? "Project Manager"} stopped before finishing this response. Orchestra continues it on its own shortly (retry ${failure.continuationAttemptsUsed ?? 1}).`
                 : `${project.team.manager?.name ?? "Project Manager"} could not complete this response. Send a follow-up to retry.`,
@@ -1641,7 +1643,8 @@ export async function startSidecar(
     (await mcpSettings.load({ tenantId: TENANT_ID, subjectId: SUBJECT_ID, correlationId })).componentProviders?.memory;
   const mcpProjects = new McpProjectBindings(mcpSettings, { tenantId: TENANT_ID, subjectId: SUBJECT_ID }, options.diagnostics);
   const agentSignIn = options.agentSignIn === undefined ? undefined : new AgentSignInService({
-    port: options.agentSignIn, ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }) });
+    port: options.agentSignIn, onSignedIn: (kind, account) => scheduleManagerSignInRecovery(kind, account),
+    ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }) });
   const providerAccounts = new ProviderAccountService({
     ...(options.customModels === undefined ? {} : { customModels: options.customModels }),
     ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
@@ -8092,6 +8095,72 @@ export async function startSidecar(
     }
   };
 
+  // A successful connector login is distinct from a generic readiness refresh. The
+  // provider can already be available while a conversation still holds an auth failure.
+  const signInRecoveries = new Set<Promise<void>>();
+  const scheduleManagerSignInRecovery = (runtimeKind: import("../../ports/index.js").AgentSignInRuntimeKind,
+    account?: import("../../ports/index.js").AgentSignInAccount): void => {
+    if (closing) return;
+    const failed = (error: unknown, projectId?: string) => recordDiagnostic(options.diagnostics, {
+      severity: "warning", code: "MANAGER_SIGN_IN_RECOVERY_FAILED", subsystem: "runtime", stage: "managerSignIn",
+      ...(projectId === undefined ? {} : { projectId }), reasonCode: safeReasonCode(error), outcome: "failed",
+    });
+    const run = loadRegistry().then(async ({ projects }) => {
+      await Promise.all(projects.map(async project => {
+        const { id, revision } = project;
+        const manager = project.team.manager;
+        if (closing || !manager || requestedProjectActivations.get(id) !== revision ||
+            !ManagerRuntimeReadinessTransitions.matchesSignIn(manager, runtimeKind, account)) return;
+        let rechecking = false;
+        try {
+          if (await executionControl.paused(id, manager.id)) return;
+          const holds = (await managerAttention.pendingManagerTurnFailures({ tenantId: TENANT_ID, projectId: id }))
+            .filter(failure => requiresProviderSignIn(failure.reasonCode));
+          const start = projectActivationFailures.get(id);
+          const blockedStart = start?.revision === revision && requiresProviderSignIn(start.reasonCode);
+          const readiness = managerTurns?.observeReadiness?.(id);
+          if (!blockedStart && !holds.length && !requiresProviderSignIn(readiness?.reasonCode)) return;
+          rechecking = true;
+
+          // A sign-in success must still pass admission for this exact Manager. Do not
+          // wait on idle subagents or release a failed session based on a catalog alone.
+          await projectActivationRuns.get(id);
+          if (closing || requestedProjectActivations.get(id) !== revision) return;
+          // The connector can finish before credentials are usable. A port without
+          // Manager preparation must still supply a positive local readiness check.
+          if (!managerTurns?.prepare) {
+            const provider = options.codingAgentReadiness;
+            if (provider?.ensureReady) await provider.ensureReady(runtimeKind);
+            else if (!provider?.snapshot().some(route => route.runtimeKind === runtimeKind &&
+                (route.executionBackendId ?? ACP_RUNTIME_BACKEND_ID) === ACP_RUNTIME_BACKEND_ID && route.state === "available")) {
+              throw new Error("PROJECT_RUNTIME_NOT_AUTHENTICATED");
+            }
+          }
+          if (activatedProjects.get(id) !== revision) {
+            if (!blockedStart) return;
+            await activateProject(id);
+            await projectActivationRuns.get(id);
+          } else {
+            await managerTurns?.prepare?.(id);
+          }
+          const observed = managerTurns?.observeReadiness?.(id);
+          if (observed && observed.state !== "ready") throw new Error(observed.reasonCode ?? "PROJECT_MANAGER_RUNTIME_NOT_READY");
+          if (closing || activatedProjects.get(id) !== revision || await executionControl.paused(id, manager.id) ||
+              (await loadRegistry()).projects.find(p => p.id === id)?.revision !== revision) return;
+          const retried = holds.length === 0 ? 0 : await managerTurnOwner.recover(id, false,
+            new Set(holds.map(failure => failure.attentionSourceId)));
+          await recordDiagnostic(options.diagnostics, { severity: "info", code: "MANAGER_SIGN_IN_RECHECKED",
+            subsystem: "runtime", stage: "managerSignIn", projectId: id, counters: { pendingAttention: holds.length, retried } });
+        } catch (error) {
+          await failed(error, id);
+        } finally {
+          if (rechecking && !closing) projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: id } });
+        }
+      }));
+    }).catch(error => failed(error)).finally(() => { signInRecoveries.delete(run); });
+    signInRecoveries.add(run);
+  };
+
   /** Finish requested preparation and release eligible saved attention for newly ready runtimes, avoiding duplicate source/failure delivery. */
   const recoverManagerAttentionForReadyRuntimes = async (
     routes: readonly ReadyRuntimeRoute[],
@@ -12954,6 +13023,7 @@ export async function startSidecar(
         await agentSignIn?.close();
         unsubscribeCodingAgentReadiness();
         await codingAgentReadinessChangeTail;
+        await Promise.allSettled(signInRecoveries);
         // ADR-382: decisions waiting for a subagent's turn stay in the command journal and apply after the restart.
         subagentInbox.close();
         // Upstream Jira/bridge work may create Manager attention as it settles.

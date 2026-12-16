@@ -28,7 +28,7 @@ If you see **Model request too large**, check whether the latest input itself is
 
 1. Open **Sign-in required** on the Task in **Work**, or use the card in Chat or One shot. If the Manager needs to reconnect, open its entry in **All agents**.
 2. Select **Open sign-in settings**. In **Settings → Agents**, reconnect the affected provider using its sign-in flow. Keep passwords, codes, keys and tokens out of chat.
-3. Return to the Task or the Manager's activity entry and select **Resume after sign-in**. If sign-in is still required, check the account used by that profile before resuming again.
+3. For a local Codex or Claude Code Manager, Orchestra rechecks the matching account after sign-in and continues any work that stopped for that login. Paused projects stay paused. If the warning remains, check the account the Manager uses and select **Retry now** in **All agents**. For an individual Task, return to it and select **Resume after sign-in**.
 
 ## When a Task reaches a usage limit
 
@@ -103,7 +103,7 @@ For routine status questions the Agent starts with the saved overview, including
 | **Retry Agent** | The Agent's entry in the agent activity list, after its turn stopped | Runs the Agent's stopped turn again. |
 | **Resume** and **Resume profile** | A paused Task in **View → Work** | Continues that Task with its saved work. **Resume profile** clears the pause for every Task of that profile. |
 | **Retry** | A failed Task in **View → Work**, or its agent's activity | Retries the same subagent with the Task's saved work. |
-| **Open sign-in settings** and **Resume after sign-in** | **Sign-in required** in **Work**, Chat or One shot, or the Manager’s activity entry | Reconnect the provider, then resume the same work. |
+| **Open sign-in settings** | **Sign-in required** in **Work**, Chat or One shot, or the Manager’s activity entry | Local Codex and Claude Code Managers reconnect automatically after sign-in here. For an individual Task, select **Resume after sign-in**. |
 | **Recovery options** and **Review takeover** | A Task in **View → Work** whose recovery or takeover waits for you | Shows the same choices as its card above the message box. |
 | **Reset and retry** | The Agent's work list in chat; `orchestra reset` in a terminal | Restarts stuck work with fresh subagents: one Task, several Tasks (up to 32) or the whole project. |
 

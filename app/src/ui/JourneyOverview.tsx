@@ -9,7 +9,7 @@ import { providerReset, TaskTime, taskLine, taskStatus } from "./task-execution.
 import { journeyActivity } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
-import { ProviderSignInButton } from "./ProviderSignIn.js";
+import { managerSignInHint, ProviderSignInButton } from "./ProviderSignIn.js";
 import { UsageLimitActions } from "./ChatActionFlyout.js";
 import { JourneyJoke } from "./JourneyJoke.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
@@ -160,7 +160,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const detail = unavailable ? "Showing the last saved update while Orchestra reconnects."
     : resuming ? "Waiting for the project to resume." : paused ? "You can still review saved work."
     : continuing ? "You can give feedback on any stage while work continues."
-    : managerSignIn ? `Sign in under Settings → Agents to continue with ${input.manager?.name ?? "the Manager"}.`
+    : managerSignIn ? managerSignInHint(input.manager)
     : limited ? taskLine(limited)
     : pending?.detail || (waiting ? "Open Chat to see the request." : undefined)
       || (working ? active?.currentActivity?.label : (busy ? input.manager?.name : undefined)

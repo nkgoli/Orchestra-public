@@ -1,6 +1,6 @@
 /** Display the selected agent live stream, exact-attempt interruption and explicit Manager retry. Runtime status, Task state and tool outcomes retain their separate projected meanings. */
 import { isModelRequestTooLarge, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
-import { ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
+import { managerSignInHint, ProviderSignInButton, requiresSignIn } from "./ProviderSignIn.js";
 import { AgentExecutionControls } from "./AgentExecutionControls.js";
 import {
   lazy,
@@ -325,11 +325,12 @@ export function AgentActivityRail({
         {limited.signInRequired && <ProviderSignInButton agentId={entry.agent.id} />}
       </div>}
       {!projectSuspended && !limited && signIn && <div className="agent-activity-rail__recovery" role="alert">
-        <span>Sign in under Settings → Agents to continue with {entry.agent.name}.</span>
+        <span>{entry.responsibility === "manager" ? managerSignInHint(entry.agent)
+          : `Sign in under Settings → Agents to continue with ${entry.agent.name}.`}</span>
         <span className="agent-activity-rail__recovery-actions">
           <ProviderSignInButton agentId={entry.agent.id} />
           {entry.responsibility === "manager" && bootstrap && projectId &&
-            <button type="button" disabled={retryingManager} onClick={() => void retryManager()}>Resume after sign-in</button>}
+            <button type="button" disabled={retryingManager} onClick={() => void retryManager()}>{retryingManager ? "Retrying…" : "Retry now"}</button>}
         </span>
       </div>}
       {!projectSuspended && !limited && !signIn && (tooLarge
