@@ -11,6 +11,7 @@ import {
   deriveWorkItemChannelId,
   latestJourneyMode,
   parseAgentToolFailure,
+  sceneWorkHint,
   subagentProfileId,
   type AgentToolFailure,
   type ChannelMessage,
@@ -297,8 +298,21 @@ const MAX_MANAGER_STATUS_ANSWERS = 16;
 export function projectManagerRoomContext(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string) {
   const channels = latestProjectChannels(events, projectId);
   const roomId = projectRoomChannelId(tenantId, projectId);
-  const journeyMode = latestJourneyMode(channels.find(channel => channel.channelId === roomId)?.messages ?? []);
-  return { statusAnswers: projectManagerStatusAnswers(channels, projectId), ...(journeyMode === undefined ? {} : { journeyMode }) };
+  const messages = channels.find(channel => channel.channelId === roomId)?.messages ?? [];
+  const journeyMode = latestJourneyMode(messages);
+  // Initial turns, retries and wake-ups all read this room, even with memory off.
+  // Keep discovery independent of project type. Mentions never grant tool access.
+  let hint: ReturnType<typeof sceneWorkHint>;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.authorKind !== "human" || message.tombstone !== undefined || !message.body) continue;
+    hint = sceneWorkHint(message.body) ?? hint;
+    if (hint === "Blender") break;
+  }
+  return { statusAnswers: projectManagerStatusAnswers(channels, projectId),
+    ...(journeyMode === undefined ? {} : { journeyMode }),
+    ...(hint && { sceneBrief: true as const }),
+    ...(hint === "Blender" && { assetToolMention: "Blender" as const }) };
 }
 
 /** PM-107: exact prior status/forecast sources for Project Lead replacement continuity. */

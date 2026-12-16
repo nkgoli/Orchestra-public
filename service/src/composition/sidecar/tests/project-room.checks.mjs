@@ -915,6 +915,23 @@ export async function verifyContract() {
     const task = channelEvent({ ...snapshot, channelId: "task-channel", workItemId: "task-1", messages: [start] });
     assert.equal("journeyMode" in context(room(followups), task), false, "Task channels and chat prose cannot select a project mode");
     assert.equal(context(room([start, ...followups])).journeyMode, "oneShot", "the choice survives long chat histories");
+    const model = { ...start, body: "Create a standalone turtle in Blender." };
+    const continued = context(room([model, guided, ...followups]));
+    assert.equal(continued.sceneBrief, true);
+    assert.equal(continued.assetToolMention, "Blender");
+    assert.equal(context(room([{ ...start, journeyKind: "game" }])).sceneBrief, undefined, "only the written brief suggests a guide");
+    const web = context(room([{ ...start, body: "Make a Three.js globe" }]));
+    assert.equal(web.sceneBrief, true);
+    assert.equal(web.assetToolMention, undefined);
+    const mixed = context(room([start, { ...guided, body: "Also create an editable turtle.blend for the game." }, ...followups]));
+    assert.equal(mixed.assetToolMention, "Blender", "later file requirements survive chat trimming");
+    assert.equal(mixed.sceneBrief, true);
+    assert.doesNotMatch(JSON.stringify(mixed), /turtle/u);
+    for (const excluded of [{ ...model, authorKind: "agent", authorId: "agent-m1" }, { ...model, tombstone: {} }]) {
+      assert.equal(context(room([excluded])).sceneBrief, undefined);
+      assert.equal(context(room([excluded])).assetToolMention, undefined);
+    }
+    assert.equal(context(room(followups), channelEvent({ ...snapshot, messages: [model] })).sceneBrief, undefined);
     assert.equal(context(room([start, guided, ...followups]), task).journeyMode, "guided", "the latest project choice wins");
 
     assert.deepEqual(context(channelEvent(snapshot)).statusAnswers, [{

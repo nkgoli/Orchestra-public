@@ -2649,11 +2649,7 @@ export async function startSidecar(
         },
       }),
     });
-    // A scoped mention survives conversation trimming. Carry only the tool name, never old
-    // message text or permissions. The Manager reconciles intent with newer instructions.
-    const blenderMentioned = channel?.messages.some(message => message.authorKind === "human" &&
-      message.tombstone === undefined && /\bblender\b/iu.test(message.body ?? "")) === true;
-    return { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory, blenderMentioned };
+    return { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory };
   };
   const managerActivationFailures = (
     team: Parameters<typeof taskRecoveryStep>[0]["team"],
@@ -2789,7 +2785,7 @@ export async function startSidecar(
     const hierarchyRead = settled(managerJiraCommands?.completedHierarchyContext({ tenantId: TENANT_ID, projectId }) ??
       Promise.resolve({ projectPlans: [], reviewGroups: [] }));
     const repositoryRead = settled(promptOnly ? Promise.resolve(undefined) : managerRepository(projectId));
-    const { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory, blenderMentioned } =
+    const { project, page, requirementSets, planVersions, jira, jiraSources, projectMemory } =
       await projectKnowledgeContext(projectId, retrieval, readerId, true);
     const attention = projectManagerAttention(page.events);
     const materialUpdates: readonly ManagerConsultantUpdate[] =
@@ -2807,7 +2803,6 @@ export async function startSidecar(
       reviewGroups, outputs: projectOutputContext });
     return {
       truncated,
-      ...(blenderMentioned && { assetToolMention: "Blender" as const }),
       ...(promptOnly ? { deferredSections: ["outputs", "repository"] as const } : {}),
       jira,
       ...(repository === undefined ? {} : { projectRepository: repository }),
@@ -4274,7 +4269,7 @@ export async function startSidecar(
       digest: (preimage) => createHash("sha256").update(preimage, "utf8").digest("hex"),
     });
     const { findingsSources: _previousSources, reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
-      visualDirection: _previousDirection, takenOver: _previousTakeover,
+      visualDirection: _previousDirection, sceneBrief: _previousScene, takenOver: _previousTakeover,
       projectChecks: _previousChecks, engineering: _previousEngineering, research: _previousResearch, ...current } = task;
     // ADR-280: read the profile's current human-set instructions on every activation and retry.
     const project = (await loadRegistry()).projects.find(({ id }) => id === task.scope.projectId);
@@ -4348,6 +4343,7 @@ export async function startSidecar(
       ...(diagrams.length === 0 ? {} : { diagrams }),
       ...designContext,
       ...(mayWriteCode && engineering ? { engineering } : {}),
+      ...(mayWriteCode && projectContext.sceneBrief ? { sceneBrief: true as const } : {}),
       ...(!contract?.git || checks === undefined || checks.commands.length === 0 ? {} : { projectChecks: {
         commands: checks.commands.map(({ name, command }) => ({ name, command })), holdMerge: checks.holdMerge } }),
       ...(research === undefined ? {} : { research }),

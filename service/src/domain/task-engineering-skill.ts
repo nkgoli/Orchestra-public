@@ -79,9 +79,23 @@ Read pom.xml or the Gradle build and use the project's existing wrapper with its
     instructions: `Match the target framework, nullable annotations and analyzer settings. Use Task-based async APIs and propagate CancellationToken. Avoid blocking on async work. Dispose resources with using or await using and keep service lifetimes compatible.
 Check global.json, the solution, project files and .editorconfig. Follow the repository's build scripts. Use dotnet build and dotnet test for the affected project and dotnet format --verify-no-changes where configured. Use the existing restore state when network access is out of scope.`,
   },
+  "game-3d": {
+    description: "Create standalone 3D assets or integrate them into games and mixed projects.",
+    instructions: `Keep the project's engine, approvals and per-asset authoring requirements. Check mcp_connections and tool schemas. Clarify blocking conflicts before substituting.
+Reuse eligible assets. When unspecified prefer Blender for detailed shapes and code for simple repeats or effects. For Blender assets verify the .blend source. Inspect scale, materials and silhouette from multiple angles. For standalone work stop at the requested outputs.
+For integration load the exact eligible export (GLB for web). In Three.js, share geometry and materials, instance repeats and animate by elapsed time. Name meshes consistently. Mark static meshes for Assets with userData.orchestraReview = true.
+Check one example in context before scaling up. For games test at gameplay distance and close up. Measure frame time and draw calls. For web Output cite output/index.html and the browser check. Report tools, files and limits.`,
+  },
 };
 
 type EngineeringSkill = keyof typeof GUIDES;
+
+/** Identify a relevant guide from written project or assignment text. This is only
+ * discovery. The agent must read the brief for intent, exclusions and corrections. */
+export function sceneWorkHint(text: string): "Blender" | "scene" | undefined {
+  if (/\bblender\b|\.blend\b/iu.test(text)) return "Blender";
+  return /\b(?:three[. -]?js|webgl|glb|gltf|3[ -]?d|godot|games?|gameplay)\b/iu.test(text) ? "scene" : undefined;
+}
 
 /** Match only the built-in names, including when a caller bypasses the MCP schema. */
 export function isEngineeringSkill(value: unknown): value is EngineeringSkill {

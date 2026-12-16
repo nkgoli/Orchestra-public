@@ -6,7 +6,7 @@ import * as z from "zod/v4";
 // A catalog test checks that these schema choices match the service exactly.
 export const engineeringGuideSchema = z.strictObject({
   skill: z.enum(["code-design", "review", "documentation", "architecture", "observability",
-    "testing", "security", "performance", "formatting", "typescript-javascript", "python", "rust", "go", "java", "csharp"]).optional(),
+    "testing", "security", "performance", "formatting", "typescript-javascript", "python", "rust", "go", "java", "csharp", "game-3d"]).optional(),
 });
 
 /** Never follow a redirect with the agent credential or relay an untrusted error body. */

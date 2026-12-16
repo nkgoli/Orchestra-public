@@ -191,6 +191,16 @@ export async function verifyContract() {
         const writing = operation === "work" && policy !== "evidenceOnly";
         assert.equal(prompt.split("ENGINEERING |").length, writing ? 2 : 1);
         assert.equal(prompt.includes("engineering_guide()"), writing);
+        const forScene = context => profile.buildTaskPrompt({ taskContext: { ...task, ...context }, resolvedContext: resolved });
+        assert.doesNotMatch(prompt, /game-3d/u);
+        assert.equal(forScene({ sceneBrief: true }).includes("game-3d"), writing);
+        assert.equal(forScene({ outcomeRef: "Refine this Three.js scene" }).includes("game-3d"), writing);
+        assert.equal(forScene({ outcomeRef: "Create a standalone Blender model" }).includes("verify the .blend source"), writing);
+        const mixed = forScene({ outcomeRef: "Load the Blender turtle in the Three.js game" });
+        assert.equal(mixed.includes("per-asset constraints"), writing);
+        assert.equal(mixed.includes("Raise blocking conflicts with @agent"), writing);
+        assert.doesNotMatch(forScene({ sceneBrief: true, engineering: { ...DEFAULT_ENGINEERING_STANDARDS, enabled: false } }), /game-3d/u);
+        assert.doesNotMatch(standing, /game-3d/u);
         assert.doesNotMatch(standing, /ENGINEERING \|/u);
         assert.ok(prompt.startsWith(`${standing}\nASSIGNED TASK | Work Item ${task.workItemKey}.`), `${make.name} ${operation}/${policy}`);
         assert.doesNotMatch(standing, /TASK-1|task:bounded-outcome|ASSIGNED TASK \|/u, "the standing block names no Task");
