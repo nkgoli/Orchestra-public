@@ -16,6 +16,7 @@ interface Dependencies {
   readonly outputs: Pick<ProjectOutputService, "read">;
   readonly manifests: Pick<ProjectOutputCustodyPort, "recordedRevision">;
   readonly tasks: (projectId: string) => Promise<readonly WorkItemState[]>;
+  readonly onOutputLimit?: (projectId: string, workItemId: string, reasonCode: string) => Promise<void>;
   readonly manualReviewIds?: (projectId: string) => Promise<ReadonlySet<string>>;
   readonly readFile: (projectId: string, root: string, source: ReviewSource) =>
     Promise<{ readonly content: Uint8Array; readonly mediaType: string; readonly studioFiles?: readonly string[] }>;
@@ -124,7 +125,15 @@ export class ArtifactReviewService {
       if (!manifest?.revision.startsWith(revision)) continue;
       const ref = { workItemId: task.id, submissionId: submission.id, outputRevision: manifest.revision };
       // Verify custody once per submission. Read media serially, and never trust the report's digest alone.
-      const output = await this.deps.outputs.read(tenantId, projectId, ref).catch(skipUnavailable);
+      const output = await this.deps.outputs.read(tenantId, projectId, ref).catch(async (error: unknown) => {
+        // A single out-of-budget seal cannot authorize any files or block later deliveries.
+        if (error instanceof Error && ["PROJECT_OUTPUT_REVISION_BYTE_LIMIT", "PROJECT_OUTPUT_REVISION_FILE_LIMIT",
+          "LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT"].includes(error.message)) {
+          await this.deps.onOutputLimit?.(projectId, task.id, error.message);
+          return undefined;
+        }
+        return skipUnavailable(error);
+      });
       if (!output || output.revision !== ref.outputRevision) continue;
       const paths = new Set(output.files);
       const covers = new Set<string>();

@@ -28,8 +28,8 @@ export async function verifyContract() {
     const task = { projectId, id, tenantId: "tenant", lifecycle: "IN_PROGRESS", kind: "implementation", titleRef: "title:Garden",
       executionContract: { action: "work", artifactPolicy: "projectOutput" }, submissions: [submission("1")] };
     const builds = new VerifiedGameBuilds("tenant", async () => [task], {
-      read: async (_tenant, _project, { outputRevision: revision }) => ({
-        root: join(root, revision[0]), revision, files: ["index.html"], canPreview: () => revision[0] !== "4",
+      read: async (_tenant, _project, { outputRevision: revision }, purpose) => ({
+        root: join(root, revision[0]), revision, files: ["index.html"], canPreview: () => purpose === "snapshot" && revision[0] !== "4",
       }),
     });
     const supervisor = new DeliveryPreviewSupervisor({ rootFor: () => undefined, verifiedBuildFor: p => builds.resolve(p) });

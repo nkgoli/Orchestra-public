@@ -8,7 +8,7 @@ You can set limits in three places.
 | --- | --- | --- |
 | **Settings → Token budget** | Project costs and tokens, Task tokens and request limits | At the next turn or execution |
 | **Settings → Limits** | The 28 you're most likely to change | As each row says, usually from the limit's next use |
-| `limits.json` in the Orchestra data folder | The other 99 | When Orchestra starts |
+| `limits.json` in the Orchestra data folder | The other 100 | When Orchestra starts |
 
 Only you can change limits. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
 
@@ -210,6 +210,7 @@ Set these in `limits.json`, using the key in the first column.
 | `promptAttachmentMegabytes` | 100 MiB | 10–2,000 | **All attachments in one prompt.** How much all attachments in one agent prompt may add up to. |
 | `attachmentPreviewMegabytes` | 4 MiB | 1–64 | **Attachment preview size.** The largest image attachment previewed in the conversation. |
 | `outputPreviewMegabytes` | 1 MiB | 1–16 | **Text preview size.** How much of a text file from Output or Attachments a preview shows. |
+| `outputVerificationMegabytes` | 256 MiB | 64–4,096 | **Saved Output verification.** How much data Orchestra can stream to verify one saved Task Output revision. This does not change the size limits for new workspace captures or individual media previews. |
 | `generatedImageMegabytes` | 6 MiB | 1–64 | **Generated image size.** The largest generated image Orchestra accepts. |
 | `browserScreenshotMegabytes` | 4 MiB | 1–64 | **Browser test screenshot size.** The largest screenshot from an agent's browser test that Orchestra keeps for review. |
 | `designImageMegabytes` | 8 MiB | 1–64 | **Design screen image size.** The largest image of one design screen that Orchestra draws and keeps. |

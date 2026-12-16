@@ -1,5 +1,6 @@
 /** Own local Task workspace leases, staged/sealed output and persistent ACP execution. Recovery preserves retained work; bridge outcomes govern turn completion and captured evidence is returned to the application for settlement. */
 import { createHash, randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
 import { taskWorkspacePreparationTiming } from "../../application/index.js";
 import { TaskScratchDirectories } from "./task-scratch-directory.js";
 import { canReopenStaticPreview } from "./review-preview.js";
@@ -25,6 +26,7 @@ import { contextWindowExceeded, providerHistoryInvalid, repeatedTaskRuntimeFailu
 import type {
   ManagedWorkAssignment,
   ManagedWorkExecutionResult,
+  ProjectOutputReadPurpose,
   ManagedWorkExecutorPort,
   ManagedWorkKind,
   ManagedWorkTaskContext,
@@ -720,11 +722,17 @@ export class LocalCodingAgentWorkspacePool {
   }
 
   /** Resolve and verify one submitted output reference, returning its revision root and relative file inventory. */
-  async submittedOutput(revision: string) {
-    const output = requireProjectOutputRevision(await this.#reviewOutputRevision([`artifact:project-output-revision:${revision}`]));
-    const captured = output.captured ?? await this.#verifiedOutputFiles(output);
-    return { revision: output.revision, root: output.path, files: captured.map(({ path }) => path),
-      canPreview: () => canReopenStaticPreview(captured) };
+  async submittedOutput(revision: string, purpose: ProjectOutputReadPurpose = "files") {
+    const output = requireProjectOutputRevision(await this.#locateOutputRevision([`artifact:project-output-revision:${revision}`]));
+    // Selecting a workspace baseline or opening a static game still requires a bounded snapshot.
+    if (purpose === "snapshot") {
+      const captured = await this.#verifiedOutputFiles(output);
+      return { revision: output.revision, root: output.path, files: captured.map(({ path }) => path),
+        canPreview: () => canReopenStaticPreview(captured) };
+    }
+    const files = await verifySubmittedOutput(output,
+      limitAmount(this.#options.limits ?? DEFAULT_ADJUSTABLE_LIMITS, "outputVerificationMegabytes"));
+    return { revision: output.revision, root: output.path, files };
   }
 
   /** Read the saved output manifest by revision without recapturing file contents. */
@@ -1112,8 +1120,14 @@ export class LocalCodingAgentWorkspacePool {
     return join(this.#outputStorePath(), "staging", safeSegment(attemptId));
   }
 
-  /** Resolve only the canonical subject's artifact coordinate within this project's store. */
+  /** Task leases need a bounded snapshot they can materialize. */
   async #reviewOutputRevision(artifactRefs: readonly string[]): Promise<ProjectOutputRevision | null> {
+    const output = await this.#locateOutputRevision(artifactRefs);
+    return output && { ...output, captured: await this.#verifiedOutputFiles(output) };
+  }
+
+  /** Resolve the canonical coordinate only. Callers must verify the seal before returning any files. */
+  async #locateOutputRevision(artifactRefs: readonly string[]): Promise<ProjectOutputRevision | null> {
     const prefix = "artifact:project-output-revision:";
     const refs = [...new Set(artifactRefs.filter((ref) => ref.startsWith(prefix)))];
     if (refs.length === 0) return null;
@@ -1140,8 +1154,7 @@ export class LocalCodingAgentWorkspacePool {
     const revisions = await realpath(this.#revisionsPath());
     const path = await realpath(join(revisions, matches[0]!.name));
     if (relative(revisions, path) !== matches[0]!.name) throw new Error("PROJECT_OUTPUT_REVIEW_BINDING_INVALID");
-    const output = { revision: matches[0]!.name, path };
-    return { ...output, captured: await this.#verifiedOutputFiles(output) };
+    return { revision: matches[0]!.name, path };
   }
 
   /** Replace the attempt’s owned staging directory with a verified baseline or an empty output tree. */
@@ -3236,24 +3249,25 @@ interface CapturedWorkspaceFile {
   readonly bytes: Buffer;
 }
 
-/** Read deliverable files in sorted traversal order, excluding managed/dependency paths and rejecting symlinks; enforce aggregate limits after each read. */
-async function captureWorkspaceFiles(
+interface WorkspaceFileSelection {
+  readonly excludedRootDirectories?: ReadonlySet<string>;
+  /** Exact file paths relative to root. Skip sibling subtrees before reading them. */
+  readonly selectedPaths?: readonly string[];
+}
+
+/** Capture and read-only verification must agree on ordering, exclusions and link rejection. */
+async function visitWorkspaceFiles(
   root: string,
-  options: {
-    readonly excludedRootDirectories?: ReadonlySet<string>;
-    /** Exact file paths relative to root. Skip sibling subtrees before reading them. */
-    readonly selectedPaths?: readonly string[];
-  } = {},
-): Promise<readonly CapturedWorkspaceFile[]> {
-  const files: CapturedWorkspaceFile[] = [];
-  let totalBytes = 0;
+  options: WorkspaceFileSelection,
+  consume: (absolute: string, path: string, metadata: Stats) => Promise<void>,
+): Promise<void> {
   const selected = options.selectedPaths === undefined ? undefined : new Set(options.selectedPaths);
   const ancestors = new Set<string>();
   for (const path of options.selectedPaths ?? []) {
     for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) ancestors.add(path.slice(0, i));
   }
 
-  /** Walk deliverable descendants, accumulating bytes and relative paths while rejecting links and excess capture size. */
+  /** Visit each ordinary deliverable serially in the order used by the seal. */
   async function visit(directory: string): Promise<void> {
     const entries = await readdir(directory, { withFileTypes: true });
     entries.sort((left, right) => left.name.localeCompare(right.name));
@@ -3282,19 +3296,25 @@ async function captureWorkspaceFiles(
         continue;
       }
       if (!metadata.isFile() || (selected && !selected.has(normalized))) continue;
-      if (metadata.size > MAX_WORKSPACE_CAPTURE_BYTES - totalBytes) throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
-      const bytes = await readFile(absolute);
-      totalBytes += bytes.length;
-      if (
-        files.length + 1 > MAX_WORKSPACE_CAPTURE_FILES ||
-        totalBytes > MAX_WORKSPACE_CAPTURE_BYTES
-      ) {
-        throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
-      }
-      files.push({ path: normalized, bytes });
+      await consume(absolute, normalized, metadata);
     }
   }
   await visit(root);
+}
+
+/** Only writable snapshots and explicit static previews need to retain every file in memory. */
+async function captureWorkspaceFiles(root: string, options: WorkspaceFileSelection = {}): Promise<readonly CapturedWorkspaceFile[]> {
+  const files: CapturedWorkspaceFile[] = [];
+  let totalBytes = 0;
+  await visitWorkspaceFiles(root, options, async (absolute, path, metadata) => {
+    if (files.length >= MAX_WORKSPACE_CAPTURE_FILES || metadata.size > MAX_WORKSPACE_CAPTURE_BYTES - totalBytes) {
+      throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
+    }
+    const bytes = await readFile(absolute);
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_WORKSPACE_CAPTURE_BYTES) throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
+    files.push({ path, bytes });
+  });
   return files;
 }
 
@@ -3368,6 +3388,57 @@ async function listWorkspaceFilePathsIfPresent(
   return files;
 }
 
+/** Verify the entire stored seal in traversal order, including uncited companions. Saved
+ * revisions can exceed the current writable snapshot budget. Keep only paths and one buffer. */
+async function verifySubmittedOutput(output: ProjectOutputRevision, byteLimit: number) {
+  const hash = createHash("sha256");
+  const files: string[] = [];
+  const chunk = Buffer.allocUnsafe(256 * 1024);
+  let bytes = 0;
+  try {
+    await visitWorkspaceFiles(output.path, {}, async (absolute, path, admitted) => {
+      if (files.length >= MAX_WORKSPACE_CAPTURE_FILES) throw new Error("PROJECT_OUTPUT_REVISION_FILE_LIMIT");
+      if (admitted.size > byteLimit - bytes) throw new Error("PROJECT_OUTPUT_REVISION_BYTE_LIMIT");
+      const handle = await open(absolute, "r");
+      try {
+        const before = await handle.stat();
+        if (!before.isFile() || before.dev !== admitted.dev || before.ino !== admitted.ino || before.size !== admitted.size) {
+          throw new Error("PROJECT_OUTPUT_REVISION_CHANGED");
+        }
+        const pathBytes = Buffer.from(path, "utf8");
+        hash.update(snapshotHeader(pathBytes.length, before.size)).update(pathBytes);
+        let remaining = before.size;
+        while (remaining > 0) {
+          const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, remaining), null);
+          if (bytesRead === 0) throw new Error("PROJECT_OUTPUT_REVISION_CHANGED");
+          hash.update(chunk.subarray(0, bytesRead));
+          remaining -= bytesRead;
+        }
+        const after = await handle.stat();
+        if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw new Error("PROJECT_OUTPUT_REVISION_CHANGED");
+        bytes += before.size;
+        files.push(path);
+      } finally {
+        await handle.close();
+      }
+    });
+  } catch (error) {
+    if (isMissingPath(error)) throw new Error("PROJECT_OUTPUT_REVISION_MISSING");
+    throw error;
+  }
+  if (!files.length) throw new Error("PROJECT_OUTPUT_REVISION_EMPTY");
+  if (hash.digest("hex") !== output.revision) throw new Error("PROJECT_OUTPUT_REVISION_CHANGED");
+  return files;
+}
+
+/** Shared binary framing for writing and streaming a seal. Path lengths count UTF-8 bytes. */
+function snapshotHeader(pathBytes: number, contentBytes: number): Buffer {
+  const header = Buffer.alloc(12);
+  header.writeUInt32BE(pathBytes, 0);
+  header.writeBigUInt64BE(BigInt(contentBytes), 4);
+  return header;
+}
+
 /** Encode each supplied path and body with fixed-width byte lengths so revision hashing cannot confuse concatenation boundaries. */
 function encodeWorkspaceSnapshot(
   files: readonly CapturedWorkspaceFile[],
@@ -3375,10 +3446,7 @@ function encodeWorkspaceSnapshot(
   const parts: Buffer[] = [];
   for (const file of files) {
     const pathBytes = Buffer.from(file.path, "utf8");
-    const header = Buffer.alloc(12);
-    header.writeUInt32BE(pathBytes.length, 0);
-    header.writeBigUInt64BE(BigInt(file.bytes.length), 4);
-    parts.push(header, pathBytes, file.bytes);
+    parts.push(snapshotHeader(pathBytes.length, file.bytes.length), pathBytes, file.bytes);
   }
   return Buffer.concat(parts);
 }

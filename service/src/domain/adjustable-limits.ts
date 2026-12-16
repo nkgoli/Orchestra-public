@@ -207,6 +207,7 @@ export const ADJUSTABLE_LIMITS = {
   promptAttachmentMegabytes: file("files", "All attachments in one prompt", "How much all attachments in one agent prompt may add up to.", "MiB", "MiB", 100, 10, 2_000),
   attachmentPreviewMegabytes: file("files", "Attachment preview size", "The largest image attachment previewed in the conversation.", "MiB", "MiB", 4, 1, 64),
   outputPreviewMegabytes: file("files", "Text preview size", "How much of a text file from Output or Attachments a preview shows.", "MiB", "MiB", 1, 1, 16),
+  outputVerificationMegabytes: file("files", "Saved Output verification", "How much data Orchestra can stream to verify one saved Task Output revision. This does not change the size limits for new workspace captures or individual media previews.", "MiB", "MiB", 256, 64, 4_096),
   generatedImageMegabytes: file("files", "Generated image size", "The largest generated image Orchestra accepts.", "MiB", "MiB", 6, 1, 64),
   // ADR-350: screenshots from the agents' browser tests, kept for the phase review.
   browserScreenshotMegabytes: file("files", "Browser test screenshot size", "The largest screenshot from an agent's browser test that Orchestra keeps for review.", "MiB", "MiB", 4, 1, 64),

@@ -59,7 +59,7 @@ export class VerifiedGameBuilds {
     for (const build of await this.list(projectId)) {
       if (revision && build.outputRevision !== revision) continue;
       try {
-        const output = await this.outputs.read(this.tenantId, projectId, build);
+        const output = await this.outputs.read(this.tenantId, projectId, build, "snapshot");
         if (output.revision === build.outputRevision && output.canPreview?.()) return { root: output.root, build };
       } catch (error) {
         if (revision || !(error instanceof Error) || !/^PROJECT_OUTPUT_(?:REVISION|REVIEW|SUBMISSION)_/u.test(error.message)) throw error;

@@ -2,7 +2,7 @@
 import { outputRevision, parseProjectOutputPromotion, parseSubmittedOutputReference } from "../domain/index.js";
 import type { ActorRef, JsonObject, ProjectOutputContext, ProjectOutputHead, ProjectOutputPromotion,
   ProjectOutputSubmission, SubmittedOutputReference, WorkItemState } from "../domain/index.js";
-import type { ClockPort, EventStorePort, IdGeneratorPort, ProjectOutputCustodyPort } from "../ports/index.js";
+import type { ClockPort, EventStorePort, IdGeneratorPort, ProjectOutputCustodyPort, ProjectOutputReadPurpose } from "../ports/index.js";
 
 export const PROJECT_OUTPUT_SELECTION_SCHEMA = "orchestra.projectOutput.selected.v1";
 const AGGREGATE = "project_output_selection";
@@ -36,14 +36,14 @@ export class ProjectOutputService {
   }
 
   /** Require an exact Task submission artifact reference before reading the sealed revision from custody. */
-  async read(tenantId: string, projectId: string, reference: SubmittedOutputReference) {
+  async read(tenantId: string, projectId: string, reference: SubmittedOutputReference, purpose: ProjectOutputReadPurpose = "files") {
     reference = parseSubmittedOutputReference(reference);
     const task = await this.#task(tenantId, projectId, reference.workItemId);
     const submission = task.submissions.find(({ id }) => id === reference.submissionId);
     if (submission === undefined || !submission.artifactRefs.some((ref) => matchesRevision(ref, reference.outputRevision))) {
       throw failure("PROJECT_OUTPUT_SUBMISSION_NOT_FOUND", 404);
     }
-    return this.dependencies.custody.revision(projectId, reference.outputRevision);
+    return this.dependencies.custody.revision(projectId, reference.outputRevision, purpose);
   }
 
   /** Build bounded submission metadata from recorded output manifests, marking unavailable file lists without inspecting project source. */
@@ -96,7 +96,7 @@ export class ProjectOutputService {
     if (task.version !== command.expectedTaskVersion || !accepted(task, command.submissionId)) {
       throw failure("PROJECT_OUTPUT_SUBMISSION_NOT_ACCEPTED");
     }
-    await this.read(input.tenantId, input.projectId, command);
+    await this.read(input.tenantId, input.projectId, command, "snapshot");
     const current = await this.head(input.tenantId, input.projectId);
     if (current.version !== command.expectedOutputVersion || current.revision !== command.expectedOutputRevision) {
       throw failure("PROJECT_OUTPUT_PROMOTION_CONFLICT");
