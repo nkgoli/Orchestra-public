@@ -6,7 +6,7 @@
 import { lazy, Suspense, useContext, useId, useRef, useState } from "react";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDesignTemplateEntry, ProjectDesignTemplatesView } from "../core/project-designs.js";
-import type { WorkFlow } from "./flow-steps.js";
+import { pendingDesignProgress, type WorkFlow } from "./flow-steps.js";
 import { JOURNEY_MOODS, type JourneyFeel, type JourneyLook, type JourneyMark, type JourneyMood } from "./project-journey.js";
 import { inferJourneyKind, isScreenProject, journeyProfile, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { SelectionSheet } from "./SelectionSheet.js";
@@ -497,7 +497,7 @@ export function JourneyLaunch({ flow, skipped, agentName, projectKind = "app", o
     : projectKind === "website" ? plural(flow.design.screens, "page", "pages") : plural(flow.design.designs, "design", "designs");
   const rows = [
     ["Mind map", flow.mindmap.mindMaps > 0 ? plural(flow.mindmap.mindMaps, "mind map", "mind maps") : skipped.has("mindmap") ? "Skipped" : "None"],
-    [isScreenProject(projectKind) ? "Design" : stages[1], flow.design.designs > 0 ? designCount : skipped.has("design") ? "Skipped" : "None"],
+    [isScreenProject(projectKind) ? "Design" : stages[1], flow.design.designs > 0 ? pendingDesignProgress(flow.design) ?? designCount : skipped.has("design") ? "Skipped" : "None"],
     [stages[3], flow.plan.phases > 0 ? plural(flow.plan.phases, "phase", "phases") : "Approved"],
   ] as const;
   return <SelectionSheet className="journey-launch" title="Your project is running" closeLabel="Close" onClose={onClose}

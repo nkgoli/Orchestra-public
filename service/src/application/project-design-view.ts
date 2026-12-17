@@ -8,6 +8,43 @@ import type { ManagedWorkTaskContext } from "../ports/index.js";
 
 type DesignWithDocument = ProjectDesignState & { readonly document: NonNullable<ProjectDesignState["document"]> };
 
+// Read only the saved document. A theme, a screen name and empty layout wrappers
+// are often saved together before the artist starts. They have no screen to show.
+function pendingScreens(document: DesignWithDocument["document"]): string[] {
+  const drawsBlock = ({ type, props }: ProjectDesignBlock): boolean => {
+    if (type === "Spacer") return false;
+    if (type === "Component") return document.components?.find(item => item.id === props["use"])?.content.some(drawsBlock) ?? false;
+    if (type === "Stack" || type === "Card" || type === "Grid") {
+      return !!props["image"] || (!!props["gradient"] && props["gradient"] !== "none") || !!props.content?.some(drawsBlock);
+    }
+    return true;
+  };
+  const pending: string[] = [];
+  for (const screen of document.screens) {
+    const ready = document.format === "html" ? drawsHtml(screen.html ?? "", document.css ?? "")
+      : screen.content.some(drawsBlock) || screen.top?.some(drawsBlock) || screen.bottom?.some(drawsBlock);
+    if (!ready) pending.push(screen.id);
+  }
+  return pending;
+}
+
+// The service has already canonicalized the markup. Count text, controls and
+// artwork (including wordless SVG and CSS illustrations), never attribute text.
+function drawsHtml(html: string, css: string): boolean {
+  if (/<(?:img|input|button|select|textarea|meter|progress|path|circle|ellipse|rect|line|polygon|polyline)\b|<svg\b[^>]*\bdata-icon=/u.test(html)) return true;
+  if (html.replace(/<[^>]*>|&(?:nbsp|#0*160|#x0*a0);|[\s\u200b\ufeff]/giu, "")) return true;
+  const paint = /(?:background(?:-image)?|box-shadow|clip-path|content)\s*:/iu;
+  if (/\bstyle="[^"]*(?:background(?:-image)?|box-shadow|clip-path|content)\s*:/iu.test(html)) return true;
+  if (!css || !paint.test(css)) return false;
+  // A shared stylesheet for a finished sibling must not fill an empty, labelled main.
+  const classes = new Set([...html.matchAll(/\bclass="([^"]+)"/gu)].flatMap(match => match[1]!.split(/\s+/u)));
+  for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+    if (!paint.test(rule[2]!)) continue;
+    for (const name of rule[1]!.matchAll(/\.([\w-]+)/gu)) if (classes.has(name[1]!)) return true;
+  }
+  return false;
+}
+
 /** ADR-389: who saved a design, with the subagent's id when one did. */
 function savedBy(state: ProjectDesignState): Pick<ProjectDesignView, "savedBy" | "savedByAgent"> {
   return { savedBy: state.savedBy.kind, ...(state.savedBy.kind === "subagent" ? { savedByAgent: state.savedBy.id } : {}) };
@@ -16,7 +53,9 @@ function savedBy(state: ProjectDesignState): Pick<ProjectDesignView, "savedBy" |
 /** A design as the app draws it and agents read it: its document, revision, and who saved it when. ADR-404: an HTML design's format and stylesheet. */
 export function projectDesignView(state: DesignWithDocument): ProjectDesignView {
   const { document } = state;
+  const pending = pendingScreens(document);
   return JSON.parse(JSON.stringify({
+    ...(pending.length ? { pendingScreens: pending } : {}),
     name: state.name, revision: state.version, title: document.title,
     ...(document.summary === undefined ? {} : { summary: document.summary }),
     ...(document.format === "html" ? { format: "html" } : {}),
@@ -31,7 +70,9 @@ export function projectDesignView(state: DesignWithDocument): ProjectDesignView 
 
 /** One entry of a project's design list: its title, how many screens, its revision, and who saved it when. */
 export function projectDesignSummary(state: DesignWithDocument): ProjectDesignSummary {
+  const pending = pendingScreens(state.document);
   return { name: state.name, title: state.document.title, screens: state.document.screens.length, revision: state.version,
+    ...(pending.length ? { pendingScreens: pending } : {}),
     savedAt: state.savedAt, ...savedBy(state) };
 }
 

@@ -280,7 +280,8 @@ export async function verifyContract() {
     const poster = input("2", "poster.png", "image/png", limitAmount(DEFAULT_ADJUSTABLE_LIMITS, "outputMediaMegabytes") + 1, "2026-09-30T09:08:00.000Z");
     const torn = input("3", "torn.gif", "image/gif", 100, "2026-09-30T09:01:00.000Z");
     const upload = input("4", "uploaded.mp4", "video/mp4", 10, "2026-09-30T09:09:00.000Z");
-    const withMedia = { ...sources, inputs: [...sources.inputs, spec, poster, torn] };
+    const latestMedia = submission("sub-2", "2026-09-30T09:30:00.000Z", ["cover.png", "videos/clip/video.mp4"]);
+    const withMedia = { ...sources, inputs: [...sources.inputs, spec, poster, torn], outputs: { ...outputs, submissions: [latestMedia, outputs.submissions[1]] } };
     const bytes = new Map([[screenshot.attachmentId, new Uint8Array(screenshot.byteLength)], [spec.attachmentId, pdfBytes], [torn.attachmentId, new Uint8Array(50)]]);
     const reads = [];
     const preview = new ProjectArtifactCatalog({
@@ -326,6 +327,15 @@ export async function verifyContract() {
     // A delivered file previews through the Output reader at the Task's latest submission; one it cannot read is not previewed.
     assert.deepEqual((await preview.media(agent, "deliverable:task-7", { path: "cover.png" })).mediaType, "image/png");
     assert.equal(reads.at(-1), "sub-2:cover.png");
+    assert.equal((await preview.media(agent, "deliverable:task-7", { path: "output/cover.png" })).mediaType, "image/png");
+    assert.equal(reads.at(-1), "sub-2:cover.png");
+    // A partial list cannot rule out an actual nested output folder. An exact match also wins.
+    latestMedia.fileCount++;
+    await rejects(preview.media(agent, "deliverable:task-7", { path: "output/cover.png" }), "ARTIFACT_MEDIA_UNAVAILABLE");
+    assert.equal(reads.at(-1), "sub-2:output/cover.png");
+    latestMedia.files.push("output/cover.png");
+    await rejects(preview.media(agent, "deliverable:task-7", { path: "output/cover.png" }), "ARTIFACT_MEDIA_UNAVAILABLE");
+    assert.equal(reads.at(-1), "sub-2:output/cover.png");
     assert.equal((await preview.media(agent, "deliverable:task-7", { path: "videos/clip/video.mp4" })).mediaType, "video/mp4");
     assert.equal(reads.at(-1), "sub-2:videos/clip/video.mp4");
     await rejects(preview.media(agent, "deliverable:task-7", { path: "wrong.png" }), "ARTIFACT_MEDIA_UNAVAILABLE");

@@ -8846,6 +8846,13 @@
           "minimum": 1,
           "maximum": 40
         },
+        "pendingScreens": {
+          "description": "Screens still waiting for content or a referenced Task's Output.",
+          "type": "array",
+          "maxItems": 40,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$" }
+        },
         "revision": {
           "type": "integer",
           "minimum": 1
@@ -8905,6 +8912,11 @@
               "minimum": 0
             },
             "screens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "readyScreens": {
+              "description": "Screens with content across the current design revisions. Older services omit this count.",
               "type": "integer",
               "minimum": 0
             },

@@ -1190,6 +1190,50 @@ export async function verifyDesignWorkspaceContract(): Promise<void> {
     restore();
   }, fixtures);
 
+  await assertUICase("UI-175: empty screens wait for real content and a newer revision replaces the animation in place", async () => {
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:screen", revokeObjectURL: vi.fn() }));
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const screens = bakeryHtmlView().screens.map(screen => ({ ...screen, html: `<main aria-label="${screen.title}"></main>` }));
+    const empty = bakeryHtmlView({ screens, pendingScreens: ["home", "cart"] });
+    const partial = bakeryHtmlView({ revision: 3, screens: [screens[0]!, bakeryHtmlView().screens[1]!], pendingScreens: ["home"] });
+    const complete = bakeryHtmlView({ revision: 5 });
+    const client = new FakeProjectDesigns(new Map([["bakery", empty], ["bakery@1", { ...empty, revision: 1 }]]));
+    client.screenPictures.set("bakery/cart@3", new Blob(["cart"]));
+    client.screenPictures.set("bakery/home@5", new Blob(["home"]));
+    const progress = () => container.querySelector(".design-progress");
+    const image = () => container.querySelector("img[alt]")?.getAttribute("alt");
+    await render(client, [designSummary(empty)]);
+    expect(progress()?.textContent).toContain("Design in progressHome · 0 of 2 screens ready");
+    expect(progress()?.querySelector(".design-progress__line")).not.toBeNull();
+    expect(container.querySelectorAll('[role="tab"][data-pending]')).toHaveLength(2);
+    expect(container.querySelector(".design-workspace__point")).toBeNull();
+    expect([client.screenPictureReads, client.viewLinks]).toEqual([[], []]);
+    client.views.set("bakery", partial);
+    await render(client, [designSummary(partial)]);
+    expect(progress()?.textContent).toContain("1 of 2 screens ready");
+    expect(container.querySelectorAll('[role="tab"][data-pending]')).toHaveLength(1);
+    await press(button("View Cart"));
+    expect([progress(), image()]).toEqual([null, "Cart, as designed"]);
+    await press(tab("Home"));
+    expect(progress()?.getAttribute("data-live")).toBe("true");
+    const layout = bakeryHtmlView({ revision: 4 });
+    client.views.set("bakery", layout);
+    await render(client, [{ ...designSummary(layout), pendingScreens: ["home"] }]);
+    client.views.set("bakery", complete);
+    await render(client, [{ ...designSummary(complete), pendingScreens: ["home"] }]);
+    expect(progress()?.textContent).toContain("1 of 2 screens ready");
+    expect(client.screenPictureReads).toEqual(["bakery/cart@3"]);
+    // When Task Output arrives, even the same design revision must now open.
+    const reads = client.reads.length;
+    await render(client, [designSummary(complete)]);
+    expect(client.reads.length).toBe(reads);
+    expect([progress(), image(), client.screenPictureReads]).toEqual([null, "Home, as designed", ["bakery/cart@3", "bakery/home@5"]]);
+    expect(container.querySelector("[data-pending]")).toBeNull();
+    await choose("History", "1");
+    expect(progress()?.getAttribute("data-live")).toBe("false");
+    expect(progress()?.textContent).toContain("Empty screen in this revision");
+  }, fixtures);
+
   await assertUICase("ADR-404/UI-175: without the isolated view an HTML design shows as the picture Orchestra draws; a view that cannot open or a missing browser says so", async () => {
     vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:screen-1", revokeObjectURL: vi.fn() }));
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

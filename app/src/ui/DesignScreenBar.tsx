@@ -16,6 +16,7 @@ export const DESIGN_SCREEN_LIMITS = { screens: 40, components: 20, title: 80 } a
 
 export interface DesignScreenBarProps {
   readonly screens: readonly ProjectDesignScreen[];
+  readonly pendingScreens?: readonly string[] | undefined;
   readonly activeId: string;
   /** An earlier revision is read only: its screens can be chosen but not changed. */
   readonly editable: boolean;
@@ -47,7 +48,7 @@ interface PartAction {
 }
 
 /** The screens' and components' tabs, the add and actions buttons, and the shown screen's controls. */
-export function DesignScreenBar({ screens, activeId, editable, onSelect, onAdd, onRename, onMove, onDelete, components = [], activeComponentId,
+export function DesignScreenBar({ screens, pendingScreens, activeId, editable, onSelect, onAdd, onRename, onMove, onDelete, components = [], activeComponentId,
   componentUses, onSelectComponent, onRenameComponent, onDeleteComponent, children }: DesignScreenBarProps) {
   const [renaming, setRenaming] = useState<Part & { readonly title: string }>();
   const [menu, setMenu] = useState<Part & { readonly x: number; readonly y: number }>();
@@ -97,6 +98,8 @@ export function DesignScreenBar({ screens, activeId, editable, onSelect, onAdd, 
       }} />
   ) : (
     <button key={`${part.kind}:${part.id}`} type="button" role="tab" aria-selected={selected}
+      data-pending={part.kind === "screen" && pendingScreens?.includes(part.id) || undefined}
+      aria-description={part.kind === "screen" && pendingScreens?.includes(part.id) ? "Awaiting screen content" : undefined}
       className={part.kind === "component" ? "design-workspace__component-tab" : undefined}
       title={editable ? `Double-click to rename. Right-click to ${part.kind === "screen" ? "move or delete" : "delete"}.` : undefined}
       onClick={select}

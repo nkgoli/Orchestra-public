@@ -70,7 +70,7 @@ export function WorkspaceViewTabs({ view, onProgress, onViewChange, onOpenMap, o
         return (
           <button key={tab} type="button" role="tab" id={`${id}-${tab}`} aria-selected={view === tab}
             aria-labelledby={`${id}-${tab}-label`} {...(said.length === 0 ? {} : { "aria-describedby": `${id}-${tab}-state` })}
-            aria-current={state?.status === "current" ? "step" : undefined} data-flow={state?.status}
+            aria-current={state?.status === "current" || (state?.status === "inProgress" && flow?.current === step) ? "step" : undefined} data-flow={state?.status}
             data-tip={said.length === 0 ? ABOUT[tab] : `${LABELS[tab]} · ${said}`}
             tabIndex={tab === tabbable ? 0 : -1} disabled={!enabled(tab)}
             onClick={() => choose(tab)}

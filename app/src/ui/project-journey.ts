@@ -7,7 +7,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { isJourneyKind, type JourneyMode, type JourneyKind } from "./journey-profiles.js";
-import type { WorkFlow } from "./flow-steps.js";
+import { pendingDesignProgress, type WorkFlow } from "./flow-steps.js";
 
 /** Steps the human can skip. */
 export type JourneySkip = "mindmap" | "design" | "screens" | "tree";
@@ -67,6 +67,8 @@ export function journeyStage(flow: WorkFlow, record: Pick<JourneyRecord, "skippe
   if (asked?.step === "pictures" && asked.settled !== true && flow.design.designs > 0) return "addingPictures";
   if (!skipped.has("design")) {
     if (flow.design.designs === 0) return asked?.step === "home" ? "designingHome" : "look";
+    if (flow.design.readyScreens === 0) return "designingHome";
+    if (!skipped.has("screens") && pendingDesignProgress(flow.design)) return "designingScreens";
     if (asked?.step === "home") return asked.settled === true ? "home" : "designingHome";
     if (asked?.step === "screens" && asked.settled !== true) return "designingScreens";
     // A design made without the guide: one screen asks about the rest, more go on to the feature tree.
@@ -102,8 +104,8 @@ export function journeyPath(flow: WorkFlow, record: Pick<JourneyRecord, "skipped
   const mark = (done: boolean, skip: boolean, current: boolean): JourneyMark => done ? "done" : current ? "current" : skip ? "skipped" : "ahead";
   return [
     { label: "Mind map", mark: mark(flow.mindmap.mindMaps > 0, skipped.has("mindmap"), stage === "idea" || stage === "mapping") },
-    { label: "Look", mark: mark(flow.design.designs > 0, skipped.has("design"), stage === "look" || stage === "designingHome") },
-    { label: "Screens", mark: mark(flow.design.screens > 1, skipped.has("design") || skipped.has("screens"),
+    { label: "Look", mark: mark(flow.design.designs > 0 && flow.design.readyScreens !== 0, skipped.has("design"), stage === "look" || stage === "designingHome") },
+    { label: "Screens", mark: mark(flow.design.screens > 1 && !pendingDesignProgress(flow.design), skipped.has("design") || skipped.has("screens"),
       stage === "home" || stage === "designingScreens") },
     { label: "Feature tree", mark: mark(flow.plan.state === "inReview" || flow.plan.state === "accepted", skipped.has("tree"),
       stage === "tree" || stage === "growing" || stage === "review") },

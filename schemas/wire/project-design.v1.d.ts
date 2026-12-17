@@ -115,6 +115,12 @@ export interface ProjectDesignView {
      */
     readonly screens: readonly ProjectDesignScreen[];
     /**
+     * Screen IDs with no content in this revision. Derived for display and never saved as part of the design.
+     *
+     * @maxItems 40
+     */
+    readonly pendingScreens?: readonly Name[];
+    /**
      * ADR-389 stage B: the design's components, which Component blocks place; absent when it has none.
      *
      * @minItems 1

@@ -64,6 +64,15 @@
   color: var(--o-bg);
 }
 .workspace-view-tabs > button[data-flow="done"] .workspace-view-tabs__number { border-color: var(--o-positive); color: var(--o-positive); }
+.workspace-view-tabs > button[data-flow="inProgress"] .workspace-view-tabs__number {
+  border: 2px solid var(--o-accent);
+  border-right-color: transparent;
+}
+.workspace-view-tabs > button[data-flow="inProgress"] .workspace-view-tabs__number::before { content: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-view-tabs > button[data-flow="inProgress"] .workspace-view-tabs__number { animation: design-spin 1s linear infinite; }
+}
+@keyframes design-spin { to { transform: rotate(1turn); } }
 .workspace-view-tabs__icon { display: inline-flex; flex: none; }
 /* A step shows its number beside its name; its icon stands in for the name in a narrow window. */
 .workspace-view-tabs > button:has(.workspace-view-tabs__number) .workspace-view-tabs__icon { display: none; }

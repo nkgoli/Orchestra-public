@@ -14,13 +14,22 @@ export const FLOW_STEPS: readonly FlowStep[] = ["mindmap", "design", "plan", "co
 /** A count with its noun, such as "1 mind map" or "3 screens". */
 const count = (value: number, one: string, many: string): string => `${value} ${value === 1 ? one : many}`;
 
-/** A step as the rail shows it: its line, and whether it is the step in hand, done behind it, or not started. */
-export function flowStepView(flow: WorkFlow, step: FlowStep, continuing = false): { readonly text: string; readonly status: "current" | "done" | "notStarted" } {
+/** A saved design can still be waiting for individual screens while the plan moves ahead. */
+export function pendingDesignProgress({ readyScreens, screens }: WorkFlow["design"]): string | undefined {
+  return readyScreens !== undefined && readyScreens < screens ? `${readyScreens} of ${count(screens, "screen", "screens")} ready` : undefined;
+}
+
+/** A step as the rail shows it, including Design while other stages run in parallel. */
+export function flowStepView(flow: WorkFlow, step: FlowStep, continuing = false): { readonly text: string; readonly status: "current" | "inProgress" | "done" | "notStarted" } {
   const text = step === "mindmap" ? flow.mindmap.mindMaps === 0 ? "Not started" : count(flow.mindmap.mindMaps, "mind map", "mind maps")
     : step === "design" ? flow.design.designs === 0 ? "Not started"
       : `${count(flow.design.designs, "design", "designs")} · ${count(flow.design.screens, "screen", "screens")}`
     : continuing && flow[step].state === "inReview" ? "Continuing automatically"
     : step === "plan" ? planText(flow.plan) : codeText(flow.code);
+  if (step === "design" && flow.design.readyScreens !== undefined && flow.design.screens > 0) {
+    const progress = pendingDesignProgress(flow.design);
+    return progress ? { text: "Design in progress · " + progress, status: "inProgress" } : { text, status: "done" };
+  }
   const at = FLOW_STEPS.indexOf(step), current = FLOW_STEPS.indexOf(flow.current);
   // A step behind the one in hand is done when it holds work; one the project skipped stays not started.
   const holdsWork = step === "mindmap" ? flow.mindmap.mindMaps > 0 : step === "design" ? flow.design.designs > 0

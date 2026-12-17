@@ -549,7 +549,7 @@ export { ProjectDiagramService } from "./project-diagram-service.js";
 export { ResearchRunService, RESEARCH_JOURNAL_PAGE, RESEARCH_RECENT_ENTRIES, researchJournalPageView, researchRunCard, researchRunCards, researchTaskContext, type ResearchCardTask, type ResearchControlAction, type ResearchJournalPage, type ResearchRunAuthority, type ResearchRunScope, type ResearchStepReceipt } from "./research-run-service.js";
 export { RESEARCH_RUN_PAUSED, researchRunGate, withResearchRuns, type ResearchRunGate } from "./research-run-executor.js";
 export { PROJECT_ARTIFACT_GUIDANCE, PROJECT_ARTIFACT_LIMITS, PROJECT_ARTIFACT_MEDIA, PROJECT_ARTIFACT_TYPES, ProjectArtifactCatalog, ProjectArtifactError,
-  citedProjectInputIds, projectArtifactCounts, projectArtifactEntries, projectArtifactInputs, projectArtifactMedia, projectArtifactOverview,
+  citedProjectInputIds, projectArtifactCounts, projectArtifactEntries, projectArtifactInputs, projectArtifactMedia, projectArtifactOverview, projectDesignSummaries, submittedMediaPath,
   projectInputCitations } from "./project-artifact-catalog.js";
 export type { ProjectArtifactCatalogDependencies, ProjectArtifactEntry, ProjectArtifactFilter, ProjectArtifactInput, ProjectArtifactMedia, ProjectArtifactScope,
   ProjectArtifactSources, ProjectArtifactType } from "./project-artifact-catalog.js";

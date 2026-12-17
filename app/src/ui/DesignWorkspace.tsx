@@ -65,6 +65,36 @@ export interface DesignWorkspaceProps {
   readonly obscured?: boolean;
 }
 
+/** Empty revisions have no preview to request. Keep the other screens navigable as they arrive. */
+function DesignProgress({ screen, ready, total, latest, onSelect }: {
+  readonly screen: ProjectDesignScreen;
+  readonly ready: readonly ProjectDesignScreen[];
+  readonly total: number;
+  readonly latest: boolean;
+  readonly onSelect: (id: string) => void;
+}) {
+  const first = ready[0];
+  return (
+    <div className="design-progress" data-live={latest}>
+      <div className="design-progress__body">
+        <svg viewBox="0 0 120 90" width="120" height="90" fill="none" stroke="currentColor" strokeWidth="2.5"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="17" y="13" width="86" height="64" rx="8" fill="var(--o-surface)" />
+          <path d="M17 28h86M26 21h1m5 0h1m5 0h1" />
+          <circle className="design-progress__sun" cx="80" cy="41" r="5" />
+          <path className="design-progress__line" pathLength="100" d="M26 65l23-26 20 24m-7-9 7-6 22 17" />
+        </svg>
+        <div role="status" aria-atomic="true">
+          <h2>{latest ? "Design in progress" : "Empty screen in this revision"}</h2>
+          <p>{screen.title} · {ready.length} of {total} {total === 1 ? "screen" : "screens"} ready</p>
+          {latest && <p>This screen will appear here as soon as it’s ready.</p>}
+        </div>
+        {first && <button type="button" onClick={() => onSelect(first.id)}>View {first.title}</button>}
+      </div>
+    </div>
+  );
+}
+
 /** Design mode for the loaded project; another project starts afresh. */
 export default function DesignWorkspace(props: DesignWorkspaceProps & {
   readonly review?: Pick<ReturnType<typeof import("./CanvasModePanes.js").useDesignConversation>, "review" | "reviewing" | "closeReview">;
@@ -76,6 +106,8 @@ export default function DesignWorkspace(props: DesignWorkspaceProps & {
 interface Opened {
   readonly view: ProjectDesignView;
   readonly latest: boolean;
+  /** Keep this revision's availability while a newer design is loading. */
+  readonly pendingAtOpen: readonly string[];
 }
 
 /** A design's name from its title: lowercase words joined by dashes, unique among the project's designs. ADR-389 stage B: a component's id too. */
@@ -323,7 +355,8 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
       if (controller.signal.aborted) return false;
       const wanted = wantedScreen.current;
       wantedScreen.current = undefined;
-      setOpened({ view, latest: revision === undefined });
+      const listed = revision === undefined ? summaries.find(item => item.name === name && item.revision === view.revision) : undefined;
+      setOpened({ view, latest: revision === undefined, pendingAtOpen: listed?.pendingScreens ?? view.pendingScreens ?? [] });
       setDraft(undefined);
       setScreenId((current) => view.screens.some(({ id }) => id === (wanted ?? current)) ? wanted ?? current : view.screens[0]?.id);
       // A component stays open when the design it belongs to opens again, as after a save; a cited screen opens instead.
@@ -360,7 +393,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
       if (reopened) setNotice({ tone: "status", text: savedBy === "human" ? `Revision ${revision} was saved.` : `${savedBySentence(savedBy)} saved revision ${revision}.` });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newer, draft === undefined]);
+  }, [newer, opened?.view.revision, draft === undefined]);
   // ADR-360 step 2: a design a message cites opens here, on its screen.
   useEffect(() => {
     if (focus === undefined) return;
@@ -377,6 +410,11 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
   // ADR-404: an HTML design shows in the isolated design view and is changed by asking the Agent; it has no canvas tools.
   const html = document?.format === "html";
   const screen = document?.screens.find(({ id }) => id === screenId) ?? document?.screens[0];
+  // Delivery can change which pictures are available without changing the design revision.
+  const listed = opened?.latest && current?.revision === opened.view.revision ? current : undefined;
+  const pending = draft !== undefined ? [] : listed === undefined ? opened?.pendingAtOpen ?? []
+    : listed.pendingScreens ?? opened?.view.pendingScreens ?? [];
+  const waiting = (html || clickThrough) && componentId === undefined && screen !== undefined && pending.includes(screen.id);
   const component = componentId === undefined ? undefined : document?.components?.find(({ id }) => id === componentId);
   // ADR-402: the device the screen is shown on: the one the human chose for this design, else the screen's own.
   const device: DesignPreviewDevice = previewDevice ?? screen?.device ?? "desktop";
@@ -666,6 +704,9 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
           {picker}
           {assetButton}
           <span className="design-workspace__meta" title={opened.view.savedByAgent}>Revision {opened.view.revision}, saved by {by(opened.view.savedBy)}</span>
+          {!waiting && pending.length > 0 && <span className="design-workspace__meta">
+            {document.screens.length - pending.length} of {document.screens.length} {document.screens.length === 1 ? "screen" : "screens"} ready
+          </span>}
           {/* ADR-402: the tools for changing a design appear while editing; Save also stays while edits are unsaved. ADR-404: an HTML
               design is never edited here, so starting another design stays at hand. */}
           {(html || !clickThrough) && newDesign}
@@ -709,7 +750,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
         </div>
         {createForm}
         {/* ADR-402: while Click through is on, the bar only moves between screens; screens and components change while editing. */}
-        <DesignScreenBar screens={document.screens} activeId={screen.id} editable={editable && !clickThrough}
+        <DesignScreenBar screens={document.screens} pendingScreens={pending} activeId={screen.id} editable={editable && !clickThrough}
           onSelect={(id) => showScreen(id)} onAdd={addScreen}
           onRename={(id, title) => editScreen(id, (item) => ({ ...item, title }))} onMove={moveScreen} onDelete={deleteScreen}
           components={clickThrough ? undefined : document.components} activeComponentId={component?.id} componentUses={uses} onSelectComponent={showComponent}
@@ -727,7 +768,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
               {clickThrough && trail.length > 0 && <button type="button" className="design-workspace__back" onClick={back}>Back</button>}
               {/* ADR-404: an HTML design always follows its links in the isolated view; ask the Agent to change it. */}
               {/* ADR-498: point at an element of an HTML screen, then say what to change; the message names it for the Agent. */}
-              {html && editable && screenElements !== undefined && screenImage !== undefined && (
+              {html && !waiting && editable && screenElements !== undefined && screenImage !== undefined && (
                 <button type="button" className="design-workspace__point" aria-pressed={pointing}
                   title={pointing ? "Back to the live design; the element you pointed at stays named in the message box"
                     : "Point at a part of this screen, then say what to change in the message box"}
@@ -779,7 +820,10 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
         )}
         {notice !== undefined && <p className={`design-workspace__notice design-workspace__notice--${notice.tone}`} role={notice.tone}>{notice.text}</p>}
         {/* The isolated view paints over this window, so it hides while Themes or New design is open above it (ADR-484, ADR-485). */}
-        {html ? (
+        {waiting ? (
+          <DesignProgress screen={screen} ready={document.screens.filter(item => !pending.includes(item.id))}
+            total={document.screens.length} latest={opened.latest} onSelect={showScreen} />
+        ) : html ? (
           <DesignHtmlView projectId={projectId} name={opened.view.name} revision={opened.view.revision} screen={screen} device={device}
             {...(viewLink === undefined ? {} : { link: viewLink })} {...(screenImage === undefined ? {} : { image: screenImage })}
             {...(designView === undefined ? {} : { webview: designView })} obscured={obscured || themesOpen || creating !== undefined} dockHidden={dock.hidden}

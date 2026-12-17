@@ -6,6 +6,7 @@ import { journeyProfile, type JourneyKind, type JourneyMode } from "./journey-pr
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { AgentStatusAvatar } from "./AgentStatusAvatar.js";
 import { providerReset, TaskTime, taskLine, taskStatus } from "./task-execution.js";
+import { pendingDesignProgress } from "./flow-steps.js";
 import { journeyActivity } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
@@ -56,6 +57,7 @@ function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput
   const phase = code?.phase;
   const mapped = !!flow?.mindmap.mindMaps;
   const designed = !!flow?.design.designs;
+  const progress = flow && pendingDesignProgress(flow.design);
   const reviewStatus = continuing ? "Continuing" : "In review";
   const status = code?.state === "done" ? "Done" : code?.state === "inReview" ? reviewStatus
     : phase ? "Phase " + phase.position + " of " + phase.of : code?.state === "building" ? "In progress" : "Not started";
@@ -68,7 +70,7 @@ function milestones({ projection: { workHierarchy: work } }: ProjectJourneyInput
     },
     {
       view: "design", label: designLabel, current: flow?.current === "design",
-      available: designed, status: designed ? "Saved" : "Not started", detail: design?.title,
+      available: designed, status: progress ? "In progress" : designed ? "Saved" : "Not started", detail: progress ?? design?.title,
       reference: design && "Designs/" + design.name,
       revision: work?.designs?.find(d => d.name === design?.name)?.revision,
     },
