@@ -24,10 +24,13 @@ export function reviewedProjectPath(binding: Pick<ReviewedAssetBinding, "format"
   return `assets/${folder}/${binding.sha256}.${ext}`;
 }
 
+/** Maximum number of inputs on a Task that does not install every file in the checkout. */
+export const MAX_REVIEWED_INPUTS = 16;
+
 /** Verify stored pins before deriving any local file names or executing a restored Task. */
 export function validReviewedAssets(value: unknown): value is readonly ReviewedAssetBinding[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 64 &&
-    (value.length <= 16 || value.every(item => typeof item?.projectPath === "string")) &&
+    (value.length <= MAX_REVIEWED_INPUTS || value.every(item => typeof item?.projectPath === "string")) &&
     value.every(item => item !== null && typeof item === "object" &&
       (item.format === undefined || reviewedMediaFormats.includes(item.format)) &&
       typeof item.assetId === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(item.assetId) &&

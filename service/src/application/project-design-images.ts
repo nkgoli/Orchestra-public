@@ -18,9 +18,10 @@ import { projectDesignView } from "./project-design-view.js";
  * Bumped whenever the render page or worker draws differently, so earlier images are drawn again. ADR-390 (2): screens draw at least
  * their device's height, with bars, overlays, maps, ratings and rows that scroll. ADR-403 (3): bundled fonts, gradients, pictures behind
  * blocks, shadows and light words on dark surfaces. Version 4 guarantees readable label ink on coloured theme fills. ADR-489 (5): a filled
- * drawing hides its parts behind its picture, and img slots cover their boxes.
+ * drawing hides its parts behind its picture, and img slots cover their boxes. Version 6 redraws screens whose
+ * Task pictures were previously missing because their references included the checkout's output/ prefix.
  */
-export const DESIGN_RENDER_VERSION = 5;
+export const DESIGN_RENDER_VERSION = 6;
 
 /** The width each device draws at, as Design mode's frames do. */
 export const DESIGN_DEVICE_WIDTHS = { desktop: 1280, tablet: 768, phone: 390 } as const;

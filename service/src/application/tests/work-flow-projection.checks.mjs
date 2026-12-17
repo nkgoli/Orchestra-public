@@ -3,7 +3,7 @@
  * and the default answer the Agent's flow guidance waits for is the one Orchestra posts after the human's wait.
  */
 import assert from "node:assert/strict";
-import { MANAGER_FLOW_GUIDANCE, projectWorkFlow } from "../../../dist/application/index.js";
+import { MANAGER_FLOW_GUIDANCE, projectDesignSummaries, projectDesignSummary, projectDesignView, projectWorkFlow } from "../../../dist/application/index.js";
 import { createAgentQuestionAnswers } from "../../../dist/composition/sidecar/agent-question-answers.js";
 import { decideProjectPlanStage, editProjectPlan, submitProjectPlanStage } from "../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -50,8 +50,56 @@ export async function verifyContract() {
     const flow = projectWorkFlow({ plan: undefined, diagrams: [mindMap], designs: [
       { name: "recipe-app", title: "Recipe app", screens: 3 }, { name: "onboarding", title: "Onboarding", screens: 2 }] });
     assert.equal(flow.current, "design");
-    assert.deepEqual(flow.design, { designs: 2, screens: 5, latest: { name: "recipe-app", title: "Recipe app" } });
+    assert.deepEqual(flow.design, { designs: 2, screens: 5, readyScreens: 5, latest: { name: "recipe-app", title: "Recipe app" } });
     assert.deepEqual(flow.mindmap, { mindMaps: 1, latest: { name: "recipe-app", title: "Recipe app" } });
+  });
+
+  await assertContractCase("P10FLOW-01/UI-175: a theme and named empty screens do not finish Design while the plan advances", async () => {
+    const shell = id => ({ id, title: id, content: [], html: `<main aria-label="${id}"> </main>` });
+    const state = { name: "walk", version: 2, savedAt: at(1), savedBy: agent, document: {
+      title: "Walk", format: "html", css: ".scene { background: linear-gradient(red, blue); }",
+      tokens: { colors: { background: "#0a0a0a" } }, screens: ["walk", "fetch", "belly", "pause", "home"].map(shell),
+    } };
+    const check = pending => {
+      const summary = projectDesignSummary(state);
+      const flow = projectWorkFlow({ plan: draftPlan(), diagrams: [], designs: [summary] });
+      assert.equal(flow.current, "plan");
+      assert.equal(flow.design.readyScreens, 5 - pending.length);
+      assert.deepEqual(projectDesignView(state).pendingScreens, pending.length ? pending : undefined);
+    };
+    check(["walk", "fetch", "belly", "pause", "home"]);
+    const screens = state.document.screens;
+    screens[0].html = '<main><div class="scene"></div></main>';
+    screens[1].html = "<main><div>&nbsp;</div></main>";
+    check(["fetch", "belly", "pause", "home"]);
+    screens[1].html = '<svg><path d="M1 1L5 5"></path></svg>';
+    screens[2].html = "<main>Belly rub</main>";
+    screens[3].html = '<button aria-label="Pause"></button>';
+    check(["home"]);
+    screens[4].html = "<h1>Home at last</h1>";
+    check([]);
+    const block = (type, props = {}) => ({ type, props });
+    const blocks = { ...state, document: { title: "Blocks", screens: [
+      { id: "blank", content: [block("Stack", { content: [block("Spacer")] })] },
+      { id: "bar", content: [], top: [block("Heading", { text: "Walk" })] },
+      { id: "hero", content: [block("Card", { image: "input:scene" })] },
+      { id: "shared", content: [block("Component", { use: "intro" })] },
+    ], components: [{ id: "intro", content: [block("Text", { text: "Hello" })] }] } };
+    assert.deepEqual(projectDesignView(blocks).pendingScreens, ["blank"]);
+    assert.deepEqual(projectDesignSummary(blocks).pendingScreens, ["blank"]);
+
+    // A layout with controls still has to wait for the referenced Task's artwork.
+    screens[4].html = '<main><img src="deliverable:task:art/output/dog.png" alt="Dog"><button>Play</button></main>';
+    const sealed = "artifact:project-output-revision:" + "a".repeat(64);
+    const list = (ref, readFiles) => projectDesignSummaries([state], [{ state: { id: "task:art", submissions: [{ artifactRefs: [ref] }] } }], readFiles);
+    const waiting = await list("receipt:only", async () => assert.fail("no submission yet"));
+    assert.deepEqual(waiting[0].pendingScreens, ["home"]);
+    assert.equal(projectWorkFlow({ plan: draftPlan(), diagrams: [], designs: waiting }).design.readyScreens, 4);
+    assert.deepEqual((await list(sealed, async () => ["another.png"]))[0].pendingScreens, ["home"]);
+    assert.deepEqual((await list(sealed, async () => { throw new Error("unreadable"); }))[0].pendingScreens, ["home"]);
+    const delivered = await list(sealed, async () => ["dog.png"]);
+    assert.equal(delivered[0].pendingScreens, undefined);
+    assert.equal(projectWorkFlow({ plan: draftPlan(), diagrams: [], designs: delivered }).design.readyScreens, 5);
   });
 
   await assertContractCase("P10FLOW-01/ADR-405: a recorded plan is a draft, then in review while Phase 0 waits for the human, then accepted", () => {

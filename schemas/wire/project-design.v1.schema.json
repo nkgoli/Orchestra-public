@@ -31,6 +31,13 @@
       "items": { "$ref": "#/definitions/ProjectDesignScreen" },
       "tsType": "ProjectDesignScreen[]"
     },
+    "pendingScreens": {
+      "description": "Screen IDs with no content in this revision. Derived for display and never saved as part of the design.",
+      "type": "array",
+      "maxItems": 40,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/name" }
+    },
     "components": {
       "type": "array",
       "description": "ADR-389 stage B: the design's components, which Component blocks place; absent when it has none.",

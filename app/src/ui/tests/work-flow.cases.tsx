@@ -116,6 +116,20 @@ export async function verifyWorkFlowContract(): Promise<void> {
     expect(numbers.map((number) => number?.dataset.number ?? null)).toEqual([null, "1", "2", "3", "4"]);
     expect(numbers[1]!.querySelector("svg.factory-icon")).not.toBeNull();
     expect(numbers[2]!.childElementCount).toBe(0);
+    // The plan can start before the artwork arrives. Only the last real screen earns the checkmark.
+    const designFlow = (readyScreens: number) => flow({ current: "plan", plan: { state: "draft", phases: 1 },
+      design: { designs: 1, screens: 5, readyScreens, latest: recipeDesign } });
+    for (const ready of [0, 1, 4]) {
+      await act(async () => { root.render(<WorkspaceViewTabs {...props} flow={designFlow(ready)} />); });
+      expect(pills()[2]!.dataset.flow).toBe("inProgress");
+      expect(said(pills()[2]!)).toBe(`Design in progress · ${ready} of 5 screens ready`);
+      expect(numbers[2]!.querySelector("svg")).toBeNull();
+      expect(pills()[3]!.getAttribute("aria-current")).toBe("step");
+    }
+    await act(async () => { root.render(<WorkspaceViewTabs {...props} flow={designFlow(5)} />); });
+    expect(pills()[2]!.dataset.flow).toBe("done");
+    expect(numbers[2]!.querySelector("svg.factory-icon")).not.toBeNull();
+    expect(flowStepView({ ...designFlow(5), current: "design" }, "design").status).toBe("done");
     // ADR-311: what waits on the human in the plan rides on the Plan pill, and its description says so.
     await act(async () => { root.render(<WorkspaceViewTabs {...props} planWaiting={2} />); });
     expect(pills()[3]!.querySelector<HTMLElement>(".workspace-toolbar__badge")?.dataset.count).toBe("2");

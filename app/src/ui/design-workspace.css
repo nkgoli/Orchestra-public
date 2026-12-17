@@ -92,6 +92,66 @@
   background: var(--o-surface-soft);
 }
 
+.design-workspace__screens button[data-pending]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border: 1px solid var(--o-accent);
+  border-radius: 50%;
+}
+
+.design-progress {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: radial-gradient(circle, var(--o-surface), var(--o-surface-soft));
+  color: var(--o-ink);
+}
+
+.design-progress__body {
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.design-progress svg { color: var(--o-accent); }
+.design-progress h2 { margin: 12px 0; font-size: 20px; }
+.design-progress p { margin: 6px 0; font-size: 14px; }
+.design-progress p + p { color: var(--o-ink-muted); font-size: 13px; }
+.design-progress button {
+  margin-top: 14px;
+  padding: 7px 14px;
+  border: 1px solid var(--o-line-strong);
+  border-radius: 8px;
+  background: var(--o-surface);
+  color: var(--o-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.design-progress button:hover { background: var(--o-surface-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .design-progress[data-live="true"] .design-progress__line {
+    stroke-dasharray: 100;
+    animation: design-sketch 3s ease-in-out infinite;
+  }
+  .design-progress[data-live="true"] .design-progress__sun { animation: design-sunrise 3s ease-in-out infinite; }
+}
+@keyframes design-sketch {
+  0%, 100% { stroke-dashoffset: 100; }
+  52%, 82% { stroke-dashoffset: 0; }
+}
+@keyframes design-sunrise {
+  0%, 18%, 100% { transform: translateY(10px); opacity: 0; }
+  52%, 82% { transform: translateY(0); opacity: 1; }
+}
+
 .design-html-view__state {
   margin: 32px 24px;
   color: var(--o-ink-muted);

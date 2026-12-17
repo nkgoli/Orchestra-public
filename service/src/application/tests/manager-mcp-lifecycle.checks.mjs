@@ -376,6 +376,75 @@ export async function verifyContract() {
     assert.equal(refused.code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
   });
 
+  await assertContractCase("One shot routes private implementation media to the checkout before applying Output limits", async () => {
+    const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
+    const assets = Array.from({ length: 43 }, (_, i) => {
+      const [kind, ext] = [["model3d", "glb"], ["image", "png"], ["audio", "wav"]][i % 3];
+      return { id: uuid("walk-" + i, uuid.URL), kind, feedback: [], revisions: [
+        { revision: 1, verifiedOutput: true, workItemId: "task:art", sha256: digest("walk-" + i), path: i + "." + ext },
+      ] };
+    });
+    let mode = "oneShot";
+    const plan = { guardrails: [] };
+    const reviewedAssets = async () => ({ ...availableReviewAssets({ version: 43, assets }, mode, plan), mode });
+    const f = fixture({ projectRepository, reviewedAssets });
+    const selection = assets.slice(0, 42).map(asset => ({ assetId: asset.id, revision: 1 }));
+    const use = assignment("walk", "worker-a", { artifactPolicy: "projectOutput", paths: ["src"], reviewedAssets: selection });
+    const result = await f.delegate([use], "private-walk");
+    assert.equal(result.status, "committed", JSON.stringify(result));
+    const contract = (await f.workItems.read(result.taskIds[0], workAuthority)).executionContract;
+    assert.equal(contract.artifactPolicy, "workspaceChanges");
+    assert.equal(contract.git.targetRef, undefined);
+    assert.deepEqual(contract.reviewedAssets.map(pin => pin.assetId), selection.map(entry => entry.assetId));
+    assert.ok(contract.reviewedAssets.every(pin => pin.oneShot && contract.git.ownedPaths.includes(pin.projectPath)));
+    assert.equal(f.activations[0].activation.dispatch.managerTask.artifactPolicy, "workspaceChanges");
+    assert.equal(use.artifactPolicy, "projectOutput");
+    assert.ok(assets.every(asset => asset.approvedRevision === undefined));
+    const small = { ...use, reviewedAssets: selection.slice(0, 1) };
+    const overlap = await f.delegate([small, assignment("second", "worker-b", { paths: ["client"], reviewedAssets: small.reviewedAssets })], "both");
+    assert.equal(overlap.code, "MANAGER_TOOL_OWNED_PATHS_OVERLAP");
+    for (const [i, change] of [{ publishToProject: true }, { kind: "design" }, { historyPolicy: "rewrite" },
+      { action: "publishPreview" }, { artifactPolicy: "evidenceOnly" }, { remoteExecution: {} }].entries()) {
+      assert.notEqual((await f.delegate([{ ...small, ...change }], "restricted-" + i)).status, "committed");
+    }
+    const noRepo = await fixture({ reviewedAssets }).delegate([small], "no-repo");
+    assert.equal(noRepo.code, "MANAGER_TOOL_ASSET_SELECTION_INVALID");
+    assert.match(noRepo.instruction, /workspaceChanges/u);
+    plan.guardrails.push("Wait for my approval before integrating the models.");
+    assert.equal((await f.delegate([use], "hold")).code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
+    plan.guardrails.pop();
+    mode = "guided";
+    assert.equal((await f.delegate([use], "guided")).code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
+    assert.deepEqual((await f.delegate([use], "private-walk")).taskIds, result.taskIds);
+    assert.equal(f.activations.length, 1);
+    mode = "oneShot";
+    assets[0].approvedRevision = 1;
+    const mixed = { ...use, reviewedAssets: selection.slice(0, 2) };
+    assets[1].feedback.push({ revision: 1, text: "Change the texture." });
+    assert.equal((await f.delegate([mixed], "feedback")).code, "MANAGER_TOOL_ASSET_APPROVAL_REQUIRED");
+    assets[1].feedback.pop();
+    const combined = await f.delegate([mixed], "mixed");
+    assert.equal(combined.status, "committed", JSON.stringify(combined));
+    const pins = (await f.workItems.read(combined.taskIds[0], workAuthority)).executionContract.reviewedAssets;
+    assert.deepEqual(pins.map(pin => pin.oneShot), [undefined, true]);
+    assert.ok(pins.every(pin => pin.projectPath));
+    for (const asset of assets) asset.approvedRevision = 1;
+    const output = await f.delegate([{ ...use, reviewedAssets: selection.slice(0, 16) }], "standalone");
+    assert.equal(output.status, "committed", JSON.stringify(output));
+    const standalone = (await f.workItems.read(output.taskIds[0], workAuthority)).executionContract;
+    assert.equal(standalone.artifactPolicy, "projectOutput");
+    assert.ok(standalone.reviewedAssets.every(pin => !pin.projectPath && !pin.oneShot));
+    mode = "guided";
+    assert.equal((await f.delegate([use], "guided-large")).code, "MANAGER_TOOL_ASSET_SELECTION_INVALID");
+    mode = "oneShot";
+    const approved = await f.delegate([use], "approved-walk");
+    assert.equal(approved.status, "committed", JSON.stringify(approved));
+    const saved = (await f.workItems.read(approved.taskIds[0], workAuthority)).executionContract;
+    assert.equal(saved.artifactPolicy, "workspaceChanges");
+    assert.equal(saved.reviewedAssets.length, 42);
+    assert.ok(saved.reviewedAssets.every(pin => pin.projectPath && !pin.oneShot));
+  });
+
   await assertContractCase("A local implementation inherits only its named producer's 27 verified assets and owns the installed paths", async () => {
     const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
     let snapshot = { version: 0, assets: [] };

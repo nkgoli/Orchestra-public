@@ -2739,6 +2739,12 @@ export interface ProjectDesignSummary {
     readonly name: string;
     readonly title: string;
     readonly screens: number;
+    /**
+     * Screens still waiting for content or a referenced Task's Output.
+     *
+     * @maxItems 40
+     */
+    readonly pendingScreens?: readonly string[];
     readonly revision: number;
     readonly savedAt: string;
     readonly savedBy: "agent" | "human" | "subagent";
@@ -2765,6 +2771,10 @@ export interface WorkFlowProjection {
     readonly design: {
         readonly designs: number;
         readonly screens: number;
+        /**
+         * Screens with content across the current design revisions. Older services omit this count.
+         */
+        readonly readyScreens?: number;
         readonly latest?: WorkFlowArtifact;
     };
     readonly plan: {

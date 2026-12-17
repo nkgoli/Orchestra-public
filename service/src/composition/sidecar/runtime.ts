@@ -11,7 +11,7 @@ import { createAgentQuestionAnswers } from "./agent-question-answers.js";
 import { createHumanWaitDefaults } from "./human-wait-defaults.js";
 import { ProjectPlanService, ProjectPlanCommandService, projectPlanFailureCode, PROJECT_PLAN_STAGE_APPROVAL_KIND, projectPlanAggregateId, projectPlanReviewDesignNames,
   projectWorkFlow, projectWorkPlan } from "../../application/index.js";
-import { ProjectArtifactCatalog, citedProjectInputIds, projectArtifactEntries, projectArtifactInputs, projectArtifactOverview, type CollaborationAuthority,
+import { ProjectArtifactCatalog, citedProjectInputIds, projectArtifactEntries, projectArtifactInputs, projectArtifactOverview, projectDesignSummaries, submittedMediaPath, type CollaborationAuthority,
   type ProjectArtifactMedia, type ProjectArtifactType } from "../../application/index.js";
 import { ProjectDiagramService, citedDiagramNames, hasProjectDiagramDocument, projectDiagramOutline, projectDiagramSummary, projectDiagramView,
   taskDiagramOutlines } from "../../application/index.js";
@@ -2534,7 +2534,9 @@ export async function startSidecar(
     readOutputMedia: async (projectId, reference, path) => {
       if (projectOutputs === undefined) throw new Error("PROJECT_OUTPUT_STORE_UNAVAILABLE");
       const stored = await projectOutputs.read(TENANT_ID, projectId, reference);
-      return new ProjectOutputFileReader(() => stored.root, limits).readMedia(projectId, path, undefined, reference);
+      // Large submissions carry a shortened list in the catalog. Only the verified revision has every name.
+      const selected = path.startsWith("output/") ? submittedMediaPath(new Set(stored.files), path) : path;
+      return new ProjectOutputFileReader(() => stored.root, limits).readMedia(projectId, selected, undefined, reference);
     },
     limits,
   });
@@ -4244,13 +4246,16 @@ export async function startSidecar(
     }
   };
   async function effectiveAssets<T extends import("../../application/index.js").ReviewedAssetSnapshot>(projectId: string, snapshot: T) {
-    if (!snapshot.assets.some(item => item.revisions.at(-1)?.verifiedOutput)) return snapshot;
-    const mode = await readPhaseMode(projectId);
-    return availableReviewAssets(snapshot, mode, mode === "oneShot" ? await projectPlanCommands.read(TENANT_ID, projectId) : undefined);
+    // Use the same journey read for private grants and Manager assignment routing.
+    const verified = snapshot.assets.some(item => item.revisions.at(-1)?.verifiedOutput);
+    const mode = verified || snapshot.assets.some(item => item.approvedRevision !== undefined) ? await readPhaseMode(projectId) : undefined;
+    const library = verified ? availableReviewAssets(snapshot, mode,
+      mode === "oneShot" ? await projectPlanCommands.read(TENANT_ID, projectId) : undefined) : snapshot;
+    return { library, mode };
   }
   async function assertCurrentAssetUse(projectId: string, pins: readonly import("../../domain/index.js").ReviewedAssetBinding[]) {
     if (!pins.some(pin => pin.oneShot)) return;
-    const current = await effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
+    const { library: current } = await effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
     for (const pin of pins) {
       if (!pin.oneShot) continue;
       const asset = current.assets.find(item => item.id === pin.assetId);
@@ -5897,7 +5902,8 @@ export async function startSidecar(
     reviewedAssets: async projectId => {
       // A Manager can ask for the files immediately on a settlement wake, before the background queue drains.
       await syncProjectAssets(projectId);
-      return effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
+      const { library, mode } = await effectiveAssets(projectId, await readArtifactReviews(events, TENANT_ID, projectId));
+      return { ...library, mode };
     },
     // ADR-420: the files the human gave the project, which a Task may cite by artifact path.
     projectInputIds: async (projectId) => new Set((await projectInputsOf(projectId)).map(({ attachmentId }) => attachmentId)),
@@ -10817,6 +10823,9 @@ export async function startSidecar(
     // ADR-352: while a phase waits for review, its card shows what the phase spent and a forecast
     // for the phase approving starts. Usage is read only then, and a failed read leaves it out.
     const currentPlan = latestProjectPlan(page.events, projectId);
+    const designSummaries = await cockpitReadModels.read(projectId, "designs", revision(page.events, ["projectDesign", "workItem"]), () =>
+      projectDesignSummaries(latestProjectDesigns(page.events, projectId).filter(hasProjectDesignDocument), jiraSources,
+        async output => (await outputCustody?.recordedRevision?.(projectId, output))?.files));
     // ADR-359: several phases may wait for review at once; each card shows its own phase's spend.
     const waitingReviews = currentPlan === undefined ? [] : projectPlanReviews(currentPlan);
     const reviewSpends = waitingReviews.length === 0 ? undefined : await usageTelemetry.read({ tenantId: TENANT_ID, projectId })
@@ -10892,7 +10901,7 @@ export async function startSidecar(
               workPlan && assetApprovalCount ? { ...workPlan, assetApprovalCount,
                 waitingOnYou: [...workPlan.waitingOnYou, "Review assets for the active plan"] } : workPlan,
               latestProjectDiagrams(page.events, projectId).filter(hasProjectDiagramDocument).map(projectDiagramSummary),
-              latestProjectDesigns(page.events, projectId).filter(hasProjectDesignDocument).map(projectDesignSummary)))) as JsonObject,
+              designSummaries))) as JsonObject,
             activeWork: activeAgentWorkProjection(project.team, jira),
             ...(taskOutputSummaries === undefined ? {} : { taskOutputSummaries: JSON.parse(JSON.stringify(taskOutputSummaries)) as JsonObject[],
               taskOutputSummariesTruncated: submittedOutputs!.truncated }),
@@ -11322,7 +11331,7 @@ export async function startSidecar(
           list: (projectId: string) => verifiedGames.list(projectId), inspect: inspectGame,
         } }),
         reviews: {
-          library: async projectId => effectiveAssets(projectId, await artifactReviews.library(projectId)),
+          library: async projectId => (await effectiveAssets(projectId, await artifactReviews.library(projectId))).library,
           save: artifactReviews.save.bind(artifactReviews),
           file: artifactReviews.file.bind(artifactReviews),
         },

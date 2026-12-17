@@ -14,7 +14,7 @@ import { hasProjectDesignDocument, projectDesignEditReply, projectDesignOpenSlot
 import { projectDesignTokensRead } from "./project-design-tokens.js";
 import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
-import { dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
+import { assetAssignment, dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
 import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
   ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanReviews, projectPlanStageReview, projectPlanStageStatus,
@@ -1051,14 +1051,15 @@ export class ManagerMcpController {
             const implicit = assignment.reviewedAssets === undefined ? dependencyAssets(snapshot, feature) : [];
             if (assignment.reviewedAssets === undefined && !implicit.length) return feature;
             try {
-              const reviewedAssets = pinReviewedAssets(snapshot, feature, implicit.length ? { reviewedAssets: implicit } : assignment);
-              if (!feature.git?.ownedPaths) return { ...feature, reviewedAssets };
-              const ownedPaths = [...feature.git.ownedPaths];
+              const task = assetAssignment(snapshot, feature, assignment);
+              const reviewedAssets = pinReviewedAssets(snapshot, task, implicit.length ? { reviewedAssets: implicit } : assignment);
+              if (!task.git?.ownedPaths) return { ...task, reviewedAssets };
+              const ownedPaths = [...task.git.ownedPaths];
               for (const { projectPath } of reviewedAssets) {
                 if (projectPath && !ownedPaths.some(path => ownedPathsOverlap(path, projectPath))) ownedPaths.push(projectPath);
               }
               if (ownedPaths.length > MAX_OWNED_PATHS) throw managerToolFailure("MANAGER_TOOL_OWNED_PATHS_INVALID");
-              return { ...feature, reviewedAssets, git: { ...feature.git, ownedPaths } };
+              return { ...task, reviewedAssets, git: { ...task.git, ownedPaths } };
             } catch (error) { throw Object.assign(error as Error, { taskRef: feature.clientRef }); }
           }) };
         }

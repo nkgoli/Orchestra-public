@@ -17,7 +17,7 @@ export interface WorkFlowProjection {
   /** The furthest step that holds work. */
   readonly current: WorkFlowStep;
   readonly mindmap: { readonly mindMaps: number; readonly latest?: WorkFlowArtifact };
-  readonly design: { readonly designs: number; readonly screens: number; readonly latest?: WorkFlowArtifact };
+  readonly design: { readonly designs: number; readonly screens: number; readonly readyScreens?: number; readonly latest?: WorkFlowArtifact };
   readonly plan: { readonly state: "notStarted" | "draft" | "inReview" | "accepted"; readonly phases: number };
   readonly code: { readonly state: "notStarted" | "building" | "inReview" | "done"; readonly phase?: { readonly position: number; readonly of: number; readonly title: string } };
 }
@@ -26,14 +26,15 @@ export interface WorkFlowProjection {
 export function projectWorkFlow(input: {
   readonly plan: ProjectPlanState | undefined;
   readonly diagrams: readonly { readonly name: string; readonly kind: string; readonly title: string }[];
-  readonly designs: readonly { readonly name: string; readonly title: string; readonly screens: number }[];
+  readonly designs: readonly { readonly name: string; readonly title: string; readonly screens: number; readonly pendingScreens?: readonly string[] }[];
 }): WorkFlowProjection {
   const mindMaps = input.diagrams.filter(({ kind }) => kind === "mindmap");
   const newestMap = mindMaps[0];
   const newestDesign = input.designs[0];
   const mindmap = { mindMaps: mindMaps.length, ...(newestMap === undefined ? {} : { latest: artifact(newestMap) }) };
   const design = { designs: input.designs.length, screens: input.designs.reduce((total, { screens }) => total + screens, 0),
-    ...(newestDesign === undefined ? {} : { latest: artifact(newestDesign) }) };
+    ...(newestDesign === undefined ? {} : { latest: artifact(newestDesign),
+      readyScreens: input.designs.reduce((total, item) => total + item.screens - (item.pendingScreens?.length ?? 0), 0) }) };
   const plan = flowPlan(input.plan);
   const code = flowCode(input.plan);
   const current: WorkFlowStep = code.state !== "notStarted" ? "code" : plan.state !== "notStarted" ? "plan" : design.designs > 0 ? "design" : "mindmap";

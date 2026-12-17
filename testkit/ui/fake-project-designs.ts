@@ -594,6 +594,7 @@ export function bakeryHtmlView(overrides: Partial<ProjectDesignView> = {}): Proj
 
 /** A design's entry in the cockpit's list, as the service projects it. */
 export function designSummary(view: ProjectDesignView): ProjectDesignSummary {
-  return { name: view.name, title: view.title, screens: view.screens.length, revision: view.revision, savedAt: view.savedAt, savedBy: view.savedBy,
+  return { ...(view.pendingScreens?.length ? { pendingScreens: view.pendingScreens } : {}),
+    name: view.name, title: view.title, screens: view.screens.length, revision: view.revision, savedAt: view.savedAt, savedBy: view.savedBy,
     ...(view.savedByAgent === undefined ? {} : { savedByAgent: view.savedByAgent }) };
 }

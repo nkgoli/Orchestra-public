@@ -6,11 +6,11 @@
  * format.
  */
 import type { CommittedDomainEvent, ProjectDesignState, ProjectDiagramState, ProjectOutputContext, ProjectOutputSubmission,
-  SubmittedOutputReference } from "../domain/index.js";
-import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, parseProjectDesignName, parseProjectDiagramName, type AdjustableLimitsPort } from "../domain/index.js";
+  SubmittedOutputReference, WorkItemState } from "../domain/index.js";
+import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, parseProjectDesignName, parseProjectDiagramName, projectDesignImageAddress, projectDesignScreenImages, type AdjustableLimitsPort } from "../domain/index.js";
 import type { ManagerProjectMemoryItem, ProjectInputAttachmentReference } from "../ports/index.js";
 import { CHANNEL_AGGREGATE, replayChannelEvents } from "./channel-event-codec.js";
-import { projectDesignOutline, projectDesignView } from "./project-design-view.js";
+import { projectDesignOutline, projectDesignSummary, projectDesignView } from "./project-design-view.js";
 import { projectDiagramOutline, projectDiagramView } from "./project-diagram-view.js";
 
 /** What an artifact is for, in the order people browse them. */
@@ -99,6 +99,14 @@ function deliverables(outputs: ProjectOutputContext | undefined): readonly { rea
     const ordered = [...submissions].sort((left, right) => left.submittedAt.localeCompare(right.submittedAt) || left.submissionId.localeCompare(right.submissionId));
     return { latest: ordered.at(-1)!, version: ordered.length };
   });
+}
+
+/** Task reports use output/ relative to the checkout. The sealed file list is relative to Output itself.
+ * Preserve a real nested output/ folder and never guess when the recorded list is incomplete. */
+export function submittedMediaPath(files: ReadonlySet<string>, requested: string): string {
+  if (!requested.startsWith("output/") || files.has(requested)) return requested;
+  const relative = requested.slice("output/".length);
+  return files.has(relative) ? relative : requested;
 }
 
 /** Resolve a bare filename only within a complete, single-revision manifest. Preserve exact paths and custody checks. */
@@ -205,10 +213,55 @@ export function projectArtifactCounts(entries: readonly ProjectArtifactEntry[]):
   return counts;
 }
 
+const OUTPUT_REFERENCE = /^artifact:project-output-revision:([a-f0-9]{32}|[a-f0-9]{64})$/u;
+
 /** Only a sealed output reference identifies a Task deliverable. Submission receipts are not catalog IDs. */
 export function submittedArtifactId(workItemId: string, refs: readonly string[]): string | undefined {
   const id = `deliverable:${workItemId}`;
-  return ID.test(id) && refs.some(ref => /^artifact:project-output-revision:(?:[a-f0-9]{32}|[a-f0-9]{64})$/u.test(ref)) ? id : undefined;
+  return ID.test(id) && refs.some(ref => OUTPUT_REFERENCE.test(ref)) ? id : undefined;
+}
+
+/**
+ * A layout can arrive before the artwork. Match only the referenced Tasks' latest
+ * submissions, even when closed, against their saved file lists. Never walk the checkout.
+ * Recompute after delivery even when the design itself hasn't changed.
+ */
+export async function projectDesignSummaries(designs: readonly (ProjectDesignState & { readonly document: NonNullable<ProjectDesignState["document"]> })[],
+  tasks: readonly { readonly state: Pick<WorkItemState, "id" | "submissions"> }[],
+  readFiles: (revision: string) => Promise<readonly string[] | undefined>) {
+  if (!designs.length) return [];
+  const byId = new Map(tasks.map(({ state }) => [`deliverable:${state.id}`, state]));
+  const manifests = new Map<string, ReadonlySet<string> | undefined>();
+  const summaries = [];
+  for (const state of designs) {
+    const summary = projectDesignSummary(state);
+    const pending = new Set(summary.pendingScreens);
+    const { document } = state;
+    for (const screen of document.screens) {
+      if (pending.has(screen.id)) continue;
+      if (document.format === "html" && !screen.html?.includes("deliverable:") && !document.css?.includes("deliverable:")) continue;
+      for (const image of projectDesignScreenImages(document, screen)) {
+        const { id, path } = projectDesignImageAddress(image);
+        if (!path) continue;
+        const submission = byId.get(id)?.submissions.findLast(item => item.artifactRefs.some(ref => OUTPUT_REFERENCE.test(ref)));
+        const revision = submission?.artifactRefs.find(ref => OUTPUT_REFERENCE.test(ref))?.split(":").at(-1);
+        if (!revision) { pending.add(screen.id); break; }
+        if (!manifests.has(revision)) {
+          // A failed manifest read holds only its dependent screens. Older submissions
+          // without a manifest keep their original receipt-based availability.
+          const files = await readFiles(revision).catch(() => []);
+          manifests.set(revision, files && new Set(files));
+        }
+        const files = manifests.get(revision);
+        if (files && !files.has(submittedMediaPath(files, path))) {
+          pending.add(screen.id);
+          break;
+        }
+      }
+    }
+    summaries.push(pending.size ? { ...summary, pendingScreens: [...pending] } : summary);
+  }
+  return summaries;
 }
 
 /** How the Agent finds, reads, cites and hands over artifacts. */
@@ -461,8 +514,10 @@ export class ProjectArtifactCatalog<Authority> {
     if (latest === undefined || this.#dependencies.readOutputMedia === undefined) throw new ProjectArtifactError("ARTIFACT_MEDIA_UNAVAILABLE");
     let file: { readonly content: Uint8Array; readonly mediaType: string };
     try {
+      const selected = !latest.filesUnavailable && latest.files.length === latest.fileCount && path.startsWith("output/")
+        ? submittedMediaPath(new Set(latest.files), path) : path;
       file = await this.#dependencies.readOutputMedia(scope.projectId,
-        { workItemId: latest.workItemId, submissionId: latest.submissionId, outputRevision: latest.outputRevision }, path);
+        { workItemId: latest.workItemId, submissionId: latest.submissionId, outputRevision: latest.outputRevision }, selected);
     } catch {
       // A file that is missing, of another format or too large is simply not previewed.
       throw new ProjectArtifactError("ARTIFACT_MEDIA_UNAVAILABLE");
