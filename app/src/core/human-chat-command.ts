@@ -23,6 +23,7 @@ export interface HumanChatMetadata {
 
 /** Preserve only intact selected tokens across a single text edit. */
 export function editAgentMentions(before: string, after: string, mentions: readonly AgentMention[]): readonly AgentMention[] {
+  if (!mentions.length) return mentions;
   let start = 0;
   while (start < before.length && start < after.length && before[start] === after[start]) start++;
   let end = before.length;
