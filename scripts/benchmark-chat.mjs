@@ -42,7 +42,7 @@ async function bundle() {
 
 const serve = await bundle();
 const browser = await chromium.launch({ executablePath: join(pack, ".prepared", lock.browser.executable),
-  headless: true, args: ["--disable-background-networking"] });
+  headless: true, ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-background-networking"] });
 try {
   const page = await browser.newPage({ offline: true, acceptDownloads: false, serviceWorkers: "block" });
   const errors = [];
@@ -78,6 +78,31 @@ try {
   assert.deepEqual(errors, []);
   assert.equal(final.value, value + burst);
   assert.ok(final.intact);
+  // A hidden scrollbar masks the difference in available width between the
+  // textarea and its highlight layer. Exercise actual wrapping after timing.
+  await page.setViewportSize({ width: 920, height: 740 });
+  const longDraft = "Please review the graphic and update the flow. Can you fix the alignment in this section? ".repeat(23);
+  await input.fill("");
+  await page.keyboard.insertText(longDraft);
+  assert.equal(await page.locator(".agent-mention-composer__overlay").count(), 0);
+  assert.ok(await input.evaluate(field => field.scrollTop > 0 && getComputedStyle(field).color !== "rgba(0, 0, 0, 0)"));
+  await page.keyboard.type("@Spa");
+  await page.keyboard.press("Tab");
+  for (const width of [920, 710]) {
+    await page.setViewportSize({ width, height: 740 });
+    await page.keyboard.type("ab");
+    const result = await page.evaluate(() => window.sample);
+    assert.ok(result.intact, "Typing or a live refresh moved the caret");
+    const layout = await input.evaluate(field => {
+      const layer = field.parentElement.querySelector(".agent-mention-composer__overlay");
+      const geometry = node => [node.clientWidth, node.clientHeight, node.scrollHeight, node.scrollTop];
+      return { input: geometry(field), highlight: geometry(layer), mention: layer.querySelector("mark").textContent };
+    });
+    assert.equal(layout.mention, "@Sparrow");
+    assert.deepEqual(layout.highlight, layout.input, "A scrolled mention should wrap and move with the native text");
+  }
+  assert.equal(await input.inputValue(), longDraft + "@Sparrow abab");
+  assert.deepEqual(errors, []);
   console.log({ chromium: browser.version(), messages: 200, burstKeys: burst.length, typingFrameMs: distribution(typing),
     refreshFrameMs: distribution(withRefresh), refreshCommitMs: distribution(refreshCommit) });
 } finally {

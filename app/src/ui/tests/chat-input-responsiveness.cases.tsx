@@ -174,6 +174,31 @@ export async function verifyChatInputResponsivenessContract(): Promise<void> {
     expect(legacy.sendMessage).not.toHaveBeenCalled();
   }, legacy.hooks);
 
+  const longDraft = fixture([], true);
+  await assertUICase("UI-169/PM-134: only selected mentions add highlights and they follow an already scrolled draft", async () => {
+    const input = longDraft.input();
+    const prefix = "Check the layout after wrapping. ".repeat(70);
+    input.focus();
+    await act(async () => { inputText(input, prefix + "@Spa"); });
+    const layer = () => input.parentElement?.querySelector<HTMLElement>(".agent-mention-composer__overlay");
+    expect(layer()).toBeNull();
+    input.scrollTop = 224;
+    await act(async () => { press(input, "Tab"); });
+    expect(longDraft.input()).toBe(input);
+    expect(input.value).toBe(prefix + "@Sparrow ");
+    expect(input.selectionStart).toBe(input.value.length);
+    expect(layer()?.scrollTop).toBe(224);
+    input.scrollTop = 45;
+    await act(async () => { input.dispatchEvent(new Event("scroll")); });
+    expect(layer()?.scrollTop).toBe(45);
+    input.setSelectionRange(prefix.length, prefix.length);
+    await act(async () => { press(input, "Delete"); });
+    expect(layer()).toBeNull();
+    expect(input.selectionStart).toBe(prefix.length);
+    expect(document.activeElement).toBe(input);
+    expect(longDraft.sendMessage).not.toHaveBeenCalled();
+  }, longDraft.hooks);
+
   const delivery = fixture([savedMessage(1)]);
   await assertUICase("UI-169/NFR-REL-001: IME Enter does not send; latest text and mention identity survive a failed send and live projection refresh", async () => {
     const input = delivery.input();

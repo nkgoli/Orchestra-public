@@ -8,7 +8,7 @@ import { agentRoleLabel } from "../core/project-team.js";
 
 interface MentionAgent { readonly id: string; readonly name: string; readonly role: string }
 
-/** Overlay identity-bearing mentions on the textarea while keeping caret, suggestions and input-method composition behavior in sync. */
+/** Let the textarea draw the draft and caret. Only selected mentions need background highlights. */
 export function AgentMentionComposer({ draft, mentions, agents, inputRef, disabled, placeholder, onChange, onSubmit }: {
   readonly draft: string; readonly mentions: readonly AgentMention[]; readonly agents: readonly MentionAgent[];
   readonly inputRef: RefObject<HTMLTextAreaElement | null>; readonly disabled: boolean; readonly placeholder: string;
@@ -19,14 +19,18 @@ export function AgentMentionComposer({ draft, mentions, agents, inputRef, disabl
   const [dismissed, setDismissed] = useState<string>();
   const restore = useRef<number | undefined>(undefined);
   const overlay = useRef<HTMLDivElement>(null);
-  const beforeCursor = draft.slice(0, cursor);
-  const at = beforeCursor.lastIndexOf("@");
+  const hasMentions = mentions.length > 0;
+  // Only a query shorter than 80 characters can open the list. Bound the search
+  // even when typing at the end of a long pasted document.
+  const from = Math.max(0, cursor - 80);
+  const offset = draft.slice(from, cursor).lastIndexOf("@");
+  const at = offset < 0 ? -1 : from + offset;
   const query = at >= 0 && (at === 0 || /[\s(]/u.test(draft[at - 1]!)) &&
-    !mentions.some((mention) => at >= mention.start && at < mention.end) && !beforeCursor.slice(at).includes("\n")
-    ? beforeCursor.slice(at + 1) : undefined;
+    !mentions.some((mention) => at >= mention.start && at < mention.end) && !draft.slice(at, cursor).includes("\n")
+    ? draft.slice(at + 1, cursor) : undefined;
   const queryKey = `${at}:${query}`;
-  const matches = query === undefined ? [] : agents.filter((agent) => `${agent.name} ${agentRoleLabel(agent.role)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  const open = !disabled && query !== undefined && query.length < 80 && dismissed !== queryKey;
+  const open = !disabled && query !== undefined && dismissed !== queryKey;
+  const matches = open ? agents.filter((agent) => `${agent.name} ${agentRoleLabel(agent.role)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())) : [];
   const selectedIndex = Math.min(selection, Math.max(0, matches.length - 1));
 
   useLayoutEffect(() => {
@@ -34,6 +38,12 @@ export function AgentMentionComposer({ draft, mentions, agents, inputRef, disabl
     inputRef.current?.focus(); inputRef.current?.setSelectionRange(restore.current, restore.current);
     setCursor(restore.current); restore.current = undefined;
   }, [draft, inputRef]);
+
+  // Inserting the first mention in an already scrolled draft need not fire a
+  // scroll event. Align the newly mounted layer once, without measuring each edit.
+  useLayoutEffect(() => {
+    if (overlay.current && inputRef.current) overlay.current.scrollTop = inputRef.current.scrollTop;
+  }, [hasMentions, inputRef]);
 
   /** Replace the active query with a selected agent token, retain unaffected mention spans and restore the caret after the insertion. */
   const choose = (agent: MentionAgent) => {
@@ -47,7 +57,9 @@ export function AgentMentionComposer({ draft, mentions, agents, inputRef, disabl
   return <div className="agent-mention-composer" onBlur={event => {
     if (open && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setDismissed(queryKey);
   }}>
-    <div className="agent-mention-composer__overlay" ref={overlay} aria-hidden="true"><AgentMentionText text={draft + "\n"} mentions={mentions} /></div>
+    {hasMentions && <div className="agent-mention-composer__overlay" ref={overlay} aria-hidden="true">
+      <AgentMentionText text={draft + "\n"} mentions={mentions} />
+    </div>}
     <textarea ref={inputRef} id="manager-message" rows={1} value={draft} disabled={disabled} placeholder={placeholder}
       aria-describedby="manager-message-attachment-hint manager-communication-status" aria-autocomplete="list"
       aria-controls={open ? "consultant-mention-options" : undefined}
