@@ -43,7 +43,8 @@ function useSheets(client: ArtifactReviewPort, build: GameBuild | undefined, ret
 }
 
 /** Load only submitted playtests. Selecting an older build leaves the live game and its approvals alone. */
-export function GameModelGallery({ client, query, hidden, feedback }: {
+export function GameModelGallery({ client, query, hidden, feedback, inPhase }: {
+  inPhase?: (build: GameBuild) => boolean;
   client: ArtifactReviewPort; query: string; hidden: boolean;
   feedback: ((text: string) => Promise<boolean>) | undefined;
 }) {
@@ -65,10 +66,11 @@ export function GameModelGallery({ client, query, hidden, feedback }: {
     }, () => { if (!ctrl.signal.aborted) setFailed(true); });
     return () => ctrl.abort();
   }, [client, retry]);
-  const build = builds.find(b => b.outputRevision === selected) ?? builds[0];
-  const previous = builds.find(b => b.outputRevision === compare && b !== build);
-  const models = useSheets(client, build, retry);
-  const prior = useSheets(client, previous, retry);
+  const matching = inPhase ? builds.filter(inPhase) : builds;
+  const build = matching.find(b => b.outputRevision === selected) ?? matching[0];
+  const previous = matching.find(b => b.outputRevision === compare && b !== build);
+  const models = useSheets(client, hidden ? undefined : build, retry);
+  const prior = useSheets(client, hidden ? undefined : previous, retry);
   if (hidden || (!build && !failed)) return null;
   const visible = models?.filter(m => (m.name + " " + build?.title).toLowerCase().includes(query.toLowerCase().trim())) ?? [];
   const current = visible.find(m => m.name === focus);
@@ -88,7 +90,7 @@ export function GameModelGallery({ client, query, hidden, feedback }: {
     {show && <>
       <div className="ar-row">
         <select aria-label="Game build" value={build.outputRevision} onChange={e => { select(e.target.value); setCompare(""); }}>
-          {choices(builds)}
+          {choices(matching)}
         </select>
         {models && models.length > 0 && angles.map((name, i) => <button type="button" aria-pressed={angle === i}
           key={name} onClick={() => setAngle(i)}>{name}</button>)}
@@ -100,9 +102,9 @@ export function GameModelGallery({ client, query, hidden, feedback }: {
           <div className="ar-row">
             <button type="button" onClick={() => { setFocus(""); setCompare(""); }}>All models</button>
             <strong>{current.name} · {current.count}</strong>
-            {builds.length > 1 && <select aria-label="Compare with" value={previous?.outputRevision ?? ""}
+            {matching.length > 1 && <select aria-label="Compare with" value={previous?.outputRevision ?? ""}
               onChange={e => setCompare(e.target.value)}><option value="">Compare with…</option>
-              {choices(builds.filter(b => b !== build))}</select>}
+              {choices(matching.filter(b => b !== build))}</select>}
           </div>
           <div className="ar-game-comparison">
             <figure><Sheet model={current} angle={angle} /><figcaption>{label(build)}</figcaption></figure>

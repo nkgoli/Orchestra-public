@@ -2,7 +2,7 @@
 import type { WorkPlanNode, WorkPlanPhase, WorkPlanProjection } from "../core/project-plan.js";
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import type { AgentActivityTask } from "../core/agent-activity.js";
-import { taskExecutionGroup } from "./task-execution.js";
+import { taskExecutionGroup, taskLine, taskStatus } from "./task-execution.js";
 
 type SavedState = NonNullable<WorkPlanNode["execution"]>["state"];
 export type ExecutionState = SavedState | ReturnType<typeof taskExecutionGroup> | "inProgress";
@@ -36,6 +36,30 @@ export function workExecution(item: WorkHierarchyItem, task: AgentActivityTask |
   if (item.state === "VERIFYING" || item.state === "RESOLVED") return "inReview";
   if (item.state === "IN_PROGRESS") return "inProgress";
   return item.assignedTo === null ? "notStarted" : "assigned";
+}
+
+interface Execution {
+  readonly state: ExecutionState;
+  readonly label?: string;
+  readonly since?: string;
+  readonly step?: string | undefined;
+}
+
+/** Use current owner activity for open Tasks. A lifecycle timestamp is not a running turn's start time. */
+export function nodeExecution(node: WorkPlanNode, item: WorkHierarchyItem | undefined, phase: WorkPlanPhase,
+  activityFor: ((item: WorkHierarchyItem) => AgentActivityTask | undefined) | undefined): Execution {
+  // The saved plan derives "running" from IN_PROGRESS, even before a subagent starts.
+  const saved = node.execution?.state === "running" ? { ...node.execution, state: "inProgress" as const } : node.execution;
+  if (item === undefined) return saved ??
+    { state: node.done !== undefined ? "done" : node.owner === "you" && phase.status === "active" ? "waitingOnYou" : "notStarted" };
+  if (item.state === "CLOSED" || item.state === "CANCELLED") {
+    return node.execution !== undefined && ["done", "stopped", "failed"].includes(node.execution.state)
+      ? node.execution : { state: workExecution(item, undefined) };
+  }
+  const task = activityFor?.(item);
+  if (task !== undefined) return { state: workExecution(item, task), label: taskStatus(task), step: taskLine(task) };
+  if (saved !== undefined && (saved.state !== "inProgress" || workExecution(item, undefined) === "inProgress")) return saved;
+  return { state: workExecution(item, undefined) };
 }
 
 /** Phase numbers in reading order: "1", "1 and 2", "1, 2 and 3". */

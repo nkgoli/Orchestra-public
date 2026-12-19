@@ -8,6 +8,8 @@ Ask in chat: "Plan this in phases before building anything." If the project has 
 
 The Agent proposes the plan. Every phase has a goal and Tasks, and each Task names its owner and what it builds. Phase 0 covers planning. Its review sets the starting point for implementation.
 
+You can keep adding phases to the same project, even after all planned work is complete. Ask the Manager for the next change in chat. It proposes a new phase and keeps the completed phases and their results in the plan. There is no limit on the number of phases.
+
 ## Read the plan
 
 **Phases** shows the plan in four layouts:

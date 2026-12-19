@@ -49,6 +49,22 @@ export async function verifyContract() {
     for (const transition of [created, asked, answered, submitted, approved, proposed]) {
       assert.equal(validatePayload(projectPlanPayload(transition)), true, JSON.stringify(validatePayload.errors));
     }
+    // A plan can have many phases in review and a final phase that depends on all of them.
+    const branches = Array.from({ length: 20 }, (_, i) => ({ op: "addStage", id: `part-${i}`, title: `Part ${i}`, after: [] }));
+    const join = { op: "addStage", id: "join", title: "Combine", after: branches.map(part => part.id) };
+    assert.equal(validateOp(join), true, JSON.stringify(validateOp.errors));
+    const wide = editProjectPlan(undefined, { ...coordinates, ops: parseProjectPlanEditOps([
+      { op: "setGoal", goal: "Build in parallel" }, ...branches, join]), actor: agent, at: created.state.createdAt });
+    const review = submitProjectPlanStage(wide.state, { ...plans.stageSubmission({ criteria: [] }),
+      approvalId: "approval-0", actor: agent, at: submitted.state.updatedAt });
+    let parallel = decideProjectPlanStage(review.state, { stageId: PLANNING_STAGE_ID, approvalId: "approval-0",
+      decision: "approve", actor: human, at: approved.state.updatedAt });
+    for (const { id } of branches) {
+      parallel = submitProjectPlanStage(parallel.state, { ...plans.stageSubmission({ stageId: id, criteria: [] }),
+        approvalId: `approval-${id}`, actor: agent, at: proposed.state.updatedAt });
+    }
+    assert.equal(parallel.state.reviews.length, branches.length);
+    assert.equal(validatePayload(projectPlanPayload(parallel)), true, JSON.stringify(validatePayload.errors));
     const extra = projectPlanPayload(created);
     assert.equal(validatePayload({ ...extra, state: { ...extra.state, status: "active" } }), false);
     // ADR-311 step 4: a plan started from each built-in playbook, by the human or the Agent.

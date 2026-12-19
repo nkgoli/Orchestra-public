@@ -636,7 +636,7 @@ function ProjectDesignWorkspace({ cockpit, commands, designs, onClose, dock, onD
 
   // Keep any unsaved screen in memory while the human inspects submitted assets.
   if (review?.reviewing && commands.b) return <Suspense fallback={<p role="status">Opening assets…</p>}>
-    <ArtifactReviewWorkspace key={projectId} projectId={projectId} bootstrap={commands.b} initial={review.reviewing}
+    <ArtifactReviewWorkspace key={projectId} projectId={projectId} bootstrap={commands.b} initial={review.reviewing} work={cockpit.workHierarchy}
       dock={dock} onBack={review.closeReview} onClose={onClose} canNotify={canNotify === true} commands={commands} />
   </Suspense>;
   const assetButton = commands.b && review && <button type="button" className="design-workspace__new"

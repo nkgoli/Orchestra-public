@@ -62,6 +62,10 @@ See [Design mode](../guides/design-mode.md) for the full guide.
 
 ## 3 · Plan
 
+In **Progress**, look below **Project stages** for **Phase progress**. The count starts at Phase 1 because Phase 0 covers planning. The timeline follows the current work, including phases running in parallel. Choose **Show all phases** to see the full history and upcoming work. Expand a phase to see its goal and Tasks. Choose **View assets** to open its deliveries.
+
+In **Assets**, use **All phases** to choose a phase or **No linked phase** to find files without a matching Task in the plan. Each phase shows the latest version of each asset delivered in that phase, incoming Task files and game builds. Combine the phase with search, type or review status. **Approved versions** shows the approved revision in its own phase. **Reset filters** returns to the full library.
+
 **Plan → Phases** shows the plan as phases of Tasks. You can view it as **Flow**, **List**, **Board** or **Outline**. Optional **Architecture**, **Flowchart** and **Sequence** diagrams sit beside it.
 
 Phases run side by side unless one depends on another. A phase names the earlier phases it waits for, so unrelated parts of a product can be built at the same time:

@@ -86,5 +86,5 @@ export function journeyActivity(input: ActivityInput) {
   }
   const motion: MotionState = !working ? "rest" : toolRunning() ? "tools" : "active";
   const providerWait = stopped || waiting || working ? undefined : firstProviderWait(tasks.map(row => row.task));
-  return { tasks, running, queued, pending, managerSignIn, waiting, continuing, stopped, working, motion, responding, providerWait };
+  return { tasks, running, queued, pending, managerSignIn, waiting, continuing, automaticStages: attention.automaticStages, stopped, working, motion, responding, providerWait };
 }

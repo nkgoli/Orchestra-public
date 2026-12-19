@@ -149,6 +149,82 @@ export async function verifyJourneyOverview(): Promise<void> {
     }
   }, fixtures);
 
+  await assertUICase("UI-157: Progress follows build phases past twelve, keeping the original phases and their Tasks accessible", async () => {
+    const base = project();
+    const onOpenTask = vi.fn();
+    const item = { id: "t", assignedTo: { kind: "agent", id: "a" }, state: "IN_PROGRESS" };
+    const input = (count: number, active: number, projectId = "p"): ProjectJourneyInput => {
+      const phases = Array.from({ length: count + 1 }, (_, number) => ({
+        number, id: "phase-" + number, title: number ? "Trail " + number : "Planning", goal: "Test trail " + number,
+        status: number < active ? "done" : number === active ? "active" : number === active + 1 ? "next" : "later",
+        progress: { done: number < active ? 1 : 0, total: 1 }, nodes: [{ key: "map", title: "Check the map",
+          ...(number === active ? { workItemId: "t" } : { execution: { state: number < active ? "done" : "notStarted" } }) }],
+      }));
+      return { ...base, projectId, onOpenTask, onOpenAssets, projection: { ...base.projection, workHierarchy: {
+        ...base.projection.workHierarchy, items: [item], asOfPosition: "1", plan: { phases, waitingOnYou: [] },
+      } } as never };
+    };
+    const onOpenAssets = vi.fn();
+    const { render } = mount(input(0, 1));
+    const rows = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".journey-phase__row"));
+    const tracker = () => container.querySelector(".journey-phases");
+    await render({});
+    expect(tracker()).toBeNull();
+    await render({ input: input(13, 2) });
+    expect(tracker()?.textContent).toContain("1 of 13 complete");
+    expect(rows().map(row => row.querySelector("strong")?.textContent)).toEqual(["Trail 1", "Trail 2", "Trail 3"]);
+    expect(rows()[2]?.textContent).toContain("Next");
+    await render({ input: input(13, 13) });
+    expect(tracker()?.textContent).toContain("12 of 13 complete");
+    expect(tracker()?.querySelectorAll(".journey-phases__track [data-state=done]")).toHaveLength(12);
+    expect(rows().at(-1)?.textContent).toContain("Phase 13");
+    await act(async () => rows().at(-1)!.click());
+    expect(tracker()?.textContent).toContain("Test trail 13");
+    expect(tracker()?.querySelector(".journey-phase__details small")?.textContent).toBe("Working");
+    await click("Check the map");
+    expect(onOpenTask).toHaveBeenCalledWith(item);
+    await click("View assets");
+    expect(onOpenAssets).toHaveBeenCalledWith("phase-13");
+    await click("Show all phases");
+    expect(rows()).toHaveLength(13);
+    expect(rows()[0]?.querySelector("strong")?.textContent).toBe("Trail 1");
+    expect(tracker()?.textContent).not.toContain("Phase 0");
+    await render({ input: input(13, 14) });
+    expect(tracker()?.textContent).toContain("13 of 13 complete");
+    expect(tracker()?.querySelector("[aria-current]")).toBeNull();
+    await click("Show fewer");
+    await render({ input: input(101, 100) });
+    expect(rows()).toHaveLength(3);
+    expect(tracker()?.querySelector("progress")?.value).toBe(99);
+    await click("Show all phases");
+    expect(rows()).toHaveLength(101);
+    await render({ input: input(7, 6, "other"), mode: "guided" });
+    expect(rows()).toHaveLength(3);
+    expect(tracker()?.textContent).toContain("5 of 7 complete");
+  }, fixtures);
+
+  await assertUICase("UI-157: Progress distinguishes parallel work, automatic reviews and pending manual reviews", async () => {
+    const base = project();
+    const submittedAt = "2026-10-01T12:00:00Z";
+    const reviews = [3, 5].map(number => ({ stageId: "p" + number, approvalId: "approval:" + number,
+      summary: "Review " + number, submittedAt, criteria: [], artifacts: [] }));
+    const phases = ["done", "active", "done", "inReview", "later", "inReview"].map((status, number) =>
+      ({ id: "p" + number, number, status, title: "Step " + number, gate: "human", nodes: [], progress: { done: 0, total: 0 } }));
+    const { render } = mount({ ...base, projection: { ...base.projection,
+      workHierarchy: { ...base.projection.workHierarchy, plan: { phases, reviews, waitingOnYou: ["First", "Second"] } },
+      humanWaitDefaults: [{ kind: "review", id: "approval:3", immediate: true, decidesAt: submittedAt }],
+    } as never });
+    await render({});
+    const tracker = container.querySelector(".journey-phases")!;
+    expect(tracker.textContent).toContain("1 of 5 complete");
+    expect(tracker.querySelectorAll('[aria-current="step"]')).toHaveLength(1);
+    expect(tracker.querySelectorAll('[data-current="true"]')).toHaveLength(3);
+    expect(Array.from(tracker.querySelectorAll(".journey-phase__status"), row => row.textContent))
+      .toEqual(["Active", "Continuing automatically", "Waiting on you"]);
+    await click("Show all phases");
+    expect(tracker.textContent).toContain("Later");
+  }, fixtures);
+
   await assertUICase("UI-157: jokes rotate without repeats, pause independently and sleep with the window", async () => {
     const { render } = mount(project());
     const joke = () => container.querySelector(".journey-joke span")?.textContent;

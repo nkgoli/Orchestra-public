@@ -258,7 +258,13 @@ export async function verifyContract() {
           artifactRefs: ["artifact:project-output-revision:" + revision] });
       }
       const start = custody.observations.length;
-      const picker = await active.library(projectId);
+      const request = { requestId: "r", title: "Robot", stageId: "picnic", planTaskId: "animation" };
+      const picker = await active.library(projectId, [
+        ...tasks.map(state => ({ state, ...(state.id === task.id && { request }) })),
+        { state: { ...task, id: "task:unrelated", submissions: [] }, request },
+        { state: { ...task, projectId: "unrelated" }, request },
+      ]);
+      assert.deepEqual(picker.phaseLinks, [{ workItemId: task.id, stageId: "picnic", planTaskId: "animation" }]);
       assert.equal(picker.candidates.length, 128);
       assert.equal(picker.candidates[0].submissionId, "submission:new-128");
       assert.equal(picker.truncated, true);

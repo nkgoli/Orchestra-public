@@ -1,11 +1,29 @@
 /** Chat and Work describe one projected Task. Only the elapsed labels subscribe to the shared display clock. */
 import { useMemo, useSyncExternalStore } from "react";
-import type { AgentActivityTask } from "../core/agent-activity.js";
+import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-activity.js";
+import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import { permissionTool } from "./tool-permission-activity.js";
 import { formatCommittedInstant } from "./committed-instant.js";
 import type { WorkspaceAgentBinding } from "../core/project-registry.js";
 import { REQUEST_SIZE_RETRY, REQUEST_SIZE_TITLE } from "./provider-request-size.js";
 import { PROVIDER_NAMES } from "./runtime-readiness-labels.js";
+
+/** Activity is bounded. Never carry a former owner's turn or another snapshot into a Task's status. */
+export function useTaskActivity(position: string, activity: AgentActivityProjection | undefined) {
+  return useMemo(() => {
+    const active = new Map<string, { owner: string; task: AgentActivityTask }>();
+    if (activity?.asOfPosition === position) {
+      for (const { agent, tasks } of activity.agents) {
+        for (const task of tasks) active.set(task.id, { owner: task.executionAgentId ?? agent.id, task: withProviderLabel(task, agent) });
+      }
+    }
+    return (item: WorkHierarchyItem): AgentActivityTask | undefined => {
+      if (item.assignedTo?.kind !== "agent" || item.state === "CLOSED" || item.state === "CANCELLED") return undefined;
+      const match = active.get(item.id);
+      return match?.owner === item.assignedTo.id && match.task.state === item.state ? match.task : undefined;
+    };
+  }, [position, activity]);
+}
 
 const ATTENTION: Record<AgentActivityTask["attention"], string> = {
   NORMAL: "", NEEDS_INPUT: "Needs input", AT_RISK: "At risk", BLOCKED: "Blocked",

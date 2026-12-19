@@ -52,6 +52,7 @@
 .ar-workspace .ar-library .ar-filters button[aria-pressed="true"] { background: var(--o-accent-soft); color: var(--o-accent-strong); }
 .ar-workspace .ar-library .ar-filters [aria-pressed="false"]:hover { background: var(--ar-soft); }
 .ar-workspace .ar-library .ar-find select[aria-label] { font-size: 13px; }
+.ar-find .ar-phase { width: clamp(180px, 27cqw, 300px); min-width: 0; text-overflow: ellipsis; }
 .ar-library .ar-batch { display: grid; gap: 8px; font-size: 13px; }
 .ar-library .ar-batch strong { font-weight: 600; overflow-wrap: anywhere; }
 .ar-library .ar-batch p { line-height: 1.6; }

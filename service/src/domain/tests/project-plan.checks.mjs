@@ -92,8 +92,6 @@ export async function verifyContract() {
     rejects(() => edit(state, [{ op: "setGate", stageId: PLANNING_STAGE_ID, gate: "agent" }]), "PLAN_GATE_FIXED");
     rejects(() => edit(state, [{ op: "addStage", id: "early", title: "Early", before: PLANNING_STAGE_ID }]), "PLAN_STAGE_POSITION_INVALID");
     rejects(() => edit(state, [{ op: "removeStage", stageId: PLANNING_STAGE_ID }]), "PLAN_STAGE_ACTIVE");
-    const many = Array.from({ length: 9 }, (_, index) => ({ op: "addStage", id: `extra-${index}`, title: `Extra ${index}` }));
-    rejects(() => edit(state, many), "PLAN_TOO_MANY_STAGES");
     const tasks = Array.from({ length: 11 }, (_, index) => ({ op: "addTask", stageId: "phase-0", id: `task-${index}`, title: `Task ${index}` }));
     rejects(() => edit(state, tasks), "PLAN_TOO_MANY_TASKS");
     // A rejected batch changes nothing, even after earlier operations in it succeeded.
@@ -169,6 +167,38 @@ export async function verifyContract() {
   const approve = (state, stageId, approvalId, minute) => decideProjectPlanStage(submitProjectPlanStage(state, {
     ...plans.stageSubmission({ stageId, criteria: [] }), approvalId, actor: agent, at: at(minute) }).state,
   { stageId, approvalId, decision: "approve", actor: human, at: at(minute + 1) }).state;
+
+  await assertContractCase("PM-135: a completed plan accepts a follow-up in the same project after twelve phases", () => {
+    let plan = edit(undefined, [{ op: "setGoal", goal: "Build a game" }, ...Array.from({ length: 11 }, (_, i) =>
+      ({ op: "addStage", id: `level-${i}`, title: `Level ${i}` }))]);
+    for (const [index, stage] of plan.stages.entries()) plan = approve(plan, stage.id, `approval-${index}`, 2 + index * 2);
+    assert.deepEqual(projectPlanActiveStageIds(plan), []);
+    const ops = parseProjectPlanEditOps([{ op: "addStage", id: "controls", title: "Improve controls" },
+      { op: "addTask", stageId: "controls", id: "play", title: "Build and verify" }]);
+    rejects(() => edit(plan, ops), "PLAN_CHANGE_NEEDS_PROPOSAL");
+    const proposed = proposeProjectPlanChange(plan, { proposalId: "follow-up", summary: "Improve controls", ops, actor: agent, at: at(26) });
+    assert.deepEqual(projectPlanActiveStageIds(proposed.state), []);
+    const accepted = decideProjectPlanProposal(proposed.state, { proposalId: "follow-up", decision: "accept", actor: human, at: at(27) });
+    const restored = replayProjectPlan([{ schema: PROJECT_PLAN_EVENT_SCHEMA, payload: projectPlanPayload(accepted) }]);
+    assert.deepEqual(restored.stages.slice(0, 12), plan.stages);
+    assert.deepEqual(projectPlanActiveStageIds(restored), ["controls"]);
+    assert.equal(restored.stages[12].tasks[0].id, "play");
+    assertProjectPlanStageAcceptsWork(restored, "controls", 0);
+  });
+
+  await assertContractCase("PM-135: the outline and multiple edit batches can grow a plan with many unfinished phases", () => {
+    const outline = "Goal: Build a game\nPhase 0: Planning\n" +
+      Array.from({ length: 40 }, (_, i) => `Phase ${i + 1}: Level ${i + 1}\n`).join("");
+    const plan = edit(undefined, projectPlanOutlineOps(undefined, outline), human);
+    assert.equal(projectPlanOutline(plan).trim(), outline.trim());
+    const extended = edit(plan, Array.from({ length: 40 }, (_, i) =>
+      ({ op: "addStage", id: `bonus-${i}`, title: `Bonus ${i}` })));
+    assert.equal(extended.stages.length, 81);
+    const after = extended.stages.slice(1).map(stage => stage.id);
+    const final = edit(extended, [{ op: "addStage", id: "final", title: "Finish", after }]);
+    assert.deepEqual(projectPlanStagePrerequisites(final, "final"), [PLANNING_STAGE_ID, ...after]);
+    rejects(() => edit(final, [{ op: "updateStage", stageId: "final", after: [...after, after[0]] }]), "PLAN_STAGE_AFTER_INVALID");
+  });
 
   await assertContractCase("ADR-359: phases after Phase 0 alone run side by side, each with its own rounds, You tasks and review; a phase after both starts when both are done", () => {
     const parallel = edit(undefined, plans.parallelPlanOps());

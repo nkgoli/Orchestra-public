@@ -27,7 +27,7 @@ export async function checkArtifactReview() {
   await assertUICase("UI-160: game model views compare exact builds and keep camera angles aligned", async () => {
     const element = document.createElement("div");
     const root = createRoot(element);
-    const builds = [3, 2].map(version => ({ version, workItemId: file.workItemId, outputRevision: String(version).repeat(64),
+    const builds = [3, 2].map(version => ({ version, workItemId: "task:" + version, outputRevision: String(version).repeat(64),
       submittedAt: "2026-01-01T00:00:00Z", title: "Game" }));
     const models = vi.fn(async () => [{ name: "Schools", count: 15, image: new Blob() }, { name: "Pond", count: 2, image: new Blob() }]);
     const client = { games: async () => builds, models } as unknown as ArtifactReviewPort;
@@ -44,6 +44,12 @@ export async function checkArtifactReview() {
       expect(models.mock.calls.map(call => (call as unknown[])[0])).toEqual(builds.map(build => build.outputRevision));
       await click("Side");
       expect(element.querySelectorAll('canvas[aria-label="Pond · Side view"]')).toHaveLength(2);
+      await act(async () => root.render(<GameModelGallery client={client} query="" hidden={false} feedback={undefined}
+        inPhase={build => build.workItemId === "task:2"} />));
+      expect(element.textContent).toContain("Earlier playtest");
+      expect(element.querySelectorAll('select[aria-label="Game build"] option')).toHaveLength(1);
+      expect(element.querySelector('[aria-label="Compare with"]')).toBeNull();
+      expect((models.mock.calls.at(-1) as unknown[])[0]).toBe(builds[1]!.outputRevision);
     } finally { await act(async () => root.unmount()); context.mockRestore(); vi.unstubAllGlobals(); }
   }, fixtures);
 
@@ -283,6 +289,61 @@ export async function checkArtifactReview() {
       expect(element.querySelector<HTMLInputElement>('[aria-label="Select Scout robot v2"]')?.checked).toBe(false);
       expect(save).toHaveBeenCalledTimes(1);
       expect(client.file).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); }
+  }, fixtures);
+
+  await assertUICase("UI-160: phase filtering uses delivery Tasks, keeps historical versions separate and survives inspection", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const second = { ...file, workItemId: "task:2", submissionId: "s2", revision: 2 };
+    const library = { ...state, phaseLinks: [{ workItemId: "task:old", stageId: "picnic", planTaskId: "map" }],
+      assets: [{ ...robot, revisions: [file, second] },
+      { ...robot, id: "boat", name: "Boat", approvedRevision: 1, revisions: [file, second] }],
+      candidates: [{ ...file, workItemId: "task:old", title: "First sketches", path: "map.png" },
+        { ...file, workItemId: "task:free", title: "Unplanned sound", path: "rain.wav" }] };
+    const client = { list: vi.fn(async () => library), decide: vi.fn(), file: vi.fn(async () => { throw new Error("No preview"); }) };
+    const work = { plan: { phases: [
+      { id: "first", number: 1, title: "Meadow", nodes: [{ workItemId: file.workItemId, planTaskId: "map" }] },
+      { id: "picnic", number: 13, title: "Picnic", nodes: [{ workItemId: second.workItemId }] },
+    ] }, items: [] };
+    const picker = (label: string) => element.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!;
+    const choose = async (label: string, value: string) => act(async () => {
+      const select = picker(label);
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const click = (label: string) => act(async () => { [...element.querySelectorAll("button")].find(b => b.textContent === label)!.click(); });
+    const tiles = () => [...element.querySelectorAll(".ar-tile strong")].map(tile => tile.textContent);
+    try {
+      await act(async () => root.render(<ArtifactReviewWorkspace bootstrap={bootstrap} client={client} projectId="phase-test"
+        initial={{ phaseId: "first" }} work={work as never} dock={{ hidden: true, onHiddenChange: vi.fn() }} commands={{}}
+        canNotify onBack={vi.fn()} onClose={undefined} />));
+      expect(picker("Asset phase").value).toBe("first");
+      expect(tiles()).toEqual(["Scout robot", "Boat", "First sketches"]);
+      expect(element.textContent).toContain("Earlier version");
+      expect(element.querySelector('.ar-tile input')).toBeNull();
+      await act(async () => element.querySelector<HTMLButtonElement>(".ar-tile button")!.click());
+      expect(picker("Review version").value).toBe("1");
+      await click("Assets");
+      expect(picker("Asset phase").value).toBe("first");
+      await choose("Review status", "approved");
+      expect(tiles()).toEqual(["Boat"]);
+      await choose("Asset phase", "picnic");
+      expect(tiles()).toEqual([]);
+      await choose("Review status", "draft");
+      expect(tiles()).toEqual(["Scout robot", "Boat"]);
+      await click("Select all visible drafts (2)");
+      await choose("Asset phase", "first");
+      expect(element.textContent).toContain("2 hidden by filters and excluded");
+      expect(element.textContent).not.toContain("Approve collection");
+      await choose("Review status", "incoming");
+      await choose("Asset phase", "@unlinked");
+      expect(tiles()).toEqual(["Unplanned sound"]);
+      await click("Reset filters");
+      expect(picker("Asset phase").value).toBe("");
+      expect(tiles()).toHaveLength(4);
+      expect(element.textContent).toContain("Phase 13");
+      expect(client.list).toHaveBeenCalledTimes(1);
+      expect(client.decide).not.toHaveBeenCalled();
     } finally { await act(async () => root.unmount()); }
   }, fixtures);
 

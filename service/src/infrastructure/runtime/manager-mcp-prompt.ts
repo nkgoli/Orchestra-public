@@ -154,7 +154,7 @@ function oneShotGuidance(current: Record<string, unknown>): string[] {
       instructions.push("A decision is pending on the completed plan. Wait for its recorded outcome. Do not duplicate the proposal or start the proposed work.");
       return instructions;
     }
-    instructions.push("The accepted plan is complete. Only when the human now requests a new phase (including verification only), first use plan_propose with addStage for that scope. Keep completed phases intact. An inline check cannot replace the requested phase. Wait for the recorded decision before starting. Never infer approval, repeat declined requests or create phases for ordinary questions.");
+    instructions.push("The accepted plan is complete. Only when the human requests follow-up work (including verification only), first use plan_propose with addStage for that scope in the same project. There is no phase-count limit. Keep completed phases intact. An inline check cannot replace the requested phase. Wait for the recorded decision before starting. Never infer approval, repeat declined requests or create phases for ordinary questions.");
   } else if ("active" in plan && Array.isArray(plan.active) && plan.active.some(phase =>
     phase?.rounds?.used === 0 && !phase.inReview && !phase.filedTasks?.length && !phase.omittedFiledTasks)) {
     instructions.push("When a phase becomes active after approval, including acceptance by default, start its authorized work now without another prompt. Check prerequisites and existing assignments. Use delegate_work with stageId for unassigned work, including a single read-only Task for a verification-only phase. Keep verification-only work private and leave project files unchanged. Use submit_stage with the result after verification.");
