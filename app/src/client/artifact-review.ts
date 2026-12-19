@@ -60,6 +60,8 @@ function parse(value: unknown): ReviewLibrary {
     !Array.isArray(library.assets) || !Array.isArray(library.candidates)) throw bad();
   if (library.style !== undefined && (!library.style || typeof library.style.visual !== "string" ||
     typeof library.style.audio !== "string")) throw bad();
+  if (library.phaseLinks !== undefined && (!Array.isArray(library.phaseLinks) || library.phaseLinks.some(link =>
+    !link || !coordinate(link.workItemId) || !id(link.stageId) || (link.planTaskId !== undefined && !id(link.planTaskId))))) throw bad();
   for (const candidate of library.candidates) {
     if (!sourceValid(candidate) || typeof candidate.title !== "string") throw bad();
   }

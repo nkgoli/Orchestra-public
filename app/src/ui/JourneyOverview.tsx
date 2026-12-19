@@ -12,6 +12,7 @@ import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
 import { managerSignInHint, ProviderSignInButton } from "./ProviderSignIn.js";
 import { UsageLimitActions } from "./ChatActionFlyout.js";
+import { JourneyPhases } from "./JourneyPhases.js";
 import { JourneyJoke } from "./JourneyJoke.js";
 import { PhaseReviewResults } from "./PhaseReviewResults.js";
 import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
@@ -133,7 +134,7 @@ export function JourneyOverview(props: OverviewProps) {
 function Progress({ input, feedbackScope, mode, projectKind, progress, busy, switching, error, onMode, onOpen, onFeedback, onPause }: OverviewProps) {
   const { projection, paused, unavailable, resuming, onConnect, onResume } = input;
   const work = projection.workHierarchy;
-  const { tasks, running, queued, pending, managerSignIn, waiting, continuing, stopped, working, motion, responding, providerWait } = journeyActivity(input);
+  const { tasks, running, queued, pending, managerSignIn, waiting, continuing, automaticStages, stopped, working, motion, responding, providerWait } = journeyActivity(input);
   const stages = milestones(input, projectKind, mode, continuing);
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
@@ -256,6 +257,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
           </button>
         </li>)}
       </ol>
+      {work?.plan && <JourneyPhases input={input} plan={work.plan} automaticStages={automaticStages} animate={animate} />}
       {!inline && <div className="journey-overview__heading"><h2>Feedback</h2>{giveFeedback}</div>}
       {!inline && feedback}
       {tasks.length > 0 && <>

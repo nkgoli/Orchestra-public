@@ -1,6 +1,7 @@
 /** Connect the provider-independent review ledger to sealed project outputs. Discovery reads manifests only. */
 import type { ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewRevision, ReviewSource } from "@orchestra/schemas/wire";
-import type { WorkItemState } from "../domain/index.js";
+import { verifiedGameBuilds } from "./verified-game-builds.js";
+import type { ProjectJiraSource, WorkItemState } from "../domain/index.js";
 import type { ClockPort, EventStorePort, IdGeneratorPort, ProjectOutputCustodyPort } from "../ports/index.js";
 import { applyReview, parseReviewCommand, readArtifactReviews, OUTPUT_REGISTRAR, REVIEW_AGGREGATE, REVIEW_SCHEMA, reviewFailure,
   reviewKind, reviewPath, reviewPayload, selectedRevision, type Registration } from "./artifact-review-ledger.js";
@@ -184,12 +185,27 @@ export class ArtifactReviewService {
   }
 
   /** Resolve older submissions by manifest as well as the latest one, independent of Chat and Work pagination. */
-  async library(projectId: string): Promise<ReviewLibrary> {
+  async library(projectId: string, sources?: readonly ProjectJiraSource[]): Promise<ReviewLibrary> {
     const { tenantId, events, manifests } = this.deps;
-    const [state, tasks] = await Promise.all([readArtifactReviews(events, tenantId, projectId), this.deps.tasks(projectId)]);
+    const [state, tasks] = await Promise.all([readArtifactReviews(events, tenantId, projectId),
+      sources?.map(source => source.state) ?? this.deps.tasks(projectId)]);
     const seen = new Set(state.assets.flatMap(asset => asset.revisions.map(key)));
     const known = registeredDigests(state.assets);
     const candidates: ReviewCandidate[] = [];
+    // The plan only names the latest Task for each node. Include older delivery links on demand
+    // so a review never needs to fetch the entire closed Task history or inspect live checkouts.
+    const result = (truncated: boolean): ReviewLibrary => {
+      const library = { ...state, candidates, ...(truncated && { truncated }) };
+      if (!sources) return library;
+      const ids = new Set(state.assets.flatMap(asset => asset.revisions.map(revision => revision.workItemId)));
+      for (const file of candidates) ids.add(file.workItemId);
+      for (const build of verifiedGameBuilds(tasks, tenantId, projectId)) ids.add(build.workItemId);
+      const phaseLinks = sources.flatMap(({ state: task, request }) => {
+        if (!request?.stageId || task.tenantId !== tenantId || task.projectId !== projectId || !ids.has(task.id)) return [];
+        return [{ workItemId: task.id, stageId: request.stageId, ...(request.planTaskId && { planTaskId: request.planTaskId }) }];
+      });
+      return phaseLinks.length ? { ...library, phaseLinks } : library;
+    };
     const references = tasks.filter(task => task.tenantId === tenantId && task.projectId === projectId &&
       !["feature", "epic"].includes(task.kind)).flatMap(task => (task.submissions ?? []).flatMap(submission =>
         submission.artifactRefs.flatMap(ref => {
@@ -239,12 +255,12 @@ export class ArtifactReviewService {
         const ordinal = ++ordinals[kind];
         const source = { workItemId, submissionId, ...entry };
         if (seen.has(key(source)) || duplicatePaths.has(entry.path)) continue;
-        if (candidates.length >= PICKER_LIMIT) return { ...state, candidates, truncated: true };
+        if (candidates.length >= PICKER_LIMIT) return result(true);
         seen.add(key(source));
         candidates.push({ ...source, title: models.length > 1 ? labels[kind] + " " + ordinal + " · " + title : title });
       }
     }
-    return { ...state, candidates, ...(truncated && { truncated }) };
+    return result(truncated);
   }
 
   /** Commit a human decision once, or reconcile a lost receipt without repeating the original file operation. */

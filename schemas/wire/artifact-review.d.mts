@@ -62,6 +62,8 @@ export interface ReviewLibrary {
   readonly style?: ReviewStyle;
   readonly assets: readonly ReviewAsset[];
   readonly candidates: readonly ReviewCandidate[];
+  /** Delivery links for the library only, independent of the loaded Work history. */
+  readonly phaseLinks?: readonly { readonly workItemId: string; readonly stageId: string; readonly planTaskId?: string }[];
   readonly truncated?: boolean;
 }
 export interface ReviewSelection { readonly assetId: string; readonly revision: number }

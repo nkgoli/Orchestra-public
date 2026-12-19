@@ -258,7 +258,7 @@ export async function verifyContract() {
     const input = { sessionKind: "project", sourceMessageId: "handoff:check", trigger: "projectHandoff", projectContext: {},
       conversation: [{ authorKind: "human", content: "For the next phase, verify keyboard restart only." }],
       preparedMcpOverview: overview(done) };
-    const propose = /only when the human now requests a new phase.*verification only.*plan_propose with addStage/iu;
+    const propose = /only when the human requests follow-up work.*verification only.*plan_propose with addStage.*same project.*no phase-count limit/iu;
     const delegate = /acceptance by default.*without another prompt.*delegate_work with stageId.*read-only Task/u;
     for (const previousMcpOverview of [undefined, overview(done)]) {
       const prompt = managerMcpPrompt({ ...input, previousMcpOverview });
@@ -516,6 +516,8 @@ export async function verifyContract() {
     registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
     for (const tool of ["plan_edit", "plan_propose"]) {
       const operation = tools.get(tool).inputSchema.ops.element;
+      const join = { op: "addStage", id: "join", title: "Combine", after: Array.from({ length: 20 }, (_, i) => `part-${i}`) };
+      assert.deepEqual(operation.parse(join), join);
       const gate = operation.shape.gate;
       assert.equal(gate.isOptional(), true);
       assert.match(gate.description, /Omit on routine addStage.*human gate pauses.*setGate.*Phase 0/u);

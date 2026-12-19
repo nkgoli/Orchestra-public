@@ -12,7 +12,6 @@ import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, typ
 import { findTeamAgent, teamAgentLabel } from "../core/subagent.js";
 import type { ProjectPlanDecision, ProjectPlanEditOp, WorkPlanNode, WorkPlanPhase, WorkPlanPlaybook, WorkPlanProjection } from "../core/project-plan.js";
 import type { AgentActivityTask } from "../core/agent-activity.js";
-import { taskLine, taskStatus } from "./task-execution.js";
 import type { WorkHierarchyItem } from "../core/work-hierarchy.js";
 import type { WorkspaceAgent } from "./FactoryWorkspaceShared.js";
 import type { HumanWaitDefault } from "../core/agent-question.js";
@@ -21,7 +20,7 @@ import { PlanTaskEditor } from "./PlanTaskEditor.js";
 import { PlanOutline } from "./PlanOutline.js";
 import { PlanEditMenu, planMenuActions, type PlanMenuAction, type PlanMenuTarget } from "./PlanEditMenu.js";
 import { isEmptyPlan, PlanTemplateSwitch, type PlanTemplateEdit } from "./PlanTemplateSwitch.js";
-import { EXECUTION_LABELS, EXECUTION_STATES, phaseAfterLine, phaseLabel, phaseRunLine, workExecution, type ExecutionState } from "./plan-execution.js";
+import { EXECUTION_LABELS, EXECUTION_STATES, phaseAfterLine, phaseLabel, phaseRunLine, nodeExecution, type ExecutionState } from "./plan-execution.js";
 import { InfoGlyph, OwnerGlyph, PhaseStateGlyph } from "./plan-glyphs.js";
 import { isDiagramView, PlanTabs, type PlanLayout, type PlanView } from "./plan-tabs.js";
 
@@ -46,30 +45,6 @@ export interface PlanningBoardProps {
 /** A name being typed in place: `phase:<id>` or a node key. */
 interface Renaming { readonly key: string; readonly title: string }
 
-interface Execution {
-  readonly state: ExecutionState;
-  readonly label?: string;
-  readonly since?: string;
-  readonly step?: string | undefined;
-}
-
-/** Use current owner activity for open Tasks. A lifecycle timestamp is not a running turn's start time. */
-function nodeExecution(node: WorkPlanNode, item: WorkHierarchyItem | undefined, phase: WorkPlanPhase,
-  activityFor: PlanningBoardProps["activityFor"]): Execution {
-  // The saved plan derives "running" from IN_PROGRESS, even before a subagent starts.
-  const saved = node.execution?.state === "running" ? { ...node.execution, state: "inProgress" as const } : node.execution;
-  if (item === undefined) return saved ??
-    { state: node.done !== undefined ? "done" : node.owner === "you" && phase.status === "active" ? "waitingOnYou" : "notStarted" };
-  if (item.state === "CLOSED" || item.state === "CANCELLED") {
-    return node.execution !== undefined && ["done", "stopped", "failed"].includes(node.execution.state)
-      ? node.execution : { state: workExecution(item, undefined) };
-  }
-  const task = activityFor?.(item);
-  if (task !== undefined) return { state: workExecution(item, task), label: taskStatus(task), step: taskLine(task) };
-  if (saved !== undefined && (saved.state !== "inProgress" || workExecution(item, undefined) === "inProgress")) return saved;
-  return { state: workExecution(item, undefined) };
-}
-
 /** A projected instant as a time of day, or with its date in full; the source text when it does not parse. */
 function formatSince(value: string, full = false): string {
   const instant = new Date(value);
@@ -91,7 +66,7 @@ export function PlanningBoard({ plan, humanWaitDefaults, items, activityFor, age
   const itemById = new Map(items.map((item) => [item.id, item]));
   const itemOf = (node: WorkPlanNode) => node.workItemId === undefined ? undefined : itemById.get(node.workItemId);
   // A single reading per node keeps the board, phase counts, tooltips and details in sync.
-  const executions = new Map<WorkPlanNode, Execution>();
+  const executions = new Map<WorkPlanNode, ReturnType<typeof nodeExecution>>();
   const executionOf = (node: WorkPlanNode, phase: WorkPlanPhase) => {
     const previous = executions.get(node);
     if (previous !== undefined) return previous;

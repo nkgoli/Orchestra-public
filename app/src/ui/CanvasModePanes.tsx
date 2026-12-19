@@ -23,17 +23,17 @@ export function PlanModePane(props: PlanWorkspaceProps) {
 
 /** Keeps the design in view while Design mode shows it, and opens a cited design there. */
 export function useDesignConversation(projectId: string, designActive: boolean, openDesign: () => void) {
-  const [assets, setAssets] = useState<{ projectId: string; source?: ReviewSource }>();
+  const [assets, setAssets] = useState<{ projectId: string; source?: ReviewSource; phaseId?: string }>();
   const [inView, setInView] = useState<DesignInView>();
   const [focus, setFocus] = useState<{ readonly projectId: string; readonly name: string; readonly screenId?: string; readonly visit: number }>();
   // Design mode opened from the rail starts on the newest design, not the last one a message opened.
   useEffect(() => { if (!designActive) { setFocus(undefined); setAssets(undefined); } }, [designActive]);
   return {
     inView: designActive && !assets ? inView : undefined,
-    review: (source?: ReviewSource) => {
+    review: (source?: ReviewSource, phaseId?: string) => {
       if (!designActive) openDesign();
       setFocus(undefined);
-      setAssets({ projectId, ...(source ? { source } : {}) });
+      setAssets({ projectId, ...(source ? { source } : {}), ...(phaseId ? { phaseId } : {}) });
     },
     reviewing: assets?.projectId === projectId ? assets : undefined,
     closeReview: () => setAssets(undefined),

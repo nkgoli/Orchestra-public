@@ -2,9 +2,9 @@
 
 import { LIFECYCLE_LABELS } from "./task-stage-labels.js";
 import { teamAgentLabel } from "../core/subagent.js";
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import type { AgentActivityProjection, AgentActivityTask } from "../core/agent-activity.js";
-import { TaskTime, taskLine, taskStatus, taskTone, withProviderLabel } from "./task-execution.js";
+import { TaskTime, taskLine, taskStatus, taskTone, useTaskActivity } from "./task-execution.js";
 import type {
   WorkHierarchyItem,
   WorkHierarchyLifecycle,
@@ -56,23 +56,6 @@ const LIFECYCLES = Object.keys(LIFECYCLE_LABELS) as WorkHierarchyLifecycle[];
 
 // A project may show hundreds of Tasks. Reuse the same decorative glyph across list renders.
 const ownerIcon = <FactoryIcon name="user" size={14} />;
-
-/** Activity is bounded. Never carry a former owner's turn or another snapshot into a Task's status. */
-function useTaskActivity(position: string, activity: AgentActivityProjection | undefined) {
-  return useMemo(() => {
-    const active = new Map<string, { owner: string; task: AgentActivityTask }>();
-    if (activity?.asOfPosition === position) {
-      for (const { agent, tasks } of activity.agents) {
-        for (const task of tasks) active.set(task.id, { owner: task.executionAgentId ?? agent.id, task: withProviderLabel(task, agent) });
-      }
-    }
-    return (item: WorkHierarchyItem): AgentActivityTask | undefined => {
-      if (item.assignedTo?.kind !== "agent" || item.state === "CLOSED" || item.state === "CANCELLED") return undefined;
-      const match = active.get(item.id);
-      return match?.owner === item.assignedTo.id && match.task.state === item.state ? match.task : undefined;
-    };
-  }, [position, activity]);
-}
 
 function WorkStatus({ item, activity, state = workExecution(item, activity) }: {
   readonly item: WorkHierarchyItem;

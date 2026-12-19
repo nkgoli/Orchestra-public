@@ -23,9 +23,6 @@ import { OpenAssetReview } from "./CanvasModePanes.js";
 import { CodeReviewContext, ReviewCacheContext, type ReviewCache } from "./code-review-context.js";
 import { useHumanChatComposer } from "./use-human-chat-composer.js";
 import { createHumanChatDraft } from "./human-chat-draft.js";
-import type {
-  AutonomousCodingAgentReadiness,
-} from "../core/coding-agent-readiness.js";
 import { useTeamEditor } from "./use-team-editor.js";
 import { useProviderAccountState } from "./use-provider-account-state.js";
 import { usePhoneAccessSheet } from "./use-phone-access-sheet.js";
@@ -43,8 +40,6 @@ import {
 import {
   observedAgentModelLabels,
   type ChannelSelection,
-  type RuntimeLaunchPreferences,
-  type WorkspaceAgent,
 } from "./FactoryWorkspaceShared.js";
 import { FactoryWorkspaceRail } from "./FactoryWorkspaceRail.js";
 import { DesktopControlNotice } from "./DesktopControlNotice.js";
@@ -72,15 +67,11 @@ import { useChatAttachments } from "./use-chat-attachments.js";
 import { useWorkspaceSettings } from "./use-workspace-settings.js";
 import { useProjectOverview } from "./use-project-overview.js";
 import { useWorkCorrespondence } from "./use-work-correspondence.js";
-import type { AgentRuntimeConnectionOptions } from "./create-agent-runtime-connectors.js";
 import { useTaskUsageClient } from "./use-task-usage-client.js";
 // ADR-409: the top bar holds the views, so it loads with the workspace.
 import WorkspaceToolbar from "./WorkspaceToolbar.js";
 
 const WorkspaceConversationControls = lazy(() => import("./WorkspaceConversationControls.js"));
-/** Load connection actions on demand. */
-const loadAgentRuntimeConnectors = () =>
-  import("./create-agent-runtime-connectors.js");
 const FactoryTeamSetup = lazy(async () => {
   const module = await import("./FactoryTeamSetup.js");
   return { default: module.FactoryTeamSetup };
@@ -242,33 +233,6 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
     initialScrollPositions: initialPresentation?.chatScrollPositions, onPresentationChange,
   });
 
-  const runtimeConnectionOptions: AgentRuntimeConnectionOptions = {
-    manager,
-    consultants,
-    commitTeam,
-    applyCommittedTeam,
-    setConnectingAgentId,
-    setConnectionStatus,
-  };
-
-  /** Load the selected agent/runtime connector, respecting paused-project configuration. */
-  const connectManagedAgent = (
-    agent: WorkspaceAgent,
-    observation: AutonomousCodingAgentReadiness,
-    preferences: RuntimeLaunchPreferences,
-  ): void => {
-    void loadAgentRuntimeConnectors().then(
-      ({ connectManaged }) =>
-        connectManaged(
-          runtimeConnectionOptions,
-          agent,
-          observation,
-          preferences,
-        ),
-      () => setConnectionStatus("Agent runtime controls are unavailable."),
-    );
-  };
-
   const { selectedAgent, canSend, conversation, visibleEntries, cardOnlyMessageIds, visibleProvisional, channelTitle, historyTarget, chatPositionKey } =
     useWorkspaceConversation(projection, activeChannel, manager, consultants, showProvisional, workCorrespondence.selectedConversation, commands.loadEarlierMessages);
   const managerCommunicable =
@@ -284,7 +248,7 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
   const openTask = (item: { readonly id: string; readonly key: string; readonly title: string }) =>
     openDetailTab(workItemTab(item.id, item.key, item.title));
   const journey = useWorkspaceJourney({ onOpenTask: openTask, projectId: project, projection, manager, sidebar, designTalk, commands, communicable: managerCommunicable,
-    onOpenWork: openWork, onOpenAssets: commands.b ? () => designTalk.review() : undefined, onProjectChat: () => setActiveChannel({ kind: "team" }),
+    onOpenWork: openWork, onOpenAssets: commands.b ? phaseId => designTalk.review(undefined, phaseId) : undefined, onProjectChat: () => setActiveChannel({ kind: "team" }),
     // Read the draft only at a phase transition. Typing must never subscribe the workspace to each keystroke.
     canReturnToProgress: () => {
       const delivery = projectDraft.getDelivery();
@@ -381,7 +345,14 @@ export function AgentTeamWorkspace(props: AgentTeamWorkspaceProps) {
         setConnectionStatus("");
         connectionDiagnostics.clear();
       }}
-      onConnectManaged={connectManagedAgent}
+      onConnectManaged={(agent, observation, preferences) => {
+        void import("./create-agent-runtime-connectors.js").then(
+          ({ connectManaged }) => connectManaged({
+            manager, consultants, commitTeam, applyCommittedTeam, setConnectingAgentId, setConnectionStatus,
+          }, agent, observation, preferences),
+          () => setConnectionStatus("Agent runtime controls are unavailable."),
+        );
+      }}
       onOpenProviderSettings={() => {
         setConnectingAgentId(undefined);
         setConnectionStatus("");

@@ -11331,7 +11331,10 @@ export async function startSidecar(
           list: (projectId: string) => verifiedGames.list(projectId), inspect: inspectGame,
         } }),
         reviews: {
-          library: async projectId => (await effectiveAssets(projectId, await artifactReviews.library(projectId))).library,
+          library: async projectId => {
+            const sources = await readManagerTaskSources(projectId, true);
+            return (await effectiveAssets(projectId, await artifactReviews.library(projectId, sources))).library;
+          },
           save: artifactReviews.save.bind(artifactReviews),
           file: artifactReviews.file.bind(artifactReviews),
         },

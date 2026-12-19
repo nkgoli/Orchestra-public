@@ -36,7 +36,7 @@ export interface ProjectJourneyInput {
     & Partial<Pick<ProjectCockpitProjection, "scope" | "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
   readonly onOpenWork?: (() => void) | undefined;
   readonly onOpenTask?: ((item: import("../core/work-hierarchy.js").WorkHierarchyItem) => void) | undefined;
-  readonly onOpenAssets?: (() => void) | undefined;
+  readonly onOpenAssets?: ((phaseId?: string) => void) | undefined;
   readonly onProjectChat?: (() => void) | undefined;
   /** Check for drafts, other conversations or decisions before leaving Project Chat automatically. */
   readonly canReturnToProgress?: () => boolean;

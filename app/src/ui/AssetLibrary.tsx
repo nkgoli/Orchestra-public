@@ -1,13 +1,15 @@
 /** Project library and incoming media. Read thumbnails only when their tiles are visible. */
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { REVIEW_CATEGORIES, type ReviewAsset, type ReviewCandidate, type ReviewKind, type ReviewLibrary, type ReviewStyle,
   type ReviewRevision, type ReviewSelection, type ReviewSource } from "@orchestra/schemas/wire/artifact-review";
 import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import "./asset-library.css";
+import { assetPhases, type AssetWork } from "./asset-phases.js";
 import { GameModelGallery } from "./GameModelGallery.js";
 import { approvalMessage, categories, oneShotVersion, type SaveReview } from "./ArtifactReviewPanel.js";
 
+const unlinked = "@unlinked";
 const StudioCover = lazy(() => import("./StudioCover.js"));
 const kinds: Record<ReviewKind, string> = { studio: "Studio", image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
 
@@ -164,7 +166,8 @@ function Thumbnail({ file, client, queue }: {
 }
 
 /** Select the latest draft explicitly for each asset. A refresh never shifts a pending selection to a different revision. */
-export function AssetLibrary({ library, client, open, inspect, save, request, feedback }: {
+export function AssetLibrary({ library, client, open, inspect, save, request, feedback, phaseFilter }: {
+  phaseFilter?: { work: AssetWork | undefined; value: string; change: (phaseId: string) => void };
   feedback?: (text: string) => Promise<boolean>;
   library: ReviewLibrary; client: ArtifactReviewPort; open: (value: ReviewSelection) => void;
   inspect: (value: ReviewCandidate) => void; save: SaveReview; request: (brief: string) => Promise<boolean>;
@@ -179,6 +182,16 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("");
   const searchField = useRef<HTMLInputElement>(null);
+  const { phases, byTask } = useMemo(() => assetPhases(phaseFilter?.work, library.phaseLinks), [phaseFilter?.work, library.phaseLinks]);
+  const phaseId = phaseFilter?.value ?? "";
+  const current = phases.find(phase => phase.id === phaseId);
+  const inPhase = (source: { workItemId: string }) =>
+    !phaseId || (byTask.get(source.workItemId)?.id ?? unlinked) === phaseId;
+  const phaseLabel = (source: ReviewSource) => {
+    const phase = byTask.get(source.workItemId);
+    return phase && !phaseId ? " · Phase " + phase.number : "";
+  };
+  const changePhase = (value: string) => { setConfirmation(undefined); phaseFilter?.change(value); };
   const terms = query.toLowerCase().trim().split(/\s+/u).filter(Boolean);
   // Search only the delivered metadata. Studio recipes and other previews stay on the visible-only queue.
   const matches = (title: string, file: ReviewSource) => {
@@ -191,20 +204,24 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
     // A version available for use may be older than the latest draft. Show and open the exact version.
     const local = oneShotVersion(asset);
     const revision = status === "approved" ? asset.revisions.find(r => r.revision === asset.approvedRevision)
-      : status === "local" ? local : asset.revisions.at(-1);
-    if (!revision || !matches(asset.name, revision)) return [];
+      : status === "local" ? local
+      : phaseId ? asset.revisions.findLast(r => inPhase(r) && (status !== "rejected" || asset.rejectedRevisions?.includes(r.revision)))
+      : asset.revisions.at(-1);
+    if (!revision || !inPhase(revision) || !matches(asset.name, revision)) return [];
     const approved = asset.approvedRevision === revision.revision;
     const rejected = asset.rejectedRevisions?.includes(revision.revision);
-    if ((status === "draft" && (approved || rejected)) || (status === "rejected" && !rejected)) return [];
-    return [{ asset, revision, approved, rejected, local }];
+    // Only the explicit One shot status may offer a pinned older draft for manual approval.
+    const earlier = status !== "local" && revision !== asset.revisions.at(-1);
+    if ((status === "draft" && (earlier || approved || rejected)) || (status === "rejected" && !rejected)) return [];
+    return [{ asset, revision, approved, rejected, earlier, local }];
   });
   const incoming = (status && status !== "incoming") || category ? [] :
-    library.candidates.filter(file => (!kind || reviewFormat(file.path)?.kind === kind) && matches(file.title, file));
-  const filtered = !!(kind || category || status || query);
-  const reset = () => { setKind(""); setCategory(""); setStatus(""); setQuery(""); searchField.current?.focus(); };
+    library.candidates.filter(file => inPhase(file) && (!kind || reviewFormat(file.path)?.kind === kind) && matches(file.title, file));
+  const filtered = !!(phaseId || kind || category || status || query);
+  const reset = () => { changePhase(""); setKind(""); setCategory(""); setStatus(""); setQuery(""); searchField.current?.focus(); };
   // Keep checked tiles across filters, but never approve a hidden version or carry checks into a changed library.
   const picks = batch?.version === library.version ? batch.picks : new Map<string, number>();
-  const eligible = visible.filter(row => !row.approved && !row.rejected);
+  const eligible = visible.filter(row => !row.earlier && !row.approved && !row.rejected);
   const selected = eligible.filter(({ asset, revision }) => picks.get(asset.id) === revision.revision);
   const hidden = picks.size - selected.length;
   const selections = selected.map(({ asset, revision }) => ({ assetId: asset.id, revision: revision.revision }));
@@ -235,7 +252,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
       if (await request(value)) { setBrief(""); setCreating(false); }
     }} />}
     <StyleForm key={JSON.stringify(library.style)} style={library.style} save={save} />
-    {!empty && <>
+    {(!empty || phases.length > 0 || phaseId) && <>
       <div className="ar-row ar-find">
         <label className="ar-search">
           <FactoryIcon name="search" size={16} />
@@ -247,6 +264,13 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
               }
             }} />
         </label>
+        {phaseFilter && (phases.length > 0 || phaseId) && <select className="ar-phase" aria-label="Asset phase"
+          title={current?.title} value={phaseId} onChange={e => changePhase(e.target.value)}>
+          <option value="">All phases</option>
+          {phases.map(phase => <option key={phase.id} value={phase.id}>Phase {phase.number} · {phase.title}</option>)}
+          {phaseId && !current && phaseId !== unlinked && <option disabled value={phaseId}>Phase unavailable</option>}
+          <option value={unlinked}>No linked phase</option>
+        </select>}
         {!!library.assets.length && <>
           <select aria-label="Review status" value={status} onChange={e => {
             setStatus(e.target.value);
@@ -272,7 +296,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
           aria-pressed={key === kind} onClick={() => setKind(key)}>{kinds[key]}</button>)}
       </div>
     </>}
-    {client.games && client.models && <GameModelGallery client={client} query={query} feedback={feedback}
+    {client.games && client.models && <GameModelGallery client={client} query={query} feedback={feedback} inPhase={inPhase}
       hidden={!!(status || category || (kind && kind !== "model3d"))} />}
     {(eligible.length > 0 || picks.size > 0) && <div className="ar-batch">
       <div className="ar-row">
@@ -295,19 +319,22 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
         These become the versions for new Tasks.
         {selected.some(({ asset }) => asset.kind === "studio") && " Studio approval covers only the editable recipe."}</p>}
     </div>}
-    {!empty && !visible.length && !incoming.length && <p className="ar-missing">No assets match these filters. Try another name or reset the filters.</p>}
+    {(!empty || phaseId) && !visible.length && !incoming.length && <p className="ar-missing">
+      {phaseId ? "No saved assets or incoming files match this phase and the current filters." : "No assets match these filters. Try another name or reset the filters."}
+    </p>}
     {!!visible.length && <>
       <div className="ar-gallery">
-        {visible.map(({ asset, revision: latest, approved, rejected, local }) => {
+        {visible.map(({ asset, revision: latest, approved, rejected, earlier, local }) => {
           const chosen = picks.get(asset.id) === latest.revision && !approved && !rejected;
           return <article className="ar-tile" key={asset.id} data-selected={chosen || undefined}>
             <button type="button" onClick={() => open({ assetId: asset.id, revision: latest.revision })}>
               <Thumbnail file={latest} client={client} queue={queue} />
-              <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}</small>
+              <strong>{asset.name}</strong><small>{asset.kind === "studio" ? "Studio recipe" : kinds[asset.kind] + " · " + categories[asset.category]} · v{latest.revision}{phaseLabel(latest)}</small>
               {local && <small className="ar-local-use">{local === latest ? "One shot · Available locally" : "One shot · v" + local.revision + " available locally"}</small>}
             </button>
             {approved ? <span className="ar-approved">✓ Approved</span> :
               rejected ? <span className="ar-declined">Rejected{asset.approvedRevision && " · v" + asset.approvedRevision + " in use"}</span> :
+              earlier ? <span className="ar-check">Earlier version</span> :
               <label className="ar-check"><input type="checkbox" aria-label={"Select " + asset.name + " v" + latest.revision} checked={chosen} onChange={() => choose(asset, latest.revision)} />
                 {chosen ? "Selected v" + latest.revision : local === latest ? "Select for approval" : asset.approvedRevision ? "Draft · v" + asset.approvedRevision + " in use" : "Ready for review"}</label>}
           </article>;
@@ -321,7 +348,7 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
         {incoming.map(file => <article className="ar-tile" key={fileKey(file)}>
           <button type="button" onClick={() => inspect(file)}>
             <Thumbnail file={file} client={client} queue={queue} />
-            <strong>{file.title}</strong><small>{reviewFormat(file.path)?.kind === "studio" ? "Review recipe" : file.path}</small>
+            <strong>{file.title}</strong><small>{reviewFormat(file.path)?.kind === "studio" ? "Review recipe" : file.path}{phaseLabel(file)}</small>
           </button>
         </article>)}
       </div>

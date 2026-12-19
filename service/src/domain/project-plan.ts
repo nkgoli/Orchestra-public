@@ -15,9 +15,9 @@ export const PROJECT_PLAN_AGGREGATE_TYPE = "projectPlan";
 export const PLANNING_STAGE_ID = "phase-0";
 export const DEFAULT_PLAN_ROUND_LIMIT = 3;
 
-/** ADR-312 keeps the plan short enough to read at a glance. */
+/** Bound individual edits and phase contents. A project can keep adding phases for its lifetime. */
 export const PROJECT_PLAN_LIMITS = Object.freeze({
-  stages: 12, tasksPerStage: 16, title: 32, doneWhen: 80, doneWhenLines: 8, goal: 600,
+  tasksPerStage: 16, title: 32, doneWhen: 80, doneWhenLines: 8, goal: 600,
   guardrails: 8, guardrail: 160, stageGoal: 240, ops: 64, decisions: 50, decision: 280,
   summary: 2000, criteria: 16, criterion: 200, note: 280, artifacts: 16, artifact: 256,
   feedback: 2000, roundLimit: 10, after: 15, choices: 6, choice: 48, change: 1200,
@@ -363,7 +363,6 @@ export function projectPlanOutline(state: ProjectPlanState | undefined): string 
 export function projectPlanOutlineOps(state: ProjectPlanState | undefined, outlineText: string): readonly ProjectPlanEditOp[] {
   const outline = parseOutline(outlineText);
   const plan = state ?? blankProjectPlan("");
-  if (outline.phases.length > PROJECT_PLAN_LIMITS.stages) throw new ProjectPlanError("PLAN_TOO_MANY_STAGES");
   const same = (a: string, b: string) => a.toLocaleLowerCase() === b.toLocaleLowerCase();
   const ids = new Set(plan.stages.flatMap(stage => [stage.id, ...stage.tasks.map(({ id }) => id)]));
   const newId = (title: string, fallback: string): string => {
@@ -507,9 +506,13 @@ export function projectPlanTasksDone(stage: ProjectPlanStage, items: readonly Pr
  * plan, and for the phases it names in `after`, or the phase before it when it names none.
  */
 export function projectPlanStagePrerequisites(state: Pick<ProjectPlanState, "stages">, stageId: string): readonly string[] {
-  const index = state.stages.findIndex(({ id }) => id === stageId);
+  return prerequisitesAt(state.stages, state.stages.findIndex(({ id }) => id === stageId));
+}
+
+/** Bulk reads already know the position of each phase. Avoid scanning the full plan for each one. */
+function prerequisitesAt(stages: ProjectPlanState["stages"], index: number): readonly string[] {
   if (index <= 0) return [];
-  return [...new Set([state.stages[0]!.id, ...state.stages[index]!.after ?? [state.stages[index - 1]!.id]])];
+  return [...new Set([stages[0]!.id, ...stages[index]!.after ?? [stages[index - 1]!.id]])];
 }
 
 /**
@@ -519,8 +522,8 @@ export function projectPlanStagePrerequisites(state: Pick<ProjectPlanState, "sta
 export function projectPlanActiveStageIds(state: Pick<ProjectPlanState, "stages">): readonly string[] {
   const known = new Set(state.stages.map(({ id }) => id));
   const done = new Set(state.stages.filter(({ completion }) => completion !== undefined).map(({ id }) => id));
-  return state.stages.filter(stage => stage.completion === undefined &&
-    projectPlanStagePrerequisites(state, stage.id).every(id => done.has(id) || !known.has(id))).map(({ id }) => id);
+  return state.stages.filter((stage, index) => stage.completion === undefined &&
+    prerequisitesAt(state.stages, index).every(id => done.has(id) || !known.has(id))).map(({ id }) => id);
 }
 
 /** ADR-359: every phase waiting for review, oldest first; a plan stored before reviews ran side by side holds at most `review`. */
@@ -910,7 +913,6 @@ function applyEdits(state: ProjectPlanState, ops: readonly ProjectPlanEditOp[], 
         break;
       case "addStage": {
         unusedId(op.id);
-        if (stages.length >= PROJECT_PLAN_LIMITS.stages) throw new ProjectPlanError("PLAN_TOO_MANY_STAGES");
         stages.splice(insertionIndex(op.before), 0, { id: op.id, title: op.title, goal: op.goal ?? "", doneWhen: [...op.doneWhen ?? []],
           gate: op.gate ?? "human", ...(op.gate === "human" ? { explicitReview: true as const } : {}),
           roundLimit: op.roundLimit ?? DEFAULT_PLAN_ROUND_LIMIT, tasks: [], ...(op.after === undefined ? {} : { after: [...op.after] }) });
@@ -1058,13 +1060,14 @@ function applyEdits(state: ProjectPlanState, ops: readonly ProjectPlanEditOp[], 
     }
   }
   // ADR-359: a phase comes after earlier phases only, each named once; Phase 0 comes after none.
-  stages.forEach((stage, index) => {
-    if (stage.after === undefined) return;
-    const earlier = new Set(stages.slice(0, index).map(({ id }) => id));
-    if (index === 0 || new Set(stage.after).size !== stage.after.length || stage.after.some(id => !earlier.has(id))) {
+  const earlier = new Set<string>();
+  for (const stage of stages) {
+    const after = stage.after;
+    if (after !== undefined && (earlier.size === 0 || new Set(after).size !== after.length || after.some(id => !earlier.has(id)))) {
       throw new ProjectPlanError("PLAN_STAGE_AFTER_INVALID");
     }
-  });
+    earlier.add(stage.id);
+  }
   // A playbook applied or switched to is the plan's origin as of this version.
   const origin = [...ops].reverse().find(op => op.op === "applyPlaybook" || op.op === "switchPlaybook");
   // The phases the edit started, such as one added to a finished plan or one whose prerequisites are now done, begin their rounds now.
@@ -1251,7 +1254,7 @@ function afterIds(value: unknown): string[] {
 
 /** ADR-359: the earlier phases a phase comes after; which ones exist and come earlier is checked when the edit applies. */
 function stageAfterIds(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length > PROJECT_PLAN_LIMITS.stages) throw new ProjectPlanError("PLAN_STAGE_AFTER_INVALID");
+  if (!Array.isArray(value)) throw new ProjectPlanError("PLAN_STAGE_AFTER_INVALID");
   return value.map(planId);
 }
 

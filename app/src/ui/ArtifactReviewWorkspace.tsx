@@ -4,6 +4,7 @@ import type { ReviewCandidate, ReviewCommand, ReviewLibrary, ReviewSelection, Re
 import { artifactReviewClient, reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
+import type { AssetWork } from "./asset-phases.js";
 import { AssetLibrary, fileKey } from "./AssetLibrary.js";
 import { ArtifactInspector } from "./ArtifactInspector.js";
 import { APPROVAL_MESSAGE_LIMIT, type Message, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
@@ -14,7 +15,8 @@ interface Props {
   readonly projectId: string;
   readonly bootstrap: ConnectionBootstrap;
   readonly client?: ArtifactReviewPort;
-  readonly initial: { readonly source?: ReviewSource };
+  readonly initial: { readonly source?: ReviewSource; readonly phaseId?: string };
+  readonly work?: AssetWork | undefined;
   readonly dock: { readonly hidden: boolean; readonly onHiddenChange: (hidden: boolean) => void };
   readonly onBack: () => void;
   readonly onClose: (() => void) | undefined;
@@ -88,12 +90,13 @@ function message(error: unknown) {
 }
 
 /** A new project always starts a new review session. While open, preserve unrelated Chat drafts and screen edits. */
-export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: injected, initial, dock,
+export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: injected, initial, work, dock,
   onBack, onClose, canNotify, commands }: Props) {
   const client = useMemo(() => injected ?? artifactReviewClient(bootstrap, projectId),
     [projectId, injected, bootstrap.serviceBaseUrl, bootstrap.sessionAuthorization]);
   const [library, setLibrary] = useState<ReviewLibrary>();
   const [target, setTarget] = useState<Target>();
+  const [phaseId, setPhaseId] = useState(initial.phaseId ?? "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -158,6 +161,7 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
   }, [refresh, approval]);
   useEffect(() => {
     setNotice("");
+    setPhaseId(initial.phaseId ?? "");
     setTarget(initial.source ? { ...initial.source, title: initial.source.path.split("/").at(-1)! } : undefined);
     if (!dock.hidden) dock.onHiddenChange(true);
   }, [initial]);
@@ -352,7 +356,8 @@ export default function ArtifactReviewWorkspace({ projectId, bootstrap, client: 
         : subject ? <ArtifactInspector key={subject.asset ? subject.asset.id + "/" + subject.file.revision : fileKey(subject.file)}
           subject={subject} library={library} client={client} open={open} save={save} drafts={drafts} storyboards={storyboards}
           canShare={!!commands.uploadAttachment} />
-        : <AssetLibrary feedback={text => send({ text })} library={library} client={client} open={open} inspect={open} save={save}
+        : <AssetLibrary phaseFilter={{ work, value: phaseId, change: setPhaseId }}
+          feedback={text => send({ text })} library={library} client={client} open={open} inspect={open} save={save}
           request={brief => send({ text: "Create the requested assets for review in Design. Use the saved project style in review_assets where relevant. Return the assets and editable sources in Task Output. Wait for my review before using them in implementation.\n\n" + brief })} />}
     </fieldset>
   </section>;
