@@ -8,7 +8,9 @@ Ask in chat: "Plan this in phases before building anything." If the project has 
 
 The Agent proposes the plan. Every phase has a goal and Tasks, and each Task names its owner and what it builds. Phase 0 covers planning. Its review sets the starting point for implementation.
 
-You can keep adding phases to the same project, even after all planned work is complete. Ask the Manager for the next change in chat. It proposes a new phase and keeps the completed phases and their results in the plan. There is no limit on the number of phases.
+After planning, each phase covers a new feature or a group of related features. For example, a new playable level is a phase. Investigating a jump problem, fixing the controls and testing the fix belong with that level.
+
+If the phase is already complete, ask in Chat. The Manager can answer from existing results or file a follow-up Task in **Work** without reopening the phase. You can keep adding new features in the same project. There is no limit on the number of phases.
 
 ## Read the plan
 

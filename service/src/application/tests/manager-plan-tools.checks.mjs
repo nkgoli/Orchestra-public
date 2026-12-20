@@ -257,6 +257,31 @@ export async function verifyContract() {
     assert.equal(saved.review, undefined);
     assert.equal(saved.stages.at(-1).completion.byDefault, true);
     assert.deepEqual(saved.stages.at(-1).completion.artifacts, ["index.html"]);
+
+    // A follow-up can use the existing game without reopening its phase or changing the plan.
+    const investigation = { title: "Investigate restart", objective: "Explain why keyboard restart fails.",
+      assignments: [{ ref: "check", profileId: "writer", kind: "test", artifactPolicy: "evidenceOnly",
+        title: "Check keyboard restart", instructions: "Reproduce keyboard restart without editing the game.",
+        acceptanceCriteria: ["Report the observed behavior"], evidenceRequirements: ["Reproduction steps"] }] };
+    const closed = await f.call("delegate_work", { ...investigation, stageId: preview.id });
+    assert.equal(closed.code, "MANAGER_TOOL_STAGE_DONE");
+    const filed = await f.call("delegate_work", investigation);
+    assert.equal(filed.status, "committed");
+    assert.equal(filed.taskIds.length, 1);
+    const { items } = await f.projectJira();
+    assert.deepEqual(items.map(({ request }) => [request.stageId, request.planTaskId]), [[undefined, undefined]]);
+    assert.deepEqual(await f.plans.read("tenant-1", "project-1"), saved);
+
+    // A new playable area still follows the normal change and acceptance path.
+    await f.stopOpenWork();
+    const extension = await f.call("plan_propose", { expectedVersion: saved.version, summary: "Add a coral reef",
+      ops: [{ op: "addStage", id: "reef", title: "Coral reef", goal: "Explore the reef", doneWhen: ["Players can visit the reef"] }] });
+    assert.equal(extension.action, "changeProposed");
+    const proposed = await f.plans.read("tenant-1", "project-1");
+    const accepted = await f.plans.decideProposal(human, { expectedVersion: proposed.version, proposalId: proposed.proposal.id,
+      decision: "accept", idempotencyKey: "accept-reef" });
+    assert.equal(accepted.state.activeStageId, "reef");
+    assert.deepEqual(accepted.state.stages.slice(0, -1), saved.stages);
   });
 
   await assertContractCase("PM-104: an automatic review remains visible without prompting the Manager to ask the human", async () => {
