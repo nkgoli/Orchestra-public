@@ -252,18 +252,20 @@ export async function verifyContract() {
     }
   });
 
-  await assertContractCase("UI-157/PM-124: feedback can extend a completed One shot plan and default acceptance starts the new phase", () => {
+  await assertContractCase("UI-157/PM-124: One shot separates follow-up Tasks from new features and starts approved phases", () => {
     const done = { accepted: true, finished: true, waitingOnYou: [] };
     const overview = plan => JSON.stringify({ journeyMode: "oneShot", plan });
     const input = { sessionKind: "project", sourceMessageId: "handoff:check", trigger: "projectHandoff", projectContext: {},
-      conversation: [{ authorKind: "human", content: "For the next phase, verify keyboard restart only." }],
+      conversation: [{ authorKind: "human", content: "Investigate why keyboard restart fails. Leave files unchanged." }],
       preparedMcpOverview: overview(done) };
-    const propose = /only when the human requests follow-up work.*verification only.*plan_propose with addStage.*same project.*no phase-count limit/iu;
+    const propose = /Only when the human requests a new feature.*plan_propose with addStage.*same project.*no phase-count limit.*recorded decision/u;
     const delegate = /acceptance by default.*without another prompt.*delegate_work with stageId.*read-only Task/u;
     for (const previousMcpOverview of [undefined, overview(done)]) {
       const prompt = managerMcpPrompt({ ...input, previousMcpOverview });
       assert.match(prompt, propose);
-      assert.match(prompt, /inline check cannot replace.*recorded decision.*ordinary questions/u);
+      assert.match(prompt, /Answer questions from evidence.*investigation, fix, refinement or verification.*delegate_work without stageId or planTaskId/u);
+      assert.match(prompt, /evidenceOnly for read-only checks.*Do not propose or submit a phase/u);
+      assert.doesNotMatch(prompt, /including verification only.*first use plan_propose/u);
       assert.doesNotMatch(prompt, delegate);
     }
     for (const pending of [{ waitingOnYou: ["Accept or decline the change"] }, { omittedWaitingOnYou: 1 }]) {
@@ -514,6 +516,15 @@ export async function verifyContract() {
   await assertContractCase("UI-157/PM-124: One shot separates routine submissions from required reviews in both plan tools and prompts", () => {
     const tools = new Map();
     registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    assert.match(MANAGER_MCP_INSTRUCTIONS, /phases only for new features\. Investigations and fixes are Tasks/u);
+    for (const guidance of [MANAGER_PLAN_GUIDANCE, tools.get("plan_edit").description,
+      tools.get("plan_propose").description, tools.get("delegate_work").description]) {
+      assert.match(guidance, /create a phase only for a new feature or a group of related features/u);
+      assert.match(guidance, /Keep investigations, fixes, tuning and verification with the feature they support/u);
+    }
+    assert.match(managerStandingInstructions("human"), /Do not turn a request to investigate, fix or verify into a request for a new phase/u);
+    assert.match(tools.get("delegate_work").inputSchema.stageId.description, /omit both stageId and planTaskId.*Never bypass/u);
+    assert.match(tools.get("plan_propose").description, /follow-ups to completed features use delegate_work without stageId or planTaskId/u);
     for (const tool of ["plan_edit", "plan_propose"]) {
       const operation = tools.get(tool).inputSchema.ops.element;
       const join = { op: "addStage", id: "join", title: "Combine", after: Array.from({ length: 20 }, (_, i) => `part-${i}`) };
@@ -988,11 +999,11 @@ export async function verifyContract() {
     assert.match(MANAGER_FLOW_GUIDANCE, /gameplay and art for games, storyboard for video, model views for 3D, outlines for reports/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /only fitting templates \(design_from_template\) and themes \(design_theme_write\)/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Home first, then linked screens per flow in parallel, one design Task or helper each/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /cite Designs\/<name> screens and Diagrams\/<name> branches in planned tasks/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Small foundation, only required predecessors in after, parallel phases and separate task paths/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Tasks cite Designs\/<name> screens and Diagrams\/<name> branches/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Minimal setup, parallel phases, required predecessors only in after, separate paths/u);
     assert.match(MANAGER_FLOW_GUIDANCE, /Architecture, flowchart or sequence only as needed.*submit_stage\(phase-0\) with map and designs/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Code when active: delegate_work\(stageId\) in active phases, verify, submit_stage/u);
-    assert.match(MANAGER_FLOW_GUIDANCE, /Cite approved artifacts.*Report milestones from evidence.*Apply feedback as it arrives, preserve unaffected work and recheck revisions/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Active phases: delegate_work\(stageId\), verify, submit_stage/u);
+    assert.match(MANAGER_FLOW_GUIDANCE, /Cite approved artifacts and milestone evidence.*Apply feedback promptly, preserve unaffected work and recheck revisions/u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /draft a plan \(get_playbook|one phase at a time/u);
     // PM-124/125: ready work can be delegated directly using the overview, and the subagent does source investigation.
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Use the overview first\. Delegate directly when scope, outcome, owner and dependencies are clear\./u);
