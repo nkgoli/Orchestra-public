@@ -2,6 +2,10 @@
 
 Choose **File → New project**, describe what you want and check the suggested project type. You can change it without losing your brief. If the Agent needs a model, [connect it first](first-project.md#2-connect-the-agent).
 
+On **What are we building?**, select **Add files**, paste a copied document or image into the brief, or drop files onto it. Pasted text stays editable. Check the filenames and use **Remove** to leave out a file. If your document already describes the project, choose the project type and send the files on their own.
+
+Both modes send the files with the first message. You can find them later under **Artifacts → Inputs**.
+
 ## Choose how to work
 
 | Mode | What happens after you send the brief |

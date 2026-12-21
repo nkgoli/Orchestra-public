@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CollaborationService } from "../../../dist/application/index.js";
 import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
+import { FileProjectInputAttachmentStore } from "../../../dist/infrastructure/project-input-attachments/index.js";
 import {
   buildHttpServer,
   createLocalSessionAuthenticator,
@@ -26,8 +27,9 @@ export async function verifyContract() {
     const directory = mkdtempSync(join(tmpdir(), "collaboration-routes-"));
     const events = new SqliteEventStore({ dbPath: join(directory, "events.db") });
     let sequence = 0;
+    const attachments = new FileProjectInputAttachmentStore(join(directory, "inputs"));
     const service = new CollaborationService({
-      events,
+      events, attachments,
       clock: { now: () => "2026-07-25T12:00:00.000Z" },
       eventIds: { nextId: () => `event-${sequence += 1}` },
       digest,
@@ -73,7 +75,7 @@ export async function verifyContract() {
       },
     });
     return {
-      server, service,
+      server, service, attachments,
       cleanup: async () => {
         await server.close();
         events.close();
@@ -171,6 +173,37 @@ export async function verifyContract() {
       assert.equal(memory.json().memory.governance, "proposed");
     } finally {
       await context.cleanup();
+    }
+  });
+
+  await assertContractCase("UI-163/PM-121: both project modes deliver the brief and its admitted input to the Manager together", async () => {
+    for (const journeyMode of ["guided", "oneShot"]) {
+      const committed = [];
+      const context = await fixture({ messageCommitted: async message => { committed.push(message); } });
+      try {
+        const headers = { "x-orchestra-session": TOKEN };
+        const projectId = "project-1";
+        const created = await context.server.inject({ method: "POST", url: "/phase3/channels", headers,
+          payload: { projectId, workItemId: "project-room", initialMembers: ["human-1", "agent-1"],
+            content: "Start", idempotencyKey: "journey-create" } });
+        assert.equal(created.statusCode, 201, created.body);
+        const { channelId, version } = created.json().channel;
+        const file = await context.attachments.admit({ projectId, sourceActorId: "human-1", idempotencyKey: "brief-upload",
+          displayName: "walk.md", declaredMediaType: "text/markdown", bytes: new TextEncoder().encode("# Trail map"),
+          createdAt: "2026-07-25T12:00:00.000Z" });
+        const sent = await context.server.inject({ method: "POST", url: `/phase3/channels/${channelId}/messages`, headers,
+          payload: { projectId, expectedVersion: version, content: "Build a game", journeyMode, journeyKind: "game",
+            attachmentIds: [file.attachmentId], idempotencyKey: "brief-send" } });
+        assert.equal(sent.statusCode, 202, sent.body);
+        const message = sent.json().channel.messages.at(-1);
+        assert.equal(message.attachments[0].contentDigest, file.contentDigest);
+        assert.equal(committed.length, 1);
+        assert.equal(committed[0].journeyMode, journeyMode);
+        assert.equal(committed[0].journeyKind, "game");
+        assert.deepEqual(committed[0].attachments, message.attachments);
+      } finally {
+        await context.cleanup();
+      }
     }
   });
 

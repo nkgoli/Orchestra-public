@@ -4,6 +4,12 @@
  * with the first journey screen.
  */
 import { lazy, Suspense, useContext, useId, useRef, useState } from "react";
+import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
+import { createHumanChatDraft, useHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { useChatAttachments } from "./use-chat-attachments.js";
+import { useAttachmentInput } from "./use-attachment-input.js";
+import { PendingAttachments } from "./ChatAttachmentPreview.js";
+import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { OpenAssetReview } from "./CanvasModePanes.js";
 import type { ProjectDesignTemplateEntry, ProjectDesignTemplatesView } from "../core/project-designs.js";
 import { pendingDesignProgress, type WorkFlow } from "./flow-steps.js";
@@ -52,6 +58,7 @@ const KINDS: readonly { readonly kind: JourneyKind; readonly label: string; read
 ];
 
 export interface JourneyScreenProps {
+  readonly brief?: { readonly draft: HumanChatDraftSource; readonly files: Pick<ProjectCockpitCommands, "uploadAttachment" | "loadAttachmentPreview"> };
   readonly activity: ActivityInput;
   readonly projectKind?: JourneyKind | undefined;
   readonly onKindChange?: ((kind: JourneyKind) => void) | undefined;
@@ -164,8 +171,13 @@ function ModeChooser({ value, disabled, onChange }: {
 
 /** Infer the project path from the draft locally. Only a human choice pins the type. */
 function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onLeave, onMapCode, steps,
-  projectKind, onKindChange }: JourneyScreenProps) {
-  const [text, setText] = useState("");
+  projectKind, onKindChange, activity, brief }: JourneyScreenProps) {
+  const [localDraft] = useState(() => brief?.draft ?? createHumanChatDraft());
+  const draft = brief?.draft ?? localDraft;
+  const { draft: text } = useHumanChatDraft(draft, "");
+  const { attachmentsPerMessage, attachmentMaxBytes } = activity.projection;
+  const upload = brief?.files.uploadAttachment;
+  const files = useChatAttachments(draft, upload, attachmentsPerMessage, attachmentMaxBytes);
   const [choice, setChoice] = useState<JourneyKind>();
   const [mode, setMode] = useState<JourneyMode>("guided");
   const [mapping, setMapping] = useState<"idle" | "sending" | "failed">("idle");
@@ -173,18 +185,23 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
   const hint = useId();
   const { sending, failed, send } = useSend(onAct);
   const kind = choice ?? projectKind ?? inferJourneyKind(text);
-  const busy = sending || mapping === "sending";
-  const blocked = busy || waiting !== undefined || !connected;
-  const brief = text.trim();
-  const canStart = !blocked && brief !== "" && !KINDS.some((entry) => entry.words.trim() === brief);
+  const busy = sending || mapping === "sending" || draft.getDelivery().sending;
+  const blocked = busy || waiting !== undefined || !connected || files.uploading;
+  const canAttach = !!upload && !busy && !files.uploading && waiting?.kind !== "unavailable" && waiting?.kind !== "paused";
+  const { events, fileInput, draggingFiles, chooseFiles } = useAttachmentInput(canAttach, files.uploadFiles, box);
+  const hasText = !!text.trim() && !KINDS.some(entry => entry.words.trim() === text.trim());
+  const canStart = !blocked && !files.invalid && (hasText || files.pending.length > 0);
+  const attachHint = useId();
   const start = (entry: (typeof KINDS)[number]): void => {
     setChoice(entry.kind);
     onKindChange?.(entry.kind);
-    if (text.trim() === "" || KINDS.some((item) => item.words === text)) setText(entry.words);
+    if (text.trim() === "" || KINDS.some((item) => item.words === text)) draft.change(entry.words);
     box.current?.focus();
   };
   const submit = (): void => {
-    if (canStart) void send({ description: text, projectKind: kind, mode });
+    if (!canStart) return;
+    const description = hasText ? text : `Use the attached files as the brief for this ${journeyProfile(kind).label.toLowerCase()} project.`;
+    void send({ description, projectKind: kind, mode });
   };
   return <>
     <JourneyPath steps={steps} projectKind={kind} />
@@ -194,16 +211,31 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
       {KINDS.map((entry) => <button key={entry.kind} type="button" disabled={busy}
         aria-pressed={kind === entry.kind} onClick={() => start(entry)}>{entry.label}</button>)}
     </div>
-    <div className="journey-screen__box">
-      <textarea ref={box} rows={3} value={text} aria-label="Describe your project" aria-describedby={hint} autoFocus
+    <div className="journey-screen__box" data-dragging={draggingFiles && canAttach} {...events}>
+      <textarea ref={box} rows={3} value={text} aria-label="Describe your project" aria-describedby={upload ? hint + " " + attachHint : hint} autoFocus
         readOnly={busy} placeholder="Describe your idea, what matters most, and any constraints…"
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => draft.change(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
             event.preventDefault();
             submit();
           }
         }} />
+      {upload && <>
+        <input {...fileInput} aria-label="Choose project files" />
+        <div className="factory-chat__context">
+          <PendingAttachments pending={files.pending} uploading={files.uploading} failure={files.failure}
+            loadPreview={brief?.files.loadAttachmentPreview} onRemove={busy ? undefined : files.remove} />
+        </div>
+        <div className="journey-screen__files">
+          <button type="button" disabled={!canAttach} onClick={chooseFiles}>
+            <FactoryIcon name="plus" size={17} />Add files
+          </button>
+          <span id={attachHint}>{draggingFiles && canAttach ? "Drop files to attach"
+            : files.pending.length > 0 && !hasText ? "The attached files will be your project brief."
+              : "Paste or drop documents and images here."}</span>
+        </div>
+      </>}
     </div>
     <ModeChooser value={mode} disabled={busy} onChange={setMode} />
     <p id={hint} className="journey-screen__hint" aria-live="polite">
@@ -215,7 +247,7 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
         ? <button type="button" className="journey-screen__primary" disabled={!canStart} aria-keyshortcuts="Control+Enter Meta+Enter" onClick={submit}>
           {sending ? "Sending…" : mode === "oneShot" ? "Start one shot" : "Create the mind map"}</button>
         : <button type="button" className="journey-screen__primary" onClick={onConnect} disabled={onConnect === undefined}>Connect {agentName}</button>}
-      {mode === "guided" && <button type="button" className="journey-screen__secondary" disabled={busy} onClick={() => {
+      {mode === "guided" && <button type="button" className="journey-screen__secondary" disabled={busy || files.uploading} onClick={() => {
         if (choice === undefined && projectKind === undefined && text.trim() !== "") onKindChange?.(kind);
         onSkip();
       }}>Skip the mind map</button>}
