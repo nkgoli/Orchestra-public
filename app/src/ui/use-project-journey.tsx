@@ -10,6 +10,7 @@ import type { ProjectCockpitProjection } from "@orchestra/schemas/wire";
 import { planAttention } from "../core/project-plan.js";
 import type { ProjectDesignsPort } from "../core/project-designs.js";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
+import { createHumanChatDraft } from "./human-chat-draft.js";
 import { managerSteerTarget } from "./factory-chat-projection.js";
 import { journeyProfile, isScreenProject, type JourneyKind, type JourneyMode } from "./journey-profiles.js";
 import { changeModeWords, oneShotWords, conceptWords, projectPlanWords } from "./journey-requests.js";
@@ -33,7 +34,7 @@ type JourneyView = "map" | "design" | "plan" | "chat";
 export interface ProjectJourneyInput {
   readonly projectId: string;
   readonly projection: Pick<ProjectCockpitProjection, "workHierarchy" | "codeOrigin" | "agentActivity" | "managerCommunication">
-    & Partial<Pick<ProjectCockpitProjection, "scope" | "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind">>;
+    & Partial<Pick<ProjectCockpitProjection, "scope" | "projects" | "agentQuestions" | "humanWaitDefaults" | "journeyMode" | "journeyKind" | "attachmentsPerMessage" | "attachmentMaxBytes">>;
   readonly onOpenWork?: (() => void) | undefined;
   readonly onOpenTask?: ((item: import("../core/work-hierarchy.js").WorkHierarchyItem) => void) | undefined;
   readonly onOpenAssets?: ((phaseId?: string) => void) | undefined;
@@ -52,7 +53,7 @@ export interface ProjectJourneyInput {
   readonly openChat: () => void;
   /** Minimizes the floating conversation, so a step screen has the canvas when the journey opens it. */
   readonly closeChat?: (() => void) | undefined;
-  readonly commands: Pick<ProjectCockpitCommands, "sendMessage"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "answerAgentQuestion" | "decideTaskTakeover" | "resetProject" | "b">;
+  readonly commands: Pick<ProjectCockpitCommands, "sendMessage" | "uploadAttachment" | "loadAttachmentPreview"> & Pick<Partial<ProjectCockpitCommands>, "decideProjectPlan" | "answerAgentQuestion" | "decideTaskTakeover" | "resetProject" | "b">;
   /** The design port's templates; tests pass a fake, the app reads them through the service. */
   readonly designs?: Pick<ProjectDesignsPort, "templates" | "templateImage"> | undefined;
   /** The Agent can take a message now. */
@@ -114,6 +115,8 @@ const SUBAGENT_ACTIVE = new Set(["starting", "assigned", "responding", "working"
 export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   const { projectId, projection, manager, view, go, commands } = input;
   const record = useJourneyRecord(projectId);
+  // The first brief has its own draft. Switching views must never send files waiting in Project Chat.
+  const briefDraft = useMemo(createHumanChatDraft, [projectId, projection.scope?.authorizationGeneration]);
   // Chat unmounts the progress canvas. Keep a memory-only scope while this project grant is active.
   const feedbackScope = useMemo(() => ({}), [projectId, projection.scope?.authorizationGeneration]);
   const flow = projection.workHierarchy?.flow;
@@ -275,13 +278,15 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     }
   };
   /** Reuse the ordinary human chat route and its live steering fence. Never interrupt an assignment. */
-  const send = async (words: string, choice?: JourneyMode, selected = record?.projectKind): Promise<boolean> => {
+  const send = async (words: string, choice?: JourneyMode, selected = record?.projectKind, attachmentIds: readonly string[] = []): Promise<boolean> => {
     if (pending.current.has(projectId) || input.unavailable || input.paused) return false;
     pending.current.add(projectId);
     try {
       const target = managerSteerTarget(projection, manager?.id);
-      if (target === undefined && choice === undefined) return await commands.sendMessage(words);
-      return await commands.sendMessage(words, [], {
+      if (target === undefined && choice === undefined) {
+        return await (attachmentIds.length ? commands.sendMessage(words, attachmentIds) : commands.sendMessage(words));
+      }
+      return await commands.sendMessage(words, attachmentIds, {
         ...(choice === undefined ? {} : { journeyMode: choice, ...(selected ? { journeyKind: selected } : {}) }),
         ...(target === undefined ? {} : { agentInput: { mode: "steer", agentId: target.agentId,
           agentAttemptId: target.agentAttemptId, expectedVersion: target.version } }),
@@ -330,23 +335,24 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
   }
 
   /** Sends a step's words as the human's message and records the step as asked for. */
-  const ask = async (step: JourneyRequest["step"], words: string, selected?: JourneyKind): Promise<boolean> => {
+  const ask = async (step: JourneyRequest["step"], words: string, selected?: JourneyKind, attachmentIds?: readonly string[]): Promise<boolean> => {
     const before = journeyMark(step, flow, summaries);
     const choice = mode === undefined && (selected !== undefined || step === "tree") ? "guided" : undefined;
-    const delivered = await send(words, choice, selected);
+    const delivered = await send(words, choice, selected, attachmentIds);
     if (!delivered) return false;
     setSent({ projectId, step, words });
     update((current) => ({ ...current, ...(selected === undefined ? {} : { projectKind: selected }),
       ...(choice === undefined ? {} : { mode: choice }), requested: { step, before } }));
     return true;
   };
-  /** Skips a step, dropping a request for it, and shows the next. */
-  const startOneShot = async (description: string, selected: JourneyKind): Promise<boolean> => {
-    if (!description.trim() || !await send(oneShotWords(description, selected), "oneShot", selected)) return false;
+  /** Start only after the brief and its admitted files have been accepted together. */
+  const startOneShot = async (description: string, selected: JourneyKind, attachmentIds: readonly string[]): Promise<boolean> => {
+    if (!description.trim() || !await send(oneShotWords(description, selected), "oneShot", selected, attachmentIds)) return false;
     update(({ requested: _previous, ...rest }) => ({ ...rest, mode: "oneShot", projectKind: selected }));
     if (currentView.current.projectId === projectId && currentView.current.view === view) openProgress();
     return true;
   };
+  /** Skips a step, dropping a request for it, and shows the next. */
   const skip = (step: JourneySkip, next: JourneyView): void => {
     const asks: Readonly<Record<JourneySkip, JourneyRequest["step"]>> = { mindmap: "mindmap", design: "home", screens: "screens", tree: "tree" };
     update((current) => {
@@ -395,11 +401,24 @@ export function useProjectJourney(input: ProjectJourneyInput): ProjectJourney {
     const words = sent?.projectId === projectId ? sent.words : undefined;
     const props: JourneyScreenProps = {
       kind: screenKind, working, steps, activity: input, projectKind: record.projectKind,
+      brief: { draft: briefDraft, files: commands },
       onKindChange: (projectKind) => update((entry) => ({ ...entry, projectKind })), agentName, progress, flow, connected: manager?.runtimeKind !== undefined, waiting,
       sent: words, onOpenChat: input.openChat, onLeave: leave, onConnect: input.onConnect, templates,
       onAct: async ({ description, look, feel, mode: choice, projectKind = kind }) => {
-        if (screenKind === "idea") return choice === "oneShot" ? startOneShot(description ?? "", projectKind)
-          : ask("mindmap", mindMapWords(description ?? ""), projectKind);
+        if (screenKind === "idea") {
+          const { attachments, uploading, sending } = briefDraft.getDelivery();
+          if (uploading || sending) return false;
+          const ids = attachments.map(file => file.attachmentId);
+          briefDraft.patchDelivery({ sending: true });
+          try {
+            const sent = choice === "oneShot" ? await startOneShot(description ?? "", projectKind, ids)
+              : await ask("mindmap", mindMapWords(description ?? ""), projectKind, ids);
+            if (sent) briefDraft.reset();
+            return sent;
+          } finally {
+            if (briefDraft.getDelivery().sending) briefDraft.patchDelivery({ sending: false });
+          }
+        }
         if (screenKind === "look") return ask("home", isScreenProject(projectKind)
           ? homeScreenWords(look ?? { kind: "fresh" }, flow, description, feel) : conceptWords(projectKind, flow, false, description),
           record.projectKind);

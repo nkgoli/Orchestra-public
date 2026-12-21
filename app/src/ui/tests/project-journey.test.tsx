@@ -99,10 +99,118 @@ function type(field: HTMLTextAreaElement, value: string) {
   });
 }
 
+/** Simulate clipboard or drag transfers in the DOM test environment. */
+function briefTransfer(type: "paste" | "drop", data: object): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, type === "paste" ? "clipboardData" : "dataTransfer", { value: data });
+  return event;
+}
+
+function briefFile(file: File) {
+  return { attachmentId: "attachment:" + file.name, versionId: "v1", safeName: file.name, detectedMediaType: file.type || "application/pdf",
+    byteLength: file.size, contentDigest: `sha256:${"a".repeat(64)}` } as const;
+}
+
 it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
   await verifyJourneyMotionPlayback();
   await verifyJourneyOverview();
   await verifyJourneyProfiles();
+
+  await assertUICase("UI-157/UI-163: Guided sends only the brief files kept after selection, paste and removal", async () => {
+    beginJourney("p1");
+    const uploadAttachment = vi.fn(async (file: File) => briefFile(file));
+    const sendMessage = vi.fn().mockResolvedValue(true);
+    const input = setup(flowOf(), { commands: { sendMessage, uploadAttachment } });
+    await render(input);
+    const box = container.querySelector("textarea")!;
+    type(box, "A game about a walk");
+    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(picker.multiple).toBe(true);
+    const open = vi.spyOn(picker, "click");
+    act(() => button("Add files").click());
+    expect(open).toHaveBeenCalledOnce();
+    const outline = new File(["outline"], "outline.pdf", { type: "application/pdf" });
+    const extra = new File(["extra"], "notes.txt", { type: "text/plain" });
+    Object.defineProperty(picker, "files", { value: [outline, extra] });
+    await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(document.activeElement).toBe(box);
+    expect(button("Remove outline.pdf")).toBeTruthy();
+    act(() => button("Remove notes.txt").click());
+    const designDoc = new File(["brief"], "game.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+    const paste = briefTransfer("paste", { items: [{ kind: "file", getAsFile: () => designDoc }] });
+    await act(async () => { box.dispatchEvent(paste); });
+    expect(paste.defaultPrevented).toBe(true);
+    expect(uploadAttachment).toHaveBeenLastCalledWith(designDoc);
+    const textPaste = briefTransfer("paste", { types: ["text/plain"], items: [{ kind: "string" }] });
+    act(() => { box.dispatchEvent(textPaste); });
+    expect(textPaste.defaultPrevented).toBe(false);
+    expect(uploadAttachment).toHaveBeenCalledTimes(3);
+    expect(box.value).toBe("A game about a walk");
+    expect(sendMessage).not.toHaveBeenCalled();
+    await act(async () => button("Create the mind map").click());
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(mindMapWords("A game about a walk"), ["attachment:outline.pdf", "attachment:game.docx"],
+      { journeyMode: "guided", journeyKind: "game" });
+    expect(JSON.stringify(readJourney("p1"))).not.toContain("game.docx");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157/UI-163: One shot waits for a dropped brief and retries the same file without another upload", async () => {
+    beginJourney("p1");
+    const file = new File(["design"], "walk.md", { type: "text/plain" });
+    let finish!: (value: ReturnType<typeof briefFile>) => void;
+    const uploadAttachment = vi.fn(() => new Promise<ReturnType<typeof briefFile>>(resolve => { finish = resolve; }));
+    const sendMessage = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    const input = setup(flowOf(), { commands: { sendMessage, uploadAttachment } });
+    await render(input);
+    act(() => button("A game").click());
+    const box = container.querySelector("textarea")!;
+    const drop = briefTransfer("drop", { files: [file] });
+    act(() => { box.dispatchEvent(drop); });
+    expect(drop.defaultPrevented).toBe(true);
+    expect(button("Add files").disabled).toBe(true);
+    act(() => container.querySelector<HTMLInputElement>('[aria-label="One shot"]')!.click());
+    const enter = () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    act(() => { enter(); });
+    expect(sendMessage).not.toHaveBeenCalled();
+    await act(async () => finish(briefFile(file)));
+    await act(async () => { enter(); });
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Use the attached files as the brief for this game project\./),
+      ["attachment:walk.md"], { journeyMode: "oneShot", journeyKind: "game" });
+    expect(button("Remove walk.md")).toBeTruthy();
+    await act(async () => button("Start one shot").click());
+    expect(sendMessage.mock.calls[1]).toEqual(sendMessage.mock.calls[0]);
+    expect(uploadAttachment).toHaveBeenCalledOnce();
+    expect(readJourney("p1")?.mode).toBe("oneShot");
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-163: the brief respects project attachment limits and keeps unsent files scoped to the current project", async () => {
+    beginJourney("p1");
+    const uploadAttachment = vi.fn(async (file: File) => file.name === "refused.pdf" ? undefined : briefFile(file));
+    const input = setup(flowOf(), { commands: { sendMessage: vi.fn().mockResolvedValue(true), uploadAttachment } });
+    const scoped = { ...input, projection: { ...input.projection, attachmentsPerMessage: 1 } };
+    await render(scoped);
+    const paste = (...names: string[]) => act(async () => {
+      container.querySelector("textarea")!.dispatchEvent(briefTransfer("paste", { files: names.map(name => new File(["pdf"], name)) }));
+    });
+    await paste("a.pdf", "b.pdf");
+    expect(uploadAttachment).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("up to 1");
+    await paste("refused.pdf");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("refused");
+    expect(button("Create the mind map").disabled).toBe(true);
+    const unnamed = new File(["%PDF-1.7"], "", { type: "application/pdf" });
+    await act(async () => { container.querySelector("textarea")!.dispatchEvent(briefTransfer("paste", { files: [unnamed] })); });
+    act(() => button("Remove pasted-file-1.pdf").click());
+    await paste("private.pdf");
+    expect(button("Remove private.pdf")).toBeTruthy();
+    await render({ ...scoped, view: "chat" });
+    await render(scoped);
+    expect(button("Remove private.pdf")).toBeTruthy();
+    beginJourney("p2");
+    await render({ ...scoped, projectId: "p2" });
+    expect(container.textContent).not.toContain("private.pdf");
+    expect(button("Create the mind map").disabled).toBe(true);
+    expect(input.commands.sendMessage).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("ADR-492: the journey stands at the first step without work the human has not skipped", () => {
     const none = { skipped: [] as const };

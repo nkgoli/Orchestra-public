@@ -35,7 +35,8 @@ const ProjectFolderSelector = lazy(() => import("./ProjectFolderSelector.js"));
 import type { AgentMention, HumanTaskReply } from "../core/human-chat-command.js";
 import type { ResearchRunCardView } from "../core/research-run.js";
 import { isEmptyPlan } from "../core/project-plan.js";
-import { ChatAttachmentPreview } from "./ChatAttachmentPreview.js";
+import { ChatAttachmentPreview, PendingAttachments } from "./ChatAttachmentPreview.js";
+import { useAttachmentInput } from "./use-attachment-input.js";
 const ChatImageGallery = lazy(async () => ({ default: (await import("./ChatImageGallery.js")).ChatImageGallery }));
 import { ChatReplyPreview } from "./ChatReplyPreview.js";
 import type { RequirementReviewProjection } from "../core/requirement-review.js";
@@ -803,8 +804,6 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
   composerInput, approvalSlotRef, children }: FactoryChatComposerProps) {
   const { draft, draftMentions } = useHumanChatDraft(draftSource, controlledDraft, controlledMentions);
   useOpeningDraftFocus(draftSource, composerInput);
-  const attachmentInput = useRef<HTMLInputElement>(null);
-  const [draggingFiles, setDraggingFiles] = useState(false);
   const replyAgent = findTeamAgent(consultants, replyTo?.agentId);
   const directRecipient = selectedAgent !== undefined && selectedAgent.id !== manager?.id;
   // Only an explicit reply goes directly to the existing Task owner.
@@ -816,6 +815,7 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
       managerCommunication.state === "responding");
   const hasDraft = draft.trim().length > 0 || pendingAttachments.length > 0;
   const canAttach = communicationReady && !sending && !uploadingAttachments && !directCommand;
+  const { events, fileInput, draggingFiles, chooseFiles } = useAttachmentInput(canAttach, onSelectFiles, composerInput);
   const staleMention = !directCommand && draftMentions.find(mention =>
     !consultants.some(agent => agent.id === mention.agentId && agent.name === mention.label));
   const toManager = manager?.name ?? "the Agent";
@@ -840,47 +840,7 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
               ? "factory-chat__composer factory-chat__composer--dragging-files"
               : "factory-chat__composer"
           }
-          onPaste={(event) => {
-            const files = filesFromTransfer(event.clipboardData, "clipboard");
-            if (files.length === 0) return;
-            event.preventDefault();
-            if (canAttach) {
-              onSelectFiles(files);
-            }
-          }}
-          onDragEnter={(event) => {
-            if (!transferContainsFiles(event.dataTransfer)) return;
-            event.preventDefault();
-            if (canAttach) {
-              setDraggingFiles(true);
-            }
-          }}
-          onDragOver={(event) => {
-            if (!transferContainsFiles(event.dataTransfer)) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect =
-              !canAttach
-                ? "none"
-                : "copy";
-          }}
-          onDragLeave={(event) => {
-            if (
-              event.relatedTarget instanceof Node &&
-              event.currentTarget.contains(event.relatedTarget)
-            ) {
-              return;
-            }
-            setDraggingFiles(false);
-          }}
-          onDrop={(event) => {
-            const files = filesFromTransfer(event.dataTransfer, "drop");
-            if (files.length === 0) return;
-            event.preventDefault();
-            setDraggingFiles(false);
-            if (canAttach) {
-              onSelectFiles(files);
-            }
-          }}
+          {...events}
           onSubmit={(event) => {
             event.preventDefault();
             if (canSubmit) onSubmit();
@@ -892,21 +852,7 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
               Drop files to attach
             </span>
           )}
-          <input
-            ref={attachmentInput}
-            className="sr-only"
-            type="file"
-            tabIndex={-1}
-            multiple
-            aria-label="Attach files"
-            disabled={!canAttach}
-            onChange={(event) => {
-              if (!canAttach) return;
-              onSelectFiles([...event.currentTarget.files ?? []]);
-              event.currentTarget.value = "";
-              composerInput.current?.focus();
-            }}
-          />
+          <input {...fileInput} />
           <label htmlFor="manager-message" className="sr-only">
             Message {directCommand ? replyAgent?.name ?? "Task owner" : manager?.name ?? selectedAgent?.name}
           </label>
@@ -928,28 +874,8 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
               </button>
               {replyTo.preview && <ChatReplyPreview preview={replyTo.preview} composing loadAttachmentPreview={commands.loadAttachmentPreview} />}
             </div>}
-            {(pendingAttachments.length > 0 || uploadingAttachments || attachmentFailure !== undefined) && (
-              <div className="factory-chat__pending-attachments" aria-live="polite">
-                {pendingAttachments.length > 0 && (
-                  <ul aria-label="Files ready to send">
-                    {pendingAttachments.map((attachment) => (
-                      <ChatAttachmentPreview
-                        key={attachment.attachmentId}
-                        attachment={attachment}
-                        {...(commands.loadAttachmentPreview === undefined
-                          ? {}
-                          : { loadPreview: commands.loadAttachmentPreview })}
-                        onRemove={() => onRemoveAttachment(attachment.attachmentId)}
-                      />
-                    ))}
-                  </ul>
-                )}
-                {uploadingAttachments && <small>Uploading securely…</small>}
-                {attachmentFailure !== undefined && (
-                  <small role="alert">{attachmentFailure}</small>
-                )}
-              </div>
-            )}
+            <PendingAttachments pending={pendingAttachments} uploading={uploadingAttachments} failure={attachmentFailure}
+              loadPreview={commands.loadAttachmentPreview} onRemove={onRemoveAttachment} />
             {designInView !== undefined && (designInView.included
               ? <div className="design-in-view" role="status">
                 <span>{designInView.privateImage ? "Attach" : "About"} <strong>{designInView.label}</strong></span>
@@ -975,7 +901,7 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
               aria-label="Attach files"
               title={directCommand ? "Task replies take text only" : "Attach files. You can also paste or drop them here."}
               disabled={!canAttach}
-              onClick={() => attachmentInput.current?.click()}
+              onClick={chooseFiles}
             >
               <FactoryIcon name="plus" size={22} />
             </button>
@@ -1013,67 +939,6 @@ function FactoryChatComposer({ onWorkflows, draft: controlledDraft, draftMention
           </div>
           </form>
   );
-}
-
-type AttachmentTransferSource = "clipboard" | "drop";
-
-/** Prefer the transfer’s file list, fall back to file items and assign names only to unnamed clipboard files. */
-export function filesFromTransfer(
-  transfer: DataTransfer,
-  source: AttachmentTransferSource,
-): readonly File[] {
-  const directFiles = Array.from(transfer.files ?? []);
-  const files =
-    directFiles.length > 0
-      ? directFiles
-      : Array.from(transfer.items ?? [])
-          .filter((item) => item.kind === "file")
-          .map((item) => item.getAsFile())
-          .filter((file): file is File => file !== null);
-
-  return source === "clipboard"
-    ? files.map((file, index) => namedClipboardFile(file, index))
-    : files;
-}
-
-/** Detect file-bearing drag data before allowing the composer to consume the gesture. */
-function transferContainsFiles(transfer: DataTransfer): boolean {
-  return (
-    Array.from(transfer.types ?? []).includes("Files") ||
-    (transfer.files?.length ?? 0) > 0 ||
-    Array.from(transfer.items ?? []).some((item) => item.kind === "file")
-  );
-}
-
-/** Preserve named files and create a metadata-preserving wrapper only when a pasted file needs a display name. */
-function namedClipboardFile(file: File, index: number): File {
-  if (file.name.trim().length > 0) return file;
-  const extension = clipboardImageExtension(file.type);
-  const safeName = extension === undefined
-    ? `pasted-file-${index + 1}`
-    : `pasted-image-${index + 1}.${extension}`;
-  return new File([file], safeName, {
-    type: file.type,
-    lastModified: file.lastModified,
-  });
-}
-
-/** Map the supported image media types to filename extensions without inspecting or validating file bytes. */
-function clipboardImageExtension(mediaType: string): string | undefined {
-  switch (mediaType.toLowerCase()) {
-    case "image/png":
-      return "png";
-    case "image/jpeg":
-      return "jpg";
-    case "image/webp":
-      return "webp";
-    case "image/gif":
-      return "gif";
-    case "image/bmp":
-      return "bmp";
-    default:
-      return undefined;
-  }
 }
 
 /** Route committed messages and tool groups to their views while leaving approvals to decision surfaces. */
