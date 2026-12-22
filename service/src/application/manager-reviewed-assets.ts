@@ -28,7 +28,21 @@ const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|
 const feedbackViewer = /\b(?:use|open|offer|provide|show|in|via|through) (?:the )?(?:private )?review(?: panel| view| screen)? (?:for|to (?:collect|gather|get|leave|give|share|provide)) (?:optional )?feedback\b/giu;
 const optionalReview = /\b(?:optional|non[- ]blocking|available for(?: private)?) review\b/giu;
 const reviewPrerequisite = /\b(?:before|until|unless|without|first|prior to|only after|must|mandatory|prerequisite|pending|await|(?:not |non[- ]?)optional|requir\w*)\b/iu;
-const publicationOnly = /^(?:publishing|publication|deployment|release) requires (?:my |human |explicit )?approval$/iu;
+
+// A plan entry can combine asset instructions with restrictions on other operations.
+// Exclude only complete clauses whose entire list is known. A mixed list or a
+// separate "Wait for my permission" must still count as a possible asset hold.
+const projectOperations = new Set([
+  "push", "pushing", "remote push", "publish", "publishing", "publication", "deploy", "deployment", "public deployment", "release",
+  "charge", "charges", "spend", "spending", "spend money", "spending money", "permission changes", "change permissions",
+  "changing permissions", "destructive actions", "take destructive actions", "taking destructive actions",
+]);
+
+function onlyProjectOperations(text: string): boolean {
+  const actions = text.replace(/^(?:no|never|do not|don['’]t) /iu, "")
+    .replace(/ (?:requires?|needs?|without) (?:my |human |explicit )?(?:approval|permission|consent)$/iu, "");
+  return actions.split(/, *(?:(?:and|or) )?| (?:and|or) /iu).every(action => projectOperations.has(action.toLowerCase()));
+}
 
 /** Interpret each legacy rule consistently for private use and the review shortcut.
  * Only an unambiguous waiver removes a hold. "Do not use unapproved assets" and
@@ -37,11 +51,13 @@ const publicationOnly = /^(?:publishing|publication|deployment|release) requires
 function requiresAssetReview(rule: string): boolean {
   if (!assetTerms.test(rule)) return false;
   const parts = rule.split(/[.!?;\n]/u).map(part => part.trim().replace(/\s+/gu, " "))
-    .filter(part => !publicationOnly.test(part));
+    .filter(part => !onlyProjectOperations(part));
   const prerequisite = parts.some(part => reviewPrerequisite.test(part));
   return parts.some(text => {
     const part = prerequisite ? text : text.replace(feedbackViewer, "").replace(optionalReview, "");
-    if (!decisionTerms.test(part)) return false;
+    // "No permission changes" can also sit beside a licensing rule. Keep other
+    // uses of permission, including conditions like "until my permission changes".
+    if (!decisionTerms.test(part.replace(/\bno permission changes\b/giu, ""))) return false;
     // A separate instruction like "Wait for my approval" still refers to these assets.
     if (!assetTerms.test(part)) return true;
     const clause = part.replace(assetTerms, "asset")

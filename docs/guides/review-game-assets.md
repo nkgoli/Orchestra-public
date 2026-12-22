@@ -30,6 +30,8 @@ In One shot, **One shot · Available locally** identifies the exact version new 
 
 In One shot, you can ask for feedback in private Review or require approval of the finished game while the Manager builds with verified files. To pause integration, say “Wait for my approval before using the models.” Approving a phase leaves the approval status of individual files unchanged.
 
+You can require approval for publishing, spending or permission changes while the Manager uses verified assets in the private build. For example, “Use licensed assets and credit their creators. No publishing or permission changes without my approval.”
+
 One shot continues automatically when the phase checks pass and no decision is required. If checks remain unmet, Progress shows how many. Open **Feedback and approval** to review the gaps and request another round.
 
 Choose **Approve** to keep a specific version available in either mode, even if newer drafts arrive. **Reject draft** excludes that version from new Tasks. Tasks already assigned keep the copies they received. Neither local use nor approval publishes your work.

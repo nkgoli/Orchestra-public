@@ -385,7 +385,8 @@ export async function verifyContract() {
       ] };
     });
     let mode = "oneShot";
-    const plan = { guardrails: [] };
+    // A project safety rule can share a plan entry with an attribution requirement.
+    const plan = { guardrails: ["Keep it private. No public deployment, charges, permission changes or destructive actions. Credit all licensed assets."] };
     const reviewedAssets = async () => ({ ...availableReviewAssets({ version: 43, assets }, mode, plan), mode });
     const f = fixture({ projectRepository, reviewedAssets });
     const selection = assets.slice(0, 42).map(asset => ({ assetId: asset.id, revision: 1 }));
