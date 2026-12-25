@@ -11,7 +11,7 @@ import type { ProjectArtifactEntry, ProjectArtifactRead, ProjectArtifactType } f
 import type { ProjectArtifactMedia, ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
 import type { OutputMediaContent, ProjectArtifactCitation } from "../core/workspace-tabs.js";
 import { formatCommittedInstant } from "./committed-instant.js";
-import { ConversationMarkdown } from "./ConversationMarkdown.js";
+import { ArtifactTextPreview } from "./ArtifactTextPreview.js";
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import type { ReportLinkOpeners } from "./LinkedProjectReport.js";
 import "./project-artifacts.css";
@@ -246,12 +246,7 @@ export function ArtifactContent({ preview: { read, videoPath }, markdown, onOpen
     </>;
   }
   if (read.content !== undefined) {
-    return (
-      <>
-        {markdown ? <ConversationMarkdown source={read.content} whole {...openers} /> : <pre>{read.content}</pre>}
-        {read.truncated === true && <p>Only the beginning is shown.</p>}
-      </>
-    );
+    return <ArtifactTextPreview source={read.content} markdown={markdown} truncated={read.truncated === true} {...openers} />;
   }
   return <p>This file can’t be previewed here.</p>;
 }

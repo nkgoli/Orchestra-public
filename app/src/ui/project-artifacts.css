@@ -37,6 +37,10 @@
 .project-artifacts__back { margin-bottom: 8px; padding: 4px 6px; border: 0; color: var(--o-ink-muted); font-size: var(--o-type-micro); }
 .project-artifacts__files { margin: 0; padding: 0; list-style: none; }
 .project-artifacts__files button { width: 100%; padding: 5px 6px; border: 0; overflow-wrap: anywhere; }
+.project-artifacts__pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; font-size: var(--o-type-caption); color: var(--o-ink-muted); }
+.project-artifacts__pages button { padding: 5px 9px; border: 1px solid var(--o-line); border-radius: 6px; background: var(--o-surface); color: var(--o-ink); cursor: pointer; font: inherit; }
+.project-artifacts__pages button:disabled { opacity: .5; cursor: default; }
+.project-artifacts__pages input { min-width: 60px; max-width: 180px; flex: 1; accent-color: var(--o-ink); }
 .project-artifacts__preview > pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--o-type-caption); }
 .project-artifacts__preview .conversation-markdown { color: var(--o-ink); }
 

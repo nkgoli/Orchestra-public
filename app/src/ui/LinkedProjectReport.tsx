@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ProjectWorkspaceFilesPort } from "../core/project-workspace-files.js";
 import type { LinkedDocumentTarget, OutputFileContent, ProjectArtifactCitation } from "../core/workspace-tabs.js";
 import { ArtifactContent, readArtifactPreview, type ArtifactPreviewContent } from "./ProjectArtifactList.js";
-import { ConversationMarkdown } from "./ConversationMarkdown.js";
+import { ArtifactTextPreview } from "./ArtifactTextPreview.js";
 import "./project-artifacts.css";
 
 const WorkspaceMediaView = lazy(() => import("./WorkspaceMediaView.js"));
@@ -61,10 +61,8 @@ export default function LinkedProjectReport({ projectId, client, target, ...open
             : <ArtifactContent preview={loaded.preview} client={client} projectId={projectId}
               markdown={(path === undefined ? loaded.preview.read.artifact.mediaType : loaded.preview.read.mediaType) === "text/markdown"}
               onOpenFile={(file) => openers.onOpenArtifact?.({ id: reference, path: file })} {...openers} />)
-            : <>
-              {loaded.file.mediaType === "text/markdown" ? <ConversationMarkdown source={loaded.file.content} whole {...openers} /> : <pre>{loaded.file.content}</pre>}
-              {loaded.file.truncated && <p>Only the beginning is shown.</p>}
-            </>}
+            : <ArtifactTextPreview source={loaded.file.content} markdown={loaded.file.mediaType === "text/markdown"}
+              truncated={loaded.file.truncated} {...openers} />}
     </article>
   );
 }
