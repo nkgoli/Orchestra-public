@@ -159,6 +159,8 @@ The view separates checks reported by the owner from checks Orchestra recorded. 
 - Check results and other proof appear under **Artifacts → Evidence**.
 - In **View → Work**, a Task's **Result** shows its report, any **Check references** and the risks its owner reported.
 
+When a text file has very long lines or many pages, Orchestra shows its source one page at a time. Use **Previous**, **Next** or the slider to move through the preview. **Only the beginning is shown** means the preview contains part of the saved file. The original stays intact.
+
 ## Push to GitHub
 
 Orchestra merges into your local project branch. Nothing goes to a remote unless you ask.

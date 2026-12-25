@@ -212,6 +212,47 @@ export async function verifyArtifactsMenuContract(): Promise<void> {
     await click("guide.md", preview());
     expect(container.querySelectorAll('[role="tab"][title="guide.md"]')).toHaveLength(1);
   }, fixtures);
+  await assertUICase("UI-120/173: packed HTML stays inert and does not mount a megabyte in a single wrapped line", async () => {
+    const client = catalog(), path = "snow-globe.html";
+    const content = '<!doctype html>\n<img src="data:image/png;base64,' + "A".repeat(1_037_432);
+    client.artifactReads = new Map([...client.artifactReads,
+      [landing.id, { artifact: landing, files: [path] }],
+      [`${landing.id}#${path}`, { artifact: landing, path, content, mediaType: "text/html", truncated: true }],
+    ]);
+    await act(async () => root.render(<ProjectArtifactList projectId="project:one" client={client} folder={DELIVERABLES} onClose={vi.fn()} />));
+    await settle();
+    await open("Landing page");
+    await click(path, preview()!);
+    const dialog = preview()!;
+    expect(dialog.querySelector("img, iframe, script")).toBeNull();
+    expect(dialog.textContent).toContain("Only the beginning is shown.");
+    expect(dialog.textContent!.length).toBeLessThan(5000);
+    expect(dialog.querySelector("pre")?.textContent).toContain("<!doctype html>");
+    await click("Next", dialog);
+    expect(dialog.querySelector("pre")?.textContent).toBe("A".repeat(4096));
+    await click("Previous", dialog);
+    expect(dialog.querySelector("pre")?.textContent).toContain("<!doctype html>");
+    await click("All files", dialog);
+    expect(dialog.querySelector("pre")).toBeNull();
+    expect(client.artifactReadRequests.filter((request) => request.path === path)).toHaveLength(1);
+  }, fixtures);
+  await assertUICase("UI-120/173: saved reports page at line and character limits without parsing partial links", async () => {
+    const client = catalog();
+    const lines = "[Link](https://example.com)\r\n".repeat(400);
+    const body = ("x".repeat(2999) + "\n").repeat(8);
+    const content = lines + body + "End of file";
+    client.linkedFiles.set(`project:one\0${SAVED_REPORT}`, { ...savedReport, content, byteLength: content.length });
+    await act(async () => root.render(<ReportLinks client={client} />));
+    await click("Open saved file", container); await act(async () => { await vi.dynamicImportSettled(); }); await settle();
+    const pane = container.querySelector<HTMLElement>("aside.workspace-tabs .workspace-document")!;
+    expect(pane.querySelector(".conversation-markdown__link")).toBeNull();
+    expect(pane.querySelector("pre")?.textContent).toBe(lines);
+    await click("Next", pane);
+    expect(pane.querySelector("pre")?.textContent).toBe(body);
+    await click("Next", pane);
+    expect(pane.querySelector("pre")?.textContent).toBe("End of file");
+    expect(client.linkedFileRequests).toHaveLength(1);
+  }, fixtures);
   await assertUICase("UI-160/173: an exact single MP4 opens from the chat link without an extra file picker", async () => {
     const create = vi.fn(() => "blob:single-video"), revoke = vi.fn();
     vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
@@ -521,11 +562,18 @@ export async function verifyArtifactsMenuContract(): Promise<void> {
     expect(preview()?.textContent).toContain("The end.");
     expect(preview()?.textContent).not.toContain("Read more");
     expect(preview()?.textContent).toContain("Only the beginning is shown.");
-    // Past the Markdown bound, the whole text stays plain and inert rather than being cut.
+    // Large reports stay inert and every character remains accessible across page boundaries.
     await act(async () => preview()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
-    client.artifactReads = new Map([...client.artifactReads, [market.id, { artifact: market, content: `**Long**\n${"x".repeat(25_000)}\nThe very end.` }]]);
+    const longReport = `**Long**\n${"x".repeat(4095)}🐕${"x".repeat(21_000)}\nThe very end.`;
+    client.artifactReads = new Map([...client.artifactReads, [market.id, { artifact: market, content: longReport }]]);
     await open("Rental market research");
-    expect(preview()?.querySelector(".conversation-markdown__fallback")?.textContent).toMatch(/^\*\*Long\*\*\nx+\nThe very end\.$/u);
+    const pages = [preview()!.querySelector("pre")!.textContent!];
+    expect(pages[0]).toBe(`**Long**\n${"x".repeat(4095)}`);
+    for (let page = 2; page <= 7; page++) {
+      await click("Next", preview()!);
+      pages.push(preview()!.querySelector("pre")!.textContent!);
+    }
+    expect(pages.join("")).toBe(longReport);
     expect(preview()?.querySelector("strong")).toBeNull();
     expect(preview()?.textContent).not.toContain("Content shortened");
     // A deliverable opens on its files; one opens in place, as Markdown or as an image, and All files goes back.
