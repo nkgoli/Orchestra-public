@@ -14,7 +14,8 @@ import { managerSignInHint, ProviderSignInButton } from "./ProviderSignIn.js";
 import { UsageLimitActions } from "./ChatActionFlyout.js";
 import { JourneyPhases } from "./JourneyPhases.js";
 import { JourneyJoke } from "./JourneyJoke.js";
-import { PhaseReviewResults } from "./PhaseReviewResults.js";
+import { FinishedResult, PhaseReviewResults, useFinishedResult } from "./PhaseReviewResults.js";
+import { managerIssueWords, RetryManager } from "./JourneyManagerIssue.js";
 import { JourneyModeSwitch } from "./JourneyModeSwitch.js";
 import "./journey-overview.css";
 
@@ -134,7 +135,7 @@ export function JourneyOverview(props: OverviewProps) {
 function Progress({ input, feedbackScope, mode, projectKind, progress, busy, switching, error, onMode, onOpen, onFeedback, onPause }: OverviewProps) {
   const { projection, paused, unavailable, resuming, onConnect, onResume } = input;
   const work = projection.workHierarchy;
-  const { tasks, running, queued, pending, managerSignIn, waiting, continuing, automaticStages, stopped, working, motion, responding, providerWait } = journeyActivity(input);
+  const { tasks, running, queued, pending, managerSignIn, managerIssue, waiting, continuing, automaticStages, stopped, working, motion, responding, providerWait } = journeyActivity(input);
   const stages = milestones(input, projectKind, mode, continuing);
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
@@ -152,18 +153,27 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const requestTitle = unmet
     ? `${phase ? "Phase " + phase.number : "This phase"} has ${unmet} unmet ${unmet === 1 ? "check" : "checks"}`
     : pending?.title;
-  const summary = pausedText ?? (managerSignIn ? "Sign-in required" : undefined) ?? (requestTitle || (waiting ? "Your input is needed" : undefined))
+  const managerName = input.manager?.name ?? "Manager";
+  const issue = managerIssue && managerIssueWords(managerName, managerIssue);
+  const done = work?.flow?.code.state === "done";
+  const delivered = useFinishedResult(work?.plan, input.openDesign);
+  const finished = done ? delivered : undefined;
+  const idle = !working && !waiting && !issue && !queued.length && !limited && !starting && !blocked && !busy;
+  const summary = pausedText ?? (managerSignIn ? "Sign-in required" : undefined) ?? (managerIssue?.retryAt && working ? undefined : issue?.title) ?? (requestTitle || (waiting ? "Your input is needed" : undefined))
     ?? (continuing ? "Continuing automatically" : undefined)
     ?? (limited && taskStatus(limited))
     ?? (active?.title || (responding ? progress || "Manager is working" : busy ? "Getting ready" : undefined))
     ?? (starting ? taskStatus(starting.task) : queued.length ? "Waiting to start" : blocked ? "Work is blocked"
-      : work?.flow?.code.state === "done" ? "Plan complete"
+      : finished ? "Your " + (mode && projectKind ? projectKind === "model" ? "3D model" : journeyProfile(projectKind).label.toLowerCase() : "project") + " is ready"
+      : done ? "Plan complete"
       : focus.status === "Saved" ? focus.label + " saved" : "Project overview");
   const speaker = working ? running[0]?.entry.agent.name ?? input.manager?.name ?? "Manager" : undefined;
   const detail = unavailable ? "Showing the last saved update while Orchestra reconnects."
     : resuming ? "Waiting for the project to resume." : paused ? "You can still review saved work."
     : continuing ? "You can give feedback on any stage while work continues."
     : managerSignIn ? managerSignInHint(input.manager)
+    : issue && !(managerIssue?.retryAt && working) ? issue.detail
+    : finished && idle ? "Every planned phase is complete. Open the result, then give feedback or ask for what comes next."
     : limited ? taskLine(limited)
     : pending?.detail || (waiting ? "Open Chat to see the request." : undefined)
       || (working ? active?.currentActivity?.label : (busy ? input.manager?.name : undefined)
@@ -204,7 +214,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
           <div className="journey-overview__activity" data-working={working} data-waiting={waiting && !stopped}>
             <span aria-hidden="true" className="journey-overview__pulse" data-motion={animate}><i /><i /><i /><i /><i /></span>
             {stopped ? "Last update" : waiting ? "Needs your attention" : motion === "tools" ? "Using tools"
-              : working ? "In progress" : limited ? "Waiting" : queued.length ? "Queued" : "Current status"}
+              : working ? "In progress" : limited || issue ? "Waiting" : queued.length ? "Queued" : done && idle ? "Finished" : "Current status"}
           </div>
           {limited && <TaskTime task={limited} className="journey-overview__reset" />}
           <JourneyJoke active={working && !error && !disconnected} animate={animate} />
@@ -219,6 +229,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
           paused={paused} disabled={unavailable || resuming} onOpenChat={() => onOpen("chat")} />}
         {pending?.review && <PhaseReviewResults key={pending.review.approvalId} plan={work?.plan} review={pending.review}
           game={projectKind === "game"} onOpenDesign={input.openDesign} overview />}
+        {finished && <FinishedResult result={finished} game={projectKind === "game"} />}
         <div className="journey-overview__actions">
           {disconnected && !stopped && onConnect
             ? <button type="button" className="journey-overview__primary" onClick={onConnect}>Connect {input.manager?.name ?? "Manager"}</button>
@@ -228,11 +239,13 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
             <FactoryIcon name="image" />Review assets
           </button>}
           {managerSignIn && !stopped && <ProviderSignInButton />}
+          {managerIssue && !stopped && input.commands.b && <RetryManager bootstrap={input.commands.b}
+            projectId={input.projectId} name={managerName} reasonCode={managerIssue.reasonCode} />}
           {pending?.usage && !stopped && <UsageLimitActions key={pending.usage.id + ":" + pending.usage.version}
             item={pending.usage} disabled={switching} owner={tasks.find(row => row.task.id === pending.usage?.id)?.entry.agent.name}
             onOpenTask={input.onOpenTask} onReset={input.commands.resetProject} onTakeoverDecision={input.commands.decideTaskTakeover} />}
-          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review && !pending?.assets && !pending?.usage && !managerSignIn ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
-            <FactoryIcon name="messages" />{pending?.assets || pending?.usage || managerSignIn ? "Open Chat" : pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
+          {!pending?.reply && <button type="button" className={!stopped && !disconnected && !pending?.review && !pending?.assets && !pending?.usage && !managerSignIn && !issue && !finished ? "journey-overview__primary" : undefined} onClick={() => onOpen("chat")}>
+            <FactoryIcon name="messages" />{pending?.assets || pending?.usage || managerSignIn || issue || (done && idle) ? "Open Chat" : pending?.review && !stopped ? "Feedback and approval" : waiting && !stopped ? "Review in Chat" : "Watch me work"}
           </button>}
           {inline && giveFeedback}
           {onPause && !stopped && <button type="button" onClick={onPause}>Pause</button>}
