@@ -19,6 +19,7 @@ import { SelectionSheet } from "./SelectionSheet.js";
 import { journeyActivity, type ActivityInput } from "./journey-activity.js";
 import { JourneyDialogue, useJourneyMotion } from "./JourneyMotion.js";
 import { JourneyAnswer } from "./JourneyAnswer.js";
+import { managerIssueWords } from "./JourneyManagerIssue.js";
 import "./project-journey.css";
 
 const DesignTemplatePicker = lazy(() => import("./DesignTemplatePicker.js"));
@@ -446,14 +447,14 @@ const WORKING = {
 
 /** The step being made: the human's words, a drawing of the work taking shape and the Agent's own progress line. */
 function JourneyWorking({ kind, activity, projectKind = "app", agentName, progress, sent, onOpenChat, onSkip }: JourneyScreenProps) {
-  const { working, motion, stopped, waiting, pending, running } = journeyActivity(activity);
+  const { working, motion, stopped, waiting, pending, running, managerIssue } = journeyActivity(activity);
   const openAssets = useContext(OpenAssetReview);
   const { picture, picker } = useJourneyMotion(activity.projectId, projectKind, motion, working || (waiting && !stopped));
   // Keep a subagent's name paired with its own work, even while the Manager is also busy.
   const owner = running[0];
   const step = owner ? owner.task.currentActivity?.label ?? owner.task.title : progress;
   const status = activity.unavailable ? "Reconnecting" : activity.resuming ? "Resuming" : activity.paused ? "Project paused"
-    : waiting ? pending?.title ?? "Your input is needed" : working
+    : waiting ? pending?.title ?? (managerIssue ? managerIssueWords(agentName, managerIssue).title : "Your input is needed") : working
       ? step ?? "Working on it" : "Waiting to start";
   const words = WORKING[kind];
   const stages = journeyProfile(projectKind).stages;

@@ -11,6 +11,7 @@ import { waitsOnHuman } from "../CanvasChat.js";
 import { ChatActionFlyout } from "../ChatActionFlyout.js";
 import { OpenProviderSettings } from "../ProviderSignIn.js";
 import { JourneyOverview } from "../JourneyOverview.js";
+import { ProjectRegistryClient } from "../../client/project-registry.js";
 import { changeModeWords } from "../journey-requests.js";
 import type { ProjectJourneyInput } from "../use-project-journey.js";
 
@@ -668,6 +669,111 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(container.querySelector(".phase-results__play")).toBeNull();
     expect(container.querySelector(".phase-media__file")).toBeNull();
     expect(container.textContent).toContain("Some media isn’t available");
+  }, fixtures);
+
+  await assertUICase("UI-157: a finished One shot opens its latest delivered result and never replays a closed review", async () => {
+    const base = project();
+    const done = (number: number, artifacts: string[], id = "phase-" + number) => ({ id, number, title: "Phase " + number, status: "done",
+      nodes: [{ key: id, workItemId: "task-" + number }], completion: { at: `2026-12-1${number}T10:00:00Z`, by: "agent", artifacts } });
+    const make = (phases: object[], code: object = { state: "done" }): ProjectJourneyInput => ({ ...base, projection: { ...base.projection,
+      agentActivity: undefined, workHierarchy: { ...base.projection.workHierarchy, plan: { goal: "Skim stones", phases },
+        flow: { ...base.projection.workHierarchy?.flow, current: "code", plan: { state: "accepted", phases: phases.length }, code } } } as never });
+    const { props } = mount(make([]));
+    const client = { review: vi.fn(), observe: vi.fn(), start: vi.fn() };
+    const access = { client: client as never, openPreview: vi.fn(), game: true, projectId: "p", openFile: vi.fn(), deliveries: [["task-2", "old"], ["task-1", "other"], ["task-2", "latest"]].map(([workItemId, submissionId]) => ({
+      output: { workItemId, submissionId, outputRevision: "a".repeat(64) }, title: "Report", files: ["report.md"], summary: "", fileCount: 1,
+    })) };
+    const render = (input: ProjectJourneyInput, changes: Partial<Props> = {}, connected = true) => act(async () => root.render(
+      <PhaseReviewAccess.Provider value={{ ...access, client: connected ? access.client : undefined } as never}>
+        <JourneyOverview {...props} input={input} {...changes} /></PhaseReviewAccess.Provider>));
+    const title = () => container.querySelector("h1")?.textContent;
+    const result = () => container.querySelector('[aria-label="Finished result"]');
+
+    // A verification phase with only notes must not hide the build from the phase before it.
+    const built = [done(1, ["index.html"]), done(2, ["checks passed"])];
+    await render(make(built));
+    expect(title()).toBe("Your game is ready");
+    expect(container.textContent).toContain("Finished");
+    expect(container.textContent).not.toContain("Watch me work");
+    await click("Play game");
+    expect(access.openPreview).toHaveBeenCalledOnce();
+    expect(client.review).not.toHaveBeenCalled();
+    expect(props.onFeedback).not.toHaveBeenCalled();
+    await click("Open Chat");
+    expect(props.onOpen).toHaveBeenCalledWith("chat");
+
+    await render(make([done(1, ["Preview: the lake level"])]), { projectKind: "app" });
+    expect(title()).toBe("Your app is ready");
+    expect(button("Open preview")).toBeTruthy();
+    await render(make([done(2, ["output/report.md"])]), { projectKind: "research" });
+    // Neither an earlier submission nor another phase's file of the same name makes the link ambiguous.
+    await click("output/report.md");
+    expect(access.openFile).toHaveBeenCalledWith("report.md", undefined, access.deliveries[2]!.output);
+
+    // Nothing openable keeps the plain status. Unfinished work never claims to be ready.
+    await render(make([done(1, ["https://example.org/index.html", "../index.html"])]));
+    expect(title()).toBe("Plan complete");
+    expect(result()).toBeNull();
+    await render(make(built), {}, false);
+    expect(result()).toBeNull();
+    await render(make(built, { state: "building", phase: { position: 3, of: 3, title: "Levels" } }));
+    expect(title()).not.toContain("ready");
+    expect(result()).toBeNull();
+
+    // A follow-up Task takes the headline while the finished build stays within reach.
+    const followUp = make(built);
+    await render({ ...followUp, projection: { ...followUp.projection, agentActivity: base.projection.agentActivity } as never });
+    expect(title()).toBe("Draw the moon");
+    expect(button("Play game")).toBeTruthy();
+    expect(button("Watch me work")).toBeTruthy();
+  }, fixtures);
+
+  await assertUICase("UI-157/ADR-373: Progress names a stopped Manager, retries only on a click and leaves scheduled starts alone", async () => {
+    const connection = { b: { serviceBaseUrl: "http://127.0.0.1:43123", sessionAuthorization: "test-manager-retry-session",
+      contractVersion: "1", serviceVersion: "test", instanceId: "retry-instance" }, sendMessage: vi.fn() };
+    const base = project(2, "queued", { commands: connection });
+    const make = (communication: object, input = base): ProjectJourneyInput => ({ ...input, communicable: false,
+      projection: { ...input.projection, managerCommunication: { observedAt: "2026-12-10T12:00:00Z", ...communication } } as never });
+    const failed = { state: "failed", reasonCode: "PROJECT_RUNTIME_UNAVAILABLE" };
+    const retry = vi.spyOn(ProjectRegistryClient.prototype, "retryManager");
+    try {
+      const { render } = mount(make(failed));
+      const title = () => container.querySelector("h1")?.textContent;
+      await render({});
+      expect(title()).toBe("Maya stopped");
+      expect(container.textContent).toContain("Needs your attention");
+      expect(container.textContent).toContain("PROJECT_RUNTIME_UNAVAILABLE");
+      expect(retry).not.toHaveBeenCalled();
+      let finish!: (value: { retried: number; status: "failed" }) => void;
+      retry.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await click("Retry Maya");
+      await vi.waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith("p"));
+      expect(button("Retrying…").disabled).toBe(true);
+      await act(async () => finish({ retried: 1, status: "failed" }));
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("still can’t run");
+      retry.mockRejectedValueOnce(new Error("offline"));
+      await click("Retry Maya");
+      await vi.waitFor(() => expect(container.textContent).toContain("couldn’t be confirmed"));
+      expect(retry).toHaveBeenCalledTimes(2);
+
+      await render({ input: make({ ...failed, retryAt: "2026-12-10T12:05:00Z" }) });
+      expect(title()).toBe("Maya couldn’t start");
+      expect(container.textContent).toContain("Orchestra will try again at");
+      expect(container.textContent).not.toContain("Needs your attention");
+      // A subagent still at work keeps the headline while the Manager's start is scheduled.
+      await render({ input: make({ ...failed, retryAt: "2026-12-10T12:05:00Z" }, project()) });
+      expect(title()).toBe("Draw the moon");
+      await render({ input: make({ ...failed, reasonCode: "PROVIDER_REQUEST_TOO_LARGE" }) });
+      expect(title()).toBe("Model request too large");
+      await render({ input: make({ ...failed, reasonCode: "AUTHENTICATION_REQUIRED" }) });
+      expect(title()).toBe("Sign-in required");
+      expect(container.textContent).not.toContain("Retry Maya");
+      await render({ input: { ...make(failed), paused: true } });
+      expect(title()).toBe("Project paused");
+      expect(container.textContent).not.toContain("Retry Maya");
+      await render({ input: make({ state: "ready" }) });
+      expect(container.textContent).not.toMatch(/Maya stopped|Retry Maya/);
+    } finally { retry.mockRestore(); }
   }, fixtures);
 
   await assertUICase("UI-157: choose and send on Progress, keep notes through refusals, and stop duplicate sends", async () => {

@@ -23,6 +23,10 @@ You can give feedback at any time. To review a phase that needs your decision, c
 
 **One shot** stays on after feedback. When the next phase or another round starts, Orchestra returns from Project Chat to **Progress**. If you have an unsent message, another decision to make, or a different view open, you can stay there and reopen **Progress** when ready.
 
+When the last phase finishes, **Progress** puts the result first. Select **Play game** or **Open preview** to try the build, or open the delivered media and files. The preview is private, and opening it approves and publishes nothing. You can still give feedback on any stage.
+
+If the Manager stops before the work is done, **Progress** says so and offers **Retry**. When Orchestra has already scheduled another start, you see the time instead. See [Your recovery controls](../concepts/recovery.md#your-recovery-controls).
+
 After the plan is complete, ask in Chat for what you want. “Find out why the dog sometimes jumps twice” is an investigation the Manager can handle with a Task in **Work**. “Add a new lakeside level” adds a feature, so the Manager proposes a phase. Once the proposal is accepted, including by the configured default, **One shot** starts it automatically.
 
 Under **Project stages**, the gold marker shows the current stage. **Saved** means the stage has a saved artifact. **Approved** means the plan was accepted. Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.

@@ -60,7 +60,10 @@ export function journeyActivity(input: ActivityInput) {
   const inReview = work?.flow?.plan.state === "inReview" || work?.flow?.code.state === "inReview";
   const managerSignIn = !pending && projection.managerCommunication?.state === "failed" &&
     requiresSignIn(projection.managerCommunication.reasonCode);
-  const waiting = managerSignIn || !!pending || tasks.some(row => row.state === "waitingOnYou") || attention.waiting > 0
+  // Without its Manager the run cannot move on by itself. A scheduled start needs nothing from the person yet.
+  const managerIssue = !pending && !managerSignIn && manager?.runtimeKind !== undefined &&
+    projection.managerCommunication?.state === "failed" ? projection.managerCommunication : undefined;
+  const waiting = managerSignIn || (managerIssue && !managerIssue.retryAt) || !!pending || tasks.some(row => row.state === "waitingOnYou") || attention.waiting > 0
     || (inReview && !attention.continuing);
   const continuing = !waiting && attention.continuing;
   const stopped = paused || unavailable || resuming;
@@ -86,5 +89,5 @@ export function journeyActivity(input: ActivityInput) {
   }
   const motion: MotionState = !working ? "rest" : toolRunning() ? "tools" : "active";
   const providerWait = stopped || waiting || working ? undefined : firstProviderWait(tasks.map(row => row.task));
-  return { tasks, running, queued, pending, managerSignIn, waiting, continuing, automaticStages: attention.automaticStages, stopped, working, motion, responding, providerWait };
+  return { tasks, running, queued, pending, managerSignIn, managerIssue, waiting: !!waiting, continuing, automaticStages: attention.automaticStages, stopped, working, motion, responding, providerWait };
 }

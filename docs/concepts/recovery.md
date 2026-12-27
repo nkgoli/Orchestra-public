@@ -100,7 +100,7 @@ For routine status questions the Agent starts with the saved overview, including
 | **Pause** and **Resume** | **Pause** is at the end of the Agent's progress line. **Resume** is above the message box. | Pause the Agent while you reconsider a request, then let it continue. |
 | **Resume** beside the project name | Shown when the project is paused | A project you reopen, or import from a project file, opens paused. Nothing runs until you resume. |
 | **Stop** | The running turn's controls in the app; `orchestra stop` in a terminal | Stops a running turn of a Task or of the Agent. |
-| **Retry Agent** | The Agent's entry in the agent activity list, after its turn stopped | Runs the Agent's stopped turn again. |
+| **Retry Agent**, or **Retry** and the Manager's name | The Agent's entry in the agent activity list, or **Progress**, after the Agent stopped | Runs the Agent's stopped turn again. |
 | **Resume** and **Resume profile** | A paused Task in **View → Work** | Continues that Task with its saved work. **Resume profile** clears the pause for every Task of that profile. |
 | **Retry** | A failed Task in **View → Work**, or its agent's activity | Retries the same subagent with the Task's saved work. |
 | **Open sign-in settings** | **Sign-in required** in **Work**, Chat or One shot, or the Manager’s activity entry | Local Codex and Claude Code Managers reconnect automatically after sign-in here. For an individual Task, select **Resume after sign-in**. |
