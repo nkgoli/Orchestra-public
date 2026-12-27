@@ -680,9 +680,9 @@ export async function verifyJourneyOverview(): Promise<void> {
         flow: { ...base.projection.workHierarchy?.flow, current: "code", plan: { state: "accepted", phases: phases.length }, code } } } as never });
     const { props } = mount(make([]));
     const client = { review: vi.fn(), observe: vi.fn(), start: vi.fn() };
-    const access = { client: client as never, openPreview: vi.fn(), game: true, projectId: "p", openFile: vi.fn(), deliveries: [{
-      output: { workItemId: "task-2", submissionId: "s", outputRevision: "a".repeat(64) }, title: "Report", files: ["report.md"], summary: "", fileCount: 1,
-    }] };
+    const access = { client: client as never, openPreview: vi.fn(), game: true, projectId: "p", openFile: vi.fn(), deliveries: [["task-2", "old"], ["task-1", "other"], ["task-2", "latest"]].map(([workItemId, submissionId]) => ({
+      output: { workItemId, submissionId, outputRevision: "a".repeat(64) }, title: "Report", files: ["report.md"], summary: "", fileCount: 1,
+    })) };
     const render = (input: ProjectJourneyInput, changes: Partial<Props> = {}, connected = true) => act(async () => root.render(
       <PhaseReviewAccess.Provider value={{ ...access, client: connected ? access.client : undefined } as never}>
         <JourneyOverview {...props} input={input} {...changes} /></PhaseReviewAccess.Provider>));
@@ -706,8 +706,9 @@ export async function verifyJourneyOverview(): Promise<void> {
     expect(title()).toBe("Your app is ready");
     expect(button("Open preview")).toBeTruthy();
     await render(make([done(2, ["output/report.md"])]), { projectKind: "research" });
+    // Neither an earlier submission nor another phase's file of the same name makes the link ambiguous.
     await click("output/report.md");
-    expect(access.openFile).toHaveBeenCalledWith("report.md", undefined, access.deliveries[0]!.output);
+    expect(access.openFile).toHaveBeenCalledWith("report.md", undefined, access.deliveries[2]!.output);
 
     // Nothing openable keeps the plain status. Unfinished work never claims to be ready.
     await render(make([done(1, ["https://example.org/index.html", "../index.html"])]));

@@ -75,9 +75,9 @@ function PlayBuild({ review, game, onOpenPreview }: {
 }
 
 /** Resolve only cited catalog entries, saved designs and files in exactly one of the phase's submissions. */
-function useArtifactOpener(deliveries: readonly ProjectDeliverySummaryProjection[], onOpenDesign?: (name: string) => void) {
+function useArtifactOpener(onOpenDesign?: (name: string) => void) {
   const access = useContext(PhaseReviewAccess);
-  return (text: string): (() => void) | undefined => {
+  return (text: string, deliveries: readonly ProjectDeliverySummaryProjection[]): (() => void) | undefined => {
     const citation = conversationArtifactLink(text);
     const design = /^Designs\/([a-zA-Z0-9_-]+)$/u.exec(text)?.[1];
     const path = text.replace(/^output\//u, "");
@@ -94,7 +94,7 @@ export function useFinishedResult(plan: WorkPlanProjection | undefined, onOpenDe
   const access = useContext(PhaseReviewAccess);
   const studio = useContext(OpenAssetReview);
   const all = access?.deliveries ?? [];
-  const opener = useArtifactOpener(all, onOpenDesign);
+  const opener = useArtifactOpener(onOpenDesign);
   const finished = (plan?.phases ?? []).filter(phase => phase.number > 0 && phase.status === "done" && phase.completion)
     .sort((a, b) => Date.parse(b.completion!.at) - Date.parse(a.completion!.at) || b.number - a.number);
   for (const phase of finished) {
@@ -105,7 +105,7 @@ export function useFinishedResult(plan: WorkPlanProjection | undefined, onOpenDe
     const media = studio ? reviewedMedia(deliveries, artifacts) : [];
     const files = artifacts.flatMap(text => {
       if (entry.test(text) || preview.test(text) || media.some(m => m.path === text || "output/" + m.path === text)) return [];
-      const open = opener(text);
+      const open = opener(text, deliveries);
       return open ? [{ text, open }] : [];
     });
     if (play || media.length || files.length) return { phase, deliveries, artifacts, play, files, media: media.length > 0 };
@@ -144,7 +144,7 @@ export function PhaseReviewResults({ plan, review, onOpenPreview, onOpenDesign, 
   const studio = useContext(OpenAssetReview);
   const deliveries = phaseOutputs(plan, review.stageId, access?.deliveries ?? []);
   const media = studio ? reviewedMedia(deliveries, review.artifacts) : [];
-  const opener = useArtifactOpener(deliveries, onOpenDesign);
+  const opener = useArtifactOpener(onOpenDesign);
   const playable = !!review.previews?.length || review.artifacts.some(path => entry.test(path));
   const other = review.artifacts.filter(path => !(playable && entry.test(path)) &&
     !(review.previews?.length && preview.test(path)) &&
@@ -156,7 +156,7 @@ export function PhaseReviewResults({ plan, review, onOpenPreview, onOpenDesign, 
     <ReviewMedia deliveries={deliveries} artifacts={review.artifacts} />
     {missing && <p className="phase-results__notice">Some media isn’t available here. Ask the Manager to attach the exported files before approval.</p>}
     {!overview && other.length > 0 && <p className="action-flyout__caption">Artifacts: {other.map((text, i) => {
-      const open = opener(text);
+      const open = opener(text, deliveries);
       return <span key={i}>{i > 0 && ", "}{open
         ? <button type="button" className="action-flyout__link" onClick={open}>{text}</button> : text}</span>;
     })}</p>}
