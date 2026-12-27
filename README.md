@@ -38,15 +38,13 @@ You decide what to build and approve plans. The Agent decides how to split the w
 
 ## Quick start
 
-Orchestra runs on x64 Windows 11, or x64 Windows 10 version 2004 or later. This repository distributes source. Install the [prerequisites](DEVELOPMENT.md#windows-prerequisites), then run in PowerShell:
+Orchestra runs on x64 Windows 11, or x64 Windows 10 version 2004 or later. Open PowerShell and run:
 
 ```powershell
-git clone https://github.com/nkgoli/Orchestra-public.git
-cd Orchestra-public
-npm.cmd run dev:refresh
+irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/install.ps1 | iex
 ```
 
-The first build downloads dependencies, builds the app and its local service, and opens **Orchestra Development**. Then:
+This installs any build tools you're missing, builds the app and its local service, downloads the agent tools and opens **Orchestra Development**. The first time takes a while. [What it installs](docs/get-started/install.md#install-with-one-command). Then:
 
 1. Choose **File → New project**, or **File → Open folder…** for an existing app. A new project opens on its guided start; a folder with code opens in **Project Chat**.
 2. If the Agent has no model yet, select **Connect** on the first screen and choose one.

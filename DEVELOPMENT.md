@@ -2,7 +2,9 @@
 
 ## Windows prerequisites
 
-Use x64 Windows 11 or x64 Windows 10 version 2004 or later. Install the following before running the desktop build.
+Use x64 Windows 11 or x64 Windows 10 version 2004 or later. To install everything below and build in one step, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` from your clone. It builds the checkout as it is. Add `-PlanOnly` to see what it would install. See [Install with one command](docs/get-started/install.md#install-with-one-command).
+
+To set up by hand, install the following before running the desktop build.
 
 | Component | What to install |
 | --- | --- |
