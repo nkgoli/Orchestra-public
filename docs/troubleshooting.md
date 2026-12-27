@@ -102,6 +102,9 @@ Find the message you see, or the symptom, and follow the fix. Messages are quote
 | "Run the Development rebuild from an external PowerShell window…" | Run the rebuild from a PowerShell window outside Orchestra, not from an agent's Task. |
 | "This older service cannot stop gracefully…" | Let its Tasks finish, then run `npm.cmd run dev:refresh -- -StopLegacyService` once. |
 | "Windows refused to register the Development package…" | `reset-orchestra-development.ps1` registers a package, which needs Windows Developer Mode: **Settings → System → For developers**. |
+| "WinGet is missing…" | Install **App Installer** from the Microsoft Store, then run the install command again. |
+| "…could not be installed (exit code …)" | Restart Windows if an installer asked for it, then run the install command again. It skips what's already installed. |
+| "…already exists and isn't an Orchestra checkout…" | Move that folder, or [choose another one](get-started/install.md#install-with-one-command). |
 | A tool isn't found after installing it | Open a new PowerShell window so it picks up the updated PATH. |
 
 See [Development setup](../DEVELOPMENT.md) for prerequisites.

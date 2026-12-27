@@ -2,12 +2,40 @@
 
 Orchestra runs on **x64 Windows 11**, or **x64 Windows 10 version 2004** or later. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
 
-There are two ways to get it:
+There are three ways to get it:
 
+- [Install with one command](#install-with-one-command). Start here if you're not sure.
 - [Install a signed release](#install-a-signed-release), if you have one.
-- [Build from source](#build-from-source) from this repository.
+- [Build from source by hand](#build-from-source-by-hand), to manage the build tools yourself.
 
-Either way, you then need [at least one agent](#install-an-agent) for the team to use.
+You then need [at least one agent](#install-an-agent) for the team to use.
+
+## Install with one command
+
+Open PowerShell from Start and run:
+
+```powershell
+irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/install.ps1 | iex
+```
+
+The command:
+
+1. Installs only the build tools you're missing: Git, Rust, the Visual Studio C++ build tools and WebView2. They come from WinGet, and running the command accepts their license terms. Windows may ask for permission.
+2. Downloads Orchestra to `%USERPROFILE%\Orchestra-public`.
+3. Builds the app and its local service, and downloads the agent tools, including OpenCode.
+4. Starts the service, opens **Orchestra Development** and adds it to Start.
+
+The C++ build tools are a large download and the first build takes a while. If a step fails, fix what the message says and run the same command again. It continues with whatever is left.
+
+If you don't have a suitable Node.js 22, the build uses its own copy and leaves yours alone. Orchestra doesn't install agents such as Claude Code or Codex. See [Install an agent](#install-an-agent).
+
+To see what would be installed without changing anything, or to choose another folder:
+
+```powershell
+$installer = irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/install.ps1
+& ([scriptblock]::Create($installer)) -PlanOnly
+& ([scriptblock]::Create($installer)) -SourceDirectory C:\Code\Orchestra
+```
 
 ## Install a signed release
 
@@ -19,7 +47,7 @@ Add-AppxPackage -AppInstallerFile -Path .\Orchestra.appinstaller
 
 Open **Orchestra** from Start. Windows checks the release feed for updates.
 
-## Build from source
+## Build from source by hand
 
 1. Install the prerequisites:
 
@@ -82,7 +110,10 @@ It prints the current project's state. Exit code `3` means Orchestra isn't runni
 ## Update and uninstall
 
 - **Signed release.** Windows checks the release feed for updates. To uninstall, remove **Orchestra** in Windows **Settings → Apps → Installed apps**.
+- **One command.** Run the install command again. It updates a clean `main` checkout. If you've edited the source or switched branch, it builds what's there.
 - **Source build.** Run `git pull`, then `npm.cmd run dev:refresh`.
+
+To remove a source build, quit Orchestra from the tray, then delete the source folder and the **Orchestra Development** entry in Start. The build tools stay installed. Remove any you don't need in Windows **Settings → Apps → Installed apps**.
 
 Uninstalling leaves your data folder, `%USERPROFILE%\.orchestra`, in place. To remove it as well, see [Removing Orchestra's data](../reference/data-and-storage.md#removing-orchestras-data).
 

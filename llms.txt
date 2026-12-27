@@ -11,7 +11,7 @@ Key facts:
 
 ## Get started
 
-- [Install](docs/get-started/install.md): requirements, signed release or source build, and the agents you need
+- [Install](docs/get-started/install.md): requirements, the one-command installer, signed release or source build, and the agents you need
 - [Your first project](docs/get-started/first-project.md): connect the Agent, ask for one change and check the result
 - [From idea to plan](docs/get-started/idea-to-plan.md): the guided start, from mind map to design, plan and build, step by step
 
