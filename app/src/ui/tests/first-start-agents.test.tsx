@@ -134,6 +134,12 @@ it("UI-157/FR-RUNTIME-002: first start agents scenario", async () => {
     expect(list("Agents found")[0]).toContain("Needs a model");
     expect(heading()).toBe("Finish setting up an agent");
     await act(async () => root.render(null));
+    // A full check that finds no models at all is not a usable Ollama; a saved empty list is confirmed first.
+    const empty = observed({ "ollama-local": { ...ready, models: [] } });
+    await render([empty]);
+    await act(async () => button("Check again").click());
+    expect(heading()).toBe("Finish setting up an agent");
+    expect(list("Agents found")[0]).toContain("Needs a model");
     await render([{ ...observed({ "ollama-local": { ...ready, models: [model("a", "cloud"), model("b", "local")] } }),
       profiles: openRouterSettingsFixture().profiles }]);
     expect(list("Agents found")).toEqual(["Ollama1 model on this computerRunning", "Personal OpenRouterModel accountReady"]);

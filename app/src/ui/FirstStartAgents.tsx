@@ -66,9 +66,7 @@ export default function FirstStartAgents({ bootstrap, settingsOpen, onOpenSettin
       const next = await read();
       if (request !== latest.current) return;
       setProjection(next);
-      // Only a full check lists every Ollama model; saved reads list the ones chosen in Settings.
-      const models = next.runtimes?.find(({ runtimeKind }) => runtimeKind === "ollama-local")?.models ?? [];
-      setLocalModels(models.length === 0 ? undefined : models.filter(({ hosting }) => hosting !== "cloud").length);
+      setLocalModels(localOllamaModels(next));
     } catch {
       if (request === latest.current) setFailed(true);
     } finally {
@@ -78,7 +76,11 @@ export default function FirstStartAgents({ bootstrap, settingsOpen, onOpenSettin
   const checkAgain = useCallback(() => check(() => client.refresh()), [check, client]);
 
   useEffect(() => {
-    void check(() => client.discoverRemaining?.() ?? client.refresh());
+    void check(async () => {
+      const found = await (client.discoverRemaining?.() ?? client.refresh());
+      // A saved result lists only the Ollama models chosen in Settings, so confirm with a full check before saying there are none.
+      return localOllamaModels(found) === 0 ? client.refresh() : found;
+    });
     return () => { latest.current += 1; };
   }, [check, client]);
 
@@ -208,6 +210,12 @@ function OwnServers({ servers, onOpenSettings }: { readonly servers: readonly Ow
     {unreadable.length > 0 && <p>The MCP settings for {unreadable.join(" and ")} couldn’t be read.</p>}
     <button type="button" className="first-start-agents__link" onClick={() => onOpenSettings("mcp")}>Add an MCP server</button>
   </div>;
+}
+
+/** Count a running Ollama's own models; undefined when it isn't running. */
+function localOllamaModels({ runtimes }: ProviderAccountProjection): number | undefined {
+  const ollama = runtimes?.find(({ runtimeKind }) => runtimeKind === "ollama-local");
+  return ollama?.state === "ready" ? ollama.models.filter(({ hosting }) => hosting !== "cloud").length : undefined;
 }
 
 /** Turn saved observations into rows, leaving out agents that aren't installed. An unfinished check is never shown as missing or ready. */
