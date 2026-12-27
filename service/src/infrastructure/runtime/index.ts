@@ -237,6 +237,7 @@ export {
   runNvidiaKimiProviderAdapter,
 } from "./nvidia-kimi-provider-adapter.js";
 export type { CodingAgentDiscoveryEnvironment } from "./coding-agent-discovery.js";
+export { LocalOwnMcpServers } from "./own-mcp-servers.js";
 export {
   admitCodingAgentRuntime,
   admitCodingAgentRuntimes,

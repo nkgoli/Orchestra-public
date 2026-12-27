@@ -89,6 +89,8 @@ export interface LiveProjectCockpitProps {
   /** ADR-354: replaceable for tests; the default talks to the service over loopback. */
   readonly researchRunClientFactory?: (bootstrap: ConnectionBootstrap) => Pick<ResearchRunClient, "journal" | "control">;
   readonly runtimeDependencies?: RuntimeDependenciesPort;
+  /** First start opens agents' official download pages through the desktop shell. */
+  readonly agentDownloads?: import("../shell/ports.js").AgentDownloadsPort;
   readonly clientFactory?: (
     bootstrap: ConnectionBootstrap,
     observePerformance?: (
@@ -262,6 +264,7 @@ export function LiveProjectCockpit({
   projectArchiveClientFactory = defaultProjectArchiveClientFactory,
   researchRunClientFactory = defaultResearchRunClientFactory,
   runtimeDependencies,
+  agentDownloads,
   clientFactory = defaultClientFactory,
   projectRegistryClientFactory = defaultProjectRegistryClientFactory,
   outputFileClientFactory = defaultOutputFileClientFactory,
@@ -1507,6 +1510,8 @@ export function LiveProjectCockpit({
           {...(projectArchive === undefined ? {} : { projectArchive })}
           remoteWorkers={remoteWorkers}
           providerAccountBootstrap={bootstrap}
+          {...(runtimeDependencies === undefined ? {} : { runtimeDependencies })}
+          {...(agentDownloads === undefined ? {} : { agentDownloads })}
           {...(keychain === undefined ? {} : { keychain })}
           {...(mcpBrowser === undefined ? {} : { mcpBrowser })}
           {...(diagnostics === undefined ? {} : { diagnostics })}

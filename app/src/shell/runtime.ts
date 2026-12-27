@@ -61,6 +61,10 @@ function lazyTauriShell(): ShellPorts {
         await browser.openAuthorization(url);
       },
     },
+    agentDownloads: {
+      /** Name the agent to the native shell, which opens its own copy of the official address. */
+      async open(agent) { await (await load()).agentDownloads!.open(agent); },
+    },
     projectNavigation: {
       async read() { return (await load()).projectNavigation!.read(); },
       async write(projectId) { await (await load()).projectNavigation!.write(projectId); },

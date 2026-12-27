@@ -14,6 +14,7 @@ import {
   interpretCodexAccount,
   newestCodexInstallation,
   codexExecutableCandidates,
+  claudeExecutableCandidates,
   probeCodexAuthentication,
   parseCodexInstallationInventory,
   refreshCodexInstallationEnvironment,
@@ -235,6 +236,19 @@ export async function verifyContract() {
       assert.deepEqual(await discoverCodingAgentRuntimes({ platform: "win32", arch: "x64", env: {
         [key]: join(tmpdir(), "orchestra-nonexistent-exact-override.exe"),
       } }, [runtimeKind]), [], "explicit unavailable overrides never select another installation");
+  });
+
+  await assertContractCase("FR-RUNTIME-002: Claude Code is found where its installer, WinGet and npm put it", async () => {
+    const env = { USERPROFILE: "home", LOCALAPPDATA: "local", APPDATA: "roaming" };
+    const programs = (values, platform = "win32") => claudeExecutableCandidates({ platform, arch: "x64", env: values }).map(({ program }) => program);
+    assert.deepEqual(programs(env), [
+      join("home", ".local", "bin", "claude.exe"),
+      join("local", "Programs", "claude", "claude.exe"),
+      join("local", "Microsoft", "WinGet", "Links", "claude.exe"),
+      join("roaming", "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
+    ]);
+    assert.equal(programs({ ...env, ORCHESTRA_CLAUDE_CODE_BIN: "exact.exe" })[0], "exact.exe");
+    assert.deepEqual(programs(env, "linux"), []);
   });
 
   await assertContractCase("P10MUSE-01/FR-RUNTIME-002: Muse consumes the native prefixed fingerprint and never falls back to its updater", async () => {

@@ -216,8 +216,11 @@ export function codexExecutableCandidates(
   return candidates;
 }
 
-/** Try an explicit Claude binary before known native installation locations. */
-function claudeCandidates(
+/**
+ * Try an explicit Claude binary before the native installer, WinGet and npm locations. The service keeps the search path it
+ * started with, so an installation finished while Orchestra is open is found only by its known location.
+ */
+export function claudeExecutableCandidates(
   environment: CodingAgentDiscoveryEnvironment,
 ): readonly ExecutableCandidate[] {
   const configured = environment.env["ORCHESTRA_CLAUDE_CODE_BIN"];
@@ -235,6 +238,14 @@ function claudeCandidates(
     if (localAppData !== undefined) {
       candidates.push({
         program: join(localAppData, "Programs", "claude", "claude.exe"),
+      }, {
+        program: join(localAppData, "Microsoft", "WinGet", "Links", "claude.exe"),
+      });
+    }
+    const appData = environment.env["APPDATA"];
+    if (appData !== undefined) {
+      candidates.push({
+        program: join(appData, "npm", "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe"),
       });
     }
   }
@@ -377,7 +388,7 @@ const RUNTIMES: readonly {
     executable: "claude.exe",
     configurationDigest: CLAUDE_CODE_SUBSCRIPTION_CONFIGURATION_DIGEST,
     authentication: (candidate) => probeAuthentication("claude-code-cli", candidate, ["auth", "status"]),
-    candidates: claudeCandidates,
+    candidates: claudeExecutableCandidates,
   },
   {
     runtimeKind: "github-copilot-cli",

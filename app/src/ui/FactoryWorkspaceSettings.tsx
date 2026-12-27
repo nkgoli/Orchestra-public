@@ -55,7 +55,7 @@ import "./settings-panels.css";
 export interface FactoryWorkspaceSettingsProps {
   readonly archiveControls?: SettingsArchiveControls;
   readonly initialProvider?: SettingsProviderAccountsProps["initialProvider"];
-  readonly initialTab?: "personalization" | "general" | "data-support" | "agents" | "phone" | "token-budget";
+  readonly initialTab?: "personalization" | "general" | "data-support" | "agents" | "mcp" | "phone" | "token-budget";
   readonly scope?: ScopeDescriptor;
   readonly onChooseImportFile: (() => void) | undefined;
   readonly onClose: () => void;

@@ -16,6 +16,7 @@ import { getHeapStatistics } from "node:v8";
 
 import {
   CodingAgentRuntimeCatalog,
+  LocalOwnMcpServers,
   type CodingAgentProfile,
   OllamaLocalModelCatalog,
   FileOperationalDiagnostics,
@@ -394,6 +395,7 @@ async function startReadySidecar() {
         : { supervisedRecoveryPort }),
       diagnostics,
       codingAgentReadiness,
+      ownMcpServers: new LocalOwnMcpServers(process.env),
       planUsage,
       // ADR-419: Sign in and Sign out run the agent's own ACP connector against the installed program discovery found.
       agentSignIn: new ManagedAcpAgentSignIn({

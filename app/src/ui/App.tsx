@@ -320,6 +320,7 @@ export function App({ shell, cockpit }: AppProps) {
         {...(shell.runtimeDependencies === undefined
           ? {}
           : { runtimeDependencies: shell.runtimeDependencies })}
+        {...(shell.agentDownloads === undefined ? {} : { agentDownloads: shell.agentDownloads })}
         {...(shell.browserTabs === undefined
           ? {}
           : { browserTabWebview: shell.browserTabs })}

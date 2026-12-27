@@ -49,9 +49,10 @@ const browserTabNativeSource = await readFile(
 );
 const windowChromeNativeSource = await readFile(join(nativeRoot, "src", "window_chrome.rs"), "utf8");
 const mcpOAuthNativeSource = await readFile(join(nativeRoot, "src", "mcp_oauth_browser.rs"), "utf8");
+const agentDownloadsNativeSource = await readFile(join(nativeRoot, "src", "agent_downloads.rs"), "utf8");
 const mainWindowNativeSource = await readFile(join(nativeRoot, "src", "main_window.rs"), "utf8");
 const commands = [
-  ...`${nativeSource}\n${deliveryPreviewNativeSource}\n${designViewNativeSource}\n${browserTabNativeSource}\n${windowChromeNativeSource}\n${mcpOAuthNativeSource}`.matchAll(
+  ...`${nativeSource}\n${deliveryPreviewNativeSource}\n${designViewNativeSource}\n${browserTabNativeSource}\n${windowChromeNativeSource}\n${mcpOAuthNativeSource}\n${agentDownloadsNativeSource}`.matchAll(
     /#\[tauri::command\]\s*(?:pub\s+)?(?:async\s+)?fn\s+([a-zA-Z0-9_]+)/gu,
   ),
 ].map((match) => match[1]);
@@ -94,6 +95,8 @@ const permittedCommands = [
   "window_chrome_request",
   // ADR-455: validated HTTPS PKCE authorization pages only, never tokens or arbitrary schemes.
   "mcp_oauth_open_browser",
+  // First start: names an agent from a closed native list of official download pages; no address crosses.
+  "agent_download_open",
 ];
 if (JSON.stringify(commands) !== JSON.stringify(permittedCommands)) {
   violations.push(

@@ -2,7 +2,17 @@
 
 In about ten minutes, you'll ask Orchestra for one small change and check the result yourself. The example is a small task-list app: you ask the team to reject a blank task title, then inspect the code and rerun the test.
 
-**Before you start:** Orchestra is open ([Install](install.md)), and at least one agent is ready, such as Claude Code, Codex or an Ollama model ([Install an agent](install.md#install-an-agent)).
+**Before you start:** Orchestra is open ([Install](install.md)). You also need one agent, such as Claude Code, Codex or an Ollama model ([Install an agent](install.md#install-an-agent)).
+
+### Check your agents
+
+The first time Orchestra opens, **Start your first project** also lists the agents it finds on your computer: Claude Code, Codex, GitHub Copilot, Muse Code and a running Ollama.
+
+- **Ready** agents can run your projects. GitHub Copilot shows **Installed**, because its sign-in is only checked when it first runs.
+- **Sign-in required** means the agent is installed but signed out. Select **Sign in** for Claude Code or Codex. Sign in to Muse Code with its own tools.
+- If you see **Get an agent to start**, none was found. Select **Get** beside one to open its official install page. Install it, sign in, then return to Orchestra, which checks again. To use OpenRouter or another model API, select **Use an API key instead**.
+
+**MCP servers** lists the servers already in your agents' own settings. You don't need any to start. Select **Check again** after you change something outside Orchestra. You can create a project before an agent is ready, but the Agent needs one to work.
 
 ## 1. Open a project folder
 

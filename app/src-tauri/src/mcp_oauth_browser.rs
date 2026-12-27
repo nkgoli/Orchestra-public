@@ -88,8 +88,9 @@ fn launch_authorization(
     result
 }
 
+/// Hand an already validated or fixed HTTPS address to the system browser. Callers own that validation.
 #[cfg(windows)]
-fn open(url: &str) -> Result<(), &'static str> {
+pub(crate) fn open(url: &str) -> Result<(), &'static str> {
     #[link(name = "ole32")]
     extern "system" {
         fn CoInitializeEx(reserved: *mut std::ffi::c_void, flags: u32) -> i32;
@@ -132,7 +133,7 @@ fn open(url: &str) -> Result<(), &'static str> {
     }
 }
 #[cfg(not(windows))]
-fn open(_url: &str) -> Result<(), &'static str> {
+pub(crate) fn open(_url: &str) -> Result<(), &'static str> {
     Err("MCP_OAUTH_BROWSER_UNAVAILABLE")
 }
 

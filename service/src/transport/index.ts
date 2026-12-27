@@ -77,6 +77,7 @@ export { registerAgentBridgeRoutes, type AgentResearchBridge } from "./agent-bri
 export { registerDesktopControlRoutes } from "./desktop-control-routes.js";
 export type { DesktopControlRouteDependencies } from "./desktop-control-routes.js";
 export { registerCodingAgentReadinessRoutes } from "./coding-agent-readiness-routes.js";
+export { registerOwnMcpServerRoutes } from "./own-mcp-server-routes.js";
 export { registerAgentAttemptControlRoutes } from "./agent-attempt-control-routes.js";
 export type { AgentAttemptControlRouteDependencies } from "./agent-attempt-control-routes.js";
 export { registerAgentInputControlRoutes } from "./agent-input-control-routes.js";
