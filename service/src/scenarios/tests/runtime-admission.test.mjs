@@ -19,6 +19,7 @@ import { verifyContract as verify5 } from "../../infrastructure/runtime/tests/co
 import { verifyContract as verify6 } from "../../infrastructure/runtime/tests/managed-acp-runtime-host.checks.mjs";
 import { verifyContract as verify7 } from "../../infrastructure/runtime/tests/managed-runtime-pack-entries.checks.mjs";
 import { verifyContract as verify8 } from "../../transport/tests/coding-agent-readiness-routes.checks.mjs";
+import { verifyContract as verifyOwnMcpServers } from "../../infrastructure/runtime/tests/own-mcp-servers.checks.mjs";
 import { verifyContract as verify9 } from "../../infrastructure/runtime/tests/desktop-control-supervisor.checks.mjs";
 import { verifyContract as verify10 } from "../../transport/tests/desktop-control-routes.checks.mjs";
 import { verifyContract as verifyTaskTokenBudget } from "../../application/tests/task-token-budget.checks.mjs";
@@ -44,6 +45,7 @@ test("FR-RUNTIME-002/005/008: exact runtime admission and supervised host", asyn
   await t.test("managed-acp-runtime-host", () => runContractModule(() => verify6()));
   await t.test("managed-runtime-pack-entries", () => runContractModule(() => verify7()));
   await t.test("coding-agent-readiness-routes", () => runContractModule(() => verify8()));
+  await t.test("own-mcp-servers", () => runContractModule(() => verifyOwnMcpServers()));
   await t.test("desktop-control-supervisor", () => runContractModule(() => verify9()));
   await t.test("desktop-control-routes", () => runContractModule(() => verify10()));
   await t.test("task-token-budget", () => runContractModule(() => verifyTaskTokenBudget()));

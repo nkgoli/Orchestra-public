@@ -384,9 +384,17 @@ export interface ProjectNavigationPort {
   write(projectId: string): Promise<void>;
 }
 
+/** Open an agent's official download page in the system browser. The shell holds the addresses. */
+export interface AgentDownloadsPort {
+  /** Rejects when the agent isn't listed or the browser can't be opened. */
+  open(agent: import("../core/agent-downloads.js").AgentDownloadId): Promise<void>;
+}
+
 /** Inject desktop capabilities into browser-runnable client code; optional ports represent capabilities a shell may omit. */
 export interface ShellPorts {
   readonly mcpBrowser?: { openAuthorization(url: string): Promise<void> };
+  /** Absent outside the desktop shell, where first start links to the same pages. */
+  readonly agentDownloads?: AgentDownloadsPort;
   readonly projectNavigation?: ProjectNavigationPort;
   readonly windowChrome?: WindowChromePort;
   readonly connection: ConnectionPort;

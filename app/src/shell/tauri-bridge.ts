@@ -23,6 +23,7 @@ export function createTauriShell(): ShellPorts {
   };
   return {
     mcpBrowser: { async openAuthorization(url) { await invoke("mcp_oauth_open_browser", { url }); } },
+    agentDownloads: { async open(agent) { await invoke("agent_download_open", { agent }); } },
     windowChrome: createWindowChromePort(),
     projectNavigation: createProjectNavigationPort(),
     connection: {

@@ -195,6 +195,8 @@ Keys and sign-in tokens are kept in Windows Credential Manager. **Edit** changes
 
 ## The agents' own tools
 
+The first start screen lists the names of the MCP servers it finds in your agents' settings, before you have a project.
+
 Claude Code and Codex bring MCP servers and connectors from their own settings. **Settings → Own tools** lists them for the open project, and you choose which ones this project allows. GitHub Copilot keeps its built-in servers and your MCP configuration, with blocked servers switched off. OpenCode uses the `mcp` servers from your own and the project's OpenCode configuration, and may fetch and search the web.
 
 ## Who gets which tools

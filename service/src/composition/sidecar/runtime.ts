@@ -277,6 +277,7 @@ import type {
   ManagerContextBridgePort,
   ConsultationExecutorPort,
   CodingAgentReadinessPort,
+  OwnMcpServersPort,
   ManagerConsultantResponse,
   ManagerJiraAction,
   ManagerPlanAction,
@@ -306,6 +307,7 @@ import {
   registerCollaborationRoutes,
   registerAgentBridgeRoutes,
   registerCodingAgentReadinessRoutes,
+  registerOwnMcpServerRoutes,
   registerAgentExecutionControlRoutes,
   registerAgentAttemptControlRoutes,
   registerAgentInputControlRoutes,
@@ -1066,6 +1068,8 @@ export interface StartSidecarOptions {
     | undefined
   >;
   readonly codingAgentReadiness?: CodingAgentReadinessPort;
+  /** Names the MCP servers in the agents' own settings for first start; absent, the route is not offered. */
+  readonly ownMcpServers?: OwnMcpServersPort;
   readonly providerAuthDrivers?: ProviderAuthDriverPort;
   /** ADR-419: Codex and Claude Code sign in and out through their own ACP connectors; absent, their cards offer neither. */
   readonly agentSignIn?: import("../../ports/index.js").AgentSignInPort;
@@ -11735,6 +11739,7 @@ export async function startSidecar(
           },
         );
       }
+      if (options.ownMcpServers !== undefined) registerOwnMcpServerRoutes(instance, options.ownMcpServers);
       registerMcpConnectionRoutes(instance, { service: mcpSettings,
         ...(options.mcpOAuth ? { oauth: options.mcpOAuth } : {}),
         fingerprint: value => createHash("sha256").update(value).digest("hex"),

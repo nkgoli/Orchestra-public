@@ -75,16 +75,6 @@
 .factory-empty-project__actions button { border-color: var(--o-line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%); }
 .factory-empty-project__actions button.is-primary { background: var(--o-accent); color: var(--o-bg); }
 .factory-empty-project__actions button.is-primary:hover:not(:disabled) { background: var(--o-accent-strong); }
-.factory-empty-project__safety {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding-top: 22px;
-  border-top: 1px solid var(--o-line);
-}
-.factory-empty-project__safety svg { color: var(--o-accent); flex: none; }
-.factory-empty-project__safety p { margin: 0; font-size: var(--o-type-ui); }
-.factory-empty-project__safety strong { display: block; margin-bottom: 3px; font-size: var(--o-type-body); }
 
 /* Keep the search field stationary while result counts and the list height change. */
 .factory-empty-project__card:has(.project-filter) { margin-block: min(3dvh, 32px) auto; }

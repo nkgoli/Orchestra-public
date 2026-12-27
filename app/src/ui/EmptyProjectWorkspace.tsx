@@ -22,6 +22,8 @@ import type {
   KeychainPort,
 } from "../shell/ports.js";
 
+// First start only: people with projects never load it.
+const FirstStartAgents = lazy(() => import("./FirstStartAgents.js"));
 const FactoryWorkspaceSettings = lazy(() => import("./FactoryWorkspaceSettings.js"));
 /** The landing card lists this many projects; the rest stay one click away in Recents. */
 const RECENT_LIMIT = 5;
@@ -72,6 +74,8 @@ export interface EmptyProjectWorkspaceProps {
   readonly projectArchive?: import("../core/project-archive.js").ProjectArchiveControls;
   readonly remoteWorkers?: RemoteWorkerClientPort;
   readonly providerAccountBootstrap?: ConnectionBootstrap;
+  readonly runtimeDependencies?: import("../shell/ports.js").RuntimeDependenciesPort;
+  readonly agentDownloads?: import("../shell/ports.js").AgentDownloadsPort;
   readonly keychain?: KeychainPort;
   readonly mcpBrowser?: import("../shell/ports.js").ShellPorts["mcpBrowser"];
   readonly diagnostics?: DiagnosticsPort;
@@ -93,6 +97,8 @@ export function EmptyProjectWorkspace({
   projectArchive,
   remoteWorkers,
   providerAccountBootstrap,
+  runtimeDependencies,
+  agentDownloads,
   keychain,
   mcpBrowser,
   diagnostics,
@@ -104,7 +110,7 @@ export function EmptyProjectWorkspace({
     knownProject: (projectId) => registry.projects.some(({ id }) => id === projectId) });
   const [folder, setFolder] = useState<{ readonly progress?: ProjectCreationProgressValue | null; readonly failure?: string }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support">("personalization");
+  const [settingsLanding, setSettingsLanding] = useState<"personalization" | "general" | "data-support" | "agents" | "mcp">("personalization");
   const [localRecentsOpen, setLocalRecentsOpen] = useState(false);
   const recentsOpen = controlledRecentsOpen ?? localRecentsOpen;
   /** Keep the local recents fallback aligned with the optional controlled-state callback. */
@@ -176,7 +182,8 @@ export function EmptyProjectWorkspace({
               {(!showRecents || onResumeProject === undefined) ? (
                 <p>{onOpenProjectFolder
                   ? "Create a new workspace or open a folder you already use."
-                  : "Create a new workspace or import a project."}</p>
+                  : "Create a new workspace or import a project."}
+                  {firstProject && " Your project opens in Project Chat, where you choose the model your Agent runs on."}</p>
               ) : <p>Open a project to look around. Choose <strong>Resume</strong> to continue agent work.</p>}
               <div className="factory-empty-project__actions">
                 <button type="button" className="is-primary" onClick={entry.create}>
@@ -229,13 +236,11 @@ export function EmptyProjectWorkspace({
               )}
             </section>
           )}
-          {firstProject && <div className="factory-empty-project__safety">
-            <FactoryIcon name="bot" size={21} />
-            <p>
-              <strong>Connect your Agent</strong>
-              Your project opens in Project Chat, where you choose the model your Agent runs on.
-            </p>
-          </div>}
+          {firstProject && providerAccountBootstrap !== undefined && <Suspense fallback={null}>
+            <FirstStartAgents bootstrap={providerAccountBootstrap} settingsOpen={settingsOpen} onOpenSettings={openSettings}
+              {...(runtimeDependencies === undefined ? {} : { runtimeDependencies })}
+              {...(agentDownloads === undefined ? {} : { agentDownloads })} />
+          </Suspense>}
         </section>
       </main>
       <FactoryWorkspaceDialogs
@@ -268,6 +273,7 @@ export function EmptyProjectWorkspace({
             {...(providerAccountBootstrap === undefined
               ? {}
               : { providerAccountBootstrap })}
+            {...(runtimeDependencies === undefined ? {} : { runtimeDependencies })}
             {...(keychain === undefined ? {} : { keychain })}
             {...(mcpBrowser === undefined ? {} : { mcpBrowser })}
             {...(diagnostics === undefined ? {} : { diagnostics })}

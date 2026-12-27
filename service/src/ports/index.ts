@@ -125,6 +125,7 @@ export type {
   CodingAgentReadinessObservation,
   CodingAgentReadinessPort,
 } from "./coding-agent-readiness.js";
+export type { OwnMcpServer, OwnMcpServerAgent, OwnMcpServerInventory, OwnMcpServersPort } from "./own-mcp-servers.js";
 export type {
   ProviderAuthDriverDescriptor,
   ProviderAuthDriverObservation,

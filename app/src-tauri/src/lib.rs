@@ -1,6 +1,7 @@
 //! Compose the Tauri shell, native IPC adapters, tray lifetime and dependency-installer entry; product state remains behind the service boundary.
 
 pub mod acp_supervision;
+mod agent_downloads;
 mod bootstrap_read;
 pub mod browser_tab;
 pub mod checkout_idle;
@@ -675,6 +676,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             mcp_oauth_browser::mcp_oauth_open_browser,
+            agent_downloads::agent_download_open,
             project_navigation::project_navigation_read,
             project_navigation::project_navigation_write,
             window_chrome::window_chrome_observe,

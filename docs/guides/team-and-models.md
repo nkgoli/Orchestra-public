@@ -115,7 +115,7 @@ Claude Code and Codex always run from your own installation. If Orchestra can't 
 Providers are managed in **Settings → Agents**. **Provider settings** in Team setup opens the same place.
 
 - **Claude Code and Codex.** Install them as you normally would. Then select the sign-in action on their card in **Settings → Agents**. The provider's own sign-in opens in your browser, and nothing from the page reaches Orchestra. For [API billing](#billing-for-claude-code), the Claude Code card also has an **Anthropic API account** with its own **Sign in for API billing**.
-- **GitHub Copilot and Muse Code.** Install them and sign in with their own tools (`copilot login` for Copilot), then restart Orchestra.
+- **GitHub Copilot and Muse Code.** Install them and sign in with their own tools (`copilot login` for Copilot). Then select **Check again** on the first start screen, or **Refresh** in **Settings → Agents**. If a new install still isn't found, restart Orchestra.
 - **An API.** Under **Provider accounts**, select **Add account**. Choose a listed API or **Other OpenAI-compatible API**, name the account and select **Add account & API key**. Type the key into the native Windows prompt. Orchestra shows each step as it runs: it saves your key, reaches the API and lists its models, then adds the account to your agents. Each API account gets its own card and its own group in the model picker.
 - **Ollama.** Start Ollama on this computer or a computer on your network, then select **Refresh** in **Settings → Agents**. Choose which of its models to offer and select **Save models**.
 
