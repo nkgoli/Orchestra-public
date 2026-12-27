@@ -50,7 +50,7 @@ function powershell(body) {
   delete env.ORCHESTRA_AGENT_BRIDGE_URL;
   delete env.ORCHESTRA_AGENT_BRIDGE_TOKEN;
   if (windows) env.PSModulePath = path.join(path.dirname(shell), "Modules");
-  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference = 'Stop'\n${body}`],
+  const result = spawnSync(shell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `$ErrorActionPreference = 'Stop'\n${body}`],
     { encoding: "utf8", timeout: 60_000, env });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   return result.stdout.trim();
