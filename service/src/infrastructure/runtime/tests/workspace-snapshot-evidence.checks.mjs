@@ -1,6 +1,7 @@
 /** Checks explicit workspace evidence capture excludes dependencies and follows only the bound managed output link. */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +30,63 @@ export async function verifyContract() {
       await assert.rejects(captureSelectedWorkspaceEvidence(root, ["../target/large.bin"]), /TASK_REPORT_PATH_OUTSIDE_WORKSPACE/u);
       await symlink(join(root, "target"), join(root, "build"), "junction");
       await assert.rejects(captureSelectedWorkspaceEvidence(root, ["build/large.bin"]), /TASK_REPORT_PATH_OUTSIDE_WORKSPACE/u);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  await assertContractCase("FR-TOOL-004/PM-125: selected evidence flags mislabeled media without changing hashes or disclosing samples", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-media-evidence-"));
+    try {
+      const glb = Buffer.alloc(40);
+      glb.write("glTF");
+      glb.writeUInt32LE(2, 4);
+      glb.writeUInt32LE(glb.length, 8);
+      const binaryStl = Buffer.alloc(134);
+      binaryStl.writeUInt32LE(1, 80);
+      // Synthetic headers test only format recognition. Full decoding remains a separate owner check.
+      const headers = {
+        "icon.PNG": "\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01",
+        "image.jpeg": "\xff\xd8\xff\xe1",
+        "art.gif": "GIF89a\x01\0\x01\0",
+        "image.webp": "RIFF\0\0\0\0WEBP",
+        "asset.glb": glb,
+        "v4.blend": "BLENDER-v405",
+        "v5.blend": "BLENDER17-01v0500",
+        "compressed.blend": "\x28\xb5\x2f\xfd" + "\0".repeat(12),
+        "legacy.blend": "\x1f\x8b\x08" + "\0".repeat(12),
+        "effect.wav": "RIFF\0\0\0\0WAVE",
+        "music.ogg": "OggS",
+        "track.mp3": "ID3\x04",
+        "voice.mp3": "\xff\xfb\x90",
+        "clip.mp4": "\0\0\0\x18ftypisom",
+        "motion.webm": "\x1a\x45\xdf\xa3",
+        "notes.pdf": "%PDF-1.7",
+        "print.stl": binaryStl,
+        "ascii.stl": "solid toy\nendsolid toy",
+      };
+      const files = [];
+      for (const [name, bytes] of Object.entries(headers)) {
+        await writeFile(join(root, name), bytes, "latin1");
+        await writeFile(join(root, "fake-" + name), "this is not media");
+        files.push(name, "fake-" + name);
+      }
+      await writeFile(join(root, "empty.blend"), "");
+      await writeFile(join(root, "unknown.txt"), "");
+      await writeFile(join(root, "cut.glb"), glb.subarray(0, 22));
+      await writeFile(join(root, "late.pdf"), " ".repeat(128 * 1024) + "%PDF-1.7");
+      files.push("empty.blend", "unknown.txt", "cut.glb", "late.pdf");
+      const selected = await captureSelectedWorkspaceEvidence(root, files);
+      const originalManifest = createHash("sha256");
+      assert.equal(selected.files.length, files.length);
+      for (const file of selected.files) {
+        const bytes = await readFile(join(root, file.relativePath));
+        const invalid = /^(fake-|empty\.|cut\.|late\.)/u.test(file.relativePath);
+        const digest = "sha256:" + createHash("sha256").update(bytes).digest("hex");
+        assert.deepEqual(file, { relativePath: file.relativePath, digest, sizeBytes: bytes.length,
+          ...(invalid ? { invalidMedia: true } : {}) });
+        originalManifest.update([file.relativePath, bytes.length, digest].join("\0") + "\n");
+      }
+      assert.equal(selected.digest, "sha256:" + originalManifest.digest("hex"));
+      const whole = await captureWorkspaceSnapshotEvidence(root);
+      assert.ok(whole.files.every(file => !("invalidMedia" in file)), "whole-workspace evidence is unchanged");
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   await assertContractCase("P10LOCALGITSIZE-01/PM-125: a compact local report references 146 screenshots without exporting their bytes", async () => {

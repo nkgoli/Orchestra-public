@@ -11,7 +11,7 @@ import {
   deriveWorkItemChannelId,
   latestJourneyMode,
   parseAgentToolFailure,
-  sceneWorkHint,
+  creativeRequirements, sceneWorkHint,
   subagentProfileId,
   type AgentToolFailure,
   type ChannelMessage,
@@ -295,7 +295,7 @@ export interface ProjectSubmissionMessageCoordinate {
 const MAX_MANAGER_STATUS_ANSWERS = 16;
 
 /** Both Agent sessions use the same saved human preference, including after its message leaves the chat window. */
-export function projectManagerRoomContext(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string) {
+export function projectManagerRoomContext(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string, includeCreative = false) {
   const channels = latestProjectChannels(events, projectId);
   const roomId = projectRoomChannelId(tenantId, projectId);
   const messages = channels.find(channel => channel.channelId === roomId)?.messages ?? [];
@@ -309,7 +309,12 @@ export function projectManagerRoomContext(events: readonly CommittedDomainEvent[
     hint = sceneWorkHint(message.body) ?? hint;
     if (hint === "Blender") break;
   }
+  // Rebuild from the authoritative room so edits, tombstones and later corrections take effect.
+  // The lightweight status view never needs subject words from the brief.
+  const directions = includeCreative ? creativeRequirements(messages.flatMap(message =>
+    message.authorKind === "human" && message.tombstone === undefined && message.body ? [message.body] : [])) : [];
   return { statusAnswers: projectManagerStatusAnswers(channels, projectId),
+    ...(directions.length ? { creativeRequirements: directions } : {}),
     ...(journeyMode === undefined ? {} : { journeyMode }),
     ...(hint && { sceneBrief: true as const }),
     ...(hint === "Blender" && { assetToolMention: "Blender" as const }) };

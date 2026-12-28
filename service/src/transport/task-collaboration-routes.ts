@@ -1,7 +1,7 @@
 /** Task-scoped technical exchanges with exact participant/attempt checks. Project-local admission serialization prevents questions racing terminal submissions; escalation commits Manager attention before settling the exchange. */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AgentBridgeService, ConsultantTaskService } from "../application/index.js";
-import { TaskCollaborationService, sameEndpoint,
+import { TaskCollaborationService, sameEndpoint, creativeTaskGuidance,
   type CollaborationScope, type CollaborationEndpoint } from "../application/index.js";
 import type { AgentBridgeTaskPacket, TaskHelperJob } from "../ports/index.js";
 import { isOwnedPath, ownedPathsOverlap, MAX_OWNED_PATHS, subagentProfileId, type ProjectTeamRole } from "../domain/index.js";
@@ -143,6 +143,7 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
       attemptId: packet.attemptId, timeoutMs: dependencies.timeoutMs(),
       ...(start ? { start: { questions, nativeFirst, digest: createHash("sha256").update(JSON.stringify(jobs ?? questions)).digest("hex"),
         ...(jobs && helperWorkspace ? { plan: { jobs, workspace: helperWorkspace, validate,
+          creativeGuidance: creativeTaskGuidance(packet.task, [], true),
           ...(packet.task.engineering ? { engineering: packet.task.engineering } : {}) } } : {}) } } : {}),
     });
     if (!start) await validate();

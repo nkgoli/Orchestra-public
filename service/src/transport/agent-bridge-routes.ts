@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { registerAgentTraceRoutes } from "./agent-trace-routes.js";
 import { chatroomProgress, ConsultantContextReadError, consultantRelatedWork, consultantTaskContextSection, ProjectDesignImageError, projectDesignRefusal,
   type ProjectDesignAuthority } from "../application/index.js";
-import { prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
+import { creativeReviewGap, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
 import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, taskReportPath, type TaskWorkReport } from "../domain/index.js";
 
 import type {
@@ -111,6 +111,8 @@ export function registerAgentBridgeRoutes(
       readonly files?: readonly {
         readonly relativePath: string;
         readonly digest: string;
+        readonly sizeBytes?: number;
+        readonly invalidMedia?: true;
       }[];
     }>;
     digest(preimage: string): string;
@@ -488,16 +490,29 @@ export function registerAgentBridgeRoutes(
             if (reported?.repositoryChanges !== undefined && state.executionContract?.git === undefined) {
               throw invalid("TASK_REPOSITORY_CHANGES_GIT_REQUIRED");
             }
+            let captured: Awaited<ReturnType<NonNullable<typeof workingSetResources>["snapshot"]>>["files"];
             if (reported) {
               if (!workingSetResources) throw unavailable("TASK_WORK_REPORT_SNAPSHOT_UNAVAILABLE");
               const session = bridge.workingSetSession(request.orchestraAuth.subjectId);
               const reportedPaths = [...new Set([...reported.files, ...reported.checks.flatMap(check => check.files)])];
               const snapshot = await workingSetResources.snapshot(session.workspaceRoot, session.packet, reportedPaths);
+              captured = snapshot.files;
               const report = bindTaskWorkReport(reported, {
                 taskId: state.id, attemptId: packet.attemptId, workspaceDigest: snapshot.digest, files: snapshot.files ?? [], digest: reportDigest,
               });
               update = withTaskWorkReport(update, report);
               await keepBrowserScreenshots(report, packet, session.workspaceRoot);
+            }
+            // Only a fresh report can need repair. A replay returns the original receipt above.
+            // Never stage files or change the Git branch before the owner has checked the deliverables.
+            const gap = creativeReviewGap(packet.task, reported, update.workReport, captured, packet.resolved ?
+              [packet.resolved.objective, ...(packet.resolved.requirements ?? []), ...(packet.resolved.acceptanceCriteria ?? [])] : []);
+            if (gap) {
+              const reasonCode = "CREATIVE_CHECKS_INCOMPLETE";
+              const receipt = await bridge.update(request.orchestraAuth.subjectId,
+                incompleteObservation({ ...update, summary: "Creative verification is incomplete. The owner will check the result on this Task.",
+                  idempotencyKey: "creative-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reasonCode, gap])) }));
+              return { ...receipt, outcome: "needsWork", reasonCode, guidance: gap };
             }
             // Incomplete self-checks stay on this Task and emit progress instead of a terminal completion.
             if (taskReportNeedsWork(state.executionContract, update)) {

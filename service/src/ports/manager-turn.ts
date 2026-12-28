@@ -146,6 +146,8 @@ export interface ManagerProjectRepositoryContext {
 export interface ManagerProjectContext {
   /** Context for reconciling follow-ups only. Mentioning a tool never authorizes its use. */
   readonly assetToolMention?: "Blender";
+  /** Current human tool directions by asset. Recomputed from active room messages even on a new turn. */
+  readonly creativeRequirements?: readonly import("../domain/index.js").CreativeRequirement[];
   /** The human's writing mentions a game or 3D topic. This never selects an engine. */
   readonly sceneBrief?: true;
   /** The latest saved project workflow preference, independent of tool permissions and approval decisions. */

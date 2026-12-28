@@ -927,6 +927,10 @@ export async function verifyContract() {
     assert.equal(mixed.assetToolMention, "Blender", "later file requirements survive chat trimming");
     assert.equal(mixed.sceneBrief, true);
     assert.doesNotMatch(JSON.stringify(mixed), /turtle/u);
+    const directions = messages => projectManagerRoomContext([room(messages), task], "local", "project-1", true).creativeRequirements;
+    assert.deepEqual(directions([model, ...followups]), [{ tool: "Blender", scope: "turtle", mode: "require" }]);
+    assert.equal(directions([{ ...model, authorKind: "agent" }, { ...model, tombstone: {} }]), undefined);
+    assert.equal(directions([model, { ...guided, body: "Blender is no longer required." }]), undefined);
     for (const excluded of [{ ...model, authorKind: "agent", authorId: "agent-m1" }, { ...model, tombstone: {} }]) {
       assert.equal(context(room([excluded])).sceneBrief, undefined);
       assert.equal(context(room([excluded])).assetToolMention, undefined);

@@ -21,7 +21,7 @@ import { projectPlanOpenYouTasks, PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError,
 import { registerProjectPlanRoutes, registerProjectDiagramRoutes } from "../../transport/index.js";
 import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote, projectDesignOutline, projectDesignReadView,
   projectPreviewFocusForAgent, projectPreviewFocusNote, PreviewSnapshotService,
-  projectDesignSummary, projectDesignTemplatesView, projectDesignThemesView, projectDesignTokensRead, projectDesignView, taskProjectDesignContext,
+  projectDesignSummary, projectDesignTemplatesView, projectDesignThemesView, projectDesignTokensRead, projectDesignView, taskProjectDesignContext, taskCreativeContext,
   type ProjectDesignImageSource } from "../../application/index.js";
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
@@ -2714,7 +2714,7 @@ export async function startSidecar(
     return {
       managerReviewWorkItemIds: team.manager === undefined ? [] : managerReviewWorkItemIds(input.reviewGroups, jira.items),
       workActivationFailures,
-      ...projectManagerRoomContext(events, TENANT_ID, projectId),
+      ...projectManagerRoomContext(events, TENANT_ID, projectId, true),
       ...(attention.requestSettlements.length === 0 ? {} : { settledRequests: attention.requestSettlements }),
       ...(finishedTasks.length === 0 ? {} : { finishedTasks }),
       ...(projectPlan === undefined ? {} : { projectPlan }),
@@ -4288,6 +4288,7 @@ export async function startSidecar(
     });
     const { findingsSources: _previousSources, reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
       visualDirection: _previousDirection, sceneBrief: _previousScene, takenOver: _previousTakeover,
+      creativeRequirements: _previousTools, creativeKinds: _previousKinds, creativeFollowup: _previousFeedback,
       projectChecks: _previousChecks, engineering: _previousEngineering, research: _previousResearch, ...current } = task;
     // ADR-280: read the profile's current human-set instructions on every activation and retry.
     const project = (await loadRegistry()).projects.find(({ id }) => id === task.scope.projectId);
@@ -4361,6 +4362,7 @@ export async function startSidecar(
       ...(diagrams.length === 0 ? {} : { diagrams }),
       ...designContext,
       ...(mayWriteCode && engineering ? { engineering } : {}),
+      ...taskCreativeContext(current, projectContext.creativeRequirements ?? [], followup),
       ...(mayWriteCode && projectContext.sceneBrief ? { sceneBrief: true as const } : {}),
       ...(!contract?.git || checks === undefined || checks.commands.length === 0 ? {} : { projectChecks: {
         commands: checks.commands.map(({ name, command }) => ({ name, command })), holdMerge: checks.holdMerge } }),

@@ -41,6 +41,16 @@ When a built-in server is selected under **Settings → MCP → Component provid
 
 The desktop is shared: an agent takes it before using Windows-MCP and gives it back when it's done, and the hold ends with its turn at the latest. See [Bundled tools](../reference/bundled-tools.md) for versions and protections.
 
+## Carry creative choices into later Tasks
+
+Tell the Manager which tools matter and name the assets they apply to. For example, “Make the turtle in Blender. Use Three.js for the water.” When you ask for a better turtle shell later, the owner receives the Blender requirement again. To change direction, say “Use Godot instead of Blender for the turtle” or “Blender is no longer required.”
+
+Orchestra reads explicit tool directions from your saved project conversation. Short, direct instructions in English are easiest to recognize. A question about a tool does not select it. The Manager should clarify conflicting requirements before switching tools. These choices leave your enabled providers, spending permissions and review settings unchanged.
+
+Creative Tasks receive instructions for the work at hand. A rigged model needs a motion check. A slide deck with narration needs a playback check as well as a slide review. Implementation helpers get the relevant instructions, and the Task owner checks the combined result.
+
+Before completion, the owner reports the checks, observations and files tested. Orchestra matches the report to the current files and checks common file headers. Missing checks, failed results and invalid exports go back to the same owner for repair. The owner reports visual and listening judgments. You can still inspect the result in Assets or Preview.
+
 ## Create artwork and sound
 
 Open **Settings → MCP → Component providers** and turn on **2D Art Creation MCP** or **Audio Creation MCP**. Both start off. Leave the built-in providers selected to render on this PC. The switches apply across projects. An active agent can discover them on its next tool lookup.

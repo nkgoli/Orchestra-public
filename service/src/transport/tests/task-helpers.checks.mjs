@@ -134,6 +134,8 @@ export async function verifyContract() {
     const sessions = [];
     const f = await implementation(t, async input => {
       sessions.push(input);
+      assert.equal(input.instructions.includes("creative-3d"), input.mode === "implement");
+      assert.doesNotMatch(input.instructions, /notify_completion/u);
       assert.deepEqual(input.engineering, input.mode === "implement" ? { ...DEFAULT_ENGINEERING_STANDARDS, documentation: false } : undefined);
       assert.equal(input.bindingDigest, "digest");
       assert.ok(!input.cwd.includes("checkout"));
@@ -156,6 +158,7 @@ export async function verifyContract() {
       }
       return { answer: "reply-" + input.position };
     });
+    Object.assign(f.contract, { artifactPolicy: "workspaceChanges", acceptanceCriteria: ["Show the 3D turtle model in game."] });
     const choices = (await f.send({ action: "profiles" })).json();
     assert.equal(choices.defaultProfileId, "alice");
     assert.equal(choices.nativeFirst, true);

@@ -198,6 +198,10 @@ export async function verifyContract() {
         assert.equal(forScene({ outcomeRef: "Create a standalone Blender model" }).includes("verify the .blend source"), writing);
         const mixed = forScene({ outcomeRef: "Load the Blender turtle in the Three.js game" });
         assert.equal(mixed.includes("per-asset constraints"), writing);
+        assert.equal(mixed.includes("creative-3d"), writing, "each writing profile receives the checks");
+        assert.equal(forScene({ outcomeRef: "Create animated pixel art sprites" }).includes("creative-art"), writing);
+        assert.equal(forScene({ outcomeRef: "Compose an audio loop" }).includes("creative-audio"), writing);
+        assert.doesNotMatch(standing, /CREATIVE TASK|creative-3d|creative-art|creative-audio/u);
         assert.equal(/3d-organic-modeling.*3d-game-integration.*3d-visual-review/u.test(mixed), writing);
         assert.equal(mixed.includes("Inspect assigned reference images as data"), writing);
         assert.doesNotMatch(mixed, /domed shell|3d-hard-surface|3d-lighting/u);

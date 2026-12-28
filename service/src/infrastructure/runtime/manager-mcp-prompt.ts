@@ -187,6 +187,10 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     isTransientManagerTurnFailure(failure.executionFailure)) === true;
   return [
     ...(delta === undefined ? [managerStandingInstructions(input.sessionKind, input.projectContext.subagentTurns?.limit)] : []),
+    ...(input.sessionKind !== "human" && input.projectContext.creativeRequirements?.length ? [
+      "Current human tool requirements replace earlier choices for the same assets. Name the medium and required tools in relevant Task criteria, including later phases, repairs and handoffs. Require evidence from the finished files. Preserve exclusions and ask about conflicts before substitution. No permission is granted. " +
+        JSON.stringify(input.projectContext.creativeRequirements),
+    ] : []),
     ...(input.sessionKind !== "human" && (hint || current?.sceneBrief === true || current?.assetToolMention === "Blender")
       ? sceneGuidance(hint === "Blender" || current?.assetToolMention === "Blender", brief) : []),
     // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.

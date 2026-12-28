@@ -225,6 +225,10 @@ export async function verifyContract() {
     assert.match(managerMcpPrompt({ ...first, conversation: [], freshConversation: first.conversation,
       previousMcpOverview: "{}" }), /3d-hard-surface.*3d-environment/u);
     assert.doesNotMatch(managerMcpPrompt({ ...first, sessionKind: "human" }), /3d-hard-surface/u);
+    const requirement = { tool: "Blender", scope: "turtle", mode: "require" };
+    const retained = { ...first, conversation: [], previousMcpOverview: "{}", projectContext: { creativeRequirements: [requirement] } };
+    assert.ok(managerMcpPrompt(retained).includes(JSON.stringify(requirement)));
+    assert.doesNotMatch(managerMcpPrompt({ ...retained, sessionKind: "human" }), /"scope":"turtle"/u);
     const correction = "Keep the Three.js game. Only the turtle needs Blender.";
     const steered = managerSteeredHumanInput(correction);
     assert.match(steered, /Keep the main workflow and engine.*only for the requested assets.*verified \.blend source/su);

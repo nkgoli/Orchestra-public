@@ -139,6 +139,14 @@ export interface ManagedWorkTaskContext {
   readonly engineering?: ProjectEngineeringStandards;
   /** Discovery hint from the written brief. Carries no chat text or tool authority. */
   readonly sceneBrief?: true;
+  /** Assignment-scoped projection refreshed on handoff. Does not grant access to tools or project files. */
+  readonly creativeRequirements?: readonly import("../domain/index.js").CreativeRequirement[];
+  readonly creativeKinds?: readonly import("../domain/index.js").CreativeKind[];
+  /** Carry selected checks from a clarification without putting its text in the bridge. */
+  readonly creativeFollowup?: {
+    readonly motion: boolean; readonly reference: boolean; readonly integration: boolean;
+    readonly tools: readonly import("../domain/index.js").CreativeRequirement[];
+  };
   /** ADR-344: the human's checks that run on this Task's submitted result, and whether a failure holds its merge. */
   readonly projectChecks?: { readonly commands: readonly { readonly name: string; readonly command: string }[]; readonly holdMerge: boolean };
   /** ADR-354: where this research Task's run stands when the turn starts, read from its journal. */

@@ -1,5 +1,6 @@
 /** Render the project's coding preferences once per writing assignment, outside the cached provider prefix. */
 import { DEFAULT_ENGINEERING_STANDARDS, sceneGuideHints, sceneWorkHint, type ProjectEngineeringStandards } from "../../domain/index.js";
+import { creativeTaskGuidance } from "../../application/index.js";
 import type { ManagedWorkTaskContext } from "../../ports/index.js";
 
 /** A disabled project must also cancel earlier advice retained by a retry's provider conversation. */
@@ -28,6 +29,8 @@ export function taskEngineeringGuidance(task: ManagedWorkTaskContext, context: r
   if ((contract?.action ?? "work") !== "work" || contract?.artifactPolicy === "evidenceOnly" ||
       task.executionContract?.research || contract?.reviewTask?.kind === "consolidatedReview") return [];
   const rules = rulesHeld ? [] : [engineeringInstructions(task.engineering)];
+  // Creative deliverables keep their assignment requirements even if optional code style advice is off.
+  rules.push(...creativeTaskGuidance(task, context));
   if (task.engineering?.enabled === false) return rules;
   // An assignment can introduce 3D work after the original project brief.
   const brief = [task.outcomeRef, task.managerTask?.summary, ...(contract?.acceptanceCriteria ?? []),

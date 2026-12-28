@@ -158,18 +158,37 @@ Test one example in the actual game before scaling up. Check motion at gameplay 
 
 type EngineeringSkill = keyof typeof GUIDES;
 
+/** Recognize modeling requests even when no engine or file format appears in the brief. */
+export function sceneAssetHint(text: string): boolean {
+  if (/\b(?:blender|three[. -]?js|babylon[. -]?js|webgl|webgpu|glb|gltf|3[ -]?d(?![ -]?print)|godot|unity(?:3d)?|unreal engine|low[ -]?poly|hard[ -]?surface|uv unwrap(?:ping)?|triposr|scene_(?:create|update|preview|export))\b|\.blend\b/iu.test(text)) return true;
+  if (/\b(?:sculpt|rig(?:ging|ged|s)?|skeletal animation|retopolog(?:y|ize)|polygon mesh(?:es)?|mesh geometry)\b/iu.test(text)) return true;
+  if (/\b(?:data|domain|language|statistical|database|ai|machine learning) models?\b/iu.test(text)) return false;
+  return /\b(?:model(?:s|ing|ling)?|mesh(?:es)?|animat(?:e|ing))\b/iu.test(text) && !/\b(?:2[ -]?d|sprites?|pixel art)\b/iu.test(text) && (
+    /\b(?:photos?|pictures?|reference images?|sculptures?)\b/iu.test(text) ||
+    SCENE_GUIDES["3d-organic-modeling"].topics.test(text) ||
+    /\b(?:koi|robots?|vehicles?|cars?|ships?|buildings?|furniture|props?)\b/iu.test(text)
+  );
+}
+
 /** Identify a relevant guide from written project or assignment text. This is only
  * discovery. The agent must read the brief for intent, exclusions and corrections. */
 export function sceneWorkHint(text: string): "Blender" | "scene" | undefined {
   if (/\bblender\b|\.blend\b/iu.test(text)) return "Blender";
-  return /\b(?:three[. -]?js|babylon[. -]?js|webgl|webgpu|glb|gltf|3[ -]?d|godot|unity3d|unreal engine|games?|gameplay|low[ -]?poly|hard[ -]?surface model(?:ing|ling)|uv unwrap(?:ping)?)\b/iu.test(text) ? "scene" : undefined;
+  return sceneAssetHint(text) || /\b(?:games?|gameplay|3[ -]?d)\b/iu.test(text) ? "scene" : undefined;
+}
+
+function selectedSceneGuides(brief: string) {
+  return Object.entries(SCENE_GUIDES).filter(([, guide]) => !("topics" in guide) || guide.topics.test(brief));
 }
 
 /** Return only known guide IDs. Neither project text nor instructions enter the suggestion. */
 export function sceneGuideHints(brief: string): string {
-  return Object.entries(SCENE_GUIDES)
-    .filter(([, guide]) => !("topics" in guide) || guide.topics.test(brief))
-    .map(([id]) => id).join(", ");
+  return selectedSceneGuides(brief).map(([id]) => id).join(", ");
+}
+
+/** Each specialist guide opens with its core technique. Keep examples and deeper checks available on demand. */
+export function sceneGuideSteps(brief: string): readonly string[] {
+  return selectedSceneGuides(brief).map(([, guide]) => guide.instructions.split("\n", 1)[0]!);
 }
 
 /** Match only the built-in names, including when a caller bypasses the MCP schema. */

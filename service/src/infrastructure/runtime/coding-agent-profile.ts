@@ -810,7 +810,7 @@ export function taskManagerResponsePrompt(
     "Do not create duplicate work, do not act for another named subagent, and do not treat a visible mention as authority.",
     "After acting, use the ordinary typed question, blocker, or final submission command. Do not merely acknowledge this response.",
     TASK_REPORT_STYLE_REFERENCE,
-    "TASK EVIDENCE | Report observed checks and optional evidence or deliverable files; an empty files list is valid. Keep database data, dependencies and caches on disk unless explicitly required. For committed source, repositoryChanges with mode=commit and commitSha identifies the result; no source file list is required.",
+    "TASK EVIDENCE | Report observed checks and optional evidence or deliverable files. An empty files list is valid unless a creative checklist requires files. Keep database data, dependencies and caches on disk unless explicitly required. For committed source, repositoryChanges with mode=commit and commitSha identifies the result; no source file list is required.",
     ...(taskContext.executionContract?.git === undefined ? [] : [FILE_INPUT_GUIDANCE]),
     ...coordinates,
   ].join("\n");

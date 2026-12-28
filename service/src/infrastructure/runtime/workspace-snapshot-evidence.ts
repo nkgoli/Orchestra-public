@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { createReadStream } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
 
 const MAX_FILES = 20_000;
@@ -35,6 +35,31 @@ export interface WorkspaceSnapshotFileEvidence {
   readonly relativePath: string;
   readonly digest: string;
   readonly sizeBytes: number;
+  /** Flag only obvious conflicts on named evidence. Presence never certifies a render or playback. */
+  readonly invalidMedia?: true;
+}
+
+/** Screen the first KiB in memory while hashing. Never parse/decompress content or retain samples. */
+function invalidMediaHeader(path: string, prefix: Buffer, size: number): boolean {
+  const head = prefix.toString("latin1");
+  switch (extname(path).toLowerCase()) {
+    case ".png": return size < 24 || !head.startsWith("\x89PNG\r\n\x1a\n") || head.slice(12, 16) !== "IHDR";
+    case ".jpg":
+    case ".jpeg": return !head.startsWith("\xff\xd8\xff");
+    case ".gif": return size < 10 || !/^GIF8[79]a/u.test(head);
+    case ".webp": return !head.startsWith("RIFF") || head.slice(8, 12) !== "WEBP";
+    case ".glb": return size < 20 || !head.startsWith("glTF") || prefix.readUInt32LE(8) !== size;
+    // Legacy, extended Blender 5, gzip, Zstandard and skippable Zstandard frames.
+    case ".blend": return size < 12 || !/^(?:BLENDER(?:[-_][vV]\d{3}|\d+-\d{2}v\d{4})|\x1f\x8b\x08|\x28\xb5\x2f\xfd|[\x50-\x5f]\x2a\x4d\x18)/u.test(head);
+    case ".wav": return !/^(?:RIFF|RF64|RIFX|BW64)[\s\S]{4}WAVE|^riff/u.test(head);
+    case ".ogg": return !head.startsWith("OggS");
+    case ".mp3": return !/^(?:ID3|APETAGEX|\xff[\xe0-\xff])/u.test(head);
+    case ".mp4": return !/^(?:ftyp|styp|moov|wide|free|skip|mdat|moof|sidx|uuid)$/u.test(head.slice(4, 8));
+    case ".webm": return !head.startsWith("\x1a\x45\xdf\xa3");
+    case ".pdf": return !head.includes("%PDF-");
+    case ".stl": return !/^(?:\xef\xbb\xbf)?\s*solid\b/iu.test(head) && (size < 84 || size !== 84 + 50 * prefix.readUInt32LE(80));
+    default: return false;
+  }
 }
 
 /** Hash only files explicitly named by a Task owner, so build output is never submitted implicitly. */
@@ -99,9 +124,11 @@ export async function captureSelectedWorkspaceEvidence(
       budget.remainingBytes -= stat.size;
     }
     const hash = createHash("sha256");
+    const prefix = Buffer.alloc(Math.min(stat.size, 1024));
     let read = 0;
     const options = budget ? { signal: budget.signal, end: Math.max(0, stat.size - 1) } : undefined;
     for await (const chunk of createReadStream(current, options)) {
+      if (read < prefix.length) chunk.copy(prefix, read, 0, prefix.length - read);
       read += chunk.length;
       hash.update(chunk);
     }
@@ -110,7 +137,8 @@ export async function captureSelectedWorkspaceEvidence(
         outputMount !== undefined && await realpath(outputMount) !== physicalBase) {
       throw new Error("TASK_REPORT_FILE_CHANGED_DURING_CAPTURE");
     }
-    files.push({ relativePath: parts.join("/"), digest: `sha256:${hash.digest("hex")}`, sizeBytes: stat.size });
+    files.push({ relativePath: parts.join("/"), digest: `sha256:${hash.digest("hex")}`, sizeBytes: stat.size,
+      ...(invalidMediaHeader(relativePath, prefix, stat.size) ? { invalidMedia: true as const } : {}) });
   }
   const manifest = createHash("sha256");
   let sizeBytes = 0;

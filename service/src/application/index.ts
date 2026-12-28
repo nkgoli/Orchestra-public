@@ -1,4 +1,5 @@
 /** Application-layer exports: use cases, command services and projections consumed by adapters and composition. */
+export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap } from "./creative-task.js";
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";
 export { taskWorkspacePreparationTiming, WORKSPACE_PREPARATION_STAGES } from "./task-workspace-preparation-timing.js";
 export { CandidateMergeService, CANDIDATE_MERGE_EVENT_SCHEMA, CANDIDATE_MERGE_AGGREGATE_TYPE } from "./candidate-merge.js";
