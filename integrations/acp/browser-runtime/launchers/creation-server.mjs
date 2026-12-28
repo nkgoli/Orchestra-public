@@ -43,7 +43,7 @@ export function serveCreationTools({ name, cacheFolder, configurationError, tool
         // contact sheet and text-only clients can still read job progress and scene timing.
         const { previewJpeg, previewWav, ...summary } = result;
         const content = [{ type: "text", text: JSON.stringify(summary) }];
-        if ((params.name === "video_status" || params.name === "art_status") && typeof previewJpeg === "string") {
+        if ((params.name === "video_status" || params.name === "art_status" || params.name === "scene_status") && typeof previewJpeg === "string") {
           content.push({ type: "image", mimeType: "image/jpeg", data: previewJpeg });
         }
         if (params.name === "audio_status" && typeof previewWav === "string") {

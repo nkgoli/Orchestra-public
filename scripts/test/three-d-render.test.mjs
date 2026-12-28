@@ -1,9 +1,13 @@
-/** Offline coverage for the publication boundary and self-contained Three.js viewer. */
+/** Offline coverage for Blender jobs, the publication boundary and the self-contained Three.js viewer. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { readFileSync, writeFileSync } from "node:fs";
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { renderScene, saveFiles, writeViewer } from "../../integrations/acp/browser-runtime/launchers/three-d/render.mjs";
 
@@ -14,6 +18,107 @@ async function fixture(t) {
   for (const path of [output, scratch, other]) await mkdir(path);
   return { root, output, scratch, other, signal: new AbortController().signal };
 }
+
+// Intercept only this fresh module's engine boundary. The real scratch, cancellation,
+// receipt and publication paths run without a network request or a local Blender install.
+async function renderer(t) {
+  const paths = await fixture(t);
+  const url = new URL("../../integrations/acp/browser-runtime/launchers/three-d/render.mjs", import.meta.url);
+  url.searchParams.set("fixture", paths.root);
+  const stub = pathToFileURL(join(paths.root, "engine.mjs"));
+  await writeFile(stub, `
+    export const engine = {};
+    export const ensureEngine = name => {
+      if (name !== "blender") throw new Error("unexpected engine");
+      return process.execPath;
+    };
+    export const engineEnvironment = () => ({});
+    export const spawn = (...args) => engine.start(...args);
+  `);
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      if (context.parentURL === url.href && ["./dependencies.mjs", "node:child_process"].includes(name))
+        return { url: stub.href, shortCircuit: true };
+      return next(name, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { renderScene: render } = await import(url);
+  const { engine } = await import(stub);
+  const requests = [], stages = [], outputs = { "review.png": "sheet", "render.png": "still" };
+  engine.start = (executable, args, options) => {
+    assert.equal(executable, process.execPath);
+    assert.ok(args.includes("--disable-autoexec"));
+    assert.equal(options.shell, false);
+    const child = new EventEmitter();
+    requests.push(JSON.parse(readFileSync(join(options.cwd, "recipe.json"), "utf8")));
+    for (const [name, bytes] of Object.entries(outputs)) writeFileSync(join(options.cwd, name), bytes);
+    child.kill = () => child.emit("close", null);
+    queueMicrotask(() => engine.onRender ? engine.onRender() : child.emit("close", 0));
+    return child;
+  };
+  const run = (context = {}) => render({ outputRoot: paths.output, scratch: paths.scratch }, {}, {
+    signal: paths.signal, progress: stage => stages.push(stage), mode: "preview", review: true, ...context,
+  });
+  return { ...paths, engine, run, requests, stages, outputs };
+}
+
+const metrics = { triangles: 96, dimensions: [3, 1.5, 2], belowGround: false, clipped: true };
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9]);
+
+test("a review uses one Blender request, publishes only the sheet and returns bounded review data", async t => {
+  const { run, requests, stages, outputs, root, scratch } = await renderer(t);
+  outputs["review.json"] = JSON.stringify({ ...metrics, private: "discard" });
+  outputs["review.jpg"] = jpeg;
+  const result = await run({ formats: ["godot", "mp4"] });
+  assert.deepEqual(requests, [{ recipe: {}, formats: ["png"], preview: true, review: true }]);
+  assert.deepEqual(stages, ["rendering_blender", "saving"]);
+  assert.deepEqual(result.reviewMetrics, metrics);
+  assert.equal(result.previewJpeg, jpeg.toString("base64"));
+  assert.equal(result.files.length, 1);
+  const path = join(root, result.files[0].path);
+  assert.deepEqual(await readdir(dirname(path)), ["review.png"]);
+  assert.equal(await readFile(path, "utf8"), "sheet");
+  assert.deepEqual(await readdir(scratch), []);
+});
+
+test("normal preview and PNG export keep their camera-only files and omit review data", async t => {
+  const { run, requests } = await renderer(t);
+  const preview = await run({ review: undefined });
+  const still = await run({ mode: "export", formats: ["png"] });
+  for (const [result, name] of [[preview, "preview.png"], [still, "render.png"]]) {
+    assert.deepEqual(Object.keys(result), ["files"]);
+    assert.equal(result.files.length, 1);
+    assert.ok(result.files[0].path.endsWith("/" + name));
+  }
+  assert.deepEqual(requests.map(request => request.review), [false, false]);
+});
+
+test("a missing, truncated, mislabeled or oversized inline JPEG leaves the review PNG available", async t => {
+  const { run, outputs } = await renderer(t);
+  outputs["review.json"] = JSON.stringify(metrics);
+  for (const bytes of [null, jpeg.subarray(0, -1), "not JPEG", Buffer.concat([jpeg, Buffer.alloc(384 * 1024), jpeg])]) {
+    if (bytes) outputs["review.jpg"] = bytes;
+    const result = await run();
+    assert.equal(result.previewJpeg, undefined);
+    assert.deepEqual(result.reviewMetrics, metrics);
+    assert.ok(result.files[0].path.endsWith("/review.png"));
+  }
+});
+
+test("invalid measurements or cancelled rendering leave neither published files nor scratch data", async t => {
+  const { run, outputs, scratch, output, engine } = await renderer(t);
+  for (const value of ["{", " ".repeat(1025), JSON.stringify({ ...metrics, dimensions: [0, 0, -1] }),
+    JSON.stringify({ ...metrics, triangles: 1.5 }), JSON.stringify({ ...metrics, clipped: "no" })]) {
+    outputs["review.json"] = value;
+    await assert.rejects(run(), /THREE_D_OUTPUT_INVALID/u);
+  }
+  const controller = new AbortController(), reason = new Error("cancelled");
+  engine.onRender = () => controller.abort(reason);
+  await assert.rejects(run({ signal: controller.signal }), error => error === reason);
+  assert.deepEqual(await readdir(output), []);
+  assert.deepEqual(await readdir(scratch), []);
+});
 
 test("publication copies only named files into a fresh folder with exact byte counts and digests", async t => {
   const { root, output, scratch, signal } = await fixture(t);

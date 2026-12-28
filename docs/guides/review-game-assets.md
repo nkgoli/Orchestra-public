@@ -10,6 +10,8 @@ Write the tool and deliverables into your brief. For example, “Create a turtle
 
 You can also ask for a standalone model. With the bundled 3D Creation tool, look for `scene.blend` in **Task Output** and review the exported GLB in **Assets**. The Manager is instructed to carry your tool requirement into related revisions and ask before switching if Blender is unavailable.
 
+For a closer look, ask for a four-view sheet with the model. In **Task Output**, open `review.png` to compare front, right, top and camera views. The first three show the whole model even if the chosen camera cuts it off. Give feedback about a specific part, for example, “Curve the front flippers more and keep the shell as it is.” The built-in 3D tool can revise individual parts from the saved recipe. Generating this sheet requires no extra approval.
+
 For a mixed project, name the parts that need Blender. For example, “Build a Three.js pond game. Create the turtles in Blender. Use code for the ripples and reeds.” The project follows the game workflow. You can inspect the turtles in **Assets** and play the combined result in **Preview**.
 
 If you leave the tools open, the team chooses an approach from your description. You can add or change requirements later in Project Chat. If the team needs to know which parts must use Blender, the Manager can ask you to choose. Independent work can continue while you decide.

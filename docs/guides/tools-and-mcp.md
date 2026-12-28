@@ -129,6 +129,7 @@ For agents, use one local Task with `artifactPolicy: "projectOutput"`. Check `mc
 | Output | How to use it |
 | --- | --- |
 | `preview.png` or `render.png` | Inspect a quick preview or the final still. |
+| `review.png` | Compare the front, right, top and chosen camera views in one image when the agent requests a four-view preview. |
 | `scene.blend` | Open the editable scene and camera in Blender. |
 | `model.glb` | [Review the model in Design](review-game-assets.md) or import the objects into a 3D editor. |
 | `scene.json` | Reopen the editable scene with `scene_create`. Keep this recipe with the GLB for revision Tasks. |
@@ -151,8 +152,12 @@ Approval sends the displayed description with fixed standard generation settings
 Use one local Task with `artifactPolicy: "projectOutput"`. Discover `3d-creation` via `mcp_connections`. Keep the same connection throughout the job.
 
 - `scene_create` accepts a title and 1–64 objects. Use box, sphere, cone, cylinder, torus or icosphere primitives. Positions use XYZ coordinates with Z up. Dimensions are full local sizes, angles are degrees and colors use six-digit hex. The camera frames the objects automatically unless you override it.
-- `scene_get` reads a draft or lists the session. `scene_update` replaces the supplied fields at the specified revision. To change one object, send the full revised object list.
-- Call `scene_preview` with the scene ID and revision. Check the PNG before exporting. `scene_export` produces all six local formats by default. Set `formats` to a subset of `blend`, `glb`, `godot`, `web`, `mp4` and `png` to avoid unused dependencies. Orbit clips run for 1–12 seconds at 24 fps.
+- Use `loft` to join 2–32 elliptical sections into a body or hull. Supply `sections` as `[z, xRadius, yRadius, xOffset, yOffset]` in ascending Z order. Use `sweep` to draw a tapered tube along 2–48 distinct `path` points of the form `[x, y, z, radius]`. Keep all radii positive.
+- For custom surfaces, use `mesh` with up to 512 XYZ `vertices` and 1,024 zero-based `triangles`. Use each vertex and wind adjacent triangles in opposite directions along their shared edge. The geometry must span all three axes. Check for self-intersections visually.
+- For all three shapes, `position` centers the local bounds. Optional `size` rescales those bounds before rotation and smoothing. Use `mirror` on a second part for a left/right pair, `smooth` for shading and `subdivision` from 0 to 2 to round the form. The Blender file retains editable control meshes. The GLB includes the applied modifiers. Keep the scene within 250,000 triangles from custom geometry and 112 KiB of compact recipe data including IDs.
+- Keep the `partIds` from `scene_create` or request `scene_get` with the scene ID and `includePartIds: true`. Use `scene_update` at the current revision with `"changes":{"partEdits":[{"id":"shell-rim","color":"#FFBE51"}]}` to edit just that part. Use the returned revision for the next call. To add or remove parts or change a shape type, replace `objects` and preserve the existing IDs.
+- Call `scene_preview` with the scene ID and revision for a quick still. Add `review: true` for a four-view sheet. The three straight-on views fit the model without the floor. The camera view preserves framing and lighting. Completed `scene_status` replies include `reviewMetrics` with measured XYZ dimensions, triangle count, whether the model extends below the floor and whether any vertex lies outside the chosen camera view. Image-capable clients can also receive a small JPEG. Inspect the result, adjust specific parts and recheck before export.
+- `scene_export` produces all six local formats by default. Set `formats` to a subset of `blend`, `glb`, `godot`, `web`, `mp4` and `png` to avoid unused dependencies. Orbit clips run for 1–12 seconds at 24 fps.
 - Poll `scene_status` with the job ID and a wait of up to 10 seconds. Use `scene_cancel` before the final save. Check the completed file list and cite the paths. Unexported drafts and unfinished jobs end with the session. For review, export `glb` and `png`, deliver the model, recipe and thumbnail together, and preserve object IDs across edits.
 - Only when the human specifically requests paid generation, call `scene_request_asset` with a fresh UUID v4 request ID and a plain description. Keep that ID on retries. The local tools cache retains a content-free record of used request IDs to prevent repeat purchases. Never retry a refusal or uncertain charge automatically.
 

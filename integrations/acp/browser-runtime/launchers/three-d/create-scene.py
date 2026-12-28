@@ -1,6 +1,7 @@
 """Construct a studio scene from the validated local recipe. Only fixed filenames leave scratch."""
 import json
 import math
+from array import array
 from pathlib import Path
 
 import bpy
@@ -26,8 +27,7 @@ def material(name, tint, roughness, metallic=0.0):
     return mat
 
 
-def primitive(spec):
-    shape = spec["shape"]
+def primitive(shape, size):
     mesh = bpy.ops.mesh
     if shape == "box":
         mesh.primitive_cube_add()
@@ -44,22 +44,50 @@ def primitive(spec):
     else:
         raise ValueError("Unsupported primitive")
     obj = bpy.context.object
-    obj.name = spec["name"]
     # Bake dimensions before rotation. A bevel width is a world-space length, even on a thin box.
-    scale = [length / dim for length, dim in zip(spec["size"], obj.dimensions)]
+    scale = [length / dim for length, dim in zip(size, obj.dimensions)]
     obj.data.transform(Matrix.Diagonal((*scale, 1.0)))
-    obj.location = spec["position"]
-    obj.rotation_euler = tuple(map(math.radians, spec["rotation"]))
-    obj.data.materials.append(material(obj.name, spec["color"], spec["roughness"], spec["metallic"]))
     if shape in ("sphere", "cylinder", "cone", "torus"):
         for face in obj.data.polygons:
             face.use_smooth = abs(face.normal.z) < 0.9999 or shape in ("sphere", "torus")
-    if shape in ("box", "cylinder", "cone") and spec["bevel"]:
+    return obj
+
+
+def model(spec):
+    if "geometry" in spec:
+        # The validated vertices are already centered and sized in local space. Keep the
+        # control mesh editable in Blender. The selection-only GLB export bakes modifiers.
+        # Mesh names also travel to Godot. Keep import flags out of those names.
+        mesh = bpy.data.meshes.new("Geometry")
+        geometry = spec["geometry"]
+        mesh.from_pydata(geometry["vertices"], [], geometry["faces"])
+        if mesh.validate():
+            raise ValueError("Invalid mesh")
+        mesh.update()
+        obj = bpy.data.objects.new(spec["name"], mesh)
+        bpy.context.scene.collection.objects.link(obj)
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+        if spec.get("smooth"):
+            for face in mesh.polygons:
+                face.use_smooth = True
+    else:
+        obj = primitive(spec["shape"], spec["size"])
+        obj.name = spec["name"]
+    obj["orchestraId"] = spec["id"]
+    obj.location = spec["position"]
+    obj.rotation_euler = tuple(map(math.radians, spec["rotation"]))
+    obj.data.materials.append(material(obj.name, spec["color"], spec["roughness"], spec["metallic"]))
+    if spec["shape"] in ("box", "cylinder", "cone") and spec["bevel"]:
         bevel = obj.modifiers.new("Edge highlights", "BEVEL")
         bevel.width = spec["bevel"]
         bevel.segments = 4
         bevel.harden_normals = True
         obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
+    if spec.get("subdivision", 0) > 0:
+        modifier = obj.modifiers.new("Subdivision", "SUBSURF")
+        modifier.subdivision_type = "CATMULL_CLARK"
+        modifier.levels = modifier.render_levels = spec["subdivision"]
     return obj
 
 
@@ -78,12 +106,17 @@ def studio(scene, recipe, target, distance):
     links.new(fill.outputs[0], mix.inputs[1])
     links.new(sky.outputs[0], mix.inputs[2])
     links.new(mix.outputs[0], nodes.get("World Output").inputs[0])
+    fixtures = []
     if recipe["ground"]:
         bpy.ops.mesh.primitive_plane_add(size=distance * 80, location=(target.x, target.y, 0))
         floor = bpy.context.object
         floor.name = "Studio floor"
         floor.data.materials.append(material("Floor", recipe["ground"], 0.68))
+        fixtures.append(floor)
+    return fixtures + lights(target, distance)
 
+
+def lights(target, distance):
     def softbox(name, offset, brightness, width, tint):
         pos = target + Vector(offset) * distance
         bpy.ops.object.light_add(type="AREA", location=pos)
@@ -94,10 +127,13 @@ def studio(scene, recipe, target, distance):
         lamp.data.size = width * distance
         lamp.data.energy = brightness * distance ** 2
         lamp.data.color = tint
+        return lamp
 
-    softbox("Key", (-0.58, -0.68, 0.92), 17, 0.68, (1.0, 0.89, 0.76))
-    softbox("Fill", (0.66, -0.27, 0.34), 4, 0.55, (0.65, 0.80, 1.0))
-    softbox("Rim", (0.25, 0.75, 0.64), 13, 0.43, (0.80, 0.91, 1.0))
+    return [
+        softbox("Key", (-0.58, -0.68, 0.92), 17, 0.68, (1.0, 0.89, 0.76)),
+        softbox("Fill", (0.66, -0.27, 0.34), 4, 0.55, (0.65, 0.80, 1.0)),
+        softbox("Rim", (0.25, 0.75, 0.64), 13, 0.43, (0.80, 0.91, 1.0)),
+    ]
 
 
 def animate_camera(scene, spec, target, distance):
@@ -125,7 +161,115 @@ def animate_camera(scene, spec, target, distance):
     scene.frame_set(1)
 
 
-def build(recipe, formats, preview):
+def measure(scene, models, has_ground):
+    """Measure all model vertices after modifiers and test the authored camera's frustum."""
+    graph = bpy.context.evaluated_depsgraph_get()
+    camera = scene.camera.evaluated_get(graph)
+    view = camera.matrix_world.inverted()
+    half_y = camera.data.sensor_height / (2 * camera.data.lens)
+    half_x = half_y * scene.render.resolution_x / scene.render.resolution_y
+    lower = Vector((math.inf,) * 3)
+    upper = -lower
+    triangles = 0
+    clipped = False
+    for obj in models:
+        part = obj.evaluated_get(graph)
+        mesh = part.data
+        mesh.calc_loop_triangles()
+        triangles += len(mesh.loop_triangles)
+        transform = part.matrix_world
+        for vertex in mesh.vertices:
+            point = transform @ vertex.co
+            for axis in range(3):
+                lower[axis] = min(lower[axis], point[axis])
+                upper[axis] = max(upper[axis], point[axis])
+            if not clipped:
+                x, y, z = view @ point
+                clipped = (not camera.data.clip_start <= -z <= camera.data.clip_end
+                           or abs(x) > -z * half_x or abs(y) > -z * half_y)
+    size = upper - lower
+    metrics = {"triangles": triangles, "dimensions": list(size),
+               "belowGround": has_ground and lower.z < -1e-5, "clipped": clipped}
+    Path("review.json").write_text(json.dumps(metrics, allow_nan=False), encoding="utf-8")
+    return (lower + upper) / 2, size
+
+
+def review_sheet(scene, models, fixtures, has_ground):
+    """Render four labeled tiles in one Blender process. Only the sheet goes to Task Output."""
+    center, size = measure(scene, models, has_ground)
+    render = scene.render
+    scale = min(1, 640 / max(render.resolution_x, render.resolution_y))
+    width = render.resolution_x = round(render.resolution_x * scale)
+    height = render.resolution_y = round(render.resolution_y * scale)
+    gap = 8
+    sheet_width, sheet_height = 2 * width + 3 * gap, 2 * height + 3 * gap
+    pixels = array("f", (0.018, 0.026, 0.041, 1)) * (sheet_width * sheet_height)
+    tile = array("f", [0]) * (4 * width * height)
+    scene.cycles.samples = 6
+    scene.cycles.max_bounces = 2
+    render.use_persistent_data = True
+    # Keep tiles linear until the whole sheet receives the authored display transform.
+    settings = render.image_settings
+    settings.file_format = "OPEN_EXR"
+    settings.color_depth = "16"
+    render.filepath = str(Path("tile.exr").resolve())
+    # Stamp only the fixed view name, never Blender's default file, host or timing labels.
+    for prop in render.bl_rna.properties:
+        if prop.identifier.startswith("use_stamp_"):
+            setattr(render, prop.identifier, False)
+    render.use_stamp = render.use_stamp_note = True
+    render.stamp_font_size = 18
+    render.stamp_background = (0.015, 0.023, 0.04, 0.9)
+
+    def place(label, column, row):
+        render.stamp_note_text = label
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(render.filepath)
+        image.pixels.foreach_get(tile)
+        bpy.data.images.remove(image)
+        # Images in Blender start with the bottom scanline. The public order is top to bottom.
+        left = gap + column * (width + gap)
+        bottom = gap + (1 - row) * (height + gap)
+        for y in range(height):
+            start = 4 * ((bottom + y) * sheet_width + left)
+            pixels[start:start + 4 * width] = tile[4 * y * width:4 * (y + 1) * width]
+
+    place("Camera", 1, 1)
+    # The orthographic views should expose even buried parts or a badly aimed camera.
+    # Fit their lighting to the model too, so a cropped close-up cannot leave it in shadow.
+    for fixture in fixtures:
+        fixture.hide_render = True
+    distance = max(0.25, 2 * size.length)
+    lights(center, distance)
+    bpy.ops.object.camera_add()
+    camera = scene.camera = bpy.context.object
+    camera.data.type = "ORTHO"
+    camera.data.sensor_fit = "VERTICAL"
+    camera.data.clip_end = 4 * distance
+    for label, column, row, direction, angles, span_x, span_y in [
+        ("Front", 0, 0, (0, -1, 0), (90, 0, 0), size.x, size.z),
+        ("Right", 1, 0, (1, 0, 0), (90, 0, 90), size.y, size.z),
+        ("Top", 0, 1, (0, 0, 1), (0, 0, 0), size.x, size.y),
+    ]:
+        camera.location = center + Vector(direction) * distance
+        camera.rotation_euler = tuple(map(math.radians, angles))
+        camera.data.ortho_scale = 1.12 * max(span_y, span_x * height / width)
+        place(label, column, row)
+
+    render.use_stamp = False
+    sheet = bpy.data.images.new("Review", sheet_width, sheet_height, float_buffer=True)
+    sheet.pixels.foreach_set(pixels)
+    settings.file_format = "PNG"
+    settings.color_depth = "8"
+    sheet.save_render(str(Path("review.png").resolve()), scene=scene)
+    shrink = 896 / max(sheet_width, sheet_height)
+    sheet.scale(round(shrink * sheet_width), round(shrink * sheet_height))
+    settings.file_format = "JPEG"
+    settings.quality = 75
+    sheet.save_render(str(Path("review.jpg").resolve()), scene=scene)
+
+
+def build(recipe, formats, preview, review=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     render = scene.render
@@ -145,15 +289,13 @@ def build(recipe, formats, preview):
     scene.cycles.use_denoising = True
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
-    models = [primitive(item) for item in recipe["objects"]]
+    models = [model(item) for item in recipe["objects"]]
     if set(formats).intersection({"glb", "godot", "web"}):
         # Export only the models, so viewers framing the asset never include the studio floor.
         # Godot interprets node-name suffixes such as "-noimp" as import instructions.
         # Keep user-facing names in Blender, and use stable neutral labels for interchange.
         for index, obj in enumerate(models):
             obj.name = f"Part_{index + 1:02d}"
-            # Preserve part identity for review without using user text as an engine node name.
-            obj["orchestraId"] = recipe["objects"][index]["id"]
             obj.data.materials[0].name = f"Finish_{index + 1:02d}"
             obj.select_set(True)
         bpy.ops.export_scene.gltf(filepath=str(Path("model.glb").resolve()), export_format="GLB",
@@ -163,8 +305,11 @@ def build(recipe, formats, preview):
             obj.data.materials[0].name = obj.name
     camera = recipe["camera"]
     target, distance = Vector(camera["target"]), camera["distance"]
-    studio(scene, recipe, target, distance)
+    fixtures = studio(scene, recipe, target, distance)
     animate_camera(scene, camera, target, distance)
+    if preview and review:
+        review_sheet(scene, models, fixtures, recipe["ground"] is not None)
+        return
     if "blend" in formats:
         # The factory Shading workspace remembers the machine's Documents folder even with
         # an isolated Blender profile. Keep this project portable and open in the authored view.

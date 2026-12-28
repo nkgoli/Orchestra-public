@@ -548,7 +548,7 @@ async function verifyCreationOutput() {
           assert.equal(catalog.status, 200);
           const component = (await catalog.json()).builtinComponents.find(entry => entry.component === "3d-creation");
           assert.match(component.guidance, /projectOutput.*mcp_tools/);
-          assert.doesNotMatch(component.guidance, /scene_update|scene_status/);
+          assert.doesNotMatch(component.guidance, /scene_update|scene_status|partEdits|review\.png|loft/u);
           assert.equal(managedMcp.starts.length, launches, "reading the catalog never launches creation tools");
           const schema = await fetch(endpoint("mcp/live/bundled:3d-creation/tools?component=3d-creation"), { headers: auth(session) });
           assert.equal(schema.status, 200);
@@ -557,6 +557,10 @@ async function verifyCreationOutput() {
           assert.equal(revision, 1);
           for (const term of ["scene_get", "scene_preview", "scene_update", "scene_status", "scene_export",
             "include blend", "scene.blend", "Three.js", "offline", "notDispatched", "explicit human approval"]) assert.ok(guidance.includes(term), term);
+          assert.match(guidance, /loft.*sections.*sweep.*path.*mesh.*vertices.*triangles.*mirror.*subdivision/u);
+          assert.match(guidance, /scene_preview.*"review":true.*review\.png.*front, right and top.*authored.*unverified/u);
+          assert.match(guidance, /scene_update.*current revision.*"partEdits".*returned revision.*recheck/u);
+          assert.match(guidance, /test one model in the game.*gameplay distance.*before scaling up/u);
           assert.match(guidance, /never switch routes or replay/);
         }
         const result = await post(endpoint("mcp/live/bundled:3d-creation/call"), auth(session), { jsonrpc: "2.0", id: 1, method: "tools/call",

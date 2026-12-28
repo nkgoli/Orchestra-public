@@ -1,7 +1,7 @@
 /** Session-local draft revisions, cancellable jobs and one-shot paid requests for 3D creation. */
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { normalizeScene, SceneInputError, sceneTools, validateInput } from "./scene.mjs";
+import { normalizeScene, reviseRecipe, SceneInputError, sceneTools, validateInput } from "./scene.mjs";
 
 const fail = code => { throw new Error(code); };
 const explanations = {
@@ -45,7 +45,8 @@ export function createSceneTools(options, render = localRender, requestAsset = c
     if (!options.outputRoot) fail("THREE_D_TASK_OUTPUT_REQUIRED");
     const paid = mode === "asset";
     const formats = mode === "preview" ? ["png"] : paid ? ["glb"] : (args.formats ?? ["blend", "glb", "godot", "web", "mp4", "png"]).slice().sort();
-    const key = JSON.stringify([mode, draft?.sceneId, draft?.revision, formats]);
+    const review = mode === "preview" && args.review === true;
+    const key = JSON.stringify([mode, draft?.sceneId, draft?.revision, formats, review]);
     if (paid) {
       const previous = requests.get(args.requestId);
       if (previous) {
@@ -59,7 +60,7 @@ export function createSceneTools(options, render = localRender, requestAsset = c
     }
     if (active) fail("THREE_D_RENDER_BUSY");
     const controller = new AbortController(), started = performance.now();
-    const status = { jobId: randomUUID(), mode, formats, state: "running", stage: paid ? "awaiting_approval" : "preparing",
+    const status = { jobId: randomUUID(), mode, formats, ...(review && { views: ["front", "right", "top", "authored"] }), state: "running", stage: paid ? "awaiting_approval" : "preparing",
       ...(paid ? { requestId: args.requestId, provider: "fal", model: "tripo3d/h3.5/text-to-3d" }
         : { sceneId: draft.sceneId, revision: draft.revision }), timings: [] };
     const job = { status, started, key, controller };
@@ -78,13 +79,18 @@ export function createSceneTools(options, render = localRender, requestAsset = c
       status.stage = stage;
       last = now;
     };
-    const context = { progress, mode, formats, signal: controller.signal,
+    const context = { progress, mode, formats, review, signal: controller.signal,
       ...(paid ? {} : { recipe: draft.recipe }) };
     job.done = Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
       return paid ? requestAsset(options, args, context) : render(options, draft.scene, context);
-    }).then(({ files }) => {
+    }).then(({ files, previewJpeg, reviewMetrics }) => {
       if (!Array.isArray(files) || !files.length) fail("THREE_D_OUTPUT_MISSING");
+      // Keep image bytes out of job listings, text receipts and unrelated tool calls.
+      if (review) {
+        job.previewJpeg = previewJpeg;
+        job.reviewMetrics = reviewMetrics;
+      }
       progress("saved");
       Object.assign(status, { state: "completed", files });
     }).catch(error => {
@@ -113,24 +119,34 @@ export function createSceneTools(options, render = localRender, requestAsset = c
         if (active === job && (args.waitSeconds || name === "scene_cancel")) {
           await Promise.race([job.done, delay(1000 * (args.waitSeconds ?? 3), undefined, { signal, ref: false })]);
         }
-        return view(job);
+        const receipt = view(job);
+        if (name === "scene_status") {
+          if (job.previewJpeg) receipt.previewJpeg = job.previewJpeg;
+          if (job.reviewMetrics) receipt.reviewMetrics = structuredClone(job.reviewMetrics);
+        }
+        return receipt;
       }
       if (name === "scene_request_asset") return start("asset", structuredClone(args));
       if (name === "scene_create") {
         if (drafts.size >= 32) fail("THREE_D_SESSION_FULL");
         const recipe = structuredClone(args);
         const sceneId = randomUUID(), revision = 1;
-        drafts.set(sceneId, { sceneId, revision, recipe, scene: normalizeScene(recipe) });
-        return { sceneId, revision, canExport: Boolean(options.outputRoot) };
+        const scene = normalizeScene(recipe);
+        drafts.set(sceneId, { sceneId, revision, recipe, scene });
+        return { sceneId, revision, canExport: Boolean(options.outputRoot), partIds: scene.objects.map(part => part.id) };
       }
       if (!args.sceneId) return { drafts: [...drafts.values()].map(({ sceneId, revision, scene }) =>
         ({ sceneId, revision, title: scene.title })), jobs: [...jobs.values()].slice(-8).map(view) };
       const draft = drafts.get(args.sceneId);
       if (!draft) fail("THREE_D_SCENE_NOT_FOUND");
-      if (name === "scene_get") return structuredClone({ sceneId: draft.sceneId, revision: draft.revision, scene: draft.recipe });
+      if (name === "scene_get") {
+        const scene = structuredClone(draft.recipe);
+        if (args.includePartIds) scene.objects.forEach((part, i) => { part.id = draft.scene.objects[i].id; });
+        return { sceneId: draft.sceneId, revision: draft.revision, scene };
+      }
       if (draft.revision !== args.revision) fail("THREE_D_REVISION_CHANGED");
       if (name === "scene_update") {
-        const recipe = { ...draft.recipe, ...structuredClone(args.changes) };
+        const recipe = reviseRecipe(draft, args.changes);
         const revision = draft.revision + 1;
         drafts.set(draft.sceneId, { sceneId: draft.sceneId, revision, recipe, scene: normalizeScene(recipe) });
         return { sceneId: draft.sceneId, revision };

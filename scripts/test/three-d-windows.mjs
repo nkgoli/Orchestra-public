@@ -6,7 +6,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { HttpMcpClient } from "../../service/dist/infrastructure/runtime/http-mcp-client.js";
+import { seaTurtle } from "./three-d-turtle.mjs";
 
+const organic = process.argv.includes("--organic");
 const root = resolve(import.meta.dirname, "../..");
 const staging = join(root, "service", ".live-evidence");
 await mkdir(staging, { recursive: true });
@@ -89,21 +91,37 @@ try {
   const connection = { ...binding, discovery, enabled: true, revision: 1 };
   const tools = await client.request(connection, context, "tools/list", {});
   assert.equal(tools.tools.length, 8);
-  const call = async (name, args) => {
+  const call = async (name, args, expected) => {
     const result = await client.request(connection, context, "tools/call", { name, arguments: args });
     const parsed = JSON.parse(result.content[0].text);
     assert.ok(!result.isError || parsed.jobId, parsed.code);
+    if (name === "scene_status" && parsed.views && parsed.state === "completed") {
+      assert.deepEqual(parsed.views, ["front", "right", "top", "authored"]);
+      assert.equal(parsed.previewJpeg, undefined);
+      const picture = result.content[1];
+      assert.equal(picture?.type, "image");
+      assert.equal(picture.mimeType, "image/jpeg");
+      const bytes = Buffer.from(picture.data, "base64");
+      assert.ok(bytes.length > 1024 && bytes.length <= 384 * 1024);
+      assert.ok(expected, "unexpected review job");
+      await writeFile(join(run, expected.label + "-thumbnail.jpg"), bytes);
+      assert.ok(parsed.reviewMetrics.triangles > 0);
+      assert.equal(parsed.reviewMetrics.belowGround, expected.belowGround);
+      assert.equal(parsed.reviewMetrics.clipped, expected.clipped);
+      assert.ok(parsed.reviewMetrics.dimensions.every(value => value > 0));
+      console.log("Measured model", parsed.reviewMetrics);
+    } else assert.equal(result.content.length, 1);
     return parsed;
   };
-  const recipe = lighthouse();
+  const recipe = organic ? seaTurtle() : lighthouse();
   await writeFile(join(run, "example.json"), JSON.stringify(recipe, null, 2));
   const { sceneId, revision, canExport } = await call("scene_create", recipe);
   assert.ok(canExport);
   assert.deepEqual(await inventory(), before);
   console.log("Authenticated draft with no installs", run);
-  async function wait(job) {
+  async function wait(job, expected) {
     while (job.state === "running") {
-      job = await call("scene_status", { jobId: job.jobId, waitSeconds: 8 });
+      job = await call("scene_status", { jobId: job.jobId, waitSeconds: 8 }, expected);
       console.log(job.state, job.stage, job.code ?? "");
     }
     assert.equal(job.state, "completed", job.code);
@@ -125,7 +143,33 @@ try {
   const preview = await wait(await call("scene_preview", { sceneId, revision }));
   assert.equal(preview.length, 1);
   assert.ok(preview[0].path.endsWith("/preview.png"));
-  const next = await call("scene_update", { sceneId, revision, changes: { title: "Harbor Light • 3D" } });
+  const title = recipe.title + " • 3D";
+  const changes = { title };
+  if (organic) {
+    const draft = await call("scene_get", { sceneId, includePartIds: true });
+    const rim = draft.scene.objects.find(part => part.name === "Shell rim");
+    changes.partEdits = [{ id: rim.id, color: "#FFBE51" }];
+  }
+  const next = await call("scene_update", { sceneId, revision, changes });
+  if (organic) {
+    // Each warning must fire independently, including off-center cameras and non-square frames.
+    for (const probe of [
+      { label: "cropped", resolution: "720x1280", belowGround: false, clipped: true },
+      { label: "buried", resolution: "960x540", belowGround: true, clipped: false },
+    ]) {
+      const { sceneId, revision } = await call("scene_create", {
+        title: probe.label, resolution: probe.resolution,
+        objects: [{ shape: "box", position: [0, 0, probe.belowGround ? 0.2 : 1] }],
+        camera: probe.clipped ? { distance: 2, target: [1, 0, 1], azimuth: 0, elevation: 0 } : {},
+      });
+      await wait(await call("scene_preview", { sceneId, revision, review: true }), probe);
+    }
+    const sheet = await wait(await call("scene_preview", { ...next, review: true }),
+      { label: "review", belowGround: false, clipped: false });
+    assert.equal(sheet.length, 1);
+    assert.ok(sheet[0].path.endsWith("/review.png"));
+    console.log("Review sheet", join(run, "task", sheet[0].path));
+  }
   const full = await call("scene_export", next);
   assert.equal((await call("scene_export", next)).jobId, full.jobId);
   const files = await wait(full);
@@ -134,6 +178,10 @@ try {
   const source = files.find(file => file.path.endsWith("/scene.json"));
   const recipeBytes = await readFile(join(run, "task", source.path));
   const editable = JSON.parse(recipeBytes);
+  if (organic) {
+    const [edit] = changes.partEdits;
+    assert.equal(editable.objects.find(part => part.id === edit.id).color, edit.color);
+  }
   const mesh = await readFile(join(run, "task", source.path.replace(/scene\.json$/u, "model.glb")));
   const gltf = JSON.parse(mesh.subarray(20, 20 + mesh.readUInt32LE(12)));
   assert.deepEqual(gltf.nodes.map(node => node.extras?.orchestraId).filter(Boolean).sort(),
@@ -160,7 +208,7 @@ try {
     for (const target of [pathToFileURL(file).href, preview]) {
       await page.goto(target);
       await page.locator("p").waitFor({ state: "detached", timeout: 15_000 });
-      assert.equal(await page.title(), "Harbor Light • 3D");
+      assert.equal(await page.title(), title);
       await page.click("#play");
       assert.equal(await page.getAttribute("#play", "aria-pressed"), "true");
       await page.click("#reset");

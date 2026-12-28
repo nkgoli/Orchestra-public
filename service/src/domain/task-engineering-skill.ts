@@ -81,10 +81,10 @@ Check global.json, the solution, project files and .editorconfig. Follow the rep
   },
   "game-3d": {
     description: "Create standalone 3D assets or integrate them into games and mixed projects.",
-    instructions: `Keep the project's engine, approvals and per-asset authoring requirements. Check mcp_connections and tool schemas. Clarify blocking conflicts before substituting.
-Reuse eligible assets. When unspecified prefer Blender for detailed shapes and code for simple repeats or effects. For Blender assets verify the .blend source. Inspect scale, materials and silhouette from multiple angles. For standalone work stop at the requested outputs.
-For integration load the exact eligible export (GLB for web). In Three.js, share geometry and materials, instance repeats and animate by elapsed time. Name meshes consistently. Mark static meshes for Assets with userData.orchestraReview = true.
-Check one example in context before scaling up. For games test at gameplay distance and close up. Measure frame time and draw calls. For web Output cite output/index.html and the browser check. Report tools, files and limits.`,
+    instructions: `Keep engine, style, approvals and asset authoring requirements. Read mcp_connections and schemas. Ask before substituting. Verify Blender .blend files. If unspecified prefer Blender for detail, code for repeats and effects.
+Shape the silhouette first. Taper organic forms and blend joints. Match scale and bevel props. Check depth, contact and contrast. Fix defects and recheck the same views. Mark unseen images unverified. For standalone work deliver only requested outputs.
+Reuse eligible assets. Load the exact approved or Task-provided private One shot export (GLB for web). In Three.js share geometry and materials, instance repeats, animate by elapsed time and set userData.orchestraReview = true on named static meshes.
+Test one example in the actual game before scaling up. Check motion at gameplay distance, close-ups and collisions. Measure frame time and draw calls. Cite output/index.html and the browser check for web builds. Report tools, files and limits.`,
   },
 };
 

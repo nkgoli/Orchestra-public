@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 const godotFiles = ["godot/project.godot", "godot/main.tscn", "godot/orbit.gd", "godot/model.glb", "godot/view.json"];
 const deliverables = new Set(["asset.glb", "scene.blend", "model.glb", "scene.json", "render.png", "preview.png",
-  "orbit.mp4", "index.html", ...godotFiles]);
+  "review.png", "orbit.mp4", "index.html", ...godotFiles]);
 const fail = code => { throw new Error(code); };
 
 async function ordinary(path, file = false) {
@@ -225,11 +225,40 @@ async function game(exe, dir, view, signal) {
   if (await readFile(join(path, "checked"), "utf8").catch(() => "") !== "ok") fail("THREE_D_GODOT_CHECK_FAILED");
 }
 
+// Only forward the engine's measured values and a bounded JPEG, never scratch metadata or paths.
+async function readReview(dir, signal) {
+  const report = join(dir, "review.json");
+  if ((await ordinary(report, true)).size > 1024) fail("THREE_D_OUTPUT_INVALID");
+  const source = await readFile(report, { encoding: "utf8", signal });
+  let metrics;
+  try {
+    metrics = JSON.parse(source);
+  } catch {
+    fail("THREE_D_OUTPUT_INVALID");
+  }
+  const { triangles, dimensions, belowGround, clipped } = metrics ?? {};
+  if (!Number.isSafeInteger(triangles) || triangles < 1 || triangles > 10_000_000 ||
+      !Array.isArray(dimensions) || dimensions.length !== 3 ||
+      !dimensions.every(n => Number.isFinite(n) && n >= 0 && n <= 1000) ||
+      typeof belowGround !== "boolean" || typeof clipped !== "boolean") fail("THREE_D_OUTPUT_INVALID");
+  const result = { reviewMetrics: { triangles, dimensions, belowGround, clipped } };
+  // The full sheet remains usable if its optional inline thumbnail is missing or too large.
+  const path = join(dir, "review.jpg"), limit = 384 * 1024;
+  const image = await ordinary(path, true).catch(error => { if (error.code !== "ENOENT") throw error; });
+  if (image && image.size >= 5 && image.size <= limit) {
+    const data = await readFile(path, { signal });
+    if (data.length === image.size && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff &&
+        data.at(-2) === 0xff && data.at(-1) === 0xd9) result.previewJpeg = data.toString("base64");
+  }
+  return result;
+}
+
 /**
  * Build a normalized Z-up scene with Blender. Only the selected formats install additional engines.
+ * Review previews publish a four-view PNG and return measurements and an optional inline JPEG.
  * Cancellation stops the active child, discards scratch and preserves all previous exports.
  */
-export async function renderScene(options, scene, { signal, progress, mode, formats, recipe }) {
+export async function renderScene(options, scene, { signal, progress, mode, formats, recipe, review = false }) {
   const { outputRoot, scratch } = options;
   signal.throwIfAborted();
   await ordinary(outputRoot);
@@ -238,6 +267,7 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const { ensureEngine } = await import("./dependencies.mjs");
   const engine = name => ensureEngine(name, { ...options, signal, progress });
   const preview = mode === "preview";
+  const sheet = preview && review === true;
   if (preview) formats = ["png"];
   const blender = await engine("blender");
   const godot = formats.includes("godot") && await engine("godot");
@@ -247,11 +277,16 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const names = [];
   try {
     progress("rendering_blender");
-    const request = JSON.stringify({ recipe: scene, formats, preview });
+    const request = JSON.stringify({ recipe: scene, formats, preview, review: sheet });
     await writeFile(join(dir, "recipe.json"), request, { signal, flag: "wx" });
     await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
       "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
       dir, signal, "THREE_D_BLENDER_FAILED");
+    if (sheet) {
+      const details = await readReview(dir, signal);
+      progress("saving");
+      return { ...details, files: await saveFiles(outputRoot, dir, ["review.png"], signal) };
+    }
     if (preview) {
       await rename(join(dir, "render.png"), join(dir, "preview.png"));
       names.push("preview.png");

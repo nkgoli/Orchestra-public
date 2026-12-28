@@ -80,6 +80,152 @@ test("3D part IDs survive recipe handoff and reordering, and duplicates cannot m
   assert.deepEqual((await call("scene_get", { sceneId: saved.sceneId })).scene, scene);
 });
 
+const loft = { ...part, shape: "loft", sections: [[0, 1, 2, 0, 0], [3, 1, 2, 0, 0]] };
+const sweep = { ...part, shape: "sweep", path: [[0, 0, 0, 0.5], [0, 0, 2, 0.2]] };
+const mesh = { ...part, shape: "mesh", vertices: [[0, 0, 0], [1, 0, 1], [0, 2, 0]], triangles: [[0, 1, 2]] };
+
+test("targeted edits pin inferred IDs across renames and render from the updated recipe", async () => {
+  let rendered;
+  const call = createSceneTools(grant, async (_, scene, context) => {
+    rendered = { scene, recipe: context.recipe };
+    return localResult;
+  });
+  const input = { ...recipe, objects: [{ ...loft, name: "Fin" }, { ...sweep, name: "Fin" }, { ...mesh, id: "fin" }] };
+  const { sceneId, revision, partIds } = await call("scene_create", input);
+  assert.deepEqual(partIds, ["fin-2", "fin-3", "fin"]);
+  const parts = input.objects.map((object, i) => ({ ...object, id: partIds[i] }));
+  assert.deepEqual((await call("scene_get", { sceneId, includePartIds: true })).scene, { ...input, objects: parts });
+  assert.deepEqual((await call("scene_get", { sceneId })).scene, input);
+
+  const rename = { id: "fin-2", name: "Tail", mirror: "x", subdivision: 1, smooth: false };
+  const edited = await call("scene_update", { sceneId, revision, changes: { partEdits: [rename] } });
+  assert.deepEqual(edited, { sceneId, revision: revision + 1 });
+  const patch = { id: "fin-3", path: [[0, 0, 0, 0.5], [0, 0, 5, 0.25]] };
+  const updated = await call("scene_update", { ...edited, changes: { partEdits: [patch] } });
+  const expected = { ...input, objects: [{ ...parts[0], ...rename }, { ...parts[1], ...patch }, parts[2]] };
+  assert.deepEqual(await call("scene_get", { sceneId, includePartIds: true }), { ...updated, scene: expected });
+  assert.equal((await status(call, await call("scene_export", { ...updated, formats: ["glb"] }))).state, "completed");
+  assert.deepEqual(rendered.recipe, expected);
+  assert.deepEqual(rendered.scene.objects.map(obj => [obj.id, obj.geometry.vertices.length, obj.smooth, obj.subdivision]), [
+    ["fin-2", 32, false, 1], ["fin-3", 24, true, 0], ["fin", 3, false, 0],
+  ]);
+  assert.deepEqual(rendered.scene.objects.map(obj => obj.size), [[2, 4, 3], [1, 1, 5], [1, 2, 1]]);
+  assert.equal(rendered.scene.objects[0].geometry.vertices[0][0], -1);
+});
+
+test("invalid and stale part edits leave every field and the revision unchanged", async () => {
+  const call = createSceneTools(grant);
+  const input = { ...recipe, objects: [loft, mesh] };
+  const original = identity(await call("scene_create", input));
+  const current = await call("scene_update", { ...original, changes: { title: "Current" } });
+  const edit = { id: "loft", name: "Changed" };
+  const changes = { title: "Stale", partEdits: [edit] };
+  assert.equal((await call("scene_update", { ...original, changes })).code, "THREE_D_REVISION_CHANGED");
+  for (const update of [
+    { partEdits: [{ id: "loft" }] }, { partEdits: [{ ...edit, shape: "mesh" }] },
+    { partEdits: [edit, edit] }, { partEdits: [edit, { id: "private", smooth: true }] },
+    { partEdits: [edit], objects: [part] }, { partEdits: [edit, { id: "mesh", path: sweep.path }] },
+    { partEdits: [edit, { id: "mesh", triangles: [[0, 1, 4]] }] },
+  ]) {
+    const failed = await call("scene_update", { ...current, changes: { title: "Unexpected", ...update } });
+    assert.equal(failed.code, "THREE_D_INPUT_INVALID");
+    assert.doesNotMatch(failed.message, /private/u);
+  }
+  assert.deepEqual(await call("scene_get", { sceneId: original.sceneId }), { ...current, scene: { ...input, title: "Current" } });
+});
+
+test("custom shape schemas and geometry constraints reject malformed recipes before saving", async () => {
+  const call = createSceneTools(grant);
+  for (const [object, hint] of [
+    [{ ...part, shape: "loft" }, /sections.*required/u],
+    [{ ...loft, sections: [loft.sections[0], [1, 2]] }, /sections\[1\].*exactly 5/u],
+    [{ ...loft, sections: Array(33).fill(loft.sections[0]) }, /sections.*32/u],
+    [{ ...loft, sections: [...loft.sections].reverse() }, /sections.*increasing/u],
+    [{ ...loft, path: sweep.path }, /path.*not supported/u],
+    [{ ...sweep, path: [[0, 0, 0, 1]] }, /path.*2 to 48/u],
+    [{ ...sweep, path: Array(49).fill(sweep.path[0]) }, /path.*48/u],
+    [{ ...sweep, path: [sweep.path[0], [1, 2, 3, 0]] }, /path\[1\].*radius/u],
+    [{ ...sweep, bevel: 0.1 }, /bevel/u],
+    [{ ...mesh, vertices: Array(513).fill(mesh.vertices[0]) }, /vertices.*512/u],
+    [{ ...mesh, triangles: Array(1025).fill(mesh.triangles[0]) }, /triangles.*1024/u],
+    [{ ...mesh, triangles: [[0, 1, 1.5]] }, /triangles\[0\]\[2\].*integer/u],
+    [{ ...mesh, triangles: [[0, 1, 3]] }, /triangles\[0\].*existing vertices/u],
+    [{ ...mesh, mirror: "xy" }, /mirror/u], [{ ...mesh, smooth: 1 }, /smooth.*boolean/u],
+    [{ ...mesh, subdivision: 3 }, /subdivision.*0 to 2/u], [{ ...part, sections: loft.sections }, /sections/u],
+  ]) {
+    const error = await call("scene_create", { ...recipe, objects: [object] });
+    assert.equal(error.code, "THREE_D_INPUT_INVALID");
+    assert.match(error.message, hint);
+  }
+  assert.deepEqual((await call("scene_get")).drafts, []);
+});
+
+test("custom geometry and editable recipe budgets apply to the whole draft after a patch", async () => {
+  const call = createSceneTools(grant);
+  // Each 32-ring loft costs 16,128 triangles at level two. Raising the last one
+  // takes this scene from 245,952 to 258,048 triangles across all parts.
+  const detailed = { ...loft, sections: Array.from({ length: 32 }, (_, z) => [z, 1, 1, 0, 0]), subdivision: 2 };
+  const objects = [...Array(15).fill(detailed), { ...detailed, id: "last", subdivision: 1 }];
+  const ref = identity(await call("scene_create", { ...recipe, objects }));
+  const excess = await call("scene_update", { ...ref, changes: { partEdits: [{ id: "last", subdivision: 2 }] } });
+  assert.equal(excess.code, "THREE_D_INPUT_INVALID");
+  assert.match(excess.message, /250000.*triangles/u);
+  assert.deepEqual(await call("scene_get", { sceneId: ref.sceneId }), { ...ref, scene: { ...recipe, objects } });
+
+  // Two small batches can exceed the size of a recipe that can be reopened in one request.
+  const saved = await call("scene_create", { ...recipe, objects: Array(46).fill(loft) });
+  const r = 0.1234567890123456;
+  const sections = Array.from({ length: 32 }, (_, z) => [z, r, r, r, r]);
+  const edit = ids => ({ partEdits: ids.map(id => ({ id, sections })) });
+  const first = await call("scene_update", { ...identity(saved), changes: edit(saved.partIds.slice(0, 23)) });
+  assert.equal(first.revision, 2);
+  const second = await call("scene_update", { ...first, changes: edit(saved.partIds.slice(23)) });
+  assert.equal(second.code, "THREE_D_INPUT_INVALID");
+  assert.match(second.message, /112 KiB/u);
+  assert.equal((await call("scene_get", { sceneId: saved.sceneId })).revision, first.revision);
+});
+
+test("review previews cache separately and only scene_status carries their image and measurements", async () => {
+  const renders = [], previewJpeg = "/9j/2Q==";
+  const reviewMetrics = { triangles: 44, dimensions: [1, 2, 3], belowGround: false, clipped: true };
+  const call = createSceneTools(grant, async (_, scene, { review }) => {
+    renders.push(review);
+    // Supply both even on a normal preview to test the tool's response boundary.
+    return { files: [{ path: "output/three-d/example/" + (review ? "review.png" : "preview.png") }], previewJpeg, reviewMetrics };
+  });
+  const ref = identity(await call("scene_create", recipe));
+  assert.equal((await call("scene_preview", { ...ref, review: "yes" })).code, "THREE_D_INPUT_INVALID");
+  const plain = await call("scene_preview", ref);
+  const single = await status(call, plain);
+  assert.equal(single.state, "completed");
+  assert.equal((await call("scene_preview", { ...ref, review: false })).jobId, plain.jobId);
+  const sheet = await call("scene_preview", { ...ref, review: true });
+  assert.notEqual(sheet.jobId, plain.jobId);
+  assert.deepEqual(sheet.views, ["front", "right", "top", "authored"]);
+  const result = await status(call, sheet);
+  assert.equal(result.state, "completed");
+  assert.equal(result.previewJpeg, previewJpeg);
+  assert.deepEqual(result.reviewMetrics, reviewMetrics);
+  const cached = await call("scene_preview", { ...ref, review: true });
+  assert.equal(cached.jobId, sheet.jobId);
+  assert.deepEqual(renders, [false, true]);
+  const list = await call("scene_get");
+  assert.deepEqual(list.jobs.map(job => job.jobId), [plain.jobId, sheet.jobId]);
+  const cancel = await call("scene_cancel", { jobId: sheet.jobId });
+  assert.equal(cancel.state, "completed");
+  for (const receipt of [single, sheet, cached, list, cancel])
+    assert.doesNotMatch(JSON.stringify(receipt), /previewJpeg|reviewMetrics|\/9j\/2Q==/u);
+});
+
+test("review measurements remain available if the optional thumbnail is absent", async () => {
+  const reviewMetrics = { triangles: 12, dimensions: [1, 1, 1], belowGround: true, clipped: false };
+  const call = createSceneTools(grant, async () => ({ ...localResult, reviewMetrics }));
+  const ref = identity(await call("scene_create", recipe));
+  const result = await status(call, await call("scene_preview", { ...ref, review: true }));
+  assert.deepEqual(result.reviewMetrics, reviewMetrics);
+  assert.equal(result.previewJpeg, undefined);
+});
+
 test("drafts are offline and all rendering, including paid assets, needs Task Output", async () => {
   let starts = 0;
   const touch = () => { starts++; };

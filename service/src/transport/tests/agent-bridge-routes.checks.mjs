@@ -2876,6 +2876,11 @@ export async function verifyReadInPlaceSourceContract() {
         assert.deepEqual(selected.json(), { id: entry.id, instructions: engineeringSkillInstructions(entry.id) });
         assert.ok(instructions.length < 1_200, entry.id);
         assert.match(instructions, topics[entry.id]);
+        if (entry.id === "game-3d") {
+          assert.match(instructions, /organic forms.*props.*recheck the same views.*unverified/u);
+          assert.match(instructions, /approved.*private One shot.*actual game before scaling up/su);
+          assert.doesNotMatch(instructions, /scene_create|scene_preview|partEdits|review\.png/u);
+        }
         assert.match(instructions, /project preferences.*no permission to install/u);
       }
       for (const payload of [{ skill: "constructor" }, { skill: "__proto__" }, { skill: "../secret" }, { skill: null },
