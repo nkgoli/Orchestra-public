@@ -96,6 +96,82 @@ test("automatic detail reduction accounts for replicated geometry, explicit qual
   assert.equal(mobile.ground, null);
 });
 
+test("invalid drafts receive actionable repair steps without reproducing caller data", async () => {
+  const call = createSceneTools({}, () => assert.fail("a rejected input must not render"));
+  const mesh = { ...box, shape: "mesh", vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+    triangles: [[0, 1, 2], [0, 1, 3]] };
+  for (const [part, field, step] of [
+    [{ ...box, "user-private": true }, "arguments.objects[0]", /Remove unlisted fields/u],
+    [{ ...box, position: [0, "user-private", 0] }, "arguments.objects[0].position[1]", /center.*half its height/u],
+    [{ ...box, bevel: 2 }, "objects[0].bevel", /bevel to 0/u],
+    [mesh, "objects[0].triangles[1]", /swapping two indices/u],
+    [{ ...mesh, triangles: [[0, 1, 2], [2, 1, 0]] }, "objects[0].triangles[1]", /duplicate face/u],
+    [{ ...box, shape: "loft" }, "objects[0].sections", /increasing z/u],
+  ]) {
+    const result = await call("scene_create", { title: "user-private", objects: [{ ...part, id: "user-private" }] });
+    assert.equal(result.code, "THREE_D_INPUT_INVALID");
+    assert.equal(result.correction.field, field);
+    assert.match(result.correction.action, step);
+    assert.doesNotMatch(JSON.stringify(result), /user-private/u);
+  }
+  assert.deepEqual((await call("scene_get")).drafts, []);
+  const { sceneId, revision } = await call("scene_create", recipe);
+  const changed = await call("scene_update", { sceneId, revision, changes: { partEdits: [{ id: "user-private", bevel: 0 }] } });
+  assert.match(changed.correction.action, /includePartIds/u);
+  assert.doesNotMatch(JSON.stringify(changed), /user-private/u);
+  assert.deepEqual((await call("scene_get", { sceneId })).scene, recipe);
+});
+
+test("gap suggestions stay optional under refine and move an assembly as a group at the reviewed revision", async () => {
+  const metrics = { partGaps: { z: [2.5, 3] }, groundGap: 0.5, clipped: false, belowGround: false };
+  const call = createSceneTools({ outputRoot: "granted" }, async (_, _scene, ctx) => {
+    assert.equal(ctx.propose(metrics), undefined);
+    return { files: [{ path: "output/review.png" }], reviewMetrics: metrics };
+  });
+  const objects = [
+    { shape: "loft", sections: [[0, 1, 1, 0, 0], [2, 0.5, 0.5, 0, 0]], position: [0, 0, 1.5] },
+    { id: "cap", shape: "cylinder", size: [0.5, 0.5, 0.5], position: [0, 0, 3.25] },
+    { id: "pin", shape: "box", size: [0.1, 0.1, 0.25], position: [0.1, 0, 3.625] },
+  ];
+  const { sceneId, revision, partIds } = await call("scene_create", { ...recipe, objects });
+  const { jobId } = await call("scene_preview", { sceneId, revision, refine: true });
+  const result = await call("scene_status", { jobId, waitSeconds: 1 });
+  assert.match(result.placementCheck, /Only if contact is intended/u);
+  assert.equal(result.recommendedChanges, undefined);
+  assert.deepEqual(result.placementSuggestion, { sceneId, revision, changes: { partEdits: [
+    { id: partIds[0], position: [0, 0, 1] }, { id: "cap", position: [0, 0, 2.25] }, { id: "pin", position: [0.1, 0, 2.625] },
+  ] } });
+  assert.deepEqual((await call("scene_get", { sceneId })).scene.objects, objects);
+  assert.equal((await call("scene_get")).jobs[0].placementSuggestion, undefined);
+  assert.equal((await call("scene_update", result.placementSuggestion)).revision, 2);
+  assert.equal((await call("scene_status", { jobId })).placementSuggestion, undefined);
+  assert.equal((await call("scene_update", result.placementSuggestion)).code, "THREE_D_REVISION_CHANGED");
+});
+
+test("placement suggestions cover horizontal and floor gaps and defer ambiguous or unsafe moves", async () => {
+  const pair = [{ ...box, position: [0, 0, 0.5] }, { ...box, id: "cap", position: [2, 0, 0.5] }];
+  const split = { partGaps: { x: [0.5, 1.5] } };
+  async function suggest(data, reviewMetrics) {
+    const call = createSceneTools({ outputRoot: "granted" }, async () => ({ files: [{}], reviewMetrics }));
+    const { sceneId, revision } = await call("scene_create", { ...recipe, objects: pair, ...data });
+    const { jobId } = await call("scene_preview", { sceneId, revision, review: true });
+    const result = await call("scene_status", { jobId, waitSeconds: 1 });
+    assert.equal(result.state, "completed");
+    assert.deepEqual(result.reviewMetrics, reviewMetrics);
+    return result.placementSuggestion?.changes.partEdits;
+  }
+  assert.deepEqual(await suggest({}, split), [{ id: "cap", position: [1, 0, 0.5] }]);
+  assert.deepEqual(await suggest({ objects: [{ ...box, position: [0, 0, 1] }] }, { groundGap: 0.5 }),
+    [{ id: "stand", position: [0, 0, 0.5] }]);
+  assert.equal(await suggest({}, { partGaps: { x: [0.5, 1.5], y: [1, 2] } }), undefined);
+  assert.equal(await suggest({}, { partGaps: { x: [0.5, 1.25] } }), undefined);
+  assert.equal(await suggest({}, { ...split, belowGround: true }), undefined);
+  assert.equal(await suggest({ objects: [pair[0], { ...pair[1], rotation: [0, 0, 45] }] }, split), undefined);
+  assert.equal(await suggest({ objects: [pair[0], { ...pair[1], position: [2, 2, 0.5] }] }, split), undefined);
+  assert.equal(await suggest({ physics: { bodies: [{ type: "dynamic", partId: "stand" }] } }, split), undefined);
+  assert.equal(await suggest({}, { groundGap: 101 }), undefined);
+});
+
 test("only requested refinement advances a draft, using the completed revision and respecting later edits", async () => {
   const metrics = { clipped: true, belowGround: false, poseSamples: 9, fitDistance: 6 };
   const measured = { ...metrics, clipped: false };

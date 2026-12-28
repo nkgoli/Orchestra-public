@@ -57,7 +57,7 @@ async function renderer(t) {
     queueMicrotask(() => engine.onRender ? engine.onRender() : child.emit("close", 0));
     return child;
   };
-  const run = (context = {}) => render({ outputRoot: paths.output, scratch: paths.scratch }, {}, {
+  const run = (context = {}, scene = {}, sceneInputs = []) => render({ outputRoot: paths.output, scratch: paths.scratch, sceneInputs }, scene, {
     signal: paths.signal, progress: stage => stages.push(stage), mode: "preview", review: true, ...context,
   });
   return { ...paths, engine, run, requests, stages, outputs };
@@ -80,6 +80,52 @@ test("a review uses one Blender request, publishes only the sheet and returns bo
   assert.deepEqual(await readdir(dirname(path)), ["review.png"]);
   assert.equal(await readFile(path, "utf8"), "sheet");
   assert.deepEqual(await readdir(scratch), []);
+});
+
+test("review advice uses only valid measured scores and ignores unsolicited reference data", async t => {
+  const { run, outputs } = await renderer(t);
+  const quality = { score: 49, composition: 0, lighting: 40, materials: 60, proportions: 96 };
+  outputs["review.json"] = JSON.stringify({ ...metrics, quality: { ...quality, advice: ["private"], extra: "private" },
+    referenceMatch: { score: 99, silhouette: 100, color: 97, proportions: 100 } });
+  const report = (await run()).reviewMetrics;
+  assert.equal(report.referenceMatch, undefined);
+  assert.equal(report.quality.proportionBasis, "orthographic");
+  assert.equal(report.quality.composition, 0);
+  assert.match(report.quality.advice[0], /framing/u);
+  assert.match(report.quality.advice[1], /intensity/u);
+  assert.doesNotMatch(JSON.stringify(report), /private/u);
+  for (const value of [101, -1, 1.5, "private", null]) {
+    outputs["review.json"] = JSON.stringify({ ...metrics, quality: { ...quality, materials: value } });
+    assert.deepEqual((await run()).reviewMetrics, metrics);
+  }
+  outputs["review.json"] = JSON.stringify({ ...metrics, quality: { unavailable: "camera", text: "private" } });
+  const offscreen = (await run()).reviewMetrics.quality;
+  assert.equal(offscreen.unavailable, "camera");
+  assert.equal(offscreen.score, undefined);
+  assert.match(offscreen.advice[0], /Frame/u);
+  assert.doesNotMatch(JSON.stringify(offscreen), /private/u);
+});
+
+test("a direct review with an assigned image selects nine views and only forwards known scores", async t => {
+  const { run, requests, outputs, root } = await renderer(t);
+  const reference = { assetId: "assigned", revision: 2 };
+  const path = join(root, "source.png");
+  const bytes = await readFile(new URL("../../app/src-tauri/icons/128x128.png", import.meta.url));
+  await writeFile(path, bytes);
+  const grant = { ...reference, path, format: "png", sha256: createHash("sha256").update(bytes).digest("hex") };
+  const quality = { score: 92, composition: 100, lighting: 91, materials: 97, proportions: 80 };
+  const referenceMatch = { score: 60, silhouette: 40, color: 80, proportions: 80, advice: ["secret"] };
+  outputs["review.json"] = JSON.stringify({ ...metrics, quality, referenceMatch, clipped: false });
+  const result = await run({}, { reference }, [grant]);
+  assert.equal(requests[0].inspection, true);
+  assert.equal(result.reviewMetrics.quality.proportionBasis, "reference");
+  assert.equal(result.reviewMetrics.referenceMatch.score, 60);
+  assert.match(result.reviewMetrics.referenceMatch.advice[0], /outline/u);
+  assert.doesNotMatch(JSON.stringify(result), /secret|source\.png/u);
+  outputs["review.json"] = JSON.stringify({ ...metrics, quality, referenceMatch: { unavailable: "reference" } });
+  const unavailable = await run({}, { reference }, [grant]);
+  assert.match(unavailable.reviewMetrics.referenceMatch.advice[0], /margin/u);
+  assert.equal(unavailable.reviewMetrics.quality.proportionBasis, "orthographic");
 });
 
 test("placement checks pass only bounded, ordered gap coordinates", async t => {

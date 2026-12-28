@@ -26,9 +26,53 @@ const explanations = {
   THREE_D_PAYMENT_UNCERTAIN: "A paid request may have been submitted. Check fal history before any new request. Do not retry automatically.",
   THREE_D_PAID_ASSET_UNAVAILABLE: "fal returned a result but the asset could not be saved. Recover it from fal history. Do not pay again.",
 };
+
+// Only declared field paths and authored advice belong in rejected-call receipts.
+// In particular, even an unexpected field name can contain the caller's private data.
+function correctionAction({ path, rule }) {
+  if (rule.startsWith("allows only ") && /\.partEdits\[\d+\]$/u.test(path))
+    return "A part edit requires an existing ID and changed fields. To change shape, replace the complete objects list.";
+  if (rule.startsWith("allows only ")) return "Remove unlisted fields from this object. Keep only the keys in the message.";
+  if (rule === "is not supported for this shape") return "Remove this modifier or choose a shape that supports it. To change a shape, replace objects instead of using partEdits.";
+  if (rule === "must use unique part IDs") return "Give each part a distinct ID, then update its bindings, shape keys and physics references together.";
+  if (rule === "must use each shared edge twice in opposite directions") return "Check for a third face on the edge. Otherwise reverse the face winding by swapping two indices, then recheck neighboring faces.";
+  if (rule === "must not repeat a triangle") return "Remove the duplicate face. Changing its vertex order still describes the same triangle.";
+  if (rule === "must have nonzero area") return "Choose three distinct, non-collinear vertices. Remove the face if it duplicates a line.";
+  if (rule === "must choose either objects or partEdits") return "Keep partEdits for existing parts, or submit the complete objects list for additions, removals or new shapes.";
+  if (rule === "must choose either a procedural pattern or baseMap") return "Remove pattern to keep the assigned texture, or remove baseMap to keep the procedural surface.";
+  if (rule === "must not form a cycle") return "Remove the parent from the root bone. Follow each parent chain back to that root.";
+  if (rule === "must keep the editable scene within 112 KiB for a later scene_create")
+    return "Reduce the full draft. Replace repeated parts with an array or describe a dense mesh with fewer loft rings.";
+  if (rule === "supports one reconstructed subject per scene") return "Keep a single imageModel in this scene and reconstruct additional subjects in separate drafts.";
+  if (rule === "needs shape imageModel and an assigned image, without modifiers, color or finish") return "Set shape to imageModel. Keep position and the assigned imageModel reference, and remove material and geometry modifiers.";
+  const field = path.replace(/\[\d+\]/gu, "").split(".").at(-1);
+  switch (field) {
+    case "shape": return path.includes(".cutouts") ? "Use a box, cylinder or sphere for the volume to subtract."
+      : "Select a listed primitive, loft for a ring profile, sweep for a curved tube, or mesh for indexed faces.";
+    case "position": return "Supply the center as [x, y, z]. Z points up. For an upright box on the floor, set z to half its height.";
+    case "size": return "Use three positive full dimensions [width, depth, height]. Double radii to get diameters.";
+    case "bevel": return "Set bevel to 0 to remove it. For a box, cone or cylinder without cuts, use at most one quarter of the shortest dimension.";
+    case "color": case "accent": case "background": case "ground": return "Use a six-digit RGB hex color such as #3399CC.";
+    case "sections": return "Use [z, xRadius, yRadius, xOffset, yOffset] rings. Merge duplicate heights, sort by increasing z and keep both radii positive.";
+    case "path": return "Use [x, y, z, radius] rows with positive radii. Remove repeated positions and use an offset bend instead of reversing in place.";
+    case "triangles": return "Give each face three zero-based indices into vertices. After removing a vertex, remap all affected indices.";
+    case "vertices": return "Use distinct XYZ points spanning all three axes. Remove unused points and renumber their triangle indices.";
+    case "partEdits": return "Use each current part ID once. Read scene_get with includePartIds:true and keep the current revision.";
+    case "partId": return "Use an exact ID from the object's id field. For edits, read scene_get with includePartIds:true.";
+    case "assetId": case "reference": case "imageModel": return "Use scene_get without arguments and copy an assigned image's exact assetId and revision from sceneInputs.";
+    case "constraints": return "Connect two different body IDs once. At least one must be dynamic. Set pivot in world coordinates.";
+    case "collider": return "Omit collider for automatic selection, or use convexHull when the dimensions differ.";
+    case "parent": case "bone": case "bones": return "Check the rig's bone IDs. Each parent, binding and bone track must refer to an existing bone.";
+    case "wave": return "Use wave without rotations and allow at least four frames per cycle.";
+  }
+}
+
 function errorFor(error, fallback = "THREE_D_RENDER_FAILED") {
   // Avoid exposing paths, external response text or tool arguments through job receipts.
-  if (error instanceof SceneInputError) return { code: error.message, message: error.hint };
+  if (error instanceof SceneInputError) {
+    const action = correctionAction(error);
+    return { code: error.message, message: error.hint, ...(action && { correction: { field: error.path, action } }) };
+  }
   const code = /^THREE_D_[A-Z0-9_]{1,55}$/u.test(error?.message) ? error.message : fallback;
   return { code, message: explanations[code] ?? (/DOWNLOAD|DIGEST|INTEGRITY|INSTALL|CACHE/u.test(code)
     ? "A local engine could not be installed or verified. Check disk space and network access."
@@ -56,6 +100,60 @@ function reviewFixes(metrics, draft, revision) {
     }
   }
   if (Object.keys(fixes).length) return fixes;
+}
+
+// Offer a translation only when the measured split agrees with the recipe's
+// centered, axis-aligned bounds. Overlapping projections cannot prove contact.
+function separatedGroup(parts, axis, [low, high]) {
+  const left = [], right = [], moving = new Set();
+  const tolerance = 1e-5; // Blender stores positions as floats.
+  for (const part of parts) {
+    if (part.rotation.some(Boolean) || part.subdivision || part.cutouts || part.relief || part.array || part.imageModel) return;
+    const center = part.position[axis], half = part.size[axis] / 2;
+    if (center + half <= low + tolerance) {
+      if (Math.abs(center + half - low) <= tolerance) left.push(part);
+    } else if (center - half >= high - tolerance) {
+      moving.add(part.id);
+      if (Math.abs(center - half - high) <= tolerance) right.push(part);
+    } else return;
+  }
+  // A diagonal offset may indicate separate props. Look for facing surfaces
+  // whose projections overlap on both other axes before proposing an edit.
+  if (left.some(a => right.some(b => a.position.every((n, i) =>
+    i === axis || Math.abs(n - b.position[i]) < (a.size[i] + b.size[i]) / 2)))) return moving;
+}
+
+// Contact is an artistic decision. Return explicit scene_update arguments
+// separately from reviewFixes so even refine:true never closes a gap.
+function placementSuggestion(metrics, draft) {
+  const { scene, sceneId, revision } = draft;
+  const { groundGap = 0, partGaps = {} } = metrics;
+  const axes = Object.keys(partGaps);
+  if ((!groundGap && !axes.length) || axes.length > 1 || metrics.clipped || metrics.belowGround ||
+      scene.physics || scene.bones?.length || scene.shapeKeys?.length || scene.clips?.length) return;
+  const axis = ["x", "y", "z"].indexOf(axes[0]);
+  const gap = partGaps[axes[0]];
+  const moving = gap && separatedGroup(scene.objects, axis, gap);
+  if (gap && !moving) return;
+  const partEdits = [];
+  for (const part of scene.objects) {
+    const shift = moving?.has(part.id);
+    if (!groundGap && !shift) continue;
+    const position = [...part.position];
+    if (shift) position[axis] -= gap[1] - gap[0];
+    position[2] -= groundGap;
+    partEdits.push({ id: part.id, position });
+  }
+  const suggestion = { sceneId, revision, changes: { partEdits } };
+  // A valid draft can still exceed the position or recipe byte budget after
+  // translation. Suppress only an invalid suggestion, keeping the inspection.
+  try {
+    validateInput(sceneTools.find(tool => tool.name === "scene_update").inputSchema, suggestion);
+    normalizeScene(reviseRecipe(draft, suggestion.changes));
+    return suggestion;
+  } catch (error) {
+    if (!(error instanceof SceneInputError)) throw error;
+  }
 }
 
 const localRender = async (...args) => (await import("./render.mjs")).renderScene(...args);
@@ -144,6 +242,9 @@ export function createSceneTools(options, render = localRender, requestAsset = c
       if (review) {
         job.previewJpeg = previewJpeg;
         job.reviewMetrics = reviewMetrics;
+        const current = drafts.get(status.sceneId);
+        if (reviewMetrics && current?.revision === status.revision)
+          job.placementSuggestion = placementSuggestion(reviewMetrics, current);
       }
       if (performanceReport) status.performanceReport = performanceReport;
       progress("saved");
@@ -179,9 +280,19 @@ export function createSceneTools(options, render = localRender, requestAsset = c
           if (job.previewJpeg) receipt.previewJpeg = job.previewJpeg;
           if (job.reviewMetrics) {
             receipt.reviewMetrics = structuredClone(job.reviewMetrics);
-            if (job.reviewMetrics.partGaps || job.reviewMetrics.groundGap)
-              receipt.placementCheck = "Check intended contact. partGaps lists the widest empty interval per axis in pose one. groundGap measures clearance above the floor. For an assembled object, fix unintended gaps with scene_update and inspect again. Positions are centers, Z is up.";
-            const corrections = reviewFixes(job.reviewMetrics, drafts.get(receipt.sceneId), receipt.revision);
+            const current = drafts.get(receipt.sceneId);
+            if (job.reviewMetrics.partGaps || job.reviewMetrics.groundGap) {
+              receipt.placementCheck = "partGaps lists the widest empty interval per axis in pose one. groundGap measures clearance above the floor. Confirm which gaps are intentional.";
+              if (job.placementSuggestion && current?.revision === receipt.revision) {
+                receipt.placementSuggestion = structuredClone(job.placementSuggestion);
+                if (job.reviewMetrics.partGaps) receipt.placementCheck += " The suggestion moves the group on the positive side of the split toward the other group.";
+                if (job.reviewMetrics.groundGap) receipt.placementCheck += " The suggestion lowers the assembly to the floor.";
+                receipt.placementCheck += " Only if contact is intended, pass placementSuggestion to scene_update and inspect again.";
+              } else {
+                receipt.placementCheck += " For an unintended gap, check the current draft and use scene_update to adjust the support or part centers, then inspect again. Z is up.";
+              }
+            }
+            const corrections = reviewFixes(job.reviewMetrics, current, receipt.revision);
             if (corrections) receipt.recommendedChanges = corrections;
           }
         }

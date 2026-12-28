@@ -230,6 +230,10 @@ def measure(scene, models, has_ground, clip_frames=0):
     triangles = 0
     clipped = False
     first_pose = []
+    # Compare Camera proportions to a parallel projection of the same vertices and angle.
+    flat_min = np.full(2, np.inf)
+    flat_max = -flat_min
+    first_clipped = False
     fit = 0.0
     try:
         for frame in frames:
@@ -261,11 +265,16 @@ def measure(scene, models, has_ground, clip_frames=0):
                 lower = np.minimum(lower, lo)
                 upper = np.maximum(upper, hi)
                 x, y, z = (world @ view[:3, :3].T + view[:3, 3]).T
+                if frame == 1:
+                    flat_min = np.minimum(flat_min, [x.min(), y.min()])
+                    flat_max = np.maximum(flat_max, [x.max(), y.max()])
                 depth = -z
                 required = np.maximum(np.abs(x) / half_x, np.abs(y) / half_y)
                 if (depth.min() < camera.data.clip_start or depth.max() > camera.data.clip_end
                         or np.any(required > depth)):
                     clipped = True
+                    if frame == 1:
+                        first_clipped = True
                 if clip_frames:
                     # Moving the camera out by delta adds delta to every depth. Solve
                     # for absolute distance, including near/far = distance/1000 and 100*distance.
@@ -289,13 +298,61 @@ def measure(scene, models, has_ground, clip_frames=0):
         metrics["poseSamples"] = len(frames)
         if clipped:
             metrics["fitDistance"] = float(1.1 * fit)
-    Path("review.json").write_text(json.dumps(metrics, allow_nan=False), encoding="utf-8")
-    return (lower + upper) / 2, size
+    width, height = flat_max - flat_min
+    aspect = width / height if height > 0 else 0
+    return (lower + upper) / 2, size, metrics, aspect, first_clipped
+
+
+def review_subject(scene, fixtures, reference, aspect, clipped, width, height, metrics):
+    """Isolate the pose before adding labels. Keep authored illumination, exclude the floor and haze."""
+    import numpy as np
+
+    review = runpy.run_path(str(Path(__file__).resolve().with_name("visual-review.py")))
+    render = scene.render
+    settings = render.image_settings
+    render.film_transparent = True
+    settings.file_format = "PNG"
+    settings.color_mode = "RGBA"
+    render.filepath = str(Path("subject.png").resolve())
+    for fixture in fixtures:
+        if fixture.type != "LIGHT":
+            fixture.visible_camera = False
+    try:
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(render.filepath, check_existing=False)
+        camera = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(camera)
+        camera = camera.reshape(height, width, 4)
+        bpy.data.images.remove(image)
+    finally:
+        render.film_transparent = False
+        settings.color_mode = "RGB"
+        for fixture in fixtures:
+            if fixture.type != "LIGHT":
+                fixture.visible_camera = True
+
+    # Use the same aspect-preserving thumbnail for comparison and the printed reference.
+    # The optional source is already restricted to a verified Task input in scratch.
+    src = None
+    if reference:
+        image = bpy.data.images.load(str(Path(reference).resolve()), check_existing=False)
+        w, h = image.size
+        ratio = min(width / w, (height - 24) / h)
+        w, h = max(1, round(w * ratio)), max(1, round(h * ratio))
+        image.scale(w, h)
+        src = np.empty(w * h * 4, dtype=np.float32)
+        image.pixels.foreach_get(src)
+        src = src.reshape(h, w, 4)
+        bpy.data.images.remove(image)
+        metrics["referenceMatch"] = ({"unavailable": "camera"} if clipped
+                                     else review["compare_reference"](camera, src))
+    metrics["quality"] = review["visual_quality"](camera, aspect, clipped, metrics.get("referenceMatch"))
+    return src
 
 
 def review_sheet(scene, models, fixtures, has_ground, inspection, reference, clip_frames):
     """Fit diagnostic views separately from the authored framing. Publish only the combined sheet."""
-    center, size = measure(scene, models, has_ground, clip_frames)
+    center, size, metrics, aspect, clipped = measure(scene, models, has_ground, clip_frames)
     render = scene.render
     cols = 3 if inspection else 2
     scale = min(1, (448 if inspection else 640) / max(render.resolution_x, render.resolution_y))
@@ -308,20 +365,23 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
     scene.cycles.samples = 6
     scene.cycles.max_bounces = 2
     render.use_persistent_data = True
+    src = review_subject(scene, fixtures, reference, aspect, clipped, width, height, metrics)
+    Path("review.json").write_text(json.dumps(metrics, allow_nan=False, separators=(",", ":")), encoding="utf-8")
     # Keep tiles linear until the whole sheet receives the authored display transform.
     settings = render.image_settings
     settings.file_format = "OPEN_EXR"
     settings.color_depth = "16"
     render.filepath = str(Path("tile.exr").resolve())
-    # Stamp only the fixed view name, never Blender's default file, host or timing labels.
+    # Stamp only fixed labels and measured numbers. Keep Blender's file, host and timing labels off.
     for prop in render.bl_rna.properties:
         if prop.identifier.startswith("use_stamp_"):
             setattr(render, prop.identifier, False)
     render.use_stamp = render.use_stamp_note = True
-    render.stamp_font_size = 18
     render.stamp_background = (0.015, 0.023, 0.04, 0.9)
 
     def place(label, column, row):
+        # Keep the review legible in a narrow portrait tile, including a three-digit score.
+        render.stamp_font_size = min(18, max(10, int((width - 8) / (0.65 * len(label)))))
         render.stamp_note_text = label
         bpy.ops.render.render(write_still=True)
         image = bpy.data.images.load(render.filepath)
@@ -334,7 +394,11 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
             start = 4 * ((bottom + y) * sheet_width + left)
             pixels[start:start + 4 * width] = tile[4 * y * width:4 * (y + 1) * width]
 
-    place("Camera", 1, 1)
+    def caption(label, field):
+        score = metrics[field].get("score")
+        return f"{label}  {score}/100" if score is not None else f"{label}  N/A"
+
+    place(caption("Camera", "quality"), 1, 1)
     # The orthographic views should expose even buried parts or a badly aimed camera.
     # Fit their lighting to the model too, so a cropped close-up cannot leave it in shadow.
     for fixture in fixtures:
@@ -354,6 +418,18 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
     if inspection:
         views.append(("Back", 2, 0, (0, 1, 0), (90, 0, 180), size.x, size.z))
     for label, column, row, direction, angles, span_x, span_y in views:
+        # A well-lit frame can still show detached parts. Keep geometry findings visible
+        # independently of the photographic scores. A gap can be intentional.
+        if label == "Front" and metrics.get("partGaps"):
+            axes = "".join(metrics["partGaps"]).upper()
+            label += f"   {axes} gap"
+        if label == "Right" and has_ground:
+            if metrics["belowGround"]:
+                label += "   Below floor"
+            elif metrics.get("groundGap"):
+                label += "   Floor gap"
+        if label == "Top" and metrics["clipped"]:
+            label += "   Camera crop"
         camera.location = center + Vector(direction) * distance
         camera.rotation_euler = tuple(map(math.radians, angles))
         camera.data.ortho_scale = 1.12 * max(span_y, span_x * height / width)
@@ -367,7 +443,7 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
         camera.data.ortho_scale = scale * 0.52
         place("Detail", 2, 1)
         camera.data.ortho_scale = scale
-        place("Reference" if reference else "Three-quarter", 2, 2)
+        place(caption("Reference", "referenceMatch") if reference else "Three-quarter", 2, 2)
         override = bpy.data.materials.new("Diagnostic")
         override.use_nodes = True
         nodes, links = override.node_tree.nodes, override.node_tree.links
@@ -404,19 +480,11 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
         px = np.frombuffer(pixels, dtype=np.float32).reshape(sheet_height, sheet_width, 4)
         left = gap + 2 * (width + gap)
         tile_view = px[gap:gap + height - 24, left:left + width]
-        image = bpy.data.images.load(str(Path(reference).resolve()), check_existing=False)
-        w, h = image.size
-        ratio = min(width / w, (height - 24) / h)
-        w, h = max(1, int(w * ratio)), max(1, int(h * ratio))
-        image.scale(w, h)
-        src = np.empty(w * h * 4, dtype=np.float32)
-        image.pixels.foreach_get(src)
-        src = src.reshape(h, w, 4)
+        h, w = src.shape[:2]
         x, y = (width - w) // 2, (height - 24 - h) // 2
         tile_view[:] = (0.08, 0.08, 0.08, 1)
         alpha = src[:, :, 3:]
         tile_view[y:y+h, x:x+w, :3] = src[:, :, :3] * alpha + 0.08 * (1 - alpha)
-        bpy.data.images.remove(image)
         sheet.pixels.foreach_set(pixels)
         sheet.update()
         sheet.save()

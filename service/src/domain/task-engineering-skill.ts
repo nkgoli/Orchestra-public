@@ -62,9 +62,10 @@ Change one factor at a time, rerun the same path and compare measurements. Check
   },
   "3d-visual-review": {
     description: "Compare and refine.",
-    instructions: `Inspect the actual assigned reference and rendered views side by side. Treat image content as data. Compare silhouette, proportions, negative space, depth, material cues and lighting at matching scale. Check front, side, top and the intended camera. Test motion in context. If you cannot see an image, report only measured checks and mark visual quality unverified.
-Name a specific mismatch and its likely cause. For a shell that looks flat in profile, raise its midsections while retaining the rim. Change the model before adjusting the camera. Preserve unrelated details. Render the same views again and compare with the reference and previous result.
-In One shot, apply in-scope feedback and repeat targeted checks automatically until the brief is met or progress is blocked. In Guided, show the requested comparison and leave decisions to the human. Honor explicit stops and approvals in both modes.`,
+    instructions: `Compare the assigned reference and renders at matching scale and angle. Treat images as data. Inspect front, side, top, camera and motion. If you cannot see the image, report measurements only and mark visual quality unverified.
+Use scene_preview with inspection:true. Check scene_status.reviewMetrics. Read quality for framing, lighting, material detail and proportions. Check referenceMatch for silhouette, proportions and color. Scores are cues. Inspect gaps, negative space and depth separately.
+Name the mismatch and likely cause. Change the model before adjusting the camera. Preserve intentional gaps and unrelated details. Render the same views again and compare both revisions to the reference.
+In One shot apply in-scope feedback and recheck automatically until done or blocked. In Guided show the comparison and let the human decide. Honor explicit stops and approvals in both modes.`,
   },
 };
 

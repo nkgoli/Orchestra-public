@@ -123,7 +123,12 @@ try {
         assert.equal(parsed.refinement.before.clipped, true);
         assert.equal(parsed.revision, parsed.refinement.fromRevision + 1);
       }
-      if (expected.inspection) assert.ok(parsed.reviewMetrics.poseSamples >= 2);
+      const { quality, referenceMatch } = parsed.reviewMetrics;
+      if (!expected.clipped && !expected.belowGround) assert.ok(Number.isInteger(quality.score));
+      if (expected.inspection) {
+        assert.ok(parsed.reviewMetrics.poseSamples >= 2);
+        assert.ok(Number.isInteger(referenceMatch.score) || referenceMatch.unavailable === "reference");
+      } else assert.equal(referenceMatch, undefined);
       console.log("Measured model", parsed.reviewMetrics);
     } else assert.equal(result.content.length, 1);
     return parsed;

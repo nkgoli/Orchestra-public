@@ -227,8 +227,48 @@ async function game(exe, dir, view, signal) {
   if (await readFile(join(path, "checked"), "utf8").catch(() => "") !== "ok") fail("THREE_D_GODOT_CHECK_FAILED");
 }
 
+// Keep renderer output data-only. Reconstruct feedback from known checks, never copy free text
+// from a scratch file. Missing measurements are different from a measured zero.
+function readScores(value, fields, allowReference = false) {
+  if (!value || typeof value !== "object") return;
+  if (value.unavailable === "camera" || (allowReference && value.unavailable === "reference")) {
+    return { unavailable: value.unavailable, advice: [value.unavailable === "reference"
+      ? "Use an assigned image of one subject with a clear margin on a plain or transparent background."
+      : "Frame the complete subject with a clear margin and enough visible detail, then inspect again."] };
+  }
+  if (fields.every(field => Number.isInteger(value[field]) && value[field] >= 0 && value[field] <= 100))
+    return Object.fromEntries(fields.map(field => [field, value[field]]));
+}
+
+// Scores guide the next inspection. Deliberate framing, lighting and stylization take precedence.
+function readVisualReview(result, metrics, hasReference) {
+  const match = hasReference && readScores(metrics.referenceMatch, ["score", "silhouette", "proportions", "color"], true);
+  if (match) {
+    result.referenceMatch = match;
+    if (!match.unavailable) {
+      const advice = [];
+      if (match.silhouette < 70) advice.push("Match the viewing angle first. Then compare the outline, gaps and landmarks before reshaping parts.");
+      if (match.proportions < 80) advice.push("Compare width against height and adjust the stretched or compressed parts.");
+      if (match.color < 75) advice.push("Compare the lit palette with the reference. Check light tint before editing surface colors.");
+      if (advice.length) match.advice = advice;
+    }
+  }
+  const quality = readScores(metrics.quality, ["score", "composition", "lighting", "materials", "proportions"]);
+  if (!quality) return;
+  result.quality = quality;
+  if (quality.unavailable) return;
+  quality.proportionBasis = match && !match.unavailable ? "reference" : "orthographic";
+  const advice = [];
+  if (quality.composition < 70) advice.push("Check Camera framing. Adjust target and distance to give the subject room without losing detail.");
+  if (quality.lighting < 75) advice.push("Inspect shadows and highlights. Adjust environment intensity and light direction to recover tonal detail.");
+  if (quality.materials < 60) advice.push("Inspect the finish at viewing size. Check roughness, texture scale and light direction if surfaces look flat.");
+  if (quality.proportionBasis === "orthographic" && quality.proportions < 80)
+    advice.push("Check perspective against the straight-on views. For lens distortion, step back and narrow the field of view.");
+  if (advice.length) quality.advice = advice;
+}
+
 // Only forward the engine's measured values and a bounded JPEG, never scratch metadata or paths.
-async function readReview(dir, signal) {
+async function readReview(dir, signal, hasReference) {
   const report = join(dir, "review.json");
   if ((await ordinary(report, true)).size > 1024) fail("THREE_D_OUTPUT_INVALID");
   const source = await readFile(report, { encoding: "utf8", signal });
@@ -244,6 +284,7 @@ async function readReview(dir, signal) {
       !dimensions.every(n => Number.isFinite(n) && n >= 0 && n <= 1000) ||
       typeof belowGround !== "boolean" || typeof clipped !== "boolean") fail("THREE_D_OUTPUT_INVALID");
   const result = { reviewMetrics: { triangles, dimensions, belowGround, clipped } };
+  readVisualReview(result.reviewMetrics, metrics, hasReference);
   // Only numeric world coordinates from the renderer cross the tool boundary.
   if (!belowGround && Number.isFinite(metrics.groundGap) && metrics.groundGap > 0 && metrics.groundGap <= 1000)
     result.reviewMetrics.groundGap = metrics.groundGap;
@@ -283,7 +324,7 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const { ensureEngine, blenderPython } = await import("./dependencies.mjs");
   const engine = name => ensureEngine(name, { ...options, signal, progress });
   const preview = mode === "preview";
-  const sheet = preview && review === true;
+  const sheet = preview && (review === true || inspection === true);
   if (preview) formats = ["png"];
   const images = await resolveImages(scene, options.sceneInputs, sheet, signal);
   const blender = await engine("blender");
@@ -318,7 +359,9 @@ export async function renderScene(options, scene, { signal, progress, mode, form
         await copyFile(join(dir, "field.bin"), join(folder, "field.bin"), constants.COPYFILE_EXCL);
       }
       progress("rendering_blender");
-      const request = JSON.stringify({ recipe: resolved.scene, formats, preview, review: sheet, ...(sheet && inspection && { inspection: true }) });
+      // Direct callers get the same layout as the MCP. A reference occupies the ninth tile.
+      const nineViews = sheet && (inspection || resolved.scene.reference);
+      const request = JSON.stringify({ recipe: resolved.scene, formats, preview, review: sheet, ...(nineViews && { inspection: true }) });
       await writeFile(join(folder, "recipe.json"), request, { signal, flag: "wx" });
       await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
         "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
@@ -326,13 +369,13 @@ export async function renderScene(options, scene, { signal, progress, mode, form
     }
     await draw(dir, images);
     if (sheet) {
-      const original = await readReview(dir, signal);
+      const original = await readReview(dir, signal, Boolean(images.scene.reference));
       const candidate = propose?.(original.reviewMetrics);
       if (candidate) {
         // At most one extra local pass. Publish a correction only if the recheck clears both defects.
         const trial = await mkdtemp(join(dir, "refine-"));
         await draw(trial, await resolveImages(candidate.scene, options.sceneInputs, true, signal));
-        const result = await readReview(trial, signal);
+        const result = await readReview(trial, signal, Boolean(images.scene.reference));
         if (!result.reviewMetrics.clipped && !result.reviewMetrics.belowGround) {
           candidate.checkCurrent();
           progress("saving");

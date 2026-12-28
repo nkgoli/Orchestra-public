@@ -8,6 +8,8 @@ import { buildGeometry } from "./geometry.mjs";
 export class SceneInputError extends Error {
   constructor(path, rule) {
     super("THREE_D_INPUT_INVALID");
+    this.path = path;
+    this.rule = rule;
     this.hint = path + " " + rule + ".";
   }
 }
@@ -80,10 +82,10 @@ export const sceneTools = [
   tool("scene_get", "Omit sceneId to find Task image IDs (sceneInputs), drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable recipe, with includePartIds:true for stable edit IDs. Save in Task Output to keep it across sessions.", object({ sceneId, includePartIds: { type: "boolean" } }, []), true),
   tool("scene_update", "Edit this draft using its current revision. Use changes.partEdits with IDs for individual edits. Replace objects to add, remove or change shape types. Use the returned revision for subsequent calls. Older exports remain intact.",
     object({ sceneId, revision, changes: { ...object({ ...properties, partEdits }, []), minProperties: 1 } })),
-  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 review. Set inspection:true for nine views including rear, wireframe, silhouette, close-up and supplied reference if present. Check reviewMetrics.partGaps (empty intervals per axis at frame one) and groundGap. Fix unintended separation with scene_update before exporting. For automatic framing and floor fixes use refine:true only when the full model should be visible above ground. Runs one extra check if needed. Use the completed scene_status revision for further edits and export.", object({ sceneId, revision, review: { type: "boolean" }, inspection: { type: "boolean" }, refine: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
+  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 review. Set inspection:true for nine views including rear, wireframe, silhouette, close-up and supplied reference if present. Both modes report advisory reviewMetrics.quality for composition, lighting, materials and proportions. With an assigned reference, inspection:true also reports reviewMetrics.referenceMatch comparing silhouette, aspect and color to the Camera pose independent of framing. Use a clear foreground. Check reviewMetrics.partGaps (empty intervals per axis at frame one) and groundGap. Fix unintended separation with scene_update before exporting. For automatic framing and floor fixes use refine:true only when the full model should be visible above ground. Runs one extra check if needed. Use the completed scene_status revision for further edits and export.", object({ sceneId, revision, review: { type: "boolean" }, inspection: { type: "boolean" }, refine: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
   tool("scene_export", "Choose formats for the requested result. Use web for an offline interactive Three.js HTML viewer with the model embedded. Add glb for a reviewable model with editable scene.json and stable part IDs, png for a still, blend for editing, godot for a project or mp4 for an orbit video via FFmpeg. Omitting formats builds all six. Free local engines are verified and cached on demand. Poll scene_status.",
     object({ sceneId, revision, formats: { type: "array", minItems: 1, maxItems: formats.length, uniqueItems: true, items: { type: "string", enum: formats } } }, ["sceneId", "revision"]), false, true),
-  tool("scene_status", "Use the returned jobId to follow setup and rendering. Set waitSeconds to 10 while running. On completion inspect and cite the returned Task Output files. Check scene_get for recent jobs if the receipt was lost.",
+  tool("scene_status", "Use the returned jobId to follow setup and rendering. Set waitSeconds to 10 while running. Inspect review scores and advice against the brief. If contact is intended, placementSuggestion is a complete scene_update request. Recheck after edits. On completion inspect and cite the returned Task Output files. Check scene_get for recent jobs if the receipt was lost.",
     object({ jobId, waitSeconds: { type: "integer", minimum: 0, maximum: 10 } }, ["jobId"]), true),
   tool("scene_cancel", "Cancel local work or dismiss a pending approval. A submitted paid request may still be charged.", object({ jobId })),
   tool("scene_request_asset", "Only for a paid cloud asset explicitly requested by the human. Each Tripo GLB from fal requires fresh native approval and a key in the native prompt. No paid fallback. Use a unique UUID per request. Never send secrets or personal data. Check status instead of repeating a potentially billed request.",
@@ -105,8 +107,9 @@ export function validateInput(schema, value, path = "arguments") {
       validateInput(schema.properties[key], field, path + "." + key);
     }
   } else if (schema.type === "array") {
-    if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) {
-      const count = schema.minItems === schema.maxItems ? "exactly " + schema.minItems : schema.minItems + " to " + schema.maxItems;
+    const minimum = schema.minItems ?? 0;
+    if (!Array.isArray(value) || value.length < minimum || value.length > schema.maxItems) {
+      const count = minimum === schema.maxItems ? "exactly " + minimum : minimum + " to " + schema.maxItems;
       invalid(path, "must be an array with " + count + " entries");
     }
     if (schema.uniqueItems && new Set(value).size !== value.length) invalid(path, "must contain distinct values");
@@ -115,8 +118,12 @@ export function validateInput(schema, value, path = "arguments") {
     if (typeof value !== "boolean") invalid(path, "must be a boolean");
   } else if (schema.type === "string") {
     if (schema.enum && !schema.enum.includes(value)) invalid(path, "must be one of " + schema.enum.join(", "));
-    if (typeof value !== "string" || !value.trim() || [...value].length > schema.maxLength || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value))
-      invalid(path, "must be a nonblank line of plain text up to " + schema.maxLength + " characters");
+    if (typeof value !== "string" || !value.trim() || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value))
+      invalid(path, "must be a nonblank line of plain text");
+    // JSON Schema counts Unicode code points, including astral characters, once each.
+    const length = [...value].length;
+    if (length < (schema.minLength ?? 0)) invalid(path, "must contain at least " + schema.minLength + " characters");
+    if (length > schema.maxLength) invalid(path, "must contain at most " + schema.maxLength + " characters");
     if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) {
       if (path.endsWith(".assetId")) invalid(path, "must identify an assigned image from sceneInputs");
       if (path.endsWith(".id")) invalid(path, "must be a stable part ID using letters, digits, dashes, underscores or dots");

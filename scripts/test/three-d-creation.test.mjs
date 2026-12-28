@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { bundledMcpSettings, MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
 import { createSceneTools } from "../../integrations/acp/browser-runtime/launchers/three-d/tools.mjs";
-import { normalizeScene, sceneTools } from "../../integrations/acp/browser-runtime/launchers/three-d/scene.mjs";
+import { normalizeScene, SceneInputError, sceneTools, validateInput } from "../../integrations/acp/browser-runtime/launchers/three-d/scene.mjs";
 import { requestAsset } from "../../integrations/acp/browser-runtime/launchers/three-d/paid-asset.mjs";
 
 const part = { shape: "sphere", position: [0, 0, 1] };
@@ -34,10 +34,95 @@ test("tool discovery teaches a local render without assuming a paid request or a
   assert.match(byName.scene_create.description, /projectOutput/u);
   assert.match(byName.scene_get.description, /recent jobs/u);
   assert.match(byName.scene_preview.description, /verified Blender/u);
+  assert.match(byName.scene_preview.description, /reviewMetrics\.quality.*reviewMetrics\.referenceMatch/u);
   assert.match(byName.scene_export.description, /web.*offline.*Three\.js/u);
   assert.match(byName.scene_export.description, /scene_status/u);
   assert.match(byName.scene_request_asset.description, /fresh native approval/u);
   assert.equal(byName.scene_request_asset.annotations.openWorldHint, true);
+});
+
+test("all published 3D schemas stay within the constraints enforced by validateInput", () => {
+  // New schema features need a runtime check before the MCP advertises them.
+  const supported = {
+    object: ["properties", "required", "additionalProperties", "minProperties"],
+    array: ["items", "minItems", "maxItems", "uniqueItems"],
+    string: ["minLength", "maxLength", "enum", "pattern"],
+    number: ["minimum", "maximum"],
+    integer: ["minimum", "maximum"],
+    boolean: [],
+  };
+  function check(schema, path) {
+    const { type } = schema;
+    assert.ok(Object.hasOwn(supported, type), path);
+    const keys = ["type", "description", ...supported[type]];
+    assert.deepEqual(Object.keys(schema).filter(key => !keys.includes(key)), [], path);
+    const reject = value => assert.throws(() => validateInput(schema, value), SceneInputError, path);
+    reject(null);
+    if (type === "object") {
+      assert.equal(schema.additionalProperties, false, path);
+      for (const key of schema.required) assert.ok(Object.hasOwn(schema.properties, key), path);
+      for (const [key, field] of Object.entries(schema.properties)) check(field, path + "." + key);
+    } else if (type === "array") {
+      assert.ok(Number.isInteger(schema.maxItems) && schema.maxItems >= (schema.minItems ?? 0), path);
+      // Set-based equality only handles scalars. Nested values would need structural equality.
+      if (schema.uniqueItems) assert.ok(["string", "integer", "number", "boolean"].includes(schema.items.type), path);
+      check(schema.items, path + "[]");
+    } else if (type === "integer" || type === "number") {
+      validateInput(schema, schema.minimum);
+      reject(schema.minimum - 1);
+      if (schema.maximum !== undefined) {
+        validateInput(schema, schema.maximum);
+        reject(schema.maximum + 1);
+      }
+      if (type === "integer") reject(schema.minimum + 0.5);
+    } else if (schema.enum) {
+      for (const value of schema.enum) validateInput(schema, value);
+      reject("unknown-value");
+    }
+  }
+  for (const tool of sceneTools) check(tool.inputSchema, tool.name);
+});
+
+test("each 3D command rejects missing and unexpected fields before dispatch", async () => {
+  const ref = { sceneId: randomUUID(), revision: 1 };
+  const job = { jobId: randomUUID() };
+  const samples = {
+    scene_create: recipe, scene_get: {}, scene_update: { ...ref, changes: { title: "Rename" } },
+    scene_preview: ref, scene_export: { ...ref, formats: ["png"] }, scene_status: job, scene_cancel: job,
+    scene_request_asset: { requestId: randomUUID(), prompt: "Synthetic example" },
+  };
+  const call = createSceneTools({});
+  for (const { name, inputSchema } of sceneTools) {
+    const sample = samples[name];
+    validateInput(inputSchema, sample);
+    const extra = await call(name, { ...sample, privateField: true });
+    assert.equal(extra.code, "THREE_D_INPUT_INVALID", name);
+    assert.doesNotMatch(JSON.stringify(extra), /privateField/u);
+    for (const key of inputSchema.required) {
+      const incomplete = { ...sample };
+      delete incomplete[key];
+      assert.equal((await call(name, incomplete)).code, "THREE_D_INPUT_INVALID", name + "." + key);
+    }
+  }
+  assert.deepEqual((await call("scene_get")).drafts, []);
+});
+
+test("length checks count code points and optional arrays state a zero minimum", () => {
+  const { title, objects } = sceneTools.find(tool => tool.name === "scene_create").inputSchema.properties;
+  const label = { ...title, minLength: 3, maxLength: 4 };
+  const star = "\u{1f31f}";
+  for (const length of [3, 4]) validateInput(label, star.repeat(length));
+  for (const length of [2, 5]) {
+    assert.throws(() => validateInput(label, star.repeat(length), "arguments.title"), error => {
+      assert.equal(error.path, "arguments.title");
+      assert.match(error.rule, length === 2 ? /at least 3/u : /at most 4/u);
+      assert.equal(error.hint, error.path + " " + error.rule + ".");
+      return error instanceof SceneInputError;
+    });
+  }
+  const { cutouts } = objects.items.properties;
+  validateInput(cutouts, []);
+  assert.throws(() => validateInput(cutouts, null), { hint: /0 to 6 entries/u });
 });
 
 test("validation identifies the failing constraint without echoing supplied data or changing a draft", async () => {
