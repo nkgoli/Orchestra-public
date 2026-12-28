@@ -21,6 +21,14 @@ const media: Record<CreativeKind, { test: string; files: RegExp }> = {
   cad: { test: "Inspect dimensions, units and solid geometry in the target viewer or slicer", files: /\.(?:stl|3mf|step|stp|scad|dxf|obj|fcstd)$/iu },
 };
 
+// generate_image returns a workspace-relative path that Design cites directly. Output custody
+// delivers that exact reported file without requiring a second copy under output/.
+const generatedPicture = /^generated-images\/image-[0-9a-f-]{36}\.(?:png|jpg|webp)$/u;
+function outputInstructions(kinds: readonly CreativeKind[]): string {
+  return "List final output/ paths in top-level files too." +
+    (kinds.includes("art") ? " For generate_image pictures, use the returned generated-images/ paths in files and checks." : "");
+}
+
 function assignmentText(task: ManagedWorkTaskContext, extra: readonly string[] = []): string {
   const contract = task.executionContract ?? task.managerTask;
   return [task.outcomeRef, task.managerTask?.summary, ...(contract?.acceptanceCriteria ?? []),
@@ -115,7 +123,7 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
     "Check the exact final version after edits. Never claim unseen or untested work. " +
       (helper ? "Return observations to the owner for the relevant checks." :
         "In notify_completion.checks use each name below with required:true, outcome passed only after testing, details describing what you observed, and files citing the tested files. " +
-        (plan.output ? "List final output/ paths in top-level files too. " : "Cite tested source or evidence in checks even for a commit. ") +
+        (plan.output ? outputInstructions(plan.kinds) + " " : "Cite tested source or evidence in checks even for a commit. ") +
         "Repair failed checks on this Task. Report a blocker if a required check cannot run."),
     checkList(plan.checks),
   ];
@@ -133,6 +141,7 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
   if (!plan) return;
   const bad = new Set(snapshot.filter(f => f.invalidMedia || f.sizeBytes === 0).map(f => f.relativePath));
   const bound = new Set(report?.files.map(f => f.path));
+  const isOutput = (file: string) => file.startsWith("output/") || (plan.kinds.includes("art") && generatedPicture.test(file));
   const missing = plan.checks.filter(check => {
     const rows = report?.checks.filter(item => item.name === check.name) ?? [];
     if (!rows.length || rows.some(row => !row.required || row.outcome !== "passed" || !row.files.length ||
@@ -147,9 +156,10 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     if (!plan.output) return false;
     if (report?.reportOnly || !files.length) return true;
     const accepted = check.files;
-    if (!accepted) return !files.some(file => file.startsWith("output/") && evidence.has(file) &&
+    if (!accepted) return !files.some(file => isOutput(file) && evidence.has(file) &&
       (plan.kinds.length === 0 || plan.kinds.some(kind => media[kind].files.test(file))));
-    const outputs = files.filter(file => file.startsWith("output/") && accepted.test(file));
+    const outputs = files.filter(file => accepted.test(file) &&
+      (file.startsWith("output/") || (check.name === "creative-art" && generatedPicture.test(file))));
     // Artwork or audio can be embedded in a final deck, movie or interactive document.
     if (!outputs.length && plan.kinds.length > 1 && (check.name === "creative-art" || check.name === "creative-audio")) {
       return !files.some(file => file.startsWith("output/") && evidence.has(file) && /\.(?:html?|pptx|odp|mp4|mov|webm|pdf)$/iu.test(file));
@@ -162,7 +172,7 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     ...(bad.size ? ["A cited file is empty or its content does not match its format. Check the files and repair invalid exports."] : []),
     ...(!missing.length ? [] : ["Run or correct these checks on the current result:", checkList(missing)]),
     "Resubmit notify_completion with all applicable checks. Use the exact names, required:true, outcome passed only after testing, specific observed details and checks[].files citing the tested files." +
-      (plan.output ? " Include the reviewed output/ paths in top-level files. A report alone cannot deliver them." : ""),
+      (plan.output ? " " + outputInstructions(plan.kinds) + " A report alone cannot deliver them." : ""),
     "If you cannot verify the result, report the blocker and what remains unverified.",
   ].join("\n");
 }

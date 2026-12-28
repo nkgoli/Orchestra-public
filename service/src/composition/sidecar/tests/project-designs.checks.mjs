@@ -1,6 +1,6 @@
 // ADR-360/UI-175: a design the Agent makes reaches the cockpit and Design mode, the human's save is its next revision without waking the Agent, a subagent reads it and (ADR-389) designs a screen of it through its own bridge but never through the Agent's commands, and the human removes it; a message from Design mode names the design in view (step 2); a phase review keeps the revision its phase was submitted with (step 4). ADR-366: the human and every agent see its screens as drawn images, and agents get links for their own browsers. ADR-389 stage B: its images are the project's own pictures.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCockpitProjection } from "@orchestra/schemas/wire";
@@ -502,7 +502,11 @@ async function verifyDesignPictureFlow() {
             const session = await input.agentBridge.provision({ task: taskContext,
               resolved: { objective: taskContext.outcomeRef, requirements: taskContext.requirementRefs,
                 acceptanceCriteria: taskContext.acceptanceCriteriaRefs, decisionsAndSources: taskContext.decisionAndSourceRefs },
-              agentId: assignment.agentId, attemptId: assignment.attemptId, executorId: assignment.executorId }, { workspaceRoot: workspace });
+              agentId: assignment.agentId, attemptId: assignment.attemptId, executorId: assignment.executorId }, {
+                workspaceRoot: workspace,
+                continuity: { attemptVersion: 1, assignmentGeneration: assignment.fence, leaseId: `lease:${assignment.attemptId}`,
+                  leaseGeneration: assignment.fence, fence: assignment.fence },
+              });
             const revision = "c".repeat(64);
             const artifactRefs = [`artifact:project-output-revision:${revision.slice(0, 32)}`];
             try {
@@ -517,11 +521,16 @@ async function verifyDesignPictureFlow() {
               const picture = `deliverable:${taskContext.workItemId}/${receipt.path}`;
               const filled = await post("/agent/v1/designs/edit", { name: "camp", screen: "home", idempotencyKey: "fill-hero",
                 pictures: [{ slot: "hero", picture, alt: "A canvas tent by a still lake at dusk" }] });
-              // 3. It delivers the picture as the Task's project output.
+              // 3. Inspect the actual generated file and report it under the same path the design references.
+              const bytes = await readFile(join(workspace, receipt.path));
+              assert.deepEqual(bytes, FAKE_GENERATED_PNG);
+              assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1, 1]);
               outputCustody.stage(taskContext.scope.projectId, { revision, files: [receipt.path], root: workspace });
               outputs.set(assignment.attemptId, revision);
               const submitted = await post("/agent/v1/updates", { kind: "submission", summary: "@manager Made the hero picture and filled its slot.",
-                idempotencyKey: `${assignment.attemptId}:submission`, artifactRefs, checkRefs: [] });
+                idempotencyKey: `${assignment.attemptId}:submission`, artifactRefs, checkRefs: [], files: [receipt.path],
+                checks: [{ name: "creative-art", required: true, outcome: "passed", files: [receipt.path],
+                  details: "Verified the 1 × 1 hero PNG dimensions and exact pixel fixture in the Task workspace." }] });
               subagent.resolve({ made: [made.status, receipt], filled: [filled.status, await filled.json()], submitted: [submitted.status, await submitted.json()],
                 picture, taskId: taskContext.workItemId });
             } catch (error) { subagent.reject(error); throw error; }
@@ -593,7 +602,7 @@ async function verifyDesignPictureFlow() {
     assert.deepEqual([seen.made[1].mediaType, seen.made[1].bytes], ["image/png", FAKE_GENERATED_PNG.length]);
     // The slot holds the picture, and no slot is left open.
     assert.deepEqual([seen.filled[0], seen.filled[1].status, seen.filled[1].openSlots], [200, "recorded", []], JSON.stringify(seen.filled[1]));
-    assert.equal(seen.submitted[0], 202, JSON.stringify(seen.submitted[1]));
+    assert.deepEqual([seen.submitted[0], seen.submitted[1].kind], [202, "submission"], JSON.stringify(seen.submitted[1]));
 
     // Once the Task delivers, the human reads the picture as a deliverable, and Design mode draws the screen with its bytes.
     const media = `${base}/projects/camp/artifacts/media?id=${encodeURIComponent(`deliverable:${seen.taskId}`)}&path=${encodeURIComponent(seen.made[1].path)}`;
