@@ -60,7 +60,9 @@ export default function SceneComposer({ library, layout, change, client, feedbac
   const models = sources.filter(s => s.kind === "model3d"), images = sources.filter(s => s.kind === "image");
   const [index, select] = useState(0), [search, find] = useState("");
   const [note, write] = useState(""), [issue, warn] = useState("");
-  const [pending, wait] = useState(false);
+  const [busy, wait] = useState(false);
+  const [opening, setOpening] = useState<Layout>();
+  const pending = busy || !!opening;
   const [sent, setSent] = useState("");
   const importFile = useRef<HTMLInputElement>(null);
   const dragged = useRef<Source | undefined>(undefined);
@@ -70,7 +72,7 @@ export default function SceneComposer({ library, layout, change, client, feedbac
   const replace = (next: Layout) => { warn(""); change(next); };
   const edit = (patch: Partial<Placement>, target = index) =>
     replace({ ...layout, objects: objects.map((old, i) => i === target ? { ...old, ...patch } : old) });
-  const view = useSceneStage(client, sources, layout, index, select, (i, point) => edit(point, i));
+  const view = useSceneStage(client, sources, opening ?? layout, opening ? 0 : index, select, (i, point) => edit(point, i), !!opening);
   const current = item && view.files?.models.get(item.assetId);
   const ready = !!view.files && !view.error;
   const full = objects.length >= maxInstances;
@@ -102,6 +104,18 @@ export default function SceneComposer({ library, layout, change, client, feedbac
   };
 
   useEffect(() => () => sending.current?.abort(), [client, library, layout]);
+  // Keep the original layout, selection and instructions until the candidate’s first successful draw.
+  useEffect(() => {
+    if (!opening) return;
+    if (sending.current?.signal.aborted) { setOpening(undefined); return; }
+    if (view.error) warn("Couldn’t open this layout. The current layout is unchanged. " + view.error);
+    else if (view.rendered) {
+      replace(opening);
+      select(0);
+      view.scrub(0);
+    } else return;
+    setOpening(undefined);
+  }, [opening, view.error, view.rendered, client, library, layout]);
   const load = async (file: File) => {
     const controller = new AbortController();
     sending.current = controller;
@@ -112,9 +126,8 @@ export default function SceneComposer({ library, layout, change, client, feedbac
       if (controller.signal.aborted) return;
       layoutSources(value, sources);
       if (!value.objects.length) throw new Error();
-      replace(value);
-      select(0);
-      view.scrub(0);
+      warn("");
+      setOpening(value);
     } catch {
       if (!controller.signal.aborted) warn("Choose a 3D Studio layout with approved versions in this project. The current layout is unchanged.");
     } finally { wait(false); }

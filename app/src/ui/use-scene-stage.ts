@@ -18,8 +18,10 @@ function fileCache(client: ArtifactReviewPort) {
   }
   return {
     close() { prune([]); },
-    async load(request: Source[], signal: AbortSignal) {
-      prune(request);
+    prune,
+    async load(request: Source[], signal: AbortSignal, importing: boolean) {
+      // Retain the last good files until the imported scene has actually rendered.
+      if (!importing) prune(request);
       // Acquiring serially bounds transient allocations. Never publish a late decode into a newer scene.
       for (const { pin, file, kind } of request) {
         const key = JSON.stringify(pin), id = pin.assetId;
@@ -47,13 +49,14 @@ function fileCache(client: ArtifactReviewPort) {
 
 /** Preserve the camera and shared models across edits. Abort pending reads on removal, retry, project change or unmount. */
 export function useSceneStage(client: ArtifactReviewPort, sources: Source[], layout: Layout, selected: number,
-  select: (index: number) => void, move: (index: number, position: { x: number; z: number }) => void) {
+  select: (index: number) => void, move: (index: number, position: { x: number; z: number }) => void, importing: boolean) {
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<ReturnType<typeof createSceneStage> | undefined>(undefined);
   const cache = useMemo(() => fileCache(client), [client]);
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{ key: string; files?: SceneFiles; error?: string }>();
-  const [editError, setEditError] = useState("");
+  const [drawn, setDrawn] = useState<{ layout: Layout; error?: string }>();
+  const editError = drawn?.layout === layout ? drawn.error : undefined;
   const [time, seek] = useState(0);
   const [playing, play] = useState(false);
   const picked = useEffectEvent(select);
@@ -80,9 +83,9 @@ export function useSceneStage(client: ArtifactReviewPort, sources: Source[], lay
     setResult(undefined);
     play(false);
     seek(0);
-    setEditError("");
+    setDrawn(undefined);
     if (problem) { cache.close(); return; }
-    void cache.load(request, controller.signal).then(files => {
+    void cache.load(request, controller.signal, importing).then(files => {
       if (controller.signal.aborted) return;
       try {
         stage.current = createSceneStage(target, {
@@ -100,12 +103,18 @@ export function useSceneStage(client: ArtifactReviewPort, sources: Source[], lay
   useEffect(() => {
     if (!files || !stage.current) return;
     try {
-      stage.current.update(layout, files, selected, frameTime());
-      setEditError("");
+      for (const item of layout.objects) {
+        if (item.clip >= 0 && !files.models.get(item.assetId)?.clips[item.clip])
+          throw new Error("A saved animation is unavailable. Choose another clip.");
+      }
+      stage.current.update(layout, files, selected, importing ? 0 : frameTime());
+      if (importing) cache.prune(request);
+      setDrawn({ layout });
     } catch (error) {
       play(false);
       const message = (error as Error).message;
-      setEditError(/^(This scene is too detailed|A saved animation)/u.test(message) ? message : "Unable to draw the scene. Remove the last model.");
+      setDrawn({ layout, error: /^(This scene is too detailed|A saved animation)/u.test(message) ? message :
+        "Unable to draw the scene. Remove the last model." });
     }
   }, [files, layout, selected]);
   useEffect(() => {
@@ -124,6 +133,7 @@ export function useSceneStage(client: ArtifactReviewPort, sources: Source[], lay
   }, [playing, duration]);
   useEffect(() => { if (files && !editError) stage.current?.seek(time); }, [time, files, editError]);
 
-  return { host, stage, files, duration, time, playing, play, error: problem || current?.error || editError,
+  return { host, stage, files, duration, time, playing, play, rendered: !!files && drawn?.layout === layout && !editError,
+    error: problem || current?.error || editError,
     reopen: () => retry(attempt + 1), scrub: (seconds: number) => { play(false); seek(seconds); } };
 }

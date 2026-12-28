@@ -126,9 +126,6 @@ export function createSceneStage(host: HTMLElement, events: Events) {
     if (models.reduce((sum, model) => sum + model.triangles, 0) > 6_000_000 ||
         models.reduce((sum, model) => sum + model.parts.length, 0) > 16384)
       throw new Error("This scene is too detailed. Remove a copy or use a smaller model.");
-    for (const [i, item] of layout.objects.entries()) {
-      if (item.clip >= models[i].clips.length) throw new Error("A saved animation is unavailable. Choose another clip.");
-    }
     const changed = objects.length !== models.length || models.some((model, i) => objects[i]?.model !== model);
     if (changed) drag = undefined;
     while (objects.length > models.length) objects.pop()!.close();

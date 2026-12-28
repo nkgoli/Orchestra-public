@@ -111,18 +111,20 @@ export async function checkAssetViewport() {
     } finally { first.close(); copy.close(); prototype.dispose(); }
   }, { before: [], after: [] });
 
-  await assertUICase("UI-160: scene copies reuse verified bytes, move independently, and stale approval stops Chat", async () => {
+  await assertUICase("UI-160: scene copies survive failed imports with unsaved edits, and stale approval stops Chat", async () => {
     const element = document.createElement("div"), root = createRoot(element);
     const bytes = fixture(), feedback = vi.fn(async (_message: string) => true);
     const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
     const file = { revision: 1, workItemId: "t", submissionId: "s", outputRevision: "f".repeat(64), path: "model.glb", sha256, createdAt: "" };
     const model: ReviewAsset = { id: "helmet", name: "Helmet", kind: "model3d", category: "prop", feedback: [],
       revisions: [file], approvedRevision: 1 };
-    const library = { assets: [model, { ...model, name: "Draft", id: "draft", approvedRevision: undefined, oneShotRevision: 1 }],
+    const other = { ...model, id: "other", name: "Other", revisions: [{ ...file, path: "other.glb" }] };
+    const library = { assets: [model, other, { ...model, name: "Draft", id: "draft", approvedRevision: undefined, oneShotRevision: 1 }],
       candidates: [], version: 1 };
     const client = { file: vi.fn(async () => bytes), decide: vi.fn(), list: vi.fn(async () => library) };
     const close = vi.fn();
-    vi.doMock("../scene-stage.js", () => ({ createSceneStage: () => ({ update: vi.fn(), seek: vi.fn(), close }) }));
+    const update = vi.fn((_layout: Layout) => {});
+    vi.doMock("../scene-stage.js", () => ({ createSceneStage: () => ({ update, seek: vi.fn(), close }) }));
     const button = (name: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(name))!;
     const click = async (name: string) => act(async () => { button(name).click(); await vi.dynamicImportSettled(); });
     try {
@@ -140,6 +142,36 @@ export async function checkAssetViewport() {
         new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true })); });
       expect(client.file).toHaveBeenCalledTimes(1);
       expect(feedback).not.toHaveBeenCalled();
+      const fileInput = element.querySelector<HTMLInputElement>('[aria-label="Open 3D layout"]')!;
+      const original = update.mock.lastCall![0];
+      const open = async (patch: Partial<Placement>) => {
+        const text = JSON.stringify({ ...original, objects: [{ ...original.objects[0], ...patch }] });
+        Object.defineProperty(fileInput, "files", { configurable: true, value: [{ size: text.length, text: async () => text }] });
+        await act(async () => { fileInput.dispatchEvent(new Event("change", { bubbles: true })); });
+        await vi.waitFor(async () => {
+          await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+          expect(element.querySelector(".sc-studio:disabled")).toBeNull();
+          expect(button("Save layout").disabled).toBe(false);
+        });
+      };
+      const unchanged = () => {
+        expect(element.querySelector('[role="alert"]')?.textContent).toContain("current layout is unchanged");
+        expect(update.mock.lastCall![0]).toEqual(original);
+        expect(element.querySelector<HTMLSelectElement>(".ar-form select")?.value).toBe("1");
+      };
+      // Same valid pin, missing embedded clip. No new decode should be necessary.
+      await open({ clip: 99 });
+      unchanged();
+      expect(element.textContent).toContain("saved animation is unavailable");
+      expect(client.file).toHaveBeenCalledTimes(1);
+      client.file.mockResolvedValueOnce(new ArrayBuffer(0));
+      await open({ assetId: other.id });
+      unchanged();
+      expect(client.file).toHaveBeenCalledTimes(2);
+      update.mockImplementationOnce(() => { throw new Error("Render failed"); });
+      await open({ x: 9 });
+      unchanged();
+
       client.list.mockResolvedValueOnce({ ...library, assets: [] });
       await click("Send scene");
       expect(feedback).not.toHaveBeenCalled();
@@ -149,6 +181,10 @@ export async function checkAssetViewport() {
       expect(draft.layout.objects.map((o: Placement) => o.z)).toEqual([0, 1]);
       expect(client.decide).not.toHaveBeenCalled();
       expect(button("Sent to Manager").disabled).toBe(true);
+      await open({ x: 7, assetId: other.id, clip: 0 });
+      expect(element.querySelector('[role="alert"]')).toBeNull();
+      expect(update.mock.lastCall![0].objects).toEqual([{ ...original.objects[0], x: 7, assetId: other.id, clip: 0 }]);
+      expect(feedback).toHaveBeenCalledTimes(1);
       await click("Back to assets");
       expect(close).toHaveBeenCalled();
     } finally { await act(async () => root.unmount()); vi.doUnmock("../scene-stage.js"); }

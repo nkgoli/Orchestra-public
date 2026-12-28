@@ -8,6 +8,20 @@ import { createServer, createConnection } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+// Keep the 16 KiB launch envelope. Only a Task's bounded 3D image list gets extra room.
+// Paths and digests travel over a private, one-use pipe rather than a Windows environment variable.
+const envelopeBytes = 16_384;
+const sceneInputBytes = 256 * 1024;
+function sceneManifest(config) {
+  if (config.id !== "bundled:3d-creation" || !config.hasWorkspaceRoot || config.sceneInputs === undefined) return;
+  if (!Array.isArray(config.sceneInputs) || config.sceneInputs.length > 128)
+    throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  if (!config.sceneInputs.length) return;
+  const json = JSON.stringify(config.sceneInputs);
+  if (Buffer.byteLength(json) > sceneInputBytes) throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  return json;
+}
+
 /** Resolve only packaged manifest commands, start one server and return its private loopback address. */
 export async function launchManagedMcp(config) {
   if (
@@ -18,6 +32,7 @@ export async function launchManagedMcp(config) {
     )
   )
     throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  const images = sceneManifest(config);
   const manifest = JSON.parse(
     await readFile(path.join(config.runtimeRoot, "managed-mcp", "launch-manifest.json"), "utf8"),
   );
@@ -67,8 +82,7 @@ export async function launchManagedMcp(config) {
       ...inherited,
       // Wrappers consume and erase this before upstream tools can spawn children.
       ORCHESTRA_MCP_BEARER_TOKEN: config.bearerToken,
-      ...(config.id === "bundled:3d-creation" && config.hasWorkspaceRoot && config.sceneInputs?.length
-        ? { ORCHESTRA_SCENE_INPUTS: JSON.stringify(config.sceneInputs) } : {}),
+      ...(images ? { ORCHESTRA_SCENE_INPUTS_STDIN: "1" } : {}),
       ...(config.id === "bundled:video-creation" && config.hasWorkspaceRoot && config.videoInputs?.length
         ? { ORCHESTRA_REVIEWED_VIDEO_INPUTS: JSON.stringify(config.videoInputs) } : {}),
       ...Object.fromEntries(
@@ -87,7 +101,7 @@ export async function launchManagedMcp(config) {
         // ADR-481: a browser server runs hidden unless the human chose to show its windows.
         ...(config.showBrowserWindow === true ? [] : (descriptor.hiddenArguments ?? [])),
       ].map(expand),
-      { cwd: config.workspaceRoot, env, windowsHide: true, stdio: ["ignore", "ignore", "ignore"] },
+      { cwd: config.workspaceRoot, env, windowsHide: true, stdio: [images ? "pipe" : "ignore", "ignore", "ignore"] },
     );
     let failed = false;
     child.on("error", () => {
@@ -96,6 +110,10 @@ export async function launchManagedMcp(config) {
     child.on("exit", () => {
       failed = true;
     });
+    if (images) {
+      child.stdin.on("error", () => { failed = true; });
+      child.stdin.end(images);
+    }
     // ADR-327: the service sends its start timeout less five seconds (50 seconds by default).
     const listenTimeoutMs = Number.isSafeInteger(config.listenTimeoutMs) && config.listenTimeoutMs >= 5_000 && config.listenTimeoutMs <= 600_000
       ? config.listenTimeoutMs : 50_000;
@@ -137,10 +155,20 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
   process.stdin.on("data", (chunk) => {
     if (started) return;
     input += chunk;
-    if (Buffer.byteLength(input) > 16_384) process.exit(1);
+    if (Buffer.byteLength(input) > envelopeBytes + sceneInputBytes) process.exit(1);
     if (!input.includes("\n")) return;
     started = true;
-    void launchManagedMcp(JSON.parse(input.slice(0, input.indexOf("\n")))).then(
+    let config;
+    try {
+      config = JSON.parse(input.slice(0, input.indexOf("\n")));
+      if (Buffer.byteLength(input) > envelopeBytes) {
+        const { sceneInputs, ...envelope } = config;
+        if (!sceneInputs || !sceneManifest(config) || Buffer.byteLength(JSON.stringify(envelope) + "\n") > envelopeBytes)
+          process.exit(1);
+      }
+    } catch { process.exit(1); }
+    input = "";
+    void launchManagedMcp(config).then(
       ({ url, child }) => {
         child.once("exit", () => process.exit(1));
         process.stdout.write(JSON.stringify({ url }) + "\n");
