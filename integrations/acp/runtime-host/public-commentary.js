@@ -29,6 +29,8 @@ const MANAGED_SERVERS = new Map([
 const COMMANDS_SERVER_NAME = "commands";
 const COMMANDS_TOOL_NAMES = new Set(["exec_command", "poll_command", "command_log", "kill_command"]);
 const PUBLIC_TOOL_NAME = "publish_progress";
+// These private reads are available only on the assigned subagent's Task bridge.
+const TASK_READ_TOOLS = new Set(["get_current_task_context", "get_related_work"]);
 const NON_PUBLIC_TOOL_NAMES = new Set([
   "mcp_connections", "mcp_tools", "mcp_call",
   "get_project_context", "git_inspect", "task_helpers",
@@ -198,7 +200,7 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
   return {
     /** Remember an admitted call within its session; only explicit progress becomes public text. */
     observe(value, sessionId) {
-      const tool = normalizeOrchestraToolEvent(value) ?? managedCall(value);
+      const tool = normalizeOrchestraToolEvent(value, role) ?? managedCall(value);
       if (!tool) return undefined;
       if (humanSession && !HUMAN_TOOL_NAMES.has(tool.toolName)) return undefined;
       const scopedSessionId = optionalText(sessionId);
@@ -226,8 +228,9 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
       // writable Tasks, including Muse hosts that cannot start native shells.
       if (!humanSession && mcpServers.some(({ name }) => name === COMMANDS_SERVER_NAME) &&
           commandBridgeToolName(toolCall, rawInput)) return { outcome: "allow_once" };
-      if (rawInput && isOrchestraTool(title, rawInput)) {
-        if (humanSession && !HUMAN_TOOL_NAMES.has(orchestraToolName(title, rawInput))) return { outcome: "reject_once" };
+      const orchestraTool = rawInput && orchestraToolName(title, rawInput, role);
+      if (orchestraTool) {
+        if (humanSession && !HUMAN_TOOL_NAMES.has(orchestraTool)) return { outcome: "reject_once" };
         return { outcome: "allow_once" };
       }
       if (humanSession && (rawInput?.server !== undefined || title && /^(?:mcp\.|mcp_|orchestra_)/u.test(title))) {
@@ -238,7 +241,7 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
       if (managed !== undefined && managedEnabled(managed.server)) {
         return { outcome: "allow_once" };
       }
-      const titleOnlyOrchestra = rawInput === undefined ? orchestraToolName(title, {}) : undefined;
+      const titleOnlyOrchestra = rawInput === undefined ? orchestraToolName(title, {}, role) : undefined;
       const titleOnlyManaged = rawInput === undefined ? managedToolIdentity(title, {}) : undefined;
       const partialIdentity = titleOnlyOrchestra !== undefined ? { server: SERVER_NAME, toolName: titleOnlyOrchestra }
         : titleOnlyManaged !== undefined && managedEnabled(titleOnlyManaged.server) ? titleOnlyManaged : undefined;
@@ -291,13 +294,13 @@ function managedToolIdentity(title, rawInput) {
 }
 
 /** Identify the exact Orchestra MCP tools admitted by the headless runtime. */
-export function normalizeOrchestraToolEvent(value) {
+export function normalizeOrchestraToolEvent(value, role) {
   if (!isRecord(value) || value.type !== "tool_call") return undefined;
   const toolCallId = optionalText(value.toolCallId);
   const title = optionalText(value.title);
   const rawInput = isRecord(value.rawInput) ? value.rawInput : undefined;
   const toolName =
-    rawInput === undefined ? undefined : orchestraToolName(title, rawInput);
+    rawInput === undefined ? undefined : orchestraToolName(title, rawInput, role);
   if (!toolCallId || !rawInput || toolName === undefined) {
     return undefined;
   }
@@ -325,16 +328,12 @@ export function normalizeOrchestraToolEvent(value) {
   };
 }
 
-/** Check membership in the exact Orchestra tool allowlist. */
-function isOrchestraTool(title, rawInput) {
-  return orchestraToolName(title, rawInput) !== undefined;
-}
-
 /** Recognize admitted tools by supported MCP title formats or explicit server and tool fields. */
-function orchestraToolName(title, rawInput) {
+function orchestraToolName(title, rawInput, role) {
   if (rawInput.server !== undefined && rawInput.server !== SERVER_NAME) return undefined;
   const titled = title?.match(/^(?:mcp\.orchestra\.|mcp__orchestra__|orchestra_)([A-Za-z0-9_]+)$/u)?.[1];
-  const admitted = name => name === PUBLIC_TOOL_NAME || NON_PUBLIC_TOOL_NAMES.has(name);
+  const admitted = name => name === PUBLIC_TOOL_NAME || NON_PUBLIC_TOOL_NAMES.has(name) ||
+    (role === "consultant" && TASK_READ_TOOLS.has(name));
   if (titled) return admitted(titled) && (rawInput.tool === undefined || rawInput.tool === titled) ? titled : undefined;
   if (title && /^(?:mcp\.|mcp_|orchestra_)/u.test(title)) return undefined;
   return rawInput.server === SERVER_NAME && typeof rawInput.tool === "string" && admitted(rawInput.tool) ? rawInput.tool : undefined;

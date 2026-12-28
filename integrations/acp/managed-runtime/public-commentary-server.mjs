@@ -96,7 +96,7 @@ if (bridgeSession) {
   }, input => liveMcpToolResult("tools", input, mcpOptions));
   if (!readSession && !humanManagerSession) registerTool("mcp_call", {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    description: "Call one tool from mcp_tools using its exact connectionId, revision and name. Saved connections are available without replacing this conversation. Current Task/Manager authority still applies. Calls may have external effects: after an unknown outcome inspect effects instead of blindly repeating the call. Changed or disabled connections require a fresh catalog read.",
+    description: "Call one tool from mcp_tools. Use exactly {connectionId, revision, name, arguments} and the optional component. Use name for the tool name, never tool or server. Nest all tool-specific fields inside arguments. Saved connections are available without replacing this conversation. Current Task/Manager authority still applies. Calls may have external effects: after an unknown outcome inspect effects instead of blindly repeating the call. Changed or disabled connections require a fresh catalog read.",
     inputSchema: { connectionId, component, revision: z.number().int().min(1), name: z.string().min(1).max(256), arguments: z.record(z.string(), z.unknown()) },
   }, (input, extra) => liveMcpToolResult("call", input, { ...mcpOptions, requestId: extra.requestId }));
   registerTool("engineering_guide", {

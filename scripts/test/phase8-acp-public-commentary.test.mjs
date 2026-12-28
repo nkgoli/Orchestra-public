@@ -151,6 +151,30 @@ test("P10MANAGERMCPPERMISSION-01/P10MANAGERREPAIRPERM-01/FR-TOOL-001/NFR-SEC-001
     title: "mcp.mcp_bundled_playwright.browser_snapshot", rawInput: {} } } }, {}), { outcome: "reject_once" });
 });
 
+test("FR-TOOL-001: only assigned subagents can read their Task through the private MCP bridge", async () => {
+  const sessionId = "artist";
+  for (const role of ["consultant", "manager", "reader", undefined]) {
+    const publicCommentary = createPublicCommentaryController({ role });
+    const decide = createAcpPermissionHandler({ publicCommentary, workspaceAccess: "readWrite", checkWorkspace() {},
+      toolPermissions: { request: async () => ({ decision: "deny", reasonCode: "ACP_PERMISSION_PREVIEW_UNAVAILABLE" }) } });
+    for (const tool of ["get_current_task_context", "get_related_work"]) {
+      const name = "mcp__orchestra__" + tool;
+      const call = { type: "tool_call", toolCallId: tool, title: name, name, rawInput: {} };
+      const request = rawInput => ({ sessionId, inferredKind: "execute",
+        raw: { toolCall: { ...call, rawInput }, options: [{ kind: "allow_once" }, { kind: "reject_once" }] } });
+      const expected = { outcome: role === "consultant" ? "allow_once" : "reject_once" };
+      assert.deepEqual(await decide(request({})), expected);
+      assert.deepEqual(await decide(request({ server: "orchestra", tool, arguments: {} })), expected);
+      for (const input of [{ server: "other" }, { tool: "unlisted" }, { additionalPermissions: {} }]) {
+        assert.deepEqual(await decide(request(input)), { outcome: "reject_once" });
+      }
+      assert.equal(publicCommentary.observe(call, sessionId), undefined);
+      const stripped = { sessionId, raw: { _meta: { is_mcp_tool_approval: true }, toolCall: { toolCallId: tool } } };
+      assert.deepEqual(await publicCommentary.decidePermission(stripped), role === "consultant" ? expected : undefined);
+    }
+  }
+});
+
 const PRIVATE_OPERATION_TOOL_NAMES = [
   "memory_search", "memory_fetch", "memory_write", "report_read", "refresh_git_upstream",
   "request_changes", // ADR-291: review corrections are exact server-authorized commands.
