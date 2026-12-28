@@ -9,6 +9,7 @@ import { ProjectRegistryClient } from "../../client/project-registry.js";
 import { ServiceRequestError } from "../../client/service-request-error.js";
 import { ProjectResumeStore } from "../project-resume-store.js";
 import type { HumanChatDraftSource } from "../human-chat-draft.js";
+import { checkFirstStartAgents } from "./first-start-agents.checks.js";
 import { assertUICase, assertUICases } from "../../tests/scenario-case.js";
 
 vi.mock("../LiveProjectCockpit.js", () => ({
@@ -159,7 +160,8 @@ function shell(options: {
   };
 }
 
-it("UI-157/NFR-MNT-001: app-first-run scenario", async () => {
+it("UI-157/NFR-MNT-001/FR-RUNTIME-002: app-first-run scenario", async () => {
+  await checkFirstStartAgents();
   {
     await assertUICases(["legacy", "named", "native"], "UI-105/120: %s project frame precedes native bootstrap and carries only its editable draft forward", async fixture => {
       const store = new ProjectResumeStore(localStorage);

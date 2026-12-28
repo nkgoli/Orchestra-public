@@ -6983,7 +6983,7 @@ it("UI-157/NFR-MNT-001: project-cockpit-journey scenario", async () => {
       expect(landing.textContent).not.toContain("Team setup");
       expect(landing.textContent).not.toContain("Nothing runs until you resume");
       expect(landing.querySelector(".is-primary")?.textContent?.trim()).toBe("New project");
-      // The agents panel has its own actions, checked in first-start-agents.test.tsx.
+      // The agents panel has its own actions, checked in first-start-agents.checks.tsx.
       const actions = [...landing.querySelectorAll(".factory-empty-project__actions button")].map(action => action.textContent?.trim());
       expect(actions).toEqual(seed === "welcome" ? ["New project", "Open folder…", "Import…"] : ["New project", "Import…"]);
       if (seed === "welcome") {

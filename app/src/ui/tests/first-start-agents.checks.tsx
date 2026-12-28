@@ -1,7 +1,7 @@
 /** Checks first start with scripted service observations: found, signed-out and missing agents, download pages, return checks and MCP server names. */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import type { ProviderAccountClientPort } from "../../client/provider-accounts.js";
 import { OwnMcpServersClient, type OwnMcpServerGroup } from "../../client/own-mcp-servers.js";
 import { AGENT_DOWNLOADS } from "../../core/agent-downloads.js";
@@ -56,7 +56,8 @@ const button = (name: string) => [...container.querySelectorAll("button")]
 const list = (name: string) => [...container.querySelectorAll(`ul[aria-label="${name}"] li`)].map((item) => item.textContent);
 const heading = () => container.querySelector("h2")!.textContent;
 
-it("UI-157/FR-RUNTIME-002: first start agents scenario", async () => {
+/** Exercise first-start discovery and setup within the app first-run scenario. */
+export async function checkFirstStartAgents() {
   await assertUICase("no agent: offers every download page and checks again when the person returns", async () => {
     const open = vi.fn(async () => undefined);
     const { client, onOpenSettings } = await render([observed(), observed({ "claude-code-cli": ready })], { agentDownloads: { open } });
@@ -178,4 +179,4 @@ it("UI-157/FR-RUNTIME-002: first start agents scenario", async () => {
     const pages = [...native.matchAll(/"([a-z-]+)" => (?:\{\s*)?Ok\(\s*"(https:[^"]+)"/gu)].map(([, id, url]) => [id, url]);
     expect(pages).toEqual(AGENT_DOWNLOADS.map(({ id, url }) => [id, url]));
   }, fixtures);
-}, 60_000);
+}
