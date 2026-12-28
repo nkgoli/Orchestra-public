@@ -60,6 +60,11 @@ function list(value: unknown, maximum: number): unknown[] {
   if (!Array.isArray(value) || value.length > maximum) throw new Error("TASK_WORK_REPORT_INVALID");
   return value;
 }
+/** Match only the workspace-relative picture names issued by generate_image. Callers still verify bytes and containment. */
+export function isGeneratedPicturePath(path: string): boolean {
+  return /^generated-images\/image-[0-9a-f-]{36}\.(?:png|jpg|webp)$/u.test(path);
+}
+
 /** Normalizes slash direction and rejects absolute or traversing paths; physical containment remains the workspace adapter's responsibility. */
 export function taskReportPath(value: unknown): string {
   const path = text(value, 1_024).replaceAll("\\", "/");

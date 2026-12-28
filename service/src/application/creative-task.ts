@@ -1,5 +1,5 @@
 /** Bind creative guidance and completion evidence to the same Task. No tool, account or publication grants. */
-import { applicableCreativeRequirements, creativeInstructions, creativeKinds, creativeRequirements, type CreativeKind,
+import { applicableCreativeRequirements, creativeInstructions, creativeKinds, creativeRequirements, isGeneratedPicturePath, type CreativeKind,
   type CreativeRequirement, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
 import type { ManagedWorkTaskContext } from "../ports/index.js";
 
@@ -23,7 +23,6 @@ const media: Record<CreativeKind, { test: string; files: RegExp }> = {
 
 // generate_image returns a workspace-relative path that Design cites directly. Output custody
 // delivers that exact reported file without requiring a second copy under output/.
-const generatedPicture = /^generated-images\/image-[0-9a-f-]{36}\.(?:png|jpg|webp)$/u;
 function outputInstructions(kinds: readonly CreativeKind[]): string {
   return "List final output/ paths in top-level files too." +
     (kinds.includes("art") ? " For generate_image pictures, use the returned generated-images/ paths in files and checks." : "");
@@ -141,7 +140,7 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
   if (!plan) return;
   const bad = new Set(snapshot.filter(f => f.invalidMedia || f.sizeBytes === 0).map(f => f.relativePath));
   const bound = new Set(report?.files.map(f => f.path));
-  const isOutput = (file: string) => file.startsWith("output/") || (plan.kinds.includes("art") && generatedPicture.test(file));
+  const isOutput = (file: string) => file.startsWith("output/") || (plan.kinds.includes("art") && isGeneratedPicturePath(file));
   const missing = plan.checks.filter(check => {
     const rows = report?.checks.filter(item => item.name === check.name) ?? [];
     if (!rows.length || rows.some(row => !row.required || row.outcome !== "passed" || !row.files.length ||
@@ -159,7 +158,7 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     if (!accepted) return !files.some(file => isOutput(file) && evidence.has(file) &&
       (plan.kinds.length === 0 || plan.kinds.some(kind => media[kind].files.test(file))));
     const outputs = files.filter(file => accepted.test(file) &&
-      (file.startsWith("output/") || (check.name === "creative-art" && generatedPicture.test(file))));
+      (file.startsWith("output/") || (check.name === "creative-art" && isGeneratedPicturePath(file))));
     // Artwork or audio can be embedded in a final deck, movie or interactive document.
     if (!outputs.length && plan.kinds.length > 1 && (check.name === "creative-art" || check.name === "creative-audio")) {
       return !files.some(file => file.startsWith("output/") && evidence.has(file) && /\.(?:html?|pptx|odp|mp4|mov|webm|pdf)$/iu.test(file));

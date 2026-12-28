@@ -47,6 +47,7 @@ import {
   DEFAULT_ADJUSTABLE_LIMITS,
   limitAmount,
   parseProjectGitUpstreamRefreshCommand,
+  isGeneratedPicturePath,
   taskReportPath,
   type AdjustableLimitsPort,
   projectAgentBillingIdentity,
@@ -872,16 +873,19 @@ export class LocalCodingAgentWorkspacePool {
     }
     const reports = options.reportedFiles;
     if (reports !== undefined && reports.length > 64) throw new Error("PROJECT_OUTPUT_REPORTED_FILES_LIMIT");
-    // A shared output/ directory holds several Tasks' results. Only a nonempty, Output-only
-    // submission names its complete set. Preview and source delivery still need the full tree.
-    const sharedSelection = options.forPreview !== true && reports !== undefined && reports.length > 0 &&
-      reports.every(file => taskReportPath(file.path).startsWith("output/")) && await this.#hasCheckoutSibling(lease);
+    // Generated pictures are named deliverables too. Preview and ordinary source delivery
+    // still need the full tree, including any build output not listed in the report.
+    const named = reports?.map(file => ({ path: taskReportPath(file.path), digest: file.digest }));
+    const sharedSelection = options.forPreview !== true && named !== undefined && named.length > 0 &&
+      named.every(({ path }) => path.startsWith("output/") || isGeneratedPicturePath(path)) && await this.#hasCheckoutSibling(lease);
     let files: readonly CapturedWorkspaceFile[];
     if (sharedSelection) {
-      const expected = new Map(reports.map(file => [taskReportPath(file.path).slice("output/".length), file.digest]));
-      if (expected.size !== reports.length || [...expected.keys()].some(path => path.includes(":"))) {
+      const expected = new Map(named.map(({ path, digest }) => [path.replace(/^output\//u, ""), digest]));
+      if (expected.size !== named.length || [...expected.keys()].some(path => path.includes(":"))) {
         throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
       }
+      const pictures = named.map(file => file.path).filter(isGeneratedPicturePath);
+      if (pictures.length) await stageSharedPictures(lease.path, staging, pictures, expected);
       files = await captureWorkspaceFiles(staging, { selectedPaths: [...expected.keys()] });
       if (files.length !== expected.size) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
       if (files.some(file => sha256(file.bytes) !== expected.get(file.path))) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_CHANGED");
@@ -3300,6 +3304,25 @@ async function visitWorkspaceFiles(
     }
   }
   await visit(root);
+}
+
+/** Stage only the checked pictures for this Task so restart can verify the exact same Output paths. */
+async function stageSharedPictures(workspace: string, staging: string, selectedPaths: string[], expected: ReadonlyMap<string, string>) {
+  const pictures = await captureWorkspaceFiles(workspace, { selectedPaths });
+  if (pictures.length !== selectedPaths.length) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
+  if (pictures.some(file => sha256(file.bytes) !== expected.get(file.path))) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_CHANGED");
+  const directory = join(staging, "generated-images");
+  await mkdir(directory, { recursive: true });
+  const metadata = await lstat(directory);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
+  for (const file of pictures) {
+    const destination = join(staging, file.path);
+    // Repeated submissions may have staged this picture already. The final selection verifies
+    // every digest and rejects links or different bytes without replacing a sibling's file.
+    if (await exists(destination)) continue;
+    const handle = await open(destination, "wx", 0o600);
+    try { await handle.writeFile(file.bytes); await handle.sync(); } finally { await handle.close(); }
+  }
 }
 
 /** Only writable snapshots and explicit static previews need to retain every file in memory. */

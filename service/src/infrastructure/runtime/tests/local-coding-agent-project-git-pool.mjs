@@ -57,6 +57,34 @@ export async function verifySharedOutputSelection() {
     }
     const large = await open(join(output, "model.blend"), "wx");
     try { await large.truncate(64 * 1024 * 1024); } finally { await large.close(); }
+    // Design cites the generated path directly, even alongside another owner's 64 MiB model.
+    const image = await allocate("image", "pond-request");
+    const picture = "generated-images/image-00000000-0000-4000-8000-000000000001.png";
+    const imageRecord = recovery(image);
+    const generated = { path: picture, digest: report(picture, "picture bytes").digest };
+    await mkdir(join(image.path, "generated-images"));
+    await writeFile(join(image.path, picture), "picture bytes");
+    const sealPictures = files => pool.sealOutput(image.assignment.attemptId, { reportedFiles: files });
+    await assert.rejects(sealPictures([{ ...generated, digest: report(picture, "changed").digest }]), /REPORTED_FILE_CHANGED/);
+    await assert.rejects(sealPictures([generated, report(picture, "picture bytes")]), /REPORTED_FILE_INVALID/);
+    const art = await sealPictures([generated]);
+    assert.deepEqual((await pool.submittedOutput(art.revision)).files, [picture]);
+    const sheet = await allocate("sheet", "pond-request");
+    const second = picture.replace("001.png", "002.png");
+    await writeFile(join(image.path, second), "poster");
+    await writeFile(join(output, second), "someone else's file");
+    const poster = { path: second, digest: report(second, "poster").digest };
+    const submitSheet = () => pool.sealOutput(sheet.assignment.attemptId, { reportedFiles: [poster, report("sheet.md", "caption")] });
+    await writeFile(join(output, "sheet.md"), "caption");
+    await assert.rejects(submitSheet(), /REPORTED_FILE_CHANGED/);
+    assert.equal(await readFile(join(output, second), "utf8"), "someone else's file");
+    await writeFile(join(output, second), "poster");
+    const mixed = await submitSheet();
+    assert.deepEqual((await pool.submittedOutput(mixed.revision)).files.sort(), [second, "sheet.md"]);
+    const restored = restart();
+    await restored.restoreRecoveryLease(imageRecord);
+    assert.deepEqual(await restored.requireSealedOutput(image.assignment.attemptId), art);
+
     const seal = options => pool.sealOutput(sound.assignment.attemptId, options);
     for (const options of [{}, { reportedFiles: [] }, { reportedFiles, forPreview: true },
       { reportedFiles: [...reportedFiles, { ...reportedFiles[0], path: "source.js" }] },

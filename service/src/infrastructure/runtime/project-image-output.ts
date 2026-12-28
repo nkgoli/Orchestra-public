@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { GeneratedImage } from "./openrouter-image-client.js";
+import { isGeneratedPicturePath } from "../../domain/index.js";
 import { MAX_CHAT_IMAGE_BYTES } from "../../ports/index.js";
 
 export async function saveGeneratedImage(workspaceRoot: string, image: GeneratedImage,
@@ -35,7 +36,7 @@ export async function readGeneratedImageReceipt(workspaceRoot: string,
   receipt: { readonly path: string; readonly digest: string; readonly bytes: number; readonly mediaType: string },
   maximumBytes = MAX_CHAT_IMAGE_BYTES): Promise<Buffer> {
   const expectedType = receipt.path.endsWith(".png") ? "image/png" : receipt.path.endsWith(".jpg") ? "image/jpeg" : "image/webp";
-  if (!/^generated-images\/image-[0-9a-f-]{36}\.(?:png|jpg|webp)$/u.test(receipt.path) ||
+  if (!isGeneratedPicturePath(receipt.path) ||
       !/^[a-f0-9]{64}$/u.test(receipt.digest) || !Number.isSafeInteger(receipt.bytes) || receipt.bytes < 1 ||
       receipt.bytes > Math.min(MAX_CHAT_IMAGE_BYTES, maximumBytes) || receipt.mediaType !== expectedType) throw new Error("IMAGE_GALLERY_RECEIPT_INVALID");
   const workspace = await realpath(workspaceRoot);
