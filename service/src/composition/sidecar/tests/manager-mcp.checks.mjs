@@ -516,9 +516,11 @@ async function verifyCreationOutput() {
       return response.json();
     };
     const base = "http://127.0.0.1:" + runtime.port, human = { "x-orchestra-session": runtime.sessionToken };
-    const grant = await post(base + "/settings/mcp/bundled:3d-creation/change", { ...human, "idempotency-key": "enable-3d" },
-      { action: "enable", expectedVersion: 0, idempotencyKey: "enable-3d" });
-    assert.equal(grant.bundledServers.find(server => server.id === "bundled:3d-creation").enabled, true);
+    const settings = await fetch(base + "/settings/mcp", { headers: human });
+    assert.equal(settings.status, 200);
+    const initial = await settings.json();
+    assert.equal(initial.version, 0);
+    assert.ok(initial.bundledServers.every(server => server.enabled));
     const agent = id => ({ id, name: id, role: "Designer", color: "#888888", runtimeKind: "codex-cli" });
     const project = new FakeProjectRegistryFactory().project({ id: "creation", team: { manager: agent("lead"), consultants: [agent("writer"), agent("reader")] } });
     await post(base + "/projects", human, { project, expectedVersion: 1, idempotencyKey: "create" }, 201);
@@ -1228,10 +1230,9 @@ async function verifyRemainingManagerFlows() {
                 headers: { authorization: `Bearer ${session.bearerToken}` },
               });
               assert.equal(response.status, 200, `MCP configuration must be readable before project activation finishes: ${await response.clone().text()}`);
-              // Preparation advertises enabled connections only. This project has never opted into video or 3D creation.
+              // Preparation advertises all bundled providers on a fresh install without granting a turn.
               const configuration = await response.json();
-              assert.equal(configuration.connections.some(({ id }) => id === "bundled:video-creation"), false);
-              assert.equal(configuration.connections.some(({ id }) => id === "bundled:3d-creation"), false);
+              assert.equal(configuration.connections.length, 10);
               assert.deepEqual(configuration, {
                 version: 0,
                 connections: bundledMcpSettings().filter(server => server.enabled).map((server) => ({

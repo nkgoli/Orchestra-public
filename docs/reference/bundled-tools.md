@@ -1,6 +1,6 @@
 # Bundled tools
 
-Orchestra ships five MCP servers enabled by default and five optional servers for artwork, audio, video, 3D and Studio creation. They start when an agent needs them and stop with it. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
+Orchestra enables all ten bundled MCP servers by default. Upgrades preserve saved switches. Servers start as needed, and creative tools download rendering dependencies on first use. **Settings → MCP** shows which are enabled, and **Settings → General** lists the installed components and their versions.
 
 | Server | Version | What agents use it for |
 | --- | --- | --- |

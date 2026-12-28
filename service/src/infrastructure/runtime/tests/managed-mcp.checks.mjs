@@ -47,7 +47,7 @@ export async function verifyContract() {
   const authority = { tenantId: "tenant:one", subjectId: "human:one", correlationId: "correlation:one" };
   const initial = await service.load(authority);
   assert.equal(initial.bundledServers.length, 10);
-  assert.deepEqual(initial.bundledServers.filter(server => !server.enabled).map(server => server.id), ["bundled:video-creation", "bundled:3d-creation", "bundled:art-creation", "bundled:audio-creation", "bundled:studio-creation"]);
+  assert.ok(initial.bundledServers.every(server => server.enabled), "all bundled servers start enabled");
   assert.equal(connections.calls.length, 0, "Settings does not start or discover bundled servers");
   const project = new McpProjectBindings(service, authority);
   await project.start("project:one");
@@ -130,7 +130,7 @@ export async function verifyContract() {
   // ADR-475: switches saved before a release added a server use its release default, in release order; the others keep their choice.
   assert.deepEqual(
     bundledMcpSettings([{ id: "bundled:playwright", enabled: false }, { id: "bundled:serena", enabled: true }]).map(({ id, enabled }) => [id, enabled]),
-    [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", false], ["bundled:3d-creation", false], ["bundled:art-creation", false], ["bundled:audio-creation", false], ["bundled:studio-creation", false]],
+    [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", true], ["bundled:3d-creation", true], ["bundled:art-creation", true], ["bundled:audio-creation", true], ["bundled:studio-creation", true]],
   );
   assert.throws(
     () => bundledMcpSettings([{ id: "bundled:serena", enabled: true }, { id: "bundled:serena", enabled: false }]),
@@ -143,18 +143,20 @@ export async function verifyContract() {
   await olderRelease.change({ id: "bundled:playwright", action: "disable", expectedVersion: 0, idempotencyKey: "older", idempotencyFingerprint: "older" }, authority);
   const upgraded = await new McpConnectionService({ ...releaseOptions, bundledServers: bundledMcpSettings() }).load(authority);
   assert.deepEqual([upgraded.version, upgraded.bundledServers.map(({ id, enabled }) => [id, enabled])],
-    [1, [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", false], ["bundled:3d-creation", false], ["bundled:art-creation", false], ["bundled:audio-creation", false], ["bundled:studio-creation", false]]]);
+    [1, [["bundled:windows-mcp", true], ["bundled:serena", true], ["bundled:semgrep", true], ["bundled:playwright", false], ["bundled:chrome-devtools", true], ["bundled:video-creation", true], ["bundled:3d-creation", true], ["bundled:art-creation", true], ["bundled:audio-creation", true], ["bundled:studio-creation", true]]]);
 
-  await assertContractCase("FR-TOOL-001: 3D creation stays off when upgrading with video enabled", async () => {
-    const previous = new McpConnectionService({ ...releaseOptions, events: new FakeEventStore(),
-      bundledServers: bundledMcpSettings().filter(({ id }) => id !== "bundled:3d-creation" && id !== "bundled:art-creation" && id !== "bundled:audio-creation" && id !== "bundled:studio-creation") });
-    const saved = await previous.change({ id: "bundled:video-creation", action: "enable", expectedVersion: 0,
-      idempotencyKey: "video-on", idempotencyFingerprint: "video-on" }, authority);
-    assert.deepEqual(bundledMcpSettings(saved.bundledServers), [...saved.bundledServers,
-      { id: "bundled:3d-creation", name: "3D Creation MCP", enabled: false },
-      { id: "bundled:art-creation", name: "2D Art Creation MCP", enabled: false },
-      { id: "bundled:audio-creation", name: "Audio Creation MCP", enabled: false },
-      { id: "bundled:studio-creation", name: "Studio Creation MCP", enabled: false }]);
+  await assertContractCase("FR-TOOL-001: upgrades enable new creative servers and preserve a saved opt-out", async () => {
+    const options = { ...releaseOptions, events: new FakeEventStore() };
+    const previous = new McpConnectionService({ ...options,
+      bundledServers: bundledMcpSettings().filter(({ id }) => !id.endsWith("-creation") || id === "bundled:video-creation") });
+    const saved = await previous.change({ id: "bundled:video-creation", action: "disable", expectedVersion: 0,
+      idempotencyKey: "video-off", idempotencyFingerprint: "video-off" }, authority);
+    const current = new McpConnectionService({ ...options, bundledServers: bundledMcpSettings() });
+    const restored = await current.load(authority);
+    assert.equal(restored.version, saved.version);
+    assert.deepEqual(restored.bundledServers, bundledMcpSettings(saved.bundledServers));
+    assert.equal(restored.bundledServers.length, 10);
+    assert.deepEqual(restored.bundledServers.filter(server => !server.enabled).map(server => server.id), ["bundled:video-creation"]);
   });
 
   // ADR-481: Playwright's browsers run hidden unless the human shows them; only browser servers carry the switch.

@@ -6,6 +6,24 @@ import { isMcpComponentProvider, mcpError, type McpConfiguration } from "../doma
 import type { McpConnectionPort, McpRequestContext, McpTransportConnection, OperationalDiagnosticsPort } from "../ports/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
 
+/** Count completed built-in jobs only when a status reply carries saved files. Never record tool content. */
+function sceneCompletion(result: Record<string, unknown>): Record<string, number> {
+  const first = Array.isArray(result.content) ? result.content[0] : undefined;
+  if (result.isError || first?.type !== "text" || typeof first.text !== "string") return {};
+  try {
+    const receipt = JSON.parse(first.text);
+    if (receipt?.state !== "completed" || !Array.isArray(receipt.files) || !receipt.files.length ||
+        !Number.isSafeInteger(receipt.revision) || receipt.revision < 1) return {};
+    if (receipt.mode === "export") return { sceneExportComplete: 1, sceneRevision: receipt.revision };
+    if (receipt.mode === "preview" && Array.isArray(receipt.views) && [4, 9].includes(receipt.views.length) &&
+        Number.isSafeInteger(receipt.reviewMetrics?.triangles) && typeof receipt.reviewMetrics?.clipped === "boolean" &&
+        typeof receipt.reviewMetrics?.belowGround === "boolean") {
+      return { sceneReviewViews: receipt.views.length, sceneRevision: receipt.revision };
+    }
+  } catch { /* A non-JSON status has no measurable completion. Preserve the reply. */ }
+  return {};
+}
+
 // Only a failed host launch can be retried. Cancellation and paid operations are excluded.
 const transientLaunchErrors = new Set(["MCP_BUNDLED_START_FAILED", "MCP_BUNDLED_PROCESS_EXITED", "MCP_BUNDLED_START_TIMEOUT"]);
 // Only fixed, local stages can be traced or retried before dispatch. Never log a supplied tool name.
@@ -58,6 +76,7 @@ const threeDCreationGuide = [
   "Check any recommendedChanges from scene_status against the intended framing and floor contact. A close crop or buried part may be deliberate. Apply only suitable corrections as changes in scene_update at the inspected revision. Preview the new revision and check again.",
   'Fix the model if a flattering angle hides bad proportions. Adjust the camera for framing alone. Target specific defects with scene_update at the current revision, e.g. "changes":{"partEdits":[{"id":"handle","color":"#C76B38"}]}. Keep unrelated parts intact. Use the returned revision to recheck the same views. Stop when the brief is met or report remaining gaps.',
   "Read engineering_guide with skill 3d-visual-review for comparisons. Match the subject's landmarks, silhouette and negative space to the reference. In One shot apply feedback, refine and check again automatically within scope. In Guided follow the human's review choices. Honor explicit stops and approvals in either mode.",
+  "Use scene_preview with review:true and inspection:true on the final model. Check the sheet and cite scene_status.reviewMetrics dimensions, triangle count, belowGround, clipped and quality observations in creative-3d. Recheck after edits. Export the inspected revision with scene_export and poll scene_status to completed. Direct Blender checks can supplement these steps. Preserve returned paths.",
   "If the brief requires Blender creation, include blend in scene_export formats. Verify scene.blend in Task Output. A standalone artifact needs no game or web viewer unless requested. Keep editable sources separate from the playable web build.",
   "For game assets or 3D reviews, export glb and png. Submit model.glb, render.png and scene.json together. Direct the human to Design > Assets. For a revision load the supplied scene.json with scene_create, preserve object IDs, address each comment and deliver a new revision. For implementation use only approved models or the exact private One shot files installed for this Task. Keep human review requirements. Do not ask for a re-upload.",
   "Request only needed formats in scene_export. For interactive web work, extend a copy of the exported Three.js viewer. Keep the embedded model, modules and license. Add responsive controls and motion appropriate to the subject.",
@@ -197,7 +216,8 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
           await checkCurrentBinding();
           return invoke(signal);
         }) : await invoke(controller.signal);
-      await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded", result.isError === true);
+      await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded", result.isError === true,
+        toolStage === "liveMcp.scene_status" ? sceneCompletion(result) : {});
       const guide = typeof component === "string" ? creationGuides.get(component) : undefined;
       const includeGuide = builtin && guide && method === "tools/list" && params.cursor === undefined;
       return { ...result, connectionId: id, revision: connection.revision, ...(includeGuide ? { guidance: guide } : {}) };
@@ -205,12 +225,12 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
       await trace("MCP_LIVE_REQUEST_FAILED", "failed");
       throw error;
     }
-    async function trace(code: string, outcome: "succeeded" | "failed", toolError = false) {
+    async function trace(code: string, outcome: "succeeded" | "failed", toolError = false, completion: Record<string, number> = {}) {
       const { workspaceRoot: _workspaceRoot, videoInputs: _videoInputs, sceneInputs: _sceneInputs, ...coordinates } = authority;
       await dependencies.diagnostics?.record({ ...coordinates, correlationId: context.correlationId, severity: outcome === "failed" ? "warning" : "info",
         subsystem: "toolGateway", stage: toolStage ?? "liveMcp", code, outcome, instanceId: id,
         counters: { configurationVersion: configuration.version, connectionRevision: connection.revision,
-          ...(toolStage && { toolErrors: Number(toolError) }) } }).catch(() => undefined);
+          ...(toolStage && { toolErrors: Number(toolError) }), ...completion } }).catch(() => undefined);
     }
   };
   server.get("/agent/v1/mcp/live/:connectionId/tools", async (request, reply) => {

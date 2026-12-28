@@ -12,10 +12,15 @@ const recipe = { title: "A quick lesson", scenes: [title, { kind: "math", title:
 const outputRoot = "granted";
 function identity({ videoId, revision }) { return { videoId, revision }; }
 
-test("video is off on install and upgrade and registered in the verified runtime manifest", async () => {
+test("video defaults on for new and missing settings and is registered in the verified runtime manifest", async () => {
   const id = "bundled:video-creation";
-  for (const saved of [undefined, [{ id: "bundled:serena", enabled: true }], [{ id, enabled: true }]]) {
-    assert.equal(bundledMcpSettings(saved).find(s => s.id === id).enabled, saved?.[0].id === id);
+  for (const [saved, enabled] of [
+    [undefined, true],
+    [[{ id: "bundled:serena", enabled: false }], true],
+    [[{ id, enabled: true }], true],
+    [[{ id, enabled: false }], false],
+  ]) {
+    assert.equal(bundledMcpSettings(saved).find(server => server.id === id).enabled, enabled);
   }
   assert.equal(MCP_COMPONENTS.find(s => s.id === "video-creation").bundledId, id);
   const manifest = JSON.parse(await readFile(new URL("../../app/src-tauri/mcp/launch-manifest.json", import.meta.url)));

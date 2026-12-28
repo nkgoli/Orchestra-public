@@ -6,7 +6,7 @@ import { isMcpComponentProvider, mcpError, type McpConfiguration, type McpConnec
 export function bundledComponentRefusal(configuration: McpConfiguration, id: string) {
   if (MCP_COMPONENTS.some(component => component.bundledId === id && configuration.componentProviders?.[component.id] !== undefined))
     return "MCP_COMPONENT_PROVIDER_CHANGED";
-  // Creation tools can download dependencies. Require a current opt-in before launch and again before dispatch.
+  // Creation tools can download dependencies. Recheck the current switch before launch and again before dispatch.
   if (BUNDLED_MCP_CREATION_SERVERS.includes(id) && !configuration.bundledServers?.some(server => server.id === id && server.enabled))
     return "MCP_COMPONENT_PROVIDER_UNAVAILABLE";
   return undefined;

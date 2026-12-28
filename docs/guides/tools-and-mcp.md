@@ -22,6 +22,10 @@ flowchart LR
 
 ## Bundled tools
 
+All ten bundled servers are enabled by default. Upgrades keep saved switches and provider selections. If a tool was off in an earlier installation, you can turn it on under **Settings → MCP → Component providers**.
+
+Rendering tools download their dependencies on first use. Paid integrations still require separate approval.
+
 | Server | What agents use it for |
 | --- | --- |
 | **Playwright** | Drive a browser: open pages, click, type and take screenshots. |
@@ -29,11 +33,11 @@ flowchart LR
 | **Windows-MCP** | Control the Windows desktop, one agent at a time. |
 | **Serena** | Navigate code by symbol: definitions, references and structure. |
 | **Semgrep** | Scan the project for security and quality issues. |
-| **3D Creation MCP** | [Build local 3D scenes, interactive viewers and orbit videos](#create-a-3d-scene). Off by default. |
-| **2D Art Creation MCP** | [Draw layered illustrations, icons and sprite sheets](#create-artwork-and-sound). Off by default. |
-| **Audio Creation MCP** | [Make effects, music and narration](#create-artwork-and-sound). Off by default. |
-| **Video Creation MCP** | [Create narrated videos and animate approved assets](#create-a-video). Off by default. |
-| **Studio Creation MCP** | [Create lessons, documents, slides, dashboards, workflows and printable models](#create-a-lesson-document-deck-dashboard-workflow-or-printable-model). Off by default. |
+| **3D Creation MCP** | [Build local 3D scenes, interactive viewers and orbit videos](#create-a-3d-scene). |
+| **2D Art Creation MCP** | [Draw layered illustrations, icons and sprite sheets](#create-artwork-and-sound). |
+| **Audio Creation MCP** | [Make effects, music and narration](#create-artwork-and-sound). |
+| **Video Creation MCP** | [Create narrated videos and animate approved assets](#create-a-video). |
+| **Studio Creation MCP** | [Create lessons, documents, slides, dashboards, workflows and printable models](#create-a-lesson-document-deck-dashboard-workflow-or-printable-model). |
 
 On first use or after a runtime update, Orchestra may start a bundled server to discover its tools. On later connections it can list the saved tools without launching the server. A tool call starts the server when needed. Orchestra checks the current project settings before forwarding the call.
 
@@ -53,7 +57,7 @@ Before completion, the owner reports the checks, observations and files tested. 
 
 ## Create artwork and sound
 
-Open **Settings → MCP → Component providers** and turn on **2D Art Creation MCP** or **Audio Creation MCP**. Both start off. Leave the built-in providers selected to render on this PC. The switches apply across projects. An active agent can discover them on its next tool lookup.
+The built-in **2D Art Creation MCP** and **Audio Creation MCP** render on this PC. Their switches apply across projects. An active agent can discover a change on its next tool lookup.
 
 Try this in Chat.
 
@@ -91,7 +95,7 @@ Ask for a local SDXL background. The agent can include an `ai` prompt and seed i
 
 ## Create a lesson, document, deck, dashboard, workflow or printable model
 
-In **Settings → MCP → Component providers**, switch on **Creative studio**. Choose the built-in **Studio Creation MCP** to work locally. It starts off, uses the browser already bundled with Orchestra for PDFs and needs no separate account. As with any Task, your chosen agent provider may charge for its work.
+The built-in **Studio Creation MCP** works locally and uses Orchestra’s bundled browser to create PDFs. It needs no separate account. As with any Task, your chosen agent provider may charge for its work.
 
 Describe the outcome in Chat. You can use these examples without naming a tool. The last column identifies the built-in tool for anyone inspecting the run.
 
@@ -114,10 +118,11 @@ To use the exported file, open it in Task Output and choose **Download**. Open a
 
 ## Create a video
 
-1. In **Settings → MCP → Component providers**, switch on **Video creation**. This applies across projects. Leave the built-in provider selected for local rendering.
-2. In Project Chat, try “Make a 30-second narrated SAT lesson showing why a 20% rise followed by a 20% drop leaves $100 at $96. Show each step and return the video, captions and storyboard.”
-3. Open the **Watch** link in Chat or select **video.mp4** in the Task result. A single movie opens paused in the right panel. For a video bundle, **All files** also lists the storyboard and any caption file. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
-4. [Edit the storyboard in Assets](review-game-assets.md#edit-a-video-storyboard) or ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json** if you asked for a bundle. Each export gets a new folder.
+The built-in **Video Creation MCP** renders on this PC.
+
+1. In Project Chat, try “Make a 30-second narrated SAT lesson showing why a 20% rise followed by a 20% drop leaves $100 at $96. Show each step and return the video, captions and storyboard.”
+2. Open the **Watch** link in Chat or select **video.mp4** in the Task result. A single movie opens paused in the right panel. For a video bundle, **All files** also lists the storyboard and any caption file. The default preview limit is 30 MiB under **Settings → Limits → Output media size**.
+3. [Edit the storyboard in Assets](review-game-assets.md#edit-a-video-storyboard) or ask for a revision, such as “Replace the first scene with a question and keep the math.” Within the same tool session, unchanged scenes can be reused. For a later session, supply the saved **storyboard.json** if you asked for a bundle. Each export gets a new folder.
 
 Enabling the server, listing tools and drafting scenes do not install video engines. First render needs internet access for verified downloads. Allow about 40 MB for silent title cards or up to 304 MB for a narrated lesson with math, plus space for installed tools, working files and exports. It uses Windows x64, the Windows archive utility, the Visual C++ runtime and Orchestra's Chromium. No system Python, HeyGen account or video API key is needed. Your chosen agent provider can still charge for its work.
 
@@ -132,9 +137,10 @@ For agents, use one local Task with `artifactPolicy: "projectOutput"`. Check `mc
 
 ## Create a 3D scene
 
-1. On Windows x64, go to **Settings → MCP → Component providers**, choose **3D Creation MCP (built-in)** for **3D creation** and switch it on. It starts off for both new and existing projects.
-2. Describe the result you want. For example, “Create an interactive 3D harbor at sunset.” The Manager can assign this directly. The owner discovers the selected tools, checks the rendered result and delivers the files. Name a format only if it matters to you.
-3. Open the completed Task's **Output**. Each render has its own folder under `output/three-d/`. Keep the whole `godot` folder together if you copy the project.
+On Windows x64, the built-in **3D Creation MCP** is available by default.
+
+1. Describe the result you want. For example, “Create an interactive 3D harbor at sunset.” The Manager can assign this directly. The owner discovers the selected tools, checks the rendered result and delivers the files. Name a format only if it matters to you.
+2. Open the completed Task's **Output**. Each render has its own folder under `output/three-d/`. Keep the whole `godot` folder together if you copy the project.
 
 | Output | How to use it |
 | --- | --- |

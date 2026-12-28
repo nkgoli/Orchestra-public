@@ -17,10 +17,15 @@ const localResult = { files: [{ path: "output/three-d/example/model.glb" }] };
 const status = (call, { jobId }) => call("scene_status", { jobId, waitSeconds: 3 });
 const identity = ({ sceneId, revision }) => ({ sceneId, revision });
 
-test("3D is opt-in on upgrades, independent of video, with Task Output bound at launch", async () => {
+test("3D defaults on independently of video and respects saved switches and Task Output grants", async () => {
   const id = "bundled:3d-creation";
-  for (const settings of [undefined, [{ id: "bundled:video-creation", enabled: true }], [{ id, enabled: true }]]) {
-    assert.equal(bundledMcpSettings(settings).find(server => server.id === id).enabled, settings?.[0].id === id);
+  for (const [saved, enabled] of [
+    [undefined, true],
+    [[{ id: "bundled:video-creation", enabled: false }], true],
+    [[{ id, enabled: true }], true],
+    [[{ id, enabled: false }], false],
+  ]) {
+    assert.equal(bundledMcpSettings(saved).find(server => server.id === id).enabled, enabled);
   }
   assert.equal(MCP_COMPONENTS.find(component => component.id === "3d-creation").bundledId, id);
   const manifest = JSON.parse(await readFile(new URL("../../app/src-tauri/mcp/launch-manifest.json", import.meta.url)));

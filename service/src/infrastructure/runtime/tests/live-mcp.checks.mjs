@@ -91,6 +91,23 @@ export async function verifyContract() {
       assert.deepEqual(events.map(event => event.stage), ["liveMcp", "liveMcp.scene_export", "liveMcp", "liveMcp.scene_export", "liveMcp"]);
       assert.deepEqual([events[1].counters.toolErrors, events[3].counters.toolErrors], [0, 1]);
       assert.doesNotMatch(JSON.stringify(events), /private-tool|sensitive-data|private-message|sceneInputs|private-image/u);
+      const inspected = { mode: "preview", state: "completed", revision: 7, files: ["private-path"],
+        views: Array(9).fill("private-view"), reviewMetrics: { triangles: 52, clipped: false, belowGround: false } };
+      const status = async (receipt, isError = false, target = id, revision = 18) => {
+        fixture.transport.request = async () => ({ isError, content: [{ type: "text", text: JSON.stringify(receipt) }] });
+        assert.equal((await call("scene_status", target, revision)).statusCode, 200);
+        return fixture.diagnostics.filter(event => event.code === "MCP_LIVE_REQUEST_COMPLETED").at(-1).counters;
+      };
+      assert.equal((await status(inspected, false, external.id, external.revision)).sceneReviewViews, undefined);
+      await fixture.select(component, null);
+      assert.equal((await status({ ...inspected, state: "running" })).sceneReviewViews, undefined);
+      assert.equal((await status(inspected, true)).sceneReviewViews, undefined);
+      assert.equal((await status({ ...inspected, reviewMetrics: undefined })).sceneReviewViews, undefined);
+      const review = await status(inspected);
+      assert.deepEqual([review.sceneReviewViews, review.sceneRevision, review.sceneExportComplete], [9, 7, undefined]);
+      const exported = await status({ mode: "export", state: "completed", revision: 7, files: ["private-path"] });
+      assert.deepEqual([exported.sceneExportComplete, exported.sceneRevision, exported.sceneReviewViews], [1, 7, undefined]);
+      assert.doesNotMatch(JSON.stringify(fixture.diagnostics), /private-path|private-view|triangles|belowGround/u);
     } finally { await fixture.close(); }
   });
 
@@ -186,15 +203,12 @@ export async function verifyContract() {
       const slots = MCP_COMPONENTS.map(({ id }) => id);
       const defaults = bundledMcpSettings().filter(server => server.enabled).map(server => server.id);
       for (const [id, name] of [["bundled:video-creation", "video_export"], ["bundled:3d-creation", "scene_export"], ["bundled:art-creation", "art_export"], ["bundled:audio-creation", "audio_export"], ["bundled:studio-creation", "lesson_create"]]) {
-        assert.ok(!defaults.includes(id), "Creation requires an explicit opt-in");
+        assert.ok(defaults.includes(id), "The built-in creation tools are ready in new projects");
         const active = async () => (await live()).builtinComponents.find(item => item.connectionId === id);
-        assert.equal(await active(), undefined);
-        await fixture.change(id, "enable");
         const { guidance, component } = await active();
         assert.match(guidance, /projectOutput/);
         assert.ok(guidance.includes(name));
         if (component === "3d-creation") assert.match(guidance, /scene_request_asset.*explicit human approval/);
-        fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
         assert.ok((await catalog()).some(item => item.id === id));
         await fixture.change(id, "disable");
         assert.equal(await active(), undefined);
@@ -204,6 +218,8 @@ export async function verifyContract() {
         const cached = await fixture.fetch("/agent/v1/mcp/live/" + id + "/call", "task", { component, revision: 1, name, arguments: {} });
         assert.equal(cached.json().code, "MCP_COMPONENT_PROVIDER_UNAVAILABLE");
         assert.equal(fixture.calls.length, 0, "cached native and live tools must not dispatch after an opt-out");
+        await fixture.change(id, "enable");
+        assert.equal((await active()).component, component);
         fixture.snapshot.forget("project:one"); await fixture.snapshot.start("project:one");
       }
       const first = await fixture.save(), second = await fixture.save("https://other.example.test/mcp");

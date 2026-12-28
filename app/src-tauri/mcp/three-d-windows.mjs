@@ -23,6 +23,8 @@ export function engineEnvironment(dir) {
   const env = {
     HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir, TMP: dir, TEMP: dir, TMPDIR: dir,
     XDG_CACHE_HOME: dir, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir,
+    // Disabling writes alone still lets imports read pre-existing bytecode.
+    PYTHONPYCACHEPREFIX: path.join(dir, "pycache"),
     PYTHONDONTWRITEBYTECODE: "1", PYTHONNOUSERSITE: "1", PYTHONSAFEPATH: "1",
   };
   for (const key of ["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)"]) {

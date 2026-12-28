@@ -54,6 +54,8 @@ test("mixed work keeps specialist checks and approval boundaries without copying
   assert.match(guidance, /joint centers/u);
   assert.match(guidance, /baked simulation/u);
   assert.match(guidance, /referenceMatch/u);
+  assert.match(guidance, /scene_create.*scene_preview.*inspection:true.*scene_export.*same reviewed revision/u);
+  assert.match(guidance, /scene_status to completion.*reviewMetrics.*creative-3d/u);
   assert.match(guidance, /Paid actions require explicit approval/u);
   assert.match(guidance, /One shot.*Guided/u);
   assert.equal(guidance.match(/Listen to the export/gu)?.length, 1);

@@ -62,11 +62,29 @@ async function download(asset, file, signal) {
 }
 
 /**
+ * Some independent Blender launches leave CPython bytecode beside the bundled sources.
+ * Managed interpreters read bytecode only from their fresh per-render prefix. Admit these
+ * inert leftovers only on reuse, never for a new install or a missing source module.
+ */
+async function checkBytecode(folder, sources, signal) {
+  const cached = await readdir(folder, { withFileTypes: true });
+  // CPython can write one cache file per optimization level for each source.
+  if (!sources.size || cached.length > 3 * sources.size) fail("CACHE_INVALID");
+  for (const item of cached) {
+    signal.throwIfAborted();
+    const module = /^([A-Za-z0-9_-]+)\.cpython-311(?:\.opt-[12])?\.pyc$/u.exec(item.name);
+    if (!module || !sources.has(module[1] + ".py") || !item.isFile()) fail("CACHE_INVALID");
+    const info = await lstat(path.join(folder, item.name));
+    if (!info.isFile() || info.nlink !== 1) fail("CACHE_INVALID");
+  }
+}
+
+/**
  * Match the complete install on each use, including Blender's Python and native libraries.
  * The digest covers the sorted slash-separated file names and their corresponding SHA-256
  * values. Count directories too and refuse links or excess data before loading any code.
  */
-async function verified(directory, asset, signal) {
+async function verified(directory, asset, signal, reuse = false) {
   const info = await lstat(directory).catch(error => {
     if (error.code !== "ENOENT") throw error;
   });
@@ -76,9 +94,17 @@ async function verified(directory, asset, signal) {
   let entries = 0;
   async function visit(folder) {
     signal.throwIfAborted();
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
-      if (++entries > asset.entries) fail("CACHE_INVALID");
+    const children = await readdir(folder, { withFileTypes: true });
+    for (const entry of children) {
       const file = path.join(folder, entry.name);
+      if (reuse && asset === lock.blender && entry.name === "__pycache__" && entry.isDirectory()) {
+        const parent = path.relative(directory, folder).split(path.sep).join("/");
+        if (!/^4\.5\/(?:python\/lib|scripts)(?:\/|$)/u.test(parent)) fail("CACHE_INVALID");
+        const sources = new Set(children.filter(child => child.isFile() && child.name.endsWith(".py")).map(child => child.name));
+        await checkBytecode(file, sources, signal);
+        continue;
+      }
+      if (++entries > asset.entries) fail("CACHE_INVALID");
       if (entry.isDirectory()) await visit(file);
       else if (entry.isFile()) files.push(path.relative(directory, file).replaceAll(path.sep, "/"));
       else fail("CACHE_INVALID");
@@ -124,7 +150,7 @@ async function install(name, cache, signal, progress) {
   const directory = path.join(cache, name + "-" + asset.version);
   const file = asset.executable ?? asset.weights;
   const result = file ? path.join(directory, file) : directory;
-  if (await verified(directory, asset, signal)) return result;
+  if (await verified(directory, asset, signal, true)) return result;
   progress("install_" + name);
   signal.throwIfAborted();
   const stage = await mkdtemp(path.join(cache, ".install-"));
@@ -147,7 +173,7 @@ async function install(name, cache, signal, progress) {
       await rename(tree, directory);
     } catch (error) {
       // A concurrent launch can win the atomic publish. Verify its tree before reusing it.
-      if (!(await verified(directory, asset, signal))) throw error;
+      if (!(await verified(directory, asset, signal, true))) throw error;
     }
     return result;
   } finally {

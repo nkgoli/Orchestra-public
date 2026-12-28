@@ -301,10 +301,10 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     const list = container.querySelector('[aria-label="Bundled MCP servers"]')!;
     expect(list.querySelectorAll("li")).toHaveLength(10);
     const scene = list.querySelector<HTMLButtonElement>('[aria-label="3D Creation MCP"]')!;
-    expect(scene.getAttribute("aria-checked")).toBe("false");
+    expect(scene.getAttribute("aria-checked")).toBe("true");
     expect(scene.closest("li")?.textContent).toContain("Blender, Godot, Three.js and FFmpeg");
     expect(scene.closest("li")?.textContent).toContain("Each paid request needs your approval and fal API key");
-    expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("true");
     expect(list.textContent).toContain("The first render downloads the tools it needs");
     expect(list.textContent).toContain("Windows-MCP");
     expect(list.textContent).toContain("Chrome DevTools");
@@ -318,15 +318,19 @@ it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
     expect(list.textContent).toContain("Disabled");
     expect(list.querySelector('button[role="switch"]')!.getAttribute("aria-checked")).toBe("false");
     await act(async () => { scene.click(); });
-    expect(client.change).toHaveBeenLastCalledWith("bundled:3d-creation", "enable", 1);
+    expect(client.change).toHaveBeenLastCalledWith("bundled:3d-creation", "disable", 1);
+    expect(scene.getAttribute("aria-checked")).toBe("false");
+    await act(async () => { scene.click(); });
+    expect(client.change).toHaveBeenLastCalledWith("bundled:3d-creation", "enable", 2);
     expect(scene.getAttribute("aria-checked")).toBe("true");
     for (const [name, component] of [["2D Art", "art"], ["Audio", "audio"], ["Studio", "studio"]]) {
       const control = list.querySelector<HTMLButtonElement>('[aria-label="' + name + ' Creation MCP"]')!;
-      expect(control.getAttribute("aria-checked")).toBe("false");
+      expect(control.getAttribute("aria-checked")).toBe("true");
       await act(async () => control.click());
-      expect(client.change).toHaveBeenLastCalledWith("bundled:" + component + "-creation", "enable", expect.any(Number));
+      expect(client.change).toHaveBeenLastCalledWith("bundled:" + component + "-creation", "disable", expect.any(Number));
+      expect(control.getAttribute("aria-checked")).toBe("false");
     }
-    expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(list.querySelector('[aria-label="Video Creation MCP"]')?.getAttribute("aria-checked")).toBe("true");
     expect(client.test).not.toHaveBeenCalled();
     await act(async () => root.render(<div />));
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });

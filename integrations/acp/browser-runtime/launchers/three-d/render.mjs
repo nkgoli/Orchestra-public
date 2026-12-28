@@ -352,7 +352,9 @@ export async function renderScene(options, scene, { signal, progress, mode, form
         await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
           "--python-exit-code", "1", "--python", join(import.meta.dirname, "image-model.py")],
           dir, signal, "THREE_D_IMAGE_RENDER_FAILED");
-        await run(blenderPython(blender), ["-I", "-B", join(import.meta.dirname, "image-field.py")],
+        // Isolated Python (-I) ignores PYTHONPYCACHEPREFIX. Redirect reads explicitly too.
+        await run(blenderPython(blender), ["-I", "-B", "-X", "pycache_prefix=" + join(dir, "pycache"),
+          join(import.meta.dirname, "image-field.py")],
           dir, signal, "THREE_D_IMAGE_RENDER_FAILED");
       } else if (inference) {
         // The optional second pass only adjusts placements and framing.

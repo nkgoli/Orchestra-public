@@ -84,7 +84,7 @@ An approval and a Chat notification have separate receipts. If you leave Assets 
 
 ## Review a 3D model
 
-1. Choose **New asset**, or use the brief on the empty library. For example, “Make a little harbor lighthouse for a puzzle game. Let me review the model before you build the level.” Choose **Ask the Manager**. For local generation, [enable 3D Creation](tools-and-mcp.md#create-a-3d-scene).
+1. Choose **New asset**, or use the brief on the empty library. For example, “Make a little harbor lighthouse for a puzzle game. Let me review the model before you build the level.” Choose **Ask the Manager**. For local generation, [use the built-in 3D Creation MCP](tools-and-mcp.md#create-a-3d-scene).
 2. When the Task delivers a model, choose **Review in 3D** in Chat. If the delivery has multiple models, open the desired GLB by name. You can also choose **Refresh** in the library and open the delivery under **From Task Output**.
 3. If the model is already in **Assets**, open its saved version. Otherwise name it **Harbor light**, choose **Props** and select **Save for review**. The first saved model becomes v1. The original file stays in that Task’s Output.
 4. Drag to orbit and scroll to zoom. The arrow buttons and **Camera** presets also move the view. Try **Sunset** under **Light**. Click the tower or choose it under **Part** to inspect its material. For a model with animation clips, play, pause or scrub to a specific moment.

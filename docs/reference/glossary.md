@@ -10,7 +10,7 @@ Terms used in the app and these docs, in alphabetical order.
 | **Artifact** | Something the project keeps: inputs, deliverables, evidence, research, assets, mind maps, designs, plans and diagrams. The **Artifacts** menu (**Alt+A**) lists them at their latest version. |
 | **Artifact policy** | What a Task may produce: **Evidence only**, **Workspace changes** or **Project output**. |
 | **Billing** | Which account pays for a Claude Code agent's work: **Claude Code's sign-in** (the default), **Anthropic API**, **Amazon Bedrock** or **Google Vertex AI**. See [Billing for Claude Code](../guides/team-and-models.md#billing-for-claude-code). |
-| **Bundled tools** | The tool servers that ship with Orchestra: Playwright, Chrome DevTools, Windows-MCP, Serena and Semgrep. Agents use their own tools first. See [Bundled tools](bundled-tools.md). |
+| **Bundled tools** | Orchestra includes ten MCP servers for browser and desktop automation, code tools and creative work. Agents use their own tools first. See [Bundled tools](bundled-tools.md). |
 | **Check** | A command, such as a test, lint or build, that runs on every submitted result. Checks run in list order unless you let one run alongside the previous check or after chosen prerequisites. You set checks in **Settings → Checks**. |
 | **Checkout** | The working copy where a request's Tasks change files, under the project's `.orchestra` folder. A request's writing Tasks share one checkout and branch. See [Workspaces and Git](../concepts/workspaces-and-git.md). |
 | **Data folder** | `%USERPROFILE%\.orchestra`, where Orchestra keeps its database, logs and delivered files. See [Data and storage](data-and-storage.md). |

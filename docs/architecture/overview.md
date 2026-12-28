@@ -40,7 +40,7 @@ flowchart LR
         service["Local service<br/>Node.js, Fastify"]
         db[("Event store<br/>SQLite: orchestra.db")]
         host["Agent runtime host<br/>Agent Client Protocol"]
-        tools["Bundled MCP servers<br/>Playwright, Chrome DevTools,<br/>Windows-MCP, Serena, Semgrep"]
+        tools["Bundled MCP servers<br/>Browser, desktop, code<br/>and creative tools"]
         runner["Runner<br/>Rust"]
         folders[("Project folder and<br/>Task checkouts")]
     end
@@ -66,7 +66,7 @@ flowchart LR
 | Local service | Node.js single executable, Fastify | Authenticates every request, records events, applies commands, projects the project view, delivers work and notices, merges results | [`service/src`](../../service/src/) |
 | Event store | SQLite through `node:sqlite` | The durable record of every project event, plus the projections built from it | [`service/src/infrastructure/event-store`](../../service/src/infrastructure/event-store/) |
 | Agent runtime host | Node.js, Agent Client Protocol | Runs each agent session through its ACP adapter, applies the agent's tool permissions, and serves Orchestra's tools to agents | [`integrations/acp/runtime-host`](../../integrations/acp/runtime-host/) |
-| Bundled MCP servers | Node.js and Python packs | Browser testing, audits, desktop control, code navigation and scanning, each started per launch behind its own credential | [`integrations/acp`](../../integrations/acp/) |
+| Bundled MCP servers | Node.js and Python packs | Browser testing, audits, desktop control, code navigation, scanning and creative tools, each with its own credential | [`integrations/acp`](../../integrations/acp/) |
 | Runner | Rust (`orchestra-runner.exe`) | A native helper the service drives over JSON lines. It allocates worktrees, runs attempt commands under an isolation profile, and reports whether each effect certainly happened, so a lost process never leads to a blind retry. | [`runner`](../../runner/) |
 | Contracts | JSON Schema, generated validators | The wire contracts shared by the UI and the service | [`schemas`](../../schemas/) |
 
@@ -108,7 +108,7 @@ flowchart TB
 | Editor and views | CodeMirror 6, Puck (block designs), Shiki |
 | Service | Node.js 22, Fastify, `node:sqlite`, packaged as a single executable |
 | Agents | Agent Client Protocol (ACP), Model Context Protocol (MCP) |
-| Bundled tools | Playwright MCP with Chrome for Testing, Chrome DevTools MCP, Windows-MCP, Serena with the TypeScript language server, Semgrep |
+| Bundled tools | Playwright MCP with Chrome for Testing, Chrome DevTools MCP, Windows-MCP, Serena with the TypeScript language server, Semgrep and the [five creative servers](../reference/bundled-tools.md) |
 | Packaging | MSIX with App Installer updates, signed release manifests |
 
 ## Source map

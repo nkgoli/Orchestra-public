@@ -23,7 +23,7 @@ export interface BundledMcpSetting {
 export const BUNDLED_MCP_SERVERS: readonly { readonly id: string; readonly name: string }[];
 /** ADR-481: bundled servers whose browser windows the human may show. */
 export const BUNDLED_MCP_WINDOW_SERVERS: readonly string[];
-/** Opt-in renderers receive a writable local Task Output grant or no workspace argument. */
+/** Bundled renderers receive a writable local Task Output grant or no workspace argument. */
 export const BUNDLED_MCP_CREATION_SERVERS: readonly string[];
-/** Return release defaults or validate saved switches. Creation components start off. */
+/** Enable each bundled server by default and preserve validated switches from earlier configurations. */
 export function bundledMcpSettings(value?: unknown): BundledMcpSetting[];
