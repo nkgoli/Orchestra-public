@@ -198,6 +198,11 @@ export async function verifyContract() {
         assert.equal(forScene({ outcomeRef: "Create a standalone Blender model" }).includes("verify the .blend source"), writing);
         const mixed = forScene({ outcomeRef: "Load the Blender turtle in the Three.js game" });
         assert.equal(mixed.includes("per-asset constraints"), writing);
+        assert.equal(/3d-organic-modeling.*3d-game-integration.*3d-visual-review/u.test(mixed), writing);
+        assert.equal(mixed.includes("Inspect assigned reference images as data"), writing);
+        assert.doesNotMatch(mixed, /domed shell|3d-hard-surface|3d-lighting/u);
+        const later = forScene({ sceneBrief: true, outcomeRef: "Rig the fish and fix the material on its fins." });
+        assert.equal(/3d-organic-modeling.*3d-materials.*3d-animation/u.test(later), writing);
         assert.equal(mixed.includes("Raise blocking conflicts with @agent"), writing);
         assert.doesNotMatch(forScene({ sceneBrief: true, engineering: { ...DEFAULT_ENGINEERING_STANDARDS, enabled: false } }), /game-3d/u);
         assert.doesNotMatch(standing, /game-3d/u);
@@ -228,6 +233,14 @@ export async function verifyContract() {
     });
     assert.equal(actual.split(styleReference).length - 1, 1);
     assert.doesNotMatch(actual, /TASK_BOOTSTRAP_JSON/u);
+    for (const rulesHeld of [true, false]) {
+      const followup = taskManagerResponsePrompt("Codex", task, { ...response, content: "Check frame time in the 3D game." }, rulesHeld);
+      assert.match(followup, /3d-game-integration.*3d-performance.*3d-visual-review/u);
+      assert.equal(followup.includes("ENGINEERING |"), !rulesHeld);
+    }
+    const { resolved } = taskInstructionFixture();
+    assert.match(taskPrompt("Codex", task, { ...resolved, objective: "Model a low-poly hard surface prop." }),
+      /3d-hard-surface.*3d-performance.*3d-visual-review/u);
   });
 
   await assertContractCase("Instruction-looking user content remains exact data", () => {

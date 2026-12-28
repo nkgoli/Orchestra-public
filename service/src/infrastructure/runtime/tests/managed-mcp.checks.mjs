@@ -502,7 +502,9 @@ process.stdin.resume();
         runtimeRoot: root, stateRoot: join(root, "state"), nodeExecutable: process.execPath, supervisorExecutable: process.execPath,
         spawnSupervisor: (_executable, _args, options) => spawn(process.execPath, [fakeSupervisor, packets], options),
         connections: new FakeMcpConnections(),
+        diagnostics: { async record(entry) { traces.push(entry); } },
       });
+      const traces = [];
       const context = (session) => ({ projectId: "project:one", runtimeSessionId: session, configurationVersion: 1 });
       let reads = 0;
       const choice = (value) => ({ showWindow: async () => { reads++; if (value instanceof Error) throw value; return value; } });
@@ -524,6 +526,19 @@ process.stdin.resume();
         await assert.rejects(supervisor.start("bundled:video-creation", { ...authorized, attemptId: "other" }), /MCP_BUNDLED_BINDING_CHANGED/);
         const media = (await readFile(packets, "utf8")).trim().split("\n").slice(-3).map(line => JSON.parse(line).videoInputs);
         assert.deepEqual(media, [videoInputs, undefined, undefined]);
+
+        const sceneInputs = [{ ...videoInputs[0], assetId: "attachment:" + "a".repeat(64) }];
+        const scene = { ...authorized, ...context("scene"), sceneInputs };
+        await supervisor.start("bundled:3d-creation", scene);
+        await supervisor.start("bundled:video-creation", scene);
+        await supervisor.start("bundled:3d-creation", { ...context("unbound"), sceneInputs });
+        await assert.rejects(supervisor.start("bundled:3d-creation", { ...scene, attemptId: "two" }), /MCP_BUNDLED_BINDING_CHANGED/u);
+        await assert.rejects(supervisor.start("bundled:3d-creation", { ...scene, sceneInputs: [] }), /MCP_BUNDLED_BINDING_CHANGED/u);
+        const launches = (await readFile(packets, "utf8")).trim().split("\n").slice(-3).map(line => JSON.parse(line));
+        assert.deepEqual(launches.map(item => item.sceneInputs), [sceneInputs, undefined, undefined]);
+        assert.deepEqual(launches.map(item => item.videoInputs), [undefined, videoInputs, undefined]);
+        assert.ok(traces.some(entry => entry.instanceId === "bundled:3d-creation"));
+        assert.doesNotMatch(JSON.stringify(traces), /private\.png|sceneInputs|videoInputs|attachment:/u);
 
       } finally {
         await supervisor.close();

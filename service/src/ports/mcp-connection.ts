@@ -24,6 +24,15 @@ export interface McpCredentialPort {
   }>;
 }
 
+/** Service-derived input to one local renderer. Never expose workspace paths in tool responses or diagnostics. */
+interface RendererInput<Format extends string> {
+  readonly assetId: string;
+  readonly revision: number;
+  readonly sha256: string;
+  readonly format: Format;
+  readonly path: string;
+}
+
 /** Authoritative execution coordinates captured by the service, including the configuration snapshot version. */
 export interface McpRequestContext {
   readonly projectId?: string;
@@ -34,11 +43,10 @@ export interface McpRequestContext {
   readonly configurationVersion: number;
   /** Exact server-derived execution checkout; never accepted from tool arguments. */
   readonly workspaceRoot?: string;
-  /** Private launch input for the bundled renderer only. Excluded from transport diagnostics. */
-  readonly videoInputs?: readonly {
-    readonly assetId: string; readonly revision: number; readonly sha256: string;
-    readonly format: "glb" | "png" | "jpg" | "jpeg" | "wav" | "ogg"; readonly path: string;
-  }[];
+  /** Approved video layers, private to the bundled video renderer. */
+  readonly videoInputs?: readonly RendererInput<"glb" | "png" | "jpg" | "jpeg" | "wav" | "ogg">[];
+  /** Assigned project images and approved textures, private to the bundled 3D renderer. */
+  readonly sceneInputs?: readonly RendererInput<"png" | "jpg" | "jpeg">[];
 }
 
 /** Own discovery, protocol requests and session disposal independently of server process launch. */

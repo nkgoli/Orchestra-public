@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import type { ReviewPoint } from "@orchestra/schemas/wire/artifact-review";
 import { openReviewModel, partMaterial, type ReviewModel } from "./asset-glb.js";
 import type { createReviewStage, AssetAngle, AssetLight, StagePick } from "./asset-review-stage.js";
+import { ModelReference, type References } from "./ModelReference.js";
 import "./asset-viewport.css";
 
 type Companion = { name: string; model: ArrayBuffer };
 interface Props {
+  readonly references?: References;
   readonly model: ArrayBuffer;
   readonly comparison?: ArrayBuffer;
   readonly labels?: { reference: number; reviewing: number };
@@ -24,7 +26,7 @@ const lighting: AssetLight[] = ["Studio", "Daylight", "Sunset"];
 const failedModel = "This model could not be opened. Choose a self-contained GLB with uncompressed meshes and embedded textures.";
 
 /** Load exactly the supplied review revision and release its renderer, captures and models when the selection changes. */
-export default function AssetViewport({ model, comparison, labels, companions = empty, focus, onPick, onReady, onError }: Props) {
+export default function AssetViewport({ references, model, comparison, labels, companions = empty, focus, onPick, onReady, onError }: Props) {
   const host = useRef<HTMLDivElement>(null), stage = useRef<ReturnType<typeof createReviewStage> | undefined>(undefined);
   const events = useRef({ onPick, onReady, onError });
   const files = useRef(companions);
@@ -36,6 +38,7 @@ export default function AssetViewport({ model, comparison, labels, companions = 
   const [active, setActive] = useState<ReviewModel>();
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [reference, setReference] = useState(false);
   const [game, setGame] = useState(false);
   const [angle, setAngle] = useState<AssetAngle>("Perspective");
   const [light, setLight] = useState<AssetLight>("Studio");
@@ -139,17 +142,21 @@ export default function AssetViewport({ model, comparison, labels, companions = 
           setAngle(next); stage.current?.frame(next);
         }}>{views.map(name => <option key={name}>{name}</option>)}</select>
       </label>
+      {references && <button type="button" aria-pressed={reference} onClick={() => setReference(!reference)}>Compare image</button>}
       <button type="button" className="av-mark" onClick={() => stage.current?.capture(-1)}>Comment on view</button>
     </div>}
-    <div className="av-area">
-      <div className="av-stage" ref={host} />
-      {!active && <div className="av-loading" role={error ? "alert" : "status"}>
-        {error || "Opening model…"}
-        {error && <button type="button" onClick={() => setRetry(value => value + 1)}>Reopen viewer</button>}
-      </div>}
-      {active && comparison && <div className="av-labels">
-        <span>Reference{labels && " · v" + labels.reference}</span><span>Reviewing{labels && " · v" + labels.reviewing}</span>
-      </div>}
+    <div className="av-pair">
+      {reference && references && <ModelReference {...references} />}
+      <div className="av-area">
+        <div className="av-stage" ref={host} />
+        {!active && <div className="av-loading" role={error ? "alert" : "status"}>
+          {error || "Opening model…"}
+          {error && <button type="button" onClick={() => setRetry(value => value + 1)}>Reopen viewer</button>}
+        </div>}
+        {active && comparison && <div className="av-labels">
+          <span>Reference{labels && " · v" + labels.reference}</span><span>Reviewing{labels && " · v" + labels.reviewing}</span>
+        </div>}
+      </div>
     </div>
     {active && <>
       <div className="av-actions">

@@ -1,6 +1,6 @@
 /** The local WebGL review stage shares one camera, clock and light rig across revisions. It never writes to the scene source. */
 import {
-  AnimationMixer, Box3, CapsuleGeometry, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
+  AgXToneMapping, AnimationMixer, Box3, CapsuleGeometry, Color, DirectionalLight, GridHelper, Group, HemisphereLight,
   LoopOnce, Mesh, MeshStandardMaterial, PerspectiveCamera, PMREMGenerator, Raycaster, Scene, SphereGeometry,
   Vector2, Vector3, WebGLRenderer, type AnimationClip,
 } from "three";
@@ -8,6 +8,14 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { ReviewPoint } from "@orchestra/schemas/wire/artifact-review";
 import { disposeScene, partMaterial, type ReviewModel } from "./asset-glb.js";
+
+/** Use the same highlight roll-off in model review, scene composition and the offline viewer. */
+export function reviewRenderer() {
+  const renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
+  renderer.toneMapping = AgXToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  return renderer;
+}
 
 export type AssetLight = "Studio" | "Daylight" | "Sunset";
 export type AssetAngle = "Perspective" | "Front" | "Side" | "Top";
@@ -45,7 +53,8 @@ function humanScale() {
   return figure;
 }
 
-function clipPlayer(model: ReviewModel) {
+/** Seek an isolated model root in seconds. Closing releases the mixer, leaving geometry owned by the caller. */
+export function clipPlayer(model: Pick<ReviewModel, "root">) {
   const mixer = new AnimationMixer(model.root);
   let active: ReturnType<AnimationMixer["clipAction"]> | undefined;
   return {
@@ -66,6 +75,21 @@ function clipPlayer(model: ReviewModel) {
       mixer.uncacheRoot(model.root);
     },
   };
+}
+
+/** Fit metre-scaled content to the current aspect ratio, including narrow side-by-side views. */
+export function frameCamera(camera: PerspectiveCamera, controls: OrbitControls, bounds: Box3, angle: AssetAngle, mode: boolean) {
+  const radius = Math.max(.001, bounds.getSize(new Vector3()).length() / 2);
+  const distance = radius * 1.06 / Math.sin(Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.min(1, camera.aspect)));
+  controls.target.copy(bounds.getCenter(new Vector3()));
+  camera.near = distance / 2000;
+  camera.far = distance * 200;
+  controls.minDistance = distance / 100;
+  controls.maxDistance = distance * 20;
+  const offset = { Perspective: [.58, mode ? .62 : .29, 1], Front: [0, 0, 1], Side: [1, 0, 0], Top: [0, 1, .0001] }[angle];
+  camera.position.set(offset[0], offset[1], offset[2]).setLength(distance).add(controls.target);
+  camera.updateProjectionMatrix();
+  controls.update();
 }
 
 function drawMark(ctx: CanvasRenderingContext2D, x: number, y: number) {
@@ -89,7 +113,7 @@ export function createReviewStage(host: HTMLElement, models: ModelSet, options: 
   lost: () => void;
 }) {
   const { current, previous, companions } = models;
-  const renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
+  const renderer = reviewRenderer();
   const canvas = renderer.domElement;
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", "Interactive model. Drag to orbit, scroll to zoom or select a visible part to comment.");
@@ -189,17 +213,7 @@ export function createReviewStage(host: HTMLElement, models: ModelSet, options: 
   }
   function frame(angle: AssetAngle = "Perspective") {
     const bounds = mode ? gameBounds : studioBounds;
-    const radius = Math.max(.001, bounds.getSize(new Vector3()).length() / 2);
-    const distance = radius * 1.06 / Math.sin(Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.min(1, camera.aspect)));
-    controls.target.copy(bounds.getCenter(new Vector3()));
-    camera.near = distance / 2000;
-    camera.far = distance * 200;
-    controls.minDistance = distance / 100;
-    controls.maxDistance = distance * 20;
-    const offset = { Perspective: [.58, mode ? .62 : .29, 1], Front: [0, 0, 1], Side: [1, 0, 0], Top: [0, 1, .0001] }[angle];
-    camera.position.set(offset[0], offset[1], offset[2]).setLength(distance).add(controls.target);
-    camera.updateProjectionMatrix();
-    controls.update();
+    frameCamera(camera, controls, bounds, angle, mode);
     draw();
   }
   function resize() {

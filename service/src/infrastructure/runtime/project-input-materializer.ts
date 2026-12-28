@@ -2,10 +2,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import type { ReviewedAssetBinding } from "../../domain/index.js";
+import { reviewedVideoInputs } from "./reviewed-asset-materializer.js";
 import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktree.js";
 
 import type {
   AgentWorkspaceInputAttachment,
+  McpRequestContext,
   ProjectInputAttachmentReference,
   ProjectInputAttachmentStorePort,
 } from "../../ports/index.js";
@@ -91,6 +94,36 @@ export async function materializeProjectInputs(
     });
   }
   return materialized;
+}
+
+/**
+ * Derive the local 3D launch manifest from one prepared Task. Reconstruct the attachment
+ * coordinate even on recovery. Never accept a model path or enumerate the shared checkout.
+ * The renderer rechecks each selected file against its digest before use.
+ */
+export function sceneImageInputs(
+  workspace: string,
+  attachments: readonly AgentWorkspaceInputAttachment[],
+  assets: readonly ReviewedAssetBinding[],
+): NonNullable<McpRequestContext["sceneInputs"]> {
+  const images: Array<NonNullable<McpRequestContext["sceneInputs"]>[number]> = [];
+  for (const attachment of attachments) {
+    const { detectedMediaType, attachmentId, versionId, contentDigest, relativePath } = attachment;
+    if (detectedMediaType !== "image/png" && detectedMediaType !== "image/jpeg") continue;
+    validateReference(attachment);
+    const revision = Number(versionId.split(":v")[1]);
+    if (!Number.isSafeInteger(revision) || versionId !== attachmentId + ":v" + revision ||
+        relativePath !== ["inputs", safeSegment(attachmentId), uniqueWorkspaceName(attachment)].join("/")) {
+      throw new Error("PROJECT_INPUT_ATTACHMENT_REFERENCE_INVALID");
+    }
+    images.push({ assetId: attachmentId, revision, format: detectedMediaType === "image/png" ? "png" : "jpeg",
+      sha256: contentDigest.slice("sha256:".length), path: join(workspace, relativePath) });
+  }
+  // Reuse the video renderer's approved implementation fence. Editing drafts and private game pins stay out.
+  for (const { format, ...pin } of reviewedVideoInputs(workspace, assets)) {
+    if (format === "png" || format === "jpg" || format === "jpeg") images.push({ ...pin, format });
+  }
+  return images;
 }
 
 /** Validate attachment/version/digest syntax and a single safe filename before constructing a target. */

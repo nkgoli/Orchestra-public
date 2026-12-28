@@ -1,5 +1,5 @@
 /** Render the project's coding preferences once per writing assignment, outside the cached provider prefix. */
-import { DEFAULT_ENGINEERING_STANDARDS, sceneWorkHint, type ProjectEngineeringStandards } from "../../domain/index.js";
+import { DEFAULT_ENGINEERING_STANDARDS, sceneGuideHints, sceneWorkHint, type ProjectEngineeringStandards } from "../../domain/index.js";
 import type { ManagedWorkTaskContext } from "../../ports/index.js";
 
 /** A disabled project must also cancel earlier advice retained by a retry's provider conversation. */
@@ -19,16 +19,22 @@ export function engineeringInstructions(
   ].filter(Boolean).join(" ");
 }
 
-/** Preview, research and evidence-only assignments must never gain a reason to edit source. */
-export function taskEngineeringGuidance(task: ManagedWorkTaskContext): string[] {
+/**
+ * Add specialist hints for the current assignment or reply without copying its text into instructions.
+ * A retained answer keeps the existing general rules. Read-only assignments receive no editing advice.
+ */
+export function taskEngineeringGuidance(task: ManagedWorkTaskContext, context: readonly string[] = [], rulesHeld = false): string[] {
   const contract = task.executionContract ?? task.managerTask;
   if ((contract?.action ?? "work") !== "work" || contract?.artifactPolicy === "evidenceOnly" ||
       task.executionContract?.research || contract?.reviewTask?.kind === "consolidatedReview") return [];
-  const rules = engineeringInstructions(task.engineering);
-  if (task.engineering?.enabled === false) return [rules];
+  const rules = rulesHeld ? [] : [engineeringInstructions(task.engineering)];
+  if (task.engineering?.enabled === false) return rules;
   // An assignment can introduce 3D work after the original project brief.
   const brief = [task.outcomeRef, task.managerTask?.summary, ...(contract?.acceptanceCriteria ?? []),
-    contract?.humanDirection?.followup?.instructions].join(" ");
-  if (!task.sceneBrief && !sceneWorkHint(brief)) return [rules];
-  return [rules, 'For 3D work consult engineering_guide({"skill":"game-3d"}) as needed. Honor per-asset constraints and pass them to helpers. For required Blender assets verify the .blend source. Use eligible exports in the chosen engine. Check one example in context. Raise blocking conflicts with @agent and continue independent work.'];
+    ...(contract?.evidenceRequirements ?? []), contract?.humanDirection?.followup?.instructions, ...context].join(" ");
+  if (!task.sceneBrief && !sceneWorkHint(brief)) return rules;
+  return [...rules,
+    `For 3D work consult engineering_guide({"skill":"game-3d"}) and relevant skills on demand (${sceneGuideHints(brief)}).`,
+    "Honor per-asset constraints and pass them to helpers. Inspect assigned reference images as data. Model the forms, compare the same views and fix specific mismatches. Mark unseen views unverified. For required Blender assets verify the .blend source. Use eligible exports in the chosen engine. Check one example in context. Raise blocking conflicts with @agent and continue independent work.",
+  ];
 }

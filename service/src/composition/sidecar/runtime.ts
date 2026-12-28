@@ -55,7 +55,7 @@ import { AgentExecutionControlService } from "../../application/index.js";
 import { ProjectOutputService, readProjectOutputSelection, isManagerMcpRead, CandidateMergeService, ProjectReadContextBridgeService, TaskResultMergeService, TaskResultMergeBlockedError, managerMergeRepairGuidance, TaskDependencyEndedError, TaskRestartService, moveWaitingTasks, projectResetNote, TASK_RESTART_STOP_POLLS, TASK_RESTART_STOP_POLL_MS, type ProjectResetResult, RequestUndoService, type RequestUndoRecord, ProjectCheckService, ProjectAgentToolService } from "../../application/index.js";
 import type { TaskResultMergeOutcome } from "../../application/index.js";
 import { McpConnectionService } from "../../application/index.js";
-import { HttpMcpClient, HttpMcpGateway, reviewedVideoInputs } from "../../infrastructure/index.js";
+import { HttpMcpClient, HttpMcpGateway, reviewedVideoInputs, sceneImageInputs } from "../../infrastructure/index.js";
 import { registerMcpConnectionRoutes, registerMcpAgentRoutes } from "../../transport/index.js";
 import { McpProjectBindings } from "./mcp-project-bindings.js";
 import { managerContextOverview, managerReviewWorkItemIds, managerSelfRecoveryEpisode, bindProjectMemoryCandidates } from "../../application/index.js";
@@ -12775,11 +12775,16 @@ export async function startSidecar(
             const workspaceRoot = BUNDLED_MCP_CREATION_SERVERS.includes(_connectionId)
               ? await session.creationOutput?.() : agentBridge.workspaceRoot(subject.subjectId);
             session.assertCurrent();
-            const checkout = _connectionId === "bundled:video-creation" && workspaceRoot && agentBridge.workspaceRoot(subject.subjectId);
+            // Only a local output assignment can bridge its own installed inputs into a bundled renderer.
+            const checkout = workspaceRoot && (_connectionId === "bundled:video-creation" || _connectionId === "bundled:3d-creation")
+              && agentBridge.workspaceRoot(subject.subjectId);
             const pins = (session.packet.task.executionContract ?? session.packet.task.managerTask)?.reviewedAssets;
             return { projectId: packet.task.scope.projectId, workItemId: packet.task.workItemId, attemptId: packet.attemptId,
               correlationId: packet.attemptId, ...(workspaceRoot ? { workspaceRoot } : {}),
-              ...(checkout && pins ? { videoInputs: reviewedVideoInputs(checkout, pins) } : {}) };
+              ...(checkout && _connectionId === "bundled:video-creation" && pins
+                ? { videoInputs: reviewedVideoInputs(checkout, pins) } : {}),
+              ...(checkout && _connectionId === "bundled:3d-creation"
+                ? { sceneInputs: sceneImageInputs(checkout, session.packet.task.inputAttachments ?? [], pins ?? []) } : {}) };
           }
           // Catalog reads during preparation do not grant tool execution.
           const catalog = ["tools/list", "resources/list", "resources/templates/list", "prompts/list"].includes(method);

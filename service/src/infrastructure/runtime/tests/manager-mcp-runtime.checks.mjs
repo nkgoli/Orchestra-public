@@ -213,9 +213,22 @@ export async function verifyContract() {
       assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: "{}" }), /carry Blender|game-3d/u);
       assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /carry Blender|game-3d/u);
     }
+    const first = { ...base, preparedMcpOverview: "{}", conversation: [
+      { authorKind: "human", content: "Build a 3D robot in an underwater city. Match the reference lighting." },
+      { authorKind: "agent", content: "Blender fish animation" },
+    ] };
+    const initial = managerMcpPrompt(first).split("CONVERSATION:")[0];
+    assert.match(initial, /3d-hard-surface.*3d-environment.*3d-lighting.*3d-visual-review/u);
+    assert.match(initial, /Artifacts\/input:<id>.*inspect.*same views.*targeted edits/u);
+    assert.match(initial, /One shot refine.*automatically.*Guided.*human.*stops and approvals/u);
+    assert.doesNotMatch(initial, /3d-organic-modeling|3d-animation|carry Blender|3D robot|broad planes/u);
+    assert.match(managerMcpPrompt({ ...first, conversation: [], freshConversation: first.conversation,
+      previousMcpOverview: "{}" }), /3d-hard-surface.*3d-environment/u);
+    assert.doesNotMatch(managerMcpPrompt({ ...first, sessionKind: "human" }), /3d-hard-surface/u);
     const correction = "Keep the Three.js game. Only the turtle needs Blender.";
     const steered = managerSteeredHumanInput(correction);
     assert.match(steered, /Keep the main workflow and engine.*only for the requested assets.*verified \.blend source/su);
+    assert.match(steered, /3d-organic-modeling.*3d-game-integration.*3d-visual-review/u);
     assert.ok(steered.endsWith(correction));
     assert.doesNotMatch(managerSteeredHumanInput(correction, "human-2"), /carry Blender|game-3d/u);
   });

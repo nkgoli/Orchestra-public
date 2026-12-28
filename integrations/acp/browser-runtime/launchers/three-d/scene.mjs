@@ -1,4 +1,6 @@
 /** Public scene vocabulary and deterministic Z-up render settings. Only data, never executable content. */
+import { motionFields, normalizeMotion } from "./motion.mjs";
+import { surfaceFields, studioFields, normalizeStudio } from "./surface.mjs";
 import { buildGeometry } from "./geometry.mjs";
 
 /** A constraint hint built from the public tool schema, never raw supplied values. */
@@ -37,6 +39,7 @@ const item = object({
   id: { ...text(64), pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", description: "Stable part identifier for 3D review. Preserve this when editing or reordering objects." },
   shape: { type: "string", enum: ["box", "sphere", "cylinder", "cone", "torus", "icosphere", "loft", "sweep", "mesh"] },
   ...modelingFields,
+  ...surfaceFields,
   position,
   size: vector(0.01, 100, "Full XYZ dimensions before subdivision and rotation. Primitives default to unit size. Other shapes keep their dimensions and are centered at position."),
   rotation: vector(-360, 360, "XYZ Euler angles in degrees."),
@@ -49,6 +52,8 @@ const partEdits = {
   items: { ...object(Object.fromEntries(Object.entries(item.properties).filter(([key]) => key !== "shape")), ["id"]), minProperties: 2 },
 };
 const properties = {
+  ...studioFields,
+  ...motionFields,
   title: text(80),
   objects: { type: "array", minItems: 1, maxItems: 64, items: item },
   background: color,
@@ -69,11 +74,11 @@ const tool = (name, description, inputSchema, readOnlyHint = false, openWorldHin
 
 /** Describe every field consumed by the implementation, including billing and output boundaries. */
 export const sceneTools = [
-  tool("scene_create", "Draft 1 to 64 Z-up parts. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
-  tool("scene_get", "Omit sceneId to find drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable recipe, with includePartIds:true for stable edit IDs. Save in Task Output to keep it across sessions.", object({ sceneId, includePartIds: { type: "boolean" } }, []), true),
+  tool("scene_create", "Draft 1 to 64 Z-up parts. Use finish for UV maps and surfaces, environment for lighting, bones and clips for movement. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
+  tool("scene_get", "Omit sceneId to find Task image IDs (sceneInputs), drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable recipe, with includePartIds:true for stable edit IDs. Save in Task Output to keep it across sessions.", object({ sceneId, includePartIds: { type: "boolean" } }, []), true),
   tool("scene_update", "Edit this draft using its current revision. Use changes.partEdits with IDs for individual edits. Replace objects to add, remove or change shape types. Use the returned revision for subsequent calls. Older exports remain intact.",
     object({ sceneId, revision, changes: { ...object({ ...properties, partEdits }, []), minProperties: 1 } })),
-  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 sheet (front, right, top, authored camera) and geometry checks. Inspect scene_status before refining or exporting.", object({ sceneId, revision, review: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
+  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 review. Set inspection:true for nine views including rear, wireframe, silhouette, close-up and supplied reference if present. For automatic framing and floor fixes use refine:true only when the full model should be visible above ground. Runs one extra check if needed. Use the completed scene_status revision for further edits and export.", object({ sceneId, revision, review: { type: "boolean" }, inspection: { type: "boolean" }, refine: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
   tool("scene_export", "Choose formats for the requested result. Use web for an offline interactive Three.js HTML viewer with the model embedded. Add glb for a reviewable model with editable scene.json and stable part IDs, png for a still, blend for editing, godot for a project or mp4 for an orbit video via FFmpeg. Omitting formats builds all six. Free local engines are verified and cached on demand. Poll scene_status.",
     object({ sceneId, revision, formats: { type: "array", minItems: 1, maxItems: formats.length, uniqueItems: true, items: { type: "string", enum: formats } } }, ["sceneId", "revision"]), false, true),
   tool("scene_status", "Use the returned jobId to follow setup and rendering. Set waitSeconds to 10 while running. On completion inspect and cite the returned Task Output files. Check scene_get for recent jobs if the receipt was lost.",
@@ -111,6 +116,7 @@ export function validateInput(schema, value, path = "arguments") {
     if (typeof value !== "string" || !value.trim() || [...value].length > schema.maxLength || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value))
       invalid(path, "must be a nonblank line of plain text up to " + schema.maxLength + " characters");
     if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) {
+      if (path.endsWith(".assetId")) invalid(path, "must identify an assigned image from sceneInputs");
       if (path.endsWith(".id")) invalid(path, "must be a stable part ID using letters, digits, dashes, underscores or dots");
       if (path.endsWith(".requestId")) invalid(path, "must be a lowercase version 4 UUID");
       invalid(path, "must be a #RRGGBB color" + (path.endsWith(".ground") ? " or none" : ""));
@@ -206,7 +212,11 @@ export function normalizeScene(input) {
   if (Buffer.byteLength(JSON.stringify({ ...input, objects: authored })) > 112 * 1024)
     invalid("objects", "must keep the editable scene within 112 KiB for a later scene_create");
   // A bounding sphere per part still encloses its corners after rotation.
-  const bounds = objects.map(({ size, position }) => ({ position, radius: Math.hypot(...size) / 2 }));
+  const studio = normalizeStudio(input, objects, invalid);
+  const motion = normalizeMotion(input, objects, invalid);
+  const bounds = objects.map(({ size, position, array, relief }) => ({
+    position, radius: (Math.hypot(...size) + (array ? (array.count - 1) * Math.hypot(...array.step) : 0)) / 2 + (relief?.depth ?? 0),
+  }));
   const center = [0, 1, 2].map(i => (Math.min(...bounds.map(b => b.position[i] - b.radius)) +
     Math.max(...bounds.map(b => b.position[i] + b.radius))) / 2);
   const camera = input.camera ?? {};
@@ -217,7 +227,9 @@ export function normalizeScene(input) {
   const distance = camera.distance ?? Math.max(0.25, 1.1 * radius / Math.sin(halfAngle));
   return {
     title: input.title.trim(), objects, width, height, fps: 24, duration: input.duration ?? 5,
-    background: input.background ?? "#DDE7F2", ground: input.ground === "none" ? null : input.ground ?? "#CFDBE5",
+    ...studio, ...motion,
+    background: input.background ?? studio.environment.sky,
+    ground: input.ground === "none" ? null : input.ground ?? studio.environment.floor,
     camera: { target, distance, fov, azimuth: camera.azimuth ?? 34, elevation: camera.elevation ?? 24 },
   };
 }

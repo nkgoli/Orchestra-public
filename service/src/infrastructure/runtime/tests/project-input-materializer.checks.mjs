@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   materializeProjectInputs,
   projectInputMaterializationOperationId,
+  sceneImageInputs,
 } from "../../../../dist/infrastructure/index.js";
 import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
@@ -90,6 +91,32 @@ export async function verifyContract() {
     byteLength: bytes.length,
     contentDigest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
   };
+
+  await assertContractCase("FR-TOOL-004: 3D inputs are bound to assigned images and approved implementation pins", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "orchestra-scene-inputs-"));
+    try {
+      const images = await materializeProjectInputs({ readBytes: async () => bytes }, { workspace, projectId: "game",
+        references: [{ ...reference, safeName: "profile.jpg", detectedMediaType: "image/jpeg" }],
+        coordinate: { kind: "attachment" } });
+      const [image] = images;
+      const approved = { assetId: "aca0664e-7d1c-47d7-9ea2-54e43340be78", revision: 2, reviewVersion: 4,
+        purpose: "implementation", format: "png", sha256: reference.contentDigest.slice(7) };
+      const reviewed = [{ ...approved, purpose: "revision" }, { ...approved, oneShot: true },
+        { ...approved, format: "wav" }, { ...approved, format: undefined }, approved];
+      const inputs = sceneImageInputs(workspace, [image, reference, { ...image, detectedMediaType: "image/gif" }], reviewed);
+      assert.deepEqual(inputs, [
+        { assetId: attachmentId, revision: 1, format: "jpeg", sha256: approved.sha256, path: join(workspace, image.relativePath) },
+        { assetId: approved.assetId, revision: 2, format: "png", sha256: approved.sha256,
+          path: join(workspace, reviewedAssetDirectory(approved), "art.png") },
+      ]);
+      assert.deepEqual(sceneImageInputs(workspace, [], []), [], "files already present in a shared checkout grant no access");
+      for (const change of [{ relativePath: "../other.png" }, { versionId: "attachment:" + "b".repeat(64) + ":v2" },
+        { contentDigest: "invalid" }, { versionId: attachmentId + ":v999999999999999999999" }]) {
+        assert.throws(() => sceneImageInputs(workspace, [{ ...image, ...change }], []), /REFERENCE_INVALID/u);
+      }
+      assert.throws(() => sceneImageInputs(workspace, [], [{ ...approved, assetId: "../escape" }]), /BINDING_INVALID/u);
+    } finally { await rm(workspace, { recursive: true, force: true }); }
+  });
 
   await assertContractCase("ADR-069/076: materialization diagnostics use bounded opaque coordinates", () => {
     const sourceMessageId = `message:${"m".repeat(128)}`;

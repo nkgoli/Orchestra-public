@@ -82,6 +82,34 @@ test("a review uses one Blender request, publishes only the sheet and returns bo
   assert.deepEqual(await readdir(scratch), []);
 });
 
+test("a refinement renders once more, publishes only verified corrections and discards failed trials", async t => {
+  const { run, requests, stages, outputs, root, engine, scratch } = await renderer(t);
+  const stage = join(root, "output");
+  outputs["review.json"] = JSON.stringify(metrics);
+  const unchanged = await run({ propose: () => ({ scene: {}, checkCurrent: () => assert.fail("still clipped") }) });
+  assert.equal(requests.length, 2);
+  assert.equal(unchanged.refinedFrom, undefined);
+  assert.equal(unchanged.reviewMetrics.clipped, true);
+  const retry = engine.start;
+  engine.start = (...args) => {
+    if (requests.length === 3) {
+      outputs["review.json"] = JSON.stringify({ ...metrics, clipped: false });
+      outputs["review.png"] = "corrected";
+    }
+    return retry(...args);
+  };
+  const result = await run({ propose: () => ({ scene: { camera: { distance: 5 } }, checkCurrent() {} }) });
+  assert.equal(requests.length, 4);
+  assert.equal(requests[3].recipe.camera.distance, 5);
+  assert.equal(result.refinedFrom.clipped, true);
+  assert.equal(result.reviewMetrics.clipped, false);
+  assert.equal(await readFile(join(root, result.files[0].path), "utf8"), "corrected");
+  assert.equal(await readFile(join(root, unchanged.files[0].path), "utf8"), "sheet");
+  assert.equal((await readdir(join(stage, "three-d"))).length, 2);
+  assert.deepEqual(await readdir(scratch), []);
+  assert.equal(stages.filter(s => s === "saving").length, 2);
+});
+
 test("normal preview and PNG export keep their camera-only files and omit review data", async t => {
   const { run, requests } = await renderer(t);
   const preview = await run({ review: undefined });

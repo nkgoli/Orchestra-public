@@ -13,6 +13,7 @@ import { FakeOperationalDiagnostics, FakeProjectDesignFactory, FakeProjectGitWor
 import { WorkItemService, EventStoreWorkItemRelationshipAuthorizer, CollaborationService, ManagerAttentionService } from "../../../../dist/application/index.js";
 import { ManagerSessionPreparationError } from "../../../../dist/ports/index.js";
 import { FakeProjectRegistryFactory } from "../../../../../testkit/src/fake-project-registry.mjs";
+import { materializeProjectInputs } from "../../../../dist/infrastructure/runtime/index.js";
 import { SqliteEventStore } from "../../../../dist/infrastructure/event-store/index.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
@@ -535,7 +536,14 @@ async function verifyCreationOutput() {
     await post(endpoint("manager/delegate_work"), auth(manager), { requestId: "delegate", arguments: { title: "Scene", objective: "Check the scene", assignments } });
     await until(() => issued.length === assignments.length, "creation Tasks");
     assert.equal(managedMcp.starts.length, 0, "activating a project and enabling 3D never launches a renderer");
-    for (const { taskContext: task, assignment } of issued) {
+    // Both assignments have the image. Only the writer has a local renderer grant.
+    const bytes = Buffer.from("synthetic image"), sha256 = createHash("sha256").update(bytes).digest("hex");
+    const attachmentId = "attachment:" + "a".repeat(64);
+    const inputAttachments = await materializeProjectInputs({ readBytes: async () => bytes }, { projectId: project.id,
+      workspace: root, coordinate: { kind: "attachment" }, references: [{ attachmentId, versionId: attachmentId + ":v1",
+        detectedMediaType: "image/png", byteLength: bytes.length, safeName: "fish.png", contentDigest: "sha256:" + sha256 }] });
+    for (const { taskContext, assignment } of issued) {
+      const task = { ...taskContext, inputAttachments };
       const writable = task.executionContract.artifactPolicy === "projectOutput";
       const session = await context.agentBridge.provision({ task, agentId: assignment.agentId, attemptId: assignment.attemptId,
         executorId: assignment.executorId, resolved: { objective: task.outcomeRef, requirements: task.requirementRefs,
@@ -569,6 +577,9 @@ async function verifyCreationOutput() {
         const launch = managedMcp.starts.at(-1);
         assert.equal(launch.context.attemptId, assignment.attemptId);
         assert.equal(launch.context.workspaceRoot, writable ? output : undefined);
+        assert.deepEqual(launch.context.sceneInputs, writable ? [{ assetId: attachmentId, revision: 1, format: "png",
+          sha256, path: join(root, inputAttachments[0].relativePath) }] : undefined);
+        assert.equal(launch.context.videoInputs, undefined);
         assert.equal(launch.showWindow, false);
       } finally { await context.agentBridge.revoke(assignment.attemptId); }
     }

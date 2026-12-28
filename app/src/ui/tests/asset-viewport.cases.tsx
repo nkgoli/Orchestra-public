@@ -4,6 +4,10 @@ import { createRoot } from "react-dom/client";
 import { expect, vi } from "vitest";
 import { assertUICase } from "../../tests/scenario-case.js";
 import type { ReviewAsset } from "@orchestra/schemas/wire/artifact-review";
+import { AssetLibrary } from "../AssetLibrary.js";
+import { ModelReference } from "../ModelReference.js";
+import { initialTransform, layoutSources, maxInstances, sceneRequest, sceneSources, type Layout, type Placement } from "../scene-layout.js";
+import { sceneInstance } from "../scene-stage.js";
 import { ArtifactInspector } from "../ArtifactInspector.js";
 import AssetViewport from "../AssetViewport.js";
 import { inspectGlb, openReviewModel, partMaterial } from "../asset-glb.js";
@@ -59,6 +63,120 @@ export async function checkAssetViewport() {
       fixture({ nodes: [{ children: [0] }] }),
       fixture().slice(0, -1),
     ]) expect(() => inspectGlb(unsafe)).toThrow();
+  }, { before: [], after: [] });
+
+
+  await assertUICase("UI-160: layouts bind the approved versions, reject foreign fields and isolate duplicate materials and clips", async () => {
+    const source = { workItemId: "t", submissionId: "s", outputRevision: "a".repeat(64), revision: 1, createdAt: "2026-12-01",
+      sha256: "b".repeat(64), path: "model.glb" };
+    const asset: ReviewAsset = { id: "cube", name: "Cube", kind: "model3d", category: "prop", feedback: [], approvedRevision: 1,
+      revisions: [source, { ...source, revision: 2, path: "draft.glb" }] };
+    const image: ReviewAsset = { ...asset, kind: "image", id: "oak", revisions: [{ ...source, path: "oak.png" }] };
+    const sources = sceneSources([asset, image, { ...asset, id: "local", approvedRevision: undefined, oneShotRevision: 1 },
+      { ...asset, id: "rejected", rejectedRevisions: [1] }]);
+    expect(sources.map(s => s.pin.assetId)).toEqual(["cube", "oak"]);
+    const item: Placement = { ...sources[0].pin, ...initialTransform, clip: 0, tint: "#123456", finish: "Metal", texture: sources[1].pin };
+    const layout: Layout = { format: "orchestra-scene-v1", light: "Sunset", objects: [item, { ...item, z: 3 }] };
+    expect(layoutSources(JSON.parse(JSON.stringify(layout)), sources)).toEqual(sources);
+    const request = sceneRequest(layout, [asset, image], "Move the light");
+    expect(request).toContain("Move the light");
+    expect(request).not.toContain("model.glb");
+    expect(JSON.parse(request.split("\n\n")[1]).reviewedAssets).toEqual([
+      { assetId: "cube", revision: 1, purpose: "implementation" }, { assetId: "oak", revision: 1, purpose: "implementation" },
+    ]);
+    for (const invalid of [{ x: Infinity }, { yaw: 370 }, { scale: 0 }, { tint: "url()" }, { clip: 1.2 }, { path: "other.glb" },
+      { revision: 2 }, { sha256: "f".repeat(64) }, { texture: { ...sources[1].pin, uri: "other" } }, { assetId: "oak" }]) {
+      expect(() => layoutSources({ ...layout, objects: [{ ...item, ...invalid }] }, sources)).toThrow();
+    }
+    expect(() => layoutSources({ ...layout, objects: Array(maxInstances + 1).fill(item) }, sources)).toThrow();
+    expect(() => sceneRequest(layout, [asset, { ...image, approvedRevision: undefined }], "")).toThrow(/texture/u);
+    expect(() => sceneRequest(layout, [{ ...asset, approvedRevision: 2 }, image], "")).toThrow(/model version/u);
+
+    const prototype = await openReviewModel(fixture());
+    const first = sceneInstance(prototype), copy = sceneInstance(prototype);
+    try {
+      first.update(item);
+      copy.update({ ...item, clip: -1, tint: "", finish: "Original", z: 3 });
+      first.seek(.5);
+      const part = (instance: typeof first) => instance.object.children[0].children[0].children[0] as typeof prototype.parts[0]["mesh"];
+      const surface = (instance: typeof first) => partMaterial({ ...prototype.parts[0], mesh: part(instance) });
+      expect(surface(first).finish).toContain("#123456 · Metal 93%");
+      expect(surface(copy)).toEqual(partMaterial(prototype.parts[0]));
+      expect(part(first).geometry).toBe(part(copy).geometry);
+      expect(part(first).position.y).toBeCloseTo(.5);
+      expect(part(copy).position.y).toBe(0);
+      expect(copy.object.position.z).toBe(3);
+      first.update({ ...item, clip: -1, tint: "", finish: "Original" });
+      expect(surface(first)).toEqual(surface(copy));
+    } finally { first.close(); copy.close(); prototype.dispose(); }
+  }, { before: [], after: [] });
+
+  await assertUICase("UI-160: scene copies reuse verified bytes, move independently, and stale approval stops Chat", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const bytes = fixture(), feedback = vi.fn(async (_message: string) => true);
+    const sha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
+    const file = { revision: 1, workItemId: "t", submissionId: "s", outputRevision: "f".repeat(64), path: "model.glb", sha256, createdAt: "" };
+    const model: ReviewAsset = { id: "helmet", name: "Helmet", kind: "model3d", category: "prop", feedback: [],
+      revisions: [file], approvedRevision: 1 };
+    const library = { assets: [model, { ...model, name: "Draft", id: "draft", approvedRevision: undefined, oneShotRevision: 1 }],
+      candidates: [], version: 1 };
+    const client = { file: vi.fn(async () => bytes), decide: vi.fn(), list: vi.fn(async () => library) };
+    const close = vi.fn();
+    vi.doMock("../scene-stage.js", () => ({ createSceneStage: () => ({ update: vi.fn(), seek: vi.fn(), close }) }));
+    const button = (name: string) => [...element.querySelectorAll("button")].find(b => b.textContent?.includes(name))!;
+    const click = async (name: string) => act(async () => { button(name).click(); await vi.dynamicImportSettled(); });
+    try {
+      await act(async () => root.render(<AssetLibrary library={library} client={client} feedback={feedback}
+        open={vi.fn()} inspect={vi.fn()} request={vi.fn()} save={vi.fn()} />));
+      await click("3D Studio");
+      expect(element.querySelector(".sc-models")?.textContent).not.toContain("Draft");
+      await click("Helmet");
+      await vi.waitFor(async () => {
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+        expect(button("Save layout").disabled).toBe(false);
+      });
+      await click("Duplicate");
+      await act(async () => { element.querySelector(".av-stage")!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true })); });
+      expect(client.file).toHaveBeenCalledTimes(1);
+      expect(feedback).not.toHaveBeenCalled();
+      client.list.mockResolvedValueOnce({ ...library, assets: [] });
+      await click("Send scene");
+      expect(feedback).not.toHaveBeenCalled();
+      expect(element.querySelector('[role="alert"]')?.textContent).toContain("approved versions");
+      await click("Send scene");
+      const draft = JSON.parse(feedback.mock.calls[0][0].split("\n\n")[1]);
+      expect(draft.layout.objects.map((o: Placement) => o.z)).toEqual([0, 1]);
+      expect(client.decide).not.toHaveBeenCalled();
+      expect(button("Sent to Manager").disabled).toBe(true);
+      await click("Back to assets");
+      expect(close).toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); vi.doUnmock("../scene-stage.js"); }
+  }, { before: [], after: [] });
+
+  await assertUICase("UI-160: only the selected, verified comparison image is decoded and released", async () => {
+    const element = document.createElement("div"), root = createRoot(element);
+    const file = { revision: 1, workItemId: "t", submissionId: "s", outputRevision: "a".repeat(64), path: "art.png", createdAt: "",
+      sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" };
+    const image: ReviewAsset = { id: "ref", name: "Concept", category: "illustration", feedback: [], approvedRevision: 1,
+      revisions: [file], kind: "image" };
+    const client = { file: vi.fn(async () => new ArrayBuffer(0)), list: vi.fn(), decide: vi.fn() };
+    const close = vi.fn(), drawImage = vi.fn();
+    const bitmap = vi.fn(async () => ({ width: 320, height: 200, close }));
+    vi.stubGlobal("createImageBitmap", bitmap);
+    const context = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    try {
+      await act(async () => root.render(<ModelReference client={client} assets={[image]} />));
+      expect(client.file).not.toHaveBeenCalled();
+      const select = element.querySelector("select")!;
+      await act(async () => { select.value = "ref"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(<ModelReference client={client} assets={[{ ...image, approvedRevision: undefined }]} />));
+      expect(element.querySelector("canvas")!.hidden).toBe(true);
+      expect(element.textContent).toContain("no longer approved");
+      expect(client.decide).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); context.mockRestore(); vi.unstubAllGlobals(); }
   }, { before: [], after: [] });
 
   await assertUICase("UI-160: adding a companion after a Studio note keeps the companion visible in Game view", async () => {

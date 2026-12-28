@@ -1,4 +1,6 @@
 /** Render one validated scene with local engines. Only finished, explicitly named files enter Task Output. */
+import { optimizeModel } from "./optimize.mjs";
+import { resolveImages } from "./images.mjs";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
@@ -194,7 +196,7 @@ func verify() -> void:
 	var studio = load("res://main.tscn").instantiate()
 	root.add_child(studio)
 	var models = studio.get_node("Model").find_children("*", "MeshInstance3D", true, false)
-	if models.is_empty() or not studio.camera.is_current():
+	if models.is_empty() or not studio.camera.is_current() or (studio.view.has("activeClip") and not studio.motion):
 		quit(1)
 		return
 	var start = studio.camera.position
@@ -242,6 +244,12 @@ async function readReview(dir, signal) {
       !dimensions.every(n => Number.isFinite(n) && n >= 0 && n <= 1000) ||
       typeof belowGround !== "boolean" || typeof clipped !== "boolean") fail("THREE_D_OUTPUT_INVALID");
   const result = { reviewMetrics: { triangles, dimensions, belowGround, clipped } };
+  if (belowGround && Number.isFinite(metrics.lift) && metrics.lift > 0 && metrics.lift <= 300)
+    result.reviewMetrics.lift = metrics.lift;
+  if (Number.isSafeInteger(metrics.poseSamples) && metrics.poseSamples >= 2 && metrics.poseSamples <= 9)
+    result.reviewMetrics.poseSamples = metrics.poseSamples;
+  if (clipped && Number.isFinite(metrics.fitDistance) && metrics.fitDistance >= 0.25 && metrics.fitDistance <= 500)
+    result.reviewMetrics.fitDistance = metrics.fitDistance;
   // The full sheet remains usable if its optional inline thumbnail is missing or too large.
   const path = join(dir, "review.jpg"), limit = 384 * 1024;
   const image = await ordinary(path, true).catch(error => { if (error.code !== "ENOENT") throw error; });
@@ -255,10 +263,10 @@ async function readReview(dir, signal) {
 
 /**
  * Build a normalized Z-up scene with Blender. Only the selected formats install additional engines.
- * Review previews publish a four-view PNG and return measurements and an optional inline JPEG.
+ * Review previews publish a four- or nine-view PNG and return measurements and an optional inline JPEG.
  * Cancellation stops the active child, discards scratch and preserves all previous exports.
  */
-export async function renderScene(options, scene, { signal, progress, mode, formats, recipe, review = false }) {
+export async function renderScene(options, scene, { signal, progress, mode, formats, recipe, review = false, inspection = false, propose }) {
   const { outputRoot, scratch } = options;
   signal.throwIfAborted();
   await ordinary(outputRoot);
@@ -269,6 +277,7 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const preview = mode === "preview";
   const sheet = preview && review === true;
   if (preview) formats = ["png"];
+  const images = await resolveImages(scene, options.sceneInputs, sheet, signal);
   const blender = await engine("blender");
   const godot = formats.includes("godot") && await engine("godot");
   const three = formats.includes("web") && await engine("three");
@@ -276,22 +285,44 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const dir = await mkdtemp(join(scratch, "render-"));
   const names = [];
   try {
-    progress("rendering_blender");
-    const request = JSON.stringify({ recipe: scene, formats, preview, review: sheet });
-    await writeFile(join(dir, "recipe.json"), request, { signal, flag: "wx" });
-    await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
-      "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
-      dir, signal, "THREE_D_BLENDER_FAILED");
+    async function draw(folder, resolved) {
+      progress("rendering_blender");
+      await resolved.write(folder);
+      const request = JSON.stringify({ recipe: resolved.scene, formats, preview, review: sheet, ...(sheet && inspection && { inspection: true }) });
+      await writeFile(join(folder, "recipe.json"), request, { signal, flag: "wx" });
+      await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
+        "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
+        folder, signal, "THREE_D_BLENDER_FAILED");
+    }
+    await draw(dir, images);
     if (sheet) {
-      const details = await readReview(dir, signal);
+      const original = await readReview(dir, signal);
+      const candidate = propose?.(original.reviewMetrics);
+      if (candidate) {
+        // At most one extra local pass. Publish a correction only if the recheck clears both defects.
+        const trial = await mkdtemp(join(dir, "refine-"));
+        await draw(trial, await resolveImages(candidate.scene, options.sceneInputs, true, signal));
+        const result = await readReview(trial, signal);
+        if (!result.reviewMetrics.clipped && !result.reviewMetrics.belowGround) {
+          candidate.checkCurrent();
+          progress("saving");
+          return { ...result, refinedFrom: original.reviewMetrics, files: await saveFiles(outputRoot, trial, ["review.png"], signal) };
+        }
+      }
       progress("saving");
-      return { ...details, files: await saveFiles(outputRoot, dir, ["review.png"], signal) };
+      return { ...original, files: await saveFiles(outputRoot, dir, ["review.png"], signal) };
     }
     if (preview) {
       await rename(join(dir, "render.png"), join(dir, "preview.png"));
       names.push("preview.png");
     } else if (formats.includes("png")) names.push("render.png");
     if (formats.includes("blend")) names.push("scene.blend");
+    let performanceReport;
+    if (formats.includes("glb") || godot || three) {
+      progress("checking_model");
+      const stats = await optimizeModel(join(dir, "model.glb"), scene.quality, signal);
+      performanceReport = { ...stats, simplified: scene.simplify, quality: scene.quality };
+    }
     if (formats.includes("glb")) {
       names.push("model.glb");
       if (recipe) {
@@ -302,8 +333,9 @@ export async function renderScene(options, scene, { signal, progress, mode, form
         names.push("scene.json");
       }
     }
-    const { title, camera, ground, background, duration, width, height } = scene;
-    const view = JSON.stringify({ title, camera, ground, background, duration, width, height });
+    const { title, camera, ground, background, duration, width, height, environment, simplify } = scene;
+    const view = JSON.stringify({ title, camera, ground, background, duration, width, height,
+      environment, simplify, activeClip: scene.clips?.[0]?.id });
     if (godot) {
       progress("checking_godot");
       await game(godot, dir, view, signal);
@@ -320,7 +352,7 @@ export async function renderScene(options, scene, { signal, progress, mode, form
       names.push("orbit.mp4");
     }
     progress("saving");
-    return { files: await saveFiles(outputRoot, dir, names, signal) };
+    return { files: await saveFiles(outputRoot, dir, names, signal), ...(performanceReport && { performanceReport }) };
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }

@@ -37,8 +37,13 @@ export async function verifyContract() {
         if (["3d-creation", "art-creation", "audio-creation"].includes(component)) {
           assert.match(first.guidance, /approved .*private One shot files installed for this Task.*human review requirements.*re-upload/u);
         }
-        if (component === "3d-creation") assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
-        else if (component === "studio-creation") assert.match(first.guidance, /lesson_create[\s\S]+workflow_create[\s\S]+cad_create/u);
+        if (component === "3d-creation") {
+          assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
+          assert.match(first.guidance, /scene_get.*sceneInputs.*reference:.*assetId,revision.*scene_create.*changes\.reference.*scene_update.*scene_preview.*inspection:true.*finish\.baseMap.*finish\.normalMap/u);
+          assert.match(first.guidance, /recommendedChanges.*scene_status.*framing and floor contact.*scene_update.*inspected revision.*check again/u);
+          assert.match(first.guidance, /3d-visual-review.*One shot.*refine.*Guided.*approvals/u);
+          assert.doesNotMatch(JSON.stringify(catalog), /sceneInputs|finish\.normalMap/u);
+        } else if (component === "studio-creation") assert.match(first.guidance, /lesson_create[\s\S]+workflow_create[\s\S]+cad_create/u);
         else if (component === "art-creation" || component === "audio-creation") {
           const prefix = component.split("-")[0];
           for (const action of ["create", "preview", "export", "status", "update"]) assert.ok(first.guidance.includes(prefix + "_" + action));
@@ -82,7 +87,7 @@ export async function verifyContract() {
       const events = fixture.diagnostics.filter(event => event.code === "MCP_LIVE_REQUEST_COMPLETED");
       assert.deepEqual(events.map(event => event.stage), ["liveMcp", "liveMcp.scene_export", "liveMcp", "liveMcp.scene_export", "liveMcp"]);
       assert.deepEqual([events[1].counters.toolErrors, events[3].counters.toolErrors], [0, 1]);
-      assert.doesNotMatch(JSON.stringify(events), /private-tool|sensitive-data|private-message/u);
+      assert.doesNotMatch(JSON.stringify(events), /private-tool|sensitive-data|private-message|sceneInputs|private-image/u);
     } finally { await fixture.close(); }
   });
 
@@ -502,7 +507,8 @@ async function setup({ desktop, bundledServers, managed } = {}) {
   const routeDependencies = { managed, configuration: async () => ({ projectId: "project:one", configuration: await snapshot.get("project:one") }), liveConfiguration: configuration,
     execution: async (subject, _id, method) => {
       if (subject.tenantId !== authority.tenantId || method === "tools/call" && ["human", "reader", "preparing"].includes(subject.subjectId)) throw mcpError("MCP_EXECUTION_AUTHORITY_REQUIRED", 403);
-      return { projectId: "project:one", correlationId: "fixture", workspaceRoot: "private-workspace" };
+      return { projectId: "project:one", correlationId: "fixture", workspaceRoot: "private-workspace",
+        ...(_id === "bundled:3d-creation" && { sceneInputs: [{ path: "private-image" }] }) };
     }, connections: transport, diagnostics: { async record(entry) { diagnostics.push(entry); } }, gateway: { async handle(_req, response, body, input) {
       try { const result = await input.execute(body.method, body.params ?? {}, new AbortController().signal); response.writeHead(200, { "Content-Type": "application/json" }); response.end(JSON.stringify(result)); }
       catch (error) { response.writeHead(error.statusCode ?? 500, { "Content-Type": "application/json" }); response.end(JSON.stringify({ code: error.orchestraReasonCode })); }

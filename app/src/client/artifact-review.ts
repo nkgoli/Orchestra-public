@@ -1,5 +1,5 @@
 /** Bind review reads and decisions to the current authenticated project. Model files stay inert until the isolated viewer parses them. */
-import type { ReviewAnchor, ReviewCommand, ReviewKind, ReviewLibrary, ReviewRevision, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
+import type { ReviewAnchor, ReviewCandidate, ReviewCommand, ReviewKind, ReviewLibrary, ReviewRevision, ReviewSource } from "@orchestra/schemas/wire/artifact-review";
 import { isStudioRecipePath, STUDIO_RECIPE_BYTES } from "@orchestra/schemas/wire/artifact-review";
 import { ProjectOutputClient } from "./project-output.js";
 import type { ConnectionBootstrap } from "../shell/ports.js";
@@ -26,6 +26,19 @@ export interface ArtifactReviewPort {
   list(signal: AbortSignal): Promise<ReviewLibrary>;
   decide(command: ReviewCommand, signal: AbortSignal): Promise<ReviewLibrary>;
   file(source: ReviewSource, signal: AbortSignal): Promise<ArrayBuffer>;
+}
+
+/** Read one sealed delivery, checking the saved hash before a model or image decoder sees the bytes. */
+export async function reviewBytes(client: ArtifactReviewPort, file: ReviewRevision | ReviewCandidate, signal: AbortSignal) {
+  const data = await client.file(file, signal);
+  signal.throwIfAborted();
+  if ("sha256" in file) {
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+    if (Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("") !== file.sha256)
+      throw new Error("This file no longer matches its saved revision.");
+  }
+  signal.throwIfAborted();
+  return data;
 }
 
 /** Only render formats validated by the review file endpoint. Do not infer a MIME type from an arbitrary response. */

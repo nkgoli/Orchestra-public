@@ -1,0 +1,43 @@
+/* The approved model shelf lives over the stage. The responsive review layout moves the inspector below narrow previews. */
+.sc-studio {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+  min-height: 0;
+}
+.sc-studio > .ar-inspector { min-height: 0; }
+.sc-studio .ar-tools { gap: 10px; }
+.sc-studio .ar-form { padding-bottom: 30px; gap: 12px; }
+.sc-studio .ar-form .sc-group { display: grid; gap: 9px; border-top: 1px solid var(--o-line); padding-top: 12px; }
+.sc-studio .ar-form .sc-group .ar-row { align-items: end; }
+.sc-studio .ar-form .sc-group .ar-row label { flex: 1 0 72px; }
+.sc-studio .ar-form .sc-group .ar-link { flex: none; }
+.sc-coordinates, .sc-material { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sc-material { grid-template-columns: minmax(64px, 1fr) minmax(0, 2fr); }
+.sc-studio .ar-form .sc-group input { padding: 5px; width: 100%; font-variant-numeric: tabular-nums; }
+.sc-studio input[type=color] { cursor: pointer; }
+.sc-studio .ar-form label:not(.ar-check) { gap: 4px; }
+.sc-studio .ar-form select { width: 100%; text-overflow: ellipsis; }
+.sc-studio .ar-scene .av-stage:focus-visible { outline: 2px solid var(--o-focus); outline-offset: -2px; }
+.sc-shelf { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--ar-soft); }
+.sc-shelf input { flex: 1 0 128px; margin-left: auto; }
+.sc-models { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.sc-studio .sc-models button {
+  flex: none;
+  max-width: min(100%, 280px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  cursor: grab;
+}
+.sc-models button:active { cursor: grabbing; }
+.sc-studio .av-controls button[aria-label] { min-width: 32px; }
+.sc-studio .ar-inspector aside { max-height: none; }
+@container (max-width: 810px) {
+  .sc-studio { flex: none; }
+  .sc-studio .ar-form { padding-bottom: 70px; }
+}

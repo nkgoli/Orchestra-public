@@ -101,7 +101,7 @@ if (bridgeSession) {
   }, (input, extra) => liveMcpToolResult("call", input, { ...mcpOptions, requestId: extra.requestId }));
   registerTool("engineering_guide", {
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    description: "List built-in engineering guides, or pass skill for one. Covers code design, review, documentation, observability and language-specific checks. Follow project preferences.",
+    description: "List built-in engineering guides, or pass skill for one. Covers code, language checks, 3D modeling, materials, motion, game integration and visual review. Follow project preferences.",
     inputSchema: engineeringGuideSchema,
   }, (input, extra) => engineeringGuideToolResult(input, { ...mcpOptions, signal: extra.signal }));
   registerTool("design_guide", {

@@ -174,6 +174,7 @@ export {
 export { isManagerCorrectableFailureReasonCode } from "./manager-failure-guidance.js";
 export {
   materializeProjectInputs,
+  sceneImageInputs,
   projectInputMaterializationOperationId,
 } from "./project-input-materializer.js";
 export type { MaterializeProjectInputsRequest } from "./project-input-materializer.js";

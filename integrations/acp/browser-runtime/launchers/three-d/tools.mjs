@@ -3,8 +3,12 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { normalizeScene, reviseRecipe, SceneInputError, sceneTools, validateInput } from "./scene.mjs";
 
+import { imageCatalog } from "./images.mjs";
+
 const fail = code => { throw new Error(code); };
+
 const explanations = {
+  THREE_D_IMAGE_UNAVAILABLE: "Use the exact ID and revision of a PNG or JPEG from scene_get sceneInputs. The Task must still hold the same verified image.",
   THREE_D_TASK_OUTPUT_REQUIRED: "Render in a local Task with artifactPolicy projectOutput and writable Output.",
   THREE_D_INPUT_INVALID: "Check fields, bounded dimensions, colors, bevels and coordinates against the tool schema.",
   THREE_D_SCENE_NOT_FOUND: "List drafts with scene_get without arguments. Check saved Task Output before restoring a recipe in a new session.",
@@ -30,6 +34,29 @@ function errorFor(error, fallback = "THREE_D_RENDER_FAILED") {
     : "Check the current scene, session and reported stage before continuing.") };
 }
 
+// Propose changes only for the inspected revision. Never move characters away from their rigs.
+function reviewFixes(metrics, draft, revision) {
+  if (!draft || draft.revision !== revision) return;
+  const { scene } = draft;
+  const fixes = {};
+  if (metrics.clipped) {
+    const { azimuth, elevation, fov } = scene.camera;
+    if (metrics.fitDistance > scene.camera.distance)
+      fixes.camera = { ...draft.recipe.camera, distance: metrics.fitDistance };
+    else if (draft.recipe.camera?.distance !== undefined || draft.recipe.camera?.target)
+      fixes.camera = { azimuth, elevation, fov };
+  }
+  if (metrics.belowGround && metrics.lift > 0 && !scene.bones?.length && !scene.shapeKeys?.length &&
+      scene.objects.every(part => part.position[2] + metrics.lift <= 100)) {
+    fixes.partEdits = scene.objects.map(({ id, position: [x, y, z] }) => ({ id, position: [x, y, z + metrics.lift] }));
+    if (!fixes.camera && draft.recipe.camera) {
+      const { azimuth, elevation, fov } = scene.camera;
+      fixes.camera = { azimuth, elevation, fov };
+    }
+  }
+  if (Object.keys(fixes).length) return fixes;
+}
+
 const localRender = async (...args) => (await import("./render.mjs")).renderScene(...args);
 const cloudAsset = async (...args) => (await import("./paid-asset.mjs")).requestAsset(...args);
 
@@ -45,8 +72,10 @@ export function createSceneTools(options, render = localRender, requestAsset = c
     if (!options.outputRoot) fail("THREE_D_TASK_OUTPUT_REQUIRED");
     const paid = mode === "asset";
     const formats = mode === "preview" ? ["png"] : paid ? ["glb"] : (args.formats ?? ["blend", "glb", "godot", "web", "mp4", "png"]).slice().sort();
-    const review = mode === "preview" && args.review === true;
-    const key = JSON.stringify([mode, draft?.sceneId, draft?.revision, formats, review]);
+    const inspection = mode === "preview" && (args.inspection === true || ((args.review === true || args.refine === true) && !!draft.scene.reference));
+    const refine = mode === "preview" && args.refine === true;
+    const review = mode === "preview" && (args.review === true || inspection || refine);
+    const key = JSON.stringify([mode, draft?.sceneId, draft?.revision, formats, review, inspection, refine]);
     if (paid) {
       const previous = requests.get(args.requestId);
       if (previous) {
@@ -60,7 +89,9 @@ export function createSceneTools(options, render = localRender, requestAsset = c
     }
     if (active) fail("THREE_D_RENDER_BUSY");
     const controller = new AbortController(), started = performance.now();
-    const status = { jobId: randomUUID(), mode, formats, ...(review && { views: ["front", "right", "top", "authored"] }), state: "running", stage: paid ? "awaiting_approval" : "preparing",
+    const status = { jobId: randomUUID(), mode, formats, ...(review && { views: inspection
+      ? ["front", "right", "back", "top", "authored", "close-up", "silhouette", "wireframe", draft.scene.reference ? "reference" : "three-quarter"]
+      : ["front", "right", "top", "authored"] }), state: "running", stage: paid ? "awaiting_approval" : "preparing",
       ...(paid ? { requestId: args.requestId, provider: "fal", model: "tripo3d/h3.5/text-to-3d" }
         : { sceneId: draft.sceneId, revision: draft.revision }), timings: [] };
     const job = { status, started, key, controller };
@@ -79,18 +110,41 @@ export function createSceneTools(options, render = localRender, requestAsset = c
       status.stage = stage;
       last = now;
     };
-    const context = { progress, mode, formats, review, signal: controller.signal,
+    const context = { progress, mode, formats, review, inspection, signal: controller.signal,
       ...(paid ? {} : { recipe: draft.recipe }) };
+    let corrected;
+    if (refine) {
+      const checkCurrent = () => {
+        if (drafts.get(draft.sceneId) !== draft) fail("THREE_D_REVISION_CHANGED");
+      };
+      context.propose = metrics => {
+        checkCurrent();
+        const changes = reviewFixes(metrics, draft, draft.revision);
+        if (!changes || (metrics.belowGround && !changes.partEdits)) return;
+        const recipe = reviseRecipe(draft, changes);
+        const scene = normalizeScene(recipe);
+        corrected = { sceneId: draft.sceneId, revision: draft.revision + 1, recipe, scene };
+        return { scene, checkCurrent };
+      };
+    }
     job.done = Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
       return paid ? requestAsset(options, args, context) : render(options, draft.scene, context);
-    }).then(({ files, previewJpeg, reviewMetrics }) => {
+    }).then(({ files, previewJpeg, reviewMetrics, performanceReport, refinedFrom }) => {
       if (!Array.isArray(files) || !files.length) fail("THREE_D_OUTPUT_MISSING");
+      if (refinedFrom && corrected) {
+        // A competing edit during rendering or publication always wins.
+        if (drafts.get(draft.sceneId) !== draft) fail("THREE_D_REVISION_CHANGED");
+        drafts.set(draft.sceneId, corrected);
+        status.refinement = { fromRevision: draft.revision, before: refinedFrom };
+        status.revision = corrected.revision;
+      }
       // Keep image bytes out of job listings, text receipts and unrelated tool calls.
       if (review) {
         job.previewJpeg = previewJpeg;
         job.reviewMetrics = reviewMetrics;
       }
+      if (performanceReport) status.performanceReport = performanceReport;
       progress("saved");
       Object.assign(status, { state: "completed", files });
     }).catch(error => {
@@ -122,7 +176,11 @@ export function createSceneTools(options, render = localRender, requestAsset = c
         const receipt = view(job);
         if (name === "scene_status") {
           if (job.previewJpeg) receipt.previewJpeg = job.previewJpeg;
-          if (job.reviewMetrics) receipt.reviewMetrics = structuredClone(job.reviewMetrics);
+          if (job.reviewMetrics) {
+            receipt.reviewMetrics = structuredClone(job.reviewMetrics);
+            const corrections = reviewFixes(job.reviewMetrics, drafts.get(receipt.sceneId), receipt.revision);
+            if (corrections) receipt.recommendedChanges = corrections;
+          }
         }
         return receipt;
       }
@@ -135,7 +193,7 @@ export function createSceneTools(options, render = localRender, requestAsset = c
         drafts.set(sceneId, { sceneId, revision, recipe, scene });
         return { sceneId, revision, canExport: Boolean(options.outputRoot), partIds: scene.objects.map(part => part.id) };
       }
-      if (!args.sceneId) return { drafts: [...drafts.values()].map(({ sceneId, revision, scene }) =>
+      if (!args.sceneId) return { ...(options.sceneInputs?.length && { sceneInputs: imageCatalog(options.sceneInputs) }), drafts: [...drafts.values()].map(({ sceneId, revision, scene }) =>
         ({ sceneId, revision, title: scene.title })), jobs: [...jobs.values()].slice(-8).map(view) };
       const draft = drafts.get(args.sceneId);
       if (!draft) fail("THREE_D_SCENE_NOT_FOUND");

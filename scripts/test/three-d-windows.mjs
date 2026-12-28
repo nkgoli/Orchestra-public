@@ -6,9 +6,10 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { HttpMcpClient } from "../../service/dist/infrastructure/runtime/http-mcp-client.js";
-import { seaTurtle } from "./three-d-turtle.mjs";
+import { seaTurtle, swimmingTurtle, samplePlaque } from "./three-d-turtle.mjs";
 
-const organic = process.argv.includes("--organic");
+const studio = process.argv.includes("--studio");
+const organic = studio || process.argv.includes("--organic");
 const root = resolve(import.meta.dirname, "../..");
 const staging = join(root, "service", ".live-evidence");
 await mkdir(staging, { recursive: true });
@@ -27,6 +28,13 @@ const { launchManagedMcp } = await import(pathToFileURL(join(host, "managed-mcp-
 const client = new HttpMcpClient(), bearerToken = randomBytes(32).toString("hex");
 const config = { id, bearerToken, runtimeRoot, stateRoot: join(staging, "scene-" + randomBytes(8).toString("hex")),
   temporaryRoot: join(run, "scratch"), workspaceRoot: output, hasWorkspaceRoot: true };
+// An explicit local reference fixture can be used to compare a previous render with the revised model.
+const reference = { assetId: "tidepool", revision: 1 };
+if (studio) {
+  const path = resolve(process.env.ORCHESTRA_TEST_3D_REFERENCE || join(root, "app/src-tauri/icons/128x128.png"));
+  const sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
+  config.sceneInputs = [{ ...reference, path, format: "png", sha256 }];
+}
 const cache = join(staging, "three-d-cache");
 const inventory = async () => (await readdir(cache).catch(() => [])).sort();
 const before = await inventory();
@@ -96,7 +104,9 @@ try {
     const parsed = JSON.parse(result.content[0].text);
     assert.ok(!result.isError || parsed.jobId, parsed.code);
     if (name === "scene_status" && parsed.views && parsed.state === "completed") {
-      assert.deepEqual(parsed.views, ["front", "right", "top", "authored"]);
+      assert.deepEqual(parsed.views, expected?.inspection
+        ? ["front", "right", "back", "top", "authored", "close-up", "silhouette", "wireframe", "reference"]
+        : ["front", "right", "top", "authored"]);
       assert.equal(parsed.previewJpeg, undefined);
       const picture = result.content[1];
       assert.equal(picture?.type, "image");
@@ -109,11 +119,21 @@ try {
       assert.equal(parsed.reviewMetrics.belowGround, expected.belowGround);
       assert.equal(parsed.reviewMetrics.clipped, expected.clipped);
       assert.ok(parsed.reviewMetrics.dimensions.every(value => value > 0));
+      if (expected.auto) {
+        assert.equal(parsed.refinement.before.clipped, true);
+        assert.equal(parsed.revision, parsed.refinement.fromRevision + 1);
+      }
+      if (expected.inspection) assert.ok(parsed.reviewMetrics.poseSamples >= 2);
       console.log("Measured model", parsed.reviewMetrics);
     } else assert.equal(result.content.length, 1);
     return parsed;
   };
-  const recipe = organic ? seaTurtle() : lighthouse();
+  if (studio) {
+    const { sceneInputs } = await call("scene_get", {});
+    assert.equal(sceneInputs[0].assetId, reference.assetId);
+    assert.equal(sceneInputs[0].path, undefined);
+  }
+  const recipe = studio ? swimmingTurtle(reference) : organic ? seaTurtle() : lighthouse();
   await writeFile(join(run, "example.json"), JSON.stringify(recipe, null, 2));
   const { sceneId, revision, canExport } = await call("scene_create", recipe);
   assert.ok(canExport);
@@ -137,6 +157,11 @@ try {
         }
       }
       assert.equal(createHash("sha256").update(bytes).digest("hex"), entry.sha256);
+    }
+    if (expected) expected.fix = job.recommendedChanges;
+    if (studio && job.mode === "export") {
+      assert.ok(job.performanceReport.afterBytes <= job.performanceReport.beforeBytes);
+      console.log("Export metrics", job.performanceReport);
     }
     return job.files;
   }
@@ -162,13 +187,32 @@ try {
         objects: [{ shape: "box", position: [0, 0, probe.belowGround ? 0.2 : 1] }],
         camera: probe.clipped ? { distance: 2, target: [1, 0, 1], azimuth: 0, elevation: 0 } : {},
       });
-      await wait(await call("scene_preview", { sceneId, revision, review: true }), probe);
+      if (studio && probe.clipped) {
+        const expected = { label: "auto-fit", belowGround: false, clipped: false, auto: true };
+        await wait(await call("scene_preview", { sceneId, revision, refine: true }), expected);
+        const updated = await call("scene_get", { sceneId });
+        assert.equal(updated.revision, revision + 1);
+        assert.equal(updated.scene.camera.distance, undefined);
+      } else {
+        await wait(await call("scene_preview", { sceneId, revision, review: true }), probe);
+        if (studio) {
+          assert.ok(probe.fix);
+          const fixed = await call("scene_update", { sceneId, revision, changes: probe.fix });
+          await wait(await call("scene_preview", { ...fixed, review: true }),
+            { label: probe.label + "-fixed", belowGround: false, clipped: false });
+        }
+      }
     }
     const sheet = await wait(await call("scene_preview", { ...next, review: true }),
-      { label: "review", belowGround: false, clipped: false });
+      { label: "review", belowGround: false, clipped: false, inspection: studio });
     assert.equal(sheet.length, 1);
     assert.ok(sheet[0].path.endsWith("/review.png"));
     console.log("Review sheet", join(run, "task", sheet[0].path));
+  }
+  if (studio) {
+    const { sceneId, revision } = await call("scene_create", samplePlaque(reference));
+    const plaque = await wait(await call("scene_export", { sceneId, revision, formats: ["blend", "glb", "png"] }));
+    console.log("Relief", join(run, "task", plaque.find(f => f.path.endsWith("/render.png")).path));
   }
   const full = await call("scene_export", next);
   assert.equal((await call("scene_export", next)).jobId, full.jobId);
@@ -186,6 +230,11 @@ try {
   const gltf = JSON.parse(mesh.subarray(20, 20 + mesh.readUInt32LE(12)));
   assert.deepEqual(gltf.nodes.map(node => node.extras?.orchestraId).filter(Boolean).sort(),
     editable.objects.map(part => part.id).sort());
+  if (studio) {
+    assert.ok(gltf.animations.some(clip => clip.name === "Swim"));
+    assert.ok(gltf.skins.length && gltf.images.length && gltf.images.every(image => !image.uri));
+    assert.ok(gltf.meshes.some(mesh => mesh.primitives.some(p => p.targets?.length)));
+  }
   assert.ok((await call("scene_create", editable)).sceneId);
   const viewer = files.find(file => file.path.endsWith("/index.html"));
   const modules = packaged ? runtimeRoot : join(root, "integrations/acp/managed-runtime");
@@ -209,6 +258,7 @@ try {
       await page.goto(target);
       await page.locator("p").waitFor({ state: "detached", timeout: 15_000 });
       assert.equal(await page.title(), title);
+      if (studio) assert.equal(await page.innerText("#play"), "Play motion");
       await page.click("#play");
       assert.equal(await page.getAttribute("#play", "aria-pressed"), "true");
       await page.click("#reset");
@@ -216,6 +266,13 @@ try {
       assert.deepEqual(errors, []);
     }
     await page.screenshot({ path: join(run, "viewer.png") });
+    if (studio) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.click("#play");
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(run, "phone.png") });
+      assert.deepEqual(errors, []);
+    }
   } finally {
     await browser.close();
   }

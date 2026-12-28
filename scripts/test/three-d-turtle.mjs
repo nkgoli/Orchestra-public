@@ -72,3 +72,47 @@ export function seaTurtle() {
   return { title: "Tidepool", resolution: "720x720", duration: 2, ground: "#A4DFE1", background: "#D0EFF1",
     camera: { target: [0, -0.18, 0.91], distance: 7.6, azimuth: 34, elevation: 32, fov: 40 }, objects };
 }
+
+
+/** Give the flippers two joints apiece and drive them with a single looping swim action. */
+export function swimmingTurtle(reference) {
+  const scene = seaTurtle(), bones = [], bindings = [], tracks = [];
+  for (const side of [-1, 1]) {
+    const s = side < 0 ? "L" : "R", shoulder = "Shoulder_" + s, wrist = "Wrist_" + s;
+    bones.push({ id: shoulder, head: [0.55 * side, -0.68, 0.78], tail: [1.6 * side, -0.55, 0.58] },
+      { id: wrist, parent: shoulder, head: [1.6 * side, -0.55, 0.58], tail: [2.4 * side, 0.27, 0.43] });
+    bindings.push({ partId: side < 0 ? "front-fin" : "front-fin-2", bones: [shoulder, wrist] });
+    tracks.push({ bone: shoulder, wave: { amplitude: [16, 0, -12 * side] } },
+      { bone: wrist, wave: { amplitude: [10, 0, 7 * side], phase: -75 } });
+  }
+  tracks.push({ shapeKey: "Smile", weights: [[0, 0], [24, 1], [48, 0]] });
+  for (const part of scene.objects) {
+    if (part.name === "Shell plate") part.finish = { pattern: "stone", coat: 0.52, accent: "#B2EC9D", bump: 0.22, repeat: 1.4 };
+    if (part.name === "Front fin") part.finish = { pattern: "scales", accent: "#6AC9A1", bump: 0.25, repeat: 1.5 };
+    if (part.name === "Eye") part.finish = { coat: 1 };
+  }
+  // Leave the flippers room to finish their downstroke. Keep rig, mesh and camera aligned.
+  for (const part of scene.objects) part.position[2] += 0.25;
+  for (const bone of bones) {
+    bone.head[2] += 0.25;
+    bone.tail[2] += 0.25;
+  }
+  scene.camera.target[2] += 0.25;
+  return { ...scene, reference, title: "Tidepool", bones, bindings, quality: "mobile",
+    environment: { preset: "underwater", rotation: 12, intensity: 1.1, fog: 0.035 },
+    shapeKeys: [{ id: "Smile", partId: "smile", scale: [1.12, 1, 1.6] }], clips: [{ id: "Swim", frames: 48, tracks }] };
+}
+
+/** Exercise reference relief, image textures, cut-through openings and repeated details together. */
+export function samplePlaque(reference) {
+  return { title: "Workshop", resolution: "960x540", camera: { elevation: 50, azimuth: 15 },
+    environment: { preset: "sunset" }, objects: [
+      { shape: "box", position: [0, 0, 0.35], size: [4, 3, 0.6], color: "#50322F",
+        finish: { pattern: "wood", repeat: 2, accent: "#C07647" },
+        cutouts: [{ shape: "cylinder", offset: [-1.4, 0, 0], size: [0.6, 0.6, 1] }] },
+      { shape: "box", position: [0.18, 0, 0.72], size: [1.9, 1.9, 0.14],
+        relief: { image: reference, depth: 0.12 }, finish: { baseMap: reference, uv: "planar", coat: 0.6 } },
+      { shape: "torus", position: [1.6, 0, 0.68], size: [0.32, 0.32, 0.15], color: "#FCC364",
+        metallic: 0.71, array: { count: 4, step: [0, 0.58, 0] } },
+    ] };
+}

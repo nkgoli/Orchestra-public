@@ -109,3 +109,20 @@
 @media (pointer:coarse) {
   .asset-viewport :is(button,select) { min-height: 42px; min-width: 42px; }
 }
+.asset-viewport .av-pair { display: flex; flex: 1 0 auto; min-width: 0; }
+.asset-viewport .av-pair > .av-area { flex: 1 1 55%; min-width: 0; }
+.av-reference {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  flex: 1 1 45%;
+  min-width: 0;
+  border-right: 1px solid var(--o-line);
+}
+.av-reference small { overflow-wrap: anywhere; }
+.av-reference canvas { width: 100%; height: 0; flex: auto; object-fit: contain; min-height: 150px; }
+@container (max-width: 530px) {
+  .av-pair { flex-direction: column; }
+  .av-reference { border-right: none; border-bottom: 1px solid var(--o-line); }
+}

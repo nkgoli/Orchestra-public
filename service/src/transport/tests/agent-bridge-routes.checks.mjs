@@ -2865,6 +2865,15 @@ export async function verifyReadInPlaceSourceContract() {
         "typescript-javascript": /tsconfig/u, python: /pytest/u, rust: /cargo clippy/u,
         go: /go vet/u, java: /Gradle check/u, csharp: /dotnet test/u,
         "game-3d": /authoring requirements.*Blender.*Three\.js.*orchestraReview.*gameplay distance.*frame time.*browser check/su,
+        "3d-organic-modeling": /reference images.*ratios.*cross sections.*limb roots.*gaps/su,
+        "3d-hard-surface": /dimensions.*negative spaces.*bevels.*pivots.*after export/su,
+        "3d-environment": /camera height.*landmark.*clusters.*closest reachable camera/su,
+        "3d-materials": /roughness.*UVs.*sRGB.*authorized textures.*exported model/su,
+        "3d-lighting": /key light.*contact shadows.*reference.*contrast.*target engine/su,
+        "3d-animation": /skeleton.*weights.*shape keys.*loop.*exported clip/su,
+        "3d-game-integration": /engine.*approved revisions.*actual game.*collision.*orchestraReview.*cold load/su,
+        "3d-performance": /frame time.*draw calls.*memory.*levels of detail.*same path.*tradeoffs/su,
+        "3d-visual-review": /reference.*unverified.*mismatch.*Change the model.*same views.*One shot.*automatically.*Guided.*explicit stops/su,
       };
       assert.deepEqual(catalog.json().skills.map(({ id }) => id), Object.keys(topics));
       for (const entry of catalog.json().skills) {

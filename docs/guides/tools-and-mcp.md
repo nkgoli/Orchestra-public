@@ -141,6 +141,36 @@ In the original interactive viewers, drag to orbit, scroll to zoom, press Space 
 
 Drafting, editing and listing tools do not install dependencies. The first preview downloads Blender (about 398 MB). The full export also downloads Godot, Three.js and FFmpeg. Allow room for temporary frames, the downloaded archives and the extracted tools. Orchestra verifies and reuses its private copies. When the built-in 3D component has a temporary startup failure, Orchestra can retry the launch once before sending the operation. This recovery never repeats a dispatched operation or retries a paid request. A local failure never triggers a paid generation. Your configured agent provider may still charge for the conversation.
 
+### Model from a reference image
+
+Attach a PNG or JPEG in **Chat**, or name an image already in the project. Tell the agent what to match and whether it may use the image as a texture.
+
+> Model a sea turtle in Blender. Use the attached photo for the shell profile and flipper proportions only. Compare the front and side views before exporting.
+
+The agent cites the image in the assignment. The built-in renderer can use the assigned project images and approved image versions supplied for implementation. An agent with image support can compare the reference with the render, change specific parts and check the same views again. If it cannot see the images, it should report what it measured and leave visual quality unverified.
+
+In **One shot**, the agent can refine the model from your feedback and continue within the agreed scope. In **Guided**, you decide the next step at review. Both modes keep explicit stops and approvals.
+
+The agent can look up nine guides with `engineering_guide` as needed. You can describe the result in your own words.
+
+| Goal | Guides |
+| --- | --- |
+| Shape creatures, props and scenery | `3d-organic-modeling`, `3d-hard-surface`, `3d-environment` |
+| Set surface detail, light and motion | `3d-materials`, `3d-lighting`, `3d-animation` |
+| Test the model in a game and refine it | `3d-game-integration`, `3d-performance`, `3d-visual-review` |
+
+### Modeling, materials and animation
+
+- Use `cutouts` on an unbeveled primitive to subtract local boxes, cylinders or spheres. Use `array` with a count and an XYZ step for a centered row of copies. The Blender project keeps the Boolean and Geometry Nodes modifiers editable.
+- Set `finish.pattern` to `scales`, `stone`, `weave` or `wood`, or use an assigned image as `finish.baseMap`. Set `normalMap`, `roughnessMap`, `repeat`, `bump` and `uv` as needed. UV options are `planar`, `box` and `cylindrical`. Use `coat`, `transmission`, `ior` and `emission` for optical properties.
+- Read `scene_get` without arguments to find available images. Use the exact `assetId` and `revision` for each map or `reference`. A comparison image appears on the review sheet. Only use it for textures or geometry when authorized. On an unbeveled box without cuts, `relief` uses image brightness to raise a surface by the supplied `depth`. A full three-dimensional likeness still requires the agent to model the subject.
+- Set `environment.preset` to `studio`, `sunset`, `moonlight` or `underwater`. Adjust rotation, intensity and fog. Check the exported scene because engines shade materials differently.
+- Define `bones` with an ID, head, tail and optional parent. In `bindings`, give each moving part one bone for rigid motion or several for smooth weights. Use `shapeKeys` for expressions and local deformations. Keep cutouts and arrays on separate static parts.
+- Name up to eight `clips` at 24 frames per second. Each track controls bone rotations, translations, a repeating wave or shape key weights. Match the start and end poses for a loop. The first clip plays in the interactive exports and movie. GLB retains the named clips.
+- Use `quality: "auto"` for routine exports. An estimate above 120,000 triangles triggers lighter geometry and viewer settings. `mobile` always uses the lighter settings. `full` preserves authored detail and skips packing. GLB exports are checked for invalid geometry and broken references. Inspect `performanceReport` for actual triangles, materials, meshes, clips and file sizes. Measure frame time in the target game separately.
+
+The [working scene examples](../../scripts/test/three-d-turtle.mjs) show a rigged turtle and an image relief with repeated details.
+
 ### Optional paid 3D asset
 
 The built-in server offers a separate **Tripo via fal** text-to-3D request. Only request it if you want to use your fal account. The Windows dialog shows the exact description and estimated price. Check [current fal pricing](https://fal.ai/models/tripo3d/h3.5/text-to-3d) before proceeding. Enter your fal API key in that dialog only, check the consent box and choose **Approve once and pay**. Cancel, close the window or wait five minutes to decline. **Approve for me** cannot authorize a purchase.
@@ -156,7 +186,9 @@ Use one local Task with `artifactPolicy: "projectOutput"`. Discover `3d-creation
 - For custom surfaces, use `mesh` with up to 512 XYZ `vertices` and 1,024 zero-based `triangles`. Use each vertex and wind adjacent triangles in opposite directions along their shared edge. The geometry must span all three axes. Check for self-intersections visually.
 - For all three shapes, `position` centers the local bounds. Optional `size` rescales those bounds before rotation and smoothing. Use `mirror` on a second part for a left/right pair, `smooth` for shading and `subdivision` from 0 to 2 to round the form. The Blender file retains editable control meshes. The GLB includes the applied modifiers. Keep the scene within 250,000 triangles from custom geometry and 112 KiB of compact recipe data including IDs.
 - Keep the `partIds` from `scene_create` or request `scene_get` with the scene ID and `includePartIds: true`. Use `scene_update` at the current revision with `"changes":{"partEdits":[{"id":"shell-rim","color":"#FFBE51"}]}` to edit just that part. Use the returned revision for the next call. To add or remove parts or change a shape type, replace `objects` and preserve the existing IDs.
-- Call `scene_preview` with the scene ID and revision for a quick still. Add `review: true` for a four-view sheet. The three straight-on views fit the model without the floor. The camera view preserves framing and lighting. Completed `scene_status` replies include `reviewMetrics` with measured XYZ dimensions, triangle count, whether the model extends below the floor and whether any vertex lies outside the chosen camera view. Image-capable clients can also receive a small JPEG. Inspect the result, adjust specific parts and recheck before export.
+- Call `scene_preview` with the scene ID and revision for a still. Set `review: true` for four views. For important models, use `inspection: true` to get nine views. A review with a reference automatically uses nine views.
+- Check `scene_status.reviewMetrics` for measured dimensions, triangle count, camera clipping and floor intersections. For moving models the measurements sample up to nine poses of the first clip. Review the actual motion for problems between samples. Inspect the returned JPEG or `review.png` for visual quality.
+- In One shot, use `refine: true` when the whole model should be visible and above the floor. This checks the framing and can run one more render to correct it or lift an unrigged model. A correction creates a new draft revision only if the second check clears both problems. Read `refinement` and the completed job's `revision` before continuing. Leave refinement off for intentional close-ups, submerged subjects or Guided review. Check `recommendedChanges` before applying any suggested edits with `scene_update`.
 - `scene_export` produces all six local formats by default. Set `formats` to a subset of `blend`, `glb`, `godot`, `web`, `mp4` and `png` to avoid unused dependencies. Orbit clips run for 1–12 seconds at 24 fps.
 - Poll `scene_status` with the job ID and a wait of up to 10 seconds. Use `scene_cancel` before the final save. Check the completed file list and cite the paths. Unexported drafts and unfinished jobs end with the session. For review, export `glb` and `png`, deliver the model, recipe and thumbnail together, and preserve object IDs across edits.
 - Only when the human specifically requests paid generation, call `scene_request_asset` with a fresh UUID v4 request ID and a plain description. Keep that ID on retries. The local tools cache retains a content-free record of used request IDs to prevent repeat purchases. Never retry a refusal or uncertain charge automatically.

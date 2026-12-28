@@ -6,9 +6,11 @@ import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review
 import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import "./asset-library.css";
 import { assetPhases, type AssetWork } from "./asset-phases.js";
+import type { Layout } from "./scene-layout.js";
 import { GameModelGallery } from "./GameModelGallery.js";
 import { approvalMessage, categories, oneShotVersion, type SaveReview } from "./ArtifactReviewPanel.js";
 
+const SceneComposer = lazy(() => import("./SceneComposer.js"));
 const unlinked = "@unlinked";
 const StudioCover = lazy(() => import("./StudioCover.js"));
 const kinds: Record<ReviewKind, string> = { studio: "Studio", image: "Images", audio: "Audio", video: "Video", model3d: "3D models" };
@@ -176,6 +178,8 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
   const [batch, setBatch] = useState<{ version: number; picks: Map<string, number> }>();
   const [kind, setKind] = useState<ReviewKind | "">("");
   const [category, setCategory] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [layout, setLayout] = useState<Layout>({ format: "orchestra-scene-v1", objects: [], light: "Studio" });
   const [creating, setCreating] = useState(false);
   const [brief, setBrief] = useState("");
   const [confirmation, setConfirmation] = useState<string>();
@@ -184,6 +188,10 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
   const searchField = useRef<HTMLInputElement>(null);
   const { phases, byTask } = useMemo(() => assetPhases(phaseFilter?.work, library.phaseLinks), [phaseFilter?.work, library.phaseLinks]);
   const phaseId = phaseFilter?.value ?? "";
+  if (composing) return <Suspense fallback={<p role="status">Opening 3D Studio…</p>}>
+    <SceneComposer library={library} client={client} layout={layout} change={setLayout} feedback={feedback}
+      close={() => setComposing(false)} />
+  </Suspense>;
   const current = phases.find(phase => phase.id === phaseId);
   const inPhase = (source: { workItemId: string }) =>
     !phaseId || (byTask.get(source.workItemId)?.id ?? unlinked) === phaseId;
@@ -245,6 +253,8 @@ export function AssetLibrary({ library, client, open, inspect, save, request, fe
       {!empty && <small role="status">{approvedCount} of {library.assets.length} assets approved
         {filtered && " · " + visible.length + " shown"} · {incoming.length} incoming</small>}
       <span className="ar-grow" />
+      {(library.assets.some(a => a.kind === "model3d") || layout.objects.length > 0) &&
+        <button type="button" onClick={() => setComposing(true)}>3D Studio</button>}
       {!empty && <button type="button" className={creating ? undefined : "ar-primary"} aria-expanded={creating}
         onClick={() => setCreating(!creating)}>{creating ? "Cancel" : "New asset"}</button>}
     </div>

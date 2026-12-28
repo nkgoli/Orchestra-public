@@ -1,11 +1,16 @@
 """Construct a studio scene from the validated local recipe. Only fixed filenames leave scratch."""
 import json
 import math
+import runpy
 from array import array
 from pathlib import Path
 
 import bpy
 from mathutils import Matrix, Vector
+
+# Load only fixed, packaged helpers. The Task cannot supply Blender scripts.
+surfaces = runpy.run_path(str(Path(__file__).resolve().with_name("surfaces.py")))
+motion = runpy.run_path(str(Path(__file__).resolve().with_name("motion.py")))
 
 
 def color(hex_string):
@@ -27,20 +32,20 @@ def material(name, tint, roughness, metallic=0.0):
     return mat
 
 
-def primitive(shape, size):
+def primitive(shape, size, simple=False):
     mesh = bpy.ops.mesh
     if shape == "box":
         mesh.primitive_cube_add()
     elif shape == "sphere":
-        mesh.primitive_uv_sphere_add(segments=48, ring_count=24)
+        mesh.primitive_uv_sphere_add(segments=24 if simple else 48, ring_count=12 if simple else 24)
     elif shape == "icosphere":
-        mesh.primitive_ico_sphere_add(subdivisions=3)
+        mesh.primitive_ico_sphere_add(subdivisions=2 if simple else 3)
     elif shape == "cylinder":
-        mesh.primitive_cylinder_add(vertices=64)
+        mesh.primitive_cylinder_add(vertices=32 if simple else 64)
     elif shape == "cone":
-        mesh.primitive_cone_add(vertices=64)
+        mesh.primitive_cone_add(vertices=32 if simple else 64)
     elif shape == "torus":
-        mesh.primitive_torus_add(major_segments=64, minor_segments=24)
+        mesh.primitive_torus_add(major_segments=32 if simple else 64, minor_segments=12 if simple else 24)
     else:
         raise ValueError("Unsupported primitive")
     obj = bpy.context.object
@@ -53,8 +58,12 @@ def primitive(shape, size):
     return obj
 
 
-def model(spec):
-    if "geometry" in spec:
+def model(spec, cache, simple):
+    if "relief" in spec:
+        mesh = surfaces["relief_mesh"](spec, cache, simple)
+        obj = bpy.data.objects.new(spec["name"], mesh)
+        bpy.context.scene.collection.objects.link(obj)
+    elif "geometry" in spec:
         # The validated vertices are already centered and sized in local space. Keep the
         # control mesh editable in Blender. The selection-only GLB export bakes modifiers.
         # Mesh names also travel to Godot. Keep import flags out of those names.
@@ -72,22 +81,24 @@ def model(spec):
             for face in mesh.polygons:
                 face.use_smooth = True
     else:
-        obj = primitive(spec["shape"], spec["size"])
+        obj = primitive(spec["shape"], spec["size"], simple)
         obj.name = spec["name"]
     obj["orchestraId"] = spec["id"]
     obj.location = spec["position"]
     obj.rotation_euler = tuple(map(math.radians, spec["rotation"]))
     obj.data.materials.append(material(obj.name, spec["color"], spec["roughness"], spec["metallic"]))
+    surfaces["apply_finish"](obj, spec, cache, color, simple)
+    surfaces["modifiers"](obj, spec, primitive)
     if spec["shape"] in ("box", "cylinder", "cone") and spec["bevel"]:
         bevel = obj.modifiers.new("Edge highlights", "BEVEL")
         bevel.width = spec["bevel"]
-        bevel.segments = 4
+        bevel.segments = 2 if simple else 4
         bevel.harden_normals = True
         obj.modifiers.new("Face normals", "WEIGHTED_NORMAL")
     if spec.get("subdivision", 0) > 0:
         modifier = obj.modifiers.new("Subdivision", "SUBSURF")
         modifier.subdivision_type = "CATMULL_CLARK"
-        modifier.levels = modifier.render_levels = spec["subdivision"]
+        modifier.levels = modifier.render_levels = min(spec["subdivision"], 1 if simple else 2)
     return obj
 
 
@@ -113,20 +124,40 @@ def studio(scene, recipe, target, distance):
         floor.name = "Studio floor"
         floor.data.materials.append(material("Floor", recipe["ground"], 0.68))
         fixtures.append(floor)
-    return fixtures + lights(target, distance)
+    env = recipe.get("environment", {})
+    if env.get("fog"):
+        # Limit the participating medium to a finite studio surrounding this camera.
+        bpy.ops.mesh.primitive_cube_add(size=distance * 4, location=target)
+        haze = bpy.context.object
+        haze.name = "Atmosphere"
+        haze.display_type = "WIRE"
+        volume = bpy.data.materials.new("Haze")
+        volume.use_nodes = True
+        tree = volume.node_tree
+        tree.nodes.remove(tree.nodes.get("Principled BSDF"))
+        fog = tree.nodes.new("ShaderNodeVolumeScatter")
+        fog.inputs["Color"].default_value = color(recipe["background"])
+        fog.inputs["Density"].default_value = env["fog"] / distance
+        tree.links.new(fog.outputs[0], tree.nodes.get("Material Output").inputs["Volume"])
+        haze.data.materials.append(volume)
+        fixtures.append(haze)
+    return fixtures + lights(target, distance, env)
 
 
-def lights(target, distance):
+def lights(target, distance, env=None):
+    settings = env or {}
     def softbox(name, offset, brightness, width, tint):
-        pos = target + Vector(offset) * distance
+        angle = math.radians(settings.get("rotation", 0))
+        pos = target + (Matrix.Rotation(angle, 3, "Z") @ Vector(offset)) * distance
         bpy.ops.object.light_add(type="AREA", location=pos)
         lamp = bpy.context.object
         lamp.name = name
         lamp.rotation_euler = (target - pos).to_track_quat("-Z", "Y").to_euler()
         lamp.data.shape = "DISK"
         lamp.data.size = width * distance
-        lamp.data.energy = brightness * distance ** 2
-        lamp.data.color = tint
+        lamp.data.energy = brightness * distance ** 2 * settings.get("intensity", 1)
+        index = ["Key", "Fill", "Rim"].index(name)
+        lamp.data.color = color(settings["colors"][index])[:3] if settings.get("colors") else tint
         return lamp
 
     return [
@@ -161,48 +192,84 @@ def animate_camera(scene, spec, target, distance):
     scene.frame_set(1)
 
 
-def measure(scene, models, has_ground):
-    """Measure all model vertices after modifiers and test the authored camera's frustum."""
-    graph = bpy.context.evaluated_depsgraph_get()
-    camera = scene.camera.evaluated_get(graph)
-    view = camera.matrix_world.inverted()
-    half_y = camera.data.sensor_height / (2 * camera.data.lens)
-    half_x = half_y * scene.render.resolution_x / scene.render.resolution_y
-    lower = Vector((math.inf,) * 3)
+def measure(scene, models, has_ground, clip_frames=0):
+    """Measure the posed mesh envelope and camera framing at up to nine points in the first clip."""
+    import numpy as np
+
+    # Include both ends, even when a clip is shorter than the orbit. A static review keeps
+    # the authored camera and pose at frame one. An animated review follows the same camera
+    # rig as the movie, so each sample uses its own view matrix.
+    intervals = min(8, clip_frames)
+    frames = [1 + round(i * clip_frames / intervals) for i in range(intervals + 1)] if intervals else [1]
+    lower = np.full(3, np.inf)
     upper = -lower
     triangles = 0
     clipped = False
-    for obj in models:
-        part = obj.evaluated_get(graph)
-        mesh = part.data
-        mesh.calc_loop_triangles()
-        triangles += len(mesh.loop_triangles)
-        transform = part.matrix_world
-        for vertex in mesh.vertices:
-            point = transform @ vertex.co
-            for axis in range(3):
-                lower[axis] = min(lower[axis], point[axis])
-                upper[axis] = max(upper[axis], point[axis])
-            if not clipped:
-                x, y, z = view @ point
-                clipped = (not camera.data.clip_start <= -z <= camera.data.clip_end
-                           or abs(x) > -z * half_x or abs(y) > -z * half_y)
+    fit = 0.0
+    try:
+        for frame in frames:
+            if clip_frames:
+                scene.frame_set(frame)
+            graph = bpy.context.evaluated_depsgraph_get()
+            camera = scene.camera.evaluated_get(graph)
+            view = np.asarray(camera.matrix_world.inverted(), dtype=np.float64)
+            distance = camera.location.length
+            half_y = camera.data.sensor_height / (2 * camera.data.lens)
+            half_x = half_y * scene.render.resolution_x / scene.render.resolution_y
+            for obj in models:
+                part = obj.evaluated_get(graph)
+                mesh = part.data
+                if frame == 1:
+                    mesh.calc_loop_triangles()
+                    triangles += len(mesh.loop_triangles)
+                if not mesh.vertices:
+                    continue
+                # Pull each evaluated mesh in bulk instead of crossing Blender's API for
+                # every vertex of every pose. Never retain a mesh across a frame change.
+                local = np.empty(3 * len(mesh.vertices), dtype=np.float32)
+                mesh.vertices.foreach_get("co", local)
+                transform = np.asarray(part.matrix_world, dtype=np.float64)
+                world = local.reshape(-1, 3) @ transform[:3, :3].T + transform[:3, 3]
+                lower = np.minimum(lower, world.min(axis=0))
+                upper = np.maximum(upper, world.max(axis=0))
+                x, y, z = (world @ view[:3, :3].T + view[:3, 3]).T
+                depth = -z
+                required = np.maximum(np.abs(x) / half_x, np.abs(y) / half_y)
+                if (depth.min() < camera.data.clip_start or depth.max() > camera.data.clip_end
+                        or np.any(required > depth)):
+                    clipped = True
+                if clip_frames:
+                    # Moving the camera out by delta adds delta to every depth. Solve
+                    # for absolute distance, including near/far = distance/1000 and 100*distance.
+                    along = distance - depth
+                    fit = max(fit, (along + required).max(), along.max() / 0.999, -along.min() / 99)
+    finally:
+        if clip_frames:
+            scene.frame_set(1)
+
+    lower, upper = Vector(lower), Vector(upper)
     size = upper - lower
     metrics = {"triangles": triangles, "dimensions": list(size),
-               "belowGround": has_ground and lower.z < -1e-5, "clipped": clipped}
+               "belowGround": has_ground and lower.z < -1e-5, "clipped": clipped,
+               "lift": max(0, -lower.z) + 1e-6}
+    if clip_frames:
+        metrics["poseSamples"] = len(frames)
+        if clipped:
+            metrics["fitDistance"] = float(1.1 * fit)
     Path("review.json").write_text(json.dumps(metrics, allow_nan=False), encoding="utf-8")
     return (lower + upper) / 2, size
 
 
-def review_sheet(scene, models, fixtures, has_ground):
-    """Render four labeled tiles in one Blender process. Only the sheet goes to Task Output."""
-    center, size = measure(scene, models, has_ground)
+def review_sheet(scene, models, fixtures, has_ground, inspection, reference, clip_frames):
+    """Fit diagnostic views separately from the authored framing. Publish only the combined sheet."""
+    center, size = measure(scene, models, has_ground, clip_frames)
     render = scene.render
-    scale = min(1, 640 / max(render.resolution_x, render.resolution_y))
+    cols = 3 if inspection else 2
+    scale = min(1, (448 if inspection else 640) / max(render.resolution_x, render.resolution_y))
     width = render.resolution_x = round(render.resolution_x * scale)
     height = render.resolution_y = round(render.resolution_y * scale)
     gap = 8
-    sheet_width, sheet_height = 2 * width + 3 * gap, 2 * height + 3 * gap
+    sheet_width, sheet_height = cols * (width + gap) + gap, cols * (height + gap) + gap
     pixels = array("f", (0.018, 0.026, 0.041, 1)) * (sheet_width * sheet_height)
     tile = array("f", [0]) * (4 * width * height)
     scene.cycles.samples = 6
@@ -229,7 +296,7 @@ def review_sheet(scene, models, fixtures, has_ground):
         bpy.data.images.remove(image)
         # Images in Blender start with the bottom scanline. The public order is top to bottom.
         left = gap + column * (width + gap)
-        bottom = gap + (1 - row) * (height + gap)
+        bottom = gap + (cols - 1 - row) * (height + gap)
         for y in range(height):
             start = 4 * ((bottom + y) * sheet_width + left)
             pixels[start:start + 4 * width] = tile[4 * y * width:4 * (y + 1) * width]
@@ -246,22 +313,82 @@ def review_sheet(scene, models, fixtures, has_ground):
     camera.data.type = "ORTHO"
     camera.data.sensor_fit = "VERTICAL"
     camera.data.clip_end = 4 * distance
-    for label, column, row, direction, angles, span_x, span_y in [
+    views = [
         ("Front", 0, 0, (0, -1, 0), (90, 0, 0), size.x, size.z),
         ("Right", 1, 0, (1, 0, 0), (90, 0, 90), size.y, size.z),
         ("Top", 0, 1, (0, 0, 1), (0, 0, 0), size.x, size.y),
-    ]:
+    ]
+    if inspection:
+        views.append(("Back", 2, 0, (0, 1, 0), (90, 0, 180), size.x, size.z))
+    for label, column, row, direction, angles, span_x, span_y in views:
         camera.location = center + Vector(direction) * distance
         camera.rotation_euler = tuple(map(math.radians, angles))
         camera.data.ortho_scale = 1.12 * max(span_y, span_x * height / width)
         place(label, column, row)
 
+    if inspection:
+        direction = Vector((0.75, -1, 0.54)).normalized()
+        camera.location = center + direction * distance
+        camera.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+        scale = 1.05 * size.length * max(1, height / width)
+        camera.data.ortho_scale = scale * 0.52
+        place("Detail", 2, 1)
+        camera.data.ortho_scale = scale
+        place("Reference" if reference else "Three-quarter", 2, 2)
+        override = bpy.data.materials.new("Diagnostic")
+        override.use_nodes = True
+        nodes, links = override.node_tree.nodes, override.node_tree.links
+        fill = nodes.new("ShaderNodeEmission")
+        fill.inputs["Color"].default_value = (0.006, 0.014, 0.028, 1)
+        links.new(fill.outputs[0], nodes.get("Material Output").inputs["Surface"])
+        layer = scene.view_layers[0]
+        layer.material_override = override
+        sky = scene.world.node_tree.nodes.get("Background.001")
+        if sky:
+            sky.inputs["Color"].default_value = (0.68, 0.76, 0.83, 1)
+        place("Silhouette", 0, 2)
+        wire = nodes.new("ShaderNodeWireframe")
+        wire.use_pixel_size = True
+        wire.inputs["Size"].default_value = 0.6
+        mix = nodes.new("ShaderNodeMixRGB")
+        mix.inputs[1].default_value = (0.26, 0.59, 0.71, 1)
+        mix.inputs[2].default_value = (0.01, 0.03, 0.07, 1)
+        links.new(wire.outputs[0], mix.inputs[0])
+        links.new(mix.outputs[0], fill.inputs["Color"])
+        place("Wireframe", 1, 2)
+        layer.material_override = None
     render.use_stamp = False
     sheet = bpy.data.images.new("Review", sheet_width, sheet_height, float_buffer=True)
     sheet.pixels.foreach_set(pixels)
     settings.file_format = "PNG"
     settings.color_depth = "8"
     sheet.save_render(str(Path("review.png").resolve()), scene=scene)
+    if reference:
+        # The source is already display-referred. Composite after AgX to keep the original colors.
+        import numpy as np
+        sheet = bpy.data.images.load(str(Path("review.png").resolve()), check_existing=False)
+        sheet.pixels.foreach_get(pixels)
+        px = np.frombuffer(pixels, dtype=np.float32).reshape(sheet_height, sheet_width, 4)
+        left = gap + 2 * (width + gap)
+        tile_view = px[gap:gap + height - 24, left:left + width]
+        image = bpy.data.images.load(str(Path(reference).resolve()), check_existing=False)
+        w, h = image.size
+        ratio = min(width / w, (height - 24) / h)
+        w, h = max(1, int(w * ratio)), max(1, int(h * ratio))
+        image.scale(w, h)
+        src = np.empty(w * h * 4, dtype=np.float32)
+        image.pixels.foreach_get(src)
+        src = src.reshape(h, w, 4)
+        x, y = (width - w) // 2, (height - 24 - h) // 2
+        tile_view[:] = (0.08, 0.08, 0.08, 1)
+        alpha = src[:, :, 3:]
+        tile_view[y:y+h, x:x+w, :3] = src[:, :, :3] * alpha + 0.08 * (1 - alpha)
+        bpy.data.images.remove(image)
+        sheet.pixels.foreach_set(pixels)
+        sheet.update()
+        sheet.save()
+        scene.view_settings.look = "None"
+        scene.view_settings.view_transform = "Standard"
     shrink = 896 / max(sheet_width, sheet_height)
     sheet.scale(round(shrink * sheet_width), round(shrink * sheet_height))
     settings.file_format = "JPEG"
@@ -269,7 +396,7 @@ def review_sheet(scene, models, fixtures, has_ground):
     sheet.save_render(str(Path("review.jpg").resolve()), scene=scene)
 
 
-def build(recipe, formats, preview, review=False):
+def build(recipe, formats, preview, review=False, inspection=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     render = scene.render
@@ -289,7 +416,9 @@ def build(recipe, formats, preview, review=False):
     scene.cycles.use_denoising = True
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
-    models = [model(item) for item in recipe["objects"]]
+    cache = {}
+    models = [model(item, cache, recipe.get("simplify", False)) for item in recipe["objects"]]
+    armature = motion["build_motion"](scene, recipe, models)
     if set(formats).intersection({"glb", "godot", "web"}):
         # Export only the models, so viewers framing the asset never include the studio floor.
         # Godot interprets node-name suffixes such as "-noimp" as import instructions.
@@ -298,8 +427,7 @@ def build(recipe, formats, preview, review=False):
             obj.name = f"Part_{index + 1:02d}"
             obj.data.materials[0].name = f"Finish_{index + 1:02d}"
             obj.select_set(True)
-        bpy.ops.export_scene.gltf(filepath=str(Path("model.glb").resolve()), export_format="GLB",
-                                  use_selection=True, export_apply=True, export_yup=True, export_extras=True)
+        motion["export_glb"](scene, recipe, models, armature, str(Path("model.glb").resolve()))
         for obj, spec in zip(models, recipe["objects"]):
             obj.name = spec["name"]
             obj.data.materials[0].name = obj.name
@@ -308,7 +436,8 @@ def build(recipe, formats, preview, review=False):
     fixtures = studio(scene, recipe, target, distance)
     animate_camera(scene, camera, target, distance)
     if preview and review:
-        review_sheet(scene, models, fixtures, recipe["ground"] is not None)
+        clip_frames = recipe["clips"][0]["frames"] if recipe.get("clips") else 0
+        review_sheet(scene, models, fixtures, recipe["ground"] is not None, inspection, recipe.get("reference"), clip_frames)
         return
     if "blend" in formats:
         # The factory Shading workspace remembers the machine's Documents folder even with

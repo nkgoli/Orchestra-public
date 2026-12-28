@@ -4,13 +4,29 @@ Select **Assets** in the sidebar or open **Artifacts → Assets** to review imag
 
 Search by asset name, Task title or file path. Choose **Approved versions** to open the exact version you approved, even when a newer draft exists. **Reset filters** returns to the full library.
 
+## Arrange approved models in 3D Studio
+
+Open **Assets → 3D Studio** once the project has an approved GLB. Drag a model onto the grid or add it from the shelf. **Duplicate** makes another copy you can edit separately.
+
+1. Select a copy on the canvas or in **Selected object**. Drag or use the arrow keys to move it. Enter precise position, rotation and scale in the inspector. **Fit scene** brings the whole layout back into view.
+2. Try **Tint**, **Finish** or an approved image under **Texture**. The model needs texture coordinates on the surfaces you want to change. **Reset material** restores the original look.
+3. Choose an embedded **Animation** for each moving object. Press **Play** to see the clips together, or drag the time control to inspect a pose. Try different lighting and **Top view** to check spacing.
+4. **Save layout** downloads a small `scene.orchestra.json` file containing placements, settings and exact project asset versions. **Open layout** checks those versions and file hashes before replacing the current scene. Keep the original approved files in the project.
+5. To request an implementation, enter **Scene instructions** and choose **Send scene to Manager**. This sends a draft request to Chat. You can keep experimenting locally without sending anything.
+
+A layout can hold 32 placements using up to four distinct approved models and four distinct approved textures. Earlier approvals stay unchanged. Verify the scene under the game's lighting in Preview.
+
+### Compare with the concept
+
+In a model review, select **Compare image**. Pick an approved PNG or JPEG, or **Choose local image** for a private reference up to 16 MiB and 16 megapixels. The local image stays out of the capture. To give the agent that reference, attach it to the Task separately.
+
 ## Ask for a Blender model
 
 Write the tool and deliverables into your brief. For example, “Create a turtle in Blender. Give me the editable model and a preview. Wait for my approval before putting it in the game.”
 
 You can also ask for a standalone model. With the bundled 3D Creation tool, look for `scene.blend` in **Task Output** and review the exported GLB in **Assets**. The Manager is instructed to carry your tool requirement into related revisions and ask before switching if Blender is unavailable.
 
-For a closer look, ask for a four-view sheet with the model. In **Task Output**, open `review.png` to compare front, right, top and camera views. The first three show the whole model even if the chosen camera cuts it off. Give feedback about a specific part, for example, “Curve the front flippers more and keep the shell as it is.” The built-in 3D tool can revise individual parts from the saved recipe. Generating this sheet requires no extra approval.
+Ask for a nine-view inspection sheet to compare the silhouette, wireframe, back, close-up and reference or angled view alongside the four standard views. For a smaller check, ask for a four-view sheet. In **Task Output**, open `review.png` to compare front, right, top and camera views. The first three show the whole model even if the chosen camera cuts it off. Give feedback about a specific part, for example, “Curve the front flippers more and keep the shell as it is.” The built-in 3D tool can revise individual parts from the saved recipe. Generating this sheet requires no extra approval.
 
 For a mixed project, name the parts that need Blender. For example, “Build a Three.js pond game. Create the turtles in Blender. Use code for the ripples and reeds.” The project follows the game workflow. You can inspect the turtles in **Assets** and play the combined result in **Preview**.
 

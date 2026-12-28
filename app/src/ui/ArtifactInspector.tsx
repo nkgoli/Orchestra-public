@@ -1,7 +1,7 @@
 /** Compare immutable versions at the same camera pose. Never show one file beneath another revision's controls. */
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReviewAnchor, ReviewAsset, ReviewCandidate, ReviewLibrary, ReviewPoint, ReviewRevision, ReviewSelection } from "@orchestra/schemas/wire/artifact-review";
-import { reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
+import { reviewBytes, reviewFormat, type ArtifactReviewPort } from "../client/artifact-review.js";
 import { RegisterAsset, ReviewPanel, oneShotVersion, type ReviewDraft, type SaveReview } from "./ArtifactReviewPanel.js";
 import type { BoardDraft } from "./video-storyboard.js";
 import { fileKey } from "./AssetLibrary.js";
@@ -11,17 +11,6 @@ const ReviewMedia = lazy(() => import("./ReviewMedia.js"));
 const AssetViewport = lazy(() => import("./AssetViewport.js"));
 type Subject = { asset: ReviewAsset; file: ReviewRevision } | { asset?: undefined; file: ReviewCandidate };
 type Preview = { key: string; model: ArrayBuffer; comparison?: ArrayBuffer; companions: { name: string; model: ArrayBuffer }[] };
-
-async function readModel(client: ArtifactReviewPort, file: ReviewRevision | ReviewCandidate, signal: AbortSignal) {
-  const data = await client.file(file, signal);
-  if ("sha256" in file) {
-    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
-    if (Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("") !== file.sha256)
-      throw new Error("This file no longer matches its saved revision.");
-  }
-  signal.throwIfAborted();
-  return data;
-}
 
 /** A saved part can be restored even on a newer model. Original feedback always stays on the original version. */
 export function ArtifactInspector({ subject, library, save, client, open, canShare, drafts, storyboards }: {
@@ -69,10 +58,10 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
     setReady("");
     setPreview(undefined);
     void (async () => {
-      const model = await readModel(client, file, signal);
-      const comparison = other ? await readModel(client, other, signal) : undefined;
+      const model = await reviewBytes(client, file, signal);
+      const comparison = other ? await reviewBytes(client, other, signal) : undefined;
       const companions = [];
-      for (const item of group) companions.push({ name: item.name, model: await readModel(client, item.file, signal) });
+      for (const item of group) companions.push({ name: item.name, model: await reviewBytes(client, item.file, signal) });
       if (!signal.aborted) setPreview({ key, model, ...(comparison && { comparison }), companions });
     })().catch(reason => {
       if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Could not read this version.");
@@ -143,6 +132,7 @@ export function ArtifactInspector({ subject, library, save, client, open, canSha
         </Suspense> :
         <Suspense fallback={<p role="status">Opening 3D viewer…</p>}>
           <AssetViewport key={key} model={preview.model} companions={preview.companions}
+            references={{ client, assets: library.assets }}
             {...(other && subject.asset && { labels: { reference: other.revision, reviewing: subject.file.revision } })}
             {...(preview.comparison && { comparison: preview.comparison })} {...(focus !== undefined && { focus })}
             onReady={() => setReady(key)} onError={() => setReady("")}

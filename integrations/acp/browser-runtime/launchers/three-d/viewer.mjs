@@ -5,7 +5,32 @@ import { GLTFLoader } from "three/loader";
 const bytes = str => Uint8Array.from(atob(str), ch => ch.charCodeAt(0));
 const view = JSON.parse(new TextDecoder().decode(bytes("VIEW_DATA")));
 document.title = document.querySelector("h1").textContent = view.title;
-const gltf = await new GLTFLoader().parseAsync(bytes("MODEL_DATA").buffer, "");
+// Decode packed GLB textures in memory under the same network-free policy on disk and in Preview.
+const loader = new GLTFLoader();
+loader.register(parser => ({
+  name: "OrchestraEmbeddedMaps",
+  async loadTexture(index) {
+    const { source, sampler } = parser.json.textures[index];
+    const image = parser.json.images[source];
+    if (!Number.isInteger(image.bufferView) || !["image/png", "image/jpeg"].includes(image.mimeType))
+      throw new Error("Expected an embedded texture");
+    const data = await parser.getDependency("bufferView", image.bufferView);
+    const bitmap = await createImageBitmap(new Blob([data], { type: image.mimeType }),
+      { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const texture = new T.Texture(bitmap), state = parser.json.samplers?.[sampler];
+    const wrap = value => value === 33071 ? T.ClampToEdgeWrapping : value === 33648 ? T.MirroredRepeatWrapping : T.RepeatWrapping;
+    texture.wrapS = wrap(state?.wrapS);
+    texture.wrapT = wrap(state?.wrapT);
+    texture.flipY = false;
+    texture.needsUpdate = true;
+    parser.associations.set(texture, { textures: index });
+    return texture;
+  },
+}));
+const gltf = await loader.parseAsync(bytes("MODEL_DATA").buffer, "");
+const clip = gltf.animations.find(c => c.name === view.activeClip) ?? gltf.animations[0];
+const mixer = clip && new T.AnimationMixer(gltf.scene);
+if (clip) mixer.clipAction(clip).play();
 const canvas = document.querySelector("canvas");
 const renderer = new T.WebGLRenderer({ canvas, antialias: true });
 renderer.shadowMap.enabled = true;
@@ -16,6 +41,8 @@ renderer.toneMappingExposure = 1.05;
 const scene = new T.Scene();
 scene.background = new T.Color(view.background);
 scene.add(gltf.scene);
+const { fog = 0, colors = [], intensity = 1, rotation = 0 } = view.environment ?? {};
+if (fog) scene.fog = new T.FogExp2(view.background, fog / view.camera.distance);
 gltf.scene.traverse(node => {
   if (node.isMesh) node.castShadow = node.receiveShadow = true;
 });
@@ -34,10 +61,11 @@ if (view.ground) {
 function light(direction, color, intensity, shadow = false) {
   const key = new T.DirectionalLight(color, intensity);
   key.position.copy(target).addScaledVector(new T.Vector3(...direction), distance);
+  key.position.sub(target).applyAxisAngle(new T.Vector3(0, 1, 0), T.MathUtils.degToRad(rotation)).add(target);
   key.target.position.copy(target);
   if (shadow) {
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.setScalar(view.simplify ? 1024 : 2048);
     key.shadow.normalBias = distance * 0.001;
     key.shadow.bias = -0.00015;
     const r = distance * 0.8;
@@ -46,9 +74,9 @@ function light(direction, color, intensity, shadow = false) {
   }
   scene.add(key, key.target);
 }
-light([-0.58, 0.92, 0.68], 0xfff1de, 4.8, true);
-light([0.66, 0.34, 0.27], 0xd4e5ff, 1.7);
-light([0.25, 0.64, -0.75], 0xe9f6ff, 3.4);
+light([-0.58, 0.92, 0.68], colors[0] ?? 0xfff1de, intensity * 4.8, true);
+light([0.66, 0.34, 0.27], colors[1] ?? 0xd4e5ff, intensity * 1.7);
+light([0.25, 0.64, -0.75], colors[2] ?? 0xe9f6ff, intensity * 3.4);
 scene.add(new T.HemisphereLight(0xe5edff, 0x7e8ba3, 0.8));
 
 // A local studio reflection map gives metals a sky and broad highlights, even with no floor.
@@ -68,6 +96,8 @@ scene.environment = studio;
 scene.environmentIntensity = 0.7;
 
 const play = document.querySelector("#play");
+const action = clip ? "motion" : "orbit";
+play.textContent = "Play " + action;
 let angle, elevation, radius, frame, playing = false, previous = 0;
 function draw() {
   camera.position.setFromSphericalCoords(radius, Math.PI / 2 - elevation, angle).add(target);
@@ -76,7 +106,9 @@ function draw() {
 }
 function tick(time) {
   if (!playing) return;
-  angle += 2 * Math.PI * Math.min(time - previous, 100) / (1000 * view.duration);
+  const delta = Math.min(time - previous, 100) / 1000;
+  mixer?.update(delta);
+  angle += 2 * Math.PI * delta / view.duration;
   previous = time;
   draw();
   frame = requestAnimationFrame(tick);
@@ -85,7 +117,7 @@ function animate(enabled) {
   if (enabled === playing) return;
   cancelAnimationFrame(frame);
   playing = enabled;
-  play.textContent = playing ? "Pause orbit" : "Play orbit";
+  play.textContent = (playing ? "Pause " : "Play ") + action;
   play.setAttribute("aria-pressed", playing);
   if (playing) {
     previous = performance.now();
@@ -94,13 +126,14 @@ function animate(enabled) {
 }
 function reset() {
   animate(false);
+  mixer?.setTime(0);
   angle = T.MathUtils.degToRad(view.camera.azimuth);
   elevation = T.MathUtils.degToRad(view.camera.elevation);
   radius = distance;
   draw();
 }
 function resize() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(devicePixelRatio, view.simplify ? 1.25 : 2));
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   const fit = Math.max(1, Math.min(1, view.width / view.height) / camera.aspect);

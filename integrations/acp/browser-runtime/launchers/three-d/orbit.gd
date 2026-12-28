@@ -8,6 +8,7 @@ var azimuth: float
 var elevation: float
 var radius: float
 var playing := false
+var motion: AnimationPlayer
 
 
 func _ready() -> void:
@@ -26,6 +27,10 @@ func _ready() -> void:
 	studio.ambient_light_color = Color("bfccdf")
 	studio.ambient_light_energy = 0.55
 	studio.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var env: Dictionary = view.get("environment", {})
+	studio.fog_enabled = env.get("fog", 0.0) > 0
+	studio.fog_density = env.get("fog", 0.0) / c.distance
+	studio.fog_light_color = studio.background_color
 	camera.environment = studio
 	if view.ground != null:
 		var floor_mesh := MeshInstance3D.new()
@@ -38,9 +43,21 @@ func _ready() -> void:
 		floor_mesh.mesh = plane
 		floor_mesh.position = Vector3(target.x, 0, target.z)
 		add_child(floor_mesh)
-	light(Vector3(-0.58, 0.92, 0.68), Color("fff1de"), 1.9, true)
-	light(Vector3(0.66, 0.34, 0.27), Color("d4e5ff"), 0.6)
-	light(Vector3(0.25, 0.64, -0.75), Color("e9f6ff"), 1.25)
+	var palette = env.get("colors", ["fff1de", "d4e5ff", "e9f6ff"])
+	var energy = env.get("intensity", 1.0)
+	light(Vector3(-0.58, 0.92, 0.68), Color(palette[0]), 1.9 * energy, true)
+	light(Vector3(0.66, 0.34, 0.27), Color(palette[1]), 0.6 * energy)
+	light(Vector3(0.25, 0.64, -0.75), Color(palette[2]), 1.25 * energy)
+	if view.has("activeClip"):
+		var players = $Model.find_children("*", "AnimationPlayer", true, false)
+		if not players.is_empty():
+			motion = players[0]
+			if motion.has_animation(view.activeClip):
+				motion.get_animation(view.activeClip).loop_mode = Animation.LOOP_LINEAR
+				motion.play(view.activeClip)
+				motion.pause()
+			else:
+				motion = null
 	reset_view()
 
 
@@ -51,11 +68,15 @@ func light(direction: Vector3, tint: Color, energy: float, shadows := false) -> 
 	lamp.shadow_enabled = shadows
 	lamp.directional_shadow_max_distance = view.camera.distance * 3
 	add_child(lamp)
-	lamp.look_at_from_position(direction, Vector3.ZERO)
+	var angle = deg_to_rad(view.get("environment", {}).get("rotation", 0.0))
+	lamp.look_at_from_position(direction.rotated(Vector3.UP, angle), Vector3.ZERO)
 
 
 func reset_view() -> void:
 	playing = false
+	if motion:
+		motion.pause()
+		motion.seek(0, true)
 	azimuth = deg_to_rad(view.camera.azimuth)
 	elevation = deg_to_rad(view.camera.elevation)
 	radius = view.camera.distance
@@ -68,6 +89,11 @@ func move_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	if motion and motion.is_playing() != playing:
+		if playing:
+			motion.play()
+		else:
+			motion.pause()
 	if playing:
 		azimuth += TAU * delta / view.duration
 		move_camera()
