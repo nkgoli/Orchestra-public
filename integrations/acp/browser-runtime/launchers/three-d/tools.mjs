@@ -8,6 +8,7 @@ import { imageCatalog } from "./images.mjs";
 const fail = code => { throw new Error(code); };
 
 const explanations = {
+  THREE_D_IMAGE_RENDER_FAILED: "Local image reconstruction or rendering failed. Use one clearly visible, centered subject on a transparent or plain background. No remote service was used.",
   THREE_D_IMAGE_UNAVAILABLE: "Use the exact ID and revision of a PNG or JPEG from scene_get sceneInputs. The Task must still hold the same verified image.",
   THREE_D_TASK_OUTPUT_REQUIRED: "Render in a local Task with artifactPolicy projectOutput and writable Output.",
   THREE_D_INPUT_INVALID: "Check fields, bounded dimensions, colors, bevels and coordinates against the tool schema.",
@@ -46,7 +47,7 @@ function reviewFixes(metrics, draft, revision) {
     else if (draft.recipe.camera?.distance !== undefined || draft.recipe.camera?.target)
       fixes.camera = { azimuth, elevation, fov };
   }
-  if (metrics.belowGround && metrics.lift > 0 && !scene.bones?.length && !scene.shapeKeys?.length &&
+  if (metrics.belowGround && metrics.lift > 0 && !scene.physics && !scene.bones?.length && !scene.shapeKeys?.length &&
       scene.objects.every(part => part.position[2] + metrics.lift <= 100)) {
     fixes.partEdits = scene.objects.map(({ id, position: [x, y, z] }) => ({ id, position: [x, y, z + metrics.lift] }));
     if (!fixes.camera && draft.recipe.camera) {

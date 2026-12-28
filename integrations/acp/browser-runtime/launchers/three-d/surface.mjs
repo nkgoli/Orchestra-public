@@ -10,6 +10,8 @@ const unit = bounded(0, 1);
 
 /** Per-object finish, negative volumes and editable Blender Geometry Nodes arrays. */
 export const surfaceFields = {
+  imageModel: { ...inputImage,
+    description: "Only for shape imageModel. Explicitly requested local AI reconstruction of one isolated subject using TripoSR. Requires a Task image. Downloads 453 MB on first render. Omit size to preserve proportions within one unit. An explicit size sets exact XYZ dimensions. Inspect inferred colors and unseen areas." },
   relief: { ...object({ image: inputImage, depth: bounded(0.01, 20), invert: { type: "boolean" } }, ["image", "depth"]),
     description: "Box only. Turn the image luminance into raised geometry on the top of a plaque. Depth in scene units." },
   finish: object({
@@ -42,11 +44,20 @@ const palettes = {
 
 /** Bound the cost of replicated geometry before dispatch. Returns only safe scene data. */
 export function normalizeStudio(input, objects, invalid) {
-  let estimated = 0, copies = 0, cuts = 0;
+  let estimated = 0, copies = 0, cuts = 0, generated = 0;
   const maps = new Set();
   for (const [i, part] of input.objects.entries()) {
     const spec = objects[i], count = part.array?.count ?? 1;
     const at = "objects[" + i + "]";
+    if (part.imageModel || part.shape === "imageModel") {
+      if (part.shape !== "imageModel" || !part.imageModel || part.relief || part.bevel || part.cutouts?.length ||
+          part.finish || part.array || part.color)
+        invalid(at + ".imageModel", "needs shape imageModel and an assigned image, without modifiers, color or finish");
+      if (++generated > 1) invalid(at + ".imageModel", "supports one reconstructed subject per scene");
+      spec.imageModel = part.imageModel;
+      if (!part.size) spec.preserveAspect = true;
+      maps.add(JSON.stringify([part.imageModel.assetId, part.imageModel.revision]));
+    }
     if (part.relief) {
       if (part.shape !== "box" || part.bevel || part.cutouts?.length || part.relief.depth > spec.size[2])
         invalid(at + ".relief", "needs an unbeveled box without cuts and depth no greater than its Z dimension");
@@ -68,7 +79,7 @@ export function normalizeStudio(input, objects, invalid) {
     const faces = spec.geometry?.faces;
     const cost = faces ? faces.reduce((sum, face) => sum + (spec.subdivision
       ? face.length * 2 * 4 ** (spec.subdivision - 1) : face.length - 2), 0)
-      : ({ box: 12, cylinder: 252, cone: 126, sphere: 2208, torus: 3072, icosphere: 320 })[part.shape];
+      : ({ box: 12, cylinder: 252, cone: 126, sphere: 2208, torus: 3072, icosphere: 320, imageModel: 100000 })[part.shape];
     if (part.cutouts?.length) {
       if (spec.geometry || part.bevel) invalid(at + ".cutouts", "requires a primitive without bevel");
       spec.cutouts = part.cutouts;

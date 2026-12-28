@@ -163,11 +163,39 @@ The agent can look up nine guides with `engineering_guide` as needed. You can de
 
 - Use `cutouts` on an unbeveled primitive to subtract local boxes, cylinders or spheres. Use `array` with a count and an XYZ step for a centered row of copies. The Blender project keeps the Boolean and Geometry Nodes modifiers editable.
 - Set `finish.pattern` to `scales`, `stone`, `weave` or `wood`, or use an assigned image as `finish.baseMap`. Set `normalMap`, `roughnessMap`, `repeat`, `bump` and `uv` as needed. UV options are `planar`, `box` and `cylindrical`. Use `coat`, `transmission`, `ior` and `emission` for optical properties.
-- Read `scene_get` without arguments to find available images. Use the exact `assetId` and `revision` for each map or `reference`. A comparison image appears on the review sheet. Only use it for textures or geometry when authorized. On an unbeveled box without cuts, `relief` uses image brightness to raise a surface by the supplied `depth`. A full three-dimensional likeness still requires the agent to model the subject.
+- Read `scene_get` without arguments to find available images. Use the exact `assetId` and `revision` for each map or `reference`. A comparison image appears on the review sheet. Only use it for textures or geometry when authorized. On an unbeveled box without cuts, `relief` uses image brightness to raise a surface by the supplied `depth`. For a freestanding model, ask for modeling by hand or opt into local AI reconstruction below.
 - Set `environment.preset` to `studio`, `sunset`, `moonlight` or `underwater`. Adjust rotation, intensity and fog. Check the exported scene because engines shade materials differently.
 - Define `bones` with an ID, head, tail and optional parent. In `bindings`, give each moving part one bone for rigid motion or several for smooth weights. Use `shapeKeys` for expressions and local deformations. Keep cutouts and arrays on separate static parts.
 - Name up to eight `clips` at 24 frames per second. Each track controls bone rotations, translations, a repeating wave or shape key weights. Match the start and end poses for a loop. The first clip plays in the interactive exports and movie. GLB retains the named clips.
 - Use `quality: "auto"` for routine exports. An estimate above 120,000 triangles triggers lighter geometry and viewer settings. `mobile` always uses the lighter settings. `full` preserves authored detail and skips packing. GLB exports are checked for invalid geometry and broken references. Inspect `performanceReport` for actual triangles, materials, meshes, clips and file sizes. Measure frame time in the target game separately.
+
+#### Reconstruct a model from an image
+
+Attach a PNG or JPEG of one isolated subject, ideally on a transparent background. For example, ask “Use local AI image-to-3D on my attached vase. Show me the front, side and back before using it.” A comparison reference alone does not request reconstruction.
+
+The first render downloads about 453 MB of additional, hash-verified files for the [TripoSR ONNX model](https://huggingface.co/fernandotonon/QtMeshEditor-triposr-onnx) and ONNX Runtime. The 3D tool runs inference on the local CPU and never uploads the input to a generation service. Your selected chat provider still handles your conversation. A single picture leaves unseen geometry and colors uncertain. Inspect those areas and verify proportions before accepting the asset.
+
+Use one part with `shape: "imageModel"`, `imageModel: {assetId, revision}`, `position` and optional `size` in XYZ order. Without a size, the longest axis measures one unit and the original proportions are preserved. Choose an exact image from `scene_get`. Leave color, modifiers and finish unset. Reconstruction creates an editable mesh with vertex colors. The recipe keeps the reference, so rebuilding requires the same image revision. The exported GLB and Blender file stand alone.
+
+#### Simulate rigid objects
+
+Ask for a bouncing ball, a hinged sign or a stack of blocks. Give each participant a stable part ID and set `physics.bodies`. Dynamic bodies move and static bodies act as obstacles. A visible floor collides at Z zero. Use metres, seconds and kilograms. Set friction and restitution from 0 to 1. A hinge, fixed joint or point joint connects two participants at a world-space pivot.
+
+```json
+{
+  "title": "First bounce",
+  "duration": 2,
+  "objects": [
+    { "id": "ball", "shape": "sphere", "position": [0, 0, 2], "size": [0.6, 0.6, 0.6] }
+  ],
+  "physics": {
+    "gravity": 9.81,
+    "bodies": [{ "partId": "ball", "type": "dynamic", "restitution": 0.8 }]
+  }
+}
+```
+
+Blender bakes motion at 24 frames per second into the first clip, `Physics`. Scrub it in Assets to check contacts. For interactive collisions, configure the game engine as well. A scene can simulate up to 32 rigid bodies with 16 joints. Keep deformation, generated image meshes, cutouts and arrays separate from simulated parts. Set `physics: {bodies: []}` to remove the simulation.
 
 The [working scene examples](../../scripts/test/three-d-turtle.mjs) show a rigged turtle and an image relief with repeated details.
 

@@ -30,5 +30,37 @@
     "entries": 6,
     "installedBytes": 2305329,
     "installedSha256": "58bc365c55565c38caceff407a45f232b0736963697904bd9e4b558de73e85df"
+  },
+  "onnx": {
+    "version": "1.32.0",
+    "license": "MIT with bundled third-party notices",
+    "url": "https://files.pythonhosted.org/packages/07/ff/c797464da311c580ec477077a5c65d7841599a46c35392b5978c0a5ae9a4/onnxruntime-1.32.0-cp311-cp311-win_amd64.whl",
+    "bytes": 16695880,
+    "sha256": "d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72",
+    "entries": 355,
+    "installedBytes": 50498715,
+    "installedSha256": "1d117ae0685a5a4cc483d4f6ff8987aa94b85213367607194a3a4c25f4594387"
+  },
+  "tripoEncoder": {
+    "version": "01b2f1add36601f964a89fd8a3159919ced4aa40",
+    "license": "MIT",
+    "url": "https://huggingface.co/fernandotonon/QtMeshEditor-triposr-onnx/resolve/01b2f1add36601f964a89fd8a3159919ced4aa40/triposr_encoder_int8.onnx",
+    "bytes": 436065556,
+    "sha256": "0439dd35121fde195e73f93b0d81113be67ef9c1caa1db6498ae6c16e12fe089",
+    "weights": "triposr_encoder_int8.onnx",
+    "entries": 1,
+    "installedBytes": 436065556,
+    "installedSha256": "1f85b92407b439dce0adf942ace87679317abe25ab1f0ce5bcf15e843450facc"
+  },
+  "tripoDecoder": {
+    "version": "01b2f1add36601f964a89fd8a3159919ced4aa40",
+    "license": "MIT",
+    "url": "https://huggingface.co/fernandotonon/QtMeshEditor-triposr-onnx/resolve/01b2f1add36601f964a89fd8a3159919ced4aa40/triposr_decoder.onnx",
+    "bytes": 180692,
+    "sha256": "68ab06fb5ed4646c6dc15293ec83de62ba11d50294030795e860bea96cd81706",
+    "weights": "triposr_decoder.onnx",
+    "entries": 1,
+    "installedBytes": 180692,
+    "installedSha256": "68f06a3c7fb46d7799d1dee5806e3a160b8f4058f4f424317f4a1d8538bcbb82"
   }
 }

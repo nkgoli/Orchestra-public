@@ -10,6 +10,11 @@ export function checkEnginePlatform(cache, scratch) {
   }
 }
 
+/** Resolve the isolated Python interpreter inside the already verified Blender 4.5 tree. */
+export function blenderPython(blender) {
+  return path.join(path.dirname(blender), "4.5", "python", "bin", "python.exe");
+}
+
 /**
  * Give a renderer a private profile and a minimal executable search path, excluding project
  * plugins and provider credentials. Keep Python bytecode writes out of the verified cache.
@@ -56,7 +61,7 @@ export async function extractEngine(name, archive, cwd, signal) {
       "package/examples/jsm/utils/BufferGeometryUtils.js", "package/examples/jsm/utils/SkeletonUtils.js");
   } else if (name === "blender") {
     await unpack("--strip-components", "1");
-  } else if (name === "godot") {
+  } else if (name === "godot" || name === "onnx") {
     await unpack();
   } else {
     throw new Error("THREE_D_ENGINE_INVALID");

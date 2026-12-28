@@ -46,4 +46,6 @@ listed above. Each component retains its own license.
 | --- | --- | --- |
 | Blender portable | 4.5.17 LTS | [GNU GPL and bundled licenses](https://www.blender.org/about/license/), [official archive checksums](https://download.blender.org/release/Blender4.5/blender-4.5.17.sha256) |
 | Godot Engine | 4.8 stable | [MIT and third-party notices](https://godotengine.org/license/), [release](https://github.com/godotengine/godot/releases/tag/4.8-stable) |
+| TripoSR, Tripo AI and Stability AI | INT8 encoder and decoder | [MIT model](https://huggingface.co/stabilityai/TripoSR), [ONNX conversion by Fernando Tonon at 01b2f1a](https://huggingface.co/fernandotonon/QtMeshEditor-triposr-onnx/tree/01b2f1add36601f964a89fd8a3159919ced4aa40). Downloaded only for local image reconstruction. |
+| ONNX Runtime CPU | 1.32.0 | [MIT](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) and bundled third-party notices in the [Windows wheel](https://pypi.org/project/onnxruntime/1.32.0/). |
 | Three.js and glTF loader modules | 0.187.0 | [MIT](https://github.com/mrdoob/three.js/blob/r187/LICENSE), [npm package](https://www.npmjs.com/package/three/v/0.187.0). The viewer includes the upstream license. The offline video renderer also ships these modules and their license in launchers/video-three.LICENSE. |

@@ -272,13 +272,21 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   await ordinary(outputRoot);
   await ordinary(join(outputRoot, "three-d")).catch(error => { if (error.code !== "ENOENT") throw error; });
   await ordinary(scratch);
-  const { ensureEngine } = await import("./dependencies.mjs");
+  const { ensureEngine, blenderPython } = await import("./dependencies.mjs");
   const engine = name => ensureEngine(name, { ...options, signal, progress });
   const preview = mode === "preview";
   const sheet = preview && review === true;
   if (preview) formats = ["png"];
   const images = await resolveImages(scene, options.sceneInputs, sheet, signal);
   const blender = await engine("blender");
+  // This configuration stays in private scratch. A saved scene can name an assigned image,
+  // but never a Python package, file path or alternative inference engine.
+  const subject = images.scene.objects?.find(part => part.imageModel);
+  const inference = subject && {
+    image: subject.imageModel,
+    resolution: scene.simplify ? 48 : 64,
+    runtime: await engine("onnx"), encoder: await engine("tripoEncoder"), decoder: await engine("tripoDecoder"),
+  };
   const godot = formats.includes("godot") && await engine("godot");
   const three = formats.includes("web") && await engine("three");
   const ffmpeg = formats.includes("mp4") && await engine("ffmpeg");
@@ -286,13 +294,27 @@ export async function renderScene(options, scene, { signal, progress, mode, form
   const names = [];
   try {
     async function draw(folder, resolved) {
-      progress("rendering_blender");
       await resolved.write(folder);
+      if (inference && folder === dir) {
+        // Run ONNX outside Blender's process to isolate conflicting native libraries. The
+        // validated interpreter and weights never come from the draft or its image.
+        progress("reconstructing_image");
+        await writeFile(join(dir, "inference.json"), JSON.stringify(inference), { signal, flag: "wx" });
+        await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
+          "--python-exit-code", "1", "--python", join(import.meta.dirname, "image-model.py")],
+          dir, signal, "THREE_D_IMAGE_RENDER_FAILED");
+        await run(blenderPython(blender), ["-I", "-B", join(import.meta.dirname, "image-field.py")],
+          dir, signal, "THREE_D_IMAGE_RENDER_FAILED");
+      } else if (inference) {
+        // The optional second pass only adjusts placements and framing.
+        await copyFile(join(dir, "field.bin"), join(folder, "field.bin"), constants.COPYFILE_EXCL);
+      }
+      progress("rendering_blender");
       const request = JSON.stringify({ recipe: resolved.scene, formats, preview, review: sheet, ...(sheet && inspection && { inspection: true }) });
       await writeFile(join(folder, "recipe.json"), request, { signal, flag: "wx" });
       await run(blender, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env",
         "--python-exit-code", "1", "--python", join(import.meta.dirname, "create-scene.py")],
-        folder, signal, "THREE_D_BLENDER_FAILED");
+        folder, signal, inference ? "THREE_D_IMAGE_RENDER_FAILED" : "THREE_D_BLENDER_FAILED");
     }
     await draw(dir, images);
     if (sheet) {

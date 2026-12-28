@@ -20,7 +20,8 @@ async function fixture(t) {
 }
 
 test("3D tools use fixed HTTPS archives and pin both archive and installed bytes", () => {
-  const origins = { blender: "download.blender.org", godot: "github.com", three: "registry.npmjs.org" };
+  const origins = { blender: "download.blender.org", godot: "github.com", three: "registry.npmjs.org",
+    onnx: "files.pythonhosted.org", tripoEncoder: "huggingface.co", tripoDecoder: "huggingface.co" };
   assert.deepEqual(Object.keys(lock).sort(), Object.keys(origins).sort());
   for (const [name, asset] of Object.entries(lock)) {
     assert.equal(new URL(asset.url).origin, "https://" + origins[name]);
@@ -73,7 +74,7 @@ test("short, corrupt and oversized downloads are discarded before extraction", w
   assert.deepEqual(progress, ["install_three", "install_three", "install_three"]);
 });
 
-test("redirects cannot change download hosts, and only Godot may follow one signed release URL", windows, async t => {
+test("redirects cannot change download hosts, and Godot may follow only one signed release URL", windows, async t => {
   const options = await fixture(t);
   const urls = [];
   const release = "https://release-assets.githubusercontent.com/release";
@@ -87,6 +88,21 @@ test("redirects cannot change download hosts, and only Godot may follow one sign
   await assert.rejects(ensureEngine("godot", options), { message: "THREE_D_DOWNLOAD_FAILED" });
   assert.deepEqual(urls, [lock.godot.url, lock.blender.url, lock.godot.url, release]);
   assert.deepEqual(await readdir(options.cache), []);
+});
+
+test("TripoSR rejects other hosts, multiple redirects and mismatched model weights", windows, async t => {
+  const options = await fixture(t);
+  const target = "https://us.aws.cdn.hf.co/object";
+  const responses = ["https://example.org/", target, target, target];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "manual");
+    return responses.length ? Response.redirect(responses.shift()) : new Response("incorrect");
+  });
+  for (const reason of ["ORIGIN", "FAILED", "DIGEST"]) {
+    await assert.rejects(ensureEngine("tripoDecoder", options), { message: "THREE_D_DOWNLOAD_" + reason });
+    assert.deepEqual(await readdir(options.cache), []);
+  }
 });
 
 test("FFmpeg uses the existing video lock alone and cancellation removes a private stage", windows, async t => {

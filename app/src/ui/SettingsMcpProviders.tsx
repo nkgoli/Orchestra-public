@@ -75,6 +75,7 @@ export function SettingsMcpProviders({ configuration, busy, feedback, onBundledC
           </small>}
           {server?.id === "bundled:3d-creation" && useBuiltIn && <small className="settings-mcp__hint">
             Create 3D scenes locally in Task Output. Blender, Godot, Three.js and FFmpeg download only when needed.
+            Ask for Blender physics or local AI image-to-3D. The first AI reconstruction downloads about 453 MB extra. The model runs on this PC.
             Paid assets from Tripo via fal are optional. Each paid request needs your approval and fal API key. Orchestra never switches to a paid service automatically.
           </small>}
           {server?.id === "bundled:art-creation" && useBuiltIn && <small className="settings-mcp__hint">

@@ -1,5 +1,6 @@
 /** Public scene vocabulary and deterministic Z-up render settings. Only data, never executable content. */
 import { motionFields, normalizeMotion } from "./motion.mjs";
+import { physicsFields, normalizePhysics } from "./physics.mjs";
 import { surfaceFields, studioFields, normalizeStudio } from "./surface.mjs";
 import { buildGeometry } from "./geometry.mjs";
 
@@ -37,7 +38,7 @@ const modelingFields = {
 const item = object({
   name: text(48),
   id: { ...text(64), pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$", description: "Stable part identifier for 3D review. Preserve this when editing or reordering objects." },
-  shape: { type: "string", enum: ["box", "sphere", "cylinder", "cone", "torus", "icosphere", "loft", "sweep", "mesh"] },
+  shape: { type: "string", enum: ["box", "sphere", "cylinder", "cone", "torus", "icosphere", "loft", "sweep", "mesh", "imageModel"] },
   ...modelingFields,
   ...surfaceFields,
   position,
@@ -54,6 +55,7 @@ const partEdits = {
 const properties = {
   ...studioFields,
   ...motionFields,
+  ...physicsFields,
   title: text(80),
   objects: { type: "array", minItems: 1, maxItems: 64, items: item },
   background: color,
@@ -74,7 +76,7 @@ const tool = (name, description, inputSchema, readOnlyHint = false, openWorldHin
 
 /** Describe every field consumed by the implementation, including billing and output boundaries. */
 export const sceneTools = [
-  tool("scene_create", "Draft 1 to 64 Z-up parts. Use finish for UV maps and surfaces, environment for lighting, bones and clips for movement. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
+  tool("scene_create", "Draft 1 to 64 Z-up parts. Use finish for UV maps and surfaces, environment for lighting, bones and clips for movement, physics for gravity and rigid collisions. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
   tool("scene_get", "Omit sceneId to find Task image IDs (sceneInputs), drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable recipe, with includePartIds:true for stable edit IDs. Save in Task Output to keep it across sessions.", object({ sceneId, includePartIds: { type: "boolean" } }, []), true),
   tool("scene_update", "Edit this draft using its current revision. Use changes.partEdits with IDs for individual edits. Replace objects to add, remove or change shape types. Use the returned revision for subsequent calls. Older exports remain intact.",
     object({ sceneId, revision, changes: { ...object({ ...properties, partEdits }, []), minProperties: 1 } })),
@@ -214,9 +216,31 @@ export function normalizeScene(input) {
   // A bounding sphere per part still encloses its corners after rotation.
   const studio = normalizeStudio(input, objects, invalid);
   const motion = normalizeMotion(input, objects, invalid);
+  const simulation = normalizePhysics(input, objects, invalid);
   const bounds = objects.map(({ size, position, array, relief }) => ({
     position, radius: (Math.hypot(...size) + (array ? (array.count - 1) * Math.hypot(...array.step) : 0)) / 2 + (relief?.depth ?? 0),
   }));
+  // Include the expected drop in the initial framing. Animation review measures the actual path after collisions.
+  if (simulation.physics) {
+    // A hinge or chain connected to a static support cannot free-fall for the entire clip.
+    const { bodies, constraints } = simulation.physics;
+    const anchored = new Set(bodies.filter(b => b.type === "static").map(b => b.partId));
+    for (let previous = -1; previous !== anchored.size;) {
+      previous = anchored.size;
+      for (const { a, b } of constraints) {
+        if (anchored.has(a)) anchored.add(b);
+        if (anchored.has(b)) anchored.add(a);
+      }
+    }
+    const moving = new Set(bodies.filter(b => !anchored.has(b.partId)).map(b => b.partId));
+    const fall = simulation.physics.gravity * (input.duration ?? 5) ** 2 / 2;
+    objects.forEach((part, i) => {
+      if (!moving.has(part.id)) return;
+      const [x, y, z] = part.position;
+      const bottom = input.ground === "none" ? z - fall : Math.max(0, z - fall);
+      if (bottom < z) bounds.push({ position: [x, y, bottom], radius: bounds[i].radius });
+    });
+  }
   const center = [0, 1, 2].map(i => (Math.min(...bounds.map(b => b.position[i] - b.radius)) +
     Math.max(...bounds.map(b => b.position[i] + b.radius))) / 2);
   const camera = input.camera ?? {};
@@ -227,7 +251,7 @@ export function normalizeScene(input) {
   const distance = camera.distance ?? Math.max(0.25, 1.1 * radius / Math.sin(halfAngle));
   return {
     title: input.title.trim(), objects, width, height, fps: 24, duration: input.duration ?? 5,
-    ...studio, ...motion,
+    ...studio, ...motion, ...simulation,
     background: input.background ?? studio.environment.sky,
     ground: input.ground === "none" ? null : input.ground ?? studio.environment.floor,
     camera: { target, distance, fov, azimuth: camera.azimuth ?? 34, elevation: camera.elevation ?? 24 },

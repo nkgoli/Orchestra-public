@@ -11,6 +11,7 @@ from mathutils import Matrix, Vector
 # Load only fixed, packaged helpers. The Task cannot supply Blender scripts.
 surfaces = runpy.run_path(str(Path(__file__).resolve().with_name("surfaces.py")))
 motion = runpy.run_path(str(Path(__file__).resolve().with_name("motion.py")))
+physics = runpy.run_path(str(Path(__file__).resolve().with_name("physics.py")))
 
 
 def color(hex_string):
@@ -59,8 +60,12 @@ def primitive(shape, size, simple=False):
 
 
 def model(spec, cache, simple):
-    if "relief" in spec:
-        mesh = surfaces["relief_mesh"](spec, cache, simple)
+    if "imageModel" in spec or "relief" in spec:
+        if "imageModel" in spec:
+            reconstruction = runpy.run_path(str(Path(__file__).resolve().with_name("image-model.py")))
+            mesh = reconstruction["reconstruct"](spec, simple)
+        else:
+            mesh = surfaces["relief_mesh"](spec, cache, simple)
         obj = bpy.data.objects.new(spec["name"], mesh)
         bpy.context.scene.collection.objects.link(obj)
     elif "geometry" in spec:
@@ -87,6 +92,11 @@ def model(spec, cache, simple):
     obj.location = spec["position"]
     obj.rotation_euler = tuple(map(math.radians, spec["rotation"]))
     obj.data.materials.append(material(obj.name, spec["color"], spec["roughness"], spec["metallic"]))
+    if "imageModel" in spec:
+        tree = obj.data.materials[0].node_tree
+        vertex = tree.nodes.new("ShaderNodeVertexColor")
+        vertex.layer_name = "Reconstruction"
+        tree.links.new(vertex.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
     surfaces["apply_finish"](obj, spec, cache, color, simple)
     surfaces["modifiers"](obj, spec, primitive)
     if spec["shape"] in ("box", "cylinder", "cone") and spec["bevel"]:
@@ -418,7 +428,8 @@ def build(recipe, formats, preview, review=False, inspection=False):
     scene.view_settings.look = "AgX - Medium High Contrast"
     cache = {}
     models = [model(item, cache, recipe.get("simplify", False)) for item in recipe["objects"]]
-    armature = motion["build_motion"](scene, recipe, models)
+    simulated = physics["simulate"](scene, recipe, models) if recipe.get("physics") else {}
+    armature = motion["build_motion"](scene, recipe, models, simulated)
     if set(formats).intersection({"glb", "godot", "web"}):
         # Export only the models, so viewers framing the asset never include the studio floor.
         # Godot interprets node-name suffixes such as "-noimp" as import instructions.

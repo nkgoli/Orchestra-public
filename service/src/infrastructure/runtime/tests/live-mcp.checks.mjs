@@ -40,6 +40,8 @@ export async function verifyContract() {
         if (component === "3d-creation") {
           assert.match(first.guidance, /managed Preview.*offline.*desktop.*phone/u);
           assert.match(first.guidance, /scene_get.*sceneInputs.*reference:.*assetId,revision.*scene_create.*changes\.reference.*scene_update.*scene_preview.*inspection:true.*finish\.baseMap.*finish\.normalMap/u);
+          assert.match(first.guidance, /Only when the user requests local AI image-to-3D.*imageModel.*Ordinary references never opt in/u);
+          assert.match(first.guidance, /physics\.bodies.*physics\.constraints.*baked Physics clip/u);
           assert.match(first.guidance, /recommendedChanges.*scene_status.*framing and floor contact.*scene_update.*inspected revision.*check again/u);
           assert.match(first.guidance, /3d-visual-review.*One shot.*refine.*Guided.*approvals/u);
           assert.doesNotMatch(JSON.stringify(catalog), /sceneInputs|finish\.normalMap/u);

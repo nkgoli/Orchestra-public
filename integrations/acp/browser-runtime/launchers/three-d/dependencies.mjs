@@ -18,6 +18,7 @@ const native = import.meta.url.endsWith("/integrations/acp/browser-runtime/launc
 
 /** Build a private child environment for the renderer's scratch directory. */
 export const engineEnvironment = native.engineEnvironment;
+export const blenderPython = native.blenderPython;
 
 const sha256 = () => createHash("sha256");
 const fail = code => { throw new Error("THREE_D_" + code); };
@@ -29,14 +30,16 @@ async function privateRoot(directory) {
   }
 }
 
-/** Only the pinned Godot GitHub release may redirect. No credentials accompany either request. */
+/** Permit one redirect only to the expected release or model CDN. No credentials accompany either request. */
 async function download(asset, file, signal) {
   const options = { signal, redirect: "manual", credentials: "omit" };
   let response = await fetch(asset.url, options);
-  if (asset === lock.godot && response.status === 302) {
+  const origins = asset === lock.godot ? ["https://release-assets.githubusercontent.com"]
+    : asset.weights ? ["https://us.aws.cdn.hf.co", "https://cas-bridge.xethub.hf.co"] : [];
+  if (origins.length && response.status === 302) {
     await response.body?.cancel();
     const target = new URL(response.headers.get("location"));
-    if (target.origin !== "https://release-assets.githubusercontent.com" || target.username || target.password) {
+    if (!origins.includes(target.origin) || target.username || target.password) {
       fail("DOWNLOAD_ORIGIN");
     }
     response = await fetch(target, options);
@@ -119,7 +122,8 @@ async function verified(directory, asset, signal) {
 async function install(name, cache, signal, progress) {
   const asset = lock[name];
   const directory = path.join(cache, name + "-" + asset.version);
-  const result = asset.executable ? path.join(directory, asset.executable) : directory;
+  const file = asset.executable ?? asset.weights;
+  const result = file ? path.join(directory, file) : directory;
   if (await verified(directory, asset, signal)) return result;
   progress("install_" + name);
   signal.throwIfAborted();
@@ -135,7 +139,8 @@ async function install(name, cache, signal, progress) {
       fail("DOWNLOAD_FAILED");
     }
     await mkdir(tree);
-    await native.extractEngine(name, archive, tree, signal);
+    if (asset.weights) await rename(archive, path.join(tree, asset.weights));
+    else await native.extractEngine(name, archive, tree, signal);
     if (!(await verified(tree, asset, signal))) fail("CACHE_INVALID");
     signal.throwIfAborted();
     try {
@@ -151,7 +156,7 @@ async function install(name, cache, signal, progress) {
 }
 
 /**
- * Return an absolute executable path, or the directory of Three.js modules and their license.
+ * Return an absolute path to the verified executable, model weights or module directory.
  * Godot runs directly so cancellation ends the engine itself. Only a missing install downloads.
  * Reject changed caches, unsupported platforms and failed integrity checks. Cancellation preserves
  * the caller's reason and stops any active download, verification or extraction.

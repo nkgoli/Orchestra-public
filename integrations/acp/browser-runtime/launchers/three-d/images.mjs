@@ -30,6 +30,7 @@ export async function resolveImages(scene, grants = [], review, signal) {
     for (const field of ["baseMap", "normalMap", "roughnessMap"]) {
       if (part.finish?.[field]) part.finish[field] = use(part.finish[field]);
     }
+    if (part.imageModel) part.imageModel = use(part.imageModel);
     if (part.relief) part.relief.image = use(part.relief.image);
   }
   const files = [...selected.values()];

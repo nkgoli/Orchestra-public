@@ -105,13 +105,21 @@ def _strip(owner, action, slot, muted, repeat):
     strip.repeat = repeat
 
 
-def _animate(scene, rig, shapes, clips):
+def _animate(scene, rig, shapes, clips, simulated):
     # One Blender 4.5 action per clip. Slots join skeletal and shape channels into one glTF
     # animation with the authored name, even when several meshes have their own shape keys.
     for index, clip in enumerate(clips):
         action = bpy.data.actions.new(clip["id"])
         layer = action.layers.new("Motion").strips.new(type="KEYFRAME")
         slots = {}
+        # All dynamic objects share one action so the GLB timeline preserves contacts between bodies.
+        if index == 0 and simulated:
+            for owner, (positions, rotations) in simulated.items():
+                owner.rotation_mode = "QUATERNION"
+                slots[owner] = action.slots.new(owner.id_type, owner.name)
+                bag = layer.channelbag(slots[owner], ensure=True)
+                _curves(bag, "location", positions)
+                _curves(bag, "rotation_quaternion", rotations)
         for item in clip["tracks"]:
             key = shapes.get(item.get("shapeKey"))
             owner = key.id_data if key else rig
@@ -133,16 +141,16 @@ def _animate(scene, rig, shapes, clips):
     scene.frame_set(1)
 
 
-def build_motion(scene, recipe, models):
-    """Attach optional skinning, shape keys and named actions. Leave static scenes unchanged."""
-    if not recipe.get("bones") and not recipe.get("shapeKeys"):
+def build_motion(scene, recipe, models, simulated=None):
+    """Attach optional skinning, shape keys, rigid poses and named actions. Leave static scenes unchanged."""
+    if not simulated and not recipe.get("bones") and not recipe.get("shapeKeys"):
         return None
     parts = {obj["orchestraId"]: obj for obj in models}
-    rig = _armature(scene, recipe["bones"]) if recipe["bones"] else None
-    for spec in recipe["bindings"]:
+    rig = _armature(scene, recipe["bones"]) if recipe.get("bones") else None
+    for spec in recipe.get("bindings", []):
         _bind(parts[spec["partId"]], rig, spec["bones"])
-    shapes = {spec["id"]: _shape(parts[spec["partId"]], spec) for spec in recipe["shapeKeys"]}
-    _animate(scene, rig, shapes, recipe["clips"])
+    shapes = {spec["id"]: _shape(parts[spec["partId"]], spec) for spec in recipe.get("shapeKeys", [])}
+    _animate(scene, rig, shapes, recipe["clips"], simulated)
     return rig
 
 
@@ -216,5 +224,5 @@ def export_glb(scene, recipe, models, armature, filepath):
                 modifier.show_viewport, modifier.show_render = viewport, render
             if temporary != mesh:
                 bpy.data.meshes.remove(temporary)
-        if armature or morphs:
+        if armature or morphs or recipe.get("physics"):
             scene.frame_set(1)
