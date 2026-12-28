@@ -202,6 +202,20 @@ def animate_camera(scene, spec, target, distance):
     scene.frame_set(1)
 
 
+def placement_gaps(bounds):
+    """Largest empty interval per world axis in the first pose. Overlap alone cannot prove contact."""
+    gaps = {}
+    for axis, name in enumerate("xyz"):
+        end = None
+        widest = 1e-5
+        for lo, hi in sorted((float(a[axis]), float(b[axis])) for a, b in bounds):
+            if end is not None and lo - end > widest:
+                gaps[name] = [end, lo]
+                widest = lo - end
+            end = hi if end is None else max(end, hi)
+    return gaps
+
+
 def measure(scene, models, has_ground, clip_frames=0):
     """Measure the posed mesh envelope and camera framing at up to nine points in the first clip."""
     import numpy as np
@@ -215,6 +229,7 @@ def measure(scene, models, has_ground, clip_frames=0):
     upper = -lower
     triangles = 0
     clipped = False
+    first_pose = []
     fit = 0.0
     try:
         for frame in frames:
@@ -240,8 +255,11 @@ def measure(scene, models, has_ground, clip_frames=0):
                 mesh.vertices.foreach_get("co", local)
                 transform = np.asarray(part.matrix_world, dtype=np.float64)
                 world = local.reshape(-1, 3) @ transform[:3, :3].T + transform[:3, 3]
-                lower = np.minimum(lower, world.min(axis=0))
-                upper = np.maximum(upper, world.max(axis=0))
+                lo, hi = world.min(axis=0), world.max(axis=0)
+                if frame == 1:
+                    first_pose.append((lo, hi))
+                lower = np.minimum(lower, lo)
+                upper = np.maximum(upper, hi)
                 x, y, z = (world @ view[:3, :3].T + view[:3, 3]).T
                 depth = -z
                 required = np.maximum(np.abs(x) / half_x, np.abs(y) / half_y)
@@ -262,6 +280,11 @@ def measure(scene, models, has_ground, clip_frames=0):
     metrics = {"triangles": triangles, "dimensions": list(size),
                "belowGround": has_ground and lower.z < -1e-5, "clipped": clipped,
                "lift": max(0, -lower.z) + 1e-6}
+    gaps = placement_gaps(first_pose)
+    if gaps:
+        metrics["partGaps"] = gaps
+    if has_ground and lower.z > 1e-5:
+        metrics["groundGap"] = float(lower.z)
     if clip_frames:
         metrics["poseSamples"] = len(frames)
         if clipped:

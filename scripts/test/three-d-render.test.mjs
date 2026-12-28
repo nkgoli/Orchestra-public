@@ -82,6 +82,13 @@ test("a review uses one Blender request, publishes only the sheet and returns bo
   assert.deepEqual(await readdir(scratch), []);
 });
 
+test("placement checks pass only bounded, ordered gap coordinates", async t => {
+  const { run, outputs } = await renderer(t);
+  outputs["review.json"] = JSON.stringify({ ...metrics, groundGap: 0.64,
+    partGaps: { x: [5, 2], y: [0, "private"], z: [2.26, 2.95], other: [2, 3] } });
+  assert.deepEqual((await run()).reviewMetrics, { ...metrics, groundGap: 0.64, partGaps: { z: [2.26, 2.95] } });
+});
+
 test("a refinement renders once more, publishes only verified corrections and discards failed trials", async t => {
   const { run, requests, stages, outputs, root, engine, scratch } = await renderer(t);
   const stage = join(root, "output");

@@ -244,6 +244,14 @@ async function readReview(dir, signal) {
       !dimensions.every(n => Number.isFinite(n) && n >= 0 && n <= 1000) ||
       typeof belowGround !== "boolean" || typeof clipped !== "boolean") fail("THREE_D_OUTPUT_INVALID");
   const result = { reviewMetrics: { triangles, dimensions, belowGround, clipped } };
+  // Only numeric world coordinates from the renderer cross the tool boundary.
+  if (!belowGround && Number.isFinite(metrics.groundGap) && metrics.groundGap > 0 && metrics.groundGap <= 1000)
+    result.reviewMetrics.groundGap = metrics.groundGap;
+  for (const axis of ["x", "y", "z"]) {
+    const gap = metrics.partGaps?.[axis];
+    if (Array.isArray(gap) && gap.length === 2 && gap.every(n => Number.isFinite(n) && Math.abs(n) <= 1000) && gap[1] > gap[0])
+      (result.reviewMetrics.partGaps ??= {})[axis] = gap;
+  }
   if (belowGround && Number.isFinite(metrics.lift) && metrics.lift > 0 && metrics.lift <= 300)
     result.reviewMetrics.lift = metrics.lift;
   if (Number.isSafeInteger(metrics.poseSamples) && metrics.poseSamples >= 2 && metrics.poseSamples <= 9)

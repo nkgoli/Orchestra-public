@@ -27,7 +27,7 @@ const tuples = (minItems, maxItems, width, description, items = bounded(-100, 10
   items: { type: "array", minItems: width, maxItems: width, items },
 });
 const modelingFields = {
-  sections: tuples(2, 32, 5, "Loft only. Ascending [z, xRadius, yRadius, xOffset, yOffset] rings. Both radii must be positive."),
+  sections: tuples(2, 32, 5, "Loft only. Ascending [z, xRadius, yRadius, xOffset, yOffset] rings. Both radii must be positive. The profile is recentered. A Z range of 0 to 2 at position Z=1 spans world Z=0 to 2."),
   path: tuples(2, 48, 4, "Sweep only. Ordered [x, y, z, radius] points with positive radius, no repeated points or reversals."),
   vertices: tuples(3, 512, 3, "Mesh only. Local XYZ points with extent on all axes. All vertices must be used."),
   triangles: tuples(1, 1024, 3, "Mesh only. Consistently wound zero-based vertex index triples.", { type: "integer", minimum: 0, maximum: 511 }),
@@ -42,7 +42,7 @@ const item = object({
   ...modelingFields,
   ...surfaceFields,
   position,
-  size: vector(0.01, 100, "Full XYZ dimensions before subdivision and rotation. Primitives default to unit size. Other shapes keep their dimensions and are centered at position."),
+  size: vector(0.01, 100, "Full XYZ dimensions before subdivision and rotation. For an upright cylinder or horizontal torus, X and Y are diameters and Z is height. Primitives default to unit size. Other shapes keep their dimensions and are centered at position."),
   rotation: vector(-360, 360, "XYZ Euler angles in degrees."),
   color, metallic: bounded(0, 1), roughness: bounded(0, 1),
   bevel: { ...bounded(0, 25), description: "Edge width in world units, at most a quarter of the shortest dimension." },
@@ -76,11 +76,11 @@ const tool = (name, description, inputSchema, readOnlyHint = false, openWorldHin
 
 /** Describe every field consumed by the implementation, including billing and output boundaries. */
 export const sceneTools = [
-  tool("scene_create", "Draft 1 to 64 Z-up parts. Use finish for UV maps and surfaces, environment for lighting, bones and clips for movement, physics for gravity and rigid collisions. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
+  tool("scene_create", "Draft 1 to 64 Z-up parts. Position is the center, including lofts. Stack using center Z plus or minus half the height. Use finish for UV maps and surfaces, environment for lighting, bones and clips for movement, physics for gravity and rigid collisions. Use loft for ring profiles, sweep for curved tubes or mesh for indexed faces. Save partIds for targeted edits. No install. Omit camera distance for automatic framing. Keep sceneId and revision for edits, preview and export in this session. Rendering needs a local Task with artifactPolicy projectOutput.", object(properties, ["title", "objects"])),
   tool("scene_get", "Omit sceneId to find Task image IDs (sceneInputs), drafts and recent jobs before resuming work. Supply sceneId to retrieve the current revision and editable recipe, with includePartIds:true for stable edit IDs. Save in Task Output to keep it across sessions.", object({ sceneId, includePartIds: { type: "boolean" } }, []), true),
   tool("scene_update", "Edit this draft using its current revision. Use changes.partEdits with IDs for individual edits. Replace objects to add, remove or change shape types. Use the returned revision for subsequent calls. Older exports remain intact.",
     object({ sceneId, revision, changes: { ...object({ ...properties, partEdits }, []), minProperties: 1 } })),
-  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 review. Set inspection:true for nine views including rear, wireframe, silhouette, close-up and supplied reference if present. For automatic framing and floor fixes use refine:true only when the full model should be visible above ground. Runs one extra check if needed. Use the completed scene_status revision for further edits and export.", object({ sceneId, revision, review: { type: "boolean" }, inspection: { type: "boolean" }, refine: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
+  tool("scene_preview", "Render a local PNG for visual inspection. Orchestra sets up verified Blender on demand for free. Set review:true for a 2x2 review. Set inspection:true for nine views including rear, wireframe, silhouette, close-up and supplied reference if present. Check reviewMetrics.partGaps (empty intervals per axis at frame one) and groundGap. Fix unintended separation with scene_update before exporting. For automatic framing and floor fixes use refine:true only when the full model should be visible above ground. Runs one extra check if needed. Use the completed scene_status revision for further edits and export.", object({ sceneId, revision, review: { type: "boolean" }, inspection: { type: "boolean" }, refine: { type: "boolean" } }, ["sceneId", "revision"]), false, true),
   tool("scene_export", "Choose formats for the requested result. Use web for an offline interactive Three.js HTML viewer with the model embedded. Add glb for a reviewable model with editable scene.json and stable part IDs, png for a still, blend for editing, godot for a project or mp4 for an orbit video via FFmpeg. Omitting formats builds all six. Free local engines are verified and cached on demand. Poll scene_status.",
     object({ sceneId, revision, formats: { type: "array", minItems: 1, maxItems: formats.length, uniqueItems: true, items: { type: "string", enum: formats } } }, ["sceneId", "revision"]), false, true),
   tool("scene_status", "Use the returned jobId to follow setup and rendering. Set waitSeconds to 10 while running. On completion inspect and cite the returned Task Output files. Check scene_get for recent jobs if the receipt was lost.",

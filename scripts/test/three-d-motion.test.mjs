@@ -217,6 +217,25 @@ for obj in (rail, fin):
   await run(["scene.blend", "--python", join(cwd, "verify.py"), "--", join(launcher, "motion.py")]);
 });
 
+test("Blender review identifies a detached cap and clears the gap after a centered stack", localOnly, async t => {
+  const { cwd, run, launcher } = await blenderFixture(t);
+  async function measure(base, cap) {
+    const recipe = normalizeScene({ title: "Stack", objects: [
+      { shape: "loft", sections: [[0, 1, 1, 0, 0], [2, 0.5, 0.5, 0, 0]], position: [0, 0, base] },
+      { shape: "cylinder", size: [0.5, 0.5, 0.5], position: [0, 0, cap] },
+    ] });
+    await writeFile(join(cwd, "recipe.json"), JSON.stringify({ recipe, formats: ["png"], preview: true, review: true }));
+    await run(["--python", join(launcher, "create-scene.py")]);
+    return JSON.parse(await readFile(join(cwd, "review.json"), "utf8"));
+  }
+  const separated = await measure(1.5, 3.25);
+  assert.deepEqual(separated.partGaps, { z: [2.5, 3] });
+  assert.equal(separated.groundGap, 0.5);
+  const stacked = await measure(1, 2.25);
+  assert.equal(stacked.partGaps, undefined);
+  assert.equal(stacked.groundGap, undefined);
+});
+
 test("motion review counts topology once, catches a mid-clip dip and fits the sampled orbit", localOnly, async t => {
   const { cwd, run, launcher } = await blenderFixture(t);
   const mover = {

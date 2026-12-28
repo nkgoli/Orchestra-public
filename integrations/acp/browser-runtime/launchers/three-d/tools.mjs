@@ -179,6 +179,8 @@ export function createSceneTools(options, render = localRender, requestAsset = c
           if (job.previewJpeg) receipt.previewJpeg = job.previewJpeg;
           if (job.reviewMetrics) {
             receipt.reviewMetrics = structuredClone(job.reviewMetrics);
+            if (job.reviewMetrics.partGaps || job.reviewMetrics.groundGap)
+              receipt.placementCheck = "Check intended contact. partGaps lists the widest empty interval per axis in pose one. groundGap measures clearance above the floor. For an assembled object, fix unintended gaps with scene_update and inspect again. Positions are centers, Z is up.";
             const corrections = reviewFixes(job.reviewMetrics, drafts.get(receipt.sceneId), receipt.revision);
             if (corrections) receipt.recommendedChanges = corrections;
           }
