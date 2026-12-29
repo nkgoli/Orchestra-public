@@ -47,7 +47,7 @@ ${TASK_DESIGN_GUIDES[id].instructions}
 Read saved designs via design_read with tokens: true for the token file and generated style names.
 
 Test the changed route with the selected browser-automation provider. In bundled Playwright check the READY Managed Preview revision and session generation. If missing or stale, use the authorized local app or refresh Preview within publication scope. External browsers need a separately authorized URL. Keep private Preview and design links in bundled browsers and out of reports.
-Exercise the changed primary flow. Check state and screenshots at target and narrower responsive widths. Compare cited screens at matching state and width with design_screenshot or design_target. Fix in-scope issues, reopen the build and recheck. Reviewers report deviations and reproduction steps only.
+Exercise the changed primary flow. Check state and screenshots at target and narrower responsive widths. Compare cited screens at matching state and width with design_screenshot or design_target. Use the orchestra-browser probe where available for clipped or missing elements, geometry shifts, control states and motion. Fix in-scope issues, reopen the build and recheck affected views. Reviewers report deviations and reproduction steps only.
 Audit that build with the selected browser-debugging provider. With bundled Chrome DevTools run Lighthouse and a performance trace. Report screen, action, result, selected screenshots, audit findings, any unavailable Preview, discrepancies and unverified behavior as a browser check.
 Design only: inspect via design_screenshot or design_target, fix and recheck. Report the design revision and screen as a mockup review.`;
 }

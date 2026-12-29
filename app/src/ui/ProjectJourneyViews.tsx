@@ -6,6 +6,7 @@
 import { lazy, Suspense, useContext, useId, useRef, useState } from "react";
 import type { ProjectCockpitCommands } from "./ProjectCockpit.js";
 import { createHumanChatDraft, useHumanChatDraft, type HumanChatDraftSource } from "./human-chat-draft.js";
+import { deviceSkills } from "./verification-skills.js";
 import { useChatAttachments } from "./use-chat-attachments.js";
 import { useAttachmentInput } from "./use-attachment-input.js";
 import { PendingAttachments } from "./ChatAttachmentPreview.js";
@@ -179,6 +180,7 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
   const { attachmentsPerMessage, attachmentMaxBytes } = activity.projection;
   const upload = brief?.files.uploadAttachment;
   const files = useChatAttachments(draft, upload, attachmentsPerMessage, attachmentMaxBytes);
+  const [skills] = useState(deviceSkills);
   const [choice, setChoice] = useState<JourneyKind>();
   const [mode, setMode] = useState<JourneyMode>("guided");
   const [mapping, setMapping] = useState<"idle" | "sending" | "failed">("idle");
@@ -238,6 +240,15 @@ function IdeaStep({ agentName, connected, waiting, onConnect, onAct, onSkip, onL
         </div>
       </>}
     </div>
+    {skills.length > 0 && <details className="journey-screen__skills">
+      <summary>Reuse verification instructions ({skills.length})</summary>
+      {skills.map(skill => <div key={skill.id}><strong>{skill.name}</strong>
+        <p>{skill.instructions}</p>
+        <button type="button" className="journey-screen__secondary" disabled={busy || !hasText || text.includes(skill.instructions)}
+          onClick={() => { draft.change(text.trimEnd() + "\n\n" + skill.instructions); box.current?.focus(); }}>
+          {text.includes(skill.instructions) ? "In brief" : hasText ? "Add to brief" : "Describe your project first"}</button>
+      </div>)}
+    </details>}
     <ModeChooser value={mode} disabled={busy} onChange={setMode} />
     <p id={hint} className="journey-screen__hint" aria-live="polite">
       {mode === "oneShot" ? "Give feedback anytime. Only blockers and required approvals need your attention." : "Start with a mind map, then refine the idea together."}

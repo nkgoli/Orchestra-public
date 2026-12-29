@@ -8,6 +8,7 @@ type Finding = { status: "done" } & Awaited<ReturnType<Analyze>> |
   { status: "skipped" | "failed"; reason: string };
 interface Batch {
   readonly key: string;
+  readonly compare?: string;
   readonly assertOriginalOwner: () => void;
   readonly digest: string;
   readonly receipt: { status: "started"; admitted: number } | { status: "scheduled"; scheduled: number };
@@ -65,7 +66,8 @@ export class TaskHelpers {
         // Cache the batch before any asynchronous validation or workspace preparation.
         const results = Promise.resolve().then(() => runHelperPlan(this.slots, this.implementation!, input, plan));
         const receipt = { status: "scheduled" as const, scheduled: plan.jobs.length };
-        this.#batches.set(input.revoked, { key: input.key, assertOriginalOwner: input.assertCurrent, digest, receipt, results });
+        this.#batches.set(input.revoked, { key: input.key, assertOriginalOwner: input.assertCurrent, digest, receipt, results,
+          ...(plan.jobs[0]?.compare ? { compare: plan.jobs[0].compare } : {}) });
         input.revoked.addEventListener("abort", () => this.#batches.delete(input.revoked), { once: true });
         return receipt;
       }
@@ -105,7 +107,17 @@ export class TaskHelpers {
       const results = await Promise.race([previous.results, interrupted]);
       previous.assertOriginalOwner();
       input.assertCurrent();
-      return results ? { status: "complete", results } : { status: "pending" };
+      if (!results) return { status: "pending" };
+      if (!previous.compare) return { status: "complete", results };
+      const candidates = results as Awaited<ReturnType<typeof runHelperPlan>>;
+      const baseline = candidates[0]?.baseline;
+      const ready = !!baseline && candidates.every(item =>
+        item.status === "done" && item.patch && item.baseline === baseline);
+      return { status: "complete", comparison: { criterion: previous.compare,
+        status: ready ? "ready" : "inconclusive",
+        guidance: ready ? "Compare the evidence, verify independently and apply at most one patch."
+          : "Incomplete results or different starting files. Do not apply these patches." },
+        results: ready ? candidates : candidates.map(({ patch: _patch, ...item }) => item) };
     } finally { stop.removeEventListener("abort", finish); }
   }
 }

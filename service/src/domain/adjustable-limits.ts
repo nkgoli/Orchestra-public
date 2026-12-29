@@ -219,6 +219,9 @@ export const ADJUSTABLE_LIMITS = {
   taskCheckoutCleanupMinutes: file("capacity", "Task checkout cleanup interval", "How often the single background worker considers old closed Task checkouts. Cleanup never delays app startup.", "minutes", "minutes", 15, 1, 1440),
   taskCheckoutCleanupBatch: file("capacity", "Task checkouts per cleanup pass", "The most old checkout groups considered in one background pass across all projects.", "count", "checkouts", 4, 1, 100),
   taskCheckoutProbeSeconds: file("capacity", "Checkout use observation deadline", "How long cleanup waits for the read-only native directory and process checks. An uncertain observation keeps the checkout.", "seconds", "seconds", 45, 1, 60),
+  cpuHeavyTurns: file("capacity", "CPU-intensive turns", "Concurrent heavy local builds or encodes across projects, also constrained by the available processors.", "count", "turns", 2, 1, 32),
+  gpuHeavyTurns: file("capacity", "GPU-intensive turns", "Concurrent GPU-intensive work such as Blender rendering and local image-to-3D across projects.", "count", "turns", 1, 1, 8),
+  memoryHeavyTurns: file("capacity", "Memory-intensive turns", "Concurrent memory-intensive local work across projects. Additional turns require at least 4 GiB of free memory each.", "count", "turns", 2, 1, 16),
   localModelTurns: file("capacity", "Turns at once on a local model server", "Subagent turns that run at the same time on one model server on this computer or your network.", "count", "turns", 1, 1, 8),
   // ADR-482: each Task may run its own Managed Preview; this bounds how many run at once, across projects.
   previewTaskSessions: file("capacity", "Task Previews at once", "How many Tasks' own Managed Previews run at the same time across projects. A Task's Preview stops when its attempt ends.", "count", "Previews", 16, 1, 64),

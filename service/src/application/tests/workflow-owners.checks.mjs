@@ -817,7 +817,13 @@ export async function verifyContract() {
     providerWaits.observe(project, agent, deadline);
     const slots = new SubagentTurnSlots();
     const owner = new ConsultantResponseOwner({ tenantId: 't', subjectId: 'u', active: () => true,
-      providerWaits, slots: { run: (...args) => { calls.push('slot'); return slots.run(...args); } },
+      managerJiraAuthority: () => ({}),
+      interruptedWorkItems: { read: async () => ({ ...state, titleRef: "task:Render the scene in Blender" }) },
+      providerWaits, slots: { run: (...args) => {
+        assert.deepEqual(args[4], ["host-work:gpu"], "resumed turns retain the saved assignment's resource fence");
+        calls.push('slot');
+        return slots.run(...args);
+      } },
       workExecutor: { continue: async ({ sourceMessageId }) => { calls.push(sourceMessageId); } },
       consultantResponseDeliveries: { read: async id => receipts.get(id),
         settle: async receipt => receipts.set(receipt.sourceMessageId, receipt.status) },

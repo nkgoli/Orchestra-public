@@ -219,12 +219,14 @@ if (bridgeSession && !readSession && !humanManagerSession) registerDesktopTools(
 
 if (terminalSession) {
   registerTool("task_helpers", {
-    description: "Use your runtime's native subagents first. For independent work they cannot start, set nativeFallback and omit profileId to spawn more instances of your exact profile. Never repeat dispatched, denied or uncertain work. Use profiles only for a needed specialist (name its matching specialty) or a profile the user explicitly requested for this Task. Honor all provider restrictions. Start one batch per attempt with a key and either questions (own-model excerpt analysis) or jobs (isolated local Git files). Share only authorized non-secret inputs. Jobs take exact repository-relative text files. Implement edits paths, investigate reads paths, context is read-only. Existing inputs must be tracked. Use after with earlier job IDs to consume findings and selected files. No overlapping writers. Keep working and collect by key alone. Review each patch in TASK_SCRATCH_DIRECTORY_JSON, verify its SHA-256 and run git apply --check before git apply from your checkout. Resolve drift yourself. Verify and submit one combined result. If skipped continue independently.",
+    description: "Use your runtime's native subagents first. For independent work they cannot start, set nativeFallback and omit profileId to spawn more instances of your exact profile. Never repeat dispatched, denied or uncertain work. Use profiles only for a needed specialist (name its matching specialty) or a profile the user explicitly requested for this Task. Honor all provider restrictions. Start one batch per attempt with a key and either questions (own-model excerpt analysis) or jobs (isolated local Git files). Share only authorized non-secret inputs. Jobs take exact repository-relative text files. Implement edits paths, investigate reads paths, context is read-only. Identical investigations in a profile share a result marked reusedFrom. Existing inputs must be tracked. Use after with earlier job IDs to consume findings and selected files. No overlapping writers except isolated alternatives with compare. Keep working and collect by key alone. Review each patch in TASK_SCRATCH_DIRECTORY_JSON, verify its SHA-256 and run git apply --check before git apply from your checkout. Resolve drift yourself. Verify and submit one combined result. If skipped continue independently.",
     inputSchema: {
       action: z.enum(["profiles", "start", "collect"]),
       nativeFallback: z.enum(["unavailable", "atCapacity", "unsupported"]).optional()
         .describe("Required to start same-profile work when native tools are absent, full or cannot handle the work."),
       key: z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/u).optional(),
+      compare: z.string().trim().min(1).max(1024).optional()
+        .describe("Common check for 2-3 alternative implement jobs with identical paths and context, no after. Review evidence and apply at most one ready patch."),
       questions: z.array(z.string().trim().min(1).max(8192)).min(1).max(3).optional(),
       jobs: z.array(z.object({
         id: z.string().regex(/^[a-zA-Z0-9_-]{1,48}$/u),
@@ -251,6 +253,8 @@ if (terminalSession) {
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     description: "Read one section of the exact current Task packet. With no arguments it returns a small index: Task coordinates, each section with its size, and the Requirement Set/Plan IDs for corpus reads. Sections: contract, objective, reviews, checkpoint, attachments, handoff (linked Task results and checks), project, full (large; avoid), and research for a research Task (read live: part 0 is where the run stands with its latest steps, part N is page N of its journal, oldest first). Large sections page by part. Use after recovery, when the brief omits a needed detail, or when authority or scope may have changed. Reads grant no authority and never create, restart, retry or reassign work.",
     inputSchema: {
+      recordId: z.string().min(1).max(512).optional()
+        .describe("Read only one selected memory note (project, recordId) or prior Task (handoff, workItemId)."),
       section: z.enum(["index", "contract", "objective", "reviews", "checkpoint", "attachments", "handoff", "project", "full", "research"]).optional(),
       part: z.number().int().min(0).max(999_999).optional(),
     },

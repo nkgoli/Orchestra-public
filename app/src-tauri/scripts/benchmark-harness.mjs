@@ -1,12 +1,12 @@
 /** Opt-in serial Windows evaluation. One brief per new private project, no coaching or automatic answers.
  * Run against the compiled service and the hash-verified local runtime pack. Never attach to the desktop. */
 import { spawn, execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { frozenPayload, selectRuntimePayload } from "../../../scripts/p10-project-git-e2e.mjs";
+import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
 import { evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
@@ -24,7 +24,6 @@ const fail = (code) => {
 const check = (test, code) => {
   if (!test) fail(code);
 };
-const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const code = (value) => (/^[A-Za-z0-9._:-]{1,128}$/.test(value ?? "") ? value : undefined);
 const reason = (error) => code(error.message) ?? code(error.code) ?? "FIXTURE_ERROR";
 const sceneId = "bundled:3d-creation";
@@ -45,43 +44,6 @@ let stage = "options",
 const started = Date.now();
 const age = () => Math.round((Date.now() - started) / 1000);
 
-async function read(path, max = 32 * 1024 * 1024) {
-  const info = await lstat(path);
-  check(info.isFile() && !info.isSymbolicLink() && info.size <= max, "FIXTURE_FILE_INVALID");
-  return readFile(path);
-}
-
-// Use the exact Development installation's helper digests, immutable runtime and native supervisor.
-// No live service rendezvous, project state, stored account or secret is read.
-async function install() {
-  const payload = await frozenPayload();
-  const receipt = JSON.parse(await read(join(payload.protectedDataRoot, "install/development-launch.json"), 32768));
-  const digest = receipt.supervisorSha256?.replace(/^sha256:/, "");
-  check(
-    receipt.descriptor.trustMode === "development" &&
-      receipt.descriptor.helperSha256 === payload.helperDigest &&
-      receipt.descriptor.agentRuntimeSha256?.replace(/^sha256:/, "") === payload.runtimeDigest &&
-      /^[a-f0-9]{64}$/.test(digest),
-    "DEVELOPMENT_RECEIPT_MISMATCH",
-  );
-  const supervisor = join(payload.protectedDataRoot, "runtime-supervisor", digest, "orchestra-runtime-supervisor.exe");
-  check(sha(await read(supervisor, 256 * 1024 * 1024)) === digest, "SUPERVISOR_INTEGRITY_FAILED");
-  const manifest = await read(join(repo, "app/src-tauri/resources/agent-runtime/runtime-manifest.json"));
-  const build = await selectRuntimePayload(payload, { serviceRoot: repo, developmentRuntimeSha256: sha(manifest) });
-  const current = JSON.parse(await read(join(payload.protectedDataRoot, "install/current.json"), 8192));
-  const preview = {};
-  for (const [key, name, digest] of [
-    ["PRIVATE_NODE", "orchestra-preview-node.exe", current.previewNodeSha256],
-    ["RUNNER", "orchestra-runner.exe", current.runnerSha256],
-  ]) {
-    const file = resolve(payload.helper, "..", name);
-    check(sha(await read(file, 256 * 1024 * 1024)) === digest.replace(/^sha256:/, ""), "INVALID_PREVIEW_INSTALLATION");
-    preview["ORCHESTRA_" + key + "_BINARY"] = file;
-    preview["ORCHESTRA_" + key + "_SHA256"] = digest;
-  }
-  return { ...build, supervisor, preview };
-}
-
 async function launch(payload) {
   const main = join(repo, "service/dist/composition/sidecar/main.js");
   check((await lstat(main)).isFile(), "COMPILE_SERVICE_FIRST");
@@ -92,14 +54,7 @@ async function launch(payload) {
   const scratch = join(root, "tmp");
   await mkdir(scratch);
   check(!interrupted, "INTERRUPTED");
-  // Leave sign-in to each installed subscription CLI. No inherited API keys, routing or session overrides.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) =>
-      /^(APPDATA|LOCALAPPDATA|USERPROFILE|PATH|PATHEXT|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMW6432|SYSTEMDRIVE|SYSTEMROOT|WINDIR|COMSPEC|HOME|HOMEDRIVE|HOMEPATH|USERNAME|USERDOMAIN|XDG_CONFIG_HOME|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|LANG|LOCALAPPDATALOW|PUBLIC|COMPUTERNAME)$/i.test(
-        key,
-      ),
-    ),
-  );
+  const env = fixtureEnvironment();
   Object.assign(env, payload.preview, {
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--disable-gpu --use-angle=swiftshader",
     LIBGL_ALWAYS_SOFTWARE: "1",

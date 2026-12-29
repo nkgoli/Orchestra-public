@@ -12,6 +12,7 @@ import { subagentProfileId } from "../domain/index.js";
 import type { ProviderSessionWaits } from "./provider-session-waits.js";
 import { activationFailureCause } from "./human-task-retry.js";
 import { executionFailureOf, executionFailureProviderResetAt, executionHoldKind, preservesRetryAllowance, providerRequestTooLarge, executionFailureNeedsRuntimeReconciliation, type ExecutionFailure, type ManagedWorkExecutorPort, type OperationalDiagnosticEvent } from "../ports/index.js";
+import { taskResources } from "./task-scheduling.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
 /** Runtime/transport losses a later readiness transition may resume; authority and workspace failures stay final. */
@@ -302,7 +303,7 @@ export class TaskRecoveryCoordinator {
               failure?.cause ?? this.deps.reasonCode(error), executionFailureProviderResetAt(failure))) return "providerWait" as const;
           throw error;
         }
-      }, endpointKey)
+      }, taskResources(endpointKey, [state.titleRef, state.descriptionRef].join("\n"), state.executionContract))
       .then(async turn => {
         // Shutdown while queued: the retained attempt is selected again on restart.
         if (turn.status === "closed") return undefined;

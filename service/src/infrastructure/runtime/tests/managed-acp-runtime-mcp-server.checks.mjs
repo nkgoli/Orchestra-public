@@ -620,9 +620,11 @@ export async function verifyContract() {
     const urls = [];
     const capture = { ...options, fetchImpl: async (url) => { urls.push(String(url)); return Response.json({}); } };
     await currentTaskContextToolResult({ section: "checkpoint", part: 2 }, capture);
+    await currentTaskContextToolResult({ section: "project", recordId: "note:key & 1", part: 1 }, capture);
     await relatedWorkToolResult({}, capture);
     await relatedWorkToolResult({ workItemId: "task:dep one" }, capture);
     assert.deepEqual(urls, ["http://127.0.0.1:49152/agent/v1/task/context?section=checkpoint&part=2",
+      "http://127.0.0.1:49152/agent/v1/task/context?section=project&recordId=note%3Akey+%26+1&part=1",
       "http://127.0.0.1:49152/agent/v1/task/related",
       "http://127.0.0.1:49152/agent/v1/task/related?workItemId=task%3Adep+one"]);
     const relatedFailure = await relatedWorkToolResult({}, { ...options, fetchImpl: async () => { throw new Error("private"); } });

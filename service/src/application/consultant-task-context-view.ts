@@ -85,7 +85,7 @@ export function taskSourceCoordinates(packet: AgentBridgeTaskPacket) {
  */
 export function consultantTaskContextSection(
   packet: AgentBridgeTaskPacket,
-  args: { readonly section?: unknown; readonly part?: unknown },
+  args: { readonly section?: unknown; readonly part?: unknown; readonly recordId?: unknown },
   digest: Digest,
 ) {
   const section = args.section ?? "index";
@@ -95,6 +95,16 @@ export function consultantTaskContextSection(
   const part = args.part ?? 0;
   if (!Number.isSafeInteger(part) || Number(part) < 0) throw new ConsultantContextReadError("TASK_CONTEXT_PART_INVALID");
   const task = packet.task;
+  // Only look inside the current attempt's frozen selection. Never fetch a live record by arbitrary ID.
+  let selected: unknown;
+  if (args.recordId !== undefined) {
+    const id = args.recordId;
+    if (typeof id !== "string" || !id || id.length > 512) throw new ConsultantContextReadError("TASK_CONTEXT_RECORD_INVALID");
+    const matches = section === "project" ? task.projectBaseline?.projectMemory?.filter(note => note.recordId === id)
+      : section === "handoff" ? task.projectBaseline?.linkedTaskHandoff?.items.filter(item => item.workItemId === id) : undefined;
+    if (matches?.length !== 1) throw new ConsultantContextReadError("TASK_CONTEXT_RECORD_INVALID");
+    selected = matches[0];
+  }
   if (section === "index") {
     if (part !== 0) throw new ConsultantContextReadError("TASK_CONTEXT_PART_INVALID");
     const title = task.projectBaseline?.jira.items.find(({ id }) => id === task.workItemId)?.title;
@@ -117,7 +127,7 @@ export function consultantTaskContextSection(
       },
     };
   }
-  const text = JSON.stringify(sectionValue(packet, section as Exclude<TaskContextSection, "index">)) ?? "null";
+  const text = JSON.stringify(selected ?? sectionValue(packet, section as Exclude<TaskContextSection, "index">)) ?? "null";
   const sectionHash = `sha256:${digest(text)}`;
   const partCount = Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / TASK_CONTEXT_PART_BYTES));
   if (Number(part) >= partCount) throw new ConsultantContextReadError("TASK_CONTEXT_PART_INVALID");

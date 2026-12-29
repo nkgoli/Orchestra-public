@@ -35,8 +35,8 @@ export function useProjectOverview({ projection, commands, providerAccountBootst
     toolbar: connection ? { onOverview: open } : {},
     chat: connection && channel.kind === "command" ? { onWorkflows: () => setPage("workflows") } : {},
     reads: (searching: boolean) => ({
-      searching: searching || page === "releases",
-      overview: page === "health" || page === "releases",
+      searching: searching || page === "releases" || page === "reliability",
+      overview: page === "health" || page === "releases" || page === "reliability",
     }),
     dialog({ autonomousObservations, openAppSettings, showTeamSetup, openWork, openUsage, openDetailTab,
       draftSource, selectWorkspaceChannel, sidebar }: OverviewActions) {

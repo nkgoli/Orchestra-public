@@ -663,7 +663,7 @@ export function taskStandingInstructions(runtimeName: string, taskContext: Manag
  * paths and grants, so Orchestra sees and fences their calls as the owner's own; only the owner asks, reports or submits.
  */
 export const TASK_HELPER_AGENTS_INSTRUCTION = "HELPERS | Use native subagents first, side by side on independent parts. They share your checkout, paths and grants. "
-  + "For work they cannot start, use task_helpers with your own profile for non-secret excerpts or isolated edits. Other profiles only for needed specialists or explicit user requests. Verify the combined result. Only you ask, report or submit.";
+  + "For work they cannot start, use task_helpers with your own profile for non-secret excerpts or isolated edits. Other profiles only for needed specialists or explicit user requests. For competing edits use compare on isolated copies and select at most one. Verify the combined result. Only you ask, report or submit.";
 
 function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskContext): string[] {
   const featureScoped = taskContext.constraints.includes("work-item-kind:feature");

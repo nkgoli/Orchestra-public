@@ -483,7 +483,10 @@ export function briefLinkedTaskHandoff(handoff: Handoff): Handoff {
       ...(passed.length && !stale ? { ownerReportedPassed: passed } : {}),
       ...(ownerFileChecks.length ? { ownerFileChecks } : {}),
       ...(outstanding.length ? { ownerReportedOutstanding: outstanding } : {}),
-      ...(files.length ? { reportedPaths: files } : {}),
+      // Stale history already lists every changed/unconfirmed path. Avoid echoing those paths twice.
+      ...(files.length && (!stale || files.length !== (changes?.changed.length ?? 0) + (changes?.unconfirmed.length ?? 0))
+        ? { reportedPaths: files } : files.length ? { details: {
+          tool: "get_current_task_context", section: "handoff", recordId: item.workItemId } } : {}),
     };
   });
   return { ...handoff, items };

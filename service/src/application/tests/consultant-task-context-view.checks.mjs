@@ -56,6 +56,37 @@ function refusal(read) {
 }
 
 export async function verifyContract() {
+  await assertContractCase("MEM-101: compact backgrounds retain exact per-record reads and never resolve outside the attempt", () => {
+    const p = packet();
+    const shared = "repeated background ".repeat(80);
+    const notes = ["top", "more", "decision", "human", "linked", "required", "accepted"].map(key => ({
+      recordId: key, version: 1, content: shared, origin: key === "human" ? "humanRecorded" : "agentRecorded",
+      agentKey: key + ":notes", title: "Note " + key, provenance: { sourceRef: key },
+    }));
+    p.task.decisionAndSourceRefs = ["linked"];
+    p.task.requirementRefs = ["req:explicit"];
+    notes[5].provenance.sourceRef = "req:explicit";
+    notes[6].factKind = "plan";
+    const prior = { workItemId: "task:prior", relation: "projectHistory", title: "Earlier" };
+    p.task.projectBaseline = { ...p.task.projectBaseline, projectMemory: notes, projectMemorySelection: { byteLimit: 4096 },
+      linkedTaskHandoff: { items: [prior], omittedTasks: 0, detailsTool: "get_current_task_context" } };
+    const exact = structuredClone(p);
+    const brief = taskBootstrapContext(p.task, p.resolved);
+    const [top, more, decision, human, linked, required, accepted] = brief.projectMemory;
+    for (const note of [top, decision, human, linked, required, accepted]) assert.equal(note.content, shared);
+    assert.equal(more.content, undefined);
+    const read = args => consultantTaskContextSection(p, args, digest);
+    assert.equal(read(more).sectionHash, more.sectionHash);
+    assert.deepEqual(read(more).value, notes[1]);
+    assert.ok(JSON.stringify(read(more)).length < JSON.stringify(read({ section: "project" })).length / 2);
+    assert.deepEqual(read({ section: "handoff", recordId: prior.workItemId }).value, prior);
+    for (const section of ["index", "handoff", "project", "full"]) {
+      assert.equal(refusal(() => read({ section, recordId: "not-selected" })).code, "TASK_CONTEXT_RECORD_INVALID");
+    }
+    assert.deepEqual(p, exact);
+    p.task.projectBaseline.projectMemory.push({ ...notes[1], version: 2 });
+    assert.equal(refusal(() => read(more)).code, "TASK_CONTEXT_RECORD_INVALID");
+  });
   await assertContractCase("MEM-101/REQ-111: fresh and retained Tasks receive current linked results with exact bounded retrieval", () => {
     const { task, resolved } = taskInstructionFixture();
     const handoff = { items: [{ workItemId: "task:prior", relation: "dependency", version: 8, state: "CLOSED",

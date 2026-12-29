@@ -40,8 +40,8 @@ function helperChoices(packet: AgentBridgeTaskPacket, available: readonly Helper
   return { owner, profiles: profiles.sort((a, b) => Number(b.id === owner) - Number(a.id === owner)) };
 }
 
-/** Earlier IDs form a DAG. Siblings cannot write overlapping paths or consume unfinished siblings' files. */
-function helperJobs(list: unknown, packet: AgentBridgeTaskPacket, choices: ReturnType<typeof helperChoices>): TaskHelperJob[] {
+/** Earlier IDs form a DAG. Overlapping paths are reserved for isolated alternatives on exactly the same input set. */
+function helperJobs(list: unknown, packet: AgentBridgeTaskPacket, choices: ReturnType<typeof helperChoices>, compare?: string): TaskHelperJob[] {
   const contract = packet.task.executionContract;
   if (!contract?.git || contract.remoteExecution || packet.task.managerTask?.remoteExecution ||
       contract.action !== "work" || contract.reviewTask || contract.deliberation || contract.research ||
@@ -75,11 +75,16 @@ function helperJobs(list: unknown, packet: AgentBridgeTaskPacket, choices: Retur
     if (mode === "implement") for (const path of paths) {
       if (contract.git!.ownedPaths && !contract.git!.ownedPaths.some(base => path === base || path.startsWith(base.replace(/\/$/u, "") + "/")))
         fail("HELPER_PATH_OUTSIDE_TASK");
-      if ([...writers.keys()].some(other => ownedPathsOverlap(path.toLowerCase(), other.toLowerCase()))) fail("HELPER_PATH_OVERLAP");
+      if (!compare && [...writers.keys()].some(other => ownedPathsOverlap(path.toLowerCase(), other.toLowerCase()))) fail("HELPER_PATH_OVERLAP");
       writers.set(path, id);
     }
-    return { id, profileId, mode, instructions: text(job["instructions"], 8192), paths, context, after } as TaskHelperJob;
+    return { id, profileId, mode, ...(compare ? { compare } : {}), instructions: text(job["instructions"], 8192), paths, context, after } as TaskHelperJob;
   });
+  if (compare) {
+    const inputs = (job: TaskHelperJob) => JSON.stringify([job.paths.slice().sort(), job.context.slice().sort()]);
+    if (jobs.length < 2 || jobs.some(job => job.mode !== "implement" || job.after.length ||
+        inputs(job) !== inputs(jobs[0]!))) fail("HELPER_COMPARISON_INVALID");
+  }
   for (const job of jobs) for (const path of job.mode === "implement" ? job.context : [...job.context, ...job.paths]) {
     for (const [file, writer] of writers) {
       if (ownedPathsOverlap(path.toLowerCase(), file.toLowerCase()) &&
@@ -122,7 +127,8 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
     if (!start && body["action"] !== "collect") fail("COMMAND_INVALID");
     const recruited = start && Object.hasOwn(body, "jobs");
     const hasFallback = Object.hasOwn(body, "nativeFallback");
-    keys(body, start ? ["action", "key", recruited ? "jobs" : "questions", ...(hasFallback ? ["nativeFallback"] : [])] : ["action", "key"]);
+    const compare = recruited && Object.hasOwn(body, "compare") ? text(body["compare"], 1024) : undefined;
+    keys(body, start ? ["action", "key", recruited ? "jobs" : "questions", ...(compare ? ["compare"] : []), ...(hasFallback ? ["nativeFallback"] : [])] : ["action", "key"]);
     if (hasFallback && !["unavailable", "atCapacity", "unsupported"].includes(text(body["nativeFallback"], 20)))
       fail("HELPER_FALLBACK_INVALID");
     const key = text(body["key"], 80);
@@ -131,7 +137,7 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
     if (start && !recruited && (!Array.isArray(list) || list.length < 1 || list.length > 3)) fail("COMMAND_INVALID");
     const questions = Array.isArray(list) ? list.map(q => text(q, 8192)) : [];
     if (new Set(questions.map(q => q.trim())).size !== questions.length) fail("COMMAND_INVALID");
-    const jobs = recruited ? helperJobs(body["jobs"], packet, choices) : undefined;
+    const jobs = recruited ? helperJobs(body["jobs"], packet, choices, compare) : undefined;
     const nativeFirst = !hasFallback && (!jobs || jobs.some(job => job.profileId === choices.owner));
     const closed = new AbortController();
     reply.raw.once("close", () => closed.abort());

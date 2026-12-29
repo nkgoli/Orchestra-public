@@ -81,7 +81,8 @@ export async function verifyContract() {
         const invalid = /^(fake-|empty\.|cut\.|late\.)/u.test(file.relativePath);
         const digest = "sha256:" + createHash("sha256").update(bytes).digest("hex");
         assert.deepEqual(file, { relativePath: file.relativePath, digest, sizeBytes: bytes.length,
-          ...(invalid ? { invalidMedia: true } : {}) });
+          ...(invalid ? { invalidMedia: true } : {}),
+          ...(file.relativePath === "icon.PNG" ? { pngSize: { width: 1, height: 1 } } : {}) });
         originalManifest.update([file.relativePath, bytes.length, digest].join("\0") + "\n");
       }
       assert.equal(selected.digest, "sha256:" + originalManifest.digest("hex"));

@@ -4,6 +4,7 @@ export interface TaskHelperJob {
   readonly profileId: string;
   readonly mode: "implement" | "investigate";
   readonly instructions: string;
+  readonly compare?: string;
   readonly paths: readonly string[];
   readonly context: readonly string[];
   readonly after: readonly string[];
@@ -26,5 +27,7 @@ export interface TaskHelperWorkspaceInput<T> {
 }
 export interface TaskHelperWorkspacePort {
   run<T>(input: TaskHelperWorkspaceInput<T>): Promise<{
-    readonly value: T; readonly patch?: HelperPatch; readonly edits: ReadonlyMap<string, Uint8Array | null> }>;
+    /** Comparison patches stay in memory until every sibling has finished against the same inputs. */
+    readonly publish?: () => Promise<() => Promise<void>>;
+    readonly value: T; readonly baseline?: string; readonly patch?: HelperPatch; readonly edits: ReadonlyMap<string, Uint8Array | null> }>;
 }

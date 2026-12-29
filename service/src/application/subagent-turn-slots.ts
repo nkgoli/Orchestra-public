@@ -3,7 +3,7 @@
  * slot before any durable execution checkpoint, so a queued Task keeps its not-started
  * state and a restart finds it again. Resumed work (recovery, Agent replies) goes ahead
  * of new starts; human-directed turns never wait but still count. Waiting changes no
- * owner, scope or order the Agent chose.
+ * owner, scope or declared dependency. Starts favor the higher priority and then more direct dependents.
  *
  * ADR-293: a turn may name exclusive keys. A model server on this machine or the local
  * network is shared across projects, so its profiles run one turn at a time; a waiting turn blocked only by
@@ -11,6 +11,7 @@
  * writer key: writers of one shared checkout run in parallel.)
  */
 import { MAX_PARALLEL_SUBAGENTS } from "../domain/index.js";
+import { compareStarts, type StartRank } from "./task-scheduling.js";
 
 // ADR-327: the human sets the per-project limit in Settings; a change admits or holds back queued turns from the next release or start.
 
@@ -36,13 +37,21 @@ export type SubagentTurnProgress = {
 
 const isLocalModel = (key: string) => key.startsWith("local-model:");
 
+const sharedKey = (key: string) => isLocalModel(key) || key.startsWith("host-work:");
+
 interface Waiter {
+  readonly rank: StartRank;
   readonly order: number;
   readonly workItemId: string;
   readonly since: string;
   readonly lane: "resume" | "start";
   readonly exclusiveKeys: readonly string[];
   readonly admit: (slot: symbol | undefined) => void;
+}
+
+function compareWaiting(a: Waiter, b: Waiter): number {
+  return Number(a.lane === "start") - Number(b.lane === "start") ||
+    (a.lane === "start" ? compareStarts(a.rank, b.rank) : 0) || a.order - b.order;
 }
 
 interface RunningTurn {
@@ -62,7 +71,7 @@ interface ProjectSlots {
 /** Per-project admission for subagent Task turns; one instance per sidecar. */
 export class SubagentTurnSlots {
   readonly #projects = new Map<string, ProjectSlots>();
-  readonly #localUsers = new Map<string, number>();
+  readonly #sharedUsers = new Map<string, number>();
   #arrival = 0;
   #closed = false;
 
@@ -83,10 +92,11 @@ export class SubagentTurnSlots {
 
   /** Run one Task turn under the project's limit and release its slot however the turn ends. */
   async run<T>(projectId: string, workItemId: string, lane: SubagentTurnLane,
-    turn: () => Promise<T>, exclusiveKey?: string | readonly (string | undefined)[]): Promise<SubagentTurnOutcome<T>> {
+    turn: () => Promise<T>, exclusiveKey?: string | readonly (string | undefined)[],
+    rank: StartRank = {}): Promise<SubagentTurnOutcome<T>> {
     const keys = [...new Set((Array.isArray(exclusiveKey) ? exclusiveKey : [exclusiveKey])
       .filter((key): key is string => typeof key === "string"))];
-    const slot = await this.#acquire(projectId, workItemId, lane, keys);
+    const slot = await this.#acquire(projectId, workItemId, lane, keys, rank);
     if (slot === undefined) return { status: "closed" };
     try {
       return { status: "ran", value: await turn() };
@@ -96,12 +106,18 @@ export class SubagentTurnSlots {
   }
 
   /** Helpers borrow spare capacity only. A parent holding the last slot must never queue behind itself. */
-  tryHelper<T>(projectId: string, workItemId: string, key: string | undefined,
+  tryHelper<T>(projectId: string, workItemId: string, key: string | readonly string[] | undefined,
     work: (shutdown: AbortSignal) => Promise<T>, helperProfile?: string): Promise<T> | undefined {
     if (this.#closed) return undefined;
     const slots = this.#slots(projectId);
-    const keys = key === undefined ? [] : [key];
-    if (slots.waiting.length || slots.running.size >= this.#limit || this.#held(slots, keys)) return undefined;
+    const keys = key === undefined ? [] : typeof key === "string" ? [key] : [...new Set(key)];
+    // A queued owner waiting on a different resource cannot use this spare slot.
+    if (slots.running.size >= this.#limit || this.#held(slots, keys) ||
+        slots.waiting.some(waiter => !this.#held(slots, waiter.exclusiveKeys) ||
+          waiter.exclusiveKeys.some(resource => keys.includes(resource)))) {
+      this.#forgetIdle(projectId, slots);
+      return undefined;
+    }
     const helper = new AbortController();
     const slot = this.#occupy(slots, workItemId, keys, helper, helperProfile);
     this.options.changed?.(projectId);
@@ -158,15 +174,14 @@ export class SubagentTurnSlots {
     this.#admitAcrossProjects();
   }
 
-  /** A local server can free capacity for a different project. Preserve resume priority
-   * and arrival order across queues, without exporting other projects' Task identities. */
+  /** Host resources and local model servers can free capacity for a different project.
+   * Use one admission order without exporting other projects' Task identities. */
   #admitAcrossProjects(releasedProject?: string): void {
     const changed = new Set<string>();
     if (releasedProject !== undefined) changed.add(releasedProject);
     const pending = [...this.#projects].flatMap(([projectId, slots]) =>
       slots.waiting.map(waiter => ({ projectId, slots, waiter })));
-    pending.sort(({ waiter: a }, { waiter: b }) =>
-      Number(a.lane === "start") - Number(b.lane === "start") || a.order - b.order);
+    pending.sort(({ waiter: a }, { waiter: b }) => compareWaiting(a, b));
     const admitted = new Set<Waiter>();
     for (const { projectId, slots, waiter } of pending) {
       if (this.#closed || slots.running.size >= this.#limit || this.#held(slots, waiter.exclusiveKeys)) continue;
@@ -209,8 +224,8 @@ export class SubagentTurnSlots {
     }
   }
 
-  /** Occupy a free slot now, or queue behind earlier turns (resumed work ahead of starts). */
-  #acquire(projectId: string, workItemId: string, lane: SubagentTurnLane, exclusiveKeys: readonly string[]): Promise<symbol | undefined> {
+  /** Occupy a free slot now, or queue by lane, priority, dependent count and arrival. */
+  #acquire(projectId: string, workItemId: string, lane: SubagentTurnLane, exclusiveKeys: readonly string[], rank: StartRank): Promise<symbol | undefined> {
     // A human-directed turn keeps its pre-limit behavior, including during shutdown.
     if (this.#closed && lane !== "immediate") return Promise.resolve(undefined);
     const slots = this.#slots(projectId);
@@ -220,10 +235,10 @@ export class SubagentTurnSlots {
       return Promise.resolve(slot);
     }
     return new Promise((admit) => {
-      const waiter: Waiter = { order: ++this.#arrival, workItemId, lane, exclusiveKeys, admit, since: this.options.now?.() ?? new Date().toISOString() };
-      const firstStart = lane === "resume" ? slots.waiting.findIndex((entry) => entry.lane === "start") : -1;
-      if (firstStart === -1) slots.waiting.push(waiter);
-      else slots.waiting.splice(firstStart, 0, waiter);
+      const waiter: Waiter = { order: ++this.#arrival, workItemId, lane, exclusiveKeys, rank, admit, since: this.options.now?.() ?? new Date().toISOString() };
+      const position = slots.waiting.findIndex(entry => compareWaiting(waiter, entry) < 0);
+      if (position === -1) slots.waiting.push(waiter);
+      else slots.waiting.splice(position, 0, waiter);
       this.#admitWaiting(slots);
       this.options.changed?.(projectId);
     });
@@ -235,11 +250,11 @@ export class SubagentTurnSlots {
     const turn = slots?.running.get(slot);
     if (!slots || !turn) return;
     slots.running.delete(slot);
-    if (turn.exclusiveKeys.some(isLocalModel)) {
-      for (const key of turn.exclusiveKeys.filter(isLocalModel)) {
-        const count = this.#localUsers.get(key)! - 1;
-        if (count) this.#localUsers.set(key, count);
-        else this.#localUsers.delete(key);
+    if (turn.exclusiveKeys.some(sharedKey)) {
+      for (const key of turn.exclusiveKeys.filter(sharedKey)) {
+        const count = this.#sharedUsers.get(key)! - 1;
+        if (count) this.#sharedUsers.set(key, count);
+        else this.#sharedUsers.delete(key);
       }
       this.#forgetIdle(projectId, slots);
       this.#admitAcrossProjects(projectId);
@@ -261,16 +276,16 @@ export class SubagentTurnSlots {
     }
   }
 
-  /** Only local servers have shared capacity. For a hypothetical release, replace
+  /** Only local servers and heavy host work have shared capacity. For a hypothetical release, replace
    * this project's holders with its projected turns, leaving other projects intact. */
   #held(slots: ProjectSlots, exclusiveKeys: readonly string[],
     projected?: readonly { readonly exclusiveKeys: readonly string[] }[]): boolean {
     return exclusiveKeys.some(key => {
-      const local = isLocalModel(key);
+      const shared = sharedKey(key);
       const holds = (turn: { readonly exclusiveKeys: readonly string[] }) => turn.exclusiveKeys.includes(key);
-      let holders = local ? this.#localUsers.get(key) ?? 0 : [...slots.running.values()].filter(holds).length;
+      let holders = shared ? this.#sharedUsers.get(key) ?? 0 : [...slots.running.values()].filter(holds).length;
       if (projected) {
-        const others = local ? holders - [...slots.running.values()].filter(holds).length : 0;
+        const others = shared ? holders - [...slots.running.values()].filter(holds).length : 0;
         holders = others + projected.filter(holds).length;
       }
       const capacity = this.options.keyCapacity?.(key) ?? 1;
@@ -282,8 +297,8 @@ export class SubagentTurnSlots {
   #occupy(slots: ProjectSlots, workItemId: string, exclusiveKeys: readonly string[] = [], helper?: AbortController,
     helperProfile?: string): symbol {
     const slot = Symbol(workItemId);
-    for (const key of exclusiveKeys.filter(isLocalModel)) {
-      this.#localUsers.set(key, (this.#localUsers.get(key) ?? 0) + 1);
+    for (const key of exclusiveKeys.filter(sharedKey)) {
+      this.#sharedUsers.set(key, (this.#sharedUsers.get(key) ?? 0) + 1);
     }
     slots.running.set(slot, { workItemId, exclusiveKeys, since: this.options.now?.() ?? new Date().toISOString(),
       ...(helper ? { helper } : {}), ...(helperProfile ? { helperProfile } : {}) });

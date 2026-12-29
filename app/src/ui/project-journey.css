@@ -15,6 +15,10 @@
 .journey-screen__eyebrow { margin: 8px 0 0; color: var(--o-ink-muted); font-size: var(--o-type-caption); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .journey-screen__lead { margin: 0; max-width: 62ch; color: var(--o-ink-muted); font-size: 15px; line-height: 1.55; }
 .journey-screen__hint, .journey-screen__note { margin: 0; color: var(--o-ink-muted); font-size: var(--o-type-caption); line-height: 1.5; }
+.journey-screen__skills { font-size: var(--o-type-caption); line-height: 1.5; }
+.journey-screen__skills summary { color: var(--o-accent); cursor: pointer; }
+.journey-screen__skills > div { border-inline-start: 2px solid var(--o-line-strong); padding-inline-start: 12px; margin-block: 12px; }
+.journey-screen__skills p { white-space: pre-line; color: var(--o-ink-muted); }
 .journey-screen__note[role="alert"] { color: var(--o-danger); }
 
 /* The path: done steps are filled, the one in hand is ringed, skipped ones are struck through. */

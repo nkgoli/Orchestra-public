@@ -1,6 +1,8 @@
 /** ADR-276: at most six subagent Task turns run at once per project; queued turns keep their durable not-started state. */
 import assert from "node:assert/strict";
 import { ConsultantResponseOwner, SubagentTurnSlots, TaskActivationOwner } from "../../../dist/application/index.js";
+import { dependentCounts, taskResources } from "../../../dist/application/task-scheduling.js";
+import { runHelperPlan } from "../../../dist/application/task-helper-plan.js";
 import { MAX_PARALLEL_SUBAGENTS } from "../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
@@ -9,6 +11,60 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Run every subagent slot contract. */
 export async function verifyContract() {
+  await assertContractCase("PM-125: priority, direct dependents and stable ties govern queued starts, behind resumes", async () => {
+    const slots = new SubagentTurnSlots({ limit: 1 }), gate = Promise.withResolvers(), started = [];
+    const holding = slots.run("p", "busy", "start", () => gate.promise, "host-work:gpu");
+    const turn = (name, dependents, priority = "P1", lane = "start") =>
+      slots.run("p", name, lane, async () => { started.push(name); }, undefined, { dependents, priority });
+    const waiting = [turn("docs", 0), turn("model", 3), turn("layout", 3), turn("urgent", 0, "P0"),
+      turn("less urgent", 20, "P2"), turn("resume", 0, "P1", "resume")];
+    const expected = ["resume", "urgent", "model", "layout", "docs", "less urgent"];
+    assert.deepEqual(slots.observe("p").queued, expected);
+    gate.resolve();
+    await Promise.all([holding, ...waiting]);
+    assert.deepEqual(started, expected);
+    assert.equal(dependentCounts([["a", "a"], ["a", "b"]]).get("a"), 2);
+  });
+
+  await assertContractCase("PM-125: local resource waits leave independent verification free and never reserve a partial set", async () => {
+    const slots = new SubagentTurnSlots({ limit: 2 }), gate = Promise.withResolvers();
+    const endpoint = "local-model:loopback:8042";
+    const gpu = taskResources(undefined, "Render a turntable in Blender");
+    const both = taskResources(endpoint, "Run local image-to-3D");
+    assert.deepEqual(gpu, ["host-work:gpu"]);
+    assert.deepEqual(both, [endpoint, "host-work:gpu", "host-work:memory"]);
+    assert.deepEqual(taskResources(undefined, "Check the Blender controls"), []);
+    assert.deepEqual(taskResources(endpoint, "GPU-intensive render", { remoteExecution: {} }), [endpoint]);
+    assert.deepEqual(taskResources(undefined, "Run a clean build"), ["host-work:cpu"]);
+    const render = slots.run("render", "asset", "start", () => gate.promise, gpu);
+    const pending = slots.run("build", "scene", "start", async () => "completed", both);
+    assert.equal(slots.progress("build").get("scene").kind, "resource");
+    assert.equal(slots.tryHelper("build", "blocked", gpu, async () => {}), undefined);
+    const verify = slots.tryHelper("build", "owner", [], async () => "passed");
+    assert.equal(await verify, "passed");
+    const independent = slots.run("other", "unrelated", "start", async () => "finished", [endpoint, "host-work:memory"]);
+    assert.equal((await independent).value, "finished");
+    assert.equal(slots.progress("build").get("scene").kind, "resource");
+    gate.resolve();
+    await render;
+    assert.equal((await pending).value, "completed");
+  });
+
+  await assertContractCase("PM-125: the sole spare helper slot starts the shared prerequisite first and keeps authored result order", async () => {
+    const slots = new SubagentTurnSlots({ limit: 2 }), calls = [];
+    const jobs = ["notes", "model", "verify"].map(id => ({ id, profileId: "p", mode: "investigate",
+      after: id === "verify" ? ["model"] : [], instructions: id, paths: [], context: [] }));
+    const engine = {
+      timeoutMs: () => 5000, workspaces: { run: async input => ({ edits: new Map(), value: await input.execute(".") }) },
+      execute: async input => { calls.push(input.position); return { answer: "ok" }; },
+    };
+    const owner = { projectId: "p", projectRevision: 1, workItemId: "task", assertCurrent() {}, revoked: new AbortController().signal };
+    const plan = { jobs, validate: async () => ({ projectRevision: 1 }) };
+    const result = await slots.run("p", "task", "start", () => runHelperPlan(slots, engine, owner, plan));
+    assert.deepEqual(calls, [1, 0, 2]);
+    assert.deepEqual(result.value.map(job => [job.id, job.status]), jobs.map(job => [job.id, "done"]));
+  });
+
   await assertContractCase("ADR-276: six turns run per project; later starts wait in order and resumed work goes first", async () => {
     assert.equal(MAX_PARALLEL_SUBAGENTS, 6);
     const changes = [];

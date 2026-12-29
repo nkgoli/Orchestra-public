@@ -134,8 +134,31 @@ export class LocalTaskHelperWorkspace implements TaskHelperWorkspacePort {
       await directory(scratch);
       check();
       const scratchFile = "helper-" + randomUUID() + ".patch";
-      await writeFile(join(scratch, scratchFile), patch, { flag: "wx", mode: 0o600, signal });
-      return { value, edits, patch: { scratchFile, sha256: createHash("sha256").update(patch).digest("hex"),
+      const target = join(scratch, scratchFile);
+      const publish = async () => {
+        const current = await input.workspace();
+        if (current.root !== root || current.scratch !== scratch) refuse("WORKSPACE_CHANGED");
+        for (const [path, original] of sources) {
+          check();
+          const now = await contents(root, path, limits.file);
+          if (original === null ? now !== null : !now?.equals(original)) refuse("SOURCE_CHANGED");
+        }
+        await directory(scratch);
+        check();
+        const rollback = async () => {
+          await directory(scratch);
+          if ((await contents(scratch, scratchFile, patch.length))?.equals(patch)) await rm(target);
+        };
+        await writeFile(target, patch, { flag: "wx", mode: 0o600, signal });
+        return rollback;
+      };
+      if (!job.compare) await writeFile(target, patch, { flag: "wx", mode: 0o600, signal });
+      // Bind comparison evidence to every input, including read-only context and absent files.
+      const baseline = job.compare ? createHash("sha256").update(JSON.stringify(paths.slice().sort().map(path => {
+        const data = sources.get(path);
+        return [path, data ? createHash("sha256").update(data).digest("hex") : null];
+      }))).digest("hex") : undefined;
+      return { value, edits, ...(baseline ? { baseline, publish } : {}), patch: { scratchFile, sha256: createHash("sha256").update(patch).digest("hex"),
         files: [...edits.keys()] } };
     } finally { await rm(folder, { recursive: true, force: true, maxRetries: 3 }); }
   }

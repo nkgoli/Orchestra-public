@@ -51,6 +51,8 @@ export const PRODUCTION_ENTRY_POINTS = Object.freeze([
   moduleGraph("scripts/benchmark-activation.mjs", "Read-only project activation replay benchmark (NFR-PERF-001)"),
   moduleGraph("scripts/benchmark-parallel-checks.mjs", "Read-only paired project check benchmark (NFR-PERF-001)"),
   moduleGraph("scripts/turn-timing.mjs", "Aggregate content-free execution timings (NFR-PERF-001)"),
+  moduleGraph("scripts/check-visual-probe.mjs", "Offline browser behavior and visual probe check"),
+  moduleGraph("app/src-tauri/scripts/check-provider.mjs", "Opt-in isolated ACP capability check for a named model"),
   moduleGraph("app/src-tauri/scripts/benchmark-harness.mjs", "Opt-in serial live One shot benchmark (NFR-PERF-001)"),
   moduleGraph("app/src-tauri/scripts/replay-harness-history.mjs", "Read-only history compatibility replay (NFR-REL-001)"),
   moduleGraph("scripts/benchmark-outcomes.mjs", "Paired local Task and direct CLI outcomes (NFR-PERF-001)"),

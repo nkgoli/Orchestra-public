@@ -7,6 +7,7 @@ import type { ManagerAttentionService, ManagerAttentionAuthority } from "./manag
 import type { WorkItemService, WorkItemCommandAuthority } from "./work-item-service.js";
 import type { QueuedManagerTurn } from "./manager-turn-owner.js";
 import type { ProviderSessionWaits } from "./provider-session-waits.js";
+import { taskResources } from "./task-scheduling.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 import { AgentExecutionPausedError } from "./agent-execution-control.js";
 import { subagentProfileId } from "../domain/index.js";
@@ -245,8 +246,7 @@ export class TaskActivationOwner {
         }
         // Recovery of a dispatched attempt is handled by queueCurrentTaskRecovery.
         activationSucceeded = result.status === "completed";
-      // ADR-356: writers of one shared checkout run in parallel; only a local model server's key admits one turn (ADR-293).
-      }, exclusiveKey);
+      }, taskResources(exclusiveKey, [task.managerTask?.summary, task.outcomeRef].join("\n"), task.executionContract), input.activation.rank);
     })()
       .catch(async (error: unknown) => {
         if (error === inactiveProject) return;

@@ -274,6 +274,7 @@ export function registerAgentBridgeRoutes(
     const query = (request.query ?? {}) as Record<string, unknown>;
     const part = query["part"] === undefined ? undefined
       : typeof query["part"] === "string" && /^[0-9]{1,6}$/u.test(query["part"]) ? Number(query["part"]) : -1;
+    if (query["section"] === "research" && query["recordId"] !== undefined) throw invalid("TASK_CONTEXT_RECORD_INVALID");
     // ADR-354: a research Task's run is read live, never from the packet copied at the turn's start.
     const specification = packet.task.executionContract?.research;
     if (query["section"] === "research") {
@@ -284,7 +285,7 @@ export function registerAgentBridgeRoutes(
       } catch (error) { throw researchFailure(error); }
       return;
     }
-    const section = contextRead(() => consultantTaskContextSection(packet, { section: query["section"], part }, reportDigest));
+    const section = contextRead(() => consultantTaskContextSection(packet, { section: query["section"], part, recordId: query["recordId"] }, reportDigest));
     await reply.send(specification === undefined || research === undefined || !("sections" in section) ? section : { ...section,
       sections: [...section.sections, { section: "research", bytes: 0, parts: 1,
         description: "This research run, read live: part 0 is where it stands with its latest entries; part N is page N of the journal, oldest first." }] });

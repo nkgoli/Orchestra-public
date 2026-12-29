@@ -3,6 +3,10 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { it, expect, vi } from "vitest";
+import ReliabilityDashboard from "../ReliabilityDashboard.js";
+import type { OverviewProps } from "../ProjectOverview.js";
+import { TaskUsageClient } from "../../client/task-usage.js";
+import { setDeviceSkill } from "../verification-skills.js";
 import type { WorkFlow } from "../flow-steps.js";
 import {
   beginJourney, featureTreeWords, homeScreenWords, journeyPath, journeyRequestMade, journeyScreen, journeyStage, journeyView, mindMapWords,
@@ -115,6 +119,48 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
   await verifyJourneyMotionPlayback();
   await verifyJourneyOverview();
   await verifyJourneyProfiles();
+
+  await assertUICase("PM-125: Reliability reads one Task at a time, isolates failed panels and rejects mismatched usage", async () => {
+    const item = { level: "task", state: "CLOSED", version: 4, key: "T1", id: "t1", title: "Build", detail: "summary",
+      submissions: [], evidence: [], checks: [] };
+    const items = [item, { ...item, id: "t2", key: "T2", title: "Verify" }];
+    const props = { connection: { serviceBaseUrl: "http://127.0.0.1:1", sessionAuthorization: "fixture" },
+      projection: { loadedProjectId: "p1", workHierarchy: { items } } } as unknown as OverviewProps;
+    const usage = vi.spyOn(TaskUsageClient.prototype, "loadTask").mockImplementation(async (_project, id) =>
+      ({ taskId: id, projectId: id === "t1" ? "p1" : "different", totals: { weightedTokens: 234, measurements: 1,
+        inputTokens: 110, outputTokens: 124, cacheReadTokens: 0, cacheWriteTokens: 0 }, attempts: [] }) as never);
+    const timing = vi.spyOn(TaskUsageClient.prototype, "loadExecution").mockRejectedValueOnce(new Error("timing unavailable"))
+      .mockResolvedValue({ taskId: "t2", projectId: "p1", observedMs: 3700, partial: true, helpers: [] });
+    const details = vi.spyOn(TaskUsageClient.prototype, "loadTaskDetail").mockImplementation(async (_project, id) =>
+      ({ item: { ...items.find(row => row.id === id), detail: undefined } }) as never);
+    try {
+      await act(async () => { root.render(<ReliabilityDashboard {...props} />); });
+      expect(container.textContent).toContain("234");
+      expect(container.textContent).toContain("Some measurements could not be loaded");
+      expect(details.mock.calls.map(call => call[1])).toEqual(["t1"]);
+      const select = container.querySelector("select")!;
+      await act(async () => { select.value = "t2"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(details.mock.calls.map(call => call[1])).toEqual(["t1", "t2"]);
+      expect(usage.mock.calls[0]![2]?.aborted).toBe(true);
+      expect(container.textContent).not.toContain("234");
+      expect(container.textContent).toContain("3.7 s");
+      expect(container.textContent).toContain("Only partial timing");
+    } finally { usage.mockRestore(); timing.mockRestore(); details.mockRestore(); }
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
+
+  await assertUICase("UI-157: only an explicit action copies a saved verification skill into a new project", async () => {
+    beginJourney("p1");
+    setDeviceSkill("v1/browser+deterministic", true);
+    const sendMessage = vi.fn().mockResolvedValue(true);
+    await render(setup(flowOf(), { commands: { sendMessage } }));
+    const box = container.querySelector("textarea")!;
+    type(box, "An app for comparing layouts");
+    expect(box.value).toBe("An app for comparing layouts");
+    act(() => button("Add to brief").click());
+    expect(box.value).toContain("An app for comparing layouts\n\nExercise the main interaction");
+    expect(button("In brief").disabled).toBe(true);
+    expect(sendMessage).not.toHaveBeenCalled();
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("UI-157/UI-163: Guided sends only the brief files kept after selection, paste and removal", async () => {
     beginJourney("p1");

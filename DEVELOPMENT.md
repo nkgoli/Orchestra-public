@@ -56,6 +56,29 @@ See [Contributing](CONTRIBUTING.md) for the repository layout and the rules of t
 
 Settings that use the Windows credential store and integrations that control native windows need the desktop build for an end-to-end check. Use generated test data in fixtures. Enter provider secrets through the app’s secure prompt.
 
+## Inspect a run and reuse its verification steps
+
+Open **Project overview → Reliability** and choose a Task. The project counts reflect loaded history. A recovered merge means that an earlier submission was blocked or failed checks and a newer integrated change for the same Task passed project checks. Reverted changes do not count as recoveries. The Task view loads timing, tokens and evidence on demand. Timings can overlap. A dash means the measurement is unavailable.
+
+Expand **Completion evidence** to distinguish a report by the owner from recorded evidence. Closed, successfully resolved Tasks with passing, version-matched evidence or successful integrated project checks can offer **Reuse these checks**. Inspect the proposed steps before choosing **Save verification skill**. Missing or failed required checks, quarantined evidence and reversed revisions prevent reuse.
+
+The device stores only versioned identifiers for built-in instructions. It retains no project names, paths, screenshots, generated text or executable commands in the skill. Open **Project overview → Workflows** to add a skill to a draft, make a project-specific copy or forget the device entry. You can also add one to a new project's written brief. Inserting a skill never sends a message, approves work or changes project permissions. Forgetting the device entry leaves existing drafts and project copies intact.
+
+## Check the execution tools
+
+- [Check a provider and model](docs/reference/provider-checks.md) explains how to verify tool use, editing, session recovery and image input. The default check is offline. Live tests require an explicit provider and model and may use credits.
+- After building the service and preparing the browser runtime, run `npm.cmd run check:visual-probe`. This uses offline fixtures with hardware acceleration disabled. It tests missing images, clipping, covered controls, motion and differences between comparable layouts. Browser Tasks that need these checks receive screenshot requirements. The assigned agent still inspects the actual design, exercises the interaction and repairs failures. For 3D reference work, use matching camera views and inspect the review sheet alongside the reported reference metrics.
+- [Resource limits](docs/reference/limits.md) govern explicitly heavy local work across projects. A ready start with more direct dependents gets preference among starts of equal priority. Resumes retain their place ahead of new starts. The assignments and dependencies remain in force.
+- `get_current_task_context` accepts a `recordId` with `section: "project"` for a selected memory record or `section: "handoff"` for one predecessor's work item ID. Large results still use `part` and `sectionHash`. Only records in the active Task packet are readable this way.
+
+### Compare isolated implementations
+
+For a local Git Task, use native helpers first where they can provide the required isolation. When they cannot, the owner can start a single `task_helpers` batch with `compare` set to a shared verification criterion. Use two or three independent `implement` jobs with the same exact writable files and read-only context, separate instructions, and no prerequisites between them. Standard permissions, provider selection and resource limits apply.
+
+Collect by the same key. Each helper gets separate files. The comparison is ready only when every job returned an edit from matching inputs and the patches could be written to scratch. If a helper failed or the starting files differed, the result is inconclusive. Compare observations and inspect the patches. Verify the selected digest, check that the patch still applies, apply at most one candidate and run the required checks in the owner workspace. Orchestra never selects a winner or applies an alternative automatically.
+
+Identical investigation jobs with the same profile, instructions, paths, context and prerequisites in one batch share one observation. The duplicate result identifies its source with `reusedFrom`. It provides no independent confirmation.
+
 ## Check One shot delivery
 
 The quick gates exercise the evidence grader with local fixtures. To test real handoffs, use a Windows Development installation with the current runtime pack and a signed-in provider. Build the service first. Live runs consume provider credits, can download tools and do real work in fresh local projects. A separate service uses a temporary data directory under `service/.live-evidence`. The benchmark leaves those projects there for investigation. It does not send the contents of existing projects to the provider.

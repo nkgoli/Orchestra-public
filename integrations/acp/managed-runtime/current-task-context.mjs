@@ -5,6 +5,7 @@ import { runtimeLimits } from "../runtime-host/runtime-limits.js";
 export async function currentTaskContextToolResult(input = {}, options = {}) {
   const query = new URLSearchParams();
   if (input?.section !== undefined) query.set("section", String(input.section));
+  if (input?.recordId !== undefined) query.set("recordId", String(input.recordId));
   if (input?.part !== undefined) query.set("part", String(input.part));
   return bridgeReadToolResult(`/agent/v1/task/context${query.size === 0 ? "" : `?${query}`}`,
     "CURRENT_TASK_CONTEXT_READ_FAILED", options);

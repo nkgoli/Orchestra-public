@@ -1,6 +1,7 @@
 /** Sidecar composition root: wires durable project state, authority, execution/recovery owners, read models and authenticated loopback HTTP/SSE routes. */
 import { BUNDLED_MCP_CREATION_SERVERS, MCP_COMPONENTS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
 import { isDeepStrictEqual } from "node:util";
+import { availableParallelism, freemem } from "node:os";
 
 import { ProjectStartupRecovery, startupTaskDiagnostic } from "./project-startup-recovery.js";
 import { latestConversationMessageId, latestHumanMessageId, managerReplyReconciliationSourceId } from "./manager-reply-reconciliation.js";
@@ -1372,8 +1373,14 @@ export async function startSidecar(
   const subagentTurnSlots = new SubagentTurnSlots({
     now,
     limit: () => limits.value("parallelSubagents"),
-    // ADR-293/327: turns on one model server on this machine or the network; one at a time unless the human allows more.
-    keyCapacity: key => key.startsWith("local-model:") ? limits.value("localModelTurns") : 1,
+    // Sample only at admission. Always allow a first turn so low memory cannot stall an empty queue.
+    keyCapacity: key => {
+      if (key.startsWith("local-model:")) return limits.value("localModelTurns");
+      if (key === "host-work:gpu") return limits.value("gpuHeavyTurns");
+      if (key === "host-work:cpu") return Math.min(limits.value("cpuHeavyTurns"), Math.max(1, Math.floor(availableParallelism() / 2)));
+      if (key === "host-work:memory") return Math.min(limits.value("memoryHeavyTurns"), 1 + Math.floor(freemem() / (4 * 1024 ** 3)));
+      return 1;
+    },
     changed: projectId => projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } }),
   });
   const managerAttention = new ManagerAttentionService({

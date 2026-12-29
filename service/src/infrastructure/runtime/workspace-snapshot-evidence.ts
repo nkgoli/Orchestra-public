@@ -37,6 +37,8 @@ export interface WorkspaceSnapshotFileEvidence {
   readonly sizeBytes: number;
   /** Flag only obvious conflicts on named evidence. Presence never certifies a render or playback. */
   readonly invalidMedia?: true;
+  /** PNG frame dimensions for comparison checks, excluded from the persisted digest manifest. */
+  readonly pngSize?: { readonly width: number; readonly height: number };
 }
 
 /** Screen the first KiB in memory while hashing. Never parse/decompress content or retain samples. */
@@ -137,8 +139,12 @@ export async function captureSelectedWorkspaceEvidence(
         outputMount !== undefined && await realpath(outputMount) !== physicalBase) {
       throw new Error("TASK_REPORT_FILE_CHANGED_DURING_CAPTURE");
     }
+    const invalid = invalidMediaHeader(relativePath, prefix, stat.size);
+    const pngSize = !invalid && extname(relativePath).toLowerCase() === ".png" && prefix.length >= 24
+      ? { width: prefix.readUInt32BE(16), height: prefix.readUInt32BE(20) } : undefined;
     files.push({ relativePath: parts.join("/"), digest: `sha256:${hash.digest("hex")}`, sizeBytes: stat.size,
-      ...(invalidMediaHeader(relativePath, prefix, stat.size) ? { invalidMedia: true as const } : {}) });
+      ...(invalid ? { invalidMedia: true as const } : {}),
+      ...(pngSize?.width && pngSize.height ? { pngSize } : {}) });
   }
   const manifest = createHash("sha256");
   let sizeBytes = 0;

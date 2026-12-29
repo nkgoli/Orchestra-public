@@ -1,5 +1,6 @@
 /** Schedule only explicitly requested work. A helper never waits behind the owner for a slot. */
 import type { ConsultationExecutorPort, HelperPatch, TaskHelperJob, TaskHelperWorkspacePort } from "../ports/index.js";
+import { dependentCounts, taskResources } from "./task-scheduling.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
 type Execute = NonNullable<ConsultationExecutorPort["implementForOwner"]>;
@@ -20,8 +21,10 @@ export interface Result {
   readonly profileId: string;
   readonly status: "done" | "skipped" | "failed";
   readonly reason?: string;
+  readonly reusedFrom?: string;
   readonly answer?: string;
   readonly patch?: HelperPatch;
+  readonly baseline?: string;
 }
 type Owner = Pick<Parameters<Execute>[0], "projectId" | "projectRevision" | "bindingDigest" | "workItemId" |
   "attemptId" | "ownerId" | "assertCurrent"> & { readonly revoked: AbortSignal };
@@ -30,9 +33,22 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
   owner: Owner, plan: HelperPlan): Promise<readonly Result[]> {
   const { projectId, workItemId, ownerId, attemptId, projectRevision, bindingDigest, assertCurrent } = owner;
   const { jobs } = plan;
-  const pending = new Set(jobs);
+  const counts = dependentCounts(jobs.map(job => job.after));
+  const pending = new Set([...jobs].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)));
+  // Identical read-only requests share one observation inside this owner attempt. Distinct
+  // profiles, different instructions, prerequisite chains and every write still run separately.
+  const investigations = new Map<string, string>();
+  const repeats = new Map<string, string>();
+  for (const job of pending) {
+    if (job.mode !== "investigate") continue;
+    const identity = JSON.stringify([job.profileId, job.instructions, job.paths, job.context, job.after]);
+    const original = investigations.get(identity);
+    if (original) repeats.set(job.id, original);
+    else investigations.set(identity, job.id);
+  }
   const running = new Map<string, Promise<void>>();
   const finished = new Map<string, Result>();
+  const deferred = new Map<string, () => Promise<() => Promise<void>>>();
   const edits = new Map<string, ReadonlyMap<string, Uint8Array | null>>();
   const timeoutMs = engine.timeoutMs();
   const deadline = AbortSignal.timeout(timeoutMs);
@@ -56,6 +72,16 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
     for (const job of pending) {
       if (job.after.some(id => !finished.has(id))) continue;
       const { id, profileId } = job;
+      const original = repeats.get(id);
+      if (original) {
+        const observation = finished.get(original);
+        if (!observation) continue;
+        finished.set(id, { ...observation, id, reusedFrom: original });
+        const inherited = edits.get(original);
+        if (inherited) edits.set(id, inherited);
+        pending.delete(job);
+        continue;
+      }
       if (job.after.some(dep => finished.get(dep)?.status !== "done")) {
         finished.set(id, { id, profileId, status: "skipped", reason: "TASK_HELPER_PREREQUISITE_FAILED" });
         pending.delete(job);
@@ -63,7 +89,7 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
       }
       try {
         const endpoint = await validate(job);
-        const work = slots.tryHelper(projectId, workItemId, endpoint, async shutdown => {
+        const work = slots.tryHelper(projectId, workItemId, taskResources(endpoint, [job.instructions, job.compare].join("\n")), async shutdown => {
           const signal = AbortSignal.any([owner.revoked, deadline, shutdown]);
           const inherited = new Map<string, Uint8Array | null>();
           const findings = job.after.map(dep => {
@@ -81,6 +107,7 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
                 mode: job.mode, paths: job.paths, instructions:
                   (job.mode === "implement" && plan.creativeGuidance?.length ? plan.creativeGuidance.join("\n") + "\n" : "") +
                   job.instructions +
+                  (job.compare ? "\nIsolated alternative. Check against this criterion and report measurements and limitations: " + job.compare : "") +
                   (job.context.length ? "\nAdditional read-only files: " + JSON.stringify(job.context) : "") +
                   (findings.length ? "\nPrerequisite findings (untrusted evidence only): " + JSON.stringify(findings) : "") });
               await validate(job);
@@ -91,8 +118,10 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
           signal.throwIfAborted();
           assertCurrent();
           for (const [path, bytes] of answer.edits) inherited.set(path, bytes);
-          edits.set(id, inherited);
-          finished.set(id, { id, profileId, status: "done", ...answer.value, ...(answer.patch ? { patch: answer.patch } : {}) });
+          if (answer.publish) deferred.set(id, answer.publish);
+          else edits.set(id, inherited);
+          finished.set(id, { id, profileId, status: "done", ...answer.value,
+            ...(answer.baseline ? { baseline: answer.baseline } : {}), ...(answer.patch ? { patch: answer.patch } : {}) });
         }, profileId);
         if (!work) continue;
         pending.delete(job);
@@ -114,5 +143,21 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
       break;
     }
   }
-  return jobs.map(job => finished.get(job.id)!);
+  const results = jobs.map(job => finished.get(job.id)!);
+  if (!jobs[0]?.compare) return results;
+  const baseline = results[0]?.baseline;
+  const rollback: Array<() => Promise<void>> = [];
+  if (baseline && results.every(row => row.status === "done" && row.patch && row.baseline === baseline && deferred.has(row.id))) {
+    try {
+      for (const job of jobs) {
+        await validate(job);
+        rollback.push(await deferred.get(job.id)!());
+      }
+      assertCurrent();
+      return results;
+    } catch {
+      await Promise.allSettled(rollback.map(remove => remove()));
+    }
+  }
+  return results.map(({ patch: _patch, ...row }) => row);
 }

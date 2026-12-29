@@ -55,6 +55,22 @@
 .release-stages li[data-state=recorded] { border-color: var(--o-accent); }
 .project-overview .settings-project-data { display: grid; gap: 12px; }
 .project-overview .settings-project-data__usage div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--o-line); gap: 10px; padding: 6px 0; }
+.reliability-select {
+  display: block; width: 100%; min-width: 0; max-width: 100%; margin-top: 6px; padding: 9px 12px; font: inherit;
+  border: 1px solid var(--o-line-strong); border-radius: 9px; background: var(--o-surface); color: var(--o-ink);
+}
+.reliability-time, .reliability-metrics { display: grid; gap: 8px; font-variant-numeric: tabular-nums; }
+.reliability-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+.reliability-metrics > div { border-left: 3px solid var(--o-line-strong); padding-inline: 10px; }
+.reliability-metrics dd { font-size: 19px; font-weight: 600; }
+.reliability-time > div { display: grid; grid-template-columns: minmax(0, 6rem) minmax(2rem, 1fr) minmax(0, 6rem); gap: 8px; align-items: center; }
+.reliability-time small { text-align: right; }
+.reliability-time meter { width: 100%; min-width: 0; height: 12px; }
+.reliability-time meter::-webkit-meter-bar { border: none; background: var(--o-surface-soft); }
+.reliability-time meter::-webkit-meter-optimum-value { background: var(--o-accent); }
+.reliability-skill { border-radius: 10px; padding: 12px; background: var(--o-surface-soft); }
+.reliability-skill[open] > * + * { margin-top: 8px; }
+.project-overview .overview-stack > section:has(.reliability-select) { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 620px) {
   .project-overview nav { display: grid; grid-template-columns: 1fr 1fr; padding: 8px; }
   .project-overview nav button { padding: 5px; font-size: 12px; }

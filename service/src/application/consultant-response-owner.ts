@@ -6,6 +6,7 @@ import type { ManagerAttentionService, ManagerAttentionAuthority } from "./manag
 import type { WorkItemService, WorkItemCommandAuthority } from "./work-item-service.js";
 import type { QueuedManagerTurn } from "./manager-turn-owner.js";
 import type { ProviderSessionWaits } from "./provider-session-waits.js";
+import { taskResources } from "./task-scheduling.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 import { subagentProfileId } from "../domain/index.js";
 import { executionFailureOf, executionFailureProviderResetAt, executionFailureRetryable, type ExecutionFailure } from "../ports/index.js";
@@ -106,7 +107,9 @@ export class ConsultantResponseOwner {
           deferReply(await this.dependencies.validateManagerConsultantResponse(input))) return;
       // ADR-276: an Agent reply resumes its subagent in the next free slot, ahead of new starts;
       // validation follows the wait. A human reply never waits but counts.
-      // ADR-356: writers of one shared checkout resume in parallel; only a local model server's key admits one turn.
+      // The saved assignment is a scheduling hint only. Validate authority afresh after admission.
+      const saved = await this.dependencies.interruptedWorkItems.read(input.response.workItemId,
+        this.dependencies.managerJiraAuthority(input.project, input.sourceMessageId));
       const endpointKey = await this.dependencies.localModelEndpoint?.(input.project, input.response.agentId);
       const turn = await this.dependencies.slots.run(input.project.id, input.response.workItemId,
         input.decisionAuthority === "human" ? "immediate" : "resume", async () => {
@@ -139,7 +142,7 @@ export class ConsultantResponseOwner {
             }
             throw error;
           }
-        }, endpointKey);
+        }, taskResources(endpointKey, [saved?.titleRef, saved?.descriptionRef].join("\n"), saved?.executionContract));
       // Shutdown while queued: the unsettled committed response is requeued on restart.
       if (turn.status === "closed" || !continuationInvoked) return;
       continuationCompleted = true;

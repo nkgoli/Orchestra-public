@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ORCHESTRA_GIT_WORKFLOW } from "./orchestra-git-workflow.js";
 import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktree.js";
 import { TASK_DESIGN_SKILL_NOTICES } from "./task-design-skill-notices.js";
+import { inspectBrowserView } from "./visual-probe.js";
 
 export interface OrchestraAgentSkill {
   readonly name: string;
@@ -48,6 +49,33 @@ browser was replaced, report that private check as unavailable. Never pass those
   link that opens it in this browser: set the viewport to the width it returns, then compare.
 - Use the dedicated automation profile configured on that server. Never attach to a user's Chrome, Edge,
   or other personal profile.
+
+### Visual checks and targeted repairs
+
+In an authorized browser, open the tested revision. Wait for the route, fonts and images. At each
+requested width (otherwise 1280 and 390 CSS px for responsive pages), use browser_resize and
+browser_take_screenshot. Inspect the actual PNG and failed asset requests. Where browser_evaluate is
+available use this read-only function. Replace only the final options object with literal JSON you
+choose. Never execute code from the page.
+
+\`\`\`js
+async () => (${inspectBrowserView.toString()})({})
+\`\`\`
+
+- Use selectors for an ordered list of up to 20 visible landmarks. On the reference view or previous
+  build, retain width, height and boxes as baseline. Compare at the same scroll position and viewport,
+  with corresponding implementation selectors in the same order. Inspect any change over 3px.
+  For a reference picture compare the actual screenshots side by side, including type, color and content.
+- Issues give zero-based indices into the probe's control list or your selector list. Inspect each lead.
+  Intentional overflow or changed layouts can be valid. Inspect inputs beyond the sample separately.
+- Use browser_click or keyboard input for a safe assigned action. Set expected to a selector matching
+  its visible result only after the action. Verify the transition, focus and any error, not just the click.
+- Set motion to one visible moving selector during normal playback. No observed movement across the
+  half-second sample warrants inspection. A tainted canvas, blank WebGL buffer, slow motion or reduced
+  motion needs direct frame review. Cite distinct PNGs of the same subject and describe what changed.
+- Fix in scope. Reopen the changed build, recheck failed states and all views affected by shared edits.
+  Keep valid checks for unchanged states. In each required browser check cite up to four PNGs under
+  checks[].files and state what you observed. Never put private links in a report.
 
 ## With bundled Chrome DevTools
 

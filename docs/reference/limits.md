@@ -219,6 +219,10 @@ Set these in `limits.json`, using the key in the first column.
 
 ### Capacity (file)
 
+When several Tasks are ready, resumed work goes first. New starts with the same priority favor the Task with more direct dependents. Independent work can use free slots while another Task waits for a resource.
+
+Orchestra estimates heavy work from the assignment, including descriptions such as `CPU-intensive`, `GPU-intensive` and `memory-intensive`. The three limits below apply across projects to local Task turns and Orchestra-managed helpers. They govern scheduling and do not cap what a process can use. A human-directed turn starts immediately and counts toward capacity.
+
 | Key | Default | Range | What it controls |
 | --- | --- | --- | --- |
 | `mcpSkillCatalogEntries` | 128 skills | 1–1,024 | **MCP skill catalog.** Most skills indexed for one MCP connection. |
@@ -227,6 +231,9 @@ Set these in `limits.json`, using the key in the first column.
 | `taskCheckoutCleanupMinutes` | 15 minutes | 1–1,440 | **Task checkout cleanup interval.** How often the single background worker considers old closed Task checkouts. Cleanup never delays app startup. |
 | `taskCheckoutCleanupBatch` | 4 checkouts | 1–100 | **Task checkouts per cleanup pass.** The most old checkout groups considered in one background pass across all projects. |
 | `taskCheckoutProbeSeconds` | 45 seconds | 1–60 | **Checkout use observation deadline.** How long cleanup waits for the read-only native directory and process checks. An uncertain observation keeps the checkout. |
+| `cpuHeavyTurns` | 2 turns | 1–32 | **CPU-intensive work.** Heavy builds and video encoding can use up to one turn per two available logical processors, with at least one turn. |
+| `gpuHeavyTurns` | 1 turn | 1–8 | **GPU-intensive work.** Blender renders and local image-to-3D jobs share this limit. |
+| `memoryHeavyTurns` | 2 turns | 1–16 | **Memory-intensive work.** The first turn can always run. Each additional turn needs 4 GiB of free RAM at admission. |
 | `localModelTurns` | 1 turns | 1–8 | **Turns at once on a local model server.** Subagent turns that can run at the same time on one local or network model server. All projects in the service share that server's limit. Other servers can still run work. |
 | `previewTaskSessions` | 16 Previews | 1–64 | **Task Previews at once.** How many Tasks' own Managed Previews run at the same time across projects. A Task's Preview stops when its attempt ends. |
 | `checkoutFiles` | 10,000 files | 10,000–200,000 | **Files in a project checkout.** Files read for folder imports, copied materialization and bounded Code views. Native local Git candidate admission and Task completion do not use this snapshot count. It can be raised, never lowered. |

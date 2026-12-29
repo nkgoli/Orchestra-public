@@ -16,6 +16,8 @@ function assignment(outcomeRef, brief = [], contract = {}) {
   return { ...task, ...taskCreativeContext(task, creativeRequirements(brief)) };
 }
 
+const visual = (name, files, details) => ({ name: "visual-" + name, kind: "browser", required: true, outcome: "passed", files, details });
+const size = (width, height) => ({ pngSize: { width, height } });
 const digest = text => createHash("sha256").update(text).digest("hex");
 const check = (medium, files, details) => ({ name: "creative-" + medium, outcome: "passed", required: true, files, details });
 
@@ -182,7 +184,48 @@ export async function verifyContract() {
     const checks = [check("tools", files, "Loaded the export of the existing Blender model."),
       check("3d", files, "Looked around the model with the camera and checked the shell and flippers.")];
     assert.match(review(task, files, checks), /creative-integration/u);
-    assert.equal(review(task, files, [...checks, check("integration", files, "Walked past the turtle at 60 fps and tested orbit controls.")]), undefined);
+    const observations = [...checks, check("integration", files, "Walked past the turtle at 60 fps and tested orbit controls.")];
+    assert.match(review(task, files, observations), /visual-layout/u);
+    const png = ".playwright-mcp/turtle.png";
+    assert.equal(review(task, files, [...observations,
+      visual("layout", [png], "The turtle fits in view."), visual("interaction", [png], "Orbiting moved the camera around the turtle.")],
+      { [png]: size(1280, 720) }), undefined);
+  });
+
+  await assertContractCase("PM-125: browser builds repair only failed viewpoints, comparisons, controls or motion on the same Task", () => {
+    const task = assignment("Build a responsive web app with animated buttons. Match the design.", [], { artifactPolicy: "workspaceChanges" });
+    const desktop = ".playwright-mcp/desktop.png", phone = ".playwright-mcp/phone.png", next = ".playwright-mcp/next.png";
+    const sizes = { [desktop]: size(1280, 720), [phone]: size(390, 850), [next]: size(1280, 720) };
+    const checks = [
+      visual("layout", [desktop, phone], "At 1280 and 390 the controls fit and images loaded."),
+      visual("reference", [desktop], "Feed screen of Designs/app r2. Matched hierarchy and corrected label spacing."),
+      visual("interaction", [phone], "Tap opens the drawer and focuses its title."),
+      visual("motion", [desktop, next], "The button changes position as the drawer opens."),
+    ];
+    const prompt = creativeTaskGuidance(task).join("\n");
+    assert.match(prompt, /orchestra-browser/u);
+    for (const row of checks) {
+      assert.ok(prompt.includes(row.name));
+      const correction = review(task, [], checks.filter(item => item !== row), sizes);
+      assert.ok(correction.includes(row.name));
+      assert.equal(checks.filter(item => correction.includes(item.name)).length, 1);
+    }
+    assert.equal(review(task, [], checks, sizes), undefined);
+    assert.match(review(task, [], checks, { ...sizes, [phone]: size(1280, 850) }), /visual-layout/u);
+    assert.match(review(task, [], checks, { ...sizes, [next]: size(1280, 721) }), /visual-motion/u);
+    assert.match(review(task, [], checks, { ...sizes, [next]: { ...sizes[next], digest: "sha256:" + digest(desktop) } }), /visual-motion/u);
+    assert.match(review(task, [], checks, { ...sizes, [next]: { ...sizes[next], invalidMedia: true } }), /visual-motion/u);
+    assert.match(review(task, [], checks, { ...sizes, [next]: {} }), /visual-motion/u);
+    for (const change of [{ kind: undefined }, { outcome: "failed" }, { required: false }, { details: "OK" }, { files: [] }])
+      assert.match(review(task, [], [{ ...checks[0], ...change }, ...checks.slice(1)], sizes), /visual-layout/u);
+    for (const text of ["Create an icon for a website", "Build a website design handoff. Planning only.", "Fix web page. No browser."])
+      assert.doesNotMatch(creativeTaskGuidance(assignment(text)).join("\n"), /visual-layout/u);
+    assert.doesNotMatch(creativeTaskGuidance(assignment("Build a web app. Desktop only.")).join("\n"), /narrow/u);
+    assert.doesNotMatch(creativeTaskGuidance(assignment("Draw a poster"), ["Build the whole website."]).join("\n"), /visual-layout/u);
+    assert.match(review(assignment("Build a responsive web page"), [], [checks[0]], sizes), /Screenshots alone/u);
+    assert.equal(review(assignment("Test a responsive web page"), [], [checks[0]], sizes), undefined);
+    assert.match(review(assignment("Build a responsive web page"), ["output/view.png"], [checks[0]], sizes), /Screenshots alone/u);
+    assert.doesNotMatch(creativeTaskGuidance(assignment("Build a website with reduced motion support.")).join("\n"), /visual-motion/u);
   });
 
   await assertContractCase("final exports, embedded media and committed game code all have a usable verification path", () => {

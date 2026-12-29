@@ -10,10 +10,11 @@ import { ProjectHealth } from "./ProjectHealth.js";
 import "./project-overview.css";
 
 const Knowledge = lazy(async () => ({ default: (await import("./ProjectIntelligence.js")).ProjectIntelligence }));
+const Reliability = lazy(() => import("./ReliabilityDashboard.js"));
 const Workflows = lazy(() => import("./WorkflowLibrary.js"));
 const Releases = lazy(() => import("./ReleaseTracker.js"));
 const pages = [
-  ["health", "Health", "activity"], ["knowledge", "Knowledge & planning", "brain"],
+  ["health", "Health", "activity"], ["reliability", "Reliability", "check"], ["knowledge", "Knowledge & planning", "brain"],
   ["workflows", "Workflows", "mindmap"], ["releases", "Releases", "export"],
 ] as const;
 export type OverviewPage = typeof pages[number][0];
@@ -67,6 +68,7 @@ export default function ProjectOverview(props: OverviewProps) {
     <div className="overview-content" key={page}>
       {props.stale && <p role="status">Reconnecting. The last project update may be out of date.</p>}
       <Suspense fallback={<p role="status">Loading…</p>}>
+        {page === "reliability" && <Reliability key={projection.loadedProjectId} {...props} />}
         {page === "health" && <ProjectHealth {...props} />}
         {page === "knowledge" && <Knowledge connection={connection} projectId={projection.loadedProjectId} onTask={task => { onClose(); props.onTask(task); }} />}
         {page === "workflows" && <Workflows {...library} source={props.draftSource} onCompose={() => { onClose(); props.onCompose(); }} />}

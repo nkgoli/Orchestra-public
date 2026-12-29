@@ -3,6 +3,7 @@ import { applicableCreativeRequirements, creativeInstructions, creativeKinds, cr
   type CreativeRequirement, type CreativeSubject, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
 import type { ManagedWorkTaskContext } from "../ports/index.js";
 import { creationComponent } from "./task-tool-guide.js";
+import { missingVisualChecks, visualChecks, VISUAL_GUIDANCE, type VisualEvidence } from "./visual-verification.js";
 
 type Check = { readonly name: string; readonly test: string; readonly files?: RegExp; readonly tools?: readonly string[] };
 const media: Record<CreativeKind, { test: string; files: RegExp }> = {
@@ -85,10 +86,12 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   const text = assignmentText(task, extra);
   const handoff = planningHandoff(task, files);
   const constraints = task.creativeRequirements ?? [];
+  // Resolved project objectives can describe the finished product even on an asset-only assignment.
+  const visuals = handoff ? [] : visualChecks(task, assignmentText(task));
   if (handoff) {
     const artwork = files.some(path => media.art.files.test(path) && (path.startsWith("output/") || isGeneratedPicturePath(path)));
     const checks: Check[] = artwork ? [{ name: "creative-art", ...media.art }] : [];
-    return { output, text, kinds: artwork ? ["art" as const] : [], checks, constraints, handoff, scene: undefined };
+    return { output, text, kinds: artwork ? ["art" as const] : [], checks, constraints, handoff, visuals, scene: undefined };
   }
   const kinds = new Set(task.creativeKinds ?? creativeKinds(text));
   // A vague assignment can still hand in a model, movie or sound. Check the actual named deliverables,
@@ -101,9 +104,9 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
     if (/\.(?:pptx?|odp)$/iu.test(file)) kinds.add("presentation");
     if (/\.(?:docx|odt|epub)$/iu.test(file) || (!kinds.size && /\.pdf$/iu.test(file))) kinds.add("document");
   }
-  if (output && kinds.size === 0 && files.some(file => media.art.files.test(file)) &&
+  if (output && !visuals.length && kinds.size === 0 && files.some(file => media.art.files.test(file)) &&
       files.every(file => media.art.files.test(file) || /\.(?:md|json|txt)$/iu.test(file))) kinds.add("art");
-  if (!kinds.size && !constraints.length) return;
+  if (!kinds.size && !constraints.length && !visuals.length) return;
   const checks: Check[] = Array.from(kinds, kind => ({ name: "creative-" + kind, ...media[kind] }));
   const model = kinds.has("3d");
   const focus = specificChecks(text);
@@ -143,7 +146,7 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
     required: modeFor("3D Creation MCP") === "require", blender,
     providerConflict: task.taskTools?.some(tool => tool.component === "3d-creation" && tool.provider !== "builtin") ?? false, avoidMcp: modeFor("3D Creation MCP") === "avoid", avoidBlender: modeFor("Blender") === "avoid",
   } : undefined;
-  return { output, text, kinds: [...kinds], checks, constraints, scene, handoff };
+  return { output, text, kinds: [...kinds], checks, constraints, scene, handoff, visuals };
 }
 
 /** Identify authoring Tasks that can carry scene receipts. Integration alone needs no new export. */
@@ -178,7 +181,8 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
         "In notify_completion.checks use each name below with required:true, outcome passed only after testing, details describing what you observed, and files citing the tested files. " +
         (plan.output ? outputInstructions(plan.kinds) + " " : "Cite tested source or evidence in checks even for a commit. ") +
         "Repair failed checks on this Task. Report a blocker if a required check cannot run."),
-    checkList(plan.checks),
+    ...(plan.visuals.length && !helper ? [VISUAL_GUIDANCE] : []),
+    checkList([...plan.checks, ...plan.visuals]),
   ];
 }
 
@@ -187,7 +191,7 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
  * These are owner observations. Signatures catch bad files but do not certify subjective quality.
  */
 export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkReportInput | undefined,
-  report: TaskWorkReport | undefined, snapshot: readonly { readonly relativePath: string; readonly invalidMedia?: true; readonly sizeBytes?: number }[] = [],
+  report: TaskWorkReport | undefined, snapshot: readonly VisualEvidence[] = [],
   extra: readonly string[] = []): string | undefined {
   const files = input?.files ?? [];
   const plan = review(task, extra, files);
@@ -242,11 +246,18 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     }
     return !outputs.length || uncited.length > 0;
   });
-  if (!missing.length && !files.some(file => bad.has(file))) return;
+  const visualGaps = missingVisualChecks(plan.visuals, report, snapshot);
+  if (plan.visuals.some(check => check.buildsProduct) && plan.output &&
+      (report?.reportOnly || !files.some(path => isOutput(path) && !media.art.files.test(path)))) {
+    corrections.push("Cite the delivered build under output/ in top-level files. Screenshots alone cannot deliver a build.");
+  }
+  missing.push(...visualGaps);
+  if (!corrections.length && !missing.length && !files.some(file => bad.has(file))) return;
   return [
     "Creative verification is incomplete. Keep this Task open and repair the result. Do not repeat a successful export unless it needs changing.",
     ...(bad.size ? ["A cited file is empty or its content does not match its format. Check the files and repair invalid exports."] : []),
     ...(!missing.length ? [] : ["Run or correct these checks on the current result:", checkList(missing)]),
+    ...(visualGaps.length ? [VISUAL_GUIDANCE] : []),
     ...corrections,
     "Resubmit notify_completion with all applicable checks. Use the exact names, required:true, outcome passed only after testing, specific observed details and checks[].files citing the tested files." +
       (plan.output ? " " + outputInstructions(plan.kinds) + " A report alone cannot deliver them." : ""),

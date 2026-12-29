@@ -3,6 +3,8 @@ import { LIBRARY_LIMITS as limits, type Workflow } from "@orchestra/schemas/wire
 import { useProjectLibrary, type LibraryProps } from "./use-project-library.js";
 import type { HumanChatDraftSource } from "./human-chat-draft.js";
 
+import { deviceSkills, setDeviceSkill } from "./verification-skills.js";
+
 const examples = [
   ["Review and repair", "Review the requested change. Fix the issues you can reproduce, run the relevant checks, and submit one result with the evidence. Keep publication on hold."],
   ["Investigate a regression", "Reproduce the regression, compare against the last known good revision and identify the cause. Report the evidence and a focused fix before editing files."],
@@ -23,6 +25,8 @@ export default function WorkflowLibrary(props: LibraryProps & { source: HumanCha
   const { draft } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const { sending, uploading, replyTo } = useSyncExternalStore(source.subscribeDelivery, source.getDelivery);
   const { items, error, loading, save, refresh } = useProjectLibrary("workflows", props);
+  const [skills, setSkills] = useState(deviceSkills);
+  const [storageFailed, setStorageFailed] = useState(false);
   const [edit, setEdit] = useState<Workflow>();
   const [removing, setRemoving] = useState<string>();
   const [filter, setFilter] = useState("");
@@ -83,6 +87,23 @@ export default function WorkflowLibrary(props: LibraryProps & { source: HumanCha
         </div>
       </section>)}
       {!visible?.length && <p>{items.length ? "No matching workflows." : "Start with your own instructions or customize an example."}</p>}
+      {skills.length > 0 && <section><h4>Verification skills on this device</h4>
+        <p>These instructions are available across projects. Review them before adding them to a draft.</p>
+        {storageFailed && <p role="alert">Couldn’t update device storage.</p>}
+        {skills.map(skill => <details key={skill.id}><summary>{skill.name}</summary>
+          <p className="overview-pre">{skill.instructions}</p>
+          <div className="overview-actions">
+            <button disabled={loading || sending || uploading || !!replyTo || draft.includes(skill.instructions)}
+              onClick={() => { if (insertWorkflow(source, skill.instructions)) props.onCompose(); }}>
+              {draft.includes(skill.instructions) ? "In draft" : draft ? "Append to draft" : "Use in Chat"}</button>
+            <button disabled={loading || full} onClick={() => newWorkflow(skill.name.slice(0, limits.name), skill.instructions)}>Customize for project</button>
+            <button onClick={() => {
+              const ok = setDeviceSkill(skill.id, false);
+              setStorageFailed(!ok);
+              if (ok) setSkills(deviceSkills());
+            }}>Forget on device</button>
+          </div></details>)}
+      </section>}
       {!full && <section><h4>Starter workflows</h4>{examples.map(([name, instructions]) =>
         <button key={name} className="overview-row" disabled={loading} onClick={() => newWorkflow(name, instructions)}>
           <span><strong>{name}</strong><small>{instructions}</small></span><span>Customize</span>

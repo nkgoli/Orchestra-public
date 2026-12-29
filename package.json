@@ -46,6 +46,8 @@
     "orchestra": "cargo run --quiet -p orchestra-cli --",
     "test:orchestra-cli": "npm run build -w @orchestra/service && cargo build -p orchestra-cli && node --test scripts/test/orchestra-cli.test.mjs",
     "verify": "node scripts/verify.mjs",
+    "check:visual-probe": "node scripts/check-visual-probe.mjs",
+    "check:provider": "node --no-warnings app/src-tauri/scripts/check-provider.mjs",
     "benchmark:harness": "node --no-warnings app/src-tauri/scripts/benchmark-harness.mjs",
     "benchmark:continuity": "node --no-warnings scripts/benchmark-continuity.mjs",
     "benchmark:activation": "node --no-warnings scripts/benchmark-activation.mjs",

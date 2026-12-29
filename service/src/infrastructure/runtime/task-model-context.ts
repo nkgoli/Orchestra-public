@@ -88,16 +88,34 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
   const memory = task.projectBaseline?.projectMemory ?? [];
   const acceptedPlanContext = task.projectBaseline?.acceptedPlanContext;
   const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff;
+  // Leave the most relevant body and cited decisions in place. Later background notes
+  // share a fraction of the existing memory budget and have exact, single-record reads.
+  let remaining = Math.floor((task.projectBaseline?.projectMemorySelection?.byteLimit ?? contextByteLimit) / 2);
+  const included = new Set<string>();
+  const citations = new Set([...task.decisionAndSourceRefs, ...(task.requirementRefs ?? [])]);
+  const notes = memory.map((note, index) => {
+    const { recordId, version, origin, epistemic, freshness, title, content, trust } = note;
+    const head = { recordId, version, origin, epistemic, freshness, title, trust };
+    const size = escapedBytes(content ?? null);
+    const direct = note.factKind === "plan" || note.factKind === "requirementSet" || citations.has(recordId) ||
+      (note.provenance && citations.has(note.provenance.sourceRef));
+    if (index > 0 && !direct && origin !== "humanRecorded" && note.agentKey?.split(/[.:_-]/u)[0]?.toLowerCase() !== "decision"
+      && typeof content === "string" && (remaining < size || included.has(content))) {
+      const pointer = { ...head, section: "project", tool: "get_current_task_context",
+        sectionHash: "sha256:" + createHash("sha256").update(JSON.stringify(note)).digest("hex") };
+      if (escapedBytes(pointer) < escapedBytes({ ...head, content })) return pointer;
+    }
+    remaining -= size;
+    if (typeof content === "string") included.add(content);
+    return { ...head, content };
+  });
   const bootstrap = {
     schemaVersion: "orchestra.task-bootstrap.v1",
     task: linkedTaskHandoff === undefined || task.decisionAndSourceRefs.length === 0
       ? taskAuthority : { ...taskAuthority, decisionAndSourceRefs: task.decisionAndSourceRefs },
     ...(linkedTaskHandoff === undefined ? {} : { linkedTaskHandoff: briefLinkedTaskHandoff(linkedTaskHandoff) }),
     ...(acceptedPlanContext === undefined ? {} : { acceptedPlanContext }),
-    ...(memory.length === 0 ? {} : {
-      projectMemory: memory.map(({ recordId, version, origin, epistemic, freshness, title, content, trust }) =>
-        ({ recordId, version, origin, epistemic, freshness, title, content, trust })),
-    }),
+    ...(memory.length === 0 ? {} : { projectMemory: notes }),
     ...(task.workingSet === undefined ? {} : { continuity: compactWorkingSet(task.workingSet) }),
   };
   // The complete Task packet is retained for exact, paged reads. Only this
@@ -124,6 +142,15 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
         const withReferences = { ...withoutNotes, linkedTaskHandoff: handoffReference(linkedTaskHandoff) };
         if (escapedBytes(withReferences) <= contextByteLimit) return withReferences;
       }
+    }
+    if (acceptedPlanContext) {
+      // Multiple sections may each fit while their sum crowds out the actual assignment.
+      const references = { ...bootstrap, acceptedPlanContext: { version: acceptedPlanContext.version,
+        section: "project", tool: "get_current_task_context" },
+        ...(linkedTaskHandoff ? { linkedTaskHandoff: handoffReference(linkedTaskHandoff) } : {}),
+        ...(memory.length ? { projectMemory: { section: "project", tool: "get_current_task_context",
+          selectionHash: "sha256:" + createHash("sha256").update(JSON.stringify(memory)).digest("hex") } } : {}) };
+      if (escapedBytes(references) <= contextByteLimit) return references;
     }
     // The exact packet is written before invocation and exposed by the existing
     // section reader. A pointer does not reinterpret or truncate Task criteria.

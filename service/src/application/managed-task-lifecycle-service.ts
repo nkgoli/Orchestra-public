@@ -1,4 +1,5 @@
 /** Reconcile work enrolled in a persisted completion policy: settle owner submissions, close eligible parents and start declared successful dependencies. Exact owners and explicit review/human policies remain fenced. */
+import { compareStarts, dependentCounts } from "./task-scheduling.js";
 import { completedTaskDependency, type TaskGitContract, type WorkItemState } from "../domain/index.js";
 import type { WorkItemCommandAuthority, WorkItemService } from "./work-item-service.js";
 import type { ManagerJiraCommandService, ManagerJiraActivation } from "./manager-jira-command-service.js";
@@ -103,6 +104,10 @@ export class ManagedTaskLifecycleService {
     // pass, never using this projection to authorize a write or a new wake-up.
     const observed = await this.dependencies.projectWork();
     const byId = new Map(observed.filter(state => state.projectId === projectId).map(state => [state.id, state]));
+    const counts = dependentCounts([...byId.values()].filter(state =>
+      state.lifecycle !== "CLOSED" && state.lifecycle !== "CANCELLED").map(state =>
+        (state.links ?? []).filter(link => link.kind === "depends_on" && link.hard && link.sourceId === state.id).map(link => link.targetId)));
+    const rank = (state: WorkItemState) => ({ priority: state.priority, dependents: counts.get(state.id) ?? 0 });
     const subjects = (work: readonly WorkItemState[]) => new Set(work.filter(state => state.projectId === projectId &&
       !["CLOSED", "CANCELLED"].includes(state.lifecycle)).flatMap(state => {
         const review = state.executionContract?.reviewTask;
@@ -221,7 +226,8 @@ export class ManagedTaskLifecycleService {
           } catch { /* The handler reports its own failure. */ }
         }
       }
-      for (const task of tasks) {
+      // Only the dispatch pass is ranked. Settlement, joins and durable receipts keep their order.
+      for (const task of [...tasks].sort((a, b) => compareStarts(rank(a), rank(b)))) {
         const state = await this.dependencies.workItems.read(task.id, authority);
         const contract = state?.executionContract;
         const owner = state?.assignments.findLast(assignment => assignment.active)?.owner;
@@ -250,14 +256,14 @@ export class ManagedTaskLifecycleService {
             action: { ...contract, ...(git === undefined ? {} : { git }), clientRef: `ready:${state.id}`, action: "start", taskAction: contract.action,
               kind: state.kind as Exclude<WorkItemState["kind"], "epic" | "feature">, workItemId: state.id, expectedVersion: state.version,
               agentId: owner.id, dependencyWorkItemIds: dependencyIds, reason: "Recorded dependencies completed." } });
-          this.dependencies.activate(group.sourceMessageId, result.activation);
+          this.dependencies.activate(group.sourceMessageId, { ...result.activation, rank: rank(state) });
         } else if (state.lifecycle === "IN_PROGRESS" && await this.dependencies.activationState(state) === "notStarted") {
           // Crash after durable start, before dispatch: reconstruct only an attempt that never ran.
           const activation = await this.dependencies.jira.activationForHandover({ tenantId, projectId, sourceMessageId: group.sourceMessageId,
             managerId, state, targetAgentId: owner.id, kind: state.kind as Exclude<WorkItemState["kind"], "epic" | "feature">,
             taskAction: contract.action, acceptanceCriteria: contract.acceptanceCriteria, evidenceRequirements: contract.evidenceRequirements,
             stopCondition: contract.stopCondition, authority });
-          if (activation) this.dependencies.activate(group.sourceMessageId, activation);
+          if (activation) this.dependencies.activate(group.sourceMessageId, { ...activation, rank: rank(state) });
         }
         } catch (error) { await failed(state, error); }
       }

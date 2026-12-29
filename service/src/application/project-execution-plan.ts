@@ -1,5 +1,6 @@
 /** PM-125, FR-GIT-001. Read-only scheduling advice from the current Task graph.
  * A suggested batch reserves nothing and cannot start, retry or assign a Task. */
+import { dependentCounts } from "./task-scheduling.js";
 import type { PlanningItem, ProjectIntelligenceView } from "@orchestra/schemas/wire";
 import { canUseSubmittedDependency, ownedPathsOverlap, resolveTeamAgent, subagentProfileId, type ProjectJiraItem, type ProjectTeam } from "../domain/index.js";
 import type { CodingAgentReadinessObservation, ManagerProjectContext } from "../ports/index.js";
@@ -68,9 +69,7 @@ export function projectExecutionPlan(source: Source, delegating: boolean): Proje
   const queued = new Set(turns?.queued);
   const failed = new Set((source.workActivationFailures ?? []).filter(item => current.get(item.workItemId)?.version === item.workItemVersion)
     .map(item => item.workItemId));
-  const consumers = new Map<string, number>();
-  for (const task of open) for (const id of task.dependencyWorkItemIds ?? [])
-    consumers.set(id, (consumers.get(id) ?? 0) + 1);
+  const consumers = dependentCounts(open.map(task => task.dependencyWorkItemIds ?? []));
   const rows: PlanningItem[] = [];
   const occupied: { key: string; scope: Scope }[] = [];
   let observedRunning = 0;

@@ -548,6 +548,25 @@ export async function verifyContract() {
     const invalid = await f.delegate([assignment("invalid", "worker-b", { designSkill: "../anything" })], "invalid-skill");
     assert.equal(invalid.code, "MANAGER_TOOL_DESIGN_SKILL_INVALID");
   });
+  await assertContractCase("PM-125: dispatch shared prerequisites first and start an independent check without waiting for unrelated work", async () => {
+    const f = fixture();
+    const check = (name, dependsOn) => assignment(name, "worker-b", { artifactPolicy: "evidenceOnly", dependsOn });
+    const result = await f.delegate([
+      assignment("other", "worker-a", { paths: ["other/"] }),
+      assignment("common", "worker-b", { paths: ["common/"] }),
+      check("verify", ["common"]), check("inspect", ["common"]), check("followup", ["inspect"]),
+    ], "prioritize");
+    assert.equal(result.status, "committed");
+    const [other, common, verify, inspect, followup] = result.taskIds;
+    const starts = () => f.activations.map(item => item.activation.taskContext.workItemId);
+    assert.deepEqual(starts(), [common, other], "order starts only, never reorder the receipt");
+    await f.ownerClose(common);
+    await f.reconcile(f.lifecycle(), common);
+    assert.deepEqual(starts(), [common, other, inspect, verify]);
+    assert.equal((await f.workItems.read(other, workAuthority)).lifecycle, "IN_PROGRESS");
+    assert.equal((await f.workItems.read(followup, workAuthority)).lifecycle, "CLAIMED");
+    assert.deepEqual(f.failures, []);
+  });
   await assertContractCase("PM-124/125: native delegation carries exact prerequisites across requests", async () => {
     const f = fixture();
     const [earlier] = (await f.delegate([assignment("inventory", "worker-a")], "previous-request")).taskIds;

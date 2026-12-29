@@ -197,6 +197,61 @@ export async function verifyContract() {
     assert.equal(await readFile(join(f.root, "src/b.ts"), "utf8"), "export {};\n");
     assert.deepEqual((await f.send(collect)).json(), result);
   });
+  await assertContractCase("identical read-only jobs share evidence only inside their batch and profile", async t => {
+    const calls = [];
+    const f = await implementation(t, async input => {
+      calls.push(input.profileId);
+      return { answer: "checked by " + input.profileId };
+    });
+    const first = { ...inspect, after: [] };
+    const jobs = [first, { ...first, id: "second" },
+      { ...first, id: "review", profileId: "reader", specialty: "reviewer" }];
+    assert.equal((await f.send(recruit(jobs))).json().status, "scheduled");
+    const { results } = (await f.send(collect)).json();
+    assert.deepEqual(calls.sort(), ["alice", "reader"]);
+    assert.equal(results[1].reusedFrom, first.id);
+    assert.equal(results[1].answer, results[0].answer);
+    assert.equal(results[2].reusedFrom, undefined);
+  });
+  await assertContractCase("isolated alternatives compare identical inputs without writing to the owner's checkout", async t => {
+    const f = await implementation(t, async input => {
+      assert.match(input.instructions, /Compare render time/u);
+      assert.equal(await readFile(join(input.cwd, "src/a.ts"), "utf8"), "const value = 1;\n");
+      await writeFile(join(input.cwd, "src/a.ts"), "const value = " + (2 + input.position) + ";\n");
+      return { answer: "candidate-" + input.position };
+    });
+    const alt = { ...second, paths: edit.paths };
+    const request = { ...recruit([edit, alt]), compare: "Compare render time" };
+    for (const jobs of [[edit], [edit, second], [edit, inspect], [edit, { ...alt, after: ["edit"] }],
+      [edit, { ...alt, context: ["private.txt"] }]]) {
+      assert.equal((await f.send({ ...request, jobs })).statusCode, 409);
+    }
+    assert.equal((await f.send(recruit([edit, alt]))).statusCode, 409);
+    assert.equal((await f.send(request)).json().status, "scheduled");
+    assert.equal((await f.send({ ...request, compare: "Different" })).json().status, "refused");
+    const result = (await f.send(collect)).json();
+    assert.equal(result.comparison.status, "ready");
+    assert.equal(result.results[0].baseline, result.results[1].baseline);
+    assert.notEqual(result.results[0].patch.sha256, result.results[1].patch.sha256);
+    for (const { patch } of result.results) f.git("apply", "--check", join(f.scratch, patch.scratchFile));
+    assert.equal(await readFile(join(f.root, "src/a.ts"), "utf8"), "const value = 1;\n");
+    assert.deepEqual(await readdir(f.staging), []);
+  });
+  await assertContractCase("changed read-only inputs invalidate the comparison", async t => {
+    const f = await implementation(t, async input => {
+      if (input.position === 0) await writeFile(join(f.root, "private.txt"), "changed");
+      await writeFile(join(input.cwd, "src/a.ts"), "updated\n");
+      return { answer: "alternative" };
+    }, 1);
+    const candidate = { ...edit, context: ["private.txt"] };
+    const request = { ...recruit([candidate, { ...candidate, id: "alt" }]), compare: "Compare time" };
+    assert.equal((await f.send(request)).json().status, "scheduled");
+    const result = (await f.send(collect)).json();
+    assert.equal(result.comparison.status, "inconclusive");
+    assert.ok(result.results.every(item => item.status === "done" && !item.patch));
+    assert.notEqual(result.results[0].baseline, result.results[1].baseline);
+    assert.deepEqual(await readdir(f.scratch), []);
+  });
   await assertContractCase("helper jobs reject unconfigured profiles, authority drift, path escapes and scheduling hazards", async t => {
     let calls = 0;
     const f = await implementation(t, async () => { calls++; return { answer: "no" }; });
