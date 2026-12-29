@@ -13,6 +13,7 @@ import {
   decideProjectPlanStage,
   parseProjectPlanEditOps,
   projectPlanPhaseLabel,
+  projectPlanActiveStageIds,
   projectPlanReviews,
   submitProjectPlanStage,
   type AdjustableLimitsPort,
@@ -21,7 +22,9 @@ import {
   type JsonObject,
   type ProjectPlanDefault,
   type ProjectPlanState,
+  type ProjectJiraItem,
 } from "../domain/index.js";
+import { phaseProof } from "./project-plan-evidence.js";
 import type { ClockPort } from "../ports/index.js";
 import { ApprovalNotFoundError, type ApprovalService } from "./approval-service.js";
 import { projectPlanAggregateId, type ProjectPlanAuthority, type ProjectPlanCommandResult, type ProjectPlanService } from "./project-plan-service.js";
@@ -83,6 +86,7 @@ export class ProjectPlanCommandService {
     readonly criteria: unknown; readonly artifacts: unknown; readonly idempotencyKey: string;
     /** Tasks filed under the phase that have not closed, counted from committed state by the caller. */
     readonly openWork?: number;
+    readonly items?: readonly ProjectJiraItem[];
   }): Promise<ProjectPlanCommandResult> {
     const expectedVersion = version(input.expectedVersion);
     if (typeof input.stageId !== "string" || typeof input.summary !== "string" || !Array.isArray(input.criteria) ||
@@ -91,7 +95,10 @@ export class ProjectPlanCommandService {
     if (plan === undefined) throw new ProjectPlanError("PLAN_NOT_FOUND");
     const stage = plan.stages.find(({ id }) => id === input.stageId);
     if (stage === undefined) throw new ProjectPlanError("PLAN_STAGE_NOT_FOUND");
-    const command = { expectedVersion, stageId: stage.id, summary: input.summary, criteria: input.criteria, artifacts: input.artifacts as string[],
+    const proof = plan.version === expectedVersion && (input.openWork ?? 0) === 0 &&
+      projectPlanActiveStageIds(plan).includes(stage.id) && !stage.completion && !projectPlanReviews(plan).some(r => r.stageId === stage.id)
+      ? phaseProof(stage, input.criteria, input.items ?? [], this.#dependencies.digest) : undefined;
+    const command = { expectedVersion, ...(proof ? { proof } : {}), stageId: stage.id, summary: input.summary, criteria: input.criteria, artifacts: input.artifacts as string[],
       ...(input.openWork === undefined || input.openWork === 0 ? {} : { openWork: input.openWork }), idempotencyKey: input.idempotencyKey };
     if (stage.gate === "agent") return this.#dependencies.plans.submitStage(command, authority);
     const approvalId = `approval:plan:${this.#dependencies.digest(JSON.stringify([authority.projectId, stage.id, expectedVersion]))}`;

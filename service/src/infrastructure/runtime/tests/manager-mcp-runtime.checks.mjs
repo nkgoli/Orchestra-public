@@ -207,6 +207,11 @@ export async function verifyContract() {
       assert.match(managerMcpPrompt(input), /latest corrections.*mention alone grants no authority.*only for the requested assets.*verified \.blend source.*ask before substituting/su);
       assert.match(managerMcpPrompt(input), /prior answers.*unclear asset scope.*ask_human.*concrete choices.*only dependent work.*plan and assignments/u);
       assert.match(managerMcpPrompt(input), /One shot is active.*continue automatically/u);
+      assert.match(managerMcpPrompt(input), /new product.*mind map.*plan before delegating implementation.*standalone questions/u);
+      for (const overview of [{ journeyMode: "guided" }, { journeyMode: "oneShot", plan: { accepted: true } }]) {
+        assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(overview) }),
+          /plan before delegating implementation/u);
+      }
       const automatic = managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify({ sceneBrief: true }) });
       assert.match(automatic, /without a setup question.*game-3d/u);
       assert.doesNotMatch(automatic, /carry Blender|verified \.blend source/u);
@@ -788,6 +793,9 @@ export async function verifyContract() {
     for (const trigger of ["consultantUpdate", "taskSettled", "requestSettled", "commandReceipt", "managerTurnFailure", "reconciliation"]) {
       assert.doesNotMatch(managerMcpPrompt({ ...input, trigger }), /HUMAN_WAITING/u, trigger);
     }
+    const reconciliation = { ...input, trigger: "reconciliation" };
+    assert.doesNotMatch(managerMcpPrompt(reconciliation), /One shot phase appears idle/u);
+    assert.match(managerMcpPrompt({ ...reconciliation, sourceMessageId: "one-shot-idle:42" }), /One shot phase appears idle/u);
     // ADR-379: the continuation of a wake-up the human's message was steered into does its own work and answers them.
     for (const trigger of ["managerTurnFailure", "reconciliation"]) {
       const steered = managerMcpPrompt({ ...input, trigger, answersHuman: true, humanSteered: true });

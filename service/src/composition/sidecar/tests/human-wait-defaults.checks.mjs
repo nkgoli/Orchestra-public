@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { ApprovalService, availableReviewAssets, ManagerAttentionService, ProjectPlanCommandService, ProjectPlanService } from "../../../../dist/application/index.js";
+import { ApprovalService, availableReviewAssets, ManagerAttentionService, oneShotIdleSource, ProjectPlanCommandService, ProjectPlanService } from "../../../../dist/application/index.js";
 import { createHumanWaitDefaults } from "../../../../dist/composition/sidecar/human-wait-defaults.js";
 import { createProjectPlanDecisions } from "../../../../dist/composition/sidecar/project-plan-decisions.js";
 import { PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError, projectHumanWaits } from "../../../../dist/domain/index.js";
@@ -66,12 +66,66 @@ function sidecar({ failPosts = 0, mode = () => undefined, headCommit = async () 
     answerQuestion: async () => assert.fail("no question waits here"),
     trace: event => traces.push(event),
   });
-  return { approvals, commands, decisions, defaults, messages, wakes, traces, read: () => commands.read("tenant-1", "project-1"), at: (value) => { now = minute(value); } };
+  return { approvals, commands, decisions, defaults, messages, wakes, traces, attentionAuthority,
+    restoreAttention: () => new ManagerAttentionService({ events, clock, eventIds, digest }), read: () => commands.read("tenant-1", "project-1"), at: (value) => { now = minute(value); } };
 }
 
 /** Run the sweep against the plan's decision path and against faked takeover and question paths. */
 export async function verifyContract() {
   const plans = new FakeProjectPlanFactory();
+
+  await assertContractCase("PM-125: idle One shot wakes once per progress point, including across restarts", async () => {
+    const s = sidecar({ mode: () => "oneShot" });
+    await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });
+    await s.commands.submitStage(agent, { expectedVersion: 1, ...plans.stageSubmission(), idempotencyKey: "submit" });
+    const key = (plan, overrides) => oneShotIdleSource({ mode: "oneShot", plan, items: [], held: false, ...overrides }, digest);
+    assert.equal(key(await s.read()), undefined, "pending Phase 0 review");
+    await s.defaults.sweep(project, { immediateOnly: true });
+    const plan = await s.read();
+    const id = key(plan);
+    assert.match(id, /^one-shot-idle:[0-9a-f]{32}$/u);
+    const reconcile = () => s.restoreAttention().reconcilePending({ sourceId: id, sourceKind: "reconciliation",
+      sessionKind: "project" }, s.attentionAuthority(id));
+    assert.equal((await reconcile()).outcome, "recreated");
+    const recovered = await reconcile();
+    assert.deepEqual([recovered.outcome, recovered.state.status], ["existing", "pending"]);
+    await s.restoreAttention().consume(id, s.attentionAuthority(id));
+    assert.equal(key({ ...plan, version: plan.version + 1, goal: "Updated wording" }), id);
+    const repeated = await reconcile();
+    assert.deepEqual([repeated.outcome, repeated.state.status], ["existing", "consumed"]);
+    for (const mode of [undefined, "guided"]) assert.equal(key(plan, { mode }), undefined);
+    assert.equal(key(plan, { held: true }), undefined);
+    assert.equal(key({ ...plan, reviews: [{ stageId: "mechanics" }] }), undefined);
+    assert.equal(key({ ...plan, proposal: { id: "change" } }), undefined);
+    assert.equal(key({ ...plan, stages: plan.stages.map(stage => ({ ...stage, completion: { at: minute(2) } })) }), undefined);
+    const first = { level: "task", id: "task:1", key: "TASK-1", state: "CLOSED",
+      request: { stageId: "mechanics", planTaskId: "prototypes", requestId: "work", filedAt: minute(1) } };
+    for (const changes of [{ state: "IN_PROGRESS" }, { state: "CANCELLED" }, { latestResolution: { code: "WONT_DO" } },
+      { takeover: { profileId: "lead" } }, { reconciliationRequired: true }]) {
+      assert.equal(key(plan, { items: [{ ...first, ...changes }] }), undefined);
+    }
+    assert.equal(key(plan, { items: [first] }), undefined, "a human choice is now due");
+    const answered = { ...plan, stages: plan.stages.map(stage => ({ ...stage,
+      tasks: stage.tasks.map(task => task.id === "pick" ? { ...task, done: { at: minute(2) } } : task) })) };
+    const next = key(answered, { items: [first] });
+    assert.match(next, /^one-shot-idle:/u);
+    assert.notEqual(next, id);
+    assert.equal(key(answered, { items: [{ ...first, version: 8 }] }), next);
+    const unplanned = { ...first, id: "task:unplanned", request: { stageId: "mechanics", requestId: "unplanned", filedAt: minute(3) } };
+    const empty = { ...answered, stages: answered.stages.map(stage => ({ ...stage, tasks: [] })) };
+    const delivered = key(empty, { items: [unplanned] });
+    assert.match(delivered, /^one-shot-idle:/u);
+    assert.notEqual(delivered, key(empty), "delivery without a planned task is progress");
+    const fix = { ...unplanned, id: "task:fix", request: { ...unplanned.request, fixOf: "unplanned", requestId: "fix", continuesRound: true } };
+    const repaired = key(empty, { items: [unplanned, fix] });
+    assert.match(repaired, /^one-shot-idle:/u);
+    assert.notEqual(repaired, delivered);
+    assert.equal(key(empty, { items: [{ ...fix, version: 9 }, unplanned] }), repaired, "order and bookkeeping preserve the key");
+    assert.equal(key(empty, { items: [unplanned, { ...fix, state: "CANCELLED" }] }), undefined);
+    assert.equal(key(empty, { items: [unplanned, { ...fix, request: undefined }] }), delivered, "standalone work is outside phase progress");
+    assert.equal((await s.read()).version, plan.version);
+    assert.equal(s.wakes.length, 1, "detecting a stall does not decide or approve anything");
+  });
 
   await assertContractCase("PM-125: a newly discovered quota takeover is due even when the snapshot takes time", async () => {
     let tick = 0;

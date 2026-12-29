@@ -824,7 +824,8 @@ export * from "./adjustable-limits.js";
 export * from "./agent-sessions.js";
 
 export { creativeKinds, creativeInstructions, type CreativeKind } from "./creative-guidance.js";
-export { applicableCreativeRequirements, creativeRequirements, type CreativeRequirement } from "./creative-requirements.js";
+export { applicableCreativeRequirements, creativeRequirements, linkedCreativeSubjects,
+  type CreativeSubject, type CreativeRequirement } from "./creative-requirements.js";
 export { engineeringSkillCatalog, engineeringSkillInstructions, isEngineeringSkill, sceneGuideHints, sceneWorkHint } from "./task-engineering-skill.js";
 export { TASK_DESIGN_SKILLS, isTaskDesignSkill, resolveTaskDesignSkill, taskDesignSkillCatalog, taskDesignSkillInstructions, type TaskDesignSkill } from "./task-design-skill.js";
 export { validPreviewArtifactPolicy } from "./task-artifact-policy.js";

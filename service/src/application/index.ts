@@ -1,5 +1,6 @@
 /** Application-layer exports: use cases, command services and projections consumed by adapters and composition. */
-export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap } from "./creative-task.js";
+export { taskToolGuide } from "./task-tool-guide.js";
+export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, sceneEvidencePolicy } from "./creative-task.js";
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";
 export { taskWorkspacePreparationTiming, WORKSPACE_PREPARATION_STAGES } from "./task-workspace-preparation-timing.js";
 export { CandidateMergeService, CANDIDATE_MERGE_EVENT_SCHEMA, CANDIDATE_MERGE_AGGREGATE_TYPE } from "./candidate-merge.js";
@@ -546,6 +547,7 @@ export { buildTaskUsage, taskAttemptLedger, TASK_ATTEMPT_LIMIT, TASK_USAGE_TURN_
 export type { TaskAttempt, TaskAttemptStart, TaskAttemptTrigger, TaskUsageProjection, TokenCounts, TurnUsage } from "./task-usage-projection.js";
 export type { TaskTokenBudgetGate } from "./task-token-budget-executor.js";
 export { ProjectPlanService, projectPlanAggregateId } from "./project-plan-service.js";
+export { oneShotIdleSource, ONE_SHOT_IDLE_PREFIX } from "./one-shot-continuity.js";
 export { ProjectDiagramService } from "./project-diagram-service.js";
 export { ResearchRunService, RESEARCH_JOURNAL_PAGE, RESEARCH_RECENT_ENTRIES, researchJournalPageView, researchRunCard, researchRunCards, researchTaskContext, type ResearchCardTask, type ResearchControlAction, type ResearchJournalPage, type ResearchRunAuthority, type ResearchRunScope, type ResearchStepReceipt } from "./research-run-service.js";
 export { RESEARCH_RUN_PAUSED, researchRunGate, withResearchRuns, type ResearchRunGate } from "./research-run-executor.js";

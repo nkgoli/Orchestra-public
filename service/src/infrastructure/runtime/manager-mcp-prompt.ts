@@ -150,7 +150,12 @@ function oneShotGuidance(current: Record<string, unknown>): string[] {
     + "A review request alone, even 'let me interact before approving the project', means deliver a verified private preview for feedback and continue. Never infer human approval. "
     + "Omit gate for routine phases. Use submit_stage, including for Phase 0, without asking to proceed. Ask only for genuine blockers or required decisions."];
   const plan = current.plan;
-  if (!plan || typeof plan !== "object" || !("accepted" in plan) || plan.accepted !== true) return instructions;
+  // A client can set the journey mode without appending the desktop's guide
+  // to the brief. The same project workflow must apply to those requests.
+  if (!plan || typeof plan !== "object" || !("accepted" in plan) || plan.accepted !== true) {
+    instructions.push("For a new product, check for existing work first. Unless the human skips a step, save the mind map, applicable design and plan before delegating implementation. Group features into phases and file implementation against the active phase. Do not create phases for standalone questions, checks or repairs.");
+    return instructions;
+  }
   if ("finished" in plan && plan.finished === true) {
     if (("waitingOnYou" in plan && Array.isArray(plan.waitingOnYou) && plan.waitingOnYou.length > 0) ||
       ("omittedWaitingOnYou" in plan && plan.omittedWaitingOnYou)) {
@@ -188,6 +193,9 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     isTransientManagerTurnFailure(failure.executionFailure)) === true;
   return [
     ...(delta === undefined ? [managerStandingInstructions(input.sessionKind, input.projectContext.subagentTurns?.limit)] : []),
+    ...(input.sessionKind !== "human" && input.trigger === "reconciliation" && input.sourceMessageId?.startsWith("one-shot-idle:") ? [
+      "An accepted One shot phase appears idle. Recheck the saved state and existing assignments. Continue authorized unfinished work or submit the verified result. Surface the actual blocker if unable to continue. Respect pauses and approval requirements. Never repeat an uncertain action.",
+    ] : []),
     ...(input.sessionKind !== "human" && input.projectContext.creativeRequirements?.length ? [
       "Current human tool requirements replace earlier choices for the same assets. Name the medium and required tools in relevant Task criteria, including later phases, repairs and handoffs. Require evidence from the finished files. Preserve exclusions and ask about conflicts before substitution. No permission is granted. " +
         JSON.stringify(input.projectContext.creativeRequirements),
@@ -195,6 +203,7 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     ...(input.sessionKind !== "human" && (hint || current?.sceneBrief === true || current?.assetToolMention === "Blender")
       ? sceneGuidance(hint === "Blender" || current?.assetToolMention === "Blender", brief) : []),
     // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.
+    "For deliverable phases give the owner testable criteria and require checks citing the tested files. In submit_stage include every doneWhen phrase exactly once as a criterion. In each criterion note cite the relevant Task keys and observations from current submissions. Repair missing checks in the same phase. Never infer a pass or a human approval.",
     ...(input.sessionKind !== "human" && current?.journeyMode === "oneShot"
       ? oneShotGuidance(current) : []),
     ...(cancelledContinuation ? ["CANCELLED_TURN_CONTINUATION: The human explicitly requested Retry. Inspect current work and read_project_context(section=receipts) before continuing the interrupted turn. Preserve committed effects and use their original requestId when resolving uncertain commands; never blindly repeat a write. Cancellation does not establish that the human cancelled it.", MANAGER_GIT_INSPECTION_INSTRUCTIONS] : []),

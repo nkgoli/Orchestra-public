@@ -1,7 +1,8 @@
 /** Bind creative guidance and completion evidence to the same Task. No tool, account or publication grants. */
 import { applicableCreativeRequirements, creativeInstructions, creativeKinds, creativeRequirements, isGeneratedPicturePath, type CreativeKind,
-  type CreativeRequirement, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
+  type CreativeRequirement, type CreativeSubject, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
 import type { ManagedWorkTaskContext } from "../ports/index.js";
+import { creationComponent } from "./task-tool-guide.js";
 
 type Check = { readonly name: string; readonly test: string; readonly files?: RegExp; readonly tools?: readonly string[] };
 const media: Record<CreativeKind, { test: string; files: RegExp }> = {
@@ -24,7 +25,8 @@ const media: Record<CreativeKind, { test: string; files: RegExp }> = {
 // generate_image returns a workspace-relative path that Design cites directly. Output custody
 // delivers that exact reported file without requiring a second copy under output/.
 function outputInstructions(kinds: readonly CreativeKind[]): string {
-  return "List final output/ paths in top-level files too." +
+  return "List final output/ paths in top-level files too. Never commit output/. Omit repositoryChanges for Output alone." +
+    (kinds.includes("3d") ? " In creative-3d verify and cite every submitted model, image and HTML viewer, including nested index.html." : "") +
     (kinds.includes("art") ? " For generate_image pictures, use the returned generated-images/ paths in files and checks." : "");
 }
 
@@ -40,6 +42,22 @@ function isProductionTask(task: ManagedWorkTaskContext): boolean {
     !contract.reviewTask && !contract.research && !contract.deliberation;
 }
 
+/** A design handoff can describe future production checks in detail. Use
+ * the assignment itself, never the owner's report text, to scope that work.
+ * Actual media delivery or an explicit implementation outcome wins. */
+function planningHandoff(task: ManagedWorkTaskContext, files: readonly string[]): boolean {
+  const contract = task.executionContract ?? task.managerTask;
+  if (!contract || contract.artifactPolicy !== "projectOutput") return false;
+  const duties = [task.outcomeRef, task.managerTask?.summary, ...(contract.acceptanceCriteria ?? []),
+    ...(contract.evidenceRequirements ?? []), contract.humanDirection?.followup?.instructions].filter(Boolean).join("\n");
+  if (!/\b(?:implementation plan|design (?:and plan|handoff|specification)|planning only|plans? (?:the |for )?(?:implementation|production))\b/iu.test(duties) ||
+      !/\b(?:design|mockups?|storyboard|concept|wireframes?|planning)\b/iu.test(duties)) return false;
+  // A compound assignment can include planning and actual production.
+  if (/(?:^|[.!?;,:]\s*|\band\s+|\bthen\s+)(?:also\s+)?(?:implement|integrate|program|ship|model(?! preview)|sculpt|animate|render|export(?! of| recipe)|build|playtest)\b(?![^.\n]{0,24}\b(?:plan|design|mockups?|specification)\b)/imu.test(duties) ||
+      /\b(?:create|produce|deliver|verify|make)\s+(?:a |the )?(?:working|playable|running|finished|final|interactive|editable)\b/iu.test(duties)) return false;
+  return files.every(file => /\.(?:md|txt|json|ya?ml|csv|css|png|webp|jpe?g|svg)$/iu.test(file));
+}
+
 function specificChecks(text: string) {
   return {
     integration: /\b(?:integrat(?:e|ion|ing)|gameplay|playable|in[ -]game|viewer|load (?:the |an? )?(?:existing |approved )?(?:model|blender|glb))\b/iu.test(text),
@@ -49,10 +67,10 @@ function specificChecks(text: string) {
 }
 
 /** Recompute at activation, takeover and reply. Never include the project conversation in the Task. */
-export function taskCreativeContext(task: ManagedWorkTaskContext, requirements: readonly CreativeRequirement[], followup?: string) {
+export function taskCreativeContext(task: ManagedWorkTaskContext, requirements: readonly CreativeRequirement[], followup?: string, subjects: readonly CreativeSubject[] = []) {
   if (!isProductionTask(task)) return {};
   const text = assignmentText(task, followup ? [followup] : []);
-  const constraints = applicableCreativeRequirements(requirements, text);
+  const constraints = applicableCreativeRequirements(requirements, text, subjects);
   const kinds = creativeKinds([text, ...constraints.filter(r => r.mode === "require").map(r => r.tool)].join("\n"));
   return {
     ...(constraints.length ? { creativeRequirements: constraints } : {}),
@@ -65,7 +83,13 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   if (!isProductionTask(task)) return;
   const output = (task.executionContract ?? task.managerTask)?.artifactPolicy === "projectOutput";
   const text = assignmentText(task, extra);
+  const handoff = planningHandoff(task, files);
   const constraints = task.creativeRequirements ?? [];
+  if (handoff) {
+    const artwork = files.some(path => media.art.files.test(path) && (path.startsWith("output/") || isGeneratedPicturePath(path)));
+    const checks: Check[] = artwork ? [{ name: "creative-art", ...media.art }] : [];
+    return { output, text, kinds: artwork ? ["art" as const] : [], checks, constraints, handoff, scene: undefined };
+  }
   const kinds = new Set(task.creativeKinds ?? creativeKinds(text));
   // A vague assignment can still hand in a model, movie or sound. Check the actual named deliverables,
   // never evidence-only screenshots, unrelated workspace files, or a task's entire project history.
@@ -94,15 +118,37 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   // in an integration Task does not ask the owner to produce another Blender source.
   const assigned = [...creativeRequirements([text]), ...(task.creativeFollowup?.tools ?? [])];
   const tools = [...new Set([...constraints, ...assigned].map(r => r.tool))];
-  const needsBlender = constraints.some(r => r.tool === "Blender" && r.mode === "require") ||
-    (!constraints.some(r => r.tool === "Blender") && assigned.some(r => r.tool === "Blender" && r.mode === "require"));
-  const blender = output && needsBlender && (!integration ||
-    /\b(?:sculpt|author|model|make|create|build|export)\b[^.\n]{0,80}\b(?:in|with|using) Blender\b|\b(?:deliver|include|export|save)\b[^\n]{0,40}\.blend\b/iu.test(text));
+  // Named exceptions were resolved per subject. A prohibition for one pin
+  // doesn't cancel the proof required for another pin in the same batch.
+  const modeFor = (tool: string) => {
+    const rules = (constraints.some(rule => rule.tool === tool) ? constraints : assigned).filter(rule => rule.tool === tool);
+    return rules.find(rule => rule.mode === "require")?.mode ?? rules[0]?.mode;
+  };
+  const needsBlender = modeFor("Blender") === "require";
+  // Making an asset and integrating it can be one assignment. A viewer or
+  // gameplay requirement must not cancel proof of the authoring step.
+  const producesModel = files.some(path => /\.(?:blend|glb|gltf|fbx|usdz|obj)$/iu.test(path)) &&
+    /\b(?:make|build|create|author|sculpt|model|rig|animate|export|refine)\b/iu.test(text) &&
+    !/\b(?:existing|approved|supplied|provided|assigned) (?:\w+ ){0,3}(?:asset|model|mesh|glb|export)s?\b/iu.test(text);
+  const authorsScene = !integration || producesModel || files.some(path => path.startsWith("output/three-d/")) ||
+    /\b(?:sculpt|author|model|make|create|build|export)\b[^.\n]{0,80}\b(?:in|with|using) Blender\b|\b(?:deliver|include|export|save)\b[^\n]{0,40}\.blend\b/iu.test(text) ||
+    /\b(?:sculpt|author|create|model|export|refine|remodel|rig|texture|animate)\b(?![^.\n]{0,32}\b(?:existing|approved|supplied)\b)[^.\n]{0,48}\b(?:asset|models?|meshes|mesh|scene|geometry|glb|character|prop|blender)\b/iu.test(text) ||
+    /\buse (?:the )?(?:bundled )?(?:3D Creation MCP|Blender) to (?:create|model|sculpt|build|make|refine|export)\b/iu.test(text);
+  const blender = output && needsBlender && authorsScene;
   if (tools.length) checks.push({ name: "creative-tools", tools,
     test: "Name each tool and explain how you honored its requirement (" + tools.join(", ") + ")" +
       (blender ? " and verify the editable .blend file" : ""),
     ...(blender ? { files: /\.blend$/iu } : {}) });
-  return { output, text, kinds: [...kinds], checks, constraints };
+  const scene = output && model && authorsScene ? {
+    required: modeFor("3D Creation MCP") === "require", blender,
+    providerConflict: task.taskTools?.some(tool => tool.component === "3d-creation" && tool.provider !== "builtin") ?? false, avoidMcp: modeFor("3D Creation MCP") === "avoid", avoidBlender: modeFor("Blender") === "avoid",
+  } : undefined;
+  return { output, text, kinds: [...kinds], checks, constraints, scene, handoff };
+}
+
+/** Identify authoring Tasks that can carry scene receipts. Integration alone needs no new export. */
+export function sceneEvidencePolicy(task: ManagedWorkTaskContext, extra: readonly string[] = [], files: readonly string[] = []) {
+  return review(task, extra, files)?.scene;
 }
 
 function checkList(checks: readonly Check[]): string {
@@ -113,12 +159,20 @@ function checkList(checks: readonly Check[]): string {
 export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readonly string[] = [], helper = false): string[] {
   const plan = review(task, extra);
   if (!plan) return [];
+  if (plan.handoff) return [
+    "DESIGN HANDOFF | Verify the saved design, plan and tool findings. Carry required tools and future checks into the build. Do not claim a model or gameplay check before implementation.",
+    ...(plan.constraints.length ? ["Preserve current human requirements " + JSON.stringify(plan.constraints)] : []),
+    helper ? "Return planning evidence to the owner." :
+      "For every required planning check, cite the verified file in checks[].files. For a native design, record the exact revision, screens and observations in the handoff and cite that file. Verify and cite each delivered mockup image in creative-art. Never commit output/.",
+  ];
+  const builtinKinds = plan.kinds.filter(kind => !task.taskTools?.some(entry =>
+    entry.component === creationComponent(kind) && entry.provider !== "builtin"));
   return [
     helper ? "CREATIVE HELPER | Apply only the steps relevant to your assigned part. Tool calls and submission stay with the owner." :
       "CREATIVE TASK | This checklist replaces earlier creative suggestions. Work within this assignment. Carry the relevant constraints to helpers. A requirement grants no extra access or approval.",
     ...(plan.constraints.length ? ["Current human tool requirements for these assets " + JSON.stringify(plan.constraints) +
       ". Follow current corrections. Ask before substituting a required tool."] : []),
-    ...(plan.kinds.length ? [creativeInstructions(plan.kinds, plan.text)] : []),
+    ...(builtinKinds.length ? [creativeInstructions(builtinKinds, plan.text)] : []),
     "Check the exact final version after edits. Never claim unseen or untested work. " +
       (helper ? "Return observations to the owner for the relevant checks." :
         "In notify_completion.checks use each name below with required:true, outcome passed only after testing, details describing what you observed, and files citing the tested files. " +
@@ -141,6 +195,23 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
   const bad = new Set(snapshot.filter(f => f.invalidMedia || f.sizeBytes === 0).map(f => f.relativePath));
   const bound = new Set(report?.files.map(f => f.path));
   const isOutput = (file: string) => file.startsWith("output/") || (plan.kinds.includes("art") && isGeneratedPicturePath(file));
+  // A native mockup can be reviewed without exporting it, but a required
+  // observation still needs a durable link to the submitted handoff.
+  if (plan.handoff && files.length) {
+    const backed = report?.checks.filter(check => check.outcome === "passed" && check.files.length > 0 &&
+      check.files.every(path => bound.has(path) && !bad.has(path))) ?? [];
+    const unverified = report?.checks.filter(check => check.required && !backed.includes(check)) ?? [];
+    if (!backed.length || unverified.length) {
+      const names = unverified.slice(0, 5).map(check => check.name);
+      return "Design handoff evidence is incomplete. " + (names.length ? "Check " + JSON.stringify(names) + ". " : "") +
+        "Verify the handoff and cite its exact file in checks[].files for each required observation. " +
+        "For a native design, record the reviewed revision, screens and findings in the handoff. " +
+        "Do not claim a pass for an unverified check. Keep this Task open and repair the evidence.";
+    }
+  }
+  // Only echo the submitting owner's own paths, in the private correction.
+  // Two viewers can have the same basename but represent different work.
+  const corrections: string[] = [];
   const missing = plan.checks.filter(check => {
     const rows = report?.checks.filter(item => item.name === check.name) ?? [];
     if (!rows.length || rows.some(row => !row.required || row.outcome !== "passed" || !row.files.length ||
@@ -163,13 +234,20 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     if (!outputs.length && plan.kinds.length > 1 && (check.name === "creative-art" || check.name === "creative-audio")) {
       return !files.some(file => file.startsWith("output/") && evidence.has(file) && /\.(?:html?|pptx|odp|mp4|mov|webm|pdf)$/iu.test(file));
     }
-    return !outputs.length || outputs.some(file => !evidence.has(file));
+    const uncited = outputs.filter(file => !evidence.has(file));
+    if (uncited.length) {
+      const paths = JSON.stringify(uncited.slice(0, 5));
+      corrections.push(check.name + " is missing " + uncited.length + " submitted file(s) in checks[].files. " +
+        "Verify and cite " + paths + (uncited.length > 5 ? " and the other submitted files of this type." : "."));
+    }
+    return !outputs.length || uncited.length > 0;
   });
   if (!missing.length && !files.some(file => bad.has(file))) return;
   return [
     "Creative verification is incomplete. Keep this Task open and repair the result. Do not repeat a successful export unless it needs changing.",
     ...(bad.size ? ["A cited file is empty or its content does not match its format. Check the files and repair invalid exports."] : []),
     ...(!missing.length ? [] : ["Run or correct these checks on the current result:", checkList(missing)]),
+    ...corrections,
     "Resubmit notify_completion with all applicable checks. Use the exact names, required:true, outcome passed only after testing, specific observed details and checks[].files citing the tested files." +
       (plan.output ? " " + outputInstructions(plan.kinds) + " A report alone cannot deliver them." : ""),
     "If you cannot verify the result, report the blocker and what remains unverified.",

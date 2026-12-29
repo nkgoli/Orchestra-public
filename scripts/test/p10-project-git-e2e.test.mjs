@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { nativeRuntimeHookSources, stageNativeRuntimeHooks } from "../../service/scripts/stage-native-runtime-hooks.mjs";
 import { assertSourcePreserved, assertPublicationEvidence, caseBudgetStopReason, caseLimits, CASES, CASE_WALL_CLOCK_MS, createSourceFixture, developmentRuntime, fileSnapshot, FUNCTIONAL_CHECK, git, objective,
   parseOptions, projectGitEvidence, publishedTree, RUNTIME, ROSTER_READINESS_MS, rosterReadinessEvidence, startedTurns, team, TURN_STOP_TRIGGER,
   selectRuntimePayload, verifyRuntimeSelection, waitForRosterReady, welcomeProject, within } from "../p10-project-git-e2e.mjs";
@@ -125,6 +126,33 @@ test("P10GIT: Development runtime opt-in preserves installed coordinates and req
     }
     await verifyRuntimeSelection(selected);
     await assert.rejects(selectRuntimePayload({ ...installed, protectedDataRoot: fixture.root }, { serviceRoot: fixture.root, developmentRuntimeSha256: fixture.expectedDigest }), /PROTECTED_ROOT/u);
+  } finally { await fixture.cleanup(); }
+});
+
+test("P10GIT: packaged native hooks and the generated bridge stay bound to their sources", async () => {
+  const fixture = await runtimeFixture();
+  try {
+    const hooks = nativeRuntimeHookSources(fixture.root);
+    const bridge = "managed-command-process.js";
+    await writeFile(join(fixture.sourceRoot, bridge), "fixture source bridge");
+    for (const file of hooks) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, "fixture hook " + basename(file));
+    }
+    await stageNativeRuntimeHooks(fixture.root, fixture.runtimeRoot);
+    for (const file of [bridge, ...hooks.map(file => basename(file))]) {
+      const path = "orchestra-runtime-host/" + file;
+      const bytes = await readFile(join(fixture.runtimeRoot, path));
+      fixture.manifest.files.push({ path, pack: "agent-core", sizeBytes: bytes.length, sha256: fixtureDigest(bytes) });
+    }
+    const digest = await fixture.writeManifest();
+    const runtime = await developmentRuntime(fixture.root, digest);
+    assert.equal(runtime.checkedFiles["orchestra-runtime-host/" + basename(hooks[0])], fixtureDigest("fixture hook " + basename(hooks[0])));
+    await writeFile(hooks[0], "edited after packaging");
+    await assert.rejects(developmentRuntime(fixture.root, digest), /must match the exact selected checkout source/u);
+    await writeFile(hooks[0], "fixture hook " + basename(hooks[0]));
+    await writeFile(join(fixture.runtimeRoot, "orchestra-runtime-host", bridge), "unexpected rewrite");
+    await assert.rejects(developmentRuntime(fixture.root, digest), /must match the exact selected checkout source/u);
   } finally { await fixture.cleanup(); }
 });
 

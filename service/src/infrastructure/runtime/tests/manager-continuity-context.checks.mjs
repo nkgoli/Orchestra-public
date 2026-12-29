@@ -926,6 +926,16 @@ export async function verifyContract() {
       ({ memoryBriefRecords: 1 }))).linkedTaskHandoff, root)).sourceStatus, "unconfirmed");
     delete task.executionContract.git.ownedPaths;
     assert.equal(baseline().linkedTaskHandoff, undefined, "unrelated Tasks do not inherit project history");
+    const pin = { assetId: "asset-a", revision: 4, sha256: "a".repeat(64) };
+    task.executionContract.reviewedAssets = [pin];
+    prior.executionContract.reviewedAssets = [{ ...pin }];
+    assert.equal(baseline().linkedTaskHandoff.items[0].workItemId, prior.id, "an exact asset pin survives unrelated Task naming");
+    prior.executionContract.reviewedAssets = [{ ...pin, revision: 3 }];
+    assert.equal(baseline(undefined, "Explain the pricing engine").linkedTaskHandoff, undefined);
+    prior.executionContract.reviewedAssets = [{ ...pin, sha256: "b".repeat(64) }];
+    assert.equal(baseline(undefined, "Explain the pricing engine").linkedTaskHandoff, undefined);
+    delete prior.executionContract.reviewedAssets;
+    delete task.executionContract.reviewedAssets;
     assert.equal(baseline(undefined, "Explain the pricing engine").linkedTaskHandoff.items[0].workItemId, prior.id);
     task.executionContract.git.ownedPaths = ["totals.ts"];
     prior.evidence.push({ quarantined: true });

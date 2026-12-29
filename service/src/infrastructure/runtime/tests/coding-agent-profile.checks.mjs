@@ -31,6 +31,7 @@ export async function verifyContract() {
         for (const limit of [1, undefined]) {
           const prompt = taskPrompt(provider, task, resolved, limit);
           assert.equal(guide.test(prompt), operation === "work" && policy === "projectOutput");
+          assert.equal(prompt.includes("Never stage or commit output/"), operation === "work" && policy === "projectOutput");
           assert.equal(/play the exported video or open each final image.*exact output\/ paths in completion files/u.test(prompt),
             operation === "work" && policy === "projectOutput");
           assert.doesNotMatch(prompt, /scene_export|scene_create/u, "the provider owns its tool names");

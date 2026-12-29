@@ -11,7 +11,8 @@ import {
   deriveWorkItemChannelId,
   latestJourneyMode,
   parseAgentToolFailure,
-  creativeRequirements, sceneWorkHint,
+  creativeRequirements, linkedCreativeSubjects, sceneWorkHint,
+  type ProjectJiraItem, type ReviewedAssetBinding,
   subagentProfileId,
   type AgentToolFailure,
   type ChannelMessage,
@@ -293,6 +294,15 @@ export interface ProjectSubmissionMessageCoordinate {
 }
 
 const MAX_MANAGER_STATUS_ANSWERS = 16;
+
+/** Join exact review pins to the original authorized Task title. Neither agent prose nor
+ * feedback defines a requirement. A deleted, failed or quarantined source supplies no hints. */
+export function projectCreativeSubjects(pins: readonly ReviewedAssetBinding[],
+  library: Parameters<typeof linkedCreativeSubjects>[1], tasks: readonly ProjectJiraItem[]) {
+  const titles = new Map(tasks.filter(item => item.state === "CLOSED" && item.latestResolution?.code === "COMPLETED" &&
+    !item.reconciliationRequired && !item.evidence.some(entry => entry.quarantined)).map(item => [item.id, item.title]));
+  return linkedCreativeSubjects(pins, library, titles);
+}
 
 /** Both Agent sessions use the same saved human preference, including after its message leaves the chat window. */
 export function projectManagerRoomContext(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string, includeCreative = false) {

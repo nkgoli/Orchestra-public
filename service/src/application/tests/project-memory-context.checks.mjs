@@ -34,6 +34,16 @@ export async function verifyContract() {
     assert.equal(selected.memory[0].contentHash, "original-content-hash");
     assert.equal(selected.selection.deliveredBytes, Buffer.byteLength(JSON.stringify(selected.memory)));
     assert.deepEqual(selectRelevantProjectMemory(source, "").memory, []);
+    const task = { id: "task:signup", state: "CLOSED", latestResolution: { code: "COMPLETED" }, evidence: [], checks: [] };
+    const choice = fact("registration", { title: "Sign-up decision", content: "Submit by email.", agentKey: "decision.signup",
+      provenance: { sourceKind: "humanEntry", sourceRef: "signup", derivedFrom: [task.id] } });
+    const recent = fact("recent", { agentKey: "decision.desktop", freshness: "2026-11-03" });
+    const brief = (notes, source = task) => selectRelevantProjectMemory(notes, "Desktop setup", undefined,
+      new Set(), [source], new Set([task.id])).memory;
+    assert.deepEqual(brief([recent, choice]), [choice, recent], "linked decisions survive renaming and outrank incidental words");
+    assert.deepEqual(brief([recent, choice, { ...choice, version: 2, governance: "tombstoned" }]), [recent]);
+    assert.deepEqual(brief([recent, choice], { ...task, state: "CANCELLED" }), [recent]);
+    assert.deepEqual(brief([recent, choice], { ...task, evidence: [{ quarantined: true }] }), [recent]);
     const accented = fact("unicode", { title: "CAFÉ", content: "年度 摘要" });
     const substring = fact("unrelated", { title: "caféteria", content: "年度別" });
     for (const query of ["café 年度", "café 年度 two three four five six seven eight nine ten"]) {

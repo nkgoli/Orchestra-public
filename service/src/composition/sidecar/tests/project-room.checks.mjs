@@ -8,6 +8,7 @@ import {
   projectCurrentTaskActivities,
   projectAgentWorkNarratives,
   projectManagerRoomContext,
+  projectCreativeSubjects,
   projectRoomChannelId,
   projectRuntimeStreams,
   projectSubmissionMessageCoordinates,
@@ -17,6 +18,7 @@ import {
   projectTeamConversations,
   projectGitChangeMessages,
 } from "../../../../dist/composition/sidecar/project-room.js";
+import { applicableCreativeRequirements } from "../../../../dist/domain/creative-requirements.js";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { projectGitChanges, projectGitChangeProjection, requestGitCandidates, taskUndoImpact } from "../../../../dist/composition/sidecar/project-git-changes.js";
 import { validateGitChangeReferences } from "../../../../../schemas/wire/records.mjs";
@@ -930,6 +932,30 @@ export async function verifyContract() {
     const directions = messages => projectManagerRoomContext([room(messages), task], "local", "project-1", true).creativeRequirements;
     assert.deepEqual(directions([model, ...followups]), [{ tool: "Blender", scope: "turtle", mode: "require" }]);
     assert.equal(directions([{ ...model, authorKind: "agent" }, { ...model, tombstone: {} }]), undefined);
+    const fishes = { ...model, body: "Use Blender for the fish." };
+    const alias = { ...guided, body: "Kaede is a koi." };
+    const saved = directions([fishes, alias, ...followups]);
+    const applies = (list, subjects = []) => applicableCreativeRequirements(list, "Refine Kaede's fins", subjects).map(rule => rule.tool);
+    assert.deepEqual(applies(saved), ["Blender"]);
+    assert.deepEqual(applies(directions([fishes, { ...alias, tombstone: {} }])), []);
+    assert.deepEqual(applies(directions([fishes, { ...alias, authorKind: "agent" }])), []);
+    const pin = { assetId: "asset-a", revision: 1, sha256: "a".repeat(64), purpose: "revision" };
+    const library = [{ id: pin.assetId, name: "Kaede", revisions: [
+      { revision: 1, path: "parts/kaede.glb", workItemId: "task:origin", sha256: pin.sha256 },
+      { revision: 2, path: "parts/boat.glb", workItemId: "task:other", sha256: "b".repeat(64) },
+    ] }];
+    const source = { id: "task:origin", title: "Model the koi", state: "CLOSED", latestResolution: { code: "COMPLETED" }, evidence: [] };
+    const linked = (binding, item = source) => projectCreativeSubjects([binding], library, [item]);
+    const byPin = (binding, item) => applies(directions([fishes]), linked(binding, item));
+    assert.deepEqual(projectCreativeSubjects([pin], [{ ...library[0], name: "Kaede koi" }], []), []);
+    assert.deepEqual(linked(pin, { ...source, evidence: [{ quarantined: true }] }), []);
+    assert.deepEqual(byPin(pin), ["Blender"], "a pinned identity links the originating Task without replaying chat");
+    assert.deepEqual(byPin({ ...pin, sha256: "c".repeat(64) }), []);
+    assert.deepEqual(byPin({ ...pin, revision: 2 }), []);
+    assert.deepEqual(byPin({ ...pin, assetId: "asset-b" }), []);
+    assert.deepEqual(byPin(pin, { ...source, evidence: [{ quarantined: true }] }), []);
+    assert.deepEqual(byPin(pin, { ...source, title: "Model the koi and turtles" }), [], "ambiguous batches cannot assign a family");
+    assert.deepEqual(byPin(pin, { ...source, title: "Use Godot to model the koi" }), ["Blender"], "prior titles can identify a subject, never direct tool usage");
     assert.equal(directions([model, { ...guided, body: "Blender is no longer required." }]), undefined);
     for (const excluded of [{ ...model, authorKind: "agent", authorId: "agent-m1" }, { ...model, tombstone: {} }]) {
       assert.equal(context(room([excluded])).sceneBrief, undefined);

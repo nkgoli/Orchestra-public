@@ -1,0 +1,621 @@
+/** Opt-in serial Windows evaluation. One brief per new private project, no coaching or automatic answers.
+ * Run against the compiled service and the hash-verified local runtime pack. Never attach to the desktop. */
+import { spawn, execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { frozenPayload, selectRuntimePayload } from "../../../scripts/p10-project-git-e2e.mjs";
+import { evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
+import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
+
+const repo = resolve(import.meta.dirname, "../../..");
+const providers = new Map([
+  ["codex", "codex-cli"],
+  ["claude", "claude-code-cli"],
+  ["muse", "muse-code-cli"],
+  ["copilot", "github-copilot-cli"],
+]);
+const out = (value) => process.stdout.write(JSON.stringify(value) + "\n");
+const fail = (code) => {
+  throw new Error(code);
+};
+const check = (test, code) => {
+  if (!test) fail(code);
+};
+const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const code = (value) => (/^[A-Za-z0-9._:-]{1,128}$/.test(value ?? "") ? value : undefined);
+const reason = (error) => code(error.message) ?? code(error.code) ?? "FIXTURE_ERROR";
+const sceneId = "bundled:3d-creation";
+const startCodes = new Set([
+  "MANAGER_TURN_DISPATCHED",
+  "CODING_CLI_DISPATCHED",
+  "CODING_CLI_TERMINAL_REPAIR_DISPATCHED",
+]);
+let stage = "options",
+  stopped = false,
+  root,
+  child,
+  childDone,
+  api,
+  provider,
+  interrupted = false,
+  shutdown;
+const started = Date.now();
+const age = () => Math.round((Date.now() - started) / 1000);
+
+async function read(path, max = 32 * 1024 * 1024) {
+  const info = await lstat(path);
+  check(info.isFile() && !info.isSymbolicLink() && info.size <= max, "FIXTURE_FILE_INVALID");
+  return readFile(path);
+}
+
+// Use the exact Development installation's helper digests, immutable runtime and native supervisor.
+// No live service rendezvous, project state, stored account or secret is read.
+async function install() {
+  const payload = await frozenPayload();
+  const receipt = JSON.parse(await read(join(payload.protectedDataRoot, "install/development-launch.json"), 32768));
+  const digest = receipt.supervisorSha256?.replace(/^sha256:/, "");
+  check(
+    receipt.descriptor.trustMode === "development" &&
+      receipt.descriptor.helperSha256 === payload.helperDigest &&
+      receipt.descriptor.agentRuntimeSha256?.replace(/^sha256:/, "") === payload.runtimeDigest &&
+      /^[a-f0-9]{64}$/.test(digest),
+    "DEVELOPMENT_RECEIPT_MISMATCH",
+  );
+  const supervisor = join(payload.protectedDataRoot, "runtime-supervisor", digest, "orchestra-runtime-supervisor.exe");
+  check(sha(await read(supervisor, 256 * 1024 * 1024)) === digest, "SUPERVISOR_INTEGRITY_FAILED");
+  const manifest = await read(join(repo, "app/src-tauri/resources/agent-runtime/runtime-manifest.json"));
+  const build = await selectRuntimePayload(payload, { serviceRoot: repo, developmentRuntimeSha256: sha(manifest) });
+  const current = JSON.parse(await read(join(payload.protectedDataRoot, "install/current.json"), 8192));
+  const preview = {};
+  for (const [key, name, digest] of [
+    ["PRIVATE_NODE", "orchestra-preview-node.exe", current.previewNodeSha256],
+    ["RUNNER", "orchestra-runner.exe", current.runnerSha256],
+  ]) {
+    const file = resolve(payload.helper, "..", name);
+    check(sha(await read(file, 256 * 1024 * 1024)) === digest.replace(/^sha256:/, ""), "INVALID_PREVIEW_INSTALLATION");
+    preview["ORCHESTRA_" + key + "_BINARY"] = file;
+    preview["ORCHESTRA_" + key + "_SHA256"] = digest;
+  }
+  return { ...build, supervisor, preview };
+}
+
+async function launch(payload) {
+  const main = join(repo, "service/dist/composition/sidecar/main.js");
+  check((await lstat(main)).isFile(), "COMPILE_SERVICE_FIRST");
+  const folder = join(repo, "service/.live-evidence");
+  await mkdir(folder, { recursive: true });
+  check((await realpath(folder)).toLowerCase() === folder.toLowerCase(), "INVALID_FIXTURE_DIRECTORY");
+  root = await mkdtemp(join(folder, "benchmark-"));
+  const scratch = join(root, "tmp");
+  await mkdir(scratch);
+  check(!interrupted, "INTERRUPTED");
+  // Leave sign-in to each installed subscription CLI. No inherited API keys, routing or session overrides.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) =>
+      /^(APPDATA|LOCALAPPDATA|USERPROFILE|PATH|PATHEXT|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMW6432|SYSTEMDRIVE|SYSTEMROOT|WINDIR|COMSPEC|HOME|HOMEDRIVE|HOMEPATH|USERNAME|USERDOMAIN|XDG_CONFIG_HOME|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|LANG|LOCALAPPDATALOW|PUBLIC|COMPUTERNAME)$/i.test(
+        key,
+      ),
+    ),
+  );
+  Object.assign(env, payload.preview, {
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--disable-gpu --use-angle=swiftshader",
+    LIBGL_ALWAYS_SOFTWARE: "1",
+    TEMP: scratch,
+    TMP: scratch,
+    TMPDIR: scratch,
+    ORCHESTRA_DATA_ROOT: root,
+    ORCHESTRA_ACP_NODE_BINARY: payload.node,
+    ORCHESTRA_ACP_NODE_SHA256: "sha256:" + payload.nodeDigest,
+    ORCHESTRA_ACP_RUNTIME_ROOT: payload.runtimeRoot,
+    ORCHESTRA_ACP_RUNTIME_SHA256: "sha256:" + payload.runtimeDigest,
+    ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR: payload.supervisor,
+  });
+  child = spawn(payload.node, [main], { cwd: root, env, windowsHide: true, stdio: "ignore" });
+  childDone = new Promise((resolve) => {
+    child.once("exit", () => {
+      stopped = true;
+      resolve();
+    });
+    child.once("error", () => {
+      stopped = true;
+      resolve();
+    });
+  });
+  check(child.pid, "SIDECAR_SPAWN_FAILED");
+  out({ stage: "started", run: basename(root), pid: child.pid });
+  const file = join(root, "rendezvous.json");
+  const deadline = Date.now() + 90000;
+  let record;
+  while (!record) {
+    check(!stopped && !interrupted, "SIDECAR_EXITED");
+    check(Date.now() < deadline, "SIDECAR_START_TIMEOUT");
+    try {
+      record = JSON.parse(await read(file, 8192));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      await delay(200);
+    }
+  }
+  stage = "listener";
+  check(
+    record.pid === child.pid &&
+      Number.isInteger(record.port) &&
+      record.port >= 1024 &&
+      record.port <= 65535 &&
+      /^[A-Za-z0-9_-]{32,512}$/.test(record.sessionToken),
+    "FIXTURE_RENDEZVOUS_INVALID",
+  );
+  // Check listener ownership and the rendezvous ACL before transmitting any session header.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$item = Get-Item -Force -LiteralPath $env:FIXTURE_FILE",
+    "if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'linked' }",
+    "$owner = (Get-Acl -LiteralPath $env:FIXTURE_FILE).GetOwner([System.Security.Principal.SecurityIdentifier]).Value",
+    "if ($owner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) { throw 'owner' }",
+    "$listener = @(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort " + record.port + ")",
+    "if ($listener.Count -ne 1 -or $listener[0].OwningProcess -ne " + child.pid + ") { throw 'listener' }",
+  ].join("\n");
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    env: { ...env, FIXTURE_FILE: file },
+    cwd: root,
+    windowsHide: true,
+    timeout: 20000,
+    stdio: "ignore",
+  });
+  async function request(route, body, opts = {}) {
+    check(!stopped && /^\/[a-z]/.test(route), "FIXTURE_SESSION_CLOSED");
+    const key = opts.key ?? body?.idempotencyKey;
+    const response = await fetch("http://127.0.0.1:" + record.port + route, {
+      method: opts.method ?? (body === undefined ? "GET" : "POST"),
+      redirect: "error",
+      headers: {
+        "x-orchestra-session": record.sessionToken,
+        ...(key && { "idempotency-key": key }),
+        ...(body !== undefined && { "content-type": "application/json" }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(opts.timeout ?? 15000),
+    });
+    check(Number(response.headers.get("content-length") ?? 0) < 32 * 1024 * 1024, "FIXTURE_RESPONSE_LIMIT");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    check(bytes.length < 32 * 1024 * 1024, "FIXTURE_RESPONSE_LIMIT");
+    if (!response.ok) {
+      let value;
+      try {
+        value = JSON.parse(bytes);
+      } catch {}
+      throw Object.assign(new Error(code(value?.reasonCode ?? value?.code) ?? "HTTP_REFUSED"), {
+        http: response.status,
+        correlation: code(value?.correlationId ?? response.headers.get("x-correlation-id")),
+      });
+    }
+    return opts.binary ? bytes : bytes.length ? JSON.parse(bytes) : null;
+  }
+  const handshake = await request("/handshake");
+  check(
+    ["instanceId", "serviceVersion", "contractVersion"].every((k) => handshake[k] && handshake[k] === record[k]),
+    "HANDSHAKE_MISMATCH",
+  );
+  api = { request, instanceId: record.instanceId };
+}
+
+async function stop() {
+  if (!child || stopped) return;
+  if (api) {
+    const { request, instanceId } = api;
+    for (let tries = 0; !stopped && tries < 8; tries++) {
+      try {
+        const status = await request("/local/service/status", undefined, { timeout: 2500 });
+        if (status.instanceId !== instanceId) break;
+        if (status.busy) {
+          await delay(600);
+          continue;
+        }
+        if (!status.stopping)
+          await request("/local/service/stop", { instanceId }, { key: randomUUID(), timeout: 5000 });
+        await Promise.race([childDone, delay(12000, undefined, { ref: false })]);
+      } catch {}
+      break;
+    }
+  }
+  // Fallback holds only our child handle. Its native supervisors also follow that exact parent.
+  if (!stopped) {
+    child.kill();
+    await Promise.race([childDone, delay(5000, undefined, { ref: false })]);
+  }
+  check(stopped, "FIXTURE_SHUTDOWN_UNCONFIRMED");
+}
+async function close() {
+  shutdown ??= stop();
+  await shutdown;
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"])
+  process.once(signal, () => {
+    interrupted = true;
+    close().catch(() => {
+      process.exitCode = 1;
+    });
+  });
+process.once("exit", () => {
+  if (child && !stopped) child.kill();
+});
+
+async function traces() {
+  const records = [];
+  if (!root) return records;
+  const dir = join(root, "logs");
+  for (const name of (await readdir(dir).catch(() => []))
+    .filter((n) => /^sidecar\.jsonl(?:\.\d+)?$/u.test(n))
+    .slice(0, 12)) {
+    // Log rotation can rename a file between listing it and opening it.
+    const bytes = await read(join(dir, name)).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!bytes) continue;
+    for (const line of bytes.toString("utf8").split("\n")) {
+      let x;
+      try {
+        x = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (x.diagnosticId && x.code) records.push(x);
+    }
+  }
+  return [...new Map(records.map((x) => [x.diagnosticId, x])).values()].sort((a, b) =>
+    String(a.observedAt).localeCompare(String(b.observedAt)),
+  );
+}
+function summarize(records) {
+  const calls = records.filter(
+    (r) =>
+      r.instanceId === sceneId &&
+      r.code === "MCP_REQUEST_FINISHED" &&
+      r.stage === "tools_call" &&
+      /^task:/.test(r.workItemId),
+  );
+  const gateway = records.filter(
+    (r) => r.instanceId === sceneId && /^MCP_LIVE_REQUEST_(COMPLETED|FAILED)$/.test(r.code),
+  );
+  const named = gateway.filter((r) => /^liveMcp\.scene_(get|create|update|preview|status|export)$/.test(r.stage));
+  const ok = named.filter((r) => r.outcome === "succeeded" && r.counters?.toolErrors === 0);
+  const tools = {};
+  for (const entry of ok) {
+    const name = entry.stage.slice(8);
+    tools[name] = (tools[name] ?? 0) + 1;
+  }
+  return {
+    turns: records.filter((r) => startCodes.has(r.code)).length,
+    tools,
+    completed3D: calls.filter((r) => r.outcome === "succeeded").length,
+    toolErrors: calls.filter((r) => r.outcome === "failed").length,
+    failed: records
+      .filter((r) => r.outcome === "failed" || r.severity === "error")
+      .slice(-5)
+      .map((r) => ({
+        code: code(r.code),
+        stage: code(r.stage),
+        reason: code(r.reasonCode),
+        correlation: code(r.correlationId),
+      })),
+  };
+}
+
+/** A normal opening brief is the only user message in each private test project. */
+const projects = [
+  {
+    id: "koi",
+    name: "Koi Pond",
+    kind: "game",
+    brief:
+      "Make a small interactive Koi Pond with a koi named Sora and a school of minnows. Use Blender for the fish and Three.js for the pond. Let me tap the water to feed them.",
+    features: ["Sora and minnows visible", "Tap to feed", "Fish move toward food"],
+    blender: true,
+  },
+  {
+    id: "dog",
+    name: "Dog Walk",
+    kind: "game",
+    brief: "Make Dog Walk, a tiny game where a puppy follows my taps, collects three treats and can play again.",
+    features: ["Puppy follows taps", "Three treats finish the game", "Replay resets progress"],
+  },
+  {
+    id: "aquarium",
+    name: "Aquarium",
+    kind: "game",
+    brief:
+      "Create a small interactive Aquarium with a swimming fish, a turtle modeled in Blender and a switch to turn the tank light on and off.",
+    features: ["Fish swims", "Turtle visible", "Light toggles both ways"],
+    blender: true,
+  },
+  {
+    id: "quiz",
+    name: "Quick Maths",
+    kind: "app",
+    brief:
+      "Build Quick Maths, a math practice quiz with three questions, instant feedback, a final score and a retry button.",
+    features: ["Three questions with answer feedback", "Accurate score", "Retry clears answers"],
+  },
+];
+async function start(test, settings) {
+  const { request } = api;
+  const runtimeKind = providers.get(provider);
+  const member = (id, name, role, color) => ({ id, name, role, color, runtimeKind, executionBackendId: "acp-runtime" });
+  const team = {
+    manager: member("lead", "Manager", "Project Manager", "#485BA3"),
+    consultants: [member("builder", "Builder", "Developer", "#D77545")],
+  };
+  const { registry } = await request("/projects");
+  check(
+    registry.projects.every((p) => p.id === "welcome" || p.id.startsWith("bench-")),
+    "NON_FIXTURE_PROJECT",
+  );
+  const id = "bench-" + test.id + "-" + randomUUID().slice(0, 8);
+  await request(
+    "/projects",
+    {
+      project: {
+        id,
+        name: test.name,
+        organization: "Local",
+        environment: "Development",
+        dataClassification: "local",
+        definitionSchemaVersion: 1,
+        team,
+      },
+      expectedVersion: registry.version,
+      idempotencyKey: randomUUID(),
+    },
+    { timeout: 60000 },
+  );
+  out({ stage: "activating", project: test.id });
+  await request("/projects/" + id + "/activate", undefined, { method: "POST", timeout: 120000 });
+  const until = Date.now() + 120000;
+  let projection;
+  while (Date.now() < until && !interrupted) {
+    projection = await view(id);
+    const roster = projection.managerCommunication;
+    check(roster?.state !== "failed", code(roster?.reasonCode) ?? "ROSTER_FAILED");
+    if (roster?.state === "ready") break;
+    await delay(700);
+  }
+  check(projection?.managerCommunication?.state === "ready" && !interrupted, "ROSTER_TIMEOUT");
+  check(
+    projection.workspaceTeam?.manager?.runtimeKind === runtimeKind &&
+      projection.workspaceTeam?.consultants?.[0]?.runtimeKind === runtimeKind,
+    "TEAM_MISMATCH",
+  );
+  check(!runs.has(test.id) && settings.connections.length === 0, "LIVE_DISABLED");
+  const run = { test, id, start: Date.now(), posted: 1 };
+  runs.set(test.id, run);
+  await request(
+    "/phase3/channels/" + encodeURIComponent(projection.selectedChannelId) + "/messages",
+    {
+      projectId: id,
+      content: test.brief,
+      journeyMode: "oneShot",
+      journeyKind: test.kind,
+      expectedVersion: projection.selectedChannelVersion,
+      idempotencyKey: randomUUID(),
+    },
+    { timeout: 45000 },
+  );
+  out({ stage: "brief", project: test.id, id, seconds: age() });
+}
+
+async function view(id) {
+  return (await api.request("/client/cockpit?projectId=" + id, undefined, { timeout: 45000 })).projection;
+}
+
+const runs = new Map();
+async function observe(run) {
+  const { test, id, start } = run;
+  const p = await view(id);
+  const work = p.workHierarchy;
+  const tasks = work?.items?.filter((i) => i.level === "task") ?? [];
+  const outputs = p.taskOutputSummaries ?? [p.deliverySummary].filter(Boolean);
+  const plan = work?.plan;
+  const active = p.dashboard?.cards?.find((card) => card.projectId === id)?.activeRunCount;
+  const busy = active > 0 || ["responding", "starting", "working"].includes(p.managerCommunication?.state);
+  const records = (await traces()).filter(
+    (r) => r.projectId === id || (r.workItemId && tasks.some((i) => i.id === r.workItemId)),
+  );
+  const summary = summarize(records);
+  const snapshots = [];
+  for (const task of tasks.filter((t) => t.state === "CLOSED")) {
+    const { item } = await api.request("/projects/" + id + "/tasks/" + encodeURIComponent(task.id));
+    const submission = item.submissions?.at(-1);
+    const report = submission?.workReport;
+    const delivery = outputs.find((o) => o.output?.workItemId === task.id && o.output?.submissionId === submission?.id);
+    snapshots.push({
+      id: task.id,
+      checkRefs: submission?.checkRefs,
+      evidenceRefs: submission?.evidenceRefs,
+      policy: item.executionContract?.artifactPolicy,
+      source: delivery?.output,
+      files: delivery?.files,
+      report: report && {
+        taskId: report.taskId,
+        attemptId: report.attemptId,
+        files: report.files,
+        repositoryChanges: report.repositoryChanges,
+        checks: report.checks.map(({ name, outcome, required, files, referenceId }) => ({
+          name,
+          outcome,
+          required,
+          files,
+          referenceId,
+        })),
+      },
+    });
+  }
+  const now = Date.now();
+  const elapsedMs = now - start;
+  const budget = harnessBudget(records, start, now, summary.turns);
+  if (tasks.length) run.firstTaskMs ??= elapsedMs;
+  if (outputs.length || snapshots.some((s) => s.report?.repositoryChanges?.commitSha)) run.firstOutputMs ??= elapsedMs;
+  const state = {
+    manager: code(p.managerCommunication?.state),
+    active,
+    mode: p.journeyMode,
+    phases: plan?.phases?.map((phase) => phase.status),
+    tasks: tasks.map((t) => code(t.state)),
+    outputs: outputs.length,
+    tools: summary.tools,
+    turns: summary.turns,
+    errors: summary.toolErrors,
+  };
+  if (JSON.stringify(state) !== run.display) {
+    run.display = JSON.stringify(state);
+    out({ project: test.id, seconds: Math.round(elapsedMs / 1000), ...state });
+    run.changed = Date.now();
+  }
+  const complete =
+    plan?.accepted &&
+    plan.phases.length &&
+    plan.phases.every((phase) => phase.status === "done") &&
+    tasks.length &&
+    tasks.every((t) => ["CLOSED", "CANCELLED"].includes(t.state));
+  const failed =
+    tasks.some((t) => t.signInRequired || t.usageLimit || t.recovery === "needsYou") || state.manager === "failed";
+  if (busy) run.idle = undefined;
+  else run.idle ??= Date.now();
+  const idle = run.idle && Date.now() - run.idle;
+  if (complete && idle > 8000) run.result = "settled";
+  else if (failed && idle > 15000) run.result = "blocked";
+  else if (idle > 180000 && Date.now() - run.changed > 150000) run.result = "idle";
+  else if (budget.exhausted) run.result = "budget";
+  const evidence = {
+    project: test.id,
+    openingMessages: run.posted,
+    permissionMs: budget.permissionMs,
+    elapsedMs,
+    firstTaskMs: run.firstTaskMs,
+    firstOutputMs: run.firstOutputMs,
+    result: run.result,
+    ...state,
+    receipts: snapshots,
+    accepted: plan?.accepted,
+    waiting: plan?.waitingOnYou?.length,
+    failures: summary.failed,
+  };
+  if (!run.result) return;
+  // Use completed ACP timings for actual provider turns. Dispatch counters
+  // are only a safety budget and can include retries or omit Task owners.
+  const timing = await turnTimingReport(records);
+  run.evidence = { ...evidence, turns: timing.turns, totalAgentMs: timing.totalAgentMs, timing: timing.totals };
+  // Committed files are available only through the authenticated workspace API.
+  // Cache just the files used for the offline comparison, with a per-run bound.
+  run.files = new Map();
+  let cached = 0;
+  for (const row of snapshots) {
+    const commit = row.report?.repositoryChanges?.commitSha;
+    if (!commit || row.policy !== "workspaceChanges") continue;
+    for (const { path } of row.report.files) {
+      if (!/\.(?:html?|blend|glb)$/iu.test(path) || cached >= 64 * 1024 * 1024) continue;
+      const bytes = await api
+        .request("/projects/" + id + "/workspace/file?" + new URLSearchParams({ commit, path }), undefined, {
+          binary: true,
+        })
+        .catch(() => undefined);
+      if (!bytes) continue;
+      cached += bytes.length;
+      run.files.set(commit + ":" + path, bytes);
+    }
+  }
+  if (run.result === "budget" && busy) fail("TEST_BUDGET");
+}
+
+// Review APIs intentionally omit editable .blend sources and truncate large
+// HTML. Inspect only our own stopped fixture's sealed, receipt-bound files.
+// The grader then compares the complete bytes with the submitted digests.
+async function grade(run) {
+  const { id, test, evidence } = run;
+  check(stopped && id.startsWith("bench-"), "FIXTURE_NOT_STOPPED");
+  const score = await evaluateHarnessRun(test, evidence, async (source, path) => {
+    if (source.commit) return run.files.get(source.commit + ":" + path);
+    const parts = path.replace(/^output\//u, "").split("/");
+    check(
+      /^[a-f0-9]{64}$/u.test(source.outputRevision) &&
+        parts.every((part) => part && !/[.: ]$/u.test(part) && !/[\\:\x00-\x1f]/u.test(part)),
+      "INVALID_OUTPUT",
+    );
+    const file = join(
+      root,
+      "workspaces/autonomous",
+      sha(id).slice(0, 24),
+      "project-output/revisions",
+      source.outputRevision,
+      ...parts,
+    );
+    check((await realpath(file)).toLowerCase() === file.toLowerCase(), "LINKED_OUTPUT");
+    return read(file, 128 * 1024 * 1024);
+  });
+  if (score.outcome !== "delivery-verified") process.exitCode = 1;
+  await writeFile(join(root, test.id + ".json"), JSON.stringify(score, null, 2), { flag: "wx" });
+  out({ ...score, pendingInteractionChecks: test.features.length });
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: { live: { type: "boolean" }, provider: { type: "string" }, cases: { type: "string" } },
+  });
+  provider = values.provider ?? "codex";
+  const live = values.live === true;
+  check(live && process.env.LIVE_PROVIDER_TESTS === "1" && providers.has(provider), "LIVE_OPT_IN_REQUIRED");
+  const queue = [...projects]
+    .sort((a, b) => Number(!!a.blender) - Number(!!b.blender))
+    .filter((test) => !values.cases || values.cases.split(",").includes(test.id));
+  check(queue.length && (!values.cases || values.cases.split(",").length === queue.length), "INVALID_CASES");
+  stage = "installation";
+  const payload = await install();
+  try {
+    stage = "launch";
+    await launch(payload);
+    stage = "readiness";
+    out({ stage });
+    const ready = (r) => r.runtimeKind === providers.get(provider) && r.executionBackendId === "acp-runtime";
+    let authenticated = false;
+    for (let probe = 0; probe < 2 && !authenticated; probe++) {
+      const inventory = (
+        await api.request("/runtime/coding-agents/refresh", undefined, { method: "POST", timeout: 150000 })
+      ).runtimes;
+      const row = inventory.find(ready);
+      out({ stage: "probe", state: code(row?.state), reason: code(row?.reason), elapsed: age() });
+      authenticated = row?.state === "available" && row?.reason === "authenticated";
+      if (!["starting", "discoveryPending", "timeout"].includes(row?.reason)) break;
+    }
+    check(authenticated, "PROVIDER_NOT_AUTHENTICATED");
+    const settings = await api.request("/settings/mcp");
+    check(
+      !settings.connections.length && settings.bundledServers.some((s) => s.id === sceneId && s.enabled),
+      "UNEXPECTED_PROVIDERS",
+    );
+    out({ stage, provider, enabled: settings.bundledServers.filter((s) => s.enabled).length });
+    stage = "projects";
+    // Run strictly serially. A still-busy or interrupted project cannot overlap the next project.
+    for (const test of queue) {
+      if (interrupted) break;
+      const status = await api.request("/local/service/status");
+      check(!status.busy, "TEST_BUSY");
+      await start(test, settings);
+      const run = runs.get(test.id);
+      while (!run.result && !interrupted) {
+        await observe(run);
+        if (!run.result) await delay(6000);
+      }
+      if (run.result !== "settled") process.exitCode = 1;
+    }
+  } finally {
+    await close();
+    out({ stage: "closed", stopped, seconds: age() });
+    for (const run of runs.values()) if (run.evidence && run.files) await grade(run);
+  }
+}
+main().catch((error) => {
+  out({ stage, error: reason(error), http: error.http });
+  process.exitCode = 1;
+});

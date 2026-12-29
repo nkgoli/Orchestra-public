@@ -25,6 +25,7 @@ const steps = [
   { name: "service boundaries", command: [npm, "run", "-s", "check:service-boundaries"] },
   { name: "service boundary tests", command: [npm, "run", "-s", "test:service-boundaries"] },
   { name: "schema compatibility", command: [npm, "run", "-s", "check:schema-compat"] },
+  { name: "harness evaluation", command: ["node", "--test", "scripts/test/harness-evaluation.test.mjs"] },
   { name: "continuity metrics", command: ["node", "--test", "scripts/test/continuity-metrics.test.mjs"] },
   { name: "ACP adapter conformance", command: [npm, "run", "-s", "test:acp-adapters"] },
   ...(quick ? [] : [

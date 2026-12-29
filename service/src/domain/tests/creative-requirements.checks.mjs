@@ -21,6 +21,31 @@ export async function verifyContract() {
       [{ tool: "Blender", scope: "turtle", mode: "require" }]);
   });
 
+  await assertContractCase("FR-TOOL-001: families, names and corrections survive follow-ups without leaking into unrelated work", () => {
+    const messages = ["Use Blender for the fish and turtles. Use Three.js for the water.", "Kaede is a koi."];
+    const relevant = (task, ...changes) => applicableCreativeRequirements(creativeRequirements([...messages, ...changes]), task)
+      .map(item => item.tool + ":" + item.mode);
+    for (const task of ["Model the koi", "Model the minnows", "Refine Kaede's fins", "Sculpt a terrapin"]) {
+      assert.deepEqual(relevant(task), ["Blender:require"]);
+    }
+    assert.deepEqual(relevant("Render water ripples"), ["Three.js:require"]);
+    for (const task of ["Fix the fish database", "Update Kaede's login button", "Mix aquarium audio", "Model a boat"]) {
+      assert.deepEqual(relevant(task), []);
+    }
+    assert.deepEqual(relevant("Refine Kaede's fins", "Use Godot instead of Blender for koi."), ["Godot:require", "Blender:avoid"]);
+    assert.deepEqual(relevant("Model the minnows", "Use Godot instead of Blender for koi."), ["Blender:require"]);
+    assert.deepEqual(relevant("Rig Kaede", "Kaede is now a boat."), []);
+    assert.deepEqual(relevant("Rig Kaede", "Kaede is no longer a koi."), []);
+    assert.deepEqual(relevant("Rig Kaede", "Kaede is not a fish."), []);
+    assert.deepEqual(relevant("Rig Kaede", "Kaede is ready."), ["Blender:require"]);
+    assert.deepEqual(relevant("Rig Kaede", "Rename Kaede to Hana."), []);
+    assert.deepEqual(relevant("Rig Hana", "Rename Kaede to Hana."), ["Blender:require"]);
+    assert.deepEqual(relevant("Rig Hana", "Should we call the koi Hana?", "> Name the koi Hana."), []);
+    assert.deepEqual(relevant("Rig Hana", "Name the koi Hana."), ["Blender:require"]);
+    assert.deepEqual(relevant("Model the koi", "Blender is no longer required."), []);
+    assert.deepEqual(applicableCreativeRequirements(creativeRequirements(["Use Blender for koi."]), "Model a minnow"), []);
+  });
+
   await assertContractCase("FR-TOOL-001: revise or remove a direction without losing the remaining subjects", () => {
     const saved = creativeRequirements(["Create the fish and turtles in Blender.", "Use Godot instead of Blender for fish."]);
     assert.deepEqual(saved, [

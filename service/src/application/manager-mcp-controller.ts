@@ -622,7 +622,7 @@ export class ManagerMcpController {
       // ADR-311 step 2: a phase with open Tasks cannot be submitted; counted from committed Tasks.
       const openWork = typeof args.stageId === "string" ? projectPlanOpenWork(items, args.stageId) : 0;
       const result = await plans.submitStage(planAuthority, { expectedVersion: args.expectedVersion, stageId: args.stageId, summary: args.summary,
-        criteria: args.criteria, artifacts: args.artifacts ?? [], openWork, idempotencyKey: sourceId });
+        criteria: args.criteria, artifacts: args.artifacts ?? [], openWork, items, idempotencyKey: sourceId });
       const submitted = String(args.stageId);
       if (result.action === "stageSubmitted") {
         const current = await this.dependencies.afterStageSubmission?.(project, result.state, submitted);
@@ -645,6 +645,7 @@ export class ManagerMcpController {
           : `${projectPlanPhaseLabel(result.state, submitted)} waits for the human's approval. Tell them what to review; their decision wakes you. Do not file more work for it meanwhile${keepWorking(result.state, submitted)}.${browserChecksLine(items, submitted)}` };
     } catch (error) {
       if (!(error instanceof ProjectPlanError)) throw error;
+      if (error.code === "PLAN_STAGE_EVIDENCE_REQUIRED") throw managerToolFailure(error.code, 409, error.message);
       const code = command === "submit_stage" ? STAGE_TOOL_CODES[error.code] ?? error.code : error.code;
       throw managerToolFailure(code, PLAN_NOT_FOUND.has(error.code) ? 404 : error.code === "PLAN_HUMAN_DECISION_REQUIRED" ? 403 : PLAN_CONFLICTS.has(error.code) ? 409 : 400);
     }

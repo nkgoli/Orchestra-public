@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
-import { creativeTaskGuidance, creativeReviewGap, taskCreativeContext } from "../../../dist/application/creative-task.js";
+import { creativeTaskGuidance, creativeReviewGap, taskCreativeContext, sceneEvidencePolicy } from "../../../dist/application/creative-task.js";
+import { MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
+import { taskToolGuide as guideFor } from "../../../dist/application/task-tool-guide.js";
+const taskToolGuide = (task, load) => guideFor(task, load, MCP_COMPONENTS);
 import { creativeRequirements } from "../../../dist/domain/creative-requirements.js";
 import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../dist/domain/task-work-report.js";
 import { taskEngineeringGuidance } from "../../../dist/infrastructure/runtime/engineering-standards.js";
@@ -27,6 +30,41 @@ function review(task, files, checks, overrides = {}) {
 
 /** Verify Task instructions and evidence for creative deliverables. */
 export async function verifyContract() {
+  await assertContractCase("Task tool hints follow live provider choices without starting servers or forwarding server metadata", async () => {
+    const task = assignment("Create a Blender turtle and playtest in a browser");
+    const settings = { connections: [], bundledServers: [
+      { id: "bundled:3d-creation", enabled: true }, { id: "bundled:playwright", enabled: true },
+      { id: "bundled:audio-creation", enabled: true }] };
+    const guide = () => taskToolGuide(task, async () => settings);
+    const first = await guide();
+    assert.deepEqual(first, [
+      { component: "browser-automation", provider: "builtin", connectionId: "bundled:playwright" },
+      { component: "3d-creation", provider: "builtin", connectionId: "bundled:3d-creation" }]);
+    const prompt = taskTools => taskEngineeringGuidance({ ...task, taskTools, engineering: { enabled: false } }).join("\n");
+    assert.match(prompt(first), /TASK TOOLS.*mcp_tools.*mcp_call/u);
+    assert.match(prompt(first), /scene_preview/u);
+    settings.componentProviders = { "3d-creation": "custom" };
+    assert.deepEqual((await guide()).at(-1), { component: "3d-creation", provider: "unavailable" });
+    settings.connections.push({ id: "custom", enabled: true, revision: 4, discovery: {
+      name: "DO_NOT_INCLUDE", tools: 3, capabilities: { tools: true } } });
+    const updated = await guide();
+    assert.deepEqual(updated.at(-1), { component: "3d-creation", connectionId: "custom", provider: "selected", revision: 4 });
+    assert.doesNotMatch(prompt(updated), /DO_NOT_INCLUDE|scene_preview|bundled:3d-creation/u);
+    assert.match(prompt(updated), /creative-3d/u);
+    settings.connections[0].enabled = false;
+    assert.equal((await guide()).at(-1).provider, "unavailable");
+    assert.deepEqual(await taskToolGuide(task, async () => { throw new Error("settings offline"); }), []);
+    let loads = 0;
+    for (const other of [assignment("Fix database connection"), assignment("Make a 3D model", [], { remoteExecution: {} }),
+      assignment("Inspect a browser screenshot", [], { artifactPolicy: "evidenceOnly" })]) {
+      assert.deepEqual(await taskToolGuide(other, async () => { loads++; return settings; }), []);
+    }
+    assert.equal(loads, 0);
+    const code = assignment("Refactor the quiz app and verify with Playwright", [], { artifactPolicy: "workspaceChanges" });
+    assert.deepEqual((await taskToolGuide(code, async () => settings)).map(t => t.component),
+      ["code-navigation", "browser-automation"]);
+  });
+
   await assertContractCase("the Task and the owner get the same subject-specific instructions with coding preferences off", () => {
     const brief = ["Use Blender for the turtle. Use Three.js for the lake."];
     const task = assignment("Rig the turtle from the attached image with physics", brief);
@@ -60,12 +98,48 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("a pond design handoff carries model requirements without demanding final production", () => {
+    const brief = ["Use Blender for the fish. Use Three.js for the pond."];
+    const task = assignment("Design pond and fish workflow", brief, {
+      acceptanceCriteria: ["Produce a saved scene design and implementation plan for an interactive 3D pond.",
+        "Record Blender for all fish and Three.js for integration in later Tasks.",
+        "Specify verified .blend source in Output, GLB exports and model preview images; require inspection and export of the same revision."],
+      evidenceRequirements: ["Saved design and plan artifact paths, plus tool availability findings."],
+    });
+    const prompt = creativeTaskGuidance(task).join("\n");
+    assert.match(prompt, /DESIGN HANDOFF.*future checks/su);
+    assert.match(prompt, /Blender/u);
+    assert.doesNotMatch(prompt, /creative-3d|creative-integration|scene_export/u);
+    const docs = ["output/plan.md", "output/tokens.json"];
+    const plan = check("plan", docs, "Confirmed design, plan and tool requirements.");
+    assert.equal(review(task, docs, [plan]), undefined);
+    const mockup = { ...check("design", [], "Compared the two native screens at revision 1."), name: "Saved design mockup review" };
+    assert.match(review(task, docs, [plan, mockup]), /Saved design mockup review.*checks\[\]\.files/u);
+    assert.equal(review(task, docs, [plan, { ...mockup, required: false }]), undefined);
+    assert.equal(review(task, docs, [plan, { ...mockup, files: [docs[0]] }]), undefined);
+    assert.match(prompt, /revision, screens and observations/u);
+    assert.equal(sceneEvidencePolicy(task, [], docs), undefined);
+    assert.match(review(task, [...docs, "output/mockup.png"], [plan]), /creative-art/u);
+    assert.match(review(task, [...docs, "output/fish.glb"], []), /creative-3d/u);
+    const mixed = assignment("Design and implement the fish in Blender", brief, {
+      acceptanceCriteria: [...task.executionContract.acceptanceCriteria, "Build the playable pond."] });
+    assert.match(review(mixed, docs, []), /creative-3d/u);
+    assert.match(creativeTaskGuidance(assignment("Model the koi", brief)).join("\n"), /Blender/u);
+  });
+
   await assertContractCase("Blender authoring needs the named source and measured observations for the current outputs", () => {
     const task = assignment("Refine the turtle flippers", ["Create a turtle in Blender."]);
     const files = ["output/turtle.glb", "output/turtle.blend"];
     const model = check("3d", files, "Front and top views show the flippers seated against the shell.");
     const tools = check("tools", [files[1]], "Reopened the Blender source and verified the editable flippers.");
     assert.equal(review(task, files, [model, tools]), undefined);
+    const viewers = ["output/index.html", "output/three-d/export/index.html"];
+    const submitted = [...files, ...viewers];
+    const incomplete = review(task, submitted, [{ ...model, files: [...files, viewers[0]] }, tools]);
+    assert.match(incomplete, /creative-3d is missing 1 .*output\/three-d\/export\/index\.html/u);
+    assert.doesNotMatch(incomplete, /"output\/index\.html"/u);
+    assert.match(incomplete, /Never commit output\//u);
+    assert.equal(review(task, submitted, [{ ...model, files: submitted }, tools]), undefined);
     assert.match(review(task, files.slice(0, 1), [model, tools]), /creative-tools/u, "source cited in check only");
     assert.match(review(task, files, [model, { ...tools, details: "Verified the source file." }]), /creative-tools/u);
     assert.match(review(task, files, [{ ...model, files: ["old.glb"] }, tools]), /creative-3d/u);
@@ -77,9 +151,34 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("tool scope follows the authored subject when a playable project includes several assets", () => {
+    const brief = ["Create a small interactive Aquarium with a swimming fish, a turtle modeled in Blender and a switch to turn the tank light on and off."];
+    const turtle = assignment("Create the 3D turtle", brief);
+    assert.equal(sceneEvidencePolicy(turtle)?.blender, true);
+    assert.equal(assignment("Create the swimming fish for the Aquarium", brief).creativeRequirements, undefined);
+    const pond = assignment("Create Sora and the minnows for the playable pond", [
+      "Make a small interactive Koi Pond with a koi named Sora and a school of minnows. Use Blender for the fish and Three.js for the pond.",
+    ]);
+    assert.equal(sceneEvidencePolicy(pond, [], ["output/model.glb"])?.blender, true);
+    const reuse = assignment("Create a playable viewer for the supplied turtle model", brief);
+    assert.equal(sceneEvidencePolicy(reuse, [], ["output/turtle.glb", "output/index.html"]), undefined);
+  });
+
   await assertContractCase("a private integration can load an existing Blender asset without creating another source", () => {
     const task = assignment("Integrate the existing Blender turtle into a Three.js game", ["Use Blender for the turtle."]);
     const files = ["output/index.html"];
+    assert.equal(sceneEvidencePolicy(task, [], files), undefined);
+    const combined = assignment("Use the 3D Creation MCP to create a model for the playable viewer");
+    assert.equal(sceneEvidencePolicy(combined, [], ["output/model.glb"])?.required, true);
+    assert.equal(sceneEvidencePolicy({ ...combined, taskTools: [{ component: "3d-creation", provider: "selected" }] })?.providerConflict, true);
+    const batch = assignment("Refine both fish models");
+    const scoped = sceneEvidencePolicy({ ...batch, creativeRequirements: [
+      { tool: "Blender", mode: "require", scope: "fish" }, { tool: "Blender", mode: "avoid", scope: "koi" },
+    ] });
+    assert.equal(scoped.blender, true);
+    assert.equal(scoped.avoidBlender, false);
+    const managed = "output/three-d/70482113-9a65-4120-8493-bcb980caa116/scene.glb";
+    assert.equal(sceneEvidencePolicy(task, [], [managed])?.blender, true);
     const checks = [check("tools", files, "Loaded the export of the existing Blender model."),
       check("3d", files, "Looked around the model with the camera and checked the shell and flippers.")];
     assert.match(review(task, files, checks), /creative-integration/u);

@@ -52,7 +52,7 @@ export function currentTopicNotes(items: readonly ProjectJiraItem[]) {
 /** Select complete records so content hashes and signed delivery remain exact. */
 export function selectRelevantProjectMemory(source: readonly ManagerProjectMemoryItem[], query: string,
   limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS, cited: ReadonlySet<string> = new Set(),
-  tasks: readonly ProjectJiraItem[] = []) {
+  tasks: readonly ProjectJiraItem[] = [], relatedTasks: ReadonlySet<string> = new Set()) {
   const briefBytes = limitAmount(limits, "memoryBriefKib");
   const briefRecords = limits.value("memoryBriefRecords");
   const terms = [...words(query.slice(0, 8192))].slice(0, 64);
@@ -76,7 +76,7 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
     if (!prior || prior.freshness < item.freshness) defaults.set(topic, item);
   }
   const standing = new Set(defaults.values());
-  const ranked = (terms.length === 0 && !cited.size ? [...standing] : [...heads.values()]).flatMap(item => {
+  const ranked = (terms.length === 0 && !cited.size && !relatedTasks.size ? [...standing] : [...heads.values()]).flatMap(item => {
     if (historical.has(item.recordId) || item.governance !== "accepted" || item.trust === "quarantined" || item.classification !== "internal" ||
         !["verified", "unverified", "disputed"].includes(item.epistemic) ||
         item.factKind === "communication" || typeof item.content !== "string" ||
@@ -86,7 +86,13 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
     // An exact Task citation outranks any number of incidental word matches. It
     // still has to be a current, authorized head and fit the delivery budget.
     const direct = cited.has(item.recordId) || (item.provenance && cited.has(item.provenance.sourceRef));
-    const score = terms.reduce((total, term) => total + (label?.has(term) ? 4 : body?.has(term) ? 1 : 0), direct ? 512 : 0);
+    // A Task can change owners and names. Carry its current decisions, conventions and
+    // architecture by their durable source even if the new assignment uses different words.
+    const topic = memoryTopic(item);
+    const inherited = topic && topic !== "issue" && item.epistemic !== "disputed" &&
+      item.provenance.derivedFrom.some(ref => relatedTasks.has(ref));
+    const score = terms.reduce((total, term) => total + (label?.has(term) ? 4 : body?.has(term) ? 1 : 0),
+      direct ? 1024 : inherited ? 512 : 0);
     return score === 0 && !standing.has(item) ? [] : [{ item, score }];
   }).sort((a, b) => b.score - a.score || b.item.freshness.localeCompare(a.item.freshness) ||
     a.item.recordId.localeCompare(b.item.recordId));

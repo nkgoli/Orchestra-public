@@ -17,6 +17,7 @@ import {
   type CommittedDomainEvent,
   type ProjectPlanActor,
   type ProjectPlanCriterionCheck,
+  type ProjectPlanProof,
   type ProjectPlanDefault,
   type ProjectPlanEditOp,
   type ProjectPlanState,
@@ -96,11 +97,13 @@ export class ProjectPlanService {
     readonly artifacts: readonly string[];
     readonly approvalId?: string;
     readonly openWork?: number;
+    readonly proof?: ProjectPlanProof;
   }, authority: ProjectPlanAuthority): Promise<ProjectPlanCommandResult> {
     // Open work is observed at submission, so a replay after the work closes still returns the receipt.
-    const { openWork: _observed, ...fingerprint } = command;
+    const { openWork: _observed, proof, ...fingerprint } = command;
     return this.#mutate("submitStage", command, authority, false, (current, actor, at) => submitProjectPlanStage(current!, {
       stageId: command.stageId, summary: command.summary, criteria: command.criteria, artifacts: command.artifacts,
+      ...(proof ? { proof } : {}),
       ...(command.approvalId === undefined ? {} : { approvalId: command.approvalId }),
       ...(command.openWork === undefined ? {} : { openWork: command.openWork }), actor, at }), fingerprint);
   }

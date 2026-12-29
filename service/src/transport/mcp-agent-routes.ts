@@ -9,6 +9,7 @@ import type { AuthenticatedSubject } from "./auth.js";
 import type { DesktopControlSupervisorPort } from "../ports/index.js";
 import { registerReadStreamShutdown } from "./read-stream-shutdown.js";
 import { registerLiveMcpRoutes } from "./mcp-live-routes.js";
+import { recordSceneResult } from "./scene-receipts.js";
 
 import { bundledComponentRefusal, externalComponentConnection, requireBuiltinComponent, usesDesktopControl, type DesktopMcpCall } from "./mcp-component-routing.js";
 
@@ -491,6 +492,11 @@ export function registerMcpAgentRoutes(
             const listed = await invoke();
             await recordInventory(id, boundConnection, listed);
             return listed;
+          }
+          if (bundled && id === "bundled:3d-creation" && method === "tools/call") {
+            const result = await invoke();
+            recordSceneResult(server, { ...execution, runtimeSessionId: session, configurationVersion: configuration.version }, params, result);
+            return result;
           }
           if (method !== "tools/call" || !usesDesktopControl(settings, boundConnection)) return invoke();
           return desktopCall(request.orchestraAuth.subjectId, session, id, signal, async abort => {

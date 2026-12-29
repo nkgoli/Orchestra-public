@@ -8,6 +8,7 @@ import { ApprovalService, ManagerHierarchyCommandJournalService, ManagerJiraComm
   WorkItemService, EventStoreWorkItemRelationshipAuthorizer, flatTaskRequests, flatTaskRequestFor, managerPlanOverview,
   MANAGER_PLAN_GUIDANCE, MANAGER_HUMAN_PLAN_GUIDANCE, MANAGER_TASK_OUTCOME_GUIDANCE,
   projectPlanBrowserChecks, projectPlanReviewDesignDocuments, projectPlanReviewDesignNames, projectPlanReviewDesigns, projectWorkPlan } from "../../../dist/application/index.js";
+import { phaseProof } from "../../../dist/application/project-plan-evidence.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
 import { ManagerMcpController } from "../../../dist/application/manager-mcp-controller.js";
 import { managerContextOverview } from "../../../dist/application/manager-context-view.js";
@@ -24,7 +25,7 @@ const turn = { sourceMessageId: "message-1", attemptId: "attempt-1", contextRece
 const human = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "human", id: "human:owner" }, correlationId: "correlation:human", classification: ["internal"] };
 
 /** The Agent's tools over one event store shared by Tasks, the plan and approvals; a test may record their plan traces or break a plan command. */
-function fixture({ planTrace, planOverrides, reports, afterStageSubmission, readPhaseMode = async () => undefined } = {}) {
+function fixture({ planTrace, planOverrides, reports, closed = [], afterStageSubmission, readPhaseMode = async () => undefined } = {}) {
   const events = new FakeEventStore();
   let sequence = 0;
   let tick = 0;
@@ -55,7 +56,7 @@ function fixture({ planTrace, planOverrides, reports, afterStageSubmission, read
           : structuredClone(state.submissions ?? []),
         latestResolution: state.resolutions.at(-1) === undefined ? null : { code: state.resolutions.at(-1).code } });
     }
-    return { asOfPosition: "0", truncated: false, items };
+    return { asOfPosition: "0", truncated: false, items: [...items, ...closed] };
   };
   const context = async () => ({ jira: await projectJira(), materialUpdates: [], outputFiles: [], projectPlan: await plans.read("tenant-1", "project-1") });
   /** stop_work's Task actions: cancel, then settle the cancelled Task. */
@@ -101,6 +102,93 @@ function roundOf(fixtures, stageId, ref, extra = {}) {
 /** Run plan tool, phase review and decision contracts. */
 export async function verifyContract() {
   const fixtures = new FakeProjectPlanFactory();
+
+  await assertContractCase("PM-135: phase proof uses latest delivery checks, preserves review and replays after evidence changes", async () => {
+    const criterion = "The player opens the gate";
+    const scene = "scene-mcp:v1:" + "f".repeat(64);
+    const check = { name: "creative-3d", required: true, files: ["gate.glb"], outcome: "passed", referenceId: scene };
+    const report = { taskId: "gate", attemptId: "attempt-gate", inputDigest: "input", workspaceDigest: "result",
+      files: [{ path: "gate.glb", referenceId: "file:gate", digest: "digest" }], checks: [check] };
+    const submission = { id: "delivery", submittedAt: "2026-09-28T12:00:00Z", checkRefs: [scene], evidenceRefs: ["file:gate"], workReport: report };
+    const item = { id: "gate", key: "TASK-GATE", level: "task", state: "CLOSED", latestResolution: { code: "COMPLETED" },
+      request: { requestId: "request-gate", stageId: "gate" }, executionContract: { artifactPolicy: "projectOutput",
+        acceptanceCriteria: [criterion] }, checks: [], submissions: [submission, { ...submission, id: "latest", workReport: undefined }] };
+    const phase = { id: "gate", gate: "agent", doneWhen: [] };
+    const legacy = { ...item, submissions: [{ ...submission, workReport: undefined, checkRefs: ["old"] }] };
+    assert.equal(phaseProof(phase, [], [legacy], digest), undefined);
+    assert.equal(phaseProof(phase, [], [{ ...item, submissions: [submission] }], digest).checks, 1);
+    assert.throws(() => phaseProof(phase, [], [item], digest), /lacks a current passing/u);
+    const repair = { ...item, id: "repair", key: "TASK-REPAIR", request: { stageId: "gate", requestId: "fix", fixOf: "request-gate" },
+      executionContract: { artifactPolicy: "evidenceOnly", acceptanceCriteria: [] },
+      submissions: [{ ...submission, submittedAt: "2026-09-28T12:01:00Z", workReport: { ...report, taskId: "repair" } }] };
+    assert.equal(phaseProof(phase, [], [item, repair], digest).checks, 1);
+    const stale = { ...repair, submissions: [{ ...repair.submissions[0], submittedAt: "2026-09-28T11:59:00Z" }] };
+    const sibling = { ...item, id: "sibling", key: "TASK-SIBLING" };
+    const checked = { ...item, submissions: [submission] };
+    const refused = (items, criteria = []) => assert.throws(() => phaseProof(phase, criteria, items, digest),
+      error => error.code === "PLAN_STAGE_EVIDENCE_REQUIRED");
+    refused([item, stale]);
+    refused([{ ...item, reconciliationRequired: true }, repair]);
+    refused([{ ...item, checks: [{ required: true, state: "FAILED" }] }, repair]);
+    refused([item, sibling, repair]); // A batch fix cannot silently attest to every delivery.
+    const targeted = { ...repair, submissions: [{ ...repair.submissions[0], workReport: {
+      ...repair.submissions[0].workReport, checks: [{ ...check, name: "Verified TASK-GATE and TASK-SIBLING together" }] } }] };
+    assert.equal(phaseProof(phase, [], [item, sibling, targeted], digest).checks, 1);
+    assert.equal(phaseProof(phase, [], [{ ...legacy, checks: [{ required: true, state: "PASSED" }] }], digest), undefined);
+
+    const unbound = { ...checked, submissions: [{ ...submission, workReport: { ...report,
+      checks: [{ ...check, files: [] }] } }] };
+    refused([unbound]);
+    const commit = { ...unbound, executionContract: { ...unbound.executionContract, artifactPolicy: "workspaceChanges" },
+      submissions: [{ ...submission, workReport: { ...unbound.submissions[0].workReport,
+        repositoryChanges: { mode: "commit", commitSha: "a".repeat(40) } } }] };
+    assert.equal(phaseProof(phase, [], [commit], digest).checks, 1);
+    const other = { criterion: "A different phase outcome", met: true };
+    refused([checked], [other]);
+    refused([checked], [{ ...other, note: "See TASK-GATE and TASK-MISSING." }]);
+    refused([checked], [{ ...other, note: "See TASK-GATE-BACKUP." }]);
+    const linked = [{ ...other, note: "See TASK-GATE for the checked model." }];
+    assert.equal(phaseProof(phase, linked, [checked], digest).criteria.length, 1);
+    assert.equal(phaseProof(phase, linked, [item, repair], digest).criteria.length, 1);
+    assert.equal(phaseProof(phase, [{ criterion, met: true }], [item, repair], digest).criteria.length, 1);
+    assert.equal(phaseProof({ ...phase, gate: "human" }, [{ criterion, met: false }], [item], digest), undefined);
+    const f = fixture({ closed: [item] });
+    const get = () => f.plans.read("tenant-1", "project-1");
+    await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a gate" },
+      { op: "addStage", id: "gate", title: "Gate", doneWhen: [criterion] }] });
+    await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    await f.plans.decideStage(human, { expectedVersion: 2, stageId: "phase-0", approvalId: (await get()).review.approvalId,
+      decision: "approve", idempotencyKey: "accept-gate-plan" });
+    const claim = { expectedVersion: 3, stageId: "gate", summary: "Ready", criteria: [{ criterion, met: true, note: "Opened" }] };
+    const reject = async (args = claim) => {
+      const refused = await f.call("submit_stage", args);
+      assert.equal(refused.code, "PLAN_STAGE_EVIDENCE_REQUIRED");
+      assert.match(refused.instruction, /latest Task reports/u);
+      assert.equal((await get()).review, undefined);
+    };
+    await reject(); // A positive-looking reference outside the latest report is not proof.
+    item.submissions.pop();
+    check.outcome = "failed";
+    await reject();
+    check.outcome = "passed";
+    submission.evidenceRefs = [];
+    await reject();
+    submission.evidenceRefs = ["file:gate"];
+    await reject({ ...claim, criteria: [] });
+    await reject({ ...claim, criteria: [...claim.criteria, ...claim.criteria] });
+    const receipt = await f.call("submit_stage", claim, "verified-gate");
+    assert.equal(receipt.action, "stageSubmitted");
+    const { review } = await get();
+    assert.equal(review.proof.sceneReceipts, 1);
+    assert.equal(review.proof.criteria[0].criterion, criterion);
+    assert.match(review.proof.criteria[0].digest, /^[a-f0-9]{64}$/u);
+    assert.equal(JSON.stringify(review.proof).includes("gate.glb"), false);
+    await f.plans.decideStage(human, { expectedVersion: 4, stageId: "gate", approvalId: review.approvalId,
+      decision: "approve", idempotencyKey: "accept-gate" });
+    item.submissions = [];
+    assert.deepEqual(await f.call("submit_stage", claim, "verified-gate"), receipt);
+    assert.deepEqual((await get()).stages.at(-1).completion.proof, review.proof);
+  });
 
   await assertContractCase("PM-135: preserve decision provenance and surface omitted constraints on large plans", async () => {
     const project = fixture();

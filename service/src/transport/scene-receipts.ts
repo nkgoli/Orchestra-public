@@ -1,0 +1,111 @@
+/** Bind built-in Blender job results to one live Task attempt. Raw scenes, images and prompts never enter the ledger. */
+import { createHash } from "node:crypto";
+import type { FastifyInstance } from "fastify";
+import type { TaskWorkReport } from "../domain/index.js";
+import type { McpRequestContext } from "../ports/index.js";
+
+type Receipt = { job: string; files: Map<string, string> };
+type Scene = { revision: number; review?: { digest: string; files: Map<string, string> }; exports: Map<string, Receipt> };
+type Attempt = Map<string, Scene>;
+type ProofPolicy = { required: boolean; blender: boolean; avoidBlender: boolean; avoidMcp?: boolean; providerConflict?: boolean };
+// The renderer keeps 32 drafts and 64 jobs per session. Bound retained attempts across sessions too.
+// Expired receipts can be restored from scene_status. Accepted submissions replay their stored proof.
+const servers = new WeakMap<FastifyInstance, Map<string, Attempt>>();
+const id = (value: unknown): value is string => typeof value === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(value);
+const hash = (items: unknown) => createHash("sha256").update(JSON.stringify(items)).digest("hex");
+const folder = /^output\/three-d\/[a-f0-9-]{36}\/(?:godot\/)?[a-z0-9.-]+$/u;
+const model = /\.(?:blend|glb|gltf|obj|fbx|usdz?)$/iu;
+
+function retain<T>(store: Map<string, T>, key: string, value: T, limit: number): T {
+  store.delete(key);
+  store.set(key, value);
+  if (store.size > limit) store.delete(store.keys().next().value!);
+  return value;
+}
+
+/** Observe only a successful built-in call over an authorized local Output grant. Ignore malformed replies. */
+export function recordSceneResult(server: FastifyInstance, context: McpRequestContext,
+  params: Record<string, unknown>, result: Record<string, unknown>): void {
+  const { projectId, workItemId, attemptId, runtimeSessionId, workspaceRoot } = context;
+  const first = Array.isArray(result.content) ? result.content[0] : undefined;
+  if (!projectId || !workItemId || !attemptId || !runtimeSessionId || !workspaceRoot || result.isError ||
+      first?.type !== "text" || typeof first.text !== "string") return;
+  let item;
+  try { item = JSON.parse(first.text); } catch { return; }
+  if (!id(item?.sceneId) || !Number.isSafeInteger(item.revision) || item.revision < 1) return;
+  const ledger = servers.get(server) ?? new Map<string, Attempt>();
+  servers.set(server, ledger);
+  const key = hash([projectId, workItemId, attemptId]);
+  const scenes = retain(ledger, key, ledger.get(key) ?? new Map<string, Scene>(), 128);
+  const identity = hash([runtimeSessionId, item.sceneId]);
+  const previous = scenes.get(identity);
+  if ((!previous && params.name === "scene_get") || (previous && previous.revision > item.revision)) return;
+  // scene_update and automatic refinement both supersede every older review and export.
+  const current = retain<Scene>(scenes, identity, previous && previous.revision === item.revision ? previous :
+    { revision: item.revision, exports: new Map() }, 32);
+  if (params.name !== "scene_status" || item.state !== "completed" || !id(item.jobId) ||
+      item.jobId !== (params.arguments as { jobId?: unknown } | undefined)?.jobId ||
+      !Array.isArray(item.files) || !item.files.length || item.files.length > 16) return;
+  const files = new Map<string, string>();
+  for (const file of item.files) {
+    if (typeof file?.path !== "string" || !folder.test(file.path) || !Number.isSafeInteger(file.bytes) || file.bytes < 1 ||
+        typeof file.sha256 !== "string" || !/^[0-9a-f]{64}$/u.test(file.sha256) || files.has(file.path)) return;
+    files.set(file.path, "sha256:" + file.sha256);
+  }
+  if (item.mode === "export") {
+    retain(current.exports, item.jobId, { job: item.jobId, files }, 64);
+    return;
+  }
+  const metrics = item.reviewMetrics;
+  if (item.mode !== "preview" || !Array.isArray(item.views) || ![4, 9].includes(item.views.length) ||
+      !["front", "right", "top", "authored"].every(view => item.views.includes(view)) ||
+      !Number.isSafeInteger(metrics?.triangles) || metrics.triangles < 1 || typeof metrics.clipped !== "boolean" ||
+      typeof metrics.belowGround !== "boolean" || files.size !== 1 || !item.files[0].path.endsWith("/review.png")) return;
+  // Crops and submerged subjects can be intentional. Bind observations without making aesthetic decisions.
+  current.review = { files, digest: hash([item.jobId, item.views, metrics.triangles, metrics.clipped, metrics.belowGround, ...files]) };
+}
+
+const repair = "Use the bundled 3D Creation MCP on this Task. Read scene_get and poll scene_status for the completed " +
+  "multi-view scene_preview (inspection:true) and scene_export on the same current scene and revision. " +
+  "Cite the exact unchanged export files in files and creative-3d. If the session expired, recover from the saved scene.json, " +
+  "inspect and export again. Preserve the previous files. If recovery is unavailable, report the blocker.";
+
+/** Correlate the owner's verified file digests with the exact scene revisions. No match can be inferred from prose. */
+export function bindSceneReceipt(server: FastifyInstance, projectId: string, report: TaskWorkReport, paths: readonly string[],
+  policy: ProofPolicy | undefined): { report: TaskWorkReport; gap?: string } {
+  if (!policy) return { report };
+  const key = hash([projectId, report.taskId, report.attemptId]);
+  const scenes = servers.get(server)?.get(key);
+  const managed = paths.some(path => folder.test(path));
+  if (!policy.required && !managed && !scenes?.size) return { report };
+  if (policy.providerConflict) return { report, gap: "The bundled 3D Creation MCP is not selected or available for this Task. Report the provider conflict before continuing. Do not switch providers or substitute evidence." };
+  if (policy.avoidBlender || policy.avoidMcp) return { report, gap: "This Task excludes the bundled 3D Creation MCP or Blender. Report the conflicting requirement before continuing." };
+  const exports = [...(scenes ?? [])].flatMap(([identity, scene]) => !scene.review ? [] :
+    [...scene.exports.values()].map(job => ({ ...job, identity, revision: scene.revision, review: scene.review! })));
+  const cited = new Set(report.checks.filter(check => check.name === "creative-3d").flatMap(check => check.files));
+  const checked = report.files.filter(file => paths.includes(file.path) && (cited.has(file.path) || folder.test(file.path)));
+  const selected = new Map<string, { editable: boolean; delivered: boolean }>();
+  const receipts: string[] = [];
+  for (const file of checked) {
+    const bound = exports.find(job => job.files.get(file.path) === file.digest || job.review.files.get(file.path) === file.digest);
+    if (!bound) {
+      // Extra evidence or a custom viewer may accompany an export. Neither can stand in for a model.
+      if (model.test(file.path) || folder.test(file.path)) return { report, gap: repair };
+      continue;
+    }
+    const evidence = selected.get(bound.identity) ?? { editable: false, delivered: false };
+    evidence.editable ||= file.path.endsWith("/scene.blend");
+    // A recipe or a preview sheet alone does not establish delivery of an actual export.
+    evidence.delivered ||= bound.files.has(file.path) && cited.has(file.path) && !file.path.endsWith(".json");
+    selected.set(bound.identity, evidence);
+    receipts.push(hash([key, bound.identity, bound.revision, bound.review.digest, bound.job, file.referenceId, file.digest]));
+  }
+  if (!receipts.length || [...selected.values()].some(source => !source.delivered)) return { report, gap: repair };
+  if (policy.blender && [...selected.values()].some(source => !source.editable)) {
+    return { report, gap: "Include scene.blend from the reviewed revision of each Blender scene. " + repair };
+  }
+  // The service alone assigns referenceId. The stored report round-trips on an exact replay without live jobs.
+  return { report: { ...report, checks: report.checks.map(check => check.name !== "creative-3d" ? check :
+    { ...check, referenceId: "scene-mcp:v1:" + hash([check.referenceId, receipts]) }) } };
+}

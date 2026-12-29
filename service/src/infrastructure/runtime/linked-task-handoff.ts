@@ -47,7 +47,9 @@ export function withRelevantTaskHistory(
   const git = task.executionContract?.git;
   const paths = git?.ownedPaths ?? [];
   const terms = subjects(query.slice(0, 8192));
-  if (!terms.size && !paths.length) return linked;
+  const pins = new Map((task.executionContract?.reviewedAssets ?? task.managerTask?.reviewedAssets ?? [])
+    .map(asset => [asset.assetId, asset]));
+  if (!terms.size && !paths.length && !pins.size) return linked;
   const heads = new Map<string, ManagerProjectContinuityContext["projectMemory"][number]>();
   for (const note of project.projectMemory) {
     if (note.factKind !== "jira") continue;
@@ -65,6 +67,13 @@ export function withRelevantTaskHistory(
         note.classification !== "internal" || note.epistemic !== "verified" || note.governance !== "accepted") return [];
     const prior = item.executionContract?.git;
     if (prior && (prior.repositoryId !== git?.repositoryId || prior.repositoryGeneration !== git.repositoryGeneration)) return [];
+    // Match a revision across changing Task names and ownership. A different revision
+    // or digest invalidates this automatic match even if the old title still matches.
+    const common = item.executionContract?.reviewedAssets?.filter(asset => pins.has(asset.assetId)) ?? [];
+    if (common.some(asset => {
+      const pinned = pins.get(asset.assetId)!;
+      return pinned.revision !== asset.revision || pinned.sha256 !== asset.sha256;
+    })) return [];
     const failure = completed ? undefined : recordedFailure(item, project.workActivationFailures ?? []);
     if (!completed && !failure) return [];
     const submitted = item.submissions.at(-1);
@@ -76,7 +85,7 @@ export function withRelevantTaskHistory(
     const overlap = paths.length && files.some(file => paths.some(path => ownedPathsOverlap(file, path)));
     const title = subjects(item.title);
     const label = subjects(`${completed ? submitted?.summary.slice(0, 1024) : ""} ${files.join(" ").slice(0, 1024)}`);
-    let score = links.has(item.id) ? 200 : overlap ? 100 : 0;
+    let score = links.has(item.id) ? 200 : common.length ? 150 : overlap ? 100 : 0;
     for (const word of title) if (terms.has(word)) score += 3;
     for (const word of label) if (terms.has(word)) score++;
     return score >= 2 ? [{ item, score, at: submitted?.submittedAt ?? note.freshness, failure }] : [];

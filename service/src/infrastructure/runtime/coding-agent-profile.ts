@@ -709,7 +709,7 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
           "`work` allows only assigned implementation and self-checks. Use the selected browser-automation provider for browser checks. Private READY Previews require bundled Playwright. Report its absence and never drive the embedded Preview WebView. Browser availability does not authorize publication or unrelated work.",
           // Creation tools require a local Output Task. Keep guidance out of unrelated Tasks and fetch it from the current provider.
           ...(artifactPolicy === "projectOutput" ? [
-            "For art, audio, 3D, video, lessons, documents, slides, dashboards, workflows or CAD, first discover via mcp_connections. Read mcp_tools. Use mcp_call with the active binding and revision. Never bypass a denial, cancellation or uncertain result. Inspect and test renders. For media, play the exported video or open each final image. Cite exact output/ paths in completion files.",
+            "For art, audio, 3D, video, lessons, documents, slides, dashboards, workflows or CAD, first discover via TASK TOOLS or mcp_connections. Use mcp_tools then mcp_call with binding and revision. Respect denial, cancellation or uncertain result. Inspect renders, play the exported video or open each final image. Cite exact output/ paths in completion files.",
           ] : []),
           artifactPolicy === "evidenceOnly"
             ? "This evidence-only Task may submit typed findings and references without manufacturing a workspace patch or project output."
@@ -717,7 +717,7 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
               ? executionContract?.git !== undefined
                 ? "This Git Task reports its observed committed result and the required self-check evidence. Verification, an explicit push or already-applied work may leave an unchanged tree. Populate output/ only when the objective requires a managed Preview deliverable."
                 : "This Task must leave a reviewable workspace change; it does not need to populate output/ unless its objective also requires a managed Preview deliverable."
-              : "Finish `output/` before submitting. If managed Preview is required, match the declaration to local files, publish via the typed command and test the required behavior.",
+              : "Never stage or commit output/. Output only: submit files and checks without repositoryChanges. For managed Preview publish the matching local files via the typed command and test.",
         ]
       : []),
     ...(action === "publishPreview"

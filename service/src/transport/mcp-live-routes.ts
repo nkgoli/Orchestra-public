@@ -5,6 +5,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { isMcpComponentProvider, mcpError, type McpConfiguration } from "../domain/index.js";
 import type { McpConnectionPort, McpRequestContext, McpTransportConnection, OperationalDiagnosticsPort } from "../ports/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
+import { recordSceneResult } from "./scene-receipts.js";
 
 /** Count completed built-in jobs only when a status reply carries saved files. Never record tool content. */
 function sceneCompletion(result: Record<string, unknown>): Record<string, number> {
@@ -216,6 +217,7 @@ export function registerLiveMcpRoutes(server: FastifyInstance, dependencies: {
           await checkCurrentBinding();
           return invoke(signal);
         }) : await invoke(controller.signal);
+      if (id === "bundled:3d-creation" && method === "tools/call") recordSceneResult(server, context, params, result);
       await trace("MCP_LIVE_REQUEST_COMPLETED", "succeeded", result.isError === true,
         toolStage === "liveMcp.scene_status" ? sceneCompletion(result) : {});
       const guide = typeof component === "string" ? creationGuides.get(component) : undefined;

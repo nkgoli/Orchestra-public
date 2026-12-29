@@ -142,6 +142,13 @@ export interface ManagedWorkTaskContext {
   /** Assignment-scoped projection refreshed on handoff. Does not grant access to tools or project files. */
   readonly creativeRequirements?: readonly import("../domain/index.js").CreativeRequirement[];
   readonly creativeKinds?: readonly import("../domain/index.js").CreativeKind[];
+  /** Relevant provider identities only. Every actual call still requires live authorization. */
+  readonly taskTools?: readonly {
+    readonly component: import("../domain/index.js").McpComponentId;
+    readonly provider: "builtin" | "selected" | "unavailable";
+    readonly connectionId?: string;
+    readonly revision?: number;
+  }[];
   /** Carry selected checks from a clarification without putting its text in the bridge. */
   readonly creativeFollowup?: {
     readonly motion: boolean; readonly reference: boolean; readonly integration: boolean;

@@ -64,8 +64,17 @@ export interface ProjectPlanTask {
   readonly yoursSince?: string;
 }
 
+/** Bounded service proof. The exact checks remain on the corresponding immutable Task submissions. */
+export interface ProjectPlanProof {
+  readonly tasks: number;
+  readonly checks: number;
+  readonly sceneReceipts: number;
+  readonly criteria: readonly { readonly criterion: string; readonly digest: string }[];
+}
+
 /** How a phase finished: approved by the human, or completed by the Agent under an `agent` gate. */
 export interface ProjectPlanStageCompletion {
+  readonly proof?: ProjectPlanProof;
   readonly at: string;
   readonly by: "human" | "agent";
   readonly summary: string;
@@ -106,6 +115,7 @@ export interface ProjectPlanCriterionCheck {
 
 /** A submitted phase waiting for the human's decision on its parked approval. */
 export interface ProjectPlanStageReview {
+  readonly proof?: ProjectPlanProof;
   readonly stageId: string;
   readonly summary: string;
   readonly criteria: readonly ProjectPlanCriterionCheck[];
@@ -572,6 +582,7 @@ export function assertProjectPlanStageAcceptsWork(state: ProjectPlanState, stage
 
 /** Records the Agent's review of an active phase; an `agent` gate completes it at once. ADR-359: other phases may wait for review too. */
 export function submitProjectPlanStage(state: ProjectPlanState, input: {
+  readonly proof?: ProjectPlanProof;
   readonly stageId: string;
   readonly summary: string;
   readonly criteria: readonly ProjectPlanCriterionCheck[];
@@ -596,12 +607,12 @@ export function submitProjectPlanStage(state: ProjectPlanState, input: {
   const artifacts = texts(input.artifacts, PROJECT_PLAN_LIMITS.artifacts, PROJECT_PLAN_LIMITS.artifact);
   if (stage.gate === "agent") {
     return transition("stageCompleted", state.version, completeStage(state, stage, {
-      at: input.at, by: "agent", summary, artifacts }, input.at, `${phaseName(state, stage)} completed by the Agent: ${oneLine(summary)}`, "agent"));
+      at: input.at, by: "agent", summary, artifacts, ...(input.proof ? { proof: input.proof } : {}) }, input.at, `${phaseName(state, stage)} completed by the Agent: ${oneLine(summary)}`, "agent"));
   }
   if (input.approvalId === undefined || !input.approvalId.trim()) throw new ProjectPlanError("PLAN_APPROVAL_REQUIRED");
   return transition("stageSubmitted", state.version, settle(state, { ...state, version: state.version + 1, updatedAt: input.at }, [
     ...projectPlanReviews(state),
-    { stageId: stage.id, summary, criteria, artifacts, submittedAt: input.at, submittedBy: input.actor.id, approvalId: input.approvalId },
+    { stageId: stage.id, summary, criteria, artifacts, ...(input.proof ? { proof: input.proof } : {}), submittedAt: input.at, submittedBy: input.actor.id, approvalId: input.approvalId },
   ], input.at));
 }
 
@@ -641,6 +652,7 @@ export function decideProjectPlanStage(state: ProjectPlanState, input: {
       : `${noAnswer(input.byDefault)}, so ${planning ? "Phase 0 was approved by default: the plan is accepted." : `${phaseName(state, stage)} was approved by default.`}`;
     return transition("stageApproved", state.version, completeStage(state, stage, {
       at: input.at, by: "human", summary: review.summary, artifacts: review.artifacts,
+      ...(review.proof ? { proof: review.proof } : {}),
       ...(input.headCommit === undefined ? {} : { headCommit: input.headCommit }),
       ...(input.byDefault === undefined ? {} : { byDefault: true as const }),
     }, input.at, text, "human", input.byDefault !== undefined));

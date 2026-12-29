@@ -1,5 +1,5 @@
 /** Sidecar composition root: wires durable project state, authority, execution/recovery owners, read models and authenticated loopback HTTP/SSE routes. */
-import { BUNDLED_MCP_CREATION_SERVERS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
+import { BUNDLED_MCP_CREATION_SERVERS, MCP_COMPONENTS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
 import { isDeepStrictEqual } from "node:util";
 
 import { ProjectStartupRecovery, startupTaskDiagnostic } from "./project-startup-recovery.js";
@@ -21,12 +21,13 @@ import { projectPlanOpenYouTasks, PROJECT_PLAN_AGGREGATE_TYPE, ProjectPlanError,
 import { registerProjectPlanRoutes, registerProjectDiagramRoutes } from "../../transport/index.js";
 import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply, projectDesignFocusForAgent, projectDesignFocusNote, projectDesignOutline, projectDesignReadView,
   projectPreviewFocusForAgent, projectPreviewFocusNote, PreviewSnapshotService,
-  projectDesignSummary, projectDesignTemplatesView, projectDesignThemesView, projectDesignTokensRead, projectDesignView, taskProjectDesignContext, taskCreativeContext,
+  projectDesignSummary, projectDesignTemplatesView, projectDesignThemesView, projectDesignTokensRead, projectDesignView, taskProjectDesignContext, taskCreativeContext, taskToolGuide,
   type ProjectDesignImageSource } from "../../application/index.js";
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
 import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
 import { VerifiedGameBuilds, ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
+import { ONE_SHOT_IDLE_PREFIX, oneShotIdleSource } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
@@ -350,7 +351,7 @@ import {
   workItemActivityObservation,
   type WorkItemActivityObservation,
   projectAgentWorkNarratives,
-  projectManagerRoomContext,
+  projectManagerRoomContext, projectCreativeSubjects,
   projectOpenAgentQuestions,
   projectRoomChannelId,
   projectRuntimeStreams,
@@ -1349,6 +1350,7 @@ export async function startSidecar(
   const now = (): string => new Date().toISOString();
   const chatroomAttentionDeadlines = new Map<string, ReturnType<typeof setTimeout>>();
   const managedActivationWaits = new Set<() => void>();
+  const oneShotChecks = new Map<string, ReturnType<typeof setTimeout>>();
   let closing = false;
 
   /** Fence shutdown immediately, cancel activation waits and remove pending chatroom deadline timers. */
@@ -1362,6 +1364,8 @@ export async function startSidecar(
     subagentTurnSlots.close();
     for (const timer of chatroomAttentionDeadlines.values()) clearTimeout(timer);
     chatroomAttentionDeadlines.clear();
+    for (const timer of oneShotChecks.values()) clearTimeout(timer);
+    oneShotChecks.clear();
   };
   const projectionInvalidations = createProjectionInvalidationHub();
   // ADR-276: one per-project limit for every subagent Task turn this sidecar starts or resumes.
@@ -4289,7 +4293,7 @@ export async function startSidecar(
     const { findingsSources: _previousSources, reviewDigests: _previousDigests, profileRole: _previousRole, diagrams: _previousDiagrams, designs: _previousDesigns,
       visualDirection: _previousDirection, sceneBrief: _previousScene, takenOver: _previousTakeover,
       creativeRequirements: _previousTools, creativeKinds: _previousKinds, creativeFollowup: _previousFeedback,
-      projectChecks: _previousChecks, engineering: _previousEngineering, research: _previousResearch, ...current } = task;
+      taskTools: _previousToolGuide, projectChecks: _previousChecks, engineering: _previousEngineering, research: _previousResearch, ...current } = task;
     // ADR-280: read the profile's current human-set instructions on every activation and retry.
     const project = (await loadRegistry()).projects.find(({ id }) => id === task.scope.projectId);
     const profile = resolveTeamAgent(project?.team ?? { consultants: [] }, agentId);
@@ -4353,6 +4357,16 @@ export async function startSidecar(
         findingsSources.push({ workItemId, candidateId, commitSha: candidate.commitSha });
       }
     }
+    // A pinned revision remains the same asset across renames, handovers and short replies.
+    // Rehydrate only for an assigned creative revision. Implementation references alone do
+    // not turn ordinary code maintenance into an asset-authoring Task.
+    const pins = contract?.reviewedAssets?.filter(pin => pin.purpose === "revision") ?? [];
+    const subjects = pins.length && projectContext.creativeRequirements?.length
+      ? projectCreativeSubjects(pins, (await readArtifactReviews(events, TENANT_ID, task.scope.projectId)).assets,
+        projectContext.jira.items) : [];
+    const creative = taskCreativeContext(current, projectContext.creativeRequirements ?? [], followup, subjects);
+    const tools = await taskToolGuide({ ...current, ...creative }, () =>
+      mcpSettings.load({ tenantId: TENANT_ID, subjectId: SUBJECT_ID, correlationId: task.workItemId }), MCP_COMPONENTS, followup);
     return { ...current, projectBaseline,
       ...(findingsSources.length ? { findingsSources } : {}),
       ...(citedInputs.length === 0 || current.managerTask === undefined ? {} : {
@@ -4362,7 +4376,8 @@ export async function startSidecar(
       ...(diagrams.length === 0 ? {} : { diagrams }),
       ...designContext,
       ...(mayWriteCode && engineering ? { engineering } : {}),
-      ...taskCreativeContext(current, projectContext.creativeRequirements ?? [], followup),
+      ...creative,
+      ...(tools.length ? { taskTools: tools } : {}),
       ...(mayWriteCode && projectContext.sceneBrief ? { sceneBrief: true as const } : {}),
       ...(!contract?.git || checks === undefined || checks.commands.length === 0 ? {} : { projectChecks: {
         commands: checks.commands.map(({ name, command }) => ({ name, command })), holdMerge: checks.holdMerge } }),
@@ -5591,6 +5606,7 @@ export async function startSidecar(
         },
       });
       const settled = await lifecycle.reconcile(TENANT_ID, project.id, project.team.manager.id, submittedWorkItemId);
+      if (submittedWorkItemId || settled.size) scheduleOneShotCheck(project);
       if (artifactReviews) void settlementQueue.queue(project.id, async () => {
         await syncProjectAssets(project.id);
         // Never launch a game on startup or reopen one the user stopped. A live managed
@@ -6195,6 +6211,13 @@ export async function startSidecar(
         return;
       }
       if (sourceAttention && await suppressRoutineProgressAttention(project.id, sourceAttention)) return;
+      if (input.trigger === "reconciliation" && input.sourceMessageId.startsWith(ONE_SHOT_IDLE_PREFIX) &&
+          sourceAttention?.status === "pending" && !(await idleOneShotSource(project, input.sourceMessageId))) {
+        await managerAttention.consume(input.sourceMessageId, managerAttentionAuthority(project.id, input.sourceMessageId));
+        await recordDiagnostic(options.diagnostics, { severity: "info", code: "ONE_SHOT_IDLE_WAKE_SUPPRESSED",
+          subsystem: "collaboration", stage: "managerDecision", projectId: project.id, operationId, correlationId });
+        return;
+      }
       const effectiveSource = input.trigger === "managerTurnFailure" && sourceAttention?.managerTurnFailure !== undefined
         ? await managerAttention.read({ tenantId: TENANT_ID, projectId: project.id,
           sourceId: sourceAttention.managerTurnFailure.sourceMessageId }) : sourceAttention;
@@ -7402,6 +7425,7 @@ export async function startSidecar(
         });
       }
       await consumeTurnAttention();
+      if (latestJourneyMode(channel.messages) === "oneShot") scheduleOneShotCheck(project, input.sourceMessageId);
       // Legacy Lead turns handle every observed failure in one conversation. Dual
       // sessions retire only the addressed source above: an unrelated successful
       // human reply must not drop another message or the coordinator's recovery.
@@ -8259,6 +8283,9 @@ export async function startSidecar(
         });
         if (queued === true) requeued += 1;
       }
+      // The quiet check may have expired while the selected Manager was unavailable.
+      // Saved work keeps priority. Only an idle, accepted One shot plan can qualify.
+      if (!requeued) scheduleOneShotCheck(project);
       if (requeued > 0) {
         await recordDiagnostic(options.diagnostics, {
           severity: "info",
@@ -8834,6 +8861,11 @@ export async function startSidecar(
       }
       await recoverManagerConsultantResponses(project, channel);
       subagentTurnSlots.admitQueued();
+      // No attention is created while paused. Recheck after the human resumes
+      // the Manager even if there was no queued turn to restart the quiet timer.
+      if (project.team.manager?.id === agentId && latestJourneyMode(channel?.messages ?? []) === "oneShot") {
+        scheduleOneShotCheck(project);
+      }
     });
     executionControlRuns.set(key, run);
     void run.finally(() => { if (executionControlRuns.get(key) === run) executionControlRuns.delete(key); }).catch(() => undefined);
@@ -9139,6 +9171,7 @@ export async function startSidecar(
       );
       const recoveredConsultations = await recoverProjectConsultations(project);
       timing.mark("releaseMs");
+      if (latestJourneyMode(channel?.messages ?? []) === "oneShot") scheduleOneShotCheck(project);
       await recordDiagnostic(options.diagnostics, {
         severity: "info",
         code: "PROJECT_ACTIVATION_ATTENTION_RELEASED",
@@ -10223,7 +10256,7 @@ export async function startSidecar(
   // Both the project and the decision inbox use the same untimed hint. Only read
   // pinned ledger metadata for an idle plan. Never open Task Output on these paths.
   const pendingAssetReview = async (projectId: string, page: ProjectSnapshotEventPage, jira: ProjectJiraProjection,
-    ready: boolean, getPlan: () => ReturnType<typeof projectWorkPlan>, source: ReturnType<typeof latestProjectPlan>): Promise<number> => {
+    ready: boolean, getPlan: () => ReturnType<typeof projectWorkPlan>, source: ReturnType<typeof latestProjectPlan>, requireLedger = false): Promise<number> => {
     if (!ready || jira.items.some(item => item.level === "task" && item.state !== "CLOSED" && item.state !== "CANCELLED")) return 0;
     const latest = page.events.findLast(event => event.aggregate.type === REVIEW_AGGREGATE && event.aggregate.id === projectId);
     if (!latest) return 0;
@@ -10232,7 +10265,8 @@ export async function startSidecar(
     try {
       return await cockpitReadModels.read(projectId, "assetApprovals", latest.id, async () =>
         pendingAssetCount(await readArtifactReviews(events, TENANT_ID, projectId, latest.aggregate.sequence)));
-    } catch {
+    } catch (error) {
+      if (requireLedger) throw error;
       // An unavailable review ledger must not keep the rest of the project from opening.
       void recordDiagnostic(options.diagnostics, { severity: "warning", code: "COCKPIT_ASSET_REVIEW_UNAVAILABLE",
         subsystem: "storage", stage: "cockpitProjection", projectId, outcome: "degraded" });
@@ -10249,10 +10283,71 @@ export async function startSidecar(
       projectId: project.id, actorId: SUBJECT_ID, actorKind: "human", correlationId: `correlation:human-wait:${project.id}`,
       classification: ["internal"] });
     const questions = projectOpenAgentQuestions(channel?.messages ?? [], project.team.manager?.id);
+    const journeyMode = latestJourneyMode(channel?.messages ?? []);
     const waits = projectHumanWaits({ plan, items: jira.items, questions, automaticManagerId: await automaticManagerId(project, jira.items),
-      journeyMode: latestJourneyMode(channel?.messages ?? []),
+      journeyMode,
       stateSince: new Map(Object.entries(page.workItemStateSince ?? {})) });
-    return { page, plan, jira, jiraSources, questions, waits, activeSince: projectActiveSince.get(project.id) };
+    return { page, plan, jira, jiraSources, questions, waits, journeyMode, activeSince: projectActiveSince.get(project.id) };
+  };
+  // PM-125: only inspect Orchestra-owned records once normal delivery has drained.
+  // Re-read just before the turn too, including attention recovered on startup.
+  const idleOneShotSource = async (project: RegisteredProject, queuedSource?: string): Promise<string | undefined> => {
+    const eligible = () => !closing && activatedProjects.get(project.id) === project.revision &&
+      !projectActivationFailures.has(project.id) && !managedSettlementRuns.has(project.id) &&
+      (queuedSource !== undefined || !managerTurnOwner.busy(project.id)) &&
+      managerCommunicationProjection(project.id)?.state === "ready" &&
+      !agentAttemptControls?.observeActiveAttempts(project.id).length &&
+      !options.nativeToolPermissions?.observed(TENANT_ID, project.id).length;
+    const manager = project.team.manager;
+    if (!manager || !eligible()) return;
+    const slots = subagentTurnSlots.observe(project.id);
+    if (slots.running || slots.queued.length) return;
+    const { page, plan, jira, questions, waits, journeyMode } = await readWaitState(project, readSnapshotEvents);
+    if (journeyMode !== "oneShot" || !plan?.acceptedAt || waits.length || questions.length) return;
+    const attention = projectManagerAttention(page.events);
+    const sourceId = oneShotIdleSource({ mode: journeyMode, plan, items: jira.items,
+      held: executionControl.projectedPause(project.id, page.events)(manager.id) ||
+        attention.pending.some(item => item.sourceId !== queuedSource) },
+    value => createHash("sha256").update(value, "utf8").digest("hex"));
+    if (!sourceId || (queuedSource !== undefined && queuedSource !== sourceId)) return;
+    if (await planningBudget(project.id) !== "open" ||
+        (await managerHierarchyJournal.pending({ tenantId: TENANT_ID, projectId: project.id })).length ||
+        await pendingAssetReview(project.id, page, jira, true, () => projectWorkPlan(plan, jira, manager.id), plan, true)) return;
+    return eligible() ? sourceId : undefined;
+  };
+  // Let normal request joins and human replies win. Coalesce bursts on the
+  // settlement queue, then use durable attention as the once-per-progress fence.
+  const scheduleOneShotCheck = (project: RegisteredProject, finishedSource?: string): void => {
+    if (closing || !managerTurns || !project.team.manager || activatedProjects.get(project.id) !== project.revision) return;
+    // The last event owns the quiet period, including after a team revision.
+    clearTimeout(oneShotChecks.get(project.id));
+    const timer = setTimeout(() => {
+      oneShotChecks.delete(project.id);
+      if (closing) return;
+      void settlementQueue.queue(project.id, async () => {
+        try {
+          const sourceId = await idleOneShotSource(project);
+          if (!sourceId) return;
+          if (sourceId === finishedSource) {
+            await recordDiagnostic(options.diagnostics, { severity: "warning", code: "ONE_SHOT_IDLE_NO_PROGRESS",
+              subsystem: "collaboration", stage: "managerDecision", projectId: project.id, operationId: sourceId });
+            return;
+          }
+          const result = await managerAttention.reconcilePending({ sourceId, sourceKind: "reconciliation", sessionKind: "project" },
+            managerAttentionAuthority(project.id, sourceId));
+          if (result.outcome !== "recreated") return;
+          if (!closing) queueManagerDrivenTurn?.({ projectId: project.id, sourceMessageId: sourceId, trigger: "reconciliation",
+            sessionKind: "project", content: "" });
+          await recordDiagnostic(options.diagnostics, { severity: "warning", code: "ONE_SHOT_IDLE_ATTENTION_RECORDED",
+            subsystem: "collaboration", stage: "managerDecision", projectId: project.id, operationId: sourceId });
+        } catch (error) {
+          await recordDiagnostic(options.diagnostics, { severity: "error", code: "ONE_SHOT_IDLE_CHECK_FAILED",
+            subsystem: "collaboration", stage: "managerDecision", projectId: project.id, reasonCode: safeReasonCode(error) });
+        }
+      }, "one-shot-continuity");
+    }, 2_000);
+    timer.unref?.();
+    oneShotChecks.set(project.id, timer);
   };
   const readHumanWaits = async (project: RegisteredProject, reviewsOnly = false) => {
     if (reviewsOnly) {

@@ -30,6 +30,10 @@ export function taskEngineeringGuidance(task: ManagedWorkTaskContext, context: r
       task.executionContract?.research || contract?.reviewTask?.kind === "consolidatedReview") return [];
   const rules = rulesHeld ? [] : [engineeringInstructions(task.engineering)];
   // Creative deliverables keep their assignment requirements even if optional code style advice is off.
+  if (task.taskTools?.length) rules.push(
+    "TASK TOOLS | Relevant Settings at dispatch " + JSON.stringify(task.taskTools) +
+    ". Hints only. Use mcp_tools with connectionId and component for the live schema, then mcp_call with those fields, the returned revision, name and arguments. " +
+    "On missing or changed bindings refresh mcp_connections. Never bypass a disabled tool, switch providers yourself, send private Preview to external tools or replay uncertain effects. Paid actions require explicit approval.");
   rules.push(...creativeTaskGuidance(task, context));
   if (task.engineering?.enabled === false) return rules;
   // An assignment can introduce 3D work after the original project brief.

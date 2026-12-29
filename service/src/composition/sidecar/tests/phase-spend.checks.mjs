@@ -12,13 +12,25 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 /** Verify the composed path from the Agent's measured turns to the dashboard and the phase review. */
 export async function verifyContract() {
   /** Exercise the real submission and projection routes with only the model and project work replaced. */
-  async function phaseFixture(t) {
+  async function phaseFixture(t, recordedTurns) {
     const root = await mkdtemp(join(tmpdir(), "orchestra-phase-spend-"));
     let context;
-    const runtime = await startSidecar({ dataRoot: root, diagnostics: new FakeOperationalDiagnostics(), workExecutorFactory: async input => {
+    let available = true, publishReadiness;
+    const snapshot = () => [{ runtimeKind: "codex-cli", displayName: "Codex", version: "fixture",
+      state: available ? "available" : "unavailable", reason: available ? "authenticated" : "backendUnavailable" }];
+    const setAvailable = value => { available = value; publishReadiness(snapshot()); };
+    const readiness = { snapshot, refresh: async () => snapshot(),
+      subscribe(listener) { publishReadiness = listener; return () => { publishReadiness = undefined; }; } };
+    const runtime = await startSidecar({ dataRoot: root, diagnostics: new FakeOperationalDiagnostics(),
+      ...(recordedTurns ? { codingAgentReadiness: readiness } : {}), workExecutorFactory: async input => {
       context = input;
       return {
-        managerTurns: { prepare: async () => {}, decide: async () => ({ kind: "conversation", reply: "Planned." }) },
+        managerTurns: { prepare: async () => {},
+          ...(recordedTurns ? { observeReadiness: () => ({ state: available ? "ready" : "starting", observedAt: "2026-10-20T12:00:00.000Z" }) } : {}),
+          decide: async ({ sourceMessageId, trigger }) => {
+            recordedTurns?.push({ sourceMessageId, trigger });
+            return { kind: "conversation", reply: "Planned." };
+          } },
         assign: async command => ({ agentId: command.targetAgentId, lineageId: `lineage:${command.targetAgentId}`, attemptId: `attempt:${command.workItemId}`,
           executorId: "fixture", fence: 1 }),
         execute: async ({ assignment }) => ({ ...assignment, effectiveIsolation: "fake_by_design", artifactRefs: [], logArtifactRefs: [], summary: "Fixture." }),
@@ -57,8 +69,47 @@ export async function verifyContract() {
       binding: { tenantId: "local", projectId: "spend", taskId: "manager:lead", attemptId: "manager:plan", workReceiptId: "receipt:plan" },
       raw: { inputTokens: totalTokens - 100, outputTokens: 100, cacheReadTokens: 0, costUsd, costProvenance: "providerReported" } });
 
-    return { tool, load, plan, agentTurn, headers, base };
+    return { tool, load, plan, agentTurn, headers, base, setAvailable };
   }
+
+  for (const hold of ["none", "pause", "unavailable"]) await assertContractCase(
+    "PM-125: a quiet One shot phase gets one project wake and no invented work, hold " + hold, { timeout: 30000 }, async t => {
+    const wakes = [];
+    const { tool, load, plan, headers, base, setAvailable } = await phaseFixture(t, wakes);
+    const state = await load();
+    const response = await fetch(`${base}/phase3/channels/${state.selectedChannelId}/messages`, { method: "POST", headers,
+      body: JSON.stringify({ projectId: "spend", expectedVersion: state.selectedChannelVersion, content: "Build a private game.",
+        journeyMode: "oneShot", idempotencyKey: "quiet-plan" }) });
+    assert.equal(response.status, 202, await response.text());
+    const plans = new FakeProjectPlanFactory();
+    await tool("plan_edit", { expectedVersion: 0, ops: plans.gamePlanOps() });
+    const accepted = await tool("submit_stage", { expectedVersion: (await plan()).version, ...plans.stageSubmission() });
+    assert.equal(accepted.plan.activeStageId, "mechanics");
+    const idle = () => wakes.filter(wake => wake.sourceMessageId.startsWith("one-shot-idle:"));
+    if (hold !== "none") {
+      // Let the initial message and the Phase 0 decision run. Resuming a pending
+      // message would mask the absence of an idle check after a hold.
+      for (let i = 0; wakes.length < 2 && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 25));
+      assert.equal(wakes.length, 2, JSON.stringify(wakes));
+      const control = async (action, expectedVersion) => {
+        const response = await fetch(base + "/projects/spend/agents/lead/execution-control", { method: "POST", headers,
+          body: JSON.stringify({ action, expectedVersion, idempotencyKey: action + "-quiet" }) });
+        assert.equal(response.status, 202, await response.text());
+      };
+      if (hold === "pause") await control("pause", 0);
+      else setAvailable(false);
+      await new Promise(resolve => setTimeout(resolve, 2500));
+      assert.equal(idle().length, 0, "a hold blocks the scheduled check");
+      if (hold === "pause") await control("resume", 1);
+      else setAvailable(true);
+    }
+    for (let i = 0; !idle().length && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(idle().length, 1, JSON.stringify(wakes));
+    assert.equal(idle()[0].trigger, "reconciliation");
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    assert.equal(idle().length, 1, "a reply without progress cannot perpetually restart the Manager");
+    assert.equal((await plan()).version, accepted.plan.version);
+  });
 
   await assertContractCase("PM-104/UI-157: the saved mode controls submission and an existing review continues on a switch to One shot", { timeout: 30000 }, async t => {
     const { tool, load, plan, headers, base } = await phaseFixture(t);

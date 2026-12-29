@@ -7,9 +7,10 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { nativeRuntimeHookSources, stagedCommandBridge } from "../service/scripts/stage-native-runtime-hooks.mjs";
 import { validateRuntimePackManifest } from "../service/scripts/runtime-pack-format.mjs";
 
 export const CASES = Object.freeze(["fresh", "import", "git"]);
@@ -239,8 +240,18 @@ export async function developmentRuntime(serviceRoot, expectedDigest) {
   const sourceFiles = await fileSnapshot(sourceRoot);
   const stagedFiles = await fileSnapshot(await realDirectory(join(runtimeRoot, "orchestra-runtime-host")));
   if (Object.keys(sourceFiles).length > 128 || Object.keys(stagedFiles).length > 128) fail("PROJECT_GIT_E2E_DEVELOPMENT_RUNTIME_HOST_LIMIT");
-  assert.deepEqual(stagedFiles, sourceFiles, "Development runtime host must match the exact selected checkout source");
-  const hostPaths = Object.keys(sourceFiles).filter((path) => sourceFiles[path] !== "directory").map((path) => `orchestra-runtime-host/${path}`);
+  // Match the actual package layout. The maintained native hooks become siblings
+  // of a generated bridge. Keep the raw snapshot too so later edits invalidate selection.
+  const expected = { ...sourceFiles };
+  if (Object.hasOwn(sourceFiles, "managed-command-process.js")) {
+    expected["managed-command-process.js"] = sha256(stagedCommandBridge);
+    for (const file of nativeRuntimeHookSources(canonicalServiceRoot)) {
+      await realDirectory(dirname(file));
+      expected[basename(file)] = sha256(await boundedRead(file));
+    }
+  }
+  assert.deepEqual(stagedFiles, expected, "Development runtime host must match the exact selected checkout source");
+  const hostPaths = Object.keys(expected).filter((path) => expected[path] !== "directory").map((path) => `orchestra-runtime-host/${path}`);
   assert.ok(hostPaths.includes("orchestra-runtime-host/index.js") && hostPaths.includes("orchestra-runtime-host/public-commentary.js"));
   assert.deepEqual(manifest.files.filter(({ path }) => path.startsWith("orchestra-runtime-host/")).map(({ path }) => path).sort(), hostPaths.sort(), "Manifest must bind the complete host directory");
   const checkedFiles = {};

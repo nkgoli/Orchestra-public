@@ -56,6 +56,32 @@ See [Contributing](CONTRIBUTING.md) for the repository layout and the rules of t
 
 Settings that use the Windows credential store and integrations that control native windows need the desktop build for an end-to-end check. Use generated test data in fixtures. Enter provider secrets through the app’s secure prompt.
 
+## Check One shot delivery
+
+The quick gates exercise the evidence grader with local fixtures. To test real handoffs, use a Windows Development installation with the current runtime pack and a signed-in provider. Build the service first. Live runs consume provider credits, can download tools and do real work in fresh local projects. A separate service uses a temporary data directory under `service/.live-evidence`. The benchmark leaves those projects there for investigation. It does not send the contents of existing projects to the provider.
+
+```powershell
+npm.cmd run build --workspace @orchestra/service
+$env:LIVE_PROVIDER_TESTS = "1"
+try {
+  npm.cmd run benchmark:harness -- --live --provider codex --cases quiz,dog,aquarium,koi
+} finally {
+  Remove-Item Env:LIVE_PROVIDER_TESTS
+}
+```
+
+Each case starts with one brief. The runner waits for the current project to settle before sending another brief. It never answers questions or changes approval settings. It requests software rendering where supported. A case has a 40-minute observation budget plus up to 20 minutes for recorded permission waits. Overlapping waits count once. The runner also stops above 48 dispatches. If work is still active when the budget expires, the runner stops the test service and exits. Run the remaining cases separately.
+
+Inspect the per-case JSON for time to first Task, first delivery, elapsed time and missing evidence. The timing breakdown sums provider turns, including waits for permission. Concurrent turns can overlap. Quiet time means no observed activity. `delivery-verified` requires a settled plan, passing checks and a tested page whose bytes match the saved delivery. A Blender case also needs a service-recorded 3D receipt and verified editable source. These checks cannot establish that the experience works as intended. Play through the quiz, collect all three treats and restart, toggle the tank light and feed the koi. Record interaction results separately.
+
+To check a sample from an existing project without starting a provider turn, leave the desktop service running and use its local CLI through the replay script.
+
+```powershell
+node app/src-tauri/scripts/replay-harness-history.mjs --read-only --project "Example project"
+```
+
+Replay builds a synthetic phase claim from each sampled Task and checks that removing evidence invalidates it. It never submits a phase or changes the project.
+
 ## Measure Task and Manager performance
 
 Use the same saved project for both builds. To keep a baseline before making changes, compile the service into a separate, ignored directory. Use only trusted local builds.
