@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { playtest } from "../integrations/acp/browser-runtime/launchers/playtest.mjs";
 import { BrowserCheckEvidenceKeeper } from "../service/dist/infrastructure/runtime/browser-check-evidence.js";
 import { creativeReviewGap, visualPixelGap } from "../service/dist/application/creative-task.js";
 import { parseTaskWorkReportInput, bindTaskWorkReport } from "../service/dist/domain/task-work-report.js";
@@ -111,6 +112,34 @@ try {
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+  // Independent Chromium replay must observe a real control, not a running clock or passive scene.
+  const replay = (html, widths = [1040]) => playtest(browser, { widths, entry: "index.html",
+    files: [["index.html", Buffer.from("<!doctype html>" + html).toString("base64")]] });
+  const working = await replay(`<style>button{width:220px;height:64px;font-size:24px}</style>
+    <button onclick="this.innerText='Lights on';this.style.background='gold'">Turn on the lights</button>`, [1040, 390]);
+  assert.deepEqual(working.map(row => [row.width, row.status]), [[1040, "state"], [390, "state"]]);
+  const [board] = await replay(`<div tabindex="0" role="group" aria-label="Tap to move" style="width:300px;height:300px"
+    onpointerdown="if(event.offsetX<60)this.innerText='Collected the first gem'">
+    <div aria-label="Gem 1" style="width:48px;height:48px;background:blue;pointer-events:none"></div></div>`, [390]);
+  assert.equal(board.status, "state");
+  const [delayed] = await replay(`<button onclick="setTimeout(()=>{this.innerText='Goal reached';this.style.background='gold'},1000)">Walk</button>`);
+  assert.equal(delayed.status, "state");
+  const [timer] = await replay(`<button>Start</button><h1>00:01</h1><script>setTimeout(()=>document.querySelector("h1").innerText="00:02",1550)</script>`);
+  assert.equal(timer.status, "unconfirmed");
+  const [inert] = await replay(`<button>Start game</button><div style="width:1200px">Lorem ipsum</div>
+    <script>setInterval(()=>document.body.style.background=document.body.style.background==='red'?'green':'red',100)</script>`);
+  assert.equal(inert.status, "unconfirmed");
+  assert.ok(inert.issues.includes("placeholder-copy") && inert.issues.includes("horizontal-overflow"));
+  const [blank] = await replay("<canvas></canvas>");
+  assert.ok(blank.issues.includes("blank-screen"));
+  const [flat] = await replay('<canvas style="background:#226699"></canvas>');
+  assert.ok(flat.issues.includes("flat-scene"));
+  const [missing] = await replay('<img src="missing.png" width="64" height="64"><button>Start</button>');
+  assert.equal(missing.status, "missing");
+  assert.ok(missing.issues.includes("broken-image"));
+  const [blocked] = await replay(`<button onclick="location.href='https://unavailable.invalid/'">Start</button>`);
+  assert.equal(blocked.status, "external");
+  await assert.rejects(replay("test", [1920]), /INVALID_TRIAL/u);
   console.log("Visual browser probe and Task evidence passed at phone and desktop widths, before and after repair.");
 } finally {
   await browser.close();

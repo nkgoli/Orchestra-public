@@ -188,22 +188,37 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
   const humanSession = role === "manager" && sessionKind === "human";
   const pendingToolCalls = new Map();
   // The descriptor array is populated in place if initial discovery was unavailable.
+  const commandsEnabled = () => !humanSession && mcpServers.some(({ name }) => name === COMMANDS_SERVER_NAME);
   const managedEnabled = (server) => (role === "consultant" ||
     (!CREATION_SERVERS.has(server) && role === "manager" && !humanSession)) &&
     MANAGED_SERVERS.has(server) && mcpServers.some(({ name }) => name === server);
   /** Recognize an eligible session only while the managed descriptor is present. */
   const managedCall = (value) => {
     if (!isRecord(value) || value.type !== "tool_call" || !optionalText(value.toolCallId) || !isRecord(value.rawInput)) return undefined;
+    // Codex sends the command bridge's exact identity on tool_call, then only its ID on approval.
+    // Never infer a command grant from shell text or a completion/update event.
+    if (value.rawInput.server === COMMANDS_SERVER_NAME && commandsEnabled() && value.kind === "execute" &&
+        value.tag === "tool_call" && ["pending", "in_progress"].includes(value.status) &&
+        value.name === undefined && !hasAdditionalPermissions(value) && COMMANDS_TOOL_NAMES.has(value.rawInput.tool) &&
+        value.title === `mcp.commands.${value.rawInput.tool}`) {
+      return { toolCallId: value.toolCallId, server: COMMANDS_SERVER_NAME, toolName: value.rawInput.tool };
+    }
     const identity = managedToolIdentity(optionalText(value.title), value.rawInput);
     return identity === undefined || !managedEnabled(identity.server) ? undefined : { toolCallId: value.toolCallId, ...identity };
   };
   return {
     /** Remember an admitted call within its session; only explicit progress becomes public text. */
     observe(value, sessionId) {
+      const scopedSessionId = optionalText(sessionId);
+      // A command may finish without ever asking. A late approval must not reuse it.
+      if (scopedSessionId && value?.type === "tool_call" && optionalText(value.toolCallId) &&
+          (value.tag === "tool_call" || ["completed", "failed", "cancelled"].includes(value.status))) {
+        const key = trackedCallKey(scopedSessionId, value.toolCallId);
+        if (pendingToolCalls.get(key)?.server === COMMANDS_SERVER_NAME) pendingToolCalls.delete(key);
+      }
       const tool = normalizeOrchestraToolEvent(value, role) ?? managedCall(value);
       if (!tool) return undefined;
       if (humanSession && !HUMAN_TOOL_NAMES.has(tool.toolName)) return undefined;
-      const scopedSessionId = optionalText(sessionId);
       if (scopedSessionId) {
         remember(
           pendingToolCalls,
@@ -226,8 +241,10 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
         : undefined;
       // The authenticated command server already owns execution and scope for
       // writable Tasks, including Muse hosts that cannot start native shells.
-      if (!humanSession && mcpServers.some(({ name }) => name === COMMANDS_SERVER_NAME) &&
-          commandBridgeToolName(toolCall, rawInput)) return { outcome: "allow_once" };
+      if (commandsEnabled() && commandBridgeToolName(toolCall, rawInput)) {
+        if (request.sessionId && toolCall.toolCallId) pendingToolCalls.delete(trackedCallKey(request.sessionId, toolCall.toolCallId));
+        return { outcome: "allow_once" };
+      }
       const orchestraTool = rawInput && orchestraToolName(title, rawInput, role);
       if (orchestraTool) {
         if (humanSession && !HUMAN_TOOL_NAMES.has(orchestraTool)) return { outcome: "reject_once" };
@@ -261,6 +278,11 @@ export function createPublicCommentaryController({ role, sessionKind, mcpServers
       const tracked = await consumeTrackedCall(pendingToolCalls,
         trackedCallKey(sessionId, toolCallId), context.signal, partialIdentity);
       if (!tracked || (MANAGED_SERVERS.has(tracked.server) && !managedEnabled(tracked.server))) return undefined;
+      // Only a stripped MCP approval can use a command correlation. Any supplied identity
+      // or native payload must stand on its own, and the descriptor must still be live.
+      if (tracked.server === COMMANDS_SERVER_NAME && (!commandsEnabled() || toolCall.kind !== "execute" ||
+          toolCall.name !== undefined || toolCall._meta?.claudeCode?.toolName !== undefined ||
+          toolCall.title !== undefined || toolCall.rawInput !== undefined || toolCall.locations !== undefined)) return undefined;
       if (humanSession && (tracked.server !== SERVER_NAME || !HUMAN_TOOL_NAMES.has(tracked.toolName))) return { outcome: "reject_once" };
       return { outcome: "allow_once" };
     },

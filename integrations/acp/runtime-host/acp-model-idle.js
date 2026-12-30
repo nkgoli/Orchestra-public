@@ -11,7 +11,9 @@ export function portableModelIdleApplies(agent) {
 export class AcpModelIdle {
   #turns = new Map();
   /** `toolOpenMs` and `toolExpired` (ADR-373) bound how long one tool call may stay open; without them a tool waits as before. */
-  constructor({ timeoutMs, expired, toolOpenMs, toolExpired, modelClock = {}, ...clock }) { Object.assign(this, { timeoutMs, expired, toolOpenMs, toolExpired, modelClock, clock }); }
+  constructor({ timeoutMs, startupMs = timeoutMs, expired, toolOpenMs, toolExpired, modelClock = {}, ...clock }) {
+    Object.assign(this, { timeoutMs, startupMs, expired, toolOpenMs, toolExpired, modelClock, clock });
+  }
   observe(frame) {
     const key = JSON.stringify([frame.sessionKey, frame.requestId]);
     if (frame.kind === "turn.result" || frame.kind === "turn.failure") {
@@ -19,13 +21,25 @@ export class AcpModelIdle {
     }
     const event = frame.event;
     let turn = this.#turns.get(key);
-    if (event?.type === "status" && event.tag === "prompt_started" && !turn) {
+    // A native adapter can stall before it acknowledges the prompt. Start only
+    // on admission to the active slot, never while queued behind another turn.
+    const promptStarted = event?.type === "status" && event.tag === "prompt_started";
+    if (!turn && (promptStarted || (event?.type === "status" && event.tag === "turn_started"))) {
       const identity = { sessionKey: frame.sessionKey, requestId: frame.requestId };
-      const deadline = new ActivityDeadline({ ...this.clock, ...this.modelClock, timeoutMs: this.timeoutMs,
+      const deadline = new ActivityDeadline({ ...this.clock, ...this.modelClock, timeoutMs: promptStarted ? this.timeoutMs : this.startupMs,
         code: "MODEL_IDLE_TIMEOUT", expired: () => this.expired(identity) });
-      turn = { identity, deadline, tools: new Set(), toolDeadlines: new Map(), settled: new Set(), compacting: event.phase === "compact" };
+      turn = { identity, deadline, tools: new Set(), toolDeadlines: new Map(), settled: new Set(), promptStarted, compacting: event.phase === "compact" };
       this.#turns.set(key, turn);
       if (turn.compacting) deadline.pause();
+    } else if (turn && promptStarted && !turn.promptStarted) {
+      // Give the model its full quiet reasoning interval once, even after a
+      // slow startup. Repeated status frames are not evidence of progress.
+      turn.promptStarted = true;
+      turn.deadline.timeoutMs = this.timeoutMs;
+      if (event.phase === "compact") {
+        turn.compacting = true;
+        turn.deadline.pause();
+      } else if (!turn.compacting && turn.tools.size === 0) turn.deadline.progress();
     }
     if (!turn) return;
     if (event?.type === "status" && event.tag === "compaction_started") {
@@ -36,7 +50,7 @@ export class AcpModelIdle {
       if (turn.tools.size === 0) turn.deadline.progress();
     }
     if (event?.type === "tool_call" && typeof event.toolCallId === "string") {
-      if (["completed", "failed"].includes(event.status)) {
+      if (["completed", "failed", "error", "cancelled"].includes(event.status)) {
         turn.settled.add(event.toolCallId);
         turn.toolDeadlines.get(event.toolCallId)?.dispose();
         turn.toolDeadlines.delete(event.toolCallId);

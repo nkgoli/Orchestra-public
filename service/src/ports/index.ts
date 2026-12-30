@@ -98,6 +98,7 @@ export type {
 } from "./project-lead.js";
 export type {
   DependencyOutput,
+  DependencyOutputSource,
   ManagedWorkAssignment,
   ManagedWorkExecutionResult,
   ManagedWorkExecutorPort,

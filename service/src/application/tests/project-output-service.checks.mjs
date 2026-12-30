@@ -89,7 +89,34 @@ export async function verifyContract() {
     }
   });
 
-  await assertContractCase("Only a unique hard dependency on the same private project can supply implicit Output", () => {
+  await assertContractCase("One shot combines all eligible direct producers, and a single hold revokes the whole handoff", () => {
+    const f = outputDependency();
+    const other = structuredClone(f.producer);
+    other.id = "task:second";
+    const submission = other.submissions[0];
+    submission.id = "submission:" + digest("other");
+    submission.workReport.taskId = other.id;
+    submission.artifactRefs = ["artifact:project-output-revision:" + digest("second seal")];
+    const file = submission.workReport.files[2];
+    file.path = "output/second/scene.json";
+    submission.workReport.checks[0].files[2] = file.path;
+    f.tasks.unshift(other);
+    f.consumer.links.push({ ...f.consumer.links[0], targetId: other.id });
+    const expected = { sources: [f.expected, { workItemId: other.id, submissionId: submission.id,
+      revision: digest("second seal"), files: submission.workReport.files.map(file => ({ path: file.path.slice(7), digest: file.digest })) }] };
+    assert.deepEqual(f.resolve(), expected);
+    f.tasks.reverse();
+    assert.deepEqual(f.resolve(), expected);
+    f.manual.add(other.id);
+    assert.equal(f.resolve(), undefined);
+    f.manual.clear();
+    submission.evidenceRefs = [];
+    assert.equal(f.resolve(), undefined);
+    f.consumer.links[1].hard = false;
+    assert.deepEqual(f.resolve(), f.expected);
+  });
+
+  await assertContractCase("Only hard dependencies on the same private project can supply implicit Output", () => {
     for (const [label, alter] of [
       ["Guided", f => { f.ledger.mode = "guided"; }],
       ["wrong tenant", f => { f.producer.tenantId = "elsewhere"; }],
@@ -100,15 +127,7 @@ export async function verifyContract() {
       ["explicit pins", f => { f.consumer.executionContract.reviewedAssets = [{ assetId: f.asset.id, revision: 1 }]; }],
       ["publication", f => { f.consumer.executionContract.git.targetRef = "refs/heads/main"; }],
       ["remote", f => { f.consumer.executionContract.remoteExecution = {}; }],
-      ["ambiguous producers", f => {
-        const other = structuredClone(f.producer);
-        other.id = "task:second";
-        other.submissions[0].id = "submission:" + digest("other");
-        other.submissions[0].workReport.taskId = other.id;
-        other.submissions[0].artifactRefs = ["artifact:project-output-revision:" + digest("second seal")];
-        f.tasks.push(other);
-        f.consumer.links.push({ ...f.consumer.links[0], targetId: other.id });
-      }],
+      ["missing producer", f => { f.consumer.links.push({ ...f.consumer.links[0], targetId: "task:missing" }); }],
     ]) {
       const fixture = outputDependency();
       alter(fixture);

@@ -8,7 +8,7 @@ Agents fail in ordinary ways. A provider rate-limits a request, a model goes sil
 | --- | --- | --- |
 | A Task is queued behind another Task that exhausted a provider account | If the provider supplied a usable reset time, queued work can start after the reset. The Task that actually exhausted the quota follows the [usage limit rules](#when-a-task-reaches-a-usage-limit). | Waiting uses no retries or execution slots. |
 | A Task fails to start because of a known temporary problem, before the agent runs | Orchestra tries the start again | **Task start attempts** (3) |
-| The Agent's turn stops: rate limit, silent model or lost connection | The Agent continues in a new turn that starts from the current state and the recorded receipts. The stopped turn is never replayed. | **Automatic retries of a stopped Agent turn** (3) |
+| The Agent's turn stops: rate limit, silent model, repeated polling of unchanged work or lost connection | The Agent continues in a new turn that starts from the current state and the recorded receipts. The stopped turn is never replayed. | **Automatic retries of a stopped Agent turn** (3) |
 | The Agent makes a decision Orchestra can't accept, such as a malformed command | The Agent receives the exact reason and corrects it | **Corrections of an invalid Agent decision** (3) |
 | The service restarts while work is running | Work whose state is known resumes. If an outcome is uncertain, Orchestra reports that and doesn't repeat it. | — |
 

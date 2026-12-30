@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 import { BrowserCheckEvidenceKeeper } from "../../../dist/infrastructure/runtime/browser-check-evidence.js";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 import { deliverTerminalNotification } from "../../../../integrations/acp/managed-runtime/terminal-notification.mjs";
 import { acceptedTerminalReceipt } from "../../../../integrations/acp/runtime-host/terminal-receipt.js";
 import { captureSelectedWorkspaceEvidence } from "../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
+import { ConsultantTaskService, WorkItemService } from "../../../dist/application/index.js";
+import { FakeEventStore } from "../../../../testkit/src/index.mjs";
 import { buildHttpServer, registerAgentBridgeRoutes, registerMcpAgentRoutes } from "../../../dist/transport/index.js";
 
 // A small true-color Chromium-style PNG. Only the chosen columns can change.
@@ -38,6 +40,110 @@ function frame(start, end, alpha = false, hidden = 0) {
 
 /** Verify repair and delivery of a checked creative submission. */
 export async function verifyContract() {
+  await assertContractCase("PM-125: a simulated owner repairs rejected checks from service receipts on the same running Task", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-check-repair-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "output"));
+    const digest = bytes => createHash("sha256").update(bytes).digest("hex");
+    const tenantId = "tenant:local", projectId = "project:repair", taskId = "task:repair", attemptId = "attempt:repair";
+    const agentId = "agent:owner", owner = { kind: "agent", id: agentId, agentAttemptId: attemptId };
+    const authority = { tenantId, projectId, workspaceId: "workspace:repair", classification: ["internal"],
+      aclSnapshotId: "acl:1", retentionPolicyId: "retention:1", actor: { kind: "agent", id: "agent:lead" },
+      correlationId: "journey:1", permissions: ["workItem:write", "workItem:assign"] };
+    let serial = 0;
+    const ids = { nextId: () => "event:" + ++serial };
+    const workItems = new WorkItemService({ events: new FakeEventStore(), eventIds: ids,
+      clock: { now: () => "2026-08-05T00:00:00.000Z" },
+      relationshipAuthorizer: { authorize: async () => ({ status: "authorized", targetTenantId: tenantId,
+        targetProjectId: projectId, activeHardEdges: [] }) } });
+    const tasks = new ConsultantTaskService({ workItems, digest, uuid: () => "unused",
+      projectJira: async () => ({ asOfPosition: "0", truncated: false, items: [] }) });
+    const executionContract = { action: "work", artifactPolicy: "projectOutput", acceptanceCriteria: ["The sprite matches its reference."],
+      evidenceRequirements: ["Check the saved PNG."], stopCondition: "Submit after checks pass." };
+    const brief = "Draw a pixel art sprite.";
+    const step = (method, expectedVersion, fields = {}) => workItems[method]({ workItemId: taskId, expectedVersion,
+      idempotencyKey: "repair:" + method, idempotencyFingerprint: "repair:" + method + ":1", ...fields }, authority);
+    await step("create", 0, { input: { id: taskId, key: "TASK-REPAIR", kind: "implementation", priority: "P1", executionContract,
+      titleRef: "title:Sprite", descriptionRef: brief, readyPolicyVersionId: "ready:1", donePolicyVersionId: "done:1", originRef: "manager:1",
+      planTask: { planVersionId: "plan:1", planVersionOrdinal: 1, planVersionHash: "sha256:plan:1", taskKey: "TASK-REPAIR", taskId,
+        taskHash: "sha256:repair", templateVersion: "manager-jira-v1", requirementSetId: "requirements:1",
+        requirementSetVersionId: "requirements:1:v1", requirementSetOrdinal: 1, requirementSetContentHash: "sha256:requirements:1:v1",
+        requirementKeys: ["REQ-1"], acceptanceCriterionKeys: ["AC-1"] } } });
+    await step("ready", 1);
+    await step("assign", 2, { targetOwner: owner, responsibilityAssignmentId: "responsibility:1" });
+    const { requestedState: started } = await step("start", 3, { assignmentGeneration: 1 });
+    const packet = { agentId, attemptId, executorId: "executor:fixture", task: { workItemId: taskId,
+      workItemVersion: started.version, assignmentGeneration: started.assignmentGeneration, scope: { tenantId, projectId, journeyId: "journey:1" },
+      outcomeRef: brief, executionContract } };
+    const deliveries = [], terminal = [], reasons = [];
+    const server = await buildHttpServer({
+      authenticator: { authenticate: async () => ({ status: "authenticated", subject: { tenantId, subjectId: attemptId, method: "agentAttempt" } }) },
+      requestIds: ids, correlationIds: ids,
+      registerRoutes(instance) {
+        registerAgentBridgeRoutes(instance, {
+          executionTask: () => packet, workingSetSession: () => ({ packet, workspaceRoot: root }),
+          update: async (subject, update) => ({ kind: update.kind, attemptId: subject, eventRef: ids.nextId() }),
+        }, undefined, tasks, {
+          prepareSubmission: async input => { deliveries.push(input); return { revision: "a".repeat(64) }; },
+        }, undefined, { snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths), digest });
+      },
+    });
+    t.after(() => server.close());
+    const notify = fields => deliverTerminalNotification("completion", { summary: "Sprite check", ...fields }, {
+      base: "http://127.0.0.1", token: "fixture", previewEvidencePath: join(root, "unused.jsonl"),
+      fetchImpl: async (url, options) => {
+        const { statusCode, body } = await server.inject({ method: "POST", url: url.pathname, headers: options.headers, payload: options.body });
+        const receipt = acceptedTerminalReceipt(url.pathname, options.method, Buffer.from(options.body), statusCode, Buffer.from(body));
+        if (receipt) terminal.push(receipt);
+        return new Response(body, { status: statusCode });
+      },
+    });
+    // This deterministic owner gets only the original brief and each notification's reply.
+    // Run the failed check against actual saved bytes before claiming it passed.
+    const file = "output/sprite.png", target = frame(1, 3);
+    const art = { name: "creative-art", required: true, outcome: "passed", files: [file], details: "Checked the exported PNG at native scale." };
+    const inspect = async () => {
+      const matches = (await readFile(join(root, file))).equals(target);
+      return { files: [file], checks: [art, { name: "reference-bytes", required: true, files: [file],
+        outcome: matches ? "passed" : "failed", details: matches ? "Exact sprite bytes match." : "Sprite pixels differ." }] };
+    };
+    let receipt = await notify({});
+    while (receipt.outcome === "needsWork") {
+      assert.equal(receipt.kind, "progress");
+      assert.ok(reasons.length < 3, "stop if a repair repeats");
+      assert.deepEqual([deliveries, terminal], [[], []]);
+      const active = await tasks.validate(packet);
+      assert.equal(active.lifecycle, "IN_PROGRESS");
+      assert.equal(active.assignmentGeneration, started.assignmentGeneration);
+      reasons.push(receipt.reasonCode);
+      if (receipt.reasonCode === "CREATIVE_CHECKS_INCOMPLETE") {
+        assert.match(receipt.guidance, /creative-art/u);
+        receipt = await notify({ files: [file], checks: [art] });
+      } else if (receipt.reasonCode === "TASK_CHECK_EVIDENCE_MISSING") {
+        assert.match(receipt.guidance, /output\/sprite\.png.*creative-art/u);
+        await writeFile(join(root, file), frame(0, 0));
+        receipt = await notify(await inspect());
+      } else {
+        assert.equal(receipt.reasonCode, "TASK_CHECKS_INCOMPLETE");
+        assert.match(receipt.guidance, /same Task.*rerun failed and affected checks.*resubmit/u);
+        assert.match(receipt.guidance, /reference-bytes.*failed/u);
+        assert.equal(active.submissions.length, 1);
+        assert.equal(active.submissions[0].workReport.checks[1].outcome, "failed");
+        await assert.rejects(tasks.validate({ ...packet, attemptId: "attempt:other" }), /BINDING_STALE/u);
+        await writeFile(join(root, file), target);
+        receipt = await notify(await inspect());
+      }
+    }
+    assert.deepEqual(reasons, ["CREATIVE_CHECKS_INCOMPLETE", "TASK_CHECK_EVIDENCE_MISSING", "TASK_CHECKS_INCOMPLETE"]);
+    assert.deepEqual(terminal, [{ kind: "submission", attemptId }]);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].reportedFiles[0].digest, "sha256:" + digest(target));
+    const closed = await tasks.settleSubmission(packet);
+    assert.equal(closed.lifecycle, "CLOSED");
+    assert.deepEqual(closed.submissions.map(item => item.workReport.checks[1].outcome), ["failed", "passed"]);
+    assert.ok(closed.submissions.every(item => item.workReport.taskId === taskId && item.workReport.attemptId === attemptId));
+  });
+
   await assertContractCase("FR-TOOL-004: creative checks return repair guidance before Output and only the corrected report ends the turn", async t => {
     const fixture = await mkdtemp(join(tmpdir(), "orchestra-creative-completion-"));
     t.after(() => rm(fixture, { recursive: true, force: true }));
@@ -226,6 +332,13 @@ export async function verifyContract() {
     assert.equal(missingSource.outcome, "needsWork");
     assert.match(missingSource.guidance, /verify the editable \.blend file/u);
     assert.deepEqual([effects, terminal], [[], []]);
+    await send({ ...preview, revision: 3, jobId: "00000000-0000-4000-8000-000000000006",
+      reviewMetrics: { ...preview.reviewMetrics, quality: { composition: 80, materials: 24, proportions: 66, lighting: 92 } } });
+    const flagged = await copied([copy, path, model]);
+    assert.equal(flagged.outcome, "needsWork");
+    assert.match(flagged.guidance, /materials, proportions/u);
+    assert.deepEqual([effects, terminal], [[], []]);
+    sceneReport.checks[0].details += " Matte materials and exaggerated proportions match the toy boat reference.";
     const result = await copied([copy, path, model]);
     assert.equal(result.kind, "submission", JSON.stringify(result));
     const verified = effects[1][1].workReport;

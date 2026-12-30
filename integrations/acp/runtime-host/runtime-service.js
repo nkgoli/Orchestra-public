@@ -199,7 +199,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
   const shellDeadlines = new ShellCommandDeadlines({ ...deadlineClock, expired: shellDeadlineExpired });
   // ADR-373: every agent outside OpenCode's provider proxy gets the silence watchdog and the open-tool-call ceiling.
   const portableModelIdle = portableModelIdleApplies(config.environment.ORCHESTRA_ACP_AGENT)
-    ? new AcpModelIdle({ ...deadlineClock, modelClock: modelDeadlineClock, timeoutMs: limits.modelIdleMs,
+    ? new AcpModelIdle({ ...deadlineClock, modelClock: modelDeadlineClock, startupMs: limits.runtimeStartMs, timeoutMs: limits.modelIdleMs,
       expired: identity => quarantineTurn(identity, "MODEL_IDLE_TIMEOUT"),
       toolOpenMs: limits.toolOpenMs, toolExpired: call => quarantineTurn(call, SHELL_TOOL_TIMEOUT) }) : undefined;
   let input = "";

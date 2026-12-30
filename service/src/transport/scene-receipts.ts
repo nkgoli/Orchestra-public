@@ -5,7 +5,7 @@ import type { TaskWorkReport } from "../domain/index.js";
 import type { McpRequestContext } from "../ports/index.js";
 
 type Receipt = { job: string; files: Map<string, string> };
-type Scene = { revision: number; review?: { digest: string; files: Map<string, string> }; exports: Map<string, Receipt> };
+type Scene = { revision: number; review?: { digest: string; files: Map<string, string>; flags: string[] }; exports: Map<string, Receipt> };
 type Attempt = Map<string, Scene>;
 type ProofPolicy = { required: boolean; blender: boolean; avoidBlender: boolean; avoidMcp?: boolean; providerConflict?: boolean };
 // The renderer keeps 32 drafts and 64 jobs per session. Bound retained attempts across sessions too.
@@ -62,8 +62,15 @@ export function recordSceneResult(server: FastifyInstance, context: McpRequestCo
       !["front", "right", "top", "authored"].every(view => item.views.includes(view)) ||
       !Number.isSafeInteger(metrics?.triangles) || metrics.triangles < 1 || typeof metrics.clipped !== "boolean" ||
       typeof metrics.belowGround !== "boolean" || files.size !== 1 || !item.files[0].path.endsWith("/review.png")) return;
-  // Crops and submerged subjects can be intentional. Bind observations without making aesthetic decisions.
-  current.review = { files, digest: hash([item.jobId, item.views, metrics.triangles, metrics.clipped, metrics.belowGround, ...files]) };
+  // Use the renderer's measured scores, never arbitrary engine advice. A low score calls for inspection,
+  // not a mandate to abandon a stylized, intentionally cropped or submerged subject.
+  const flags: string[] = [];
+  if (metrics.clipped) flags.push("framing");
+  for (const [name, floor] of Object.entries({ composition: 70, lighting: 75, materials: 60, proportions: 80 })) {
+    const score = metrics.quality?.[name];
+    if (Number.isFinite(score) && score >= 0 && score < floor) flags.push(name);
+  }
+  current.review = { files, flags, digest: hash([item.jobId, item.views, metrics.triangles, metrics.clipped, metrics.belowGround, flags, ...files]) };
 }
 
 const repair = "Use the bundled 3D Creation MCP on this Task. Read scene_get and poll scene_status for the completed " +
@@ -93,6 +100,7 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
     .map(file => [file.digest, file]));
   const selected = new Map<string, { editable: boolean; delivered: boolean }>();
   const receipts: string[] = [];
+  const flags = new Set<string>();
   for (const file of checked) {
     const bound = exports.find(job => job.files.get(file.path) === file.digest || job.review.files.get(file.path) === file.digest);
     if (!bound) {
@@ -108,6 +116,7 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
         gap: "No matching current review and export for " + JSON.stringify(file.path) + ". " + repair };
       continue;
     }
+    for (const flag of bound.review.flags) flags.add(flag);
     const evidence = selected.get(bound.identity) ?? { editable: false, delivered: false };
     evidence.editable ||= file.path.endsWith("/scene.blend");
     // A recipe or a preview sheet alone does not establish delivery of an actual export.
@@ -118,6 +127,13 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
   if (!receipts.length || [...selected.values()].some(source => !source.delivered)) return { report, gap: repair };
   if (policy.blender && [...selected.values()].some(source => !source.editable)) {
     return { report, gap: "Include scene.blend from the reviewed revision of each Blender scene. " + repair };
+  }
+  if (flags.size) {
+    const notes = report.checks.filter(check => check.name === "creative-3d").map(check => check.details).join(" ");
+    const missing = [...flags].filter(flag => !notes.toLowerCase().includes(flag));
+    if (missing.length) return { report, gap: "The Blender review flagged " + missing.join(", ") +
+      ". Compare the subject with the brief in the review sheet and at intended size. Check anatomy, silhouette, depth and surface detail. " +
+      "Fix unintended problems and recheck the same scene, or explain each intentional choice by name in creative-3d details. Keep valid exports." };
   }
   // The service alone assigns referenceId. The stored report round-trips on an exact replay without live jobs.
   return { report: { ...report, checks: report.checks.map(check => check.name !== "creative-3d" ? check :

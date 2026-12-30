@@ -202,6 +202,56 @@ test("P10SLEEPAWAREIDLE-01: awake model clocks do not relax open-tool or compact
   watcher.dispose(); compaction.dispose(); assert.equal(clock.pendingCount, 0);
 });
 
+test("active native dispatch is bounded before acknowledgement, without charging queue or model time", () => {
+  const clock = fakeDeadlineClock(), failed = [];
+  const watcher = new AcpModelIdle({ ...clock, startupMs: 30, timeoutMs: 100, expired: id => failed.push(id.requestId) });
+  const send = (requestId, tag) => watcher.observe({ kind: "turn.event", sessionKey: "s", requestId, event: { type: "status", tag } });
+  send("later", "turn_queued");
+  clock.advance(1_000);
+  send("stuck", "turn_started");
+  clock.advance(29);
+  send("stuck", "turn_started");
+  assert.deepEqual(failed, []);
+  clock.advance(1);
+  assert.deepEqual(failed, ["stuck"]);
+  send("later", "turn_started");
+  clock.advance(29);
+  send("later", "prompt_started");
+  clock.advance(99);
+  send("later", "prompt_started");
+  assert.deepEqual(failed, ["stuck"]);
+  clock.advance(1);
+  assert.deepEqual(failed, ["stuck", "later"]);
+  watcher.dispose();
+  assert.equal(clock.pendingCount, 0);
+});
+
+test("a permission wait protects startup, and a terminal tool error releases its clock", () => {
+  const clock = fakeDeadlineClock(), failed = [];
+  const watcher = new AcpModelIdle({ ...clock, startupMs: 30, timeoutMs: 100, toolOpenMs: 1_000,
+    expired: () => failed.push("model"), toolExpired: () => failed.push("tool") });
+  const send = event => watcher.observe({ kind: "turn.event", sessionKey: "s", requestId: "one", event });
+  const tool = (toolCallId, status) => send({ type: "tool_call", toolCallId, status });
+  send({ type: "status", tag: "turn_started" });
+  tool("permission:p", "pending");
+  clock.advance(200);
+  send({ type: "status", tag: "prompt_started" });
+  clock.advance(200);
+  tool("work", "in_progress");
+  tool("permission:p", "completed");
+  clock.advance(200);
+  tool("other", "pending");
+  tool("work", "error");
+  clock.advance(200);
+  tool("other", "cancelled");
+  clock.advance(99);
+  assert.deepEqual(failed, []);
+  clock.advance(1_000);
+  assert.deepEqual(failed, ["model"]);
+  watcher.dispose();
+  assert.equal(clock.pendingCount, 0);
+});
+
 test("Claude/Codex ACP tool waits pause model inactivity, and duplicate tool updates cannot rearm it", () => {
   // FR-RUNTIME-008/ADR-335: the production default tolerates quiet reasoning
   // past the old two-minute cutoff, then stops exactly at ten minutes.

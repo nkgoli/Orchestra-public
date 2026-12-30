@@ -79,7 +79,7 @@ export const ADJUSTABLE_LIMITS = {
     "How long a shell command of an OpenCode agent (OpenRouter, Ollama, NVIDIA or custom API) may run when it sets no timeout of its own.",
     "seconds", "seconds", 120, 10, 600, "nextRuntimeStart"),
   runtimeStartSeconds: settings("time", "Agent runtime start timeout",
-    "How long Orchestra waits for an agent runtime to start.", "seconds", "seconds", 90, 15, 900),
+    "How long Orchestra waits for a runtime to start or a native agent to acknowledge an active prompt. Queued prompts do not count.", "seconds", "seconds", 90, 15, 900),
   gitOperationSeconds: settings("time", "Git operation timeout",
     "How long one Git command on the project may run.", "seconds", "seconds", 60, 10, 1800),
   previewSessionHours: settings("time", "Longest Preview session",
@@ -126,7 +126,7 @@ export const ADJUSTABLE_LIMITS = {
 
   // ---- limits.json: recovery
   reportRepairAttempts: file("recovery", "Final report repairs", "Times a subagent is asked to repair a missing or malformed final report.", "count", "repairs", 2, 0, 6),
-  repeatedReadsBeforeWarning: file("recovery", "Repeated reads before a stop", "Consecutive identical reads that stop a turn. A change in the reported result restarts the count.", "count", "reads", 6, 2, 50),
+  repeatedReadsBeforeWarning: file("recovery", "Repeated reads before a stop", "Identical reads or complete rounds of two or three status checks that stop a turn. Changing results restart the count.", "count", "reads", 6, 2, 50),
   overflowCompactionAttempts: file("recovery", "Context overflow compactions", "Compaction and continuation attempts within one OpenCode turn after its context overflows; zero disables recovery.", "count", "attempts", 1, 0, 3),
   customRequestRetries: file("recovery", "Unidentified custom API request retries", "Extra tries of a custom API model request rejected with an unidentified HTTP 400 before any response is delivered. Uses the same model and conversation; zero disables recovery.", "count", "retries", 2, 0, 6),
   // ---- limits.json: time

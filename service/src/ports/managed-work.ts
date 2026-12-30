@@ -197,7 +197,9 @@ export interface ManagedWorkManagerResponse {
 }
 
 /** The application resolves these coordinates from a hard dependency, never from model text. */
-export interface DependencyOutput {
+export type DependencyOutput = DependencyOutputSource | { readonly sources: readonly DependencyOutputSource[] };
+
+export interface DependencyOutputSource {
   readonly workItemId: string;
   readonly submissionId: string;
   readonly revision: string;

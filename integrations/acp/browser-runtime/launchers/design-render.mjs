@@ -10,6 +10,7 @@
  * running Preview) is drawn and mapped the same way, scripts on and every request to another origin refused.
  */
 
+import { playtest } from "./playtest.mjs";
 import { scrubEnvironment } from "./playwright.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -33,15 +34,23 @@ const BROWSER_ARGUMENTS = [
 /** Read the shots, draw each and write one line per shot. */
 export async function main() {
   const stateRoot = path.resolve(requiredArgument(2));
-  const overrides = developmentOverrides(process.argv.slice(3));
+  const trial = process.argv[3] === "--playtest";
+  const overrides = developmentOverrides(process.argv.slice(trial ? 4 : 3));
   const runtimeRoot = path.resolve(import.meta.dirname, "..", "..");
-  const request = parseRequest(await readStdin());
+  const request = trial ? JSON.parse(await readStdin(34 * 1024 * 1024)) : parseRequest(await readStdin());
   const executablePath = overrides.executablePath ?? installedBrowser(runtimeRoot);
   const playwrightRoot = overrides.playwrightCore ?? path.join(runtimeRoot, "node_modules", "playwright-core");
   scrubEnvironment(stateRoot, runtimeRoot);
   const { chromium } = createRequire(path.join(playwrightRoot, "package.json"))("playwright-core");
-  const browser = await chromium.launch({ executablePath, headless: true, args: BROWSER_ARGUMENTS });
+  const browser = await chromium.launch({ executablePath, headless: true, ...(trial ? {
+    chromiumSandbox: true, args: [...BROWSER_ARGUMENTS, "--disable-gpu", "--use-angle=swiftshader",
+      "--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+  } : { args: BROWSER_ARGUMENTS }) });
   try {
+    if (trial) {
+      process.stdout.write(JSON.stringify(await playtest(browser, request)) + "\n");
+      return;
+    }
     const origin = new URL(request.shots[0].url).origin;
     const context = await browser.newContext({
       deviceScaleFactor: 1, colorScheme: "light", reducedMotion: "reduce", serviceWorkers: "block", acceptDownloads: false,
@@ -354,12 +363,12 @@ function parseRequest(text) {
 }
 
 /** Standard input, bounded. */
-async function readStdin() {
+async function readStdin(limit = MAX_REQUEST_BYTES) {
   const chunks = [];
   let length = 0;
   for await (const chunk of process.stdin) {
     length += chunk.length;
-    if (length > MAX_REQUEST_BYTES) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
+    if (length > limit) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");

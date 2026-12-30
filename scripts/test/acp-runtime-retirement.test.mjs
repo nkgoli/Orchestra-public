@@ -1,11 +1,13 @@
 /** FR-RUNTIME-008/009: the host, not startup heuristics, decides whether a retained ACP turn is idle. */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { RuntimeServiceState } from "../../integrations/acp/runtime-host/runtime-service-state.js";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { startRuntimeService } from "../../integrations/acp/runtime-host/runtime-service.js";
 
 test("orphan cleanup requires controller exit, lease expiry and a finished turn, and resets on reattach", () => {
@@ -105,6 +107,107 @@ test("a detached idle host retires after losing its controller without a shutdow
   }
   assert.fail("Host listener did not close after controller exit");
 });
+
+test("Windows lease loss releases only the idle adapter's file lock and preserves its saved edits",
+  { skip: process.platform !== "win32", timeout: 30_000 }, async t => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const root = await mkdtemp(join(await realpath(tmpdir()), "orchestra-acp-lock-"));
+    const hosts = [];
+    t.after(async () => {
+      await Promise.all(hosts.map(host => host.stop()));
+      assert.equal(dirname(await realpath(root)), await realpath(tmpdir()));
+      await rm(root, { recursive: true, force: true });
+    });
+
+    // Each real adapter child owns its own Windows SQLite file lock. Save an
+    // edit before taking the lock so interruption cannot pass by recreating it.
+    const entry = join(root, "adapter.mjs");
+    await writeFile(entry, `import { DatabaseSync } from "node:sqlite";
+      import { createInterface } from "node:readline";
+      const db = new DatabaseSync(process.env.FIXTURE_FILE);
+      db.exec("CREATE TABLE edits(saved TEXT); INSERT INTO edits VALUES ('keep my changes'); BEGIN EXCLUSIVE");
+      createInterface({ input: process.stdin }).on("line", line => {
+        const { id } = JSON.parse(line);
+        process.stdout.write(JSON.stringify({ protocolVersion: "orchestra.acp-runtime-host.v1",
+          kind: "response", id, ok: true, result: { pid: process.pid, status: "accepted" } }) + "\\n");
+      });`);
+    const file = id => join(root, id + ".db");
+    const endpoints = [];
+    for (const projectId of ["idle", "active"]) {
+      const binding = { tenantId: "local", projectId, attemptId: projectId };
+      const host = await startRuntimeService({ binding, instanceId: projectId, configurationDigest: "digest",
+        token: "fixture", descriptorPath: join(root, projectId + ".json"), executable: process.execPath,
+        runtimeEntry: entry, cwd: root, environment: { FIXTURE_FILE: file(projectId) } });
+      hosts.push(host);
+      endpoints.push({ baseUrl: host.baseUrl, binding });
+    }
+
+    // The controller acquires both leases, starts one turn and exits without
+    // detaching. Neither the test nor the controller signals an adapter.
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", `
+      const pids = [];
+      for (const {baseUrl, binding} of JSON.parse(process.argv[1])) {
+        const post = async (path, body, lease) => {
+          const response = await fetch(baseUrl + "/runtime/v1/" + path, { method: "POST",
+            headers: { Authorization: "Bearer fixture", "Content-Type": "application/json",
+              ...(lease ? { "x-orchestra-runtime-lease": lease } : {}) }, body: JSON.stringify(body) });
+          if (!response.ok) throw Error("Fixture request failed " + response.status);
+          return response.json();
+        };
+        const { lease } = await post("attach", { binding, configurationDigest: "digest",
+          controllerId: "fixture", controllerPid: process.pid });
+        const { result } = await post("request", { method: binding.projectId === "active" ? "turn.start" : "health",
+          params: { sessionKey: "manager", requestId: "work", text: "fixture" } }, lease);
+        pids.push(result.pid);
+      }
+      console.log(JSON.stringify(pids));`, JSON.stringify(endpoints)], { cwd: root, env: {}, windowsHide: true, timeout: 10_000 });
+    const [idlePid, activePid] = JSON.parse(stdout);
+    const readSaved = id => {
+      const db = new DatabaseSync(file(id), { readOnly: true });
+      try { return db.prepare("SELECT saved FROM edits").get().saved; }
+      finally { db.close(); }
+    };
+    for (const id of ["idle", "active"]) assert.throws(() => readSaved(id), { errcode: 5 }); // SQLITE_BUSY
+    assert.equal(hosts[1].state.status().state, "working");
+    for (const host of hosts) {
+      host.state.now = () => Date.now() + 16_000;
+      assert.equal(host.state.orphaned(), true);
+    }
+    // Only accelerate lease expiry. Let the actual heartbeat decide whom to stop.
+    const active = hosts[1].state;
+    const inspected = Promise.withResolvers();
+    const canRetire = active.canRetire.bind(active);
+    active.canRetire = () => {
+      const decision = canRetire();
+      inspected.resolve(decision);
+      return decision;
+    };
+    assert.equal(await inspected.promise, false, "the active host also ran its heartbeat");
+    const deadline = performance.now() + 6_000;
+    let closed = false;
+    while (!closed && performance.now() < deadline) {
+      try {
+        const probe = await fetch(hosts[0].baseUrl, { signal: AbortSignal.timeout(1000) });
+        await probe.body?.cancel();
+      } catch (error) {
+        if (error.cause?.code === "ECONNREFUSED") closed = true;
+        else if (!["UND_ERR_SOCKET", "ECONNRESET"].includes(error.cause?.code)) throw error;
+      }
+      if (!closed) await delay(100);
+    }
+    assert.ok(closed, "the idle listener closed");
+    assert.throws(() => process.kill(idlePid, 0), { code: "ESRCH" });
+    assert.equal(readSaved("idle"), "keep my changes");
+    assert.equal(process.kill(activePid, 0), true);
+    assert.throws(() => readSaved("active"), { errcode: 5 });
+    const response = await fetch(hosts[1].baseUrl + "/runtime/v1/attach", {
+      method: "POST", headers: { Authorization: "Bearer fixture", "Content-Type": "application/json" },
+      body: JSON.stringify({ binding: endpoints[1].binding, configurationDigest: "digest",
+        controllerId: "replacement", controllerPid: process.pid }), signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status.state, "working");
+  });
 
 test("a retired release refuses cleanup while a standalone Manager turn is active", async t => {
   const root = await mkdtemp(join(tmpdir(), "orchestra-acp-retire-contract-"));

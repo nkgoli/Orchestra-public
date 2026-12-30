@@ -4,6 +4,7 @@ import test from "node:test";
 import { acceptedTerminalReceipt, terminalRequestIdentity } from "../../integrations/acp/runtime-host/terminal-receipt.js";
 import { RepeatedToolGuard, MAX_REPEATED_READS } from "../../integrations/acp/runtime-host/repeated-tool-guard.js";
 import { ProviderConsumptionGuard, MAX_EXECUTION_PROVIDER_REQUESTS } from "../../integrations/acp/runtime-host/provider-consumption-guard.js";
+import { normalizedFailureCode, turnFailureRetryable } from "../../integrations/acp/runtime-host/turn-result.js";
 
 const request = kind => Buffer.from(JSON.stringify({ kind, summary: "private report" }));
 const receipt = (kind, outcome) => Buffer.from(JSON.stringify({ kind, eventRef: "event-1",
@@ -65,6 +66,51 @@ test("polling a changing result stays live, then an unchanged result stops at th
   for (let i = 0; i <= 10; i++) assert.equal(call(i, i), false);
   assert.equal(call(11, 10), false);
   assert.equal(call(12, 10), true);
+});
+
+test("stop alternating status polls at the configured number of identical rounds", () => {
+  for (const width of [2, 3]) {
+    const guard = new RepeatedToolGuard(3);
+    for (let index = 0; index < width * 3 + 2; index++) {
+      const id = String(index);
+      guard.observe({ type: "tool_call", toolCallId: id, toolName: "mcp__orchestra__get_work",
+        kind: "other", rawInput: { task: index % width }, status: "pending" });
+      assert.equal(guard.observe({ type: "tool_call", toolCallId: id, status: "completed",
+        rawOutput: { status: "waiting" } }), index === width * 3 - 1);
+    }
+  }
+  const error = { code: "REPETITIVE_TOOL_LOOP" };
+  assert.equal(normalizedFailureCode(error), error.code);
+  assert.equal(turnFailureRetryable(error, error.code), false, "no transport replay");
+});
+
+test("changing or unreported results and unrelated reads never prove a multi-read loop", () => {
+  for (const mode of ["change", "toggle", "hidden", "ordinary"]) {
+    const guard = new RepeatedToolGuard(2);
+    for (let i = 0; i < 16; i++) {
+      assert.equal(guard.observe({ type: "tool_call", toolCallId: String(i), status: "completed", kind: "read",
+        toolName: mode === "ordinary" ? "read_file" : "get_work", rawInput: { task: mode === "toggle" ? 1 : i % 2 },
+        rawOutput: mode === "hidden" ? undefined : { progress: mode === "change" ? i : i % 2 } }), false, mode);
+    }
+  }
+});
+
+test("identical polls cannot interrupt concurrent tools or pending approvals", () => {
+  const guard = new RepeatedToolGuard(2);
+  const poll = id => guard.observe({ type: "tool_call", toolCallId: String(id), status: "completed",
+    toolName: "get_work", rawInput: { task: "one" }, rawOutput: { ready: false } });
+  guard.observe({ type: "tool_call", toolCallId: "build", kind: "execute", status: "pending" });
+  for (let i = 0; i < 4; i++) assert.equal(poll(i), false);
+  guard.observe({ type: "tool_call", toolCallId: "build", status: "completed" });
+  guard.permission("p1", true);
+  guard.permission("p2", true);
+  guard.permission("p1", false);
+  for (let i = 4; i < 8; i++) assert.equal(poll(i), false);
+  guard.permission("p2", false);
+  guard.observe({ type: "tool_call", toolCallId: "other", kind: "execute", status: "pending" });
+  guard.observe({ type: "tool_call", toolCallId: "other", status: "cancelled" });
+  assert.equal(poll(8), false);
+  assert.equal(poll(9), true);
 });
 
 test("a changed file at the same path, a failed read and a missing result break the run", () => {

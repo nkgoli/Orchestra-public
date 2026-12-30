@@ -2887,6 +2887,17 @@ export async function verifyContract() {
     assert.equal(invalidResult.status, "rejected");
     assert.equal(invalidResult.code, "PROJECT_OUTPUT_SEAL_INVALID");
     assert.equal(invalidSeal.actionCalls.length, 0);
+    for (const code of ["PROJECT_OUTPUT_DEPENDENCY_CONFLICT", "PROJECT_OUTPUT_DEPENDENCY_CHANGED"]) {
+      const handoff = fixture({}, code, undefined, true);
+      const plan = await handoff.delegate([assignment("handoff", "lead")]);
+      const task = await handoff.workItems.read(plan.taskIds[0], workAuthority);
+      const result = await handoff.service().command(authority, turn, "retry_work", { requestId: "handoff-retry",
+        arguments: { workItemId: task.id, expectedVersion: task.version, reason: "Resume the private build" } });
+      assert.equal(result.status, "rejected");
+      assert.equal(result.code, code);
+      assert.match(result.instruction, code.endsWith("CONFLICT") ? /compare the submitted paths/iu : /asset reviews/iu);
+      assert.equal(handoff.actionCalls.length, 0);
+    }
     // P10RESTARTRECOVERY-01: quiescing the previous writer can refuse on its retained MCP
     // receipts. That is a definite, replayable rejection, never an unknown accepted command.
     for (const refusal of ["ACP_RUNTIME_MCP_OUTCOME_UNCERTAIN", "ACP_PROCESS_STOP_UNCONFIRMED"]) {

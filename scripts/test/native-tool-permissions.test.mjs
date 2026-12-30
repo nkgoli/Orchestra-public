@@ -221,6 +221,47 @@ test("FR-TOOL-001: the configured command bridge stays available beside native a
   } finally { stop(); }
 });
 
+test("FR-TOOL-001: Codex's ID-only MCP approval reaches the exact live Task command bridge once", async () => {
+  const servers = [{ name: "commands" }];
+  const bridge = createPublicCommentaryController({ role: "consultant", mcpServers: servers });
+  const permission = createAcpPermissionHandler({ publicCommentary: bridge, workspaceAccess: "readWrite",
+    checkWorkspace: async () => {}, toolPermissions: { request: async () => ({ decision: "deny" }) } });
+  const event = (tool, overrides = {}) => ({ type: "tool_call", tag: "tool_call", kind: "execute",
+    title: "mcp.commands." + tool, status: "in_progress", toolCallId: tool,
+    rawInput: { server: "commands", tool, arguments: { command: "npm test" } }, ...overrides });
+  const request = (toolCallId, fields, sessionId = "task") => ({ sessionId, inferredKind: "execute", raw: {
+    toolCall: { toolCallId, kind: "execute", status: "pending", ...fields },
+    _meta: { is_mcp_tool_approval: true }, options: [{ kind: "allow_once" }, { kind: "reject_once" }],
+  } });
+  const allow = { outcome: "allow_once" }, reject = { outcome: "reject_once" };
+  for (const tool of ["exec_command", "poll_command", "command_log", "kill_command"]) {
+    const pending = permission(request(tool));
+    bridge.observe(event(tool), "task");
+    assert.deepEqual(await pending, allow, "an out-of-order exact call is recognized");
+  }
+  assert.deepEqual(await permission(request("exec_command")), reject, "cannot replay a prior grant");
+  const observe = overrides => bridge.observe(event("exec_command", overrides), "task");
+  observe();
+  assert.deepEqual(await permission(request("exec_command", {}, "other")), reject, "session must match");
+  assert.deepEqual(await permission(request("exec_command", { name: "PowerShell", rawInput: { command: "npm test" } })), reject);
+  assert.deepEqual(await permission(request("exec_command", { rawInput: { additionalPermissions: {} } })), reject);
+  const native = request("exec_command");
+  delete native.raw._meta;
+  assert.deepEqual(await permission(native), reject, "only MCP approvals can correlate");
+  assert.deepEqual(await permission(request("exec_command")), allow);
+  for (const invalid of [{ tag: "tool_call_update" }, { status: "completed" }, { title: "mcp.other.exec_command" },
+    { rawInput: { server: "foreign", tool: "exec_command" } }, { rawInput: { server: "commands", tool: "other" } }]) {
+    observe(invalid);
+    assert.deepEqual(await permission(request("exec_command")), reject);
+  }
+  observe();
+  bridge.observe({ type: "tool_call", tag: "tool_call_update", toolCallId: "exec_command", status: "completed" }, "task");
+  assert.deepEqual(await permission(request("exec_command")), reject, "a completed command cannot grant late approval");
+  observe();
+  servers.length = 0;
+  assert.deepEqual(await permission(request("exec_command")), reject, "descriptor must still be configured");
+});
+
 test("NFR-SEC-001: Deny cannot select a persistent provider rejection", async () => {
   const control = createNativeToolPermissions({ timeoutMs: 60_000 });
   const stop = control.begin("native-session", new AbortController().signal);

@@ -2,7 +2,7 @@
 export { taskToolGuide } from "./task-tool-guide.js";
 export { boundedRepair, missingCheckEvidence, failedCheckRepair } from "./verification-repair.js";
 export { type CompareBrowserFrames } from "./visual-verification.js";
-export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, visualPixelGap, sceneEvidencePolicy } from "./creative-task.js";
+export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, visualPixelGap, checkSubmittedBrowser, type PlaySubmittedBrowser, sceneEvidencePolicy } from "./creative-task.js";
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";
 export { taskWorkspacePreparationTiming, WORKSPACE_PREPARATION_STAGES } from "./task-workspace-preparation-timing.js";
 export { CandidateMergeService, CANDIDATE_MERGE_EVENT_SCHEMA, CANDIDATE_MERGE_AGGREGATE_TYPE } from "./candidate-merge.js";
@@ -494,7 +494,7 @@ export { ManagedTaskLifecycleService, TaskResultMergeBlockedError, TaskDependenc
 export { TaskRestartService, TaskRestartError, moveWaitingTasks, projectResetNote, TASK_RESTART_STOP_POLLS, TASK_RESTART_STOP_POLL_MS, type TaskRestart, type TaskRestartResult, type ProjectResetResult } from "./task-restart-service.js";
 export { dependencyStartGit, dependencyCandidateId, TaskDependencyGitError } from "./task-dependency-base.js";
 export { ManagedTaskActivationService } from "./managed-task-activation-service.js";
-export { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS, MANAGER_TASK_STOP_CONDITION, managerToolFailure, managerToolText, isManagerMcpRead, assertManagerSessionCommand } from "./manager-mcp-commands.js";
+export { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS, MANAGER_TASK_STOP_CONDITION, dependencyOutputGuidance, managerToolFailure, managerToolText, isManagerMcpRead, assertManagerSessionCommand } from "./manager-mcp-commands.js";
 export { isTaskRepairPreflightRejection } from "./manager-mcp-controller.js";
 export { prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "./task-reporting.js";
 export { ProjectReadContextBridgeService, type ProjectReadContextAuthority } from "./project-read-context-bridge-service.js";

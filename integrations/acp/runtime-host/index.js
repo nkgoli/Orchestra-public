@@ -633,7 +633,9 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
     }
     const timeoutMs = Number.isSafeInteger(params.timeoutMs) && params.timeoutMs > 0
       ? params.timeoutMs : positiveInteger(process.env.ORCHESTRA_ACP_TURN_TIMEOUT_MS, 180_000);
+    const repeatedTools = new RepeatedToolGuard(limits.repeatedReads);
     endPermissionTurn = toolPermissions?.begin(handle.backendSessionId, signal, (id, waiting, commandCallId) => {
+      repeatedTools.permission(id, waiting);
       if (process.env.ORCHESTRA_ACP_INDEPENDENT_SERVICE === "1") {
         send({ protocolVersion: PROTOCOL_VERSION, kind: "turn.activity", sessionKey, requestId,
           activity: { type: "tool_call", toolCallId: `permission:${id}`, status: waiting ? "pending" : "completed",
@@ -647,7 +649,6 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
       enabled: Object.hasOwn(OPEN_CODE_PROVIDERS, agent), limits: runtimeLimits(), contextUsage: session.contextUsage,
       onTurnStarted: turn => { nativeCompletion = turn.result; nativeTurns.set(sessionKey, turn); } });
     const publicCommentaryToolCalls = new Set();
-    const repeatedTools = new RepeatedToolGuard(limits.repeatedReads);
     // Each tool call's title as it started, so a failed update without one still names its tool.
     const toolTitles = new Map();
     const shellTimeouts = new Map();

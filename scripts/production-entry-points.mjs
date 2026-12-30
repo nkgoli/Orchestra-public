@@ -45,6 +45,7 @@ export const PRODUCTION_ENTRY_POINTS = Object.freeze([
   moduleGraph("service/src/composition/remote-chat/bridge-main.ts", "Explicit remote-chat:bridge command attaches the local execution host (ADR-345)", "sidecar"),
 
   moduleGraph("scripts/remote-chat-local-smoke.mjs", "Opt-in source remote main-chat qualification over actual local HTTP (ADR-345)"),
+  moduleGraph("scripts/check-improvements.mjs", "Development improvement tracker and evidence link validation"),
   moduleGraph("scripts/verify.mjs", "Root local pre-merge verify command (ADR-257)"),
   moduleGraph("scripts/benchmark-continuity.mjs", "Read-only Task, memory and Manager replay benchmark (NFR-PERF-001)"),
   moduleGraph("scripts/benchmark-chat.mjs", "Isolated Chromium chat latency benchmark (NFR-PERF-001)"),

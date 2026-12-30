@@ -134,7 +134,7 @@ export function normalizedFailureCode(error) {
   if (["PROVIDER_QUOTA_EXHAUSTED", "PROVIDER_REFUSED", "TURN_TIMEOUT", "AUTHENTICATION_REQUIRED", "PERMISSION_DENIED"].includes(error.code)) return error.code;
   // These explicit protocol causes take precedence over words in provider prose.
   if (error.code === "SHELL_TOOL_TIMEOUT") return "SHELL_TOOL_TIMEOUT";
-  if (["MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED"].includes(error.code)) return error.code;
+  if (["MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "COMPACTION_FAILED", "REPETITIVE_TOOL_LOOP"].includes(error.code)) return error.code;
   if (error.detailCode === "ContextOverflowError" || error.code === "CONTEXT_WINDOW_EXCEEDED") return "CONTEXT_WINDOW_EXCEEDED";
   if (error.code === "CANCELLED" || error.code === "ACP_RUNTIME_PROVIDER_ABORTED") return "CANCELLED";
   if (error.code === "TURN_LIMIT_EXCEEDED" || /\bTURN_LIMIT_EXCEEDED\b/u.test(error.message ?? "")) return "TURN_LIMIT_EXCEEDED";

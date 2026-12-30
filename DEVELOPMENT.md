@@ -1,5 +1,7 @@
 # Development setup
 
+See the [improvement tracker](docs/IMPROVEMENTS.md) for the remaining acceptance checks. Run `npm run improvements` to print them and check the evidence links.
+
 ## Windows prerequisites
 
 Use x64 Windows 11 or x64 Windows 10 version 2004 or later. To install everything below and build in one step, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1` from your clone. It builds the checkout as it is. Add `-PlanOnly` to see what it would install. See [Install with one command](docs/get-started/install.md#install-with-one-command).
@@ -101,9 +103,15 @@ Each case starts with one brief. The runner waits for the current project to set
 
 On normal shutdown the service asks its idle runtimes to exit. After a crash, a runtime can shut itself down when its controller process is gone, the lease has expired and all work has drained. A slow controller or a missed heartbeat alone cannot end a turn. The benchmark checks the stopped records for its own runtimes before grading.
 
-In each case report, `bottlenecks` splits quiet time into observed provider waits and unclassified time. Provider time is already included in quiet time. A missing provider duration means the runtime could not measure it. Timeout counts come from explicit failure records.
+In each case report, `playtestProofs` counts delivered pages with a service-observed control response. Check the requested feature sequence separately before reporting a playthrough as successful. The `bottlenecks` field splits quiet time into observed provider waits and unclassified time. Provider time is already included in quiet time. A missing provider duration means the runtime could not measure it. Timeout counts come from explicit failure records.
 
-A local One shot implementation Task with projectOutput can start from the owner-cited files of one completed, directly required Output Task when no Output is selected. The service verifies the seal and file digests, preserves relative paths and checks asset eligibility again before execution and sealing. This leaves project selection and approvals unchanged. Explicit inputs, existing checkout work and retained retries take precedence. Multiple independent outputs require an explicit choice.
+A local One shot implementation Task with projectOutput can inherit files from multiple completed Output Tasks linked as hard dependencies. Every contributing Task must be eligible. Orchestra verifies the seals and owner-cited file digests, preserves relative paths and checks asset eligibility again before execution and sealing. Identical files share a path. Conflicting bytes, casing or file and directory collisions require a decision. Explicitly selected Output, existing work and retained retries take precedence. Project selection and asset approvals remain unchanged.
+
+Saved project permissions apply only to matching calls. New requests still follow the configured approval wait. The runtime start timer also bounds native prompt acknowledgment once a prompt reaches the front of its queue. A finished tool error returns to the model silence timer. Repeated unchanged cycles of two or three status reads count toward the same stop as consecutive identical reads. Recovery checks outstanding work and receipts before allowing a continuation.
+
+For interactive static browser deliveries, the bundled browser can independently replay a submitted page offline. The page and its runtime assets must be in the submitted files, with matching digests. The trial uses up to 24 MiB of submitted files in a disposable browser with no access to the user's session. It compares a sample taken during idle time with the result of a click or tap, using desktop and phone widths for responsive work. Only a witnessed change at every tested width earns a `playtest:v1:` reference. This samples a control. The owner still verifies the full interaction and motion against the brief. Missing resources, server-dependent apps, external browser providers and inconclusive interactions receive no automatic proof.
+
+The visual review flags broken layouts, placeholder text and blank frames. It calls for a second look at sparse or flat scenes, low contrast, weak hierarchy and small controls. Blender reviews use the measured composition, lighting, surface and proportion scores. A reviewer can explain deliberate styling in the relevant visual-layout or creative-3d check. Correct defects and retest the affected views on the same Task.
 
 A fileless native design check can cite the saved design name, revision and screen IDs. This works for Git Tasks and for project Output design Tasks submitted with `reportOnly: true`. The service binds the check to the authenticated writer's attempt and saved screen content. The benchmark reads that exact revision independently. A design receipt cannot replace the playable page or a browser interaction check.
 

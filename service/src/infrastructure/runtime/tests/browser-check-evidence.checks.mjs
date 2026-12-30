@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserCheckEvidenceKeeper, readSelectedWorkspaceFile } from "../../../../dist/infrastructure/runtime/index.js";
@@ -53,6 +53,78 @@ export async function verifyContract() {
     assert.equal(await keeper.keep(input), 0);
     await assert.rejects(keeper.compare("project-1", "attempt-1", root, [shot, shot], [0, 0, 2, 2]), /PROJECT_OUTPUT_BINDING_CHANGED/u);
     assert.equal(store.kept.length, 1, "matching bytes alone cannot authorize another target");
+  });
+
+  await assertContractCase("PM-125: replay sends only the current attempt's submitted static files to the renderer", async t => {
+    const fixture = await mkdtemp(join(tmpdir(), "orchestra-browser-trial-"));
+    t.after(() => rm(fixture, { recursive: true, force: true }));
+    const root = join(fixture, "workspace"), output = join(fixture, "saved-output"), foreign = join(fixture, "foreign");
+    await Promise.all([mkdir(root), mkdir(output), mkdir(foreign)]);
+    await symlink(output, join(root, "output"), "junction");
+    const entry = "output/index.html", html = "<button>Jump</button>", js = "document.title = 'Trial';";
+    await writeFile(join(output, "index.html"), html);
+    await writeFile(join(output, "game.mjs"), js);
+    await writeFile(join(output, "unsubmitted.json"), "{}");
+    const file = (path, bytes) => ({ path, digest: "sha256:" + digest(bytes) });
+    const bundle = [file(entry, html), file("output/game.mjs", js),
+      ...["game.mjs", "output/.hidden.json", "output/evidence/before.png", "output/screenshots/play.png",
+        "output/main.ts", "output/other.html"].map(path => file(path, "excluded"))];
+    const trials = [], result = [{ width: 390, status: "state", issues: [], colors: 100, dominant: 110, edges: 33 }];
+    const store = new FakeProjectEvidenceStore();
+    let enabled = false;
+    const keeper = new BrowserCheckEvidenceKeeper(store, () => 1,
+      async (project, attempt) => project === "current" && attempt === "assigned" ? output : undefined,
+      { playtest: async input => { trials.push(input); return result; } }, async project => enabled && project === "current");
+    const run = (files = bundle, attempt = "assigned") => keeper.playtest("current", attempt, root, entry, [390], files);
+    assert.equal(await run(), undefined, "disabled browser must not run");
+    enabled = true;
+    assert.equal(await run(bundle, "other"), undefined);
+    assert.equal(await run(bundle.slice(1)), undefined, "no entry was submitted");
+    assert.equal(await run([...bundle, file("output/missing.css", "")]), undefined);
+    await mkdir(join(output, "evidence"));
+    await writeFile(join(output, "evidence", "test.html"), html);
+    const evidence = file("output/evidence/test.html", html);
+    assert.equal(await keeper.playtest("current", "assigned", root, evidence.path, [390], [evidence]), undefined,
+      "a test page in the evidence folder cannot be used as the submitted entry");
+    assert.deepEqual(trials, []);
+    assert.deepEqual(await run(), result);
+    assert.deepEqual(trials, [{ entry: "index.html", widths: [390], files: [
+      ["index.html", Buffer.from(html)], ["game.mjs", Buffer.from(js)],
+    ] }]);
+    assert.deepEqual(store.kept, [], "replay does not retain source files or consume the screenshot budget");
+    await writeFile(join(output, "game.mjs"), "revised after submission");
+    assert.equal(await run(), undefined, "the script no longer matches its snapshot");
+    await rm(join(root, "output"));
+    await symlink(foreign, join(root, "output"), "junction");
+    await assert.rejects(run(), /PROJECT_OUTPUT_BINDING_CHANGED/u);
+    assert.equal(trials.length, 1);
+  });
+
+  await assertContractCase("PM-125: replay bounds the submitted workspace bundle independently of Output", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-browser-static-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const html = "<button>Walk</button>", entry = "index.htm";
+    await writeFile(join(root, entry), html);
+    const calls = [];
+    const keeper = new BrowserCheckEvidenceKeeper(new FakeProjectEvidenceStore(), () => 1024, undefined,
+      { playtest: async input => { calls.push(input); } }, async () => true);
+    const files = [{ path: entry, digest: "sha256:" + digest(html) }, { path: "output/foreign.js", digest: "sha256:" + digest("private") }];
+    const run = bundle => keeper.playtest("current", "assigned", root, entry, [1040], bundle);
+    await run(files);
+    assert.deepEqual(calls, [{ entry, widths: [1040], files: [[entry, Buffer.from(html)]] }]);
+    await mkdir(join(root, "output"));
+    await writeFile(join(root, "output", entry), html);
+    const gitFiles = [{ path: "output/" + entry, digest: "sha256:" + digest(html) }];
+    await keeper.playtest("current", "assigned", root, gitFiles[0].path, [1040], gitFiles);
+    assert.deepEqual(calls.pop(), { entry, widths: [1040], files: [[entry, Buffer.from(html)]] },
+      "a committed output directory is an ordinary part of a Git checkout");
+    const large = join(root, "asset.bin");
+    await writeFile(large, "");
+    await truncate(large, 24 * 1024 * 1024);
+    const hash = createHash("sha256"), block = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 24; i++) hash.update(block);
+    await run([...files, { path: "asset.bin", digest: "sha256:" + hash.digest("hex") }]);
+    assert.equal(calls.length, 1, "a valid 24 MiB asset plus the HTML exceeds the shared byte limit");
   });
 
   await assertContractCase("ADR-350: the keeper stores matching screenshots and skips the rest without failing the submission", async (t) => {

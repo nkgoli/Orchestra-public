@@ -7,7 +7,7 @@ import { registerAgentTraceRoutes } from "./agent-trace-routes.js";
 import { chatroomProgress, ConsultantContextReadError, consultantRelatedWork, consultantTaskContextSection, ProjectDesignImageError, projectDesignRefusal,
   type ProjectDesignAuthority } from "../application/index.js";
 import { bindSceneReceipt } from "./scene-receipts.js";
-import { boundedRepair, failedCheckRepair, missingCheckEvidence, visualPixelGap, creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
+import { boundedRepair, failedCheckRepair, missingCheckEvidence, visualPixelGap, checkSubmittedBrowser, creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
 import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, taskReportPath, type TaskWorkReport } from "../domain/index.js";
 
 import type {
@@ -151,6 +151,8 @@ export function registerAgentBridgeRoutes(
   artifacts?: Pick<import("../application/index.js").ProjectArtifactCatalog<import("../application/index.js").CollaborationAuthority>, "list" | "read">,
   /** ADR-350: keeps the screenshots that browser checks cite, so the phase review shows them after the checkout is gone. */
   browserEvidence?: {
+    playtest?(projectId: string, attemptId: string, ...args: Parameters<import("../application/index.js").PlaySubmittedBrowser>):
+      ReturnType<import("../application/index.js").PlaySubmittedBrowser>;
     compare?(projectId: string, attemptId: string, ...args: Parameters<import("../application/index.js").CompareBrowserFrames>):
       ReturnType<import("../application/index.js").CompareBrowserFrames>;
     keep(input: { readonly projectId: string; readonly attemptId: string; readonly workspaceRoot: string;
@@ -545,9 +547,16 @@ export function registerAgentBridgeRoutes(
             }
             // Only a fresh report can need repair. A replay returns the original receipt above.
             // Never stage files or change the Git branch before the owner has checked the deliverables.
-            const gap = creativeReviewGap(packet.task, reported, update.workReport, captured, context) ?? sceneGap ?? designGap ??
+            let gap = creativeReviewGap(packet.task, reported, update.workReport, captured, context) ?? sceneGap ?? designGap ??
               (reported && update.workReport && captureRoot ? await visualPixelGap(packet.task, update.workReport, reported.files,
                 captureRoot, browserEvidence?.compare?.bind(browserEvidence, packet.task.scope.projectId, packet.attemptId)) : undefined);
+            if (!gap && reported && update.workReport && captureRoot && browserEvidence?.playtest) {
+              const replay = await checkSubmittedBrowser(packet.task, update.workReport, reported.files, captureRoot, reportDigest,
+                browserEvidence.playtest.bind(browserEvidence, packet.task.scope.projectId, packet.attemptId));
+              gap = replay.gap;
+              if (replay.report) update = withTaskWorkReport({ ...update,
+                checkRefs: update.checkRefs.filter(ref => ref !== replay.replaced) }, replay.report);
+            }
             if (gap) {
               const reasonCode = "CREATIVE_CHECKS_INCOMPLETE";
               const receipt = await bridge.update(request.orchestraAuth.subjectId,

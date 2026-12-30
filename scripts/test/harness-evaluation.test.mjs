@@ -83,6 +83,25 @@ const run = {
 };
 const load = async (source, path) => (source.outputRevision === "r" ? data[path] : undefined);
 
+test("automatic playtests count only responses bound to an unchanged delivered page", async () => {
+  const referenceId = "playtest:v1:" + "b".repeat(64);
+  const interaction = { name: "visual-interaction", required: true, referenceId, outcome: "passed", files: ["output/index.html"] };
+  const row = { ...run.receipts[0], report: { ...report, checks: [...report.checks, interaction] } };
+  const grade = (record, read = load) => evaluateHarnessRun(scenario, { ...run, receipts: [record] }, read);
+  assert.equal((await grade(row)).playtestProofs, 0);
+  const confirmed = { ...row, checkRefs: [proof, referenceId] };
+  const result = await grade(confirmed);
+  assert.equal(result.playtestProofs, 1);
+  const second = { ...report.files[0], path: "output/help.html", referenceId: "help" };
+  const multi = { ...confirmed, files: [...confirmed.files, second.path], evidenceRefs: [...confirmed.evidenceRefs, "help"],
+    report: { ...report, files: [...report.files, second],
+      checks: [...report.checks, { ...interaction, files: [second.path, ...interaction.files] }] } };
+  assert.equal((await grade(multi, (source, path) => path === second.path ? html : load(source, path))).playtestProofs, 1);
+  assert.equal(result.interactions, "unverified");
+  assert.equal((await grade(confirmed, async () => Buffer.from("different"))).playtestProofs, 0);
+  assert.equal((await grade({ ...confirmed, files: ["output/scene.blend"] })).playtestProofs, 0);
+});
+
 test("the grader opens exact revisions and separates delivery from playtesting", async () => {
   const result = await evaluateHarnessRun(scenario, run, load);
   assert.equal(result.outcome, "delivery-verified");

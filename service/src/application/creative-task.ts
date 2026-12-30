@@ -1,13 +1,13 @@
 /** Bind creative guidance and completion evidence to the same Task. No tool, account or publication grants. */
 import { applicableCreativeRequirements, creativeInstructions, creativeKinds, creativeRequirements, isGeneratedPicturePath, type CreativeKind,
   type CreativeRequirement, type CreativeSubject, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
-import type { ManagedWorkTaskContext } from "../ports/index.js";
+import type { BrowserTrialObservation, ManagedWorkTaskContext } from "../ports/index.js";
 import { creationComponent } from "./task-tool-guide.js";
 import { verifyVisualRegions, type CompareBrowserFrames, missingVisualChecks, visualChecks, VISUAL_GUIDANCE, type VisualEvidence } from "./visual-verification.js";
 
 type Check = { readonly name: string; readonly test: string; readonly files?: RegExp; readonly tools?: readonly string[] };
 const media: Record<CreativeKind, { test: string; files: RegExp }> = {
-  "3d": { test: "Inspect the final model from multiple views for shape, scale, contact, materials and clipping",
+  "3d": { test: "Inspect the final model from multiple views for silhouette, proportions, scale, contact, materials and clipping. For realism check anatomy, texture scale, light and shadows both close up and at gameplay distance",
     files: /\.(?:blend|glb|gltf|obj|fbx|usdz?|dae|stl|3mf|tscn|html?|png|webp|jpe?g|mp4|webm|gd)$/iu },
   art: { test: "Open the final image at target size and inspect composition, edges, legibility and transparency",
     files: /\.(?:png|webp|svg|gif|jpe?g|avif|kra|psd|aseprite|tiff?|ico|exr)$/iu },
@@ -156,6 +156,56 @@ export async function visualPixelGap(task: ManagedWorkTaskContext, report: TaskW
   workspaceRoot: string, compare?: CompareBrowserFrames) {
   const checks = review(task, [], files)?.visuals;
   return checks?.length ? verifyVisualRegions(checks, report, workspaceRoot, compare) : undefined;
+}
+
+/** Only the service may attest to a replay. Use the owner's check as a separate fallback on unsupported targets. */
+export type PlaySubmittedBrowser = (root: string, entry: string, widths: readonly number[],
+  files: TaskWorkReport["files"]) => Promise<readonly BrowserTrialObservation[] | undefined>;
+
+/** Replay the submitted page after screenshot verification and bind observed responses to this exact Task attempt. */
+export async function checkSubmittedBrowser(task: ManagedWorkTaskContext, report: TaskWorkReport, files: readonly string[],
+  root: string, digest: (value: string) => string, play?: PlaySubmittedBrowser):
+  Promise<{ gap?: string; report?: TaskWorkReport; replaced?: string }> {
+  if (!play || report.reportOnly || task.taskTools?.some(tool => tool.component === "browser-automation" && tool.provider !== "builtin")) return {};
+  const plan = review(task, [], files);
+  const layout = plan?.visuals.find(check => check.name === "visual-layout" && check.buildsProduct);
+  if (!plan || !layout || !plan.visuals.some(check => check.name === "visual-interaction")) return {};
+  const check = report.checks.find(row => row.name === "visual-interaction" && row.kind === "browser" && row.outcome === "passed");
+  const pages = files.filter(path => /\.html?$/iu.test(path) && check?.files.includes(path));
+  const entry = pages.length === 1 ? pages[0] : pages.find(path => /^(?:output\/)?index\.html?$/iu.test(path));
+  if (!entry || !check || !report.checks.some(row => row.name === "visual-layout" && row.files.includes(entry))) return {};
+  const widths = layout.comparison === "widths" ? [1040, 390] : [/\b(?:phone|mobile)[ -]only\b/iu.test(plan.text) ? 390 : 1040];
+  const submitted = new Set(files);
+  const bundle = report.files.filter(file => submitted.has(file.path));
+  const rows = await play(root, entry, widths, bundle).catch(() => undefined);
+  if (!rows || rows.length !== widths.length || rows.some((row, i) => row.width !== widths[i])) return {};
+  const defects: string[] = [];
+  const reviewHints: string[] = [];
+  for (const row of rows) {
+    // A site needing its own server, remote resources or additional workspace files cannot be graded offline.
+    if (row.status === "external" || row.status === "missing") continue;
+    if (row.status === "error" || row.status === "covered") defects.push(row.width + "px " +
+      (row.status === "covered" ? "controls could not be reached" : "uncaught browser error"));
+    for (const problem of row.issues) {
+      const label = row.width + "px " + problem;
+      if (["placeholder-copy", "broken-image", "blank-screen", "horizontal-overflow"].includes(problem)) defects.push(label);
+      else reviewHints.push(label);
+    }
+  }
+  const notes = report.checks.find(row => row.name === "visual-layout")?.details ?? "";
+  if (defects.length || (reviewHints.length && !/\bart direction\s*[-:]\s*\S.{18}/iu.test(notes))) {
+    return { gap: ["Private browser replay of the submitted page.",
+      ...(defects.length ? ["Fix " + defects.join(", ") + ". Check that all runtime files are included."] : []),
+      ...(reviewHints.length ? ["Reinspect " + reviewHints.join(", ") + " against the brief. Improve the result or explain the intentional styling under 'Art direction' in visual-layout details."] : []),
+      "Retest the affected views on this Task. Preserve unaffected evidence."].join(" ") };
+  }
+  const witnessed = rows.every(row => row.status === "state" || row.status === "pixels");
+  const receipt = witnessed ? "playtest:v1:" + digest(JSON.stringify([task.scope.projectId, report.taskId, report.attemptId,
+    check.referenceId, entry, bundle.map(file => [file.path, file.digest]), rows])) : check.referenceId;
+  const note = "\nPrivate browser replay" + (witnessed ? " observed a response" : " inconclusive") +
+    " (" + rows.map(row => row.width + "px " + row.status).join(", ") + ").";
+  return { replaced: check.referenceId, report: { ...report, checks: report.checks.map(row => row !== check ? row :
+    { ...row, referenceId: receipt, details: row.details.length + note.length <= 2048 ? row.details + note : row.details }) } };
 }
 
 /** Identify authoring Tasks that can carry scene receipts. Integration alone needs no new export. */

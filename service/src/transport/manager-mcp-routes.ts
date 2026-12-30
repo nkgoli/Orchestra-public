@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
 import { Transform } from "node:stream";
 import type { AgentTaskBinding } from "../domain/index.js";
-import { MANAGER_MCP_COMMANDS, isManagerMcpRead, managerToolFailure, type ManagerContextBridgeService } from "../application/index.js";
+import { MANAGER_MCP_COMMANDS, dependencyOutputGuidance, isManagerMcpRead, managerToolFailure, type ManagerContextBridgeService } from "../application/index.js";
 import type { OperationalDiagnosticEvent, OperationalDiagnosticsPort } from "../ports/index.js";
 
 export interface ManagerMcpRouteObservations {
@@ -111,7 +111,9 @@ export function registerManagerMcpRoutes(server: FastifyInstance, bridge: Manage
         // A failed read has no command effect. A failed mutation may have committed before its response was lost.
         const failure = error as { statusCode?: number; orchestraReasonCode?: string; message?: string };
         const code = failure.orchestraReasonCode ?? (/^[A-Z][A-Z0-9_]{0,127}$/u.test(failure.message ?? "") ? failure.message! : "MANAGER_TOOL_COMMAND_FAILED");
-        const status = failure.statusCode ?? (/AUTHORITY/u.test(code) ? 403 : /CONFLICT|MISMATCH/u.test(code) || STABLE_COMMAND_REJECTIONS.has(code) ? 409 : 500);
+        const dependencyInstruction = dependencyOutputGuidance(code);
+        const status = failure.statusCode ?? (/AUTHORITY/u.test(code) ? 403 :
+          dependencyInstruction || /CONFLICT|MISMATCH/u.test(code) || STABLE_COMMAND_REJECTIONS.has(code) ? 409 : 500);
         resultKnown = status < 500;
         const reasonCode = typeof failure.orchestraReasonCode === "string" && /^[A-Z][A-Z0-9_]{2,63}$/u.test(failure.orchestraReasonCode)
           ? failure.orchestraReasonCode : "MANAGER_TOOL_COMMAND_FAILED";
@@ -120,6 +122,7 @@ export function registerManagerMcpRoutes(server: FastifyInstance, bridge: Manage
         if (disconnected) record({ severity: "warning", code: "MANAGER_MCP_RESULT_AFTER_DISCONNECT", reasonCode,
           outcome: status < 500 ? "refused" : "failed", statusCode: status, counters: { resultKnown: resultKnown ? 1 : 0 } });
         return reply.code(status).send({ status: status < 500 ? "rejected" : "unknown", code,
+          ...(dependencyInstruction && { instruction: dependencyInstruction }),
           ...(code === "MANAGER_CONTEXT_CHANGED_RESTART_READ" ? { instruction: "This read's data changed. Restart it without a cursor; do not combine different snapshots." } : {}),
           ...(status < 500 ? {} : { instruction: isManagerMcpRead(command) ? "This read failed; retry it if needed. No project command was submitted."
             : "Read read_project_context(section=receipts, recordId=requestId) before retrying. Reuse the same requestId for an identical retry." }) });

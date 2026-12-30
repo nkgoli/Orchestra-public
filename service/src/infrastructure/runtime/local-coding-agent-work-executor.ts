@@ -34,6 +34,8 @@ import type {
   AgentBridgeProvisioningPort,
   CodingAgentResolvedTaskContext,
   CodingAgentTaskContextPort,
+  DependencyOutput,
+  DependencyOutputSource,
   OperationalDiagnosticsPort,
   ProjectInputAttachmentStorePort,
   TaskWorkingSetContinuityPort,
@@ -141,7 +143,7 @@ const CHILD_ENVIRONMENT = [
 /** Inject the owned execution root, selected output and recovery/Git ports; repository/baseSha supports the separate development snapshot path. */
 export interface LocalCodingAgentWorkspaceOptions {
   readonly selectedOutputRevision?: () => Promise<string | undefined>;
-  readonly dependencyOutput?: (workItemId: string) => Promise<import("../../ports/index.js").DependencyOutput | undefined>;
+  readonly dependencyOutput?: (workItemId: string) => Promise<DependencyOutput | undefined>;
   readonly recoveryStore?: TaskRuntimeRecoveryStorePort;
   readonly projectGit?: ProjectGitWorkspacePort;
   readonly validateGitContract?: (projectId: string, git: TaskGitContract) => Promise<void>;
@@ -204,6 +206,8 @@ export class LocalCodingAgentWorkspacePool {
   readonly #options: LocalCodingAgentWorkspaceOptions;
   readonly #leases = new Map<string, LocalWorkspaceLease>();
   readonly #leasesByAttempt = new Map<string, LocalWorkspaceLease>();
+  // Only a fresh reservation may add missing files to Git. Never reseed an edited or restored checkout.
+  readonly #pendingDependencyMounts = new WeakSet<LocalWorkspaceLease>();
   readonly #seals = new Map<string, Promise<ProjectOutputRevision>>();
   readonly #taskScratch = new TaskScratchDirectories();
   #latestPatch = Buffer.alloc(0);
@@ -407,6 +411,7 @@ export class LocalCodingAgentWorkspacePool {
       pinnedOutput = await timing.step("readReviewOutput", () => this.#reviewOutputRevision(input.reviewSubject!.artifactRefs));
       outputBinding = pinnedOutput === null ? "none" : "revision";
     }
+    let inheritedFiles: readonly CapturedWorkspaceFile[] | undefined;
     let inheritedOutput = retainsStaging ? retryPredecessor?.workspace.inheritedOutput : undefined;
     const currentRevision = () => timing.step("readOutputRevision", async () => {
       if (input.action === "publishPreview") return this.#previewOutputRevision(input.projectId);
@@ -416,16 +421,11 @@ export class LocalCodingAgentWorkspacePool {
           git?.historyPolicy === "rewrite") return selected;
       const source = await this.#options.dependencyOutput?.(input.workItemId);
       if (!source) return null;
-      // Verify the full seal first. A shared checkout may contain extra, never-submitted sibling files.
-      const revision = requireProjectOutputRevision(await this.#reviewOutputRevision([
-        "artifact:project-output-revision:" + source.revision,
-      ]));
-      const paths = new Map(source.files.map(file => [file.path, file.digest]));
-      const captured = revision.captured!.filter(file => paths.has(file.path));
-      if (revision.revision !== source.revision || !captured.length || captured.length !== source.files.length ||
-          captured.some(file => sha256(file.bytes) !== paths.get(file.path))) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
-      inheritedOutput = { workItemId: source.workItemId, submissionId: source.submissionId, revision: source.revision };
-      return { ...revision, captured };
+      inheritedFiles = await this.#captureDependencies(source);
+      inheritedOutput = dependencyBinding(source);
+      // A combined baseline is private staging. It has no single project revision.
+      if ("revision" in source) outputBaseRevision = source.revision;
+      return null;
     });
     await timing.step("createParent", () => mkdir(dirname(path), { recursive: true }));
     if (git !== undefined) {
@@ -433,6 +433,9 @@ export class LocalCodingAgentWorkspacePool {
       if (this.#options.validateGitContract) {
         await timing.step("validateGitContract", () => this.#options.validateGitContract!(input.projectId, git));
       }
+      // Resolve conflicts before reserving the Git writer.
+      const stagesOutput = input.artifactPolicy === "projectOutput" || input.action === "publishPreview";
+      const currentOutput = stagesOutput ? followupOutput === undefined ? await currentRevision() : followupOutput : null;
       gitAttempt = await timing.step("allocateGitWorkspace", () => custody.allocate({
         projectId: input.projectId, workItemId: input.workItemId, agentId: input.agentId,
         attemptId, fence, git,
@@ -440,10 +443,9 @@ export class LocalCodingAgentWorkspacePool {
       }, diagnostics ? timing.observe : undefined));
       path = gitAttempt.workspace;
       outputBinding = "none";
-      if (input.artifactPolicy === "projectOutput" || input.action === "publishPreview") {
-        const currentOutput = followupOutput === undefined ? await currentRevision() : followupOutput;
-        outputBaseRevision = retainsStaging ? retryPredecessor!.workspace.outputBaseRevision : currentOutput?.revision;
-        await timing.step("prepareOutputStaging", () => this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput));
+      if (stagesOutput) {
+        outputBaseRevision ??= retainsStaging ? retryPredecessor!.workspace.outputBaseRevision : currentOutput?.revision;
+        await timing.step("prepareOutputStaging", () => this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput, inheritedFiles));
         outputBinding = "staging";
       }
     } else if (this.#repositoryBacked() && retryPredecessor === undefined) {
@@ -475,7 +477,7 @@ export class LocalCodingAgentWorkspacePool {
       }
       const currentOutput = input.reviewSubject === undefined
         ? followupOutput === undefined ? await currentRevision() : followupOutput : pinnedOutput;
-      outputBaseRevision = retainsStaging ? retryPredecessor!.workspace.outputBaseRevision : currentOutput?.revision;
+      outputBaseRevision ??= retainsStaging ? retryPredecessor!.workspace.outputBaseRevision : currentOutput?.revision;
       if (input.reviewSubject === undefined) {
         // PM-134/REQ-111: discussion and other evidence-only work may read the
         // assigned output, but must not republish a staging copy on completion.
@@ -486,7 +488,7 @@ export class LocalCodingAgentWorkspacePool {
       }
       if (outputBinding !== "none") {
         const outputTarget = outputBinding === "staging"
-          ? await timing.step("prepareOutputStaging", () => this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput))
+          ? await timing.step("prepareOutputStaging", () => this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput, inheritedFiles))
           : requireProjectOutputRevision(currentOutput);
         if (outputBinding === "revision") {
           if (pinnedOutput === null) await timing.step("verifyOutput", () => this.#verifiedOutputFiles(outputTarget));
@@ -531,6 +533,7 @@ export class LocalCodingAgentWorkspacePool {
       ...(outputBaseRevision === undefined ? {} : { outputBaseRevision }),
       ...(inheritedOutput && { inheritedOutput }),
     };
+    if (gitAttempt && inheritedFiles && inheritedOutput && "sources" in inheritedOutput) this.#pendingDependencyMounts.add(lease);
     this.#leases.set(key(input.workItemId, lease.assignment), lease);
     this.#leasesByAttempt.set(attemptId, lease);
     return lease;
@@ -798,13 +801,40 @@ export class LocalCodingAgentWorkspacePool {
     return true;
   }
 
+  /** Verify each seal once. A shared checkout may contain files that no eligible owner cited. */
+  async #captureDependencies(output: DependencyOutput): Promise<readonly CapturedWorkspaceFile[]> {
+    const byRevision = new Map<string, DependencyOutputSource[]>();
+    for (const source of "sources" in output ? output.sources : [output]) {
+      if (!source.files.length) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+      const group = byRevision.get(source.revision) ?? [];
+      group.push(source);
+      byRevision.set(source.revision, group);
+    }
+    const merged = new DependencyTree();
+    for (const [revision, sources] of byRevision) {
+      const verified = requireProjectOutputRevision(await this.#reviewOutputRevision(["artifact:project-output-revision:" + revision]));
+      if (verified.revision !== revision) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+      const captured = new Map(verified.captured!.map(file => [file.path, file]));
+      for (const source of sources) {
+        const seen = new Set<string>();
+        for (const { path, digest } of source.files) {
+          const file = captured.get(path);
+          if (seen.has(path) || !file || sha256(file.bytes) !== digest) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+          seen.add(path);
+          merged.add(file);
+        }
+      }
+    }
+    return merged.snapshot();
+  }
+
   /** Recheck the exact source before a new writer enters and before sealing. A hold or revision change revokes reuse. */
   async #validateDependency(lease: LocalWorkspaceLease) {
     const prior = lease.inheritedOutput;
     if (!prior) return;
     const current = await this.#options.dependencyOutput?.(lease.workItemId);
-    if (current?.revision !== prior.revision || current.workItemId !== prior.workItemId ||
-        current.submissionId !== prior.submissionId) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+    if (!current || !isDeepStrictEqual(dependencyBinding(current), prior)) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+    return current;
   }
 
   /** Prepare a reserved Git lease only after the preceding writer has stopped. */
@@ -845,8 +875,16 @@ export class LocalCodingAgentWorkspacePool {
     const gitWorktree = lease.gitAttempt.gitDirectory === undefined || lease.gitAttempt.gitCommonDirectory === undefined ? undefined
       : { gitDirectory: lease.gitAttempt.gitDirectory, gitCommonDirectory: lease.gitAttempt.gitCommonDirectory };
     if (target !== undefined) {
-      if (!await exists(mount)) await copyRecoveryWorkspace(target, mount);
-      await ordinaryWorkspaceOutputRoot(lease.path, true);
+      if (this.#pendingDependencyMounts.has(lease)) {
+        // Git activation may wait behind another writer. Recheck grants before touching the checkout.
+        const current = await this.#validateDependency(lease);
+        if (!current || !("sources" in current)) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+        await seedDependencyMount(target, await ordinaryWorkspaceOutputRoot(lease.path, true), current.sources);
+        this.#pendingDependencyMounts.delete(lease);
+      } else {
+        if (!await exists(mount)) await copyRecoveryWorkspace(target, mount);
+        await ordinaryWorkspaceOutputRoot(lease.path, true);
+      }
     }
     await installOrchestraAgentSkills(lease.path, false, true, gitWorktree);
   }
@@ -1205,10 +1243,11 @@ export class LocalCodingAgentWorkspacePool {
   async #prepareOutputStaging(
     attemptId: string,
     current: ProjectOutputRevision | null,
+    inheritedFiles: readonly CapturedWorkspaceFile[] = [],
   ): Promise<ProjectOutputRevision> {
     const staging = this.#stagingPath(attemptId);
     const baseline =
-      current === null ? [] : current.captured ?? await this.#verifiedOutputFiles(current);
+      current === null ? inheritedFiles : current.captured ?? await this.#verifiedOutputFiles(current);
     await materializeWorkspace(baseline, staging);
     return { revision: current?.revision ?? "unsealed", path: staging };
   }
@@ -3286,6 +3325,82 @@ function runProcess(
 /** Convert a nonzero or missing process exit code into the caller’s stable operation failure. */
 function requireSuccess(result: ProcessResult, code: string): void {
   if (result.code !== 0) throw new Error(code);
+}
+
+/** Keep single-source leases compatible. Bind every member of a combined tree, including its exact file selection. */
+function dependencyBinding(output: DependencyOutput): NonNullable<LocalWorkspaceLease["inheritedOutput"]> {
+  const coordinates = ({ workItemId, submissionId, revision }: DependencyOutputSource) => ({ workItemId, submissionId, revision });
+  if (!("sources" in output)) return coordinates(output);
+  return { sources: output.sources.map(source => ({
+    ...coordinates(source),
+    selectionDigest: sha256(JSON.stringify(source.files.map(file => [file.path, file.digest]).sort())),
+  })).sort((a, b) => a.workItemId < b.workItemId ? -1 : a.workItemId > b.workItemId ? 1 : 0) };
+}
+
+/** Preflight the entire union against existing checkout files. Never overwrite local edits or reseed a retry. */
+async function seedDependencyMount(staging: string, mount: string, sources: readonly DependencyOutputSource[]): Promise<void> {
+  const expected = new Map(sources.flatMap(source => source.files.map(file => [file.path, file.digest] as const)));
+  const staged = await captureWorkspaceFiles(staging);
+  if (staged.length !== expected.size || staged.some(file => sha256(file.bytes) !== expected.get(file.path))) {
+    throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+  }
+  const union = new DependencyTree();
+  for (const file of await captureWorkspaceFiles(mount)) union.add(file);
+  const missing: CapturedWorkspaceFile[] = [];
+  for (const file of staged) {
+    if (!union.add(file)) continue;
+    if (await exists(join(mount, file.path))) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CONFLICT");
+    missing.push(file);
+  }
+  for (const file of missing) {
+    const target = join(mount, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.bytes, { flag: "wx" });
+  }
+}
+
+/** Use the same collision rules and aggregate limits for sealed sources and a pre-existing Git checkout. */
+class DependencyTree {
+  readonly #files = new Map<string, CapturedWorkspaceFile>();
+  readonly #names = new Map<string, string>();
+  #bytes = 0;
+
+  /** Return false only when the exact file is already present. */
+  add(file: CapturedWorkspaceFile): boolean {
+    const existing = this.#files.get(file.path);
+    if (existing) {
+      if (!existing.bytes.equals(file.bytes)) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CONFLICT");
+      return false;
+    }
+    assertDistinctDependencyPath(this.#names, file.path);
+    if (this.#bytes + file.bytes.length > MAX_WORKSPACE_CAPTURE_BYTES || this.#files.size >= MAX_WORKSPACE_CAPTURE_FILES) {
+      throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
+    }
+    this.#bytes += file.bytes.length;
+    this.#files.set(file.path, file);
+    return true;
+  }
+
+  snapshot(): readonly CapturedWorkspaceFile[] {
+    if (!this.#files.size) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+    return [...this.#files.values()].sort(compareSnapshotPaths);
+  }
+}
+
+/** Reject portable path aliases and file/directory shadowing before writing any bytes. */
+function assertDistinctDependencyPath(names: Map<string, string>, path: string): void {
+  let prefix = "";
+  for (const part of path.split("/")) {
+    if (/[. ]$/u.test(part) || NON_DELIVERABLE_DIRECTORY_NAMES.has(part.toLowerCase())) {
+      throw new Error("PROJECT_OUTPUT_DEPENDENCY_CONFLICT");
+    }
+    prefix = prefix ? prefix + "/" + part : part;
+    const key = prefix.normalize("NFC").toUpperCase();
+    const name = prefix === path ? path : prefix + "/";
+    const prior = names.get(key);
+    if (prior && prior !== name) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CONFLICT");
+    names.set(key, name);
+  }
 }
 
 interface CapturedWorkspaceFile {

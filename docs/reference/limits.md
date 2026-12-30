@@ -79,7 +79,7 @@ Change these in **Settings → Limits**. The **Takes effect** column says when a
 | --- | --- | --- | --- | --- |
 | **Longest agent turn** | 24 hours | 1–72 | Applies from the next agent turn | The longest one Agent or subagent turn may run before it is stopped. |
 | **Shell command timeout** | 120 seconds | 10–600 | Applies when an agent runtime next starts | How long a shell command of an OpenCode agent (OpenRouter, Ollama, NVIDIA or custom API) may run when it sets no timeout of its own. |
-| **Agent runtime start timeout** | 90 seconds | 15–900 | Applies from its next use | How long Orchestra waits for an agent runtime to start. |
+| **Agent runtime start timeout** | 90 seconds | 15–900 | Applies from its next use | How long Orchestra waits for a runtime to start or a native agent to acknowledge an active prompt. Queued prompts do not count. |
 | **Git operation timeout** | 60 seconds | 10–1,800 | Applies from its next use | How long one Git command on the project may run. |
 | **Longest Preview session** | 8 hours | 1–72 | Applies from its next use | How long one Preview may keep running. |
 | **Decide by default after** | 10 minutes | 1–10,080 | Applies from its next use | How long a timed request waits for your answer. Eligible tool prompts default to **Allow this turn**. Manager takeover requests proceed on timeout only with **Automatic Manager takeover** enabled in the project. See [Timed decisions](../concepts/recovery.md#when-you-dont-answer). |
@@ -123,7 +123,7 @@ Set these in `limits.json`, using the key in the first column.
 | Key | Default | Range | What it controls |
 | --- | --- | --- | --- |
 | `reportRepairAttempts` | 2 repairs | 0–6 | **Final report repairs.** Times a subagent is asked to repair a missing or malformed final report. |
-| `repeatedReadsBeforeWarning` | 6 reads | 2–50 | **Repeated reads before a stop.** A change in the reported result restarts the count. When the provider omits results, Orchestra compares only the tool and arguments. |
+| `repeatedReadsBeforeWarning` | 6 reads | 2–50 | **Repeated reads before a stop.** Changing results restart the count. For two or three alternating status checks, Orchestra counts complete rounds and requires matching results for every check. If a provider omits results, only consecutive identical calls count. |
 | `overflowCompactionAttempts` | 1 attempts | 0–3 | **Context overflow compactions.** Compaction and continuation attempts within one OpenCode turn after its context overflows; zero disables recovery. |
 | `customRequestRetries` | 2 retries | 0–6 | **Unidentified custom API request retries.** Extra tries of a custom API model request rejected with an unidentified HTTP 400 before any response is delivered. Uses the same model and conversation; zero disables recovery. |
 

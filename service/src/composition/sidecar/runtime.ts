@@ -12817,7 +12817,13 @@ export async function startSidecar(
         // ADR-316: the artifact catalog over the stores that keep each artifact; a report read keeps its memory standing checks. ADR-360 step 4: designs are Design artifacts.
         projectArtifactCatalog,
         // ADR-350: the screenshots browser checks cite, kept for the phase review.
-        new BrowserCheckEvidenceKeeper(projectEvidence, () => limitAmount(limits, "browserScreenshotMegabytes"), workWorkingOutputRoot),
+        new BrowserCheckEvidenceKeeper(projectEvidence, () => limitAmount(limits, "browserScreenshotMegabytes"), workWorkingOutputRoot,
+          options.designRender?.renderer, async projectId => {
+            const settings = await mcpSettings.load({ tenantId: TENANT_ID, subjectId: SUBJECT_ID, correlationId: projectId });
+            const id = MCP_COMPONENTS.find(component => component.id === "browser-automation")?.bundledId;
+            return settings.componentProviders?.["browser-automation"] === undefined &&
+              !!settings.bundledServers?.some(server => server.id === id && server.enabled);
+          }),
         // ADR-354: a research Task's owner records its journal steps and reads its run live.
         researchRuns.bridge,
         // ADR-360: agents read the project's designs as the Agent's tools shape them, each with its outline in words.

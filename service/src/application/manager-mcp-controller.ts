@@ -52,7 +52,7 @@ const TASK_RESTART_GUIDANCE: Readonly<Record<string, string>> = {
   TASK_RESTART_TURN_STOPPING: "Its turn was asked to stop but has not ended yet, so no copy was filed. Call restart_work again in a moment with a new requestId.",
 };
 import { assertAgentAssignments, subagentsDoTheWorkInstruction, taskRecoveryInstruction, repeatedModelWarning, managerDelegationDecision, managerToolFailure, managerToolJson,
-  managerToolText, managerToolObject, managerHistoryPolicy, idleProfilesPassedOver, type ManagerMcpCommand } from "./manager-mcp-commands.js";
+  dependencyOutputGuidance, managerToolText, managerToolObject, managerHistoryPolicy, idleProfilesPassedOver, type ManagerMcpCommand } from "./manager-mcp-commands.js";
 import { managerContextOverview, managerWorkPage, managerContextDocument, managerContextIndex, managerContextRecordId,
   MANAGER_CONTEXT_SECTIONS, type ManagerContextSection, type ManagerReadCountWarning } from "./manager-context-view.js";
 import { managerPlanRead, managerPlaybookRead, projectPlanOpenWork, projectPlanRoundOpen, projectPlanRounds, projectPlanWaitingOnYou } from "./manager-plan-view.js";
@@ -346,7 +346,7 @@ const RETRY_PREFLIGHT_REJECTIONS = new Set([
 
 /** A known preflight refusal leaves Task authority unchanged and can be returned as a definite conflict. */
 export function isTaskRetryPreflightRejection(code: string): boolean {
-  return executionHoldKind(code) !== undefined || RETRY_PREFLIGHT_REJECTIONS.has(code);
+  return executionHoldKind(code) !== undefined || dependencyOutputGuidance(code) !== undefined || RETRY_PREFLIGHT_REJECTIONS.has(code);
 }
 
 const SIGN_IN_GUIDANCE = "Keep the Task and its saved work. Ask the user to sign in to the affected provider under Settings → Agents, "
@@ -363,7 +363,7 @@ function retryPreflightFailure(code: string): Error {
     : code === "PROJECT_RUNTIME_PROVIDER_UNAVAILABLE"
       ? "The provider is unavailable. The Task and saved work are unchanged. Retry the same Task with a new request ID when the provider is ready."
       : undefined;
-  return managerToolFailure(code, 409, instruction);
+  return managerToolFailure(code, 409, instruction ?? dependencyOutputGuidance(code));
 }
 
 const REPAIR_PREFLIGHT_REJECTIONS = new Set([

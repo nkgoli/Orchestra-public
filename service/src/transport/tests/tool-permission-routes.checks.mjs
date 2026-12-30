@@ -120,6 +120,18 @@ const verifyOverlappingProjectPoll = () => assertContractCase(
     release();
     assert.deepEqual(await duringGrant, [], "stopping a grant cannot expose a prompt already handled by that grant");
     assert.deepEqual(inbox(), []);
+
+    end();
+    const next = permissions.begin("first", new AbortController().signal);
+    t.after(next);
+    const retained = ask();
+    release = undefined;
+    directory.setProjectApproval("local", "project", { enabled: true, version: 3 });
+    await flush();
+    assert.equal(typeof release, "function", "slow host is still listing");
+    assert.equal(permissions.list().length, 0, "saved grant must not wait for another host or a fresh signal");
+    release();
+    assert.equal((await retained).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
   });
 
 const verifyPermissionWake = () => assertContractCase(
@@ -672,10 +684,23 @@ const verifyProjectApproval = () => assertContractCase(
     assert.equal(await decide(unresolved, "deny"), "recorded");
     assert.equal((await uncertain).decision, "deny");
 
+    const storageRetry = ask();
+    let checks = 0;
+    const dispatchedBefore = sent.length;
+    set(true, 6, async () => {
+      if (++checks === 1) throw new Error("transient read failure");
+      return true;
+    });
+    await advance(0);
+    assert.equal(sent.length, dispatchedBefore, "a failed read grants nothing");
+    await advance(750);
+    assert.equal(sent.length, dispatchedBefore + 1, "a fresh verified preflight recovers without a user prompt");
+    assert.equal((await storageRetry).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+
     const before = sent.length;
     for (const [index, verify] of [async () => false, async () => { throw new Error("saved choice unavailable"); }].entries()) {
       const unavailable = ask();
-      set(true, 6 + index, verify);
+      set(true, 7 + index, verify);
       await advance(750);
       assert.equal(sent.length, before, "a missing or changed saved choice cannot authorize a tool");
       end();
@@ -683,9 +708,9 @@ const verifyProjectApproval = () => assertContractCase(
       end = permissions.begin("session", new AbortController().signal);
     }
     const verifying = ask();
-    set(true, 8, () => new Promise(resolve => { release = resolve; }));
+    set(true, 9, () => new Promise(resolve => { release = resolve; }));
     await advance(0);
-    set(false, 9);
+    set(false, 10);
     release(true);
     await advance(0);
     assert.equal(sent.length, before, "a late positive storage check cannot restore a revoked grant");

@@ -86,7 +86,7 @@ export function visualChecks(task: ManagedWorkTaskContext, text: string): Visual
     /\b(?:responsive|multiple (?:sizes|widths|viewports)|breakpoints?|website|web page|web app(?:lication)?)\b|\bdesktop\b[^.\n]*\b(?:phone|mobile|tablet)\b|\b(?:phone|mobile|tablet)\b[^.\n]*\bdesktop\b/iu.test(text);
   const checks: VisualCheck[] = [{
     name: "visual-layout", buildsProduct: built, comparison: responsive ? "widths" : "single",
-    test: "Inspect clipping, overlap and missing assets at " + (responsive ? "two or more different viewport widths (target and narrow)" : "target size") + ". Cite a full viewport PNG per width.",
+    test: "Inspect clipping, overlap and missing assets at " + (responsive ? "two or more different viewport widths (target and narrow)" : "target size") + ". Cite a full viewport PNG per width. Check hierarchy, subject detail, contrast and depth against the brief. Fix generic defaults, placeholders and unintended flatness.",
   }];
   if (task.designs?.length || /\b(?:Designs\/|reference (?:image|design|screenshot)|mockups?|visual regression|baseline screenshot|match (?:the )?design)/iu.test(text))
     checks.push({ name: "visual-reference", comparison: "single",
@@ -105,7 +105,7 @@ export function visualChecks(task: ManagedWorkTaskContext, text: string): Visual
 
 /** The original assignment and targeted corrections use the same reporting rules. */
 export const VISUAL_GUIDANCE = 'For visual-* checks use kind:"browser", required:true and up to four PNG screenshots per check in checks[].files. ' +
-  "When delivering an HTML page, include its exact submitted path alongside the PNGs in every visual check. " +
+  "Submit the HTML and runtime files together. Include the exact submitted path for the HTML page alongside the PNGs in every visual check. " +
   "Use the orchestra-browser skill's read-only probe where supported and inspect the result. Fix in scope, rerun failed and affected checks only, keep valid evidence for unchanged views. " +
   "Keep private targets in bundled browsers. Report unavailable checks as blocked.";
 

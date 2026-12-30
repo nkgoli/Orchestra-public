@@ -5,7 +5,7 @@ import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, open, readFile, readdir, stat, writeFile, realpath, symlink, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { LocalCodingAgentWorkspacePool, ProjectOutputFileReader } from "../../../../dist/infrastructure/index.js";
@@ -19,6 +19,21 @@ const NOW = "2026-09-12T00:00:00.000Z";
 const input = (id) => ({ projectId: "project", workItemId: `task:${id}`, workKind: "implementation", agentId: `owner:${id}`,
   displayName: id, assignedRole: "Builder", responsibility: "consultant", lineageId: `lineage:${id}`, executorId: "executor", action: "work" });
 const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+
+/** Seal independently produced trees, but cite only each owner's files. */
+async function handoffSource(pool, id, entries) {
+  const lease = await pool.allocate(input(id));
+  const dir = join(lease.path, "output");
+  const files = [];
+  for (const [path, text] of Object.entries(entries)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+    files.push({ path, digest: "sha256:" + createHash("sha256").update(text).digest("hex") });
+  }
+  await writeFile(join(dir, "uncited.txt"), id);
+  const sealed = await pool.sealOutput(lease.assignment.attemptId);
+  return { revision: sealed.revision, files, workItemId: lease.workItemId, submissionId: "submission:" + id };
+}
 
 /** Verify sealing never selects output, submissions remain addressable and recovery preserves prior bytes. */
 export async function verifyContract() {
@@ -62,6 +77,107 @@ export async function verifyContract() {
       const chosen = await allocate("selected");
       assert.equal(await readFile(join(chosen.path, "output", "fish.blend"), "utf8"), "new model");
       assert.equal(chosen.inheritedOutput, undefined);
+    } finally { await pool.removeAll(); }
+  });
+  await assertContractCase("Multiple hard dependencies share only verified files, retain edits on retry and recheck every source", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-combine-"));
+    let dependency, saved, selected;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      selectedOutputRevision: async () => selected, dependencyOutput: async () => dependency,
+      recoveryStore: { read: async id => id === saved?.workItemId ? saved : undefined } });
+    const allocate = id => pool.allocate({ ...input(id), artifactPolicy: "projectOutput" });
+    try {
+      const a = await handoffSource(pool, "fish", { "shapes/fish.glb": "fish", "manifest.json": "{}" });
+      const b = await handoffSource(pool, "pond", { "audio/water.wav": "water", "manifest.json": "{}" });
+      // Two owners may cite disjoint subsets of one shared seal. Uncited siblings still stay out.
+      dependency = { sources: [
+        { ...a, files: a.files.slice(0, 1) },
+        { ...a, files: a.files.slice(1), workItemId: "task:sibling", submissionId: "submission:sibling" },
+      ] };
+      const shared = await allocate("shared");
+      assert.deepEqual((await readdir(join(shared.path, "output"))).sort(), ["manifest.json", "shapes"]);
+      dependency = { sources: [a, { ...b, revision: b.revision.slice(0, 32) }] };
+      await assert.rejects(allocate("short"), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      dependency = { sources: [a, b] };
+      const next = await allocate("build");
+      assert.equal(next.outputBaseRevision, undefined);
+      assert.equal(await pool.currentOutputRoot(), undefined);
+      const out = join(next.path, "output");
+      assert.deepEqual((await readdir(out)).sort(), ["audio", "manifest.json", "shapes"]);
+      assert.equal(await readFile(join(out, "shapes", "fish.glb"), "utf8"), "fish");
+      assert.equal(await readFile(join(out, "audio", "water.wav"), "utf8"), "water");
+      dependency = { sources: [b, a] };
+      await pool.prepareExecution(next, async () => {});
+      await writeFile(join(out, "manifest.json"), "work in progress");
+      saved = { projectId: next.projectId, workItemId: next.workItemId, assignment: next.assignment, workspace: next };
+      const retry = await allocate("build");
+      assert.deepEqual(retry.inheritedOutput, next.inheritedOutput);
+      await pool.prepareExecution(retry, async () => {});
+      assert.equal(await readFile(join(retry.path, "output", "manifest.json"), "utf8"), "work in progress");
+      for (const stale of [undefined, a, { sources: [a, { ...b, submissionId: "submission:new" }] },
+        { sources: [a, { ...b, files: b.files.slice(1) }] }]) {
+        dependency = stale;
+        await assert.rejects(pool.prepareExecution(retry, async () => {}), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+        await assert.rejects(pool.sealOutput(retry.assignment.attemptId), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      }
+      dependency = { sources: [a, b] };
+      const complete = await pool.sealOutput(retry.assignment.attemptId);
+      assert.equal(await readFile(join(complete.path, "manifest.json"), "utf8"), "work in progress");
+      selected = a.revision;
+      const chosen = await allocate("chosen");
+      assert.equal(chosen.inheritedOutput, undefined);
+      assert.equal(await readFile(join(chosen.path, "output", "manifest.json"), "utf8"), "{}");
+      assert.equal((await readdir(join(chosen.path, "output"))).includes("audio"), false);
+    } finally { await pool.removeAll(); }
+  });
+
+  await assertContractCase("A fresh Git checkout keeps existing files, refuses conflicts before writing and never reseeds edits", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-git-"));
+    let dependency;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      dependencyOutput: async () => dependency, projectGit: {
+        async allocate(input) { return { ...input, workspace: join(root, "checkout") }; },
+        async activateAttempt() {},
+      } });
+    try {
+      const a = await handoffSource(pool, "model", { "shapes/model.glb": "fish" });
+      const b = await handoffSource(pool, "scene", { "water.wav": "water" });
+      dependency = { sources: [a, b] };
+      const lease = await pool.allocate({ ...input("build"), artifactPolicy: "projectOutput", git: { operation: "work" } });
+      const out = join(lease.path, "output");
+      await mkdir(out, { recursive: true });
+      await writeFile(join(out, "index.html"), "unrelated");
+      await writeFile(join(out, "water.wav"), "existing edit");
+      await assert.rejects(pool.prepareExecution(lease, async () => {}), /PROJECT_OUTPUT_DEPENDENCY_CONFLICT/u);
+      assert.equal(await readFile(join(out, "water.wav"), "utf8"), "existing edit");
+      assert.deepEqual((await readdir(out)).sort(), ["index.html", "water.wav"]);
+      await writeFile(join(out, "water.wav"), "water");
+      await pool.prepareExecution(lease, async () => {});
+      assert.equal(await readFile(join(out, "index.html"), "utf8"), "unrelated");
+      assert.equal(await readFile(join(out, "shapes", "model.glb"), "utf8"), "fish");
+      await writeFile(join(out, "water.wav"), "new edit");
+      await pool.prepareExecution(lease, async () => {});
+      assert.equal(await readFile(join(out, "water.wav"), "utf8"), "new edit");
+    } finally { await pool.removeAll(); }
+  });
+
+  await assertContractCase("A conflicting path, alias or directory never silently wins a private handoff", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-conflict-"));
+    let dependency;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      dependencyOutput: async () => dependency, projectGit: { async allocate() { assert.fail("writer reserved before handoff check"); } } });
+    try {
+      const a = await handoffSource(pool, "original", { "fish/model": "fish" });
+      const paths = ["fish/model", "Fish/model", "fish/MODEL", "fish", "fish/model/skin"];
+      for (const [idx, path] of paths.entries()) {
+        const b = await handoffSource(pool, "other" + idx, { [path]: "other" });
+        for (const sources of [[a, b], [b, a]]) {
+          dependency = { sources };
+          await assert.rejects(pool.allocate({ ...input("build"), artifactPolicy: "projectOutput", git: { operation: "work" } }),
+            /PROJECT_OUTPUT_DEPENDENCY_CONFLICT/u);
+        }
+      }
+      assert.equal(await pool.currentOutputRoot(), undefined);
     } finally { await pool.removeAll(); }
   });
   await assertContractCase("PM-122/UI-159: verify large historical Output seals without a writable workspace capture", async () => {

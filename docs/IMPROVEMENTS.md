@@ -1,0 +1,87 @@
+# Orchestra improvement tracker
+
+Start here when reviewing an improvement. The numbers stay fixed across development rounds. A checked box means its stated behavior has supporting evidence. A checked subtask does not close the entire priority. Keep unresolved work visible until its acceptance checks pass. A local verification describes this checkout. To confirm release, check the merged revision and the installed build separately.
+
+Run `npm run improvements` to list the open checks and validate evidence links. Standard verification prints the same status. Open work is informational. Reopen a box when its supporting behavior regresses.
+
+## 1. Runtime lifecycle management
+
+- [x] Retire owned idle runtimes after shutdown or verified controller loss. Preserve active work and honor live leases. [Retirement](../service/src/infrastructure/runtime/retire-stale-acp-runtime-hosts.ts) and [recovery tests](../service/src/infrastructure/runtime/tests/current-task-recovery.checks.mjs)
+- [x] Detect unacknowledged prompts, distinguish finished tool errors from active work and stop repeating unchanged polls. [Liveness tests](../scripts/test/acp-liveness.test.mjs) and [polling tests](../scripts/test/acp-loop-fences.test.mjs)
+- [x] Check receipts before resuming an idle Manager. Leave authentication, quota and uncertain operations with their existing recovery rules. [Manager](../service/src/application/manager-turn-owner.ts) and [continuation tests](../service/src/composition/sidecar/tests/runtime.checks.mjs)
+- [x] After a controller exits on Windows, verify the idle adapter releases its file lock, the saved edits survive and another active project remains available. The test uses two real child adapters with accelerated lease expiry. [Windows process and lock test](../scripts/test/acp-runtime-retirement.test.mjs)
+
+## 2. Execution bottleneck analysis
+
+- [x] Break down observed model, provider, permission and tool time. Show unclassified gaps and explicit watchdog timeouts. [Timing](../integrations/acp/runtime-host/turn-timing.js) and [projection tests](../service/src/application/tests/task-token-budget.checks.mjs)
+- [ ] Check attribution against recorded turns on direct CLI and proxy routes, including concurrent tools. Distinguish missing measurements from measured idle time and avoid double counting waits in elapsed time.
+- [ ] Demonstrate that a stalled turn, a slow provider and a permission wait each identify the correct cause and recovery action in Reliability.
+
+## 3. One shot permission optimization
+
+- [x] Match existing project grants to exact eligible calls, including Codex commands with missing correlation information. [Command bridge](../integrations/acp/runtime-host/public-commentary.js) and [permission tests](../scripts/test/native-tool-permissions.test.mjs)
+- [x] Process a saved grant even if a different host is slow. Recheck authority before dispatch and never repeat an uncertain dispatch. [Permission handling](../service/src/infrastructure/runtime/native-tool-permissions.ts) and [route tests](../service/src/transport/tests/tool-permission-routes.checks.mjs)
+- [x] Retain the configured first-use wait for a new request. Keep unrelated projects, changed requests and explicit approvals outside the saved grant. [Settings](reference/settings.md) and [scope tests](../service/src/transport/tests/tool-permission-routes.checks.mjs)
+
+## 4. Intelligent execution planning
+
+- [x] Prefer the longest remaining dependency chain among equally prioritized ready Tasks. Respect recovery, capacity and independent work. [Scheduling](../service/src/application/task-scheduling.ts) and [slot tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
+- [x] Combine verified files from multiple eligible direct Output dependencies. Preserve explicit choices and retries. Stop on conflicting paths or changed authority. [Eligibility](../service/src/application/dependency-output.ts) and [file tests](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs)
+- [ ] Estimate dependency durations from completed comparable work, surface uncertainty and recompute the critical path after progress or failure.
+- [ ] Compare elapsed time and unused capacity on a mixed parallel workload against the current step-based scheduler. Confirm no prerequisite or permission is skipped.
+
+## 5. Self-healing verification
+
+- [x] Return missing evidence, failed checks and incomplete submissions to the same owner with a bounded correction and no false completion. [Repair guidance](../service/src/application/verification-repair.ts) and [completion tests](../service/src/transport/tests/creative-completion.checks.mjs)
+- [x] Preserve the report repair budget across restarts and keep valid prior evidence. [Runtime](../service/src/infrastructure/runtime/local-coding-agent-work-executor.ts) and [recovery tests](../service/src/infrastructure/runtime/tests/current-task-recovery.checks.mjs)
+- [x] Exercise incomplete submissions, missing evidence and failed checks through the agent route with one scripted owner. The same Task and attempt close once on correction, with no second user brief or duplicate output. [Same-Task repair scenario](../service/src/transport/tests/creative-completion.checks.mjs)
+
+## 6. Visual quality verification
+
+- [x] Check the relevant region of before and after frames. Reject identical captures, stale screenshots and unrelated movement. [Verification](../service/src/application/visual-verification.ts) and [browser fixtures](../scripts/check-visual-probe.mjs)
+- [x] Inspect layout, hierarchy, contrast and scene detail. Ask for another look at measured Blender framing, lighting, materials and proportion problems, with room for intentional styling. [Scene checks](../service/src/transport/scene-receipts.ts) and [repair tests](../service/src/transport/tests/creative-completion.checks.mjs)
+- [x] Replay eligible submitted pages privately. Verify a response to a click or tap at the requested widths. Treat inconclusive or unsupported cases separately. [Browser worker](../integrations/acp/browser-runtime/launchers/playtest.mjs) and [evidence tests](../service/src/infrastructure/runtime/tests/browser-check-evidence.checks.mjs)
+- [ ] Bind each interaction to its intended result across multi-step flows, moving canvases and apps requiring a local server. Demonstrate failures for wrong scores, stationary subjects, broken replay and decorative motion that hides dead controls.
+
+## 7. Living project knowledge
+
+- [x] Carry relevant architecture notes, decisions, constraints, failures and file-backed evidence across Tasks. [Project memory](../service/src/application/relevant-project-memory.ts) and [memory tests](../service/src/application/tests/project-memory-context.checks.mjs)
+- [ ] Derive an architecture map, feature inventory and limitations from current sources. Attribute every record to its source and refresh or retire stale entries after a rename, edit, removal or superseding decision.
+
+## 8. Provider capability center
+
+- [x] Probe the selected provider and model for tools, edits, session recovery and image input with explicit opt-in for live use. [Probe](../scripts/provider-capability-probe.mjs) and [probe tests](../scripts/test/provider-capability-probe.test.mjs)
+- [ ] Add the measured capability matrix to Settings. Show the model, runtime version, last test time, failures and untested capabilities. Refresh on request and invalidate stale results after configuration changes. [Existing account settings](../app/src/ui/SettingsProviderAccounts.tsx)
+
+## 9. Project-wide reliability dashboard
+
+- [x] Show timings, evidence, failed changes and recovered merges for loaded history. [Dashboard](../app/src/ui/ReliabilityDashboard.tsx) and [UI tests](../app/src/ui/tests/project-journey.test.tsx)
+- [ ] Include archived work without loading the entire project in the UI. Verify trends, recurring causes, recovery rates with denominators and elapsed time per completed feature across restarts and reverted changes.
+
+## 10. Safe incremental development
+
+- [x] Reuse declared file-only checks when all inputs match and bind integration checks to combined revisions. [Reuse rules](concepts/agents-and-tasks.md) and [integration tests](../service/src/application/tests/project-checks.checks.mjs)
+- [ ] Map edits to features and checks. Compare selected checks with full-suite results for local, shared, configuration and dependency changes. Fall back to the full suite whenever coverage or provenance is uncertain.
+
+## 11. Hardware-aware execution
+
+- [x] Limit concurrent heavy work and take available CPU and memory into account at admission. Use software rendering in supported private benchmark paths. [Limits](reference/limits.md) and [admission tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
+- [ ] Monitor memory, disk and GPU pressure during work. Verify throttling, release and software fallback with simulated resource pressure before device testing. Never repeat a known driver crash to collect measurements.
+
+## 12. Automated regression laboratory
+
+- [x] Run isolated projects serially from one brief each and grade saved submissions independently. [Harness](../app/src-tauri/scripts/benchmark-harness.mjs) and [grader tests](../scripts/test/harness-evaluation.test.mjs)
+- [ ] Measure how often live owners follow repair guidance without intervention. Turn automatic browser observations and feature-level results into distinct, durable grades. Preserve unsupported, inconclusive and failed outcomes alongside successful runs.
+- [ ] Compare against repeatable baselines and flag material regressions in completion, wait time and interaction quality. Exercise the checks in continuous verification. Live provider use stays opt-in.
+
+## Current development round
+
+| Change | Priority | Evidence |
+| --- | --- | --- |
+| Reuse matching permissions | 3 | Scoped command, slow host and first-use fixtures |
+| Combine verified dependency files | 4 | Multi-source merge, conflict, hold and retry cases |
+| Detect stalls and recover safely | 1, 2 | Native startup, model silence, polling and receipt checks |
+| Flag weak visuals | 6 | Browser layout and Blender review fixtures |
+| Playtest interactive deliveries | 6, 12 | Static browser replay and independent feature checks |
+
+When closing an item, link the passing test or reproducible measurement in its row. Keep private project paths, raw agent logs and generated assets out of this file.

@@ -35,6 +35,17 @@ export function assertManagerSessionCommand(command: string, sessionKind: "human
 }
 export type ManagerMcpCommand = typeof MANAGER_MCP_COMMANDS[number];
 
+/** These conflicts refuse a private Output handoff without authorizing a different selection. */
+export function dependencyOutputGuidance(code: string): string | undefined {
+  if (code === "PROJECT_OUTPUT_DEPENDENCY_CONFLICT") {
+    return "A dependency file conflicts with another submission or the checkout. Compare the submitted paths and local edits. Resolve the conflict with the owners, or ask which Output to use if the choice is unclear. Preserve the originals.";
+  }
+  if (code === "PROJECT_OUTPUT_DEPENDENCY_CHANGED") {
+    return "A dependency changed or is no longer eligible. Check the submitted revisions and asset reviews before continuing. Preserve saved work and respect any review hold.";
+  }
+  return undefined;
+}
+
 /** Carries a stable tool reason and HTTP status through ordinary Error handling. */
 export function managerToolFailure(code: string, statusCode = 400, instruction?: string): Error {
   // An instruction tells the Agent how to fix what it sent; it travels with the typed rejection.

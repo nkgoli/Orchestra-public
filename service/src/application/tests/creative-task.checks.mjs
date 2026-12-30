@@ -2,12 +2,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
-import { creativeTaskGuidance, creativeReviewGap, taskCreativeContext, sceneEvidencePolicy } from "../../../dist/application/creative-task.js";
+import { checkSubmittedBrowser, creativeTaskGuidance, creativeReviewGap, taskCreativeContext, sceneEvidencePolicy } from "../../../dist/application/creative-task.js";
 import { MCP_COMPONENTS } from "@orchestra/schemas/wire/mcp";
 import { taskToolGuide as guideFor } from "../../../dist/application/task-tool-guide.js";
 const taskToolGuide = (task, load) => guideFor(task, load, MCP_COMPONENTS);
 import { creativeRequirements } from "../../../dist/domain/creative-requirements.js";
-import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../dist/domain/task-work-report.js";
+import { bindTaskWorkReport, parseTaskWorkReport, parseTaskWorkReportInput } from "../../../dist/domain/task-work-report.js";
 import { taskEngineeringGuidance } from "../../../dist/infrastructure/runtime/engineering-standards.js";
 
 function assignment(outcomeRef, brief = [], contract = {}) {
@@ -28,6 +28,22 @@ function review(task, files, checks, overrides = {}) {
   const report = bindTaskWorkReport(input, { taskId: "task:1", attemptId: "attempt:1", digest,
     workspaceDigest: "sha256:" + digest("workspace"), files: snapshot });
   return creativeReviewGap(task, input, report, snapshot);
+}
+
+/** Keep the delivered bundle separate from the additional PNGs cited by the owner. */
+function replayFixture() {
+  const task = { ...assignment("Build a responsive browser game with a jump button."),
+    scope: { workKind: "implementation", projectId: "project-1" } };
+  const page = "output/index.html", files = [page, "output/game.js"];
+  const input = parseTaskWorkReportInput({ files, checks: [
+    visual("layout", [page, "wide.png", "phone.png"], "Both widths show the entire scene."),
+    visual("interaction", [page, "wide.png", "jump.png"], "The dog jumps over a rock. region=40,30,90,100"),
+  ] });
+  const report = bindTaskWorkReport(input, { taskId: "task:1", attemptId: "attempt:1", digest,
+    workspaceDigest: "sha256:" + digest("workspace"), files: [...files, "wide.png", "phone.png", "jump.png"].map(relativePath =>
+      ({ relativePath, digest: "sha256:" + digest(relativePath) })) });
+  const trial = (width, status, issues = []) => ({ width, status, issues, colors: 210, dominant: 350, edges: 144 });
+  return { task, report, files, page, trial };
 }
 
 /** Verify Task instructions and evidence for creative deliverables. */
@@ -270,6 +286,88 @@ export async function verifyContract() {
     }
     const mixed = packet("design", "Design and implement a browser game.", "Deliver a playable experience.", "Verify the controls.");
     assert.match(creativeTaskGuidance(mixed).join("\n"), /visual-interaction/u);
+  });
+
+  await assertContractCase("PM-125: only a witnessed interaction at every assigned width earns a receipt bound to this submission", async () => {
+    const { task, report, files, page, trial } = replayFixture();
+    const original = structuredClone(report);
+    const rows = [trial(1040, "state"), trial(390, "pixels")];
+    const play = async (root, entry, widths, bundle) => {
+      assert.equal(root, "checkout");
+      assert.equal(entry, page);
+      assert.deepEqual(widths, [1040, 390]);
+      assert.deepEqual(bundle.map(file => file.path), files, "screenshots cited only as evidence stay private");
+      return rows;
+    };
+    const run = (current = task, bound = report) => checkSubmittedBrowser(current, bound, files, "checkout", digest, play);
+    const result = await run(), [layout, interaction] = result.report.checks;
+    assert.equal(result.replaced, report.checks[1].referenceId);
+    assert.deepEqual(layout, report.checks[0]);
+    assert.match(interaction.referenceId, /^playtest:v1:[0-9a-f]{64}$/u);
+    assert.match(interaction.details, /observed a response.*1040px state, 390px pixels/u);
+    assert.deepEqual(parseTaskWorkReport(result.report), result.report);
+    assert.deepEqual(report, original, "the original submission is unchanged");
+    const ref = async (...args) => (await run(...args)).report.checks[1].referenceId;
+    assert.equal(await ref(), interaction.referenceId);
+    assert.notEqual(await ref({ ...task, scope: { ...task.scope, projectId: "another" } }), interaction.referenceId);
+    assert.notEqual(await ref(task, { ...report, attemptId: "attempt:2" }), interaction.referenceId);
+    const changed = report.files.map(file => file.path.endsWith(".js") ? { ...file, digest: "sha256:" + digest("revised") } : file);
+    assert.notEqual(await ref(task, { ...report, files: changed }), interaction.referenceId);
+    rows[1] = trial(390, "state");
+    assert.notEqual(await ref(), interaction.referenceId);
+  });
+
+  await assertContractCase("PM-125: replay respects provider choice, owner scope and incomplete browser observations", async () => {
+    const { task, report, files, trial } = replayFixture();
+    let calls = 0;
+    const skip = (current, bound = report, paths = files) =>
+      checkSubmittedBrowser(current, bound, paths, "checkout", digest, async () => { calls++; });
+    for (const provider of ["selected", "unavailable"]) {
+      assert.deepEqual(await skip({ ...task, taskTools: [{ component: "browser-automation", provider }] }), {});
+    }
+    assert.deepEqual(await skip(task, { ...report, reportOnly: true }), {});
+    assert.deepEqual(await skip(task, { ...report, checks: [report.checks[0], { ...report.checks[1], outcome: "failed" }] }), {});
+    assert.deepEqual(await skip(task, report, ["output/unrelated.html"]), {});
+    const otherLayout = { ...report.checks[0], files: ["output/menu.html", "wide.png", "phone.png"] };
+    assert.deepEqual(await skip(task, { ...report, checks: [otherLayout, report.checks[1]] }, [...files, "output/menu.html"]),
+      {}, "layout and interaction must cite the same submitted page");
+    assert.deepEqual(await skip({ ...task, outcomeRef: "Playtest an existing browser game" }), {});
+    assert.equal(calls, 0);
+    const run = play => checkSubmittedBrowser(task, report, files, "checkout", digest, play);
+    for (const rows of [undefined, [trial(1040, "state")], [trial(390, "state"), trial(1040, "pixels")]]) {
+      assert.deepEqual(await run(async () => rows), {}, "partial or mismatched viewport results grant nothing");
+    }
+    assert.deepEqual(await run(async () => { throw new Error("offline"); }), {});
+    for (const status of ["missing", "external", "untested", "unconfirmed"]) {
+      const rows = [trial(1040, "state"), trial(390, status)];
+      const result = await run(async () => rows);
+      assert.equal(result.gap, undefined);
+      assert.equal(result.report.checks[1].referenceId, report.checks[1].referenceId);
+      assert.match(result.report.checks[1].details, /inconclusive/u);
+    }
+    const phone = { ...task, outcomeRef: "Build a phone-only browser game with tap controls" };
+    let requested;
+    await checkSubmittedBrowser(phone, report, files, "checkout", digest, async (_root, _entry, widths) => { requested = widths; });
+    assert.deepEqual(requested, [390]);
+  });
+
+  await assertContractCase("PM-125: visual review notes can explain style but cannot excuse broken gameplay", async () => {
+    const { task, report, files, trial } = replayFixture();
+    const run = (rows, bound = report) =>
+      checkSubmittedBrowser(task, bound, files, "checkout", digest, async () => rows);
+    const style = [trial(1040, "state", ["flat-scene"]), trial(390, "pixels", ["weak-hierarchy"])];
+    assert.match((await run(style)).gap, /1040px flat-scene.*390px weak-hierarchy.*Art direction/u);
+    const explained = { ...report, checks: [
+      { ...report.checks[0], details: "Art direction: The brief specifies flat, monochrome paper cutouts." }, report.checks[1],
+    ] };
+    assert.match((await run(style, explained)).report.checks[1].referenceId, /^playtest:v1:/u);
+    const blocked = await run([trial(1040, "error"), trial(390, "covered")], explained);
+    assert.match(blocked.gap, /1040px uncaught browser error.*390px controls could not be reached/u);
+    for (const issue of ["placeholder-copy", "broken-image", "blank-screen", "horizontal-overflow"]) {
+      const result = await run([trial(1040, "state"), trial(390, "pixels", [issue])], explained);
+      assert.ok(result.gap.includes("390px " + issue));
+      assert.equal(result.report, undefined);
+    }
   });
 
   await assertContractCase("PM-125: visual checks cite the submitted page together with the tested frames", () => {

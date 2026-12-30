@@ -6,7 +6,7 @@
  */
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { access } from "node:fs/promises";
-import { isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort,
+import { type BrowserTrial, type BrowserTrialObservation, isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort,
   type PointableElement, type PointableElementMap, type PointablePageSnapshot } from "../../ports/index.js";
 
 /** The only environment the worker starts with; it scrubs even these to its own list. */
@@ -193,11 +193,31 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
     return undefined;
   }
 
+  /** Serialize with design renders. The separate worker channel accepts only in-memory fixtures. */
+  playtest(input: BrowserTrial): Promise<readonly BrowserTrialObservation[] | undefined> {
+    const run = this.#queue.then(async () => {
+      if (await this.unavailable() || input.files.length > 64 || !input.widths.length || input.widths.length > 2 ||
+          input.files.reduce((n, [, file]) => n + file.length, 0) > 24 * 1024 * 1024) return;
+      const request = JSON.stringify({ ...input, files: input.files.map(([path, data]) => [path, Buffer.from(data).toString("base64")]) });
+      const lines = await this.#run(request, 20_000, 4096, true);
+      if (lines.length !== 1) return;
+      const rows: unknown = JSON.parse(lines[0]!);
+      if (!Array.isArray(rows) || rows.length !== input.widths.length || !rows.every((row, i) =>
+        row?.width === input.widths[i] && ["state", "pixels", "missing", "external", "error", "covered", "untested", "unconfirmed"].includes(row.status) &&
+        Array.isArray(row.issues) && row.issues.length <= 12 && row.issues.every((issue: unknown) =>
+          typeof issue === "string" && /^[a-z-]{1,32}$/u.test(issue)) &&
+        [row.edges, row.colors, row.dominant].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8064))) return;
+      return rows as BrowserTrialObservation[];
+    }).catch(() => undefined);
+    this.#queue = run;
+    return run;
+  }
+
   /** Runs the worker with the request on stdin and returns its output lines, or fails when it overruns its time or size. */
-  #run(request: string, timeoutMs: number, maxOutputBytes: number): Promise<string[]> {
+  #run(request: string, timeoutMs: number, maxOutputBytes: number, trial = false): Promise<string[]> {
     const environment = Object.fromEntries(WORKER_ENVIRONMENT.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
     const child = (this.#options.spawn ?? spawnProcess)(this.#options.nodeExecutable,
-      [this.#options.workerPath, this.#options.stateRoot, ...(this.#options.developmentArguments ?? [])],
+      [this.#options.workerPath, this.#options.stateRoot, ...(trial ? ["--playtest"] : []), ...(this.#options.developmentArguments ?? [])],
       { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: environment });
     return new Promise<string[]>((resolve, reject) => {
       const chunks: Buffer[] = [];

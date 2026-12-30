@@ -1,12 +1,15 @@
 /** Private recovery storage contract for retained Task execution, workspace custody and provider history. Current Jira authority must be checked separately before continuing work. */
 import type { CodingAgentResolvedTaskContext } from "./coding-agent-runtime.js";
 import type {
+  DependencyOutputSource,
   ManagedWorkAssignment,
   ManagedWorkExecutorPort,
   ManagedWorkTaskContext,
 } from "./managed-work.js";
 import type { ProjectGitWorkspaceAttempt } from "./project-git-workspace.js";
 import type { ExecutionFailure } from "./execution-failure.js";
+
+type InheritedOutput = Omit<DependencyOutputSource, "files">;
 
 /** Private execution custody. Jira remains the authority for the current Task contract. */
 export interface TaskRuntimeRecoveryRecord {
@@ -41,7 +44,9 @@ export interface TaskRuntimeRecoveryRecord {
     readonly gitAttempt?: ProjectGitWorkspaceAttempt;
     readonly outputBinding: "staging" | "revision" | "none";
     readonly outputBaseRevision?: string;
-    readonly inheritedOutput?: Pick<import("./managed-work.js").DependencyOutput, "workItemId" | "submissionId" | "revision">;
+    readonly inheritedOutput?: InheritedOutput | {
+      readonly sources: readonly (InheritedOutput & { readonly selectionDigest: string })[];
+    };
     readonly outputRevision?: string;
     readonly outputRevisionPath?: string;
     readonly reviewSubject?: Parameters<

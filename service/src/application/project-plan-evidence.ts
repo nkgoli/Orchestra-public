@@ -31,7 +31,7 @@ export function phaseProof(stage: ProjectPlanStage, input: readonly unknown[], i
   // however, a lost latest report must not downgrade it to the legacy completion policy.
   const delivered = closed.filter(item => (item.executionContract?.artifactPolicy === "workspaceChanges" ||
     item.executionContract?.artifactPolicy === "projectOutput") && item.submissions.some(row => row.workReport ||
-      row.checkRefs.some(ref => nativeDesign.test(ref) || /^(?:owner-check:|scene-mcp:v1:)[0-9a-f]{64}$/u.test(ref))));
+      row.checkRefs.some(ref => nativeDesign.test(ref) || /^(?:owner-check:|scene-mcp:v1:|playtest:v1:)[0-9a-f]{64}$/u.test(ref))));
   if (!delivered.length) return;
   if (input.length > PROJECT_PLAN_LIMITS.criteria) throw new ProjectPlanError("PLAN_EDIT_INVALID");
   const criteria = input.map(parseProjectPlanCriterion);

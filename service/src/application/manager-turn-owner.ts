@@ -20,10 +20,10 @@ export function isCancelledManagerTurn(failure: ExecutionFailure | undefined): b
 
 /**
  * ADR-373: causes that stop an Agent turn without saying anything about its decision: the provider's rate limit, a model
- * that stopped responding, and a lost connection to its runtime. The model can be asked again a little later.
+ * that stopped responding or kept polling unchanged state, and a lost connection to its runtime.
  */
 const TRANSIENT_MANAGER_TURN_CAUSES = new Set([
-  "PROVIDER_RATE_LIMITED", "MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "TRANSPORT_FAILURE", "ACP_RUNTIME_FAILURE",
+  "PROVIDER_RATE_LIMITED", "MODEL_IDLE_TIMEOUT", "COMPACTION_TIMEOUT", "REPETITIVE_TOOL_LOOP", "TRANSPORT_FAILURE", "ACP_RUNTIME_FAILURE",
   "ACP_RUNTIME_PROVIDER_UNAVAILABLE", "ACP_RUNTIME_RECONNECT_UNAVAILABLE", "ACP_RUNTIME_HOST_EXITED", "ACP_RUNTIME_HOST_FAILED",
   "ACP_RUNTIME_PIPE_FAILED", "ACP_RUNTIME_HOST_START_FAILED", "ACP_RUNTIME_HOST_CLOSED",
 ]);

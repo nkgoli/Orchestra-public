@@ -9,6 +9,9 @@ export class RepeatedToolGuard {
   #limit;
   #pending = new Map();
   #completed = new Set();
+  #permissionWaits = new Set();
+  #recentPolls = [];
+  #stopped = false;
   #lastFingerprint;
   #count = 0;
 
@@ -22,10 +25,23 @@ export class RepeatedToolGuard {
     return this.#limit;
   }
 
+  /** A private approval wait suspends loop detection, including for unrelated polling. */
+  permission(id, waiting) {
+    if (waiting) this.#permissionWaits.add(id);
+    else this.#permissionWaits.delete(id);
+    this.#reset();
+  }
+
+  #reset() {
+    this.#lastFingerprint = undefined;
+    this.#count = 0;
+    this.#recentPolls.length = 0;
+  }
+
   /** Observe one ACP lifecycle event; return true only at the first repeated-call limit. */
   observe(event) {
-    if (event?.type !== "tool_call" || typeof event.toolCallId !== "string") return false;
-    const terminal = ["completed", "failed", "error"].includes(event.status);
+    if (this.#stopped || event?.type !== "tool_call" || typeof event.toolCallId !== "string") return false;
+    const terminal = ["completed", "failed", "error", "cancelled"].includes(event.status);
     if (!terminal) {
       this.#completed.delete(event.toolCallId);
       if (!this.#pending.has(event.toolCallId)) {
@@ -40,10 +56,14 @@ export class RepeatedToolGuard {
     this.#completed.add(event.toolCallId);
     const pending = this.#pending.get(event.toolCallId);
     this.#pending.delete(event.toolCallId);
-    const { category, tool, input, result, uncertain } = observation(event, pending);
+    // Never cancel a running tool because the model is polling alongside it.
+    if (this.#pending.size || this.#permissionWaits.size) {
+      this.#reset();
+      return false;
+    }
+    const { category, tool, input, result, uncertain, poll } = observation(event, pending);
     if (!READ_CATEGORIES.has(category) || event.status !== "completed" || !input || uncertain) {
-      this.#lastFingerprint = undefined;
-      this.#count = 0;
+      this.#reset();
       return false;
     }
     // A provider that never reports output retains the existing input-only
@@ -51,7 +71,32 @@ export class RepeatedToolGuard {
     const identity = JSON.stringify([category, tool, input, result]);
     this.#count = this.#lastFingerprint === identity ? this.#count + 1 : 1;
     this.#lastFingerprint = identity;
-    return this.#count === this.#limit;
+    if (this.#count === this.#limit) {
+      this.#stopped = true;
+      return true;
+    }
+    if (!poll || !result) {
+      this.#recentPolls.length = 0;
+      return false;
+    }
+
+    // A Manager can alternate between two or three status reads indefinitely.
+    // Require the configured number of complete rounds with identical *results*
+    // per distinct request. Changing state, including A→B→A on one read, is progress.
+    const history = this.#recentPolls;
+    history.push({ request: tool + input, identity });
+    if (history.length > 3 * this.#limit) history.shift();
+    for (const width of [2, 3]) {
+      const start = history.length - width * this.#limit;
+      if (start < 0) continue;
+      const round = history.slice(-width);
+      if (new Set(round.map(entry => entry.request)).size !== width) continue;
+      if (history.slice(start, -width).every((entry, i) => entry.identity === round[i % width].identity)) {
+        this.#stopped = true;
+        return true;
+      }
+    }
+    return false;
   }
 }
 
@@ -64,12 +109,14 @@ function observation(event, prior) {
   // supplies the read classification only after its initial argument frame.
   if (category && category !== "other" && !READ_CATEGORIES.has(category)) return { category };
   const tool = event.toolName ?? event.rawInput?.tool;
+  const name = tool ?? event.title;
   const hasOutput = event.rawOutput != null || event.content?.length > 0;
   if (prior?.uncertain) return prior;
   try {
     return {
       category,
       tool: tool !== undefined ? digest(tool) : prior?.tool ?? digest(event.title ?? ""),
+      poll: (typeof name === "string" && STATUS_POLLS.test(name)) || prior?.poll,
       input: hasArguments(event.rawInput) ? digest(event.rawInput) : prior?.input,
       result: hasOutput ? digest([prior?.result, event.rawOutput, event.content]) : prior?.result,
     };
@@ -94,6 +141,8 @@ function digest(value) {
  * bare or server-prefixed (`mcp__orchestra__get_work`, `orchestra_get_work`).
  */
 const ORCHESTRA_READ_TOOLS = /(?:^|[._/-]|__)(?:get_work|list_work|get_project_context|read_project_context|get_current_task_context|get_related_work|read_trace|investigate_failure|report_read|design_guide|engineering_guide|corpus_search|corpus_fetch|corpus_verify_repository_reference|collaboration_inbox)$/iu;
+
+const STATUS_POLLS = /(?:^|[._/-])(?:get_work|list_work|get_project_context|read_project_context|get_current_task_context|get_related_work|collaboration_inbox)$/iu;
 
 /** Some ACP adapters classify built-in read tools as `other`; use their exact tool identity. */
 function categoryOf(event) {

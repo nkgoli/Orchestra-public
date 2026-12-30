@@ -156,18 +156,23 @@ export class NativeToolPermissionDirectory {
     const first = sources.values().next().value;
     if (!first) return;
     const { tenantId, projectId } = first.binding;
-    const cadence = this.#approvalPolicies.get(projectKey(tenantId, projectId))?.enabled ? ACTIVE_APPROVAL_POLL_MS : BACKGROUND_POLL_MS;
+    const project = projectKey(tenantId, projectId);
+    const granted = this.#approvalPolicies.get(project)?.enabled;
+    const cadence = granted ? ACTIVE_APPROVAL_POLL_MS : BACKGROUND_POLL_MS;
     let attempts: ReadonlySet<string>;
     try { attempts = background.active(projectId); }
     catch { return; }
     if (attempts.size === 0) return;
     const now = this.now();
     const due = new Set<string>();
-    for (const source of sources.values()) {
+    for (const [key, source] of sources) {
       const attemptId = source.helperOwner?.attemptId ?? source.binding.attemptId;
       if (attempts.has(attemptId) && source.autoApproval === undefined && source.snapshot === undefined &&
           (source.lastListAt === undefined || source.lastListAt > now || now - source.lastListAt >= cadence)) {
-        due.add(attemptId);
+        // Reattached hosts may miss their wake-up. Honor a saved grant independently,
+        // even if a different host is blocked returning its list of pending tools.
+        if (granted) void this.#readSources(project, sources, [[key, source]], background.current).catch(() => undefined);
+        else due.add(attemptId);
       }
     }
     if (due.size > 0) void this.list(tenantId, projectId, due, background.current).catch(() => undefined);
@@ -399,7 +404,9 @@ export class NativeToolPermissionDirectory {
         delete routed.defaultDecision;
       }
     } catch {
-      // The live controller may have gone away. An individual choice remains available if it is still current.
+      // A transient authority or storage failure can recover on the next fresh read.
+      // The marker is cleared before dispatch, so a lost receipt is never retried.
+      if (automatic.project && routed.defaultDecision === automatic) delete routed.defaultDecision;
     } finally {
       if (routed.defaultDecision === automatic) this.#cancelDefault(routed);
     }

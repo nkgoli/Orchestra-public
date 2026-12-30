@@ -115,6 +115,7 @@ export async function evaluateHarnessRun(test, run, readOutput) {
   let files = 0,
     passedChecks = 0,
     sceneProofs = 0,
+    playtestProofs = 0,
     entryPoints = 0;
   for (const row of deliveries) {
     const { report } = row;
@@ -179,8 +180,15 @@ export async function evaluateHarnessRun(test, run, readOutput) {
         (row.workKind !== "design" || passed.some(c => c.name === "visual-interaction" && c.files.includes(path))) &&
         checked.has(path) &&
         /<(?:body|script|canvas|main|html)\b/iu.test(bytes.toString("utf8"))
-      )
+      ) {
         entryPoints++;
+        // A service-observed response on this exact page does not prove the user's full gameplay loop.
+        if (passed.some(c => {
+          if (c.name !== "visual-interaction" || !c.required || !/^playtest:v1:[a-f0-9]{64}$/u.test(c.referenceId)) return false;
+          const pages = c.files.filter(file => /\.html?$/iu.test(file));
+          return path === (pages.length === 1 ? pages[0] : pages.find(file => /^(?:output\/)?index\.html?$/iu.test(file)));
+        })) playtestProofs++;
+      }
     }
     const hasScene = passed.some(
       (c) =>
@@ -214,6 +222,7 @@ export async function evaluateHarnessRun(test, run, readOutput) {
     passedChecks,
     files,
     sceneProofs,
+    playtestProofs,
     interactions: "unverified",
   };
 }

@@ -70,8 +70,26 @@ export interface PointablePageSnapshot extends PointableElementMap {
   readonly png: Uint8Array;
 }
 
+/** Offline browser trials return measurements only. A missing or unsupported trial supplies no proof. */
+export interface BrowserTrialObservation {
+  readonly width: number;
+  readonly status: "state" | "pixels" | "missing" | "external" | "error" | "covered" | "untested" | "unconfirmed";
+  readonly issues: readonly string[];
+  readonly colors: number;
+  readonly dominant: number;
+  readonly edges: number;
+}
+
+export interface BrowserTrial {
+  readonly files: readonly (readonly [string, Uint8Array])[];
+  readonly entry: string;
+  readonly widths: readonly number[];
+}
+
 /** Draws a design revision's screens as PNGs with the packaged Chromium (ADR-366 decision 3). */
 export interface DesignScreenRendererPort {
+  /** Isolated playthrough of the submitted files, without a service URL or access to the user's session. */
+  playtest?(input: BrowserTrial): Promise<readonly BrowserTrialObservation[] | undefined>;
   /** Inspect named game objects in a disposable browser. Each PNG contains three stacked 640 by 400 views. */
   models?(input: { readonly url: string; readonly timeoutMs: number; readonly maxBytes: number }):
     Promise<readonly { readonly name: string; readonly count: number; readonly png: Uint8Array }[]>;

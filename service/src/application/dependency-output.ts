@@ -1,11 +1,11 @@
 /** Resolve the exact owner-reported files a private One shot continuation may inherit. */
 import type { WorkItemState } from "../domain/index.js";
-import type { DependencyOutput } from "../ports/index.js";
+import type { DependencyOutput, DependencyOutputSource } from "../ports/index.js";
 import { reviewKind, reviewPath } from "./artifact-review-ledger.js";
 import { routineDelivery, settledMedia } from "./artifact-output-registration.js";
 import type { ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 
-/** A dependency orders work. Only a unique, settled, local Output can also supply a starting tree. */
+/** Only inherit Output when every direct producer is eligible. Other dependencies only order work. */
 export function dependencyOutput(projectId: string, tenantId: string, workItemId: string,
   tasks: readonly WorkItemState[], snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>): DependencyOutput | undefined {
   if (snapshot.mode !== "oneShot") return;
@@ -21,14 +21,26 @@ export function dependencyOutput(projectId: string, tenantId: string, workItemId
   if (!ids.size) return;
   const dependencies = local.filter(item => ids.has(item.id));
   if (dependencies.length !== ids.size) return;
-  // Never choose between independent deliverables or silently merge two conflicting trees.
-  const sources = dependencies.filter(item => item.executionContract?.artifactPolicy === "projectOutput");
-  const source = sources[0];
-  const previous = source?.executionContract;
-  if (sources.length !== 1 || !source || source.lifecycle !== "CLOSED" || source.reconciliationRequired ||
+  const sources: DependencyOutputSource[] = [];
+  for (const dependency of dependencies) {
+    if (dependency.executionContract?.artifactPolicy !== "projectOutput") continue;
+    const source = verifiedSource(dependency, task, snapshot, manualReviewIds);
+    if (!source) return;
+    sources.push(source);
+  }
+  if (sources.length <= 1) return sources[0];
+  sources.sort((a, b) => a.workItemId < b.workItemId ? -1 : a.workItemId > b.workItemId ? 1 : 0);
+  return { sources };
+}
+
+function verifiedSource(source: WorkItemState, task: WorkItemState,
+  snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>): DependencyOutputSource | undefined {
+  const { projectId, tenantId, executionContract: contract } = task;
+  const previous = source.executionContract;
+  if (!contract || source.lifecycle !== "CLOSED" || source.reconciliationRequired ||
       !["COMPLETED", "FIXED", "VERIFIED"].includes(source.resolutions.at(-1)?.code ?? "") ||
       !routineDelivery(source, manualReviewIds) || previous?.action !== "work" || previous.remoteExecution ||
-      previous.git?.targetRef || previous.git?.historyPolicy === "rewrite" ||
+      (previous.git && (previous.git.operation !== "work" || previous.git.targetRef || previous.git.historyPolicy === "rewrite")) ||
       previous.git?.repositoryId !== contract.git?.repositoryId ||
       previous.git?.repositoryGeneration !== contract.git?.repositoryGeneration ||
       source.evidence.some(entry => entry.quarantined) || source.invalidations.length ||

@@ -5413,6 +5413,30 @@ export async function verifyContract() {
   }
   const stoppedTurnFailure = (cause) => new ExecutionFailureError({ version: 1, cause, stage: "execution", effect: "uncertain", recovery: "none", identity: {} });
 
+  await assertContractCase("FR-RUNTIME-008: a polling stall continues the same Manager request once and honors the next quota hold", { timeout: 30_000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-poll-continuation-"));
+    const projectId = "poll-continuation";
+    const sidecar = await stoppedTurnSidecar(root, (_input, count) => {
+      throw stoppedTurnFailure(count === 1 ? "PERSISTENT_BACKEND_REPETITIVE_TOOL_LOOP" : "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED");
+    });
+    t.after(async () => { await sidecar.runtime.close(); await rm(root, { recursive: true, force: true }); });
+    await sidecar.project(projectId);
+    const ended = sidecar.seen("MANAGER_TURN_FAILURE_ATTENTION_DELIVERY_FAILED");
+    await sidecar.post(projectId, "Finish the existing work.", "poll-continuation-message");
+    await ended;
+    assert.deepEqual(sidecar.waits, ["2026-10-07T10:00:30.000Z"]);
+    assert.deepEqual(sidecar.turns.map(turn => turn.trigger), ["humanMessage", "managerTurnFailure"]);
+    const [original, resumed] = sidecar.turns;
+    const [failure] = resumed.projectContext.managerTurnFailures;
+    assert.equal(failure.sourceMessageId, original.sourceMessageId);
+    assert.equal(resumed.sourceMessageId, failure.attentionSourceId);
+    assert.deepEqual(resumed.conversation.map(message => message.messageId), [original.sourceMessageId]);
+    const remaining = pendingTurnFailures(root, projectId);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].reasonCode, "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED");
+    assert.equal(remaining[0].continueAt, undefined);
+  });
+
   await assertContractCase("PM-124/FR-RUNTIME-009: sign-in history cannot override a reconnected Manager or replay earlier actions", { timeout: 30_000 }, async t => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-login-history-"));
     const projectId = "login-history";
