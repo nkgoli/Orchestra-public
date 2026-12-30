@@ -1,6 +1,8 @@
 /** Application-layer exports: use cases, command services and projections consumed by adapters and composition. */
 export { taskToolGuide } from "./task-tool-guide.js";
-export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, sceneEvidencePolicy } from "./creative-task.js";
+export { boundedRepair, missingCheckEvidence, failedCheckRepair } from "./verification-repair.js";
+export { type CompareBrowserFrames } from "./visual-verification.js";
+export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, visualPixelGap, sceneEvidencePolicy } from "./creative-task.js";
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";
 export { taskWorkspacePreparationTiming, WORKSPACE_PREPARATION_STAGES } from "./task-workspace-preparation-timing.js";
 export { CandidateMergeService, CANDIDATE_MERGE_EVENT_SCHEMA, CANDIDATE_MERGE_AGGREGATE_TYPE } from "./candidate-merge.js";
@@ -466,6 +468,7 @@ export { readArtifactReviews, parseReviewSource, reviewFailure, REVIEW_AGGREGATE
 export { VerifiedGameBuilds } from "./verified-game-builds.js";
 export { ArtifactReviewService } from "./artifact-review-service.js";
 export { availableReviewAssets, pendingAssetCount, planNeedsAssetReview, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
+export { dependencyOutput } from "./dependency-output.js";
 export { reviewedAssetInput } from "./reviewed-asset-input.js";
 export * from "./project-creation-progress.js";
 export { compileHumanTaskFollowup, humanTaskFollowupActions, type HumanTaskFollowupEnvelope } from "./human-task-followup.js";

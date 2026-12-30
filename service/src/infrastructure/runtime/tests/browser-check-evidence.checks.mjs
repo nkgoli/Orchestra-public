@@ -32,6 +32,29 @@ export async function verifyContract() {
     await assert.rejects(readSelectedWorkspaceFile(root, "linked/secret.png", 1024), /TASK_REPORT_PATH_OUTSIDE_WORKSPACE/u);
   });
 
+  await assertContractCase("ADR-350: only the matching attempt can retain and compare files through its Output junction", async t => {
+    const fixture = await mkdtemp(join(tmpdir(), "orchestra-browser-output-"));
+    t.after(() => rm(fixture, { recursive: true, force: true }));
+    const root = join(fixture, "workspace"), output = join(fixture, "saved-output"), foreign = join(fixture, "foreign");
+    await Promise.all([mkdir(root), mkdir(output), mkdir(foreign)]);
+    for (const dir of [output, foreign]) await writeFile(join(dir, "home.png"), png(1));
+    await symlink(output, join(root, "output"), "junction");
+    await symlink(foreign, join(output, "other"), "junction");
+    const store = new FakeProjectEvidenceStore();
+    const keeper = new BrowserCheckEvidenceKeeper(store, () => 1024,
+      async (projectId, attemptId) => projectId === "project-1" && attemptId === "attempt-1" ? output : undefined);
+    const shot = { path: "output/home.png", sha256: digest(png(1)) };
+    const input = { projectId: "project-1", attemptId: "attempt-1", workspaceRoot: root, files: [shot] };
+    assert.equal(await keeper.keep(input), 1);
+    assert.equal(await keeper.keep({ ...input, attemptId: "other" }), 0);
+    await assert.rejects(readSelectedWorkspaceFile(root, "output/other/home.png", 1024, output), /TASK_REPORT_PATH_OUTSIDE_WORKSPACE/u);
+    await rm(join(root, "output"));
+    await symlink(foreign, join(root, "output"), "junction");
+    assert.equal(await keeper.keep(input), 0);
+    await assert.rejects(keeper.compare("project-1", "attempt-1", root, [shot, shot], [0, 0, 2, 2]), /PROJECT_OUTPUT_BINDING_CHANGED/u);
+    assert.equal(store.kept.length, 1, "matching bytes alone cannot authorize another target");
+  });
+
   await assertContractCase("ADR-350: the keeper stores matching screenshots and skips the rest without failing the submission", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-browser-evidence-"));
     t.after(() => rm(root, { recursive: true, force: true }));

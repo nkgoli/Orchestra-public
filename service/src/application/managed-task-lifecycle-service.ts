@@ -1,5 +1,5 @@
 /** Reconcile work enrolled in a persisted completion policy: settle owner submissions, close eligible parents and start declared successful dependencies. Exact owners and explicit review/human policies remain fenced. */
-import { compareStarts, dependentCounts } from "./task-scheduling.js";
+import { compareStarts, dependencyRanks } from "./task-scheduling.js";
 import { completedTaskDependency, type TaskGitContract, type WorkItemState } from "../domain/index.js";
 import type { WorkItemCommandAuthority, WorkItemService } from "./work-item-service.js";
 import type { ManagerJiraCommandService, ManagerJiraActivation } from "./manager-jira-command-service.js";
@@ -104,10 +104,12 @@ export class ManagedTaskLifecycleService {
     // pass, never using this projection to authorize a write or a new wake-up.
     const observed = await this.dependencies.projectWork();
     const byId = new Map(observed.filter(state => state.projectId === projectId).map(state => [state.id, state]));
-    const counts = dependentCounts([...byId.values()].filter(state =>
-      state.lifecycle !== "CLOSED" && state.lifecycle !== "CANCELLED").map(state =>
-        (state.links ?? []).filter(link => link.kind === "depends_on" && link.hard && link.sourceId === state.id).map(link => link.targetId)));
-    const rank = (state: WorkItemState) => ({ priority: state.priority, dependents: counts.get(state.id) ?? 0 });
+    const ranks = dependencyRanks([...byId.values()].filter(state =>
+      state.lifecycle !== "CLOSED" && state.lifecycle !== "CANCELLED").map(state => [
+        state.id, (state.links ?? []).filter(link => link.kind === "depends_on" && link.hard && link.sourceId === state.id)
+          .map(link => link.targetId),
+      ] as const));
+    const rank = (state: WorkItemState) => ({ ...ranks.get(state.id), priority: state.priority });
     const subjects = (work: readonly WorkItemState[]) => new Set(work.filter(state => state.projectId === projectId &&
       !["CLOSED", "CANCELLED"].includes(state.lifecycle)).flatMap(state => {
         const review = state.executionContract?.reviewTask;

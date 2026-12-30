@@ -1,4 +1,5 @@
 /** Bind fresh deliverable phase claims to persisted submissions without treating Manager prose as proof. */
+import { nativeDesignObservation } from "./project-design-service.js";
 import { PLANNING_STAGE_ID, ProjectPlanError, parseProjectPlanCriterion, PROJECT_PLAN_LIMITS,
   type ProjectJiraItem, type ProjectPlanProof, type ProjectPlanStage } from "../domain/index.js";
 
@@ -10,6 +11,7 @@ function refuse(reason: string): never {
   throw error;
 }
 
+const nativeDesign = /^design:v1:[a-z0-9][a-z0-9-]{0,39}:[1-9]\d*:[0-9a-f]{64}$/u;
 const normalize = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
 const taskKeys = (text: string): readonly string[] => text.toUpperCase().match(/\bTASK-[A-Z0-9]+(?:-[A-Z0-9]+)*\b/gu) ?? [];
 
@@ -29,7 +31,7 @@ export function phaseProof(stage: ProjectPlanStage, input: readonly unknown[], i
   // however, a lost latest report must not downgrade it to the legacy completion policy.
   const delivered = closed.filter(item => (item.executionContract?.artifactPolicy === "workspaceChanges" ||
     item.executionContract?.artifactPolicy === "projectOutput") && item.submissions.some(row => row.workReport ||
-      row.checkRefs.some(ref => /^(?:owner-check:|scene-mcp:v1:)[0-9a-f]{64}$/u.test(ref))));
+      row.checkRefs.some(ref => nativeDesign.test(ref) || /^(?:owner-check:|scene-mcp:v1:)[0-9a-f]{64}$/u.test(ref))));
   if (!delivered.length) return;
   if (input.length > PROJECT_PLAN_LIMITS.criteria) throw new ProjectPlanError("PLAN_EDIT_INVALID");
   const criteria = input.map(parseProjectPlanCriterion);
@@ -46,8 +48,14 @@ export function phaseProof(stage: ProjectPlanStage, input: readonly unknown[], i
     // Commit-only reports identify the source under test without a file inventory.
     const commit = item.executionContract?.artifactPolicy === "workspaceChanges" &&
       report.repositoryChanges?.mode === "commit" ? report.repositoryChanges.commitSha : undefined;
+    // The bridge alone binds fileless design checks to this attempt's saved revision.
+    // They cannot stand in for browser captures, source, or a different Task's checks.
+    const native = (item.workKind ?? item.kind) === "design" && !report.repositoryChanges && !report.files.length &&
+      (item.executionContract?.artifactPolicy === "workspaceChanges" ||
+        (item.executionContract?.artifactPolicy === "projectOutput" && report.reportOnly === true));
     const passed = report.checks.filter(check => check.outcome === "passed" && submission.checkRefs.includes(check.referenceId) &&
-      (check.files.length > 0 || !!commit) && check.files.every(path => report.files.some(file =>
+      (nativeDesign.test(check.referenceId) ? native && nativeDesignObservation(check)
+        : check.files.length > 0 || !!commit) && check.files.every(path => report.files.some(file =>
         file.path === path && submission.evidenceRefs.includes(file.referenceId))));
     if (!passed.length || report.checks.some(check => !passed.includes(check) && (check.required ||
       criteria.some(row => normalize(row.criterion) === normalize(check.name))))) return;
@@ -62,7 +70,7 @@ export function phaseProof(stage: ProjectPlanStage, input: readonly unknown[], i
     // A request-level fix is unambiguous for one delivery. A batch needs a Task-specific check.
     const single = !delivered.some(other => other !== item && other.request?.requestId === requestId);
     const source = observations.find(row => row.item === item) ?? observations.find(row =>
-      row.at > Date.parse(latest.submittedAt) && (single && row.item.request?.fixOf === requestId ||
+      !row.passed.some(check => nativeDesign.test(check.referenceId)) && row.at > Date.parse(latest.submittedAt) && (single && row.item.request?.fixOf === requestId ||
         row.passed.some(check => taskKeys(check.name).includes(item.key))));
     if (!source || !settled(item)) refuse(item.key + " lacks a current passing Task report with its required checks and referenced evidence.");
     return { item, source, seal: digest(JSON.stringify([item.id, latest.id, source.seal])) };

@@ -1,5 +1,5 @@
 /** Apply authored Jira hierarchy commands and prepare exact-owner activations. Durable command and step records make materialization resumable; scope, assignments and explicit review remain authored inputs. */
-import { compareStarts, dependentCounts, type StartRank } from "./task-scheduling.js";
+import { compareStarts, dependencyRanks, type StartRank } from "./task-scheduling.js";
 import { taskWorkspacePreparationTiming } from "./task-workspace-preparation-timing.js";
 import {
   canonicalize,
@@ -87,10 +87,10 @@ export interface ManagerJiraActivation {
 
 // Order only starts already admitted by materialization. The receipt's Task IDs and
 // the persisted dependency graph stay in their authored order.
-function rankedStarts(activations: ManagerJiraActivation[], dependencies: readonly (readonly string[])[]) {
-  const counts = dependentCounts(dependencies);
+function rankedStarts(activations: ManagerJiraActivation[], dependencies: ReadonlyMap<string, readonly string[]>) {
+  const ranks = dependencyRanks(dependencies);
   return activations.map(activation => ({
-    ...activation, rank: { dependents: counts.get(activation.taskContext.workItemId) ?? 0 },
+    ...activation, rank: ranks.get(activation.taskContext.workItemId) ?? {},
   })).sort((a, b) => compareStarts(a.rank, b.rank));
 }
 
@@ -529,7 +529,7 @@ export class ManagerJiraCommandService {
     const featureTaskIds = (featureId: string) => plan.content.tasks
       .filter((task) => task.featureId === featureId).map((task) => taskWorkItemIds.get(task.taskId)!);
     const activations: ManagerJiraActivation[] = [];
-    const prerequisites: string[][] = [];
+    const prerequisites = new Map<string, string[]>();
     for (const task of orderPlanTasks(plan.content.tasks)) {
       const feature = featureById.get(task.featureId);
       if (
@@ -599,7 +599,7 @@ export class ManagerJiraCommandService {
         authority,
         attachments: new Map(),
       });
-      prerequisites.push([...taskDependencies, ...featureDependencies]);
+      prerequisites.set(created.state.id, [...taskDependencies, ...featureDependencies]);
       if (created.activation !== undefined) activations.push(created.activation);
       await this.#dependencies.hierarchyJournal.recordStep(
         commandId,
@@ -823,7 +823,7 @@ export class ManagerJiraCommandService {
     ]));
     const taskIds: string[] = [];
     const activations: ManagerJiraActivation[] = [];
-    const prerequisites: string[][] = [];
+    const prerequisites = new Map<string, string[]>();
     for (const coordinate of coordinates) {
       const dependencyWorkItemIds = [...(coordinate.feature.dependsOn ?? []).map(
         (dependencyRef) => {
@@ -902,7 +902,7 @@ export class ManagerJiraCommandService {
         authority,
         attachments,
       });
-      prerequisites.push(dependencyWorkItemIds);
+      prerequisites.set(created.state.id, dependencyWorkItemIds);
       taskIds.push(created.state.id);
       if (created.activation !== undefined) {
         activations.push(created.activation);

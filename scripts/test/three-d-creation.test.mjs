@@ -1,7 +1,7 @@
 /** FR-TOOL-001/004, UI-160. Synthetic sessions never install tools, show dialogs or issue network calls. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -45,6 +45,32 @@ test("tool discovery teaches a local render without assuming a paid request or a
   assert.match(byName.scene_request_asset.description, /fresh native approval/u);
   assert.equal(byName.scene_request_asset.annotations.openWorldHint, true);
 });
+
+test("scene discovery reports private Blender separately from Task access without installing anything",
+  { skip: process.platform !== "win32" || process.arch !== "x64" }, async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-engine-status-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const options = { cache: join(root, "private"), scratch: root };
+    const call = createSceneTools(options);
+    const absent = await call("scene_get");
+    assert.equal(absent.blender.status, "notCached");
+    assert.equal(absent.canExport, false);
+    assert.deepEqual(await readdir(root), []);
+    const folder = join(options.cache, "blender-" + absent.blender.version);
+    await mkdir(folder, { recursive: true });
+    const binary = join(folder, "blender.exe");
+    await writeFile(binary, "");
+    assert.equal((await call("scene_get")).blender.status, "unavailable");
+    // An executable-shaped fixture can prove discovery only, never integrity or permission.
+    await writeFile(binary, "inert");
+    const found = await call("scene_get");
+    assert.equal(found.blender.status, "cached");
+    assert.equal(found.canExport, false);
+    assert.equal(JSON.stringify(found).includes("orchestra-engine-status-"), false);
+    assert.equal((await createSceneTools({ ...options, ...grant })("scene_get")).canExport, true);
+    const { ensureEngine } = await import("../../integrations/acp/browser-runtime/launchers/three-d/dependencies.mjs");
+    await assert.rejects(ensureEngine("blender", options), /THREE_D_CACHE_INVALID/u);
+  });
 
 test("all published 3D schemas stay within the constraints enforced by validateInput", () => {
   // New schema features need a runtime check before the MCP advertises them.

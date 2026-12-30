@@ -41,6 +41,7 @@ export interface TaskRuntimeRecoveryRecord {
     readonly gitAttempt?: ProjectGitWorkspaceAttempt;
     readonly outputBinding: "staging" | "revision" | "none";
     readonly outputBaseRevision?: string;
+    readonly inheritedOutput?: Pick<import("./managed-work.js").DependencyOutput, "workItemId" | "submissionId" | "revision">;
     readonly outputRevision?: string;
     readonly outputRevisionPath?: string;
     readonly reviewSubject?: Parameters<

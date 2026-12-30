@@ -37,7 +37,184 @@ export async function verifyContract() {
   await verifyDefaultApproval();
   await verifyBackgroundApproval();
   await verifyProjectApproval();
+  await verifyPermissionWake();
+  await verifyOverlappingProjectPoll();
 }
+
+const verifyOverlappingProjectPoll = () => assertContractCase(
+  "FR-RUNTIME-008: a slow project poll cannot hide a newer permission or resurrect a decision",
+  { timeout: 10_000 }, async t => {
+    const frozen = () => () => {};
+    const active = new Set(["first", "slow"]);
+    const current = async () => true;
+    const directory = new NativeToolPermissionDirectory(frozen, frozen, () => 0);
+    directory.watch(() => active, current);
+    const permissions = createNativeToolPermissions({ timeoutMs: 630_000, autoApprovalWaitMs: 600_000,
+      schedule: frozen, clear: cancel => cancel(), now: () => 0 });
+    const end = permissions.begin("first", new AbortController().signal);
+    const binding = { tenantId: "local", projectId: "project", taskId: "task:first",
+      attemptId: "first", workReceiptId: "receipt:first" };
+    const sent = [];
+    const client = { async request(method, input) {
+      if (method === "permissions.list") return permissions.list(input);
+      sent.push(input);
+      return permissions.decide(input);
+    } };
+    directory.track({ binding, agentId: "first", client });
+    let release;
+    directory.track({ binding: { ...binding, taskId: "task:slow", attemptId: "slow" },
+      agentId: "slow", client: { request: () => new Promise(resolve => { release = () => resolve([]); }) } });
+    t.after(() => { release?.(); end(); directory.close(); });
+    const poll = () => directory.list("local", "project", active, current);
+    const inbox = () => directory.observed("local", "project", active);
+    const ask = () => permissions.request({ sessionId: "first", raw: {
+      toolCall: { kind: "edit", locations: [{ path: "src/example.ts" }] }, options: [{ kind: "allow_once" }],
+    } });
+    const flush = () => new Promise(setImmediate);
+    const empty = poll();
+    await flush();
+    const first = ask();
+    directory.permissionPending(binding, client);
+    await flush();
+    const [prompt] = inbox();
+    assert.ok(prompt?.autoApproveAt);
+    release();
+    assert.deepEqual((await empty).map(item => item.permissionId), [prompt.permissionId]);
+    assert.deepEqual(inbox(), [prompt], "a stale empty list cannot erase the new prompt or its decision window");
+
+    const beforeAnswer = poll();
+    await flush();
+    assert.equal(await directory.decide("local", "project", prompt.permissionId, "deny", current), "recorded");
+    assert.equal((await first).decision, "deny");
+    release();
+    assert.deepEqual(await beforeAnswer, []);
+    assert.deepEqual(inbox(), [], "a decision fences stale lists even without another read");
+
+    const second = ask();
+    const beforeGrant = poll();
+    await flush();
+    directory.setProjectApproval("local", "project", { enabled: true, version: 1 });
+    directory.permissionPending(binding, client);
+    await flush();
+    assert.equal((await second).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    release();
+    assert.deepEqual(await beforeGrant, []);
+    await flush();
+    assert.deepEqual(inbox(), []);
+    assert.deepEqual(sent.map(entry => entry.decision), ["deny", "allow"], "no stale default was scheduled");
+
+    directory.setProjectApproval("local", "project", { enabled: false, version: 2 });
+    const anchor = ask();
+    directory.permissionPending(binding, client);
+    await flush();
+    const [{ permissionId }] = inbox();
+    assert.equal(await directory.decide("local", "project", permissionId, "allowTurn", current), "recorded");
+    assert.equal((await anchor).decision, "allow");
+    const followUp = ask();
+    const duringGrant = poll();
+    await flush();
+    directory.permissionPending(binding, client);
+    await flush();
+    assert.equal((await followUp).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    assert.equal(directory.stopAutoApproval("local", "project", permissionId), "recorded");
+    release();
+    assert.deepEqual(await duringGrant, [], "stopping a grant cannot expose a prompt already handled by that grant");
+    assert.deepEqual(inbox(), []);
+  });
+
+const verifyPermissionWake = () => assertContractCase(
+  "FR-RUNTIME-008/NFR-SEC-001: host wake-ups recheck only live prompts and never replace approval",
+  { timeout: 10_000 }, async t => {
+    // Freeze all clocks. Every automatic choice below must happen before a poll or the default timer.
+    const frozen = () => () => {};
+    const directory = new NativeToolPermissionDirectory(frozen, frozen, () => 0);
+    const active = new Set();
+    let resume, checks = 0;
+    const held = new Promise(resolve => { resume = resolve; });
+    directory.watch(() => active, async binding => {
+      if (binding.taskId === "task:slow") await held;
+      return active.has(binding.attemptId);
+    });
+    t.after(() => { resume(); directory.close(); });
+    const grant = version => directory.setProjectApproval("local", "project", { enabled: true, version },
+      async () => { checks++; return true; });
+    grant(1);
+    const flush = () => new Promise(setImmediate);
+    function host(id) {
+      const binding = { tenantId: "local", projectId: "project", taskId: "task:" + id,
+        attemptId: "attempt:" + id, workReceiptId: "receipt:" + id };
+      const permissions = createNativeToolPermissions({ timeoutMs: 630_000, autoApprovalWaitMs: 600_000,
+        schedule: frozen, clear: cancel => cancel(), now: () => 0 });
+      const end = permissions.begin(id, new AbortController().signal);
+      const ask = () => permissions.request({ sessionId: id, raw: {
+        toolCall: { kind: "edit", locations: [{ path: "src/example.ts" }] }, options: [{ kind: "allow_once" }],
+      } });
+      const calls = [];
+      const client = { async request(method, input) {
+        calls.push(method);
+        return method === "permissions.list" ? permissions.list(input) : permissions.decide(input);
+      } };
+      const release = directory.track({ binding, agentId: "owner.sub-aaaa", client });
+      t.after(() => { end(); release(); });
+      return { binding, client, ask, calls, wake: () => directory.permissionPending(binding, client), release, end };
+    }
+    const slow = host("slow"), fast = host("fast");
+    const pending = slow.ask(), independent = fast.ask();
+    slow.wake();
+    await flush();
+    assert.equal(slow.calls.length, 0, "a retained host cannot start a decision window");
+    active.add(slow.binding.attemptId);
+    active.add(fast.binding.attemptId);
+    directory.permissionPending(slow.binding, fast.client);
+    await flush();
+    assert.equal(slow.calls.length, 0, "a different controller has no authority");
+    slow.wake();
+    await flush();
+    fast.wake(); fast.wake();
+    await flush();
+    assert.deepEqual(slow.calls, ["permissions.list"]);
+    assert.deepEqual(fast.calls, ["permissions.list", "permissions.decide"], "one live read, no wait for another host");
+    assert.equal((await independent).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    assert.equal(checks, 1);
+    directory.setProjectApproval("local", "project", { enabled: false, version: 2 });
+    resume();
+    await flush();
+    assert.deepEqual(slow.calls, ["permissions.list"], "revocation wins over a suspended preflight");
+    slow.end();
+    assert.equal((await pending).decision, "cancel");
+
+    const manual = fast.ask();
+    fast.wake();
+    await flush();
+    const [request] = directory.observed("local", "project", new Set([fast.binding.attemptId]));
+    assert.equal(Date.parse(request.autoApproveAt), 600_000, "without a project grant, preserve the full wait");
+    assert.equal(await directory.decide("local", "project", request.permissionId, "allowTurn", async () => true), "recorded");
+    assert.equal((await manual).reasonCode, "ACP_PERMISSION_HUMAN_ALLOWED");
+    const next = fast.ask();
+    fast.wake(); fast.wake();
+    await flush();
+    assert.equal((await next).reasonCode, "ACP_PERMISSION_AUTO_ALLOWED");
+    const count = fast.calls.length;
+    fast.wake();
+    fast.release();
+    await flush();
+    assert.equal(fast.calls.length, count, "a queued signal cannot outlive its controller");
+
+    slow.release();
+    grant(3);
+    const overlap = host("overlap");
+    active.add(overlap.binding.attemptId);
+    const before = directory.list("local", "project", active, async () => true);
+    // The list captured an empty snapshot just before the actual prompt arrived.
+    const live = overlap.ask();
+    overlap.wake(); overlap.wake();
+    await before;
+    await flush();
+    assert.deepEqual(overlap.calls, ["permissions.list", "permissions.list", "permissions.decide"]);
+    assert.equal((await live).decision, "allow");
+    assert.equal(checks, 2, "every single-use project decision rechecks durable consent");
+  });
+
 
 const verifyHelperPermissions = () => assertContractCase("UI-125: a helper's own approval is visible under the exact active owner attempt", async t => {
   const directory = new NativeToolPermissionDirectory();

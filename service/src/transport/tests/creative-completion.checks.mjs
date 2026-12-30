@@ -1,7 +1,9 @@
 /** Exercise the installed notification protocol against an isolated HTTP bridge and actual workspace digests. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { crc32, deflateSync } from "node:zlib";
+import { BrowserCheckEvidenceKeeper } from "../../../dist/infrastructure/runtime/browser-check-evidence.js";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -10,12 +12,38 @@ import { acceptedTerminalReceipt } from "../../../../integrations/acp/runtime-ho
 import { captureSelectedWorkspaceEvidence } from "../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import { buildHttpServer, registerAgentBridgeRoutes, registerMcpAgentRoutes } from "../../../dist/transport/index.js";
 
+// A small true-color Chromium-style PNG. Only the chosen columns can change.
+function frame(start, end, alpha = false, hidden = 0) {
+  function chunk(type, payload) {
+    const buf = Buffer.alloc(payload.length + 12);
+    buf.writeUInt32BE(payload.length);
+    buf.write(type, 4);
+    payload.copy(buf, 8);
+    buf.writeUInt32BE(crc32(buf.subarray(4, -4)), buf.length - 4);
+    return buf;
+  }
+  const header = Buffer.from([0, 0, 0, 8, 0, 0, 0, 4, 8, alpha ? 6 : 2, 0, 0, 0]);
+  const raw = Buffer.alloc(4 * (alpha ? 33 : 25));
+  for (let row = 0; row < 4; row++) {
+    if (alpha) for (let col = 0; col < 8; col++) {
+      const offset = 33 * row + 1 + 4 * col;
+      if (col >= start && col < end) raw[offset + 3] = 255;
+      else raw[offset] = hidden;
+    }
+    else raw.fill(220, 25 * row + 1 + 3 * start, 25 * row + 1 + 3 * end);
+  }
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
 /** Verify repair and delivery of a checked creative submission. */
 export async function verifyContract() {
   await assertContractCase("FR-TOOL-004: creative checks return repair guidance before Output and only the corrected report ends the turn", async t => {
-    const root = await mkdtemp(join(tmpdir(), "orchestra-creative-completion-"));
-    t.after(() => rm(root, { recursive: true, force: true }));
-    await mkdir(join(root, "output"));
+    const fixture = await mkdtemp(join(tmpdir(), "orchestra-creative-completion-"));
+    t.after(() => rm(fixture, { recursive: true, force: true }));
+    const root = join(fixture, "workspace"), output = join(fixture, "saved-output");
+    await Promise.all([mkdir(root), mkdir(output)]);
+    await symlink(output, join(root, "output"), "junction");
     const file = "output/sprite.png";
     const executionContract = { action: "work", artifactPolicy: "projectOutput", acceptanceCriteria: [], evidenceRequirements: [] };
     const packet = { agentId: "agent:1", attemptId: "attempt:1", task: {
@@ -55,9 +83,11 @@ export async function verifyContract() {
         }, {
           prepareSubmission: async input => { effects.push(["output", input]); return { revision: "a".repeat(64) }; },
         }, undefined, {
-          snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths),
+          snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths, output),
           digest: input => createHash("sha256").update(input).digest("hex"),
-        });
+        }, ...Array(11).fill(undefined), new BrowserCheckEvidenceKeeper({ keep: async () => undefined },
+          () => 8, // This preference prevents retention, never comparison.
+          async (projectId, attemptId) => projectId === "project:1" && attemptId === "attempt:1" ? output : undefined));
       },
     });
     t.after(() => server.close());
@@ -79,6 +109,21 @@ export async function verifyContract() {
     assert.equal(missing.reasonCode, "CREATIVE_CHECKS_INCOMPLETE");
     assert.match(missing.guidance, /creative-art/u);
 
+    const excess = await submit({ ...report, files: Array.from({ length: 64 }, (_, i) => "output/asset-" + i + ".png") });
+    assert.equal(excess.outcome, "needsWork");
+    assert.equal(excess.reasonCode, "TASK_REPORT_FILES_LIMIT_EXCEEDED");
+    assert.match(excess.guidance, /65 distinct paths.*64 across files.*same Task/u);
+    await mkdir(join(output, "folder"));
+    const folder = await submit({ ...report, files: ["output/folder"] });
+    assert.equal(folder.outcome, "needsWork");
+    assert.equal(folder.reasonCode, "TASK_REPORT_PATH_NOT_FILE");
+    assert.match(folder.guidance, /individual existing/u);
+    const uncaptured = await submit(report);
+    assert.equal(uncaptured.outcome, "needsWork");
+    assert.equal(uncaptured.reasonCode, "TASK_CHECK_EVIDENCE_MISSING");
+    assert.match(uncaptured.guidance, /output\/sprite\.png.*creative-art/u);
+    const absent = await submit({ checks: [{ ...check, files: Array.from({ length: 15 }, (_, i) => "x".repeat(150) + "/" + "y".repeat(200) + i + ".png") }] });
+    assert.ok(absent.guidance.length <= 4096 && absent.guidance.includes("same Task"));
     await writeFile(join(root, file), "a renamed text file");
     const fake = await submit(report);
     assert.equal(fake.outcome, "needsWork");
@@ -156,11 +201,72 @@ export async function verifyContract() {
     await repair(); // re-polling an old job cannot revive an edited revision
     await send({ ...preview, revision: 3, jobId: "00000000-0000-4000-8000-000000000003" });
     await send({ ...exported, revision: 3, jobId: "00000000-0000-4000-8000-000000000004" }, true);
-    const result = await submit(sceneReport);
+    // The installed GLB may precede its original in the submission. It must
+    // never replace the verified export or legitimize a different model.
+    const model = "output/three-d/" + sceneId + "/model.glb";
+    const copy = "output/assets/turtle/model.glb";
+    const glb = Buffer.alloc(24);
+    glb.write("glTF");
+    glb.writeUInt32LE(2, 4);
+    glb.writeUInt32LE(glb.length, 8);
+    await mkdir(join(output, "assets/turtle"), { recursive: true });
+    await writeFile(join(root, model), glb);
+    await writeFile(join(root, copy), glb);
+    await send({ ...exported, revision: 3, jobId: "00000000-0000-4000-8000-000000000005", files: [
+      ...exported.files, { path: model, bytes: glb.length, sha256: createHash("sha256").update(glb).digest("hex") },
+    ] }, true);
+    const copied = paths => submit({ files: paths, checks: sceneReport.checks.map(check => ({ ...check, files: paths })) });
+    assert.match((await copied([copy, path])).guidance, /No matching verified GLB/u);
+    const changed = Buffer.from(glb);
+    changed[23] = 9;
+    await writeFile(join(root, copy), changed);
+    assert.match((await copied([copy, model, path])).guidance, /No matching verified GLB/u);
+    await writeFile(join(root, copy), glb);
+    const missingSource = await copied([copy, model]);
+    assert.equal(missingSource.outcome, "needsWork");
+    assert.match(missingSource.guidance, /verify the editable \.blend file/u);
+    assert.deepEqual([effects, terminal], [[], []]);
+    const result = await copied([copy, path, model]);
     assert.equal(result.kind, "submission", JSON.stringify(result));
     const verified = effects[1][1].workReport;
     assert.match(verified.checks[0].referenceId, /^scene-mcp:v1:[0-9a-f]{64}$/u);
     assert.match(verified.checks[1].referenceId, /^owner-check:/u);
+    assert.deepEqual(terminal, [{ kind: "submission", attemptId: packet.attemptId }]);
+
+    // Run both comparisons before any Output preparation. A clock moves outside the
+    // affected area. The control has not changed the visible subject yet.
+    effects.length = terminal.length = 0;
+    packet.task.outcomeRef = "Build an interactive browser game with moving fish.";
+    packet.task.creativeKinds = [];
+    packet.task.creativeRequirements = [];
+    const app = "output/game.html";
+    const pair = ["output/before.png", "output/after.png"];
+    await writeFile(join(root, app), "<canvas></canvas>");
+    await writeFile(join(root, pair[0]), frame(0, 0));
+    await writeFile(join(root, pair[1]), frame(6, 8));
+    const game = { files: [app], checks: [
+      { name: "visual-layout", files: [app, pair[0]], kind: "browser", outcome: "passed", required: true, details: "Score and fish fit in the viewport." },
+      ...["visual-interaction", "visual-motion"].map(name => ({
+        name, kind: "browser", files: [app, ...pair], outcome: "passed", required: true,
+        details: "After pressing Feed the fish moved to the left edge. region=0,0,4,4",
+      })),
+    ] };
+    const frozen = await submit(game);
+    assert.equal(frozen.outcome, "needsWork");
+    assert.match(frozen.guidance, /visual-interaction showed no visible change/u);
+    assert.match(frozen.guidance, /visual-motion showed no visible change/u);
+    const damaged = frame(1, 3);
+    damaged[damaged.length - 2] ^= 1;
+    await writeFile(join(root, pair[1]), damaged);
+    assert.match((await submit(game)).guidance, /could not compare/u);
+    assert.deepEqual([effects, terminal], [[], []]);
+    await writeFile(join(root, pair[0]), frame(0, 0, true));
+    await writeFile(join(root, pair[1]), frame(0, 0, true, 200));
+    assert.match((await submit(game)).guidance, /showed no visible change/u, "invisible color changes do not count");
+    await writeFile(join(root, pair[1]), frame(1, 3, true)); // Opaque black appears where the image was transparent.
+    const played = await submit(game);
+    assert.equal(played.kind, "submission", JSON.stringify(played));
+    assert.deepEqual(effects.map(([kind]) => kind), ["output", "submit"]);
     assert.deepEqual(terminal, [{ kind: "submission", attemptId: packet.attemptId }]);
   });
 }

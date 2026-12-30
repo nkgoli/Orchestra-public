@@ -30,6 +30,24 @@ async function privateRoot(directory) {
   }
 }
 
+/** Read-only discovery. Presence is a hint, never permission to execute or a substitute for tree verification. */
+export async function blenderCacheStatus({ cache, scratch }) {
+  const { version, executable } = lock.blender;
+  try {
+    native.checkEnginePlatform(cache, scratch);
+    const directory = path.join(cache, "blender-" + version);
+    for (const folder of [cache, directory]) {
+      if (!(await lstat(folder)).isDirectory() || path.relative(folder, await realpath(folder))) fail("CACHE_INVALID");
+    }
+    const file = await lstat(path.join(directory, executable));
+    if (!file.isFile() || file.nlink !== 1 || !file.size) fail("CACHE_INVALID");
+    return { version, status: "cached", detail: "Orchestra has a private Blender copy. scene_preview and scene_export verify it before use. No system install or PATH entry is needed." };
+  } catch (error) {
+    if (error.code === "ENOENT") return { version, status: "notCached", detail: "First use needs a managed download. Respect setup restrictions." };
+    return { version, status: "unavailable", detail: "Orchestra could not confirm a usable Blender cache on this host." };
+  }
+}
+
 /** Permit one redirect only to the expected release or model CDN. No credentials accompany either request. */
 async function download(asset, file, signal) {
   const options = { signal, redirect: "manual", credentials: "omit" };

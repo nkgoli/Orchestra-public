@@ -116,6 +116,13 @@ export class RuntimeEventStream {
     this.stream.end();
   }
 
+  /** A lossy wake-up only. Never put the request, its ID or a decision into the replay journal. */
+  permissionPending() {
+    if (!this.#blocked && !this.stream.destroyed && !this.stream.writableEnded) {
+      this.#blocked = !this.stream.write(": permission-pending\n\n");
+    }
+  }
+
   /** Keep an idle SSE connection alive only when its output buffer can accept another frame. */
   heartbeat() {
     if (!this.#blocked && !this.stream.destroyed && !this.stream.writableEnded) {
@@ -127,7 +134,8 @@ export class RuntimeEventStream {
 /** Independent transport owner. Only the admitted main-service controller supplies work. */
 export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock = {}, providerClock = {}, modelClock,
   awakeClockFactory = createNativeAwakeClock } = {}) {
-  const state = new RuntimeServiceState({ binding: config.binding, now: Date.now, newId: randomUUID,
+  const state = new RuntimeServiceState({ binding: config.binding, launcherPid: config.launcherPid, retiredRequestDigest: config.retiredRequestDigest,
+    now: Date.now, newId: randomUUID,
     timingNow: () => performance.now() });
   const diagnosticJournal = new McpCallTraceJournal();
   const proxyTraces = new Map();
@@ -158,6 +166,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
   let child;
   let closing = false;
   let retiring = false;
+  let idleRetirement = false;
   let shellQuarantined = false;
   let quarantineCode = SHELL_TOOL_TIMEOUT;
   let shellCleanupTimer;
@@ -300,7 +309,13 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
             ...(value.kind === "turn.activity" ? { kind: "turn.event", event: value.activity } : {}) });
           if (value.kind === "turn.activity") {
             state.observePrivateActivity(value);
-            if (providerKind && state.isActiveTurn(value) && !cancelling) shellDeadlines.observePermission(value);
+            if (state.isActiveTurn(value) && !cancelling) {
+              if (providerKind) shellDeadlines.observePermission(value);
+              if (value.activity?.type === "tool_call" && value.activity.status === "pending" &&
+                  typeof value.activity.toolCallId === "string" && value.activity.toolCallId.startsWith("permission:")) {
+                for (const stream of streams.values()) stream.permissionPending();
+              }
+            }
             continue;
           }
           if (providerKind && state.isActiveTurn(value)) shellDeadlines.observe(value);
@@ -342,10 +357,21 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     ...(config.runtimeReleaseDigest === undefined ? {} : { runtimeReleaseDigest: config.runtimeReleaseDigest }),
     ...(config.installedRuntimeDigest === undefined ? {} : { installedRuntimeDigest: config.installedRuntimeDigest }),
     ...(config.previousCwd === undefined ? {} : { previousCwd: config.previousCwd }),
+    ...(config.retiredRequestDigest === undefined ? {} : { retiredRequestDigest: config.retiredRequestDigest }),
     baseUrl, token: config.token, pid: process.pid,
   };
   await atomicJson(config.descriptorPath, descriptor);
+  // The heartbeat already owns lease checks. An exited controller may leave a detached
+  // runtime behind, but a slow controller or an incomplete turn must stay recoverable.
+  const idle = () => !closing && !retiring && state.canRetire() && pending.size === 0 &&
+    providerPending === 0 && providerPaced === 0 && proxyPending === 0 && pendingProxyDispatches.size === 0;
   const heartbeat = setInterval(() => {
+    if (idle() && state.orphaned()) {
+      idleRetirement = true;
+      retiring = true;
+      void stop();
+      return;
+    }
     for (const stream of streams.values()) stream.heartbeat();
   }, 5_000);
   heartbeat.unref();
@@ -368,7 +394,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     if (!authorized(request, config.token)) { json(response, 401, { error: { code: "UNAUTHORIZED" } }); return; }
     if (retiring && url.pathname !== "/runtime/v1/status") throw runtimeServiceError("ACP_RUNTIME_HOST_CLOSED");
     if (request.method === "GET" && url.pathname === "/runtime/v1/status") {
-      json(response, 200, withDiagnostics(request, state.status()));
+      json(response, 200, withDiagnostics(request, retiring ? { ...state.status(), retiring: true } : state.status()));
       return;
     }
     if (request.method === "POST" && url.pathname === "/runtime/v1/retire-idle") {
@@ -377,12 +403,12 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
           body.configurationDigest !== config.configurationDigest) {
         throw runtimeServiceError("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
       }
-      if (closing || retiring || !state.canRetire() || pending.size !== 0 ||
-          providerPending !== 0 || providerPaced !== 0 || proxyPending !== 0) {
+      if (!idle()) {
         throw runtimeServiceError("ACP_RUNTIME_RETIRE_NOT_IDLE");
       }
       // Fence a concurrent attach before scheduling the owned shutdown. The stopped
       // descriptor remains the positive process-exit proof for the new controller.
+      idleRetirement = true;
       retiring = true;
       json(response, 202, { retiring: true });
       setImmediate(() => void stop());
@@ -395,7 +421,9 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
           body.configurationDigest !== config.configurationDigest) throw runtimeServiceError("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
       const nextBridge = body.bridge === undefined ? undefined : validateBridge(body.bridge);
       const nextProvider = providerKind === undefined ? undefined : validateProviderRoute(body.provider, providerKind);
-      const controller = state.attach(body.controllerId);
+      // Retirement can win while a slow attach body is being read.
+      if (closing || retiring) throw runtimeServiceError("ACP_RUNTIME_HOST_CLOSED");
+      const controller = state.attach(body.controllerId, body.controllerPid);
       bridge = nextBridge;
       providerRoute = nextProvider;
       for (const stream of streams.keys()) stream.destroy();
@@ -411,6 +439,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       json(response, 200, withDiagnostics(request, { renewed: true }));
     } else if (request.method === "POST" && url.pathname === "/runtime/v1/request") {
       const body = await readJson(request);
+      if (closing || retiring) throw runtimeServiceError("ACP_RUNTIME_HOST_CLOSED");
       state.requireController(lease); // The body can arrive after another controller attaches.
       const startup = ["health", "capabilities", "models.list", "session.start"].includes(body.method);
       if (startup && body.startupTimeoutMs !== undefined && (!Number.isSafeInteger(body.startupTimeoutMs) ||
@@ -570,6 +599,8 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     }
     if (method === "shutdown") {
       state.requireController(lease);
+      // Fence a new attachment before deferring shutdown to flush the receipt.
+      retiring = true;
       for (const trace of proxyTraces.values()) trace.stop("MCP_RUNTIME_SHUTDOWN");
 
       setImmediate(() => void stop());
@@ -644,6 +675,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
     let providerBudgetExhausted = false;
     let idle;
     let reader;
+    let endProviderWait;
     let admitProviderRequest = async () => {};
     response.once("close", () => abort.abort());
     try {
@@ -736,15 +768,19 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
         await waitForController(abort.signal, () => providerRoute !== undefined);
         requireUsableAdapter();
         if (!providerRoute) throw runtimeServiceError("ACP_RUNTIME_PROVIDER_UNAVAILABLE");
+        // Exclude local pacing, controller waits, retries and catalog reads.
+        if (turnKey !== undefined) endProviderWait = state.waitForProvider(turnKey);
         return { ...providerRoute, kind: providerKind };
       }, { method: request.method, path: request.url, body, mediaProject }, abort.signal,
         providerRetryOwner(config.environment.ORCHESTRA_ACP_AGENT, request.method), {
           customRequestRetries: limits.customRequestRetries,
           beforeRetry: async () => {
+            endProviderWait?.();
             idle?.pause();
             try { await admitProviderRequest(); } finally { idle?.progress(); }
           },
           waitForRetry: async (milliseconds, _value, { signal }) => {
+            endProviderWait?.();
             idle?.pause();
             try { await waitForRequestRoom(milliseconds, signal, deadlineClock); } finally { idle?.progress(); }
           },
@@ -763,6 +799,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       if (upstream.body) reader = upstream.body.getReader();
       while (reader) {
         const next = await (idle ? idle.wait(reader.read()) : reader.read());
+        endProviderWait?.();
         if (next.done) break;
         const chunk = next.value;
         bytes += chunk.length;
@@ -816,6 +853,7 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       if (providerBudgetExhausted) throw runtimeServiceError("TURN_LIMIT_EXCEEDED");
       throw error;
     } finally {
+      endProviderWait?.();
       idle?.dispose();
       if (abort.signal.aborted) void reader?.cancel().catch(() => undefined);
       if (holdsSlot) releaseProviderSlot();
@@ -1087,7 +1125,10 @@ export async function startRuntimeService(config, { bridgeWaitMs, deadlineClock 
       });
       if (!supervision) throw runtimeServiceError("ACP_PROCESS_OWNERSHIP_UNAVAILABLE");
       await nativeStopped(supervision);
-      await atomicJson(config.descriptorPath, { ...descriptor, stopped: true });
+      // An explicit shutdown is already coordinated. Only an unattended retirement
+      // needs a new replay fence. Never replace an earlier fence with an absent one.
+      const retiredRequestDigest = idleRetirement ? state.retirementDigest() : descriptor.retiredRequestDigest;
+      await atomicJson(config.descriptorPath, { ...descriptor, stopped: true, retiredRequestDigest });
     } catch { /* Missing positive stop proof leaves the connection fenced for recovery. */ }
     await new Promise(resolve => server.close(resolve));
     if (providerServer) await new Promise(resolve => providerServer.close(resolve));

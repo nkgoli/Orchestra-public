@@ -21,6 +21,17 @@ export interface TaskExecutionView {
     readonly turns?: {
         readonly count: number;
         readonly modelMs: Ms;
+        readonly outputMs?: Ms;
+        readonly reasoningMs?: Ms;
+        /**
+         * Observed time to first provider bytes, included in quietMs. Omitted when unobserved.
+         */
+        readonly providerWaitMs?: number;
+        readonly timeouts?: {
+            readonly model: number;
+            readonly tool: number;
+            readonly compaction: number;
+        };
         readonly toolWaitMs: Ms;
         readonly permissionWaitMs: Ms;
         readonly quietMs: Ms;

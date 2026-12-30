@@ -65,10 +65,15 @@ function Breakdown({ projectId, taskId, client, agents, onRefresh }: Props & { r
     {turns ? <>
       <strong>Owner · {turns.count} measured {turns.count === 1 ? "turn" : "turns"}</strong>
       <dl>
-        <div><dt>Model activity</dt><dd>{time(turns.modelMs)}</dd></div>
+        {turns.outputMs === undefined || turns.reasoningMs === undefined
+          ? <div><dt>Model activity</dt><dd>{time(turns.modelMs)}</dd></div> : <>
+            <div><dt>Output stream</dt><dd>{time(turns.outputMs)}</dd></div>
+            <div><dt>Reasoning stream</dt><dd>{time(turns.reasoningMs)}</dd></div>
+          </>}
         <div><dt>Waiting for tools</dt><dd>{time(turns.toolWaitMs)}</dd></div>
         <div><dt>Waiting for permission</dt><dd>{time(turns.permissionWaitMs)}</dd></div>
-        <div><dt>No visible activity</dt><dd>{time(turns.quietMs)}</dd></div>
+        {turns.providerWaitMs !== undefined && <div><dt>Waiting for provider</dt><dd>{time(turns.providerWaitMs)}</dd></div>}
+        <div><dt>No visible activity</dt><dd>{time(turns.quietMs - (turns.providerWaitMs ?? 0))}</dd></div>
       </dl>
     </> : <p>Owner turn timing unavailable.</p>}
     <strong>Observed helper turns{helpers.length > 0 && ` · ${helpers.length}`}</strong>

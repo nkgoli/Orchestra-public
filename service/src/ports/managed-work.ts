@@ -196,6 +196,14 @@ export interface ManagedWorkManagerResponse {
   readonly expectedWorkItemVersion: number;
 }
 
+/** The application resolves these coordinates from a hard dependency, never from model text. */
+export interface DependencyOutput {
+  readonly workItemId: string;
+  readonly submissionId: string;
+  readonly revision: string;
+  readonly files: readonly { readonly path: string; readonly digest: string }[];
+}
+
 /** Executes explicitly assigned work and restores retained attempts only through admitted continuation paths. */
 export interface ManagedWorkExecutorPort {
   /** Allocates execution custody for the exact selected owner and authored Task contract. */

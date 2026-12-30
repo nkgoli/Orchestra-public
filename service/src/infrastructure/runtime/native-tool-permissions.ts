@@ -35,13 +35,25 @@ interface AutoApproval {
   readonly turnId: string;
   readonly current: CheckAuthority;
   cancelPoll?: () => void;
+  polling?: boolean;
+  wakeAgain?: boolean;
 }
 interface ObservedRequest {
   readonly item: ProjectToolPermission;
   readonly turnId?: string;
 }
+// Share full cards only while overlapping callers are still assembling a project response.
+// A newer host list or a confirmed decision supersedes the older projection.
+interface PendingReads {
+  readers: number;
+  latest?: readonly ObservedRequest[];
+  readonly answered: Set<string>;
+}
 type Source = NativeToolPermissionSource & {
+  reads?: PendingReads;
   snapshot?: Promise<readonly ObservedRequest[]>;
+  wakeQueued?: boolean;
+  decisionQueue?: Promise<void>;
   inbox?: Map<string, ProjectToolPermissionSummary>;
   lastListAt?: number;
   autoApproval?: AutoApproval;
@@ -56,7 +68,6 @@ interface ProjectApproval {
   readonly enabled: boolean;
   readonly version: number;
   readonly verify?: () => Promise<boolean>;
-  queue?: Promise<void>;
 }
 interface AutomaticDecision {
   readonly project?: ProjectApproval;
@@ -207,6 +218,34 @@ export class NativeToolPermissionDirectory {
     };
   }
 
+  /** A private runtime signal can only schedule a fresh read from the same tracked controller.
+   * Polling remains available for older hosts, reattachment and backpressured streams. */
+  permissionPending(binding: AgentTaskBinding, client: NativeToolPermissionSource["client"]): void {
+    const project = projectKey(binding.tenantId, binding.projectId);
+    const key = JSON.stringify([binding.taskId, binding.attemptId]);
+    const sources = this.#projects.get(project);
+    const source = sources?.get(key);
+    if (!sources || !source || source.client !== client || source.wakeQueued || !this.#background) return;
+    // A permission can arrive after an in-flight list was captured. Coalesce signals but
+    // always fetch once after that snapshot, even if a foreground read just finished.
+    source.wakeQueued = true;
+    void Promise.resolve(source.snapshot).then(async () => {
+      delete source.wakeQueued;
+      const background = this.#background;
+      if (!background || sources.get(key) !== source) return;
+      const attempt = source.helperOwner?.attemptId ?? binding.attemptId;
+      if (!background.active(binding.projectId).has(attempt)) return;
+      const grant = source.autoApproval;
+      if (grant) {
+        if (grant.polling) { grant.wakeAgain = true; return; }
+        grant.cancelPoll?.();
+        await this.#approvePending(source, grant);
+      } else {
+        await this.#readSources(project, sources, [[key, source]], background.current);
+      }
+    }).catch(() => { /* A missed read leaves the prompt available for background discovery. */ });
+  }
+
   /** Observe only what background discovery or the project already saw. Listing the host directly
    * would start its decision window and could schedule automatic approval while browsing the inbox. */
   observed(tenantId: string, projectId: string, activeAttempts?: ReadonlySet<string>): ProjectToolPermissionSummary[] {
@@ -229,24 +268,51 @@ export class NativeToolPermissionDirectory {
   async list(tenantId: string, projectId: string, activeAttempts?: ReadonlySet<string>,
     current?: CheckAuthority): Promise<readonly ProjectToolPermission[]> {
     const project = projectKey(tenantId, projectId);
-    const policyAtRead = this.#approvalPolicies.get(project);
     const sources = this.#projects.get(project);
     if (sources === undefined) return [];
     const entries = [...sources.entries()].filter(([, source]) =>
       activeAttempts === undefined || activeAttempts.has(source.helperOwner?.attemptId ?? source.binding.attemptId));
+    return this.#readSources(project, sources, entries, current);
+  }
+
+  /** Use the same host listing and grant checks for a single wake-up, the project UI and background polls. */
+  async #readSources(project: string, sources: Map<string, Source>, entries: [string, Source][],
+    current?: CheckAuthority): Promise<readonly ProjectToolPermission[]> {
+    const policyAtRead = this.#approvalPolicies.get(project);
     const snapshots = await Promise.all(entries.map(([, source]) => {
-      source.snapshot ??= this.#listFrom(source).finally(() => { delete source.snapshot; });
+      const reads: PendingReads = source.reads ??= { readers: 0, answered: new Set<string>() };
+      reads.readers++;
+      source.snapshot ??= this.#listFrom(source).then(items => {
+        // Under continuous overlapping polls only the latest host list can still surface.
+        for (const id of reads.answered) {
+          if (!items.some(({ item }) => item.permissionId === id)) reads.answered.delete(id);
+        }
+        reads.latest = items;
+        return items;
+      }).finally(() => { delete source.snapshot; });
       return source.snapshot;
     }));
-    for (const [, source] of entries) source.inbox?.clear();
     const visible = snapshots.flatMap((items, index) => {
       const [key, source] = entries[index]!;
-      return sources.get(key) === source ? items
-        .filter(({ turnId }) => turnId === undefined || source.autoApproval?.turnId !== turnId)
-        .map(observed => ({ ...observed, source })) : [];
+      const reads = source.reads!;
+      if (--reads.readers === 0) delete source.reads;
+      if (sources.get(key) !== source) return [];
+      // A project poll may be waiting for another host long after a single-host wake
+      // published a newer list. Return its still-live cards without touching their grants.
+      const superseded = reads.latest !== items;
+      if (!superseded) source.inbox?.clear();
+      return (reads.latest ?? []).filter(({ item, turnId }) =>
+        !reads.answered.has(item.permissionId) && Date.parse(item.expiresAt) > this.now() &&
+        (turnId === undefined || source.autoApproval?.turnId !== turnId) &&
+        (!superseded || source.inbox?.has(item.permissionId) && this.#requests.get(item.permissionId)?.source === source))
+        .map(observed => ({ ...observed, source, superseded }));
     }).sort((left, right) => left.item.expiresAt.localeCompare(right.item.expiresAt)).slice(0, MAX_PROJECT_REQUESTS);
-    return visible.map(({ item: { autoApproveAt, ...item }, source, turnId }) => {
+    return visible.map(({ item: { autoApproveAt, ...item }, source, turnId, superseded }) => {
       const { permissionId, agentId, workItemId, tool, expiresAt } = item;
+      if (superseded) {
+        const decision = this.#requests.get(permissionId)?.defaultDecision;
+        return autoApproveAt && decision && !decision.project ? { ...item, autoApproveAt } : item;
+      }
       source.inbox ??= new Map();
       source.inbox.set(permissionId, { permissionId, agentId, workItemId, tool, expiresAt,
         ...(autoApproveAt === undefined ? {} : { autoApproveAt }) });
@@ -267,8 +333,9 @@ export class NativeToolPermissionDirectory {
         if (routed.defaultDecision === undefined) {
           const decision = { project: policy };
           routed.defaultDecision = decision;
-          // Serialize single, turn-bound decisions. Each rechecks authority when it reaches the front.
-          policy.queue = (policy.queue ?? Promise.resolve()).then(() =>
+          // Serialize on this host only. A slow helper must not stall an unrelated owner.
+          // Each decision still rechecks the latest project consent and live assignment.
+          source.decisionQueue = (source.decisionQueue ?? Promise.resolve()).then(() =>
             this.#applyDefault(permissionId, routed, current, decision));
         }
         return item;
@@ -353,7 +420,7 @@ export class NativeToolPermissionDirectory {
     if (automatic) this.#cancelDefault(routed);
     const result = await source.client.request<{ status?: unknown; autoApprovalStarted?: unknown }>(
       "permissions.decide", { permissionId: id, decision, ...(enable || automatic ? { turnId } : {}), ...(automatic ? { automatic: true } : {}) });
-    if (result.status === "recorded" || result.status === "expired") source.inbox?.delete(id);
+    this.#settled(source, id, result.status);
     if (enable && turnId !== undefined && result.status === "recorded" && result.autoApprovalStarted === true &&
         this.#requests.get(id) === routed && source.autoApproval?.turnId !== turnId &&
         (!automatic || source.stoppedTurnId !== turnId)) {
@@ -363,6 +430,12 @@ export class NativeToolPermissionDirectory {
       this.#schedule(source, grant);
     }
     return result.status === "recorded" || result.status === "conflict" ? result.status : "expired";
+  }
+
+  #settled(source: Source, id: string, status: unknown): void {
+    if (status !== "recorded" && status !== "expired") return;
+    source.inbox?.delete(id);
+    source.reads?.answered.add(id);
   }
 
   #stop(source: Source): void {
@@ -377,6 +450,8 @@ export class NativeToolPermissionDirectory {
   }
 
   async #approvePending(source: Source, grant: AutoApproval): Promise<void> {
+    if (source.autoApproval !== grant || grant.polling) return;
+    grant.polling = true;
     try {
       const result = await source.client.request<unknown>("permissions.list", { turnId: grant.turnId });
       if (source.autoApproval !== grant) return;
@@ -391,13 +466,22 @@ export class NativeToolPermissionDirectory {
           this.#stop(source);
           return;
         }
-        await source.client.request("permissions.decide", { permissionId, decision: "allow", automatic: true, turnId: grant.turnId });
+        const receipt = await source.client.request<{ status?: unknown }>("permissions.decide",
+          { permissionId, decision: "allow", automatic: true, turnId: grant.turnId });
+        this.#settled(source, permissionId, receipt?.status);
         if (source.autoApproval !== grant) return;
       }
-      this.#schedule(source, grant);
     } catch {
       // Loss of the controller or its authority ends this opt-in. Any still-waiting prompt can be answered manually.
       if (source.autoApproval === grant) this.#stop(source);
+    } finally {
+      delete grant.polling;
+      if (source.autoApproval === grant) {
+        if (grant.wakeAgain) {
+          delete grant.wakeAgain;
+          void this.#approvePending(source, grant);
+        } else this.#schedule(source, grant);
+      }
     }
   }
 

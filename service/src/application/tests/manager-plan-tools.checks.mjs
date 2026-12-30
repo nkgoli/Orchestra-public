@@ -136,6 +136,28 @@ export async function verifyContract() {
     assert.equal(phaseProof(phase, [], [item, sibling, targeted], digest).checks, 1);
     assert.equal(phaseProof(phase, [], [{ ...legacy, checks: [{ required: true, state: "PASSED" }] }], digest), undefined);
 
+    const nativeRef = "design:v1:checkout:3:" + "d".repeat(64);
+    const nativeCheck = { ...check, name: "Saved screens", referenceId: nativeRef, files: [] };
+    const nativeReport = { ...report, taskId: "screens", files: [], checks: [nativeCheck] };
+    const nativeSubmission = { ...submission, submittedAt: "2026-09-28T12:01:00Z",
+      workReport: nativeReport, checkRefs: [nativeRef], evidenceRefs: [] };
+    const design = { ...repair, id: "screens", workKind: "design", submissions: [nativeSubmission],
+      executionContract: { artifactPolicy: "workspaceChanges", acceptanceCriteria: [] } };
+    assert.equal(phaseProof(phase, [], [design], digest).checks, 1);
+    const output = { ...design, executionContract: { ...design.executionContract, artifactPolicy: "projectOutput" } };
+    refused([output]); // A real Output submission needs its files.
+    const reportOnly = { ...output, submissions: [{ ...nativeSubmission, workReport: { ...nativeReport, reportOnly: true } }] };
+    assert.equal(phaseProof(phase, [], [reportOnly], digest).checks, 1);
+    refused([item, reportOnly]);
+    refused([item, design]); // A native design cannot act as the linked repair for a game build.
+    refused([{ ...design, workKind: "implementation" }]);
+    refused([{ ...design, submissions: [{ ...nativeSubmission, workReport: undefined }] }]);
+    refused([{ ...design, submissions: [{ ...nativeSubmission, checkRefs: [] }] }]);
+    for (const edit of [{ kind: "browser" }, { name: "visual-layout" }, { name: "creative-3d" }, { outcome: "failed" }]) {
+      refused([{ ...design, submissions: [{ ...nativeSubmission,
+        workReport: { ...nativeReport, checks: [{ ...nativeCheck, ...edit }] } }] }]);
+    }
+
     const unbound = { ...checked, submissions: [{ ...submission, workReport: { ...report,
       checks: [{ ...check, files: [] }] } }] };
     refused([unbound]);

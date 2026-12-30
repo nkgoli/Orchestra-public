@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { creativeReviewGap } from "../service/dist/application/creative-task.js";
+import { BrowserCheckEvidenceKeeper } from "../service/dist/infrastructure/runtime/browser-check-evidence.js";
+import { creativeReviewGap, visualPixelGap } from "../service/dist/application/creative-task.js";
 import { parseTaskWorkReportInput, bindTaskWorkReport } from "../service/dist/domain/task-work-report.js";
 import { captureSelectedWorkspaceEvidence } from "../service/dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import { join, resolve } from "node:path";
@@ -74,6 +75,39 @@ try {
     assert.deepEqual((await probe({ selectors })).issues, []);
     await page.screenshot({ path: join(folder, files[1]) });
     assert.equal(await review(), undefined);
+    // A changing counter outside the subject must not pass a frozen animation or a dead control.
+    const keeper = new BrowserCheckEvidenceKeeper({ keep: async () => undefined }, () => 4 * 1024 * 1024);
+    const interaction = { outcomeRef: "Build an interactive browser game with a moving fish. Phone only.",
+      executionContract: task.executionContract };
+    await page.setContent(`<button style="width:80px;height:44px" onclick="document.querySelector('div').style.left='110px'">Feed</button>
+      <span style="float:right">0</span><div style="position:absolute;top:60px;left:20px;width:30px;height:20px;background:#147"></div>`);
+    const pair = ["before.png", "after.png"];
+    const sample = () => page.screenshot({ path: join(folder, pair[1]) });
+    await page.screenshot({ path: join(folder, pair[0]) });
+    await page.locator("span").evaluate(e => e.textContent = "123");
+    await sample();
+    const submitted = parseTaskWorkReportInput({ checks: [
+      { kind: "browser", name: "visual-layout", files: [pair[0]], required: true, outcome: "passed", details: "The control fits above the subject." },
+      ...["visual-motion", "visual-interaction"].map(name => ({
+        name, kind: "browser", required: true, outcome: "passed", files: pair,
+        details: "Feed moved the subject from left to right. region=12,52,162,46",
+      })),
+    ] });
+    const pairedReview = async () => {
+      const snapshot = await captureSelectedWorkspaceEvidence(folder, pair);
+      const report = bindTaskWorkReport(submitted, { taskId: "task:probe", attemptId: "attempt:probe",
+        digest: text => createHash("sha256").update(text).digest("hex"), workspaceDigest: snapshot.digest, files: snapshot.files });
+      assert.equal(creativeReviewGap(interaction, submitted, report, snapshot.files), undefined);
+      return () => visualPixelGap(interaction, report, [], folder, keeper.compare.bind(keeper, "project:probe", "attempt:probe"));
+    };
+    const frozen = await pairedReview();
+    const gaps = await frozen();
+    assert.match(gaps, /visual-interaction showed no visible change/u);
+    assert.match(gaps, /visual-motion showed no visible change/u);
+    await page.locator("button").click();
+    await sample();
+    assert.match(await frozen(), /could not compare/u, "a substituted PNG must not pass old evidence");
+    assert.equal(await (await pairedReview())(), undefined);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

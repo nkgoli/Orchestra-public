@@ -49,6 +49,35 @@ test("FR-RUNTIME-008: terminal timings count concurrent waits once and mark unob
   assert.equal((await turnTimingReport([])).turns, 0);
 });
 
+test("FR-RUNTIME-008: overlapping provider requests count once and preserve permission attribution", async () => {
+  let now = 0;
+  const state = new RuntimeServiceState({ binding: {}, now: () => now, timingNow: () => now });
+  const identity = { sessionKey: "session", requestId: "respond" };
+  state.admitTurn(identity);
+  state.startTurn(identity);
+  const permission = status => state.observePrivateActivity({ ...identity,
+    activity: { type: "tool_call", toolCallId: "permission:1", status } });
+  assert.equal(state.waitForProvider("unknown"), undefined);
+  now = 10; const first = state.waitForProvider(state.activeTurnKey());
+  now = 20; const second = state.waitForProvider(state.activeTurnKey());
+  now = 25; permission("pending");
+  now = 30; first(); first();
+  now = 45; permission("completed");
+  now = 60; second();
+  now = 100;
+  const { turnTiming } = state.observe({ kind: "turn.result", ...identity, result: { status: "completed" } });
+  assert.equal(turnTiming.providerWaitMs, 30);
+  assert.equal(turnTiming.permissionWaitMs, 20);
+  assert.equal(turnTiming.quietMs, 80, "provider time is a subset of the existing quiet-time bucket");
+  const sample = { code: "ACP_TURN_TIMING", durationMs: 100, counters: turnTiming, diagnosticId: "first" };
+  const report = await turnTimingReport([sample, sample,
+    { ...sample, diagnosticId: "second", outcome: "failed", reasonCode: "MODEL_IDLE_TIMEOUT" }]);
+  assert.deepEqual(report.bottlenecks, { measuredProviderTurns: 2, providerWaitMs: 60, unclassifiedMs: 100,
+    timeouts: { model: 1, tool: 0, compaction: 0 } });
+  assert.equal(report.totalAgentMs, 200);
+  assert.equal(state.waitForProvider("session\0respond"), undefined);
+});
+
 test("FR-RUNTIME-008: no reported thought or visible output leaves silence unclassified on a successful turn", () => {
   let now = 0;
   const state = new RuntimeServiceState({ binding: {}, now: () => now, timingNow: () => now });

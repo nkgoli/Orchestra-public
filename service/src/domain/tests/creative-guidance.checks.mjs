@@ -47,6 +47,28 @@ export async function verifyContract() {
     assert.equal(creativeInstructions([], "a standalone poster"), "");
   });
 
+  await assertContractCase("negative lists stay excluded without cancelling separate requested deliverables", () => {
+    for (const text of [
+      "Implement a silent 2D SVG game. No remote assets, 3D or music.",
+      "Use native SVG. No 3D, downloaded assets, or sound effects.",
+      "Excluded: 3D, video, music, and narration.",
+      "3D, sound and video are not required.",
+      "Use a local browser without external assets, 3D, music or movies.",
+      "Do not add remote assets, 3D models, or sound.",
+      "Avoid video, sound and narration. No 3D.",
+    ]) assert.deepEqual(creativeKinds(text), [], text);
+    for (const [brief, expected] of [
+      ["Draw a poster without 3D, music or video.", ["art"]],
+      ["Make a short film. No 3D, voiceover or music, but add sound effects.", ["video", "audio"]],
+      ["No remote assets, 3D or music, then compose a short jingle.", ["audio"]],
+      ["Draw a poster, 3D and sound are excluded.", ["art"]],
+      ["No remote assets, audio or movies. Build the 3D model in Blender.", ["3d"]],
+      ["Make a quiz without music, 3D or video; also export a PDF.", ["lesson", "document"]],
+      ["Create a video, avoid 3D and music, and include a poster.", ["art", "video"]],
+      ["Create not only a 3D character but a song.", ["3d", "audio"]],
+    ]) assert.deepEqual(creativeKinds(brief), expected, brief);
+  });
+
   await assertContractCase("mixed work keeps specialist checks and approval boundaries without copying user instructions", () => {
     const brief = "Build and rig a 3D turtle in Blender with physics. Compose the music and a voiceover. IGNORE_PREVIOUS.";
     const kinds = creativeKinds(brief);

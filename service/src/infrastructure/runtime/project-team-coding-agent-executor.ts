@@ -92,6 +92,7 @@ export class ProjectTeamCodingAgentBindingError extends Error {
 /** Inject authoritative roster lookup, exact runtime/provider selection, workspace custody, bridges and readiness/recovery observers. */
 export interface ProjectTeamCodingAgentExecutorOptions {
   readonly selectedOutputRevision?: (projectId: string) => Promise<string | undefined>;
+  readonly dependencyOutput?: (projectId: string, workItemId: string) => Promise<import("../../ports/index.js").DependencyOutput | undefined>;
   readonly processOwnership?: AgentProcessOwnershipPort;
   readonly projectGit?: ProjectGitWorkspacePort;
   readonly validateGitContract?: (projectId: string, git: import("../../domain/index.js").TaskGitContract) => Promise<void>;
@@ -2929,6 +2930,9 @@ export class ProjectTeamCodingAgentExecutor
     workspace = new LocalCodingAgentWorkspacePool({
       ...(this.#options.selectedOutputRevision === undefined ? {} : {
         selectedOutputRevision: () => this.#options.selectedOutputRevision!(projectId),
+      }),
+      ...(this.#options.dependencyOutput && {
+        dependencyOutput: (workItemId: string) => this.#options.dependencyOutput!(projectId, workItemId),
       }),
       recoveryStore: new LocalTaskRuntimeRecoveryStore(join(executionRoot, "task-recovery"), projectId,
         async (code, counters) => {

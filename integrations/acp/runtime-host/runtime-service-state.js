@@ -4,6 +4,8 @@ import { TurnTiming } from "./turn-timing.js";
 
 const MAX_EVENTS_BYTES = 64 * 1024 * 1024;
 const MAX_TURNS = 256;
+const CONTROLLER_LEASE_MS = 15_000;
+const FINISHED_REPLAY_GRACE_MS = 60_000;
 export const RUNTIME_SERVICE_VERSION = "orchestra.acp-runtime-service.v1";
 
 /** Attach a stable code that the runtime HTTP boundary can expose without serializing an error object. */
@@ -26,6 +28,9 @@ function canonical(value) {
 /** Transport custody only: no Task creation, assignment, retry or acceptance policy. */
 export class RuntimeServiceState {
   #controller;
+  #controllerPid;
+  #retiredRequestDigest;
+  #launchedAt;
   #epoch = 0;
   #events = [];
   #eventBytes = 0;
@@ -37,22 +42,31 @@ export class RuntimeServiceState {
   #lastActivityAt;
 
   /** Copy the admitted execution binding and inject time, IDs and the replay-byte budget. */
-  constructor({ binding, now, newId, maxEventBytes = MAX_EVENTS_BYTES, timingNow }) {
+  constructor({ binding, now, newId, maxEventBytes = MAX_EVENTS_BYTES, timingNow, launcherPid, retiredRequestDigest }) {
+    this.#retiredRequestDigest = retiredRequestDigest;
     this.binding = structuredClone(binding);
     this.timingNow = timingNow;
     this.now = now;
+    // The service can exit between spawning a detached host and taking its first lease.
+    // Tracking the launcher confers no controller or bridge authority.
+    if (Number.isSafeInteger(launcherPid) && launcherPid > 0) {
+      this.#controllerPid = launcherPid;
+      this.#launchedAt = now();
+    }
     this.newId = newId;
     this.maxEventBytes = maxEventBytes;
   }
 
   /** Renew the same controller or rotate the lease and epoch when a different controller takes custody. */
-  attach(controllerId) {
+  attach(controllerId, controllerPid) {
     if (typeof controllerId !== "string" || !/^[a-zA-Z0-9:-]{1,160}$/u.test(controllerId)) {
       throw runtimeServiceError("ACP_RUNTIME_CONTROLLER_INVALID");
     }
     if (this.#controller?.id !== controllerId) {
       this.#controller = { id: controllerId, lease: this.newId(), epoch: ++this.#epoch, renewedAt: this.now() };
     } else this.#controller.renewedAt = this.now();
+    // Older controllers do not report their PID. Never infer their death from a timeout.
+    this.#controllerPid = Number.isSafeInteger(controllerPid) && controllerPid > 0 ? controllerPid : undefined;
     return { ...this.#controller };
   }
 
@@ -68,10 +82,10 @@ export class RuntimeServiceState {
   renew(lease) { this.requireController(lease).renewedAt = this.now(); }
 
   /** Release only the addressed current controller, leaving retained execution and receipts intact. */
-  detach(lease) { this.requireController(lease); this.#controller = undefined; }
+  detach(lease) { this.requireController(lease); this.#controller = undefined; this.#controllerPid = undefined; }
 
   /** Report whether the controller heartbeat is recent enough for bridge forwarding. */
-  controllerAvailable(maxAgeMs = 15_000) {
+  controllerAvailable(maxAgeMs = CONTROLLER_LEASE_MS) {
     return this.#controller !== undefined && this.now() - this.#controller.renewedAt <= maxAgeMs;
   }
 
@@ -80,6 +94,7 @@ export class RuntimeServiceState {
     if (!request?.binding || runtimeServiceDigest(request.binding) !== runtimeServiceDigest(this.binding)) {
       throw runtimeServiceError("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
     }
+    this.#requireFreshRequest(request.requestId);
     if (this.#execution?.request.requestId === request.requestId) {
       if (runtimeServiceDigest(this.#execution.request) !== runtimeServiceDigest(request)) {
         throw runtimeServiceError("ACP_RUNTIME_EXECUTION_REQUEST_CHANGED");
@@ -117,8 +132,23 @@ export class RuntimeServiceState {
     this.#execution.finished = false;
   }
 
+  /** Once an idle host has retired, absence of its journal is not permission to repeat the last execution. */
+  #requireFreshRequest(requestId) {
+    if (this.#retiredRequestDigest && typeof requestId === "string" &&
+        runtimeServiceDigest([this.binding, requestId]) === this.#retiredRequestDigest) {
+      throw runtimeServiceError("ACP_RUNTIME_TURN_OUTCOME_UNCERTAIN");
+    }
+  }
+
+  /** Carry only a binding-scoped fingerprint across native retirement, never messages or results. */
+  retirementDigest() {
+    return this.#execution?.finished ? runtimeServiceDigest([this.binding, this.#execution.request.requestId]) : this.#retiredRequestDigest;
+  }
+
   /** Return retained work only for the exact binding/request, distinguishing absence from a conflicting active execution. */
-  restoreExecution(binding, expectedRequestId) {    if (expectedRequestId !== undefined && runtimeServiceDigest(binding) === runtimeServiceDigest(this.binding) &&
+  restoreExecution(binding, expectedRequestId) {
+    this.#requireFreshRequest(expectedRequestId);
+    if (expectedRequestId !== undefined && runtimeServiceDigest(binding) === runtimeServiceDigest(this.binding) &&
         (!this.#execution || this.#execution.finished && this.#execution.request.requestId !== expectedRequestId)) return undefined;
     if (runtimeServiceDigest(binding) !== runtimeServiceDigest(this.binding) || !this.#execution) {
       throw runtimeServiceError("ACP_RUNTIME_EXECUTION_NOT_FOUND");
@@ -312,6 +342,12 @@ export class RuntimeServiceState {
     if (turnKey !== undefined && this.#turns.has(turnKey)) this.#providerBudgetExhaustedTurns.add(turnKey);
   }
 
+  /** Attribute a proxied inference request to its original turn only.
+   * Unobserved provider routes have no provider timing field. */
+  waitForProvider(turnKey) {
+    return this.#turns.get(turnKey)?.timing?.waitForProvider();
+  }
+
   /** Permission frames inform timing only. They never enter the activity journal. */
   observePrivateActivity({ sessionKey, requestId, activity }) {
     this.#turns.get(sessionKey + "\0" + requestId)?.timing?.observe(activity, true);
@@ -406,8 +442,22 @@ export class RuntimeServiceState {
   /** Latch the first runtime failure so later symptoms cannot replace its cause. */
   fail(reason) { this.#failure ??= reason; }
 
+  /** A missing controller is actionable only after lease expiry and positive process-exit evidence. */
+  orphaned() {
+    if (!this.#controllerPid || this.controllerAvailable()) return false;
+    if (!this.#controller && this.now() - this.#launchedAt <= CONTROLLER_LEASE_MS) return false;
+    try { process.kill(this.#controllerPid, 0); }
+    catch (error) { return error.code === "ESRCH"; }
+    return false;
+  }
+
   /** Retire only after controller custody expires and every admitted turn has a terminal observation. */
   canRetire() {
+    // A host can finish after its controller has disappeared. Give the replacement
+    // time to reclaim that exact result before dropping the in-memory journal.
+    if (this.#controllerPid && this.#execution?.finished && this.#lastActivityAt !== undefined &&
+        (this.#controller?.renewedAt ?? 0) <= this.#lastActivityAt &&
+        this.now() - this.#lastActivityAt < FINISHED_REPLAY_GRACE_MS) return false;
     return !this.controllerAvailable() &&
       (this.#execution === undefined || this.#execution.finished) &&
       [...this.#turns.values()].every(turn => turn.status === "finished");

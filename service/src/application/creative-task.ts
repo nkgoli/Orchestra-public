@@ -3,7 +3,7 @@ import { applicableCreativeRequirements, creativeInstructions, creativeKinds, cr
   type CreativeRequirement, type CreativeSubject, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
 import type { ManagedWorkTaskContext } from "../ports/index.js";
 import { creationComponent } from "./task-tool-guide.js";
-import { missingVisualChecks, visualChecks, VISUAL_GUIDANCE, type VisualEvidence } from "./visual-verification.js";
+import { verifyVisualRegions, type CompareBrowserFrames, missingVisualChecks, visualChecks, VISUAL_GUIDANCE, type VisualEvidence } from "./visual-verification.js";
 
 type Check = { readonly name: string; readonly test: string; readonly files?: RegExp; readonly tools?: readonly string[] };
 const media: Record<CreativeKind, { test: string; files: RegExp }> = {
@@ -48,11 +48,11 @@ function isProductionTask(task: ManagedWorkTaskContext): boolean {
  * Actual media delivery or an explicit implementation outcome wins. */
 function planningHandoff(task: ManagedWorkTaskContext, files: readonly string[]): boolean {
   const contract = task.executionContract ?? task.managerTask;
-  if (!contract || contract.artifactPolicy !== "projectOutput") return false;
-  const duties = [task.outcomeRef, task.managerTask?.summary, ...(contract.acceptanceCriteria ?? []),
-    ...(contract.evidenceRequirements ?? []), contract.humanDirection?.followup?.instructions].filter(Boolean).join("\n");
-  if (!/\b(?:implementation plan|design (?:and plan|handoff|specification)|planning only|plans? (?:the |for )?(?:implementation|production))\b/iu.test(duties) ||
-      !/\b(?:design|mockups?|storyboard|concept|wireframes?|planning)\b/iu.test(duties)) return false;
+  const nativeDesign = (task.scope?.workKind ?? task.managerTask?.kind) === "design";
+  if (!contract || (!nativeDesign && contract.artifactPolicy !== "projectOutput")) return false;
+  const duties = assignmentText(task);
+  if (!nativeDesign && !/\b(?:implementation plan|design (?:and plan|handoff|specification)|planning only|plans? (?:the |for )?(?:implementation|production))\b/iu.test(duties)) return false;
+  if (!/\b(?:designs?|mockups?|storyboard|concept|wireframes?|planning)\b/iu.test(duties)) return false;
   // A compound assignment can include planning and actual production.
   if (/(?:^|[.!?;,:]\s*|\band\s+|\bthen\s+)(?:also\s+)?(?:implement|integrate|program|ship|model(?! preview)|sculpt|animate|render|export(?! of| recipe)|build|playtest)\b(?![^.\n]{0,24}\b(?:plan|design|mockups?|specification)\b)/imu.test(duties) ||
       /\b(?:create|produce|deliver|verify|make)\s+(?:a |the )?(?:working|playable|running|finished|final|interactive|editable)\b/iu.test(duties)) return false;
@@ -75,7 +75,9 @@ export function taskCreativeContext(task: ManagedWorkTaskContext, requirements: 
   const kinds = creativeKinds([text, ...constraints.filter(r => r.mode === "require").map(r => r.tool)].join("\n"));
   return {
     ...(constraints.length ? { creativeRequirements: constraints } : {}),
-    ...(kinds.length ? { creativeKinds: kinds } : {}),
+    // An empty selection is intentional. Project-level context can describe
+    // unrelated media, including exclusions already resolved for this owner.
+    creativeKinds: kinds,
     ...(followup && kinds.length ? { creativeFollowup: { ...specificChecks(followup), tools: creativeRequirements([followup]) } } : {}),
   };
 }
@@ -149,6 +151,13 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   return { output, text, kinds: [...kinds], checks, constraints, scene, handoff, visuals };
 }
 
+/** Compare captures for assigned browser work only, after all report metadata has passed its checks. */
+export async function visualPixelGap(task: ManagedWorkTaskContext, report: TaskWorkReport, files: readonly string[],
+  workspaceRoot: string, compare?: CompareBrowserFrames) {
+  const checks = review(task, [], files)?.visuals;
+  return checks?.length ? verifyVisualRegions(checks, report, workspaceRoot, compare) : undefined;
+}
+
 /** Identify authoring Tasks that can carry scene receipts. Integration alone needs no new export. */
 export function sceneEvidencePolicy(task: ManagedWorkTaskContext, extra: readonly string[] = [], files: readonly string[] = []) {
   return review(task, extra, files)?.scene;
@@ -166,7 +175,8 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
     "DESIGN HANDOFF | Verify the saved design, plan and tool findings. Carry required tools and future checks into the build. Do not claim a model or gameplay check before implementation.",
     ...(plan.constraints.length ? ["Preserve current human requirements " + JSON.stringify(plan.constraints)] : []),
     helper ? "Return planning evidence to the owner." :
-      "For every required planning check, cite the verified file in checks[].files. For a native design, record the exact revision, screens and observations in the handoff and cite that file. Verify and cite each delivered mockup image in creative-art. Never commit output/.",
+      "For a native design, record the exact revision, screens and observations in each check’s details (Designs/<name> revision <number>, screen IDs, findings). " +
+      "If you deliver a handoff file, cite it in checks[].files for every required planning check. Verify and cite each delivered mockup image in creative-art. Never commit output/.",
   ];
   const builtinKinds = plan.kinds.filter(kind => !task.taskTools?.some(entry =>
     entry.component === creationComponent(kind) && entry.provider !== "builtin"));
@@ -246,7 +256,8 @@ export function creativeReviewGap(task: ManagedWorkTaskContext, input: TaskWorkR
     }
     return !outputs.length || uncited.length > 0;
   });
-  const visualGaps = missingVisualChecks(plan.visuals, report, snapshot);
+  const delivery = plan.output ? files.filter(isOutput) : [...files, ...(input?.repositoryChanges?.paths ?? [])];
+  const visualGaps = missingVisualChecks(plan.visuals, report, snapshot, delivery);
   if (plan.visuals.some(check => check.buildsProduct) && plan.output &&
       (report?.reportOnly || !files.some(path => isOutput(path) && !media.art.files.test(path)))) {
     corrections.push("Cite the delivered build under output/ in top-level files. Screenshots alone cannot deliver a build.");

@@ -96,7 +96,7 @@ Claude Code and Codex can bring MCP servers and connectors from their own settin
 
 ## Tool approvals
 
-**Approve for me** automatically approves eligible tool requests from all agents working on Tasks in the open project. It covers pending requests and future Tasks, even after a restart. It's off by default.
+**Approve for me** automatically approves eligible tool requests from all agents working on Tasks in the open project. It covers pending requests and future Tasks, even after a restart. It's off by default. When enabled, Orchestra checks new requests as they arrive, even while you’re viewing another project. One shot uses this same setting. Actions that require separate approval still wait for you.
 
 To change the same setting in Project Chat, select **Approve for me** next to **+** and use the **Approve for this project** switch. A check mark beside **Approve for me** means tool approval is on.
 

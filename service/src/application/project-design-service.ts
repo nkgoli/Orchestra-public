@@ -28,8 +28,16 @@ import {
   type ProjectDesignScreenEdit,
   type ProjectDesignState,
   type ProjectDesignTransition,
+  type TaskWorkReport,
 } from "../domain/index.js";
 import type { ClockPort, EventStorePort, IdGeneratorPort } from "../ports/index.js";
+import { hasProjectDesignDocument, projectDesignView } from "./project-design-view.js";
+
+/** A saved screen only supports native design observations. Other evidence needs a separate check. */
+export function nativeDesignObservation(check: TaskWorkReport["checks"][number]): boolean {
+  return !check.kind && !check.files.length &&
+    !/^(?:visual-|creative-(?!art\b)|(?:tool|runtime|provider|blender) availability\b)/iu.test(check.name);
+}
 
 export interface ProjectDesignServiceDependencies {
   readonly events: EventStorePort;
@@ -84,6 +92,72 @@ export class ProjectDesignService {
   /** The project's current designs, newest first. */
   list(tenantId: string, projectId: string): Promise<readonly ProjectDesignState[]> {
     return this.#dependencies.list(tenantId, projectId);
+  }
+
+  /** Return a saved design only for the authenticated writer of its latest revision. */
+  async #attemptDesign(tenantId: string, projectId: string, agentId: string, attemptId: string, name: string) {
+    const [event] = await this.#dependencies.events.loadAggregate({ tenantId, aggregateType: PROJECT_DESIGN_AGGREGATE_TYPE,
+      aggregateId: projectDesignAggregateId(projectId, name), limit: 1 });
+    if (event?.actor.kind !== "agent" || event.actor.id !== agentId || event.actor.agentAttemptId !== attemptId) return;
+    const state = replayProjectDesign([event]);
+    if (!hasProjectDesignDocument(state) || state.tenantId !== tenantId || state.projectId !== projectId || state.name !== name ||
+        state.savedBy.kind !== "subagent" || state.savedBy.id !== agentId) return;
+    return projectDesignView(state);
+  }
+
+  /** Bind fileless native design observations to the exact saved screens.
+   * Prose specifies what to verify. Only an authenticated save supplies proof. */
+  async bindAttemptChecks(tenantId: string, projectId: string, agentId: string, report: TaskWorkReport):
+    Promise<{ report: TaskWorkReport; gap?: string }> {
+    if (report.files.length || report.repositoryChanges) return { report };
+    const citation = /\bDesigns\/([a-z0-9][a-z0-9-]{0,39})[^\w/-]{1,12}(?:revision|rev\.?|v)\s*[:#]?\s*([1-9]\d*)\b/iu;
+    const checks = report.checks;
+    if (!checks.some(check => citation.test(check.details))) {
+      // A reused profile may have authored designs in other Tasks. Its ID alone proves nothing here.
+      let wroteDesign = false;
+      for (const design of await this.list(tenantId, projectId)) {
+        if (design.savedBy.kind === "subagent" && design.savedBy.id === agentId &&
+            await this.#attemptDesign(tenantId, projectId, agentId, report.attemptId, design.name)) {
+          wroteDesign = true;
+          break;
+        }
+      }
+      if (!wroteDesign) return { report };
+    }
+    const cache = new Map<string, { revision: number; screens: string[]; digest: string } | undefined>();
+    const digest = this.#dependencies.digest;
+    const bound = [...checks];
+    const missing: string[] = [];
+    for (const [index, check] of checks.entries()) {
+      if (check.outcome !== "passed") continue;
+      if (!nativeDesignObservation(check)) {
+        if (check.required) missing.push(check.name);
+        continue;
+      }
+      const match = citation.exec(check.details);
+      const name = match?.[1];
+      if (name && /^[a-z0-9][a-z0-9-]{0,39}$/u.test(name) && !cache.has(name)) {
+        const view = await this.#attemptDesign(tenantId, projectId, agentId, report.attemptId, name);
+        cache.set(name, view?.screens.length && !view.pendingScreens?.length ? { revision: view.revision,
+          screens: view.screens.map(screen => screen.id), digest: "sha256:" + digest(canonicalize(view as unknown as CanonicalValue)) } : undefined);
+      }
+      const saved = name ? cache.get(name) : undefined;
+      const words = new Set(check.details.replace(citation, "").match(/[a-zA-Z0-9_-]+/gu));
+      if (!saved || saved.revision !== Number(match?.[2]) || !saved.screens.some(id => words.has(id))) {
+        if (check.required) missing.push(check.name);
+        continue;
+      }
+      const proof = digest(JSON.stringify([projectId, report.taskId, report.attemptId, index, check.name, check.required,
+        check.outcome, digest(check.details), name, saved.revision, saved.screens, saved.digest]));
+      bound[index] = { ...check, referenceId: "design:v1:" + name + ":" + saved.revision + ":" + proof };
+    }
+    if (missing.length || !bound.some(check => check.referenceId.startsWith("design:v1:"))) return { report,
+      gap: "Native design evidence is incomplete. " + (missing.length ? "Check " + JSON.stringify(missing.slice(0, 5)) + ". " : "") +
+        "Verify the current saved design and complete all screens. For each required native design check include Designs/<name> revision <number>, " +
+        "the reviewed screen IDs and findings in details. Use only your current attempt's saved design. " +
+        "A saved screen cannot prove tool availability, a browser result or an export. For mixed checks, save a handoff file " +
+        "with the design revision, screens and verified findings and cite the tested files in each required check. Repair and resubmit on this same Task." };
+    return { report: { ...report, checks: bound } };
   }
 
   /** A design at its latest revision, or at an earlier one; undefined when it does not exist or is removed. */

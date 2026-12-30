@@ -47,6 +47,8 @@ The desktop is shared: an agent takes it before using Windows-MCP and gives it b
 
 ## Carry creative choices into later Tasks
 
+The 3D Creation MCP reports its private Blender cache and Task export access through `scene_get` with no arguments. This check never installs a program. A cached copy works without a system-wide installation. Orchestra verifies its contents before rendering.
+
 Tell the Manager which tools matter and name the assets they apply to. For example, “Make the turtle in Blender. Use Three.js for the water.” When you ask for a better turtle shell later, the owner receives the Blender requirement again. To change direction, say “Use Godot instead of Blender for the turtle” or “Blender is no longer required.”
 
 Orchestra reads explicit tool directions from your saved project conversation. Short, direct instructions in English are easiest to recognize. A question about a tool does not select it. The Manager should clarify conflicting requirements before switching tools. These choices leave your enabled providers, spending permissions and review settings unchanged.

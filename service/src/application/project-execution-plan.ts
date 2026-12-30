@@ -1,6 +1,6 @@
 /** PM-125, FR-GIT-001. Read-only scheduling advice from the current Task graph.
  * A suggested batch reserves nothing and cannot start, retry or assign a Task. */
-import { dependentCounts } from "./task-scheduling.js";
+import { compareStarts, dependencyRanks } from "./task-scheduling.js";
 import type { PlanningItem, ProjectIntelligenceView } from "@orchestra/schemas/wire";
 import { canUseSubmittedDependency, ownedPathsOverlap, resolveTeamAgent, subagentProfileId, type ProjectJiraItem, type ProjectTeam } from "../domain/index.js";
 import type { CodingAgentReadinessObservation, ManagerProjectContext } from "../ports/index.js";
@@ -69,7 +69,7 @@ export function projectExecutionPlan(source: Source, delegating: boolean): Proje
   const queued = new Set(turns?.queued);
   const failed = new Set((source.workActivationFailures ?? []).filter(item => current.get(item.workItemId)?.version === item.workItemVersion)
     .map(item => item.workItemId));
-  const consumers = dependentCounts(open.map(task => task.dependencyWorkItemIds ?? []));
+  const ranks = dependencyRanks(open.map(task => [task.id, task.dependencyWorkItemIds ?? []] as const));
   const rows: PlanningItem[] = [];
   const occupied: { key: string; scope: Scope }[] = [];
   let observedRunning = 0;
@@ -129,8 +129,8 @@ export function projectExecutionPlan(source: Source, delegating: boolean): Proje
     return undefined;
   };
 
-  candidates.sort((a, b) => (a.priority ?? "P2").localeCompare(b.priority ?? "P2") ||
-    (consumers.get(b.id) ?? 0) - (consumers.get(a.id) ?? 0) || a.key.localeCompare(b.key));
+  const rankOf = (task: ProjectJiraItem) => ({ ...ranks.get(task.id), priority: task.priority ?? "P2" });
+  candidates.sort((a, b) => compareStarts(rankOf(a), rankOf(b)) || a.key.localeCompare(b.key));
   for (const task of candidates) {
     const wait = knownBlocked(task);
     if (wait) { record(task, wait); continue; }
@@ -141,10 +141,11 @@ export function projectExecutionPlan(source: Source, delegating: boolean): Proje
     else {
       scheduled++;
       occupied.push({ key: task.key, scope: own });
-      const count = consumers.get(task.id) ?? 0;
+      const { dependents: count = 0, depth = 0 } = ranks.get(task.id) ?? {};
       const reason = own.kind === "read" ? "Read-only investigation" : own.kind === "write" ? "Separate write paths"
         : own.kind === "unknown" ? "Only writer without declared paths" : "Run separately";
-      record(task, { group: "together", reason: count ? `${reason} · ${count} dependent ${count === 1 ? "Task" : "Tasks"}` : reason });
+      const chain = depth > 1 ? ` · ${depth} steps downstream` : "";
+      record(task, { group: "together", reason: count ? `${reason} · ${count} dependent ${count === 1 ? "Task" : "Tasks"}${chain}` : reason });
     }
   }
   const rank = { active: 0, together: 1, inspect: 2, after: 3 };

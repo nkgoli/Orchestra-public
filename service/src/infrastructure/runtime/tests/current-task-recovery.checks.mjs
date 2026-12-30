@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFi
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { RuntimeServiceState } from "../../../../../integrations/acp/runtime-host/runtime-service-state.js";
+import { observeTurnTiming } from "../../../../dist/infrastructure/runtime/turn-timing.js";
 import { RuntimeEventStream, runtimeMcpProxyHeaders } from "../../../../../integrations/acp/runtime-host/runtime-service.js";
 import { terminalRequestIdentity, managerRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 import { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS } from "../../../../dist/application/manager-mcp-commands.js";
@@ -140,6 +141,7 @@ export async function verifyContract() {
       configurationDigest: createHash("sha256").update(JSON.stringify({ binding, agent: "codex", cwd, workspaceAccess: "readOnly" })).digest("hex"),
       binding, baseUrl: "http://127.0.0.1:12345", token: uuid, pid: 1 };
     const descriptorPath = join(serviceDirectory, "connection.json"), name = `operation-${uuid}.json`;
+    descriptor.retiredRequestDigest = "d".repeat(64);
     const bytes = Buffer.from(JSON.stringify({ schemaVersion: "orchestra.acp-proxy-operation.v1", state: "dispatching" }));
     await writeFile(descriptorPath, JSON.stringify(descriptor)); await writeFile(join(serviceDirectory, name), bytes);
     let starts = 0, stops = 0, running = true;
@@ -147,7 +149,11 @@ export async function verifyContract() {
     const options = { executable: process.execPath, runtimeEntry: join(cwd, "index.js"), agent: "codex", stateDir: cwd, cwd,
       environment: {}, workspaceAccess: "readOnly", binding, serviceDirectory,
       onRecoveryWarning: (code, counters) => { warnings.push([code, counters]); },
-      spawnProcess() { starts++; throw new Error("SYNTHETIC_FRESH_START_BOUNDARY"); },
+      spawnProcess(_executable, args) {
+        starts++;
+        assert.equal(JSON.parse(readFileSync(args[1], "utf8")).retiredRequestDigest, descriptor.retiredRequestDigest);
+        throw new Error("SYNTHETIC_FRESH_START_BOUNDARY");
+      },
       async quiesceBeforeRestart(attemptId) { assert.equal(attemptId, binding.attemptId); stops++;
         if (running) throw new Error("ACP_PROCESS_OWNER_STILL_RUNNING"); } };
     await assert.rejects(ReconnectableAcpRuntimeHostClient.connect({ ...options, quiesceBeforeRestart: undefined }),
@@ -211,6 +217,26 @@ export async function verifyContract() {
     });
     assert.deepEqual(summary, { inspected: 3, retired: 1, active: 1, unavailable: 1, truncated: false });
     assert.equal(calls.every(call => call.path === "/runtime/v1/retire-idle"), true);
+    // Same-version hosts are reusable at startup. Shutdown can request idle retirement
+    // but a receipt for a replacement instance never proves the original has stopped.
+    const current = { attemptsRoot, runtimeReleaseDigest: "b".repeat(64), isProcessAlive: () => true,
+      async fetchImpl(url) {
+        const index = Number(url.port) - 22001;
+        await writeFile(join(paths[index], "connection.json"), JSON.stringify({ ...descriptors[index],
+          pid: index === 1 ? 777 : descriptors[index].pid, stopped: true }));
+        return Response.json({ retiring: true }, { status: 202 });
+      },
+    };
+    assert.equal((await retireStaleAcpRuntimeHosts(current)).inspected, 0);
+    assert.equal((await retireStaleAcpRuntimeHosts({ ...current, shutdownBudgetMs: 0 })).truncated, true);
+    const began = performance.now();
+    const expired = await retireStaleAcpRuntimeHosts({ ...current, shutdownBudgetMs: 150,
+      async fetchImpl() { return Response.json({ retiring: true }, { status: 202 }); },
+    });
+    assert.equal(expired.retired, 0, "the retire response alone is not a stop receipt");
+    assert.ok(performance.now() - began < 3000, "the last pending confirmation must share the shutdown budget");
+    assert.deepEqual(await retireStaleAcpRuntimeHosts({ ...current, shutdownBudgetMs: 6000 }),
+      { inspected: 2, retired: 1, active: 0, unavailable: 1, truncated: false });
   });
   await assertContractCase("FR-TOOL-001/FR-RUNTIME-008: the persistent host preserves MCP session identity across its credential boundary", () => {
     const headers = runtimeMcpProxyHeaders({
@@ -438,57 +464,89 @@ export async function verifyContract() {
       assert.equal(starts, 0, "invalid installed metadata cannot dispatch a runtime");
     });
   });
-  await assertContractCase("FR-RUNTIME-009: an attach racing atomic startup retirement resumes only after native stop proof", async () => fixture(async root => {
-    const cwd = await realpath(root), serviceDirectory = join(cwd, "runtime-service");
-    await mkdir(serviceDirectory);
-    const descriptorPath = join(serviceDirectory, "connection.json");
-    const executionConfigurationDigest = createHash("sha256")
-      .update(JSON.stringify({ binding, agent: "codex", cwd, workspaceAccess: "readOnly" })).digest("hex");
-    const runtimeReleaseDigest = "a".repeat(64);
-    const configurationDigest = createHash("sha256")
-      .update(JSON.stringify({ executionConfigurationDigest, runtimeReleaseDigest })).digest("hex");
-    const retained = { schemaVersion: "orchestra.acp-runtime-service.v1", instanceId: uuid,
-      configurationDigest: executionConfigurationDigest, binding, baseUrl: "http://127.0.0.1:12345", token: uuid, pid: 123 };
-    const replacement = { ...retained, instanceId: "00000000-0000-4000-8000-000000000002",
-      executionConfigurationDigest, configurationDigest, runtimeReleaseDigest, pid: 456 };
-    await writeFile(descriptorPath, JSON.stringify(retained));
-    let starts = 0, quiesced = 0, retirementPolls = 0;
-    const nativeSetTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = (callback, delay, ...args) => {
-      if (delay !== 100) return nativeSetTimeout(callback, delay, ...args);
-      return queueMicrotask(async () => {
-        retirementPolls += 1;
-        if (retirementPolls === 70) await writeFile(descriptorPath, JSON.stringify({ ...retained, stopped: true }));
-        callback(...args);
-      });
-    };
-    let client;
-    try {
-      client = await ReconnectableAcpRuntimeHostClient.connect({
-        executable: process.execPath, runtimeEntry: join(cwd, "index.js"), agent: "codex",
-        stateDir: cwd, cwd, environment: {}, workspaceAccess: "readOnly", binding, serviceDirectory,
-        runtimeReleaseDigest,
-        async quiesceBeforeRestart() { quiesced += 1; },
-        spawnProcess() {
-          starts += 1;
-          writeFileSync(descriptorPath, JSON.stringify(replacement));
-          const child = new EventEmitter(); child.unref = () => undefined; return child;
-        },
-        async fetchImpl(url, options) {
-          if (url.pathname.endsWith("/attach") && starts === 0) {
-            return Response.json({ error: { code: "ACP_RUNTIME_HOST_CLOSED" } }, { status: 409 });
-          }
-          if (url.pathname.endsWith("/attach")) return Response.json({ lease: "replacement", status: { state: "ready", sequence: 0 } });
-          await writeFile(descriptorPath, JSON.stringify({ ...replacement, stopped: true }));
-          return Response.json({ result: {} });
-        },
-      });
-      assert.equal(starts, 1);
-      assert.equal(quiesced, 1);
-      assert.equal(retirementPolls, 70, "startup retirement may finish after the former six-second attach wait");
-    } finally { globalThis.setTimeout = nativeSetTimeout; }
-    await client.close();
-  }));
+  for (const race of ["closed", "socket", "reset", "partial", "noProof", "otherPid", "otherHost", "otherBinding"]) {
+    await assertContractCase("FR-RUNTIME-009: attach requires the retiring host's exact stop proof - " + race, async () => fixture(async root => {
+      const cwd = await realpath(root), serviceDirectory = join(cwd, "runtime-service");
+      await mkdir(serviceDirectory);
+      const descriptorPath = join(serviceDirectory, "connection.json");
+      const executionConfigurationDigest = createHash("sha256")
+        .update(JSON.stringify({ binding, agent: "codex", cwd, workspaceAccess: "readOnly" })).digest("hex");
+      const runtimeReleaseDigest = "a".repeat(64);
+      const configurationDigest = createHash("sha256")
+        .update(JSON.stringify({ executionConfigurationDigest, runtimeReleaseDigest })).digest("hex");
+      const retained = { schemaVersion: "orchestra.acp-runtime-service.v1", instanceId: uuid,
+        configurationDigest: executionConfigurationDigest, binding, baseUrl: "http://127.0.0.1:12345", token: uuid, pid: 123 };
+      const replacement = { ...retained, instanceId: "00000000-0000-4000-8000-000000000002",
+        executionConfigurationDigest, configurationDigest, runtimeReleaseDigest, pid: 456 };
+      await writeFile(descriptorPath, JSON.stringify(retained));
+      const warnings = [];
+      if (race === "socket") await writeFile(join(serviceDirectory, `operation-${uuid}.json`),
+        JSON.stringify({ schemaVersion: "orchestra.acp-proxy-operation.v1", state: "sent" }));
+      const mismatch = race.startsWith("other");
+      const after = mismatch || race === "reset" ? 1 : 70;
+      let starts = 0, quiesced = 0, retirementPolls = 0;
+      const nativeSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = (callback, delay, ...args) => {
+        if (delay !== 100) return nativeSetTimeout(callback, delay, ...args);
+        return queueMicrotask(async () => {
+          retirementPolls += 1;
+          if (retirementPolls === after && race !== "noProof") await writeFile(descriptorPath, JSON.stringify({ ...retained,
+            ...(race === "otherPid" ? { pid: replacement.pid } : {}),
+            ...(race === "otherHost" ? { instanceId: replacement.instanceId } : {}),
+            ...(race === "otherBinding" ? { binding: { ...binding, attemptId: "successor" } } : {}),
+            stopped: true }));
+          callback(...args);
+        });
+      };
+      let client;
+      try {
+        const connect = ReconnectableAcpRuntimeHostClient.connect({
+          executable: process.execPath, runtimeEntry: join(cwd, "index.js"), agent: "codex",
+          stateDir: cwd, cwd, environment: {}, workspaceAccess: "readOnly", binding, serviceDirectory,
+          runtimeReleaseDigest,
+          async quiesceBeforeRestart() { quiesced += 1; },
+          onRecoveryWarning: (code, counters) => warnings.push([code, counters]),
+          spawnProcess(_executable, args) {
+            assert.equal(JSON.parse(readFileSync(args[1], "utf8")).launcherPid, process.pid);
+            starts += 1;
+            writeFileSync(descriptorPath, JSON.stringify(replacement));
+            const child = new EventEmitter(); child.unref = () => undefined; return child;
+          },
+          async fetchImpl(url, options) {
+            if (url.pathname.endsWith("/status")) {
+              assert.equal(options.headers.Authorization, "Bearer " + retained.token);
+              if (race === "reset") throw new Error("listener already closed");
+              return Response.json({ schemaVersion: retained.schemaVersion, binding, retiring: race !== "noProof" });
+            }
+            if (url.pathname.endsWith("/attach") && starts === 0) {
+              if (race === "partial") return brokenEventResponse(["{"]);
+              if (!["closed", "otherHost"].includes(race)) throw new TypeError("socket closed", {
+                cause: { code: race === "reset" ? "ECONNRESET" : "UND_ERR_SOCKET" },
+              });
+              return Response.json({ error: { code: "ACP_RUNTIME_HOST_CLOSED" } }, { status: 409 });
+            }
+            if (url.pathname.endsWith("/attach")) return Response.json({ lease: "replacement", status: { state: "ready", sequence: 0 } });
+            await writeFile(descriptorPath, JSON.stringify({ ...replacement, stopped: true }));
+            return Response.json({ result: {} });
+          },
+        });
+        if (mismatch || race === "noProof") {
+          await assert.rejects(connect, error => error.reasonCode === (mismatch
+            ? "ACP_RUNTIME_EXECUTION_BINDING_CHANGED" : "ACP_RUNTIME_RECONNECT_UNAVAILABLE"));
+          assert.equal(starts, 0);
+          assert.equal(quiesced, 0);
+          assert.ok(retirementPolls <= 2, "a dropped connection alone must not spend the full stop allowance");
+          return;
+        }
+        client = await connect;
+        assert.deepEqual(warnings, race === "socket" ? [["ACP_RUNTIME_MCP_OUTCOME_UNKNOWN", { unknownOperations: 1 }]] : []);
+        assert.equal(starts, 1);
+        assert.equal(quiesced, 1);
+        assert.equal(retirementPolls, after, "startup retirement may finish after the former six-second attach wait");
+      } finally { globalThis.setTimeout = nativeSetTimeout; }
+      await client.close();
+    }));
+  }
   await assertContractCase("P10PROCESSLIFETIME-01/NFR-REL-001: failed connections still close their own runtime and cannot stop a newer controller", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-runtime-close-"));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -832,7 +890,7 @@ export async function verifyContract() {
     slowWriter.flush(); fastWriter.flush();
     for (let index = 0; index < 8; index += 1) {
       append(`live:${index}`);
-      slowWriter.flush(); slowWriter.heartbeat(); fastWriter.flush();
+      slowWriter.flush(); slowWriter.heartbeat(); slowWriter.permissionPending(); fastWriter.flush();
     }
     assert.equal(slow.destroyed, false);
     assert.equal(slow.frames.length, 1, "only the accepted socket frame is buffered; subsequent events stay in the bounded journal");
@@ -840,6 +898,9 @@ export async function verifyContract() {
     for (let index = 0; index < 8; index += 1) slow.emit("drain");
     assert.deepEqual(slow.frames, fast.frames, "drain preserves every event once, including replay before live events");
     assert.deepEqual(slow.frames.map(frame => Number(frame.match(/^id: (\d+)/u)[1])), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    fastWriter.permissionPending();
+    assert.equal(fast.frames.at(-1), ": permission-pending\n\n");
+    assert.equal(fastWriter.cursor, 9, "the permission hint is private and never advances replay");
     slow.emit("drain");
     slowWriter.heartbeat();
     assert.equal(slow.frames.at(-1), ": heartbeat\n\n");
@@ -1484,9 +1545,32 @@ export async function verifyEventStreamReconnection() {
   globalThis.setTimeout = (callback, delay, ...args) => reconnectDelays.includes(delay)
     ? (delays.push(delay), queueMicrotask(() => callback(...args)), undefined) : nativeSetTimeout(callback, delay, ...args);
   try {
+    await assertContractCase("FR-RUNTIME-008: a private permission wake cannot alter the controller cursor", async () => {
+      let wakes = 0;
+      await eventClientFixture(async ({ client }) => {
+        const events = client.events();
+        try {
+          for (const sequence of [1, 2, 3]) assert.equal((await events.next()).value.payload.runtimeSequence, sequence);
+          assert.equal(wakes, 1);
+        } finally { await client.close(); await events.return(); }
+      }, () => new Response(eventFrame(1) + ": heartbeat\n\n: permission-pending-extra\n\n" +
+        eventFrame(2) + ": permission-pending\n\n" + eventFrame(3)), undefined, undefined,
+      () => { wakes++; throw new Error("listener unavailable"); });
+    });
     await assertContractCase("FR-RUNTIME-008: only new, valid terminal timings reach diagnostics and observer failure never interrupts replay", async () => {
       const timing = { durationMs: 20, quietMs: 10, outputMs: 0, reasoningMs: 0, toolWaitMs: 5, permissionWaitMs: 5,
         tools: 1, permissions: 1, outputEvents: 0, reasoningEvents: 0, firstToolMs: 10 };
+      const measured = [];
+      const capture = sample => { measured.push(sample); };
+      const result = { kind: "turn.failure", code: "MODEL_IDLE_TIMEOUT" };
+      observeTurnTiming({ ...timing, providerWaitMs: 11 }, result, 1, capture);
+      assert.equal(measured.length, 0, "provider time cannot exceed quiet time");
+      observeTurnTiming({ ...timing, providerWaitMs: 8, outputEvents: 1, firstOutputMs: 2 }, result, 2, capture);
+      assert.equal(measured[0].counters.providerWaitMs, 8);
+      assert.equal(Object.keys(measured[0].counters).length, 12);
+      assert.equal(measured[0].reasonCode, "MODEL_IDLE_TIMEOUT");
+      observeTurnTiming(timing, { ...result, code: "sensitive-text" }, 3, capture);
+      assert.equal(measured[1].reasonCode, undefined);
       const frame = (sequence, turnTiming) => 'data: ' + JSON.stringify({ sequence, observedAt: NOW, turnTiming,
         payload: { kind: "turn.result", sessionKey: "session", requestId: "private-id", result: { status: "completed" } } }) + '\n\n';
       const samples = [];
@@ -1715,7 +1799,7 @@ export async function verifyEventStreamReconnection() {
 }
 
 /** Retain one authenticated fake host; every event read uses its original lease and descriptor. */
-async function eventClientFixture(body, eventResponse, statusResponse = () => eventStatus("working", 2), onTurnTiming) {
+async function eventClientFixture(body, eventResponse, statusResponse = () => eventStatus("working", 2), onTurnTiming, onPermissionPending) {
   await fixture(async root => {
     const cwd = await realpath(root), serviceDirectory = join(cwd, "runtime-service");
     await mkdir(serviceDirectory);
@@ -1727,7 +1811,7 @@ async function eventClientFixture(body, eventResponse, statusResponse = () => ev
     const calls = []; let streams = 0, statuses = 0;
     const client = await ReconnectableAcpRuntimeHostClient.connect({ executable: process.execPath,
       runtimeEntry: join(cwd, "index.js"), agent: "codex", stateDir: cwd, cwd, environment: {},
-      workspaceAccess: "readOnly", binding, serviceDirectory, onTurnTiming,
+      workspaceAccess: "readOnly", binding, serviceDirectory, onTurnTiming, onPermissionPending,
       async fetchImpl(url, options) {
         const method = options.body === undefined ? undefined : JSON.parse(options.body).method;
         calls.push({ path: url.pathname, method, after: Number(url.searchParams.get("after")) });

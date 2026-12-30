@@ -11,11 +11,39 @@ export function dependentCounts(dependencies: Iterable<readonly string[]>): Read
 }
 
 /** The authored priority wins. Equal ranks keep submission order. */
-export type StartRank = { readonly priority?: WorkItemState["priority"]; readonly dependents?: number };
+export type StartRank = { readonly priority?: WorkItemState["priority"]; readonly dependents?: number; readonly depth?: number };
+
+/** Longest remaining prerequisite chain, in edges, using only the supplied
+ * graph. Each Task counts as one step. No estimate of elapsed time is implied.
+ * Traverse from leaves without recursion, so a long plan cannot overflow the
+ * stack. If a malformed cycle exists, preserve the direct-consumer fallback. */
+export function dependencyRanks(entries: Iterable<readonly [string, readonly string[]]>): ReadonlyMap<string, StartRank> {
+  const graph = new Map(entries);
+  const counts = dependentCounts(graph.values());
+  const remaining = new Map(counts);
+  const depths = new Map<string, number>();
+  const leaves = [...graph.keys()].filter(id => !remaining.has(id));
+  for (let i = 0; i < leaves.length; i++) {
+    const id = leaves[i]!;
+    const depth = (depths.get(id) ?? 0) + 1;
+    for (const prerequisite of new Set(graph.get(id))) {
+      if (!graph.has(prerequisite)) continue;
+      depths.set(prerequisite, Math.max(depths.get(prerequisite) ?? 0, depth));
+      const pending = remaining.get(prerequisite)! - 1;
+      remaining.set(prerequisite, pending);
+      if (pending === 0) leaves.push(prerequisite);
+    }
+  }
+  return new Map([...graph.keys()].map(id => [id, {
+    dependents: counts.get(id) ?? 0,
+    depth: remaining.get(id) ? 0 : depths.get(id) ?? 0,
+  }]));
+}
 
 /** Compare only competing starts. A resumed or human-directed turn keeps its own lane. */
 export function compareStarts(a: StartRank, b: StartRank): number {
-  return (a.priority ?? "P1").localeCompare(b.priority ?? "P1") || (b.dependents ?? 0) - (a.dependents ?? 0);
+  return (a.priority ?? "P1").localeCompare(b.priority ?? "P1") ||
+    (b.depth ?? 0) - (a.depth ?? 0) || (b.dependents ?? 0) - (a.dependents ?? 0);
 }
 
 /** Preserve the runtime endpoint fence. Reserve only resources named by the

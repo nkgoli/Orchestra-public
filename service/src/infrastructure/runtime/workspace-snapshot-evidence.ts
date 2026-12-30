@@ -64,6 +64,36 @@ function invalidMediaHeader(path: string, prefix: Buffer, size: number): boolean
   }
 }
 
+/** Resolve only the service-owned Output mount for this attempt. All links below it remain forbidden. */
+async function selectedLocation(root: string, physicalRoot: string, relativePath: string, managedOutputRoot?: string) {
+  const parts = relativePath.replaceAll("\\", "/").split("/");
+  if (parts.some(part => !part || part === "." || part === ".." || part.includes(":")) ||
+    relativePath.startsWith("/") || /^[A-Za-z]:/u.test(relativePath)) {
+    throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
+  }
+  let current = root;
+  let physicalBase = physicalRoot;
+  let segments = parts;
+  let outputMount: string | undefined;
+  if (parts[0] === "output" && parts.length > 1) {
+    const mount = join(root, "output");
+    const mountStat = await lstat(mount).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (mountStat?.isSymbolicLink()) {
+      if (managedOutputRoot === undefined) throw new Error("PROJECT_OUTPUT_BINDING_CHANGED");
+      const expected = await realpath(managedOutputRoot);
+      if (await realpath(mount) !== expected) throw new Error("PROJECT_OUTPUT_BINDING_CHANGED");
+      current = expected;
+      physicalBase = expected;
+      segments = parts.slice(1);
+      outputMount = mount;
+    }
+  }
+  return { parts, current, physicalBase, segments, outputMount };
+}
+
 /** Hash only files explicitly named by a Task owner, so build output is never submitted implicitly. */
 export async function captureSelectedWorkspaceEvidence(
   root: string,
@@ -75,31 +105,9 @@ export async function captureSelectedWorkspaceEvidence(
   if (paths.length > 64) throw new WorkspaceSnapshotEvidenceBoundError();
   const physicalRoot = await realpath(root);
   for (const relativePath of [...new Set(paths)].sort()) {
-    const parts = relativePath.replaceAll("\\", "/").split("/");
-    if (parts.some(part => !part || part === "." || part === ".." || part.includes(":")) ||
-      relativePath.startsWith("/") || /^[A-Za-z]:/u.test(relativePath)) {
-      throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
-    }
-    let current = root;
-    let physicalBase = physicalRoot;
-    let segments = parts;
-    let outputMount: string | undefined;
-    if (parts[0] === "output" && parts.length > 1) {
-      const mount = join(root, "output");
-      const mountStat = await lstat(mount).catch((error: unknown) => {
-        if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
-        throw error;
-      });
-      if (mountStat?.isSymbolicLink()) {
-        if (managedOutputRoot === undefined) throw new Error("PROJECT_OUTPUT_BINDING_CHANGED");
-        const expected = await realpath(managedOutputRoot);
-        if (await realpath(mount) !== expected) throw new Error("PROJECT_OUTPUT_BINDING_CHANGED");
-        current = expected;
-        physicalBase = expected;
-        segments = parts.slice(1);
-        outputMount = mount;
-      }
-    }
+    const { parts, current: base, physicalBase, segments, outputMount } =
+      await selectedLocation(root, physicalRoot, relativePath, managedOutputRoot);
+    let current = base;
     let missing = false;
     for (const part of segments) {
       budget?.signal.throwIfAborted();
@@ -113,7 +121,7 @@ export async function captureSelectedWorkspaceEvidence(
     }
     if (missing) continue;
     const stat = await lstat(current);
-    if (!stat.isFile()) throw new Error("TASK_REPORT_FILE_NOT_FOUND");
+    if (!stat.isFile()) throw new Error("TASK_REPORT_PATH_NOT_FILE");
     const physicalFile = await realpath(current);
     const contained = relative(physicalBase, physicalFile);
     if (!contained || isAbsolute(contained) || contained === ".." || contained.startsWith(`..${sep}`)) {
@@ -158,18 +166,15 @@ export async function captureSelectedWorkspaceEvidence(
 
 /**
  * ADR-350: read one file a Task owner cited, under the same rules as the report snapshot: a
- * workspace-relative path with no links. Returns undefined when the file is missing, not a
+ * workspace-relative path with only the authorized Output mount. Returns undefined when the file is missing, not a
  * regular file or larger than maxBytes.
  */
-export async function readSelectedWorkspaceFile(root: string, relativePath: string, maxBytes: number): Promise<Uint8Array | undefined> {
-  const parts = relativePath.replaceAll("\\", "/").split("/");
-  if (parts.some(part => !part || part === "." || part === ".." || part.includes(":")) ||
-    relativePath.startsWith("/") || /^[A-Za-z]:/u.test(relativePath)) {
-    throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
-  }
-  const physicalRoot = await realpath(root);
-  let current = root;
-  for (const part of parts) {
+export async function readSelectedWorkspaceFile(root: string, relativePath: string, maxBytes: number,
+  managedOutputRoot?: string): Promise<Uint8Array | undefined> {
+  const { current: base, segments, physicalBase, outputMount } =
+    await selectedLocation(root, await realpath(root), relativePath, managedOutputRoot);
+  let current = base;
+  for (const part of segments) {
     current = join(current, part);
     const stat = await lstat(current).catch((error: unknown) => {
       if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;
@@ -181,17 +186,23 @@ export async function readSelectedWorkspaceFile(root: string, relativePath: stri
   const stat = await lstat(current);
   if (!stat.isFile() || stat.size > maxBytes) return undefined;
   const physicalFile = await realpath(current);
-  const contained = relative(physicalRoot, physicalFile);
+  const contained = relative(physicalBase, physicalFile);
   if (!contained || isAbsolute(contained) || contained === ".." || contained.startsWith(`..${sep}`)) {
     throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
   }
-  const bytes = await readFile(current);
+  // Bound the read itself in case the file grows after the first stat.
+  const bytes = Buffer.alloc(stat.size);
+  let read = 0;
+  if (stat.size) for await (const chunk of createReadStream(current, { end: stat.size - 1 })) {
+    chunk.copy(bytes, read);
+    read += chunk.length;
+  }
   const after = await lstat(current);
-  if (bytes.byteLength !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs ||
-    await realpath(current) !== physicalFile) {
+  if (read !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs ||
+    await realpath(current) !== physicalFile || outputMount !== undefined && await realpath(outputMount) !== physicalBase) {
     throw new Error("TASK_REPORT_FILE_CHANGED_DURING_CAPTURE");
   }
-  return new Uint8Array(bytes);
+  return bytes;
 }
 
 /** Content-addressed, symlink-safe evidence for a service-managed conversation workspace. */

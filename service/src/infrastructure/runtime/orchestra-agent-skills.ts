@@ -73,6 +73,11 @@ async () => (${inspectBrowserView.toString()})({})
 - Set motion to one visible moving selector during normal playback. No observed movement across the
   half-second sample warrants inspection. A tainted canvas, blank WebGL buffer, slow motion or reduced
   motion needs direct frame review. Cite distinct PNGs of the same subject and describe what changed.
+- For visual-interaction and visual-motion use one before/after PNG pair per check from this exact build.
+  Keep the viewport fixed. In details describe the trigger and observed change. Include region=x,y,w,h
+  in actual screenshot pixels from the top left (for example region=120,90,80,45). Choose a tight area
+  covering the affected subject, at most half the frame. Exclude other movement. The service compares
+  those pixels. You must still verify what caused the change and whether the outcome is correct.
 - Fix in scope. Reopen the changed build, recheck failed states and all views affected by shared edits.
   Keep valid checks for unchanged states. In each required browser check cite up to four PNGs under
   checks[].files and state what you observed. Never put private links in a report.

@@ -234,7 +234,8 @@ export async function verifyContract() {
   });
   await assertContractCase("ADR-232/PM-125: report-only completion omits empty delivery cards and preserves edits and explicit operations", async () => {
     const submissions = [], notifications = [], receipts = new Map();
-    let deliveryFailure, outputFailure, validationFailure;
+    let deliveryFailure, outputFailure, validationFailure, workKind;
+    const designCalls = [];
     let afterDeliveryFailure = () => {};
     let captures = 0, seals = 0, changedPaths = [], git = { operation: "work" };
     const contract = { action: "work", artifactPolicy: "projectOutput" };
@@ -258,7 +259,7 @@ export async function verifyContract() {
         }, undefined, {
           validate: async () => {
             if (validationFailure) throw validationFailure;
-            return { id: "task:1", executionContract: { ...contract, git } };
+            return { id: "task:1", kind: workKind, tenantId: "tenant:local", projectId: "project:1", executionContract: { ...contract, git } };
           },
           submit: async (_packet, update) => { submissions.push(structuredClone(update)); },
         }, { prepareSubmission: async () => { captures++; if (outputFailure) throw new Error(outputFailure); return { revision: "r".repeat(64) }; } }, undefined, {
@@ -272,6 +273,11 @@ export async function verifyContract() {
               throw typeof deliveryFailure === "string" ? new Error(deliveryFailure) : deliveryFailure;
             }
             seals++; return { candidateId: "candidate:1", changedPaths };
+          },
+        }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+          bindAttemptChecks: async (tenant, project, owner, report) => {
+            designCalls.push([tenant, project, owner, report.attemptId]);
+            return { report, gap: "Missing native check evidence." };
           },
         });
       },
@@ -328,6 +334,9 @@ export async function verifyContract() {
       const incomplete = await send({ checks: [{ name: "required acceptance", outcome: "failed", details: "Not finished.", required: true }] });
       assert.equal(incomplete.statusCode, 202, incomplete.body);
       assert.equal(incomplete.json().outcome, "needsWork");
+      assert.equal(incomplete.json().reasonCode, "TASK_CHECKS_INCOMPLETE");
+      assert.match(incomplete.json().guidance, /same Task.*resubmit/u);
+      assert.match(incomplete.json().guidance, /Required checks to repair/u);
       assert.equal(seals, sealCount, "report-only cannot bypass required checks");
       assert.equal(captures, 5);
       for (const override of [{ reportOnly: "yes" }, { kind: "question" }]) {
@@ -484,6 +493,16 @@ export async function verifyContract() {
       assert.match(directoryRepair.json().guidance, /output\/evidence is a directory/u);
       assert.match(directoryRepair.json().guidance, /without changing or recommitting source/u);
       deliveryFailure = undefined;
+      assert.deepEqual(designCalls, []);
+      workKind = "design";
+      contract.artifactPolicy = "projectOutput";
+      contract.action = "work";
+      changedPaths = [];
+      const beforeDesign = submissions.length;
+      const native = await send({ reportOnly: true });
+      assert.equal(native.json().outcome, "needsWork", native.body);
+      assert.deepEqual(designCalls, [["tenant:local", "project:1", packet.agentId, packet.attemptId]]);
+      assert.equal(submissions.length, beforeDesign);
     } finally { await server.close(); }
   });
   await assertContractCase("NFR-SUP-001/PM-125: Manager and consultant trace reads are scoped, bounded and revoked after I/O", async () => {
@@ -845,7 +864,7 @@ export async function verifyContract() {
       const accepted = await send(input);
       assert.equal(accepted.statusCode, 202, accepted.body);
       assert.deepEqual(submissions[0].workReport.checks.map(({ kind }) => kind), ["browser", "browser", undefined, "fileInputs"]);
-      assert.deepEqual(kept, [{ projectId: "project:1", workspaceRoot: "C:\\bound", files: [
+      assert.deepEqual(kept, [{ projectId: "project:1", attemptId: "attempt:1", workspaceRoot: "C:\\bound", files: [
         { path: ".playwright-mcp/start.png", sha256: "1".repeat(64) }, { path: ".playwright-mcp/menu.png", sha256: "2".repeat(64) },
       ] }], "each cited image once, from the bound workspace");
       assert.deepEqual(screenshotRecords().map(({ code, outcome, counters, workItemId }) => ({ code, outcome, counters, workItemId })), [

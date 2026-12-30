@@ -82,6 +82,49 @@ export async function verifyContract() {
     assert.deepEqual(taskProjectDesignContext({ ...task, ...explicit }, await snapshot(), ["Build Designs/store"]), {});
   });
 
+  await assertContractCase("A native design check is bound only to the current saved screens by this attempt", async () => {
+    const { service } = fixture();
+    const writer = { ...agent, actor: { kind: "agent", id: "designer.sub-1a2b", agentAttemptId: "attempt:sub" }, subagent: true };
+    const save = (revision, doc = designs.checkout(), authority = writer) => service.save({ name: "checkout", expectedRevision: revision,
+      document: document(doc), idempotencyKey: "save-native-" + revision }, authority);
+    const details = "Designs/checkout revision 1: cart, pay and done screens show totals and receipt.";
+    const check = { name: "Saved design and interaction specification", outcome: "passed", required: true,
+      files: [], referenceId: "owner-check:one", details };
+    const report = { source: "taskOwner", taskId: "task:design", attemptId: writer.actor.agentAttemptId, files: [], checks: [check] };
+    const bind = (input = report, project = writer.projectId, id = writer.actor.id) =>
+      service.bindAttemptChecks(writer.tenantId, project, id, input);
+    assert.match((await bind()).gap, /Native design evidence/u);
+    await save(0);
+    const unrelated = { ...report, attemptId: "attempt:later", checks: [{ ...check, details: "A separate planning discussion." }] };
+    assert.deepEqual(await bind(unrelated), { report: unrelated });
+    const result = await bind();
+    assert.equal(result.gap, undefined);
+    const proof = result.report.checks[0].referenceId;
+    assert.match(proof, /^design:v1:checkout:1:[a-f0-9]{64}$/u);
+    assert.deepEqual(await bind(), result);
+    assert.equal(report.checks[0].referenceId, "owner-check:one");
+    assert.notEqual((await bind({ ...report, taskId: "task:other" })).report.checks[0].referenceId, proof);
+    assert.notEqual((await bind({ ...report, checks: [{ ...check, details: details + " Inspected." }] })).report.checks[0].referenceId, proof);
+    for (const pending of [bind(report, "project-2"), bind(report, writer.projectId, "other"),
+      bind({ ...report, checks: [{ ...check, name: "visual-motion" }] }),
+      bind({ ...report, reportOnly: true, checks: [check, { ...check, name: "Tool availability" }] }),
+      bind({ ...report, reportOnly: true, checks: [check, { ...check, kind: "browser" }] }),
+      bind({ ...report, checks: [{ ...check, name: "creative-3d" }] }),
+      bind({ ...report, attemptId: "attempt:other" }), bind({ ...report, checks: [{ ...check, kind: "browser" }] }),
+      bind({ ...report, checks: [{ ...check, details: "Designs/checkout revision 1: unknown" }] }),
+      bind({ ...report, checks: [check, { ...check, details: "Looks good." }] })]) {
+      assert.match((await pending).gap, /same Task/u);
+    }
+    const withFile = { ...report, files: [{ path: "design.md" }] };
+    assert.equal((await bind(withFile)).report, withFile);
+    await save(1);
+    assert.match((await bind()).gap, /Native design evidence/u);
+    await save(2, designs.checkout({ screens: [{ id: "cart", title: "Cart", content: [] }] }));
+    assert.match((await bind({ ...report, checks: [{ ...check, details: "Designs/checkout revision 3 cart" }] })).gap, /Native design evidence/u);
+    await save(3, designs.checkout(), human);
+    assert.match((await bind({ ...report, checks: [{ ...check, details: "Designs/checkout revision 4 cart" }] })).gap, /Native design evidence/u);
+  });
+
   await assertContractCase("ADR-389/UI-175: a screen written alone merges again when another save lands between its read and its append, and a subagent's save names it", async () => {
     const { service, events } = fixture();
     await service.save({ name: "checkout", expectedRevision: 0, document: document(designs.checkout()), idempotencyKey: "save-1" }, agent);

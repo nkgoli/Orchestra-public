@@ -22,6 +22,48 @@ const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]
 
 /** Verify sealing never selects output, submissions remain addressable and recovery preserves prior bytes. */
 export async function verifyContract() {
+  await assertContractCase("A private continuation starts from cited files only and rechecks the source on submission", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-handoff-"));
+    let selected, dependency;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      selectedOutputRevision: async () => selected, dependencyOutput: async () => dependency });
+    try {
+      const first = await pool.allocate(input("producer"));
+      const dir = join(first.path, "output");
+      await mkdir(join(dir, "pond"));
+      await writeFile(join(dir, "pond", "index.html"), "working pond");
+      await writeFile(join(dir, "fish.blend"), "editable model");
+      await writeFile(join(dir, "sibling.png"), "another Task");
+      const seal = await pool.sealOutput(first.assignment.attemptId);
+      const digest = content => "sha256:" + createHash("sha256").update(content).digest("hex");
+      const files = [{ path: "pond/index.html", digest: digest("working pond") },
+        { path: "fish.blend", digest: digest("editable model") }];
+      const source = { revision: seal.revision, files, workItemId: first.workItemId, submissionId: "submission:one" };
+      const allocate = id => pool.allocate({ ...input(id), artifactPolicy: "projectOutput" });
+      dependency = { ...source, files: [{ path: "fish.blend", digest: digest("different") }] };
+      await assert.rejects(allocate("mismatch"), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      dependency = source;
+      const next = await allocate("next");
+      assert.equal(next.outputBaseRevision, seal.revision);
+      assert.equal(await pool.currentOutputRoot(), undefined);
+      const out = join(next.path, "output");
+      assert.deepEqual((await readdir(out)).sort(), ["fish.blend", "pond"]);
+      assert.equal(await readFile(join(out, "pond", "index.html"), "utf8"), "working pond");
+      await writeFile(join(out, "fish.blend"), "new model");
+      assert.equal(await readFile(join(seal.path, "fish.blend"), "utf8"), "editable model");
+      dependency = undefined;
+      await assert.rejects(pool.sealOutput(next.assignment.attemptId), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      dependency = { ...source, submissionId: "submission:two" };
+      await assert.rejects(pool.prepareExecution(next, async () => {}), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      dependency = source;
+      const finished = await pool.sealOutput(next.assignment.attemptId);
+      assert.notEqual(finished.revision, seal.revision);
+      selected = finished.revision;
+      const chosen = await allocate("selected");
+      assert.equal(await readFile(join(chosen.path, "output", "fish.blend"), "utf8"), "new model");
+      assert.equal(chosen.inheritedOutput, undefined);
+    } finally { await pool.removeAll(); }
+  });
   await assertContractCase("PM-122/UI-159: verify large historical Output seals without a writable workspace capture", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-saved-output-"));
     try {
@@ -180,6 +222,50 @@ export async function verifyContract() {
       assert.notEqual(successor.revision, seal.revision);
       assert.equal(await readFile(join(seal.path, "books.csv"), "utf8"), "title,author\nA,B\n");
     } finally { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await pool.removeAll(); }
+  });
+
+  await assertContractCase("PM-125/UI-159: mixed reported files and staged Output keep directory order after recovery", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-prefix-"));
+    const options = { executionRoot: root, now: () => NOW };
+    const pool = new LocalCodingAgentWorkspacePool(options);
+    try {
+      const lease = await pool.allocate(input("fonts"));
+      const { projectId, workItemId, assignment } = lease;
+      const record = structuredClone({ projectId, workItemId, assignment, workspace: lease });
+      await mkdir(join(lease.path, "output", "fonts"));
+      await writeFile(join(lease.path, "output", "fonts", "body.woff2"), "font bytes");
+      await writeFile(join(lease.path, "output", "index.html"), '<link rel="stylesheet" href="fonts.css">');
+      // A separate workspace file must join the staged tree. Flat path sorting puts
+      // fonts.css before fonts/body.woff2, but the directory walk visits fonts first.
+      const css = "@font-face { src: url(fonts/body.woff2) }";
+      await writeFile(join(lease.path, "fonts.css"), css);
+      const reportedFiles = [
+        { path: "fonts.css", digest: "sha256:" + createHash("sha256").update(css).digest("hex") },
+        { path: "output/fonts/body.woff2", digest: "sha256:" + createHash("sha256").update("font bytes").digest("hex") },
+      ];
+      // A workspace copy cannot fill a missing Output citation, even when the bytes match.
+      await assert.rejects(pool.sealOutput(assignment.attemptId, {
+        reportedFiles: [...reportedFiles, { ...reportedFiles[0], path: "output/fonts.css" }],
+      }), /PROJECT_OUTPUT_REPORTED_FILE_INVALID/u);
+      // A later write by a background build must not acquire an earlier check's receipt.
+      const font = join(lease.path, "output", "fonts", "body.woff2");
+      await writeFile(font, "newer font");
+      await assert.rejects(pool.sealOutput(assignment.attemptId, { reportedFiles }), /PROJECT_OUTPUT_REPORTED_FILE_CHANGED/u);
+      await rm(font);
+      await assert.rejects(pool.sealOutput(assignment.attemptId, { reportedFiles }), /PROJECT_OUTPUT_REPORTED_FILE_INVALID/u);
+      await writeFile(font, "font bytes");
+      const sealed = await pool.sealOutput(assignment.attemptId, { reportedFiles });
+      const files = ["fonts/body.woff2", "fonts.css", "index.html"];
+      assert.deepEqual((await pool.submittedOutput(sealed.revision)).files, files);
+      const restarted = new LocalCodingAgentWorkspacePool(options);
+      await restarted.restoreRecoveryLease(record);
+      const recovered = await restarted.sealOutput(assignment.attemptId, { reportedFiles });
+      assert.equal(recovered.revision, sealed.revision);
+      assert.deepEqual(await restarted.recordedOutput(sealed.revision), { revision: sealed.revision, files });
+      assert.deepEqual((await restarted.submittedOutput(recovered.revision, "snapshot")).files, files);
+      assert.equal(await readFile(join(recovered.path, "fonts.css"), "utf8"), css);
+      assert.equal(await readFile(join(recovered.path, "fonts", "body.woff2"), "utf8"), "font bytes");
+    } finally { await pool.removeAll(); }
   });
 
   await assertContractCase("ADR-173: legacy selection remains unchanged; altered sealed bytes are refused", async () => {

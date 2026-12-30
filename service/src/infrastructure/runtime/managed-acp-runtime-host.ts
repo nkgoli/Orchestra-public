@@ -611,6 +611,9 @@ export class ManagedAcpRuntimeHostSupervisor {
         : this.#options.executionBinding !== undefined && supervision !== undefined
           ? await ReconnectableAcpRuntimeHostClient.connect({ ...clientOptions,
               binding: this.#options.executionBinding,
+              onPermissionPending: () => {
+                if (permissionBinding && client) permissionDirectory?.permissionPending(permissionBinding, client);
+              },
               onTurnTiming: timing => diagnostics?.record({ ...this.#options.diagnosticCoordinates,
                 severity: "info", code: "ACP_TURN_TIMING", subsystem: "runtime", stage: "turnTiming", ...timing })
                 .then(() => undefined),

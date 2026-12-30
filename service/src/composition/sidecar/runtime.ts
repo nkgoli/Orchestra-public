@@ -27,7 +27,7 @@ import { ProjectDesignService, hasProjectDesignDocument, projectDesignEditReply,
 import { ProjectDesignError, latestProjectDesigns, parseProjectDesignDocument, parseProjectDesignName, projectDesignHasFocus, projectDesignImageAddress,
   projectDesignTemplateDocument, projectDesignWarnings, type ProjectDesignState } from "../../domain/index.js";
 import { registerArtifactReviewRoutes, registerProjectArtifactRoutes, registerProjectDesignRoutes } from "../../transport/index.js";
-import { VerifiedGameBuilds, ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
+import { dependencyOutput, VerifiedGameBuilds, ArtifactReviewService, availableReviewAssets, pendingAssetCount, planNeedsAssetReview, readArtifactReviews, REVIEW_AGGREGATE, reviewedAssetInput, reviewFailure } from "../../application/index.js";
 import { ONE_SHOT_IDLE_PREFIX, oneShotIdleSource } from "../../application/index.js";
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
@@ -948,6 +948,7 @@ export interface StartSidecarOptions {
   readonly workExecutorFactory?: (
     context: {
       readonly selectedOutputRevision: (projectId: string) => Promise<string | undefined>;
+      readonly dependencyOutput: (projectId: string, workItemId: string) => Promise<import("../../ports/index.js").DependencyOutput | undefined>;
       readonly projectGit?: ProjectGitWorkspacePort;
       readonly validateGitContract?: (projectId: string, git: import("../../domain/index.js").TaskGitContract) => Promise<void>;
       readonly agentBridge: AgentBridgeProvisioningPort;
@@ -1101,6 +1102,8 @@ export interface StartSidecarOptions {
   readonly afterRequirementAcceptanceCommit?: () => void;
   /** Start owned runtime maintenance only after this instance holds its lease and publishes its listener. */
   readonly onListenerReady?: () => void;
+  /** After the listener and execution producers close, retire idle runtimes before releasing this root. */
+  readonly onRuntimeDrained?: () => Promise<void>;
   /** Native maintenance closes the complete process through the entry point. */
   readonly onStopRequested?: () => void;
   readonly nativeCredentialBroker?: {
@@ -2337,6 +2340,22 @@ export async function startSidecar(
     try {
       workRuntime = await options.workExecutorFactory({
         assertExecutionRunning: (projectId, agentId) => executionControl.assertRunning(projectId, agentId),
+        dependencyOutput: async (projectId, workItemId) => {
+          if (!managerJiraCommands || !artifactReviews) return;
+          const tasks = (await readManagerTaskSources(projectId, false)).map(source => source.state);
+          const owner = tasks.find(task => task.id === workItemId);
+          if (!owner?.links.some(link => link.sourceId === workItemId && link.kind === "depends_on" && link.hard)) return;
+          const mode = await readPhaseMode(projectId);
+          if (mode !== "oneShot") return;
+          // A dependency can start on the same wake as the preceding settlement.
+          await syncProjectAssets(projectId);
+          const [reviews, plan, groups] = await Promise.all([
+            readArtifactReviews(events, TENANT_ID, projectId), projectPlanCommands.read(TENANT_ID, projectId),
+            managerJiraCommands.automatedWorkGroups({ tenantId: TENANT_ID, projectId }),
+          ]);
+          return dependencyOutput(projectId, TENANT_ID, workItemId, tasks,
+            { ...availableReviewAssets(reviews, mode, plan), mode }, new Set(groups.flatMap(group => group.manualWorkItemIds)));
+        },
         selectedOutputRevision: async (projectId) => (await readProjectOutputSelection(events, TENANT_ID, projectId))?.revision ?? undefined,
         ...(options.projectGit === undefined || projectWorkspaces === undefined ? {} : {
           projectGit: options.projectGit,
@@ -12798,11 +12817,12 @@ export async function startSidecar(
         // ADR-316: the artifact catalog over the stores that keep each artifact; a report read keeps its memory standing checks. ADR-360 step 4: designs are Design artifacts.
         projectArtifactCatalog,
         // ADR-350: the screenshots browser checks cite, kept for the phase review.
-        new BrowserCheckEvidenceKeeper(projectEvidence, () => limitAmount(limits, "browserScreenshotMegabytes")),
+        new BrowserCheckEvidenceKeeper(projectEvidence, () => limitAmount(limits, "browserScreenshotMegabytes"), workWorkingOutputRoot),
         // ADR-354: a research Task's owner records its journal steps and reads its run live.
         researchRuns.bridge,
         // ADR-360: agents read the project's designs as the Agent's tools shape them, each with its outline in words.
         {
+          bindAttemptChecks: projectDesigns.bindAttemptChecks.bind(projectDesigns),
           list: async (_tenantId, projectId) => (await projectDesigns.list(TENANT_ID, projectId)).filter(hasProjectDesignDocument).map(projectDesignSummary),
           read: async (_tenantId, projectId, name, revision, screen) => {
             const state = await projectDesigns.read(TENANT_ID, projectId, name, revision);
@@ -13185,6 +13205,7 @@ export async function startSidecar(
         await options.mcpOAuth?.close();
         await options.managedMcp?.close();
         await server.close();
+        await options.onRuntimeDrained?.();
         usageTelemetry.close();
         projections.close();
         events.close();

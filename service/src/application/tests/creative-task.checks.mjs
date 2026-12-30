@@ -100,6 +100,34 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("PM-125: silent 2D games keep browser checks without demanding excluded media", () => {
+    const task = { ...assignment("Build a playable browser game with motion. Silent inline SVG. No remote assets, 3D or music."),
+      scope: { workKind: "implementation" } };
+    const page = "output/index.html", before = "walk.png", after = "jump.png";
+    const sizes = { [before]: size(720, 480), [after]: size(720, 480) };
+    const checks = [
+      visual("layout", [page, before], "The path and tips fit the screen."),
+      visual("interaction", [page, before, after], "Tapping Jump lifts the dog. region=40,30,90,100"),
+      visual("motion", [page, before, after], "The dog rises above the path. region=40,30,90,100"),
+    ];
+    const guidance = creativeTaskGuidance(task, ["The project also has 3D animals and music."]).join("\n");
+    assert.doesNotMatch(guidance, /creative-(?:3d|audio|integration)|scene_preview|audio_preview/u);
+    assert.match(guidance, /visual-motion/u);
+    assert.equal(review(task, [page], checks, sizes), undefined);
+    assert.match(review(task, [page], checks.slice(0, 2), sizes), /visual-motion/u);
+    const actual = review(task, [page, "output/rain.wav", "output/dog.glb"], checks, sizes);
+    assert.match(actual, /creative-3d/u);
+    assert.match(actual, /creative-audio/u);
+    const base = assignment("Refine the game.");
+    const exclusion = taskCreativeContext(base, [], "Use inline SVG. No online assets, 3D or audio.");
+    assert.deepEqual(exclusion.creativeKinds, []);
+    const changed = { ...task, ...taskCreativeContext(task, [], "Add dog sounds. Use Blender to model a separate toy.") };
+    for (const key of ["creative-3d", "creative-audio", "creative-tools"]) {
+      assert.ok(creativeTaskGuidance(changed).join("\n").includes(key));
+      assert.ok(review(changed, [page], checks, sizes).includes(key));
+    }
+  });
+
   await assertContractCase("a pond design handoff carries model requirements without demanding final production", () => {
     const brief = ["Use Blender for the fish. Use Three.js for the pond."];
     const task = assignment("Design pond and fish workflow", brief, {
@@ -188,8 +216,80 @@ export async function verifyContract() {
     assert.match(review(task, files, observations), /visual-layout/u);
     const png = ".playwright-mcp/turtle.png";
     assert.equal(review(task, files, [...observations,
-      visual("layout", [png], "The turtle fits in view."), visual("interaction", [png], "Orbiting moved the camera around the turtle.")],
-      { [png]: size(1280, 720) }), undefined);
+      visual("layout", [...files, png], "The turtle fits in view."), visual("interaction", [...files, png, "after.png"], "Orbiting moved the camera around the turtle. region=50,80,220,300")],
+      { [png]: size(1280, 720), "after.png": size(1280, 720) }), undefined);
+  });
+
+  await assertContractCase("PM-125: classify the assigned browser product across its objective, acceptance and evidence fields", () => {
+    const packet = (workKind, outcome, acceptance, evidence, artifactPolicy = "workspaceChanges") => ({
+      ...assignment(outcome, [], { artifactPolicy, acceptanceCriteria: [acceptance], evidenceRequirements: [evidence] }),
+      scope: { workKind },
+    });
+    const dog = packet("implementation", "Implement walking through a meadow. Inspect the preview.",
+      "Deliver the responsive gameplay build at output/index.html with tap input.", "Check movement in a desktop browser.", "projectOutput");
+    const pond = packet("implementation", "Implement a feeding pond with existing assets.",
+      "Private playable preview. Repeated taps lead to swimming fish.", "Verify the delivered Three.js runtime and take screenshots.");
+    const aquarium = packet("implementation", "Finish the aquarium.",
+      "An interactive viewer shows motion.", "Test the desktop build with keyboard in Chromium.");
+    const quiz = packet("implementation", "Build a study quiz with selection feedback.",
+      "Show the final score.", "Verify clicks and keyboard navigation in the browser.");
+    const drawn = packet("implementation", "Build a self-contained static browser game with index.html. Original SVG/Canvas/code-drawn assets only: puppy, treats and park.",
+      "Puppy follows taps and collects three treats.", "Check browser movement, replay and keyboard controls.", "projectOutput");
+    for (const task of [dog, pond, aquarium, quiz, drawn]) {
+      const initial = creativeTaskGuidance(task).join("\n");
+      const repair = review(task, ["output/index.html"], []);
+      for (const text of [initial, repair]) {
+        assert.match(text, /visual-layout/u);
+        assert.match(text, /visual-interaction/u);
+        assert.match(text, /exact submitted path/u);
+        if (task === quiz) assert.doesNotMatch(text, /visual-motion/u);
+        else assert.match(text, /visual-motion/u);
+      }
+    }
+    for (const task of [
+      packet("implementation", "Build browser game assets only.",
+        "Draw a puppy and treats.", "Check the drawings."),
+      packet("implementation", "Assets only. The next Task will build the browser game.",
+        "Provide an original illustration.", "Verify its size."),
+      packet("implementation", "Deliver 3D models in Blender for later game integration.",
+        "Fish motion in the Three.js scene.", "Provide a screenshot from the exported viewer.", "projectOutput"),
+      packet("implementation", "Create an audio loop for an interactive browser game.",
+        "Music loops during gameplay.", "Verify the sound effect in an audio editor."),
+      packet("implementation", "Build a unit test for a browser quiz.",
+        "Cover answer selection.", "Verify the test locally."),
+      packet("test", "Create keyboard and click tests.", "Exercise quiz scores.", "Check the web build."),
+    ]) assert.doesNotMatch(creativeTaskGuidance(task).join("\n"), /visual-(?:motion|interaction|layout)/u);
+    for (const policy of ["workspaceChanges", "projectOutput"]) {
+      const design = packet("design", "Create the saved screens for a quiz and pond.",
+        "Designs show keyboard input, game motion and 3D fish.", "Record the screenshot of the mockup.", policy);
+      assert.match(creativeTaskGuidance(design).join("\n"), /DESIGN HANDOFF/u);
+      assert.equal(review(design, [], []), undefined);
+      const notes = ["output/design-notes.md"];
+      assert.match(review(design, notes, []), /handoff evidence/u);
+      assert.equal(review(design, notes, [check("design", notes, "Inspected screen 2 of revision 4.")]), undefined);
+    }
+    const mixed = packet("design", "Design and implement a browser game.", "Deliver a playable experience.", "Verify the controls.");
+    assert.match(creativeTaskGuidance(mixed).join("\n"), /visual-interaction/u);
+  });
+
+  await assertContractCase("PM-125: visual checks cite the submitted page together with the tested frames", () => {
+    const page = "output/index.html", before = "before.png", after = "after.png";
+    const sizes = { [before]: size(1280, 720), [after]: size(1280, 720) };
+    const evidence = [
+      visual("layout", [before, page], "The scoreboard fits the full screen."),
+      visual("interaction", [page, before, "game.js", after], "Pressing Start opens the game board. region=1,5,43,62"),
+    ];
+    for (const artifactPolicy of ["workspaceChanges", "projectOutput"]) {
+      const task = assignment("Build a browser game.", [], { artifactPolicy });
+      assert.equal(review(task, [page], evidence, sizes), undefined);
+      for (const other of [[], ["other.html"]]) {
+        const wrong = { ...evidence[1], files: [before, ...other, after] };
+        const correction = review(task, [page], [evidence[0], wrong], sizes);
+        assert.match(correction, /visual-interaction/u);
+        assert.doesNotMatch(correction, /visual-layout/u);
+        assert.match(correction, /exact submitted path/u);
+      }
+    }
   });
 
   await assertContractCase("PM-125: browser builds repair only failed viewpoints, comparisons, controls or motion on the same Task", () => {
@@ -199,8 +299,8 @@ export async function verifyContract() {
     const checks = [
       visual("layout", [desktop, phone], "At 1280 and 390 the controls fit and images loaded."),
       visual("reference", [desktop], "Feed screen of Designs/app r2. Matched hierarchy and corrected label spacing."),
-      visual("interaction", [phone], "Tap opens the drawer and focuses its title."),
-      visual("motion", [desktop, next], "The button changes position as the drawer opens."),
+      visual("interaction", [desktop, next], "Tap opens the drawer and focuses its title. region=15,20,160,80, then it stays open."),
+      visual("motion", [desktop, next], "The button changes position as the drawer opens. region=25,40,88,55"),
     ];
     const prompt = creativeTaskGuidance(task).join("\n");
     assert.match(prompt, /orchestra-browser/u);
@@ -211,6 +311,18 @@ export async function verifyContract() {
       assert.equal(checks.filter(item => correction.includes(item.name)).length, 1);
     }
     assert.equal(review(task, [], checks, sizes), undefined);
+    for (const change of [
+      { files: [desktop] }, { files: [desktop, phone] },
+      { details: "Clicked and saw a new state." }, { details: "region=1,2,44,44" },
+      { details: "Clicked into a new state. region=1279,9,90,30" },
+      { details: "Clicked into a new state. region=0,0,1280,720" },
+      { details: "Clicked into a new state. region=0,0,80,90,10" },
+      { details: "Clicked into a new state. region=0,0,80,90.5" },
+    ]) {
+      const correction = review(task, [], checks.map(row => row.name === "visual-interaction" ? { ...row, ...change } : row), sizes);
+      assert.match(correction, /visual-interaction.*region=/u);
+      assert.doesNotMatch(correction, /visual-motion/u);
+    }
     assert.match(review(task, [], checks, { ...sizes, [phone]: size(1280, 850) }), /visual-layout/u);
     assert.match(review(task, [], checks, { ...sizes, [next]: size(1280, 721) }), /visual-motion/u);
     assert.match(review(task, [], checks, { ...sizes, [next]: { ...sizes[next], digest: "sha256:" + digest(desktop) } }), /visual-motion/u);
@@ -218,8 +330,11 @@ export async function verifyContract() {
     assert.match(review(task, [], checks, { ...sizes, [next]: {} }), /visual-motion/u);
     for (const change of [{ kind: undefined }, { outcome: "failed" }, { required: false }, { details: "OK" }, { files: [] }])
       assert.match(review(task, [], [{ ...checks[0], ...change }, ...checks.slice(1)], sizes), /visual-layout/u);
-    for (const text of ["Create an icon for a website", "Build a website design handoff. Planning only.", "Fix web page. No browser."])
+    for (const text of ["Create an audio loop for a browser game", "Build a unit test for a browser quiz",
+      "Create an icon for a website", "Build a website design handoff. Planning only.", "Fix web page. No browser."])
       assert.doesNotMatch(creativeTaskGuidance(assignment(text)).join("\n"), /visual-layout/u);
+    assert.match(creativeTaskGuidance(assignment("Create an audio loop for a browser game and build the browser game.")).join("\n"), /visual-interaction/u);
+    assert.match(creativeTaskGuidance(assignment("Build a unit test for a browser quiz and playtest it.")).join("\n"), /visual-layout/u);
     assert.doesNotMatch(creativeTaskGuidance(assignment("Build a web app. Desktop only.")).join("\n"), /narrow/u);
     assert.doesNotMatch(creativeTaskGuidance(assignment("Draw a poster"), ["Build the whole website."]).join("\n"), /visual-layout/u);
     assert.match(review(assignment("Build a responsive web page"), [], [checks[0]], sizes), /Screenshots alone/u);

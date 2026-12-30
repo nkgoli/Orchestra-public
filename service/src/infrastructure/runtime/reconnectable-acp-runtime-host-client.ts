@@ -33,12 +33,16 @@ export interface RuntimeDescriptor {
   readonly baseUrl: string;
   readonly token: string;
   readonly stopped?: boolean;
+  /** Last finished execution of this binding, retained across a verified stop to prevent accidental replay. */
+  readonly retiredRequestDigest?: string;
   readonly pid?: number;
   /** Exact former owned workspace, retained until its provider record has loaded in the new folder. */
   readonly previousCwd?: string;
 }
 
 export interface ReconnectableAcpRuntimeHostClientOptions extends StdioAcpRuntimeHostClientOptions {
+  /** Hint to re-read this host's live requests. No permission data or authority crosses the hint. */
+  readonly onPermissionPending?: () => void;
   readonly onTurnTiming?: TurnTimingCallback;
   readonly binding: AgentTaskBinding;
   readonly serviceDirectory: string;
@@ -85,7 +89,8 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     private readonly nativeStopTimeoutMs: number,
     private readonly unknownOutcomes: number,
     private readonly isProcessAlive: (pid: number) => boolean = processAlive,
-    onDiagnostic?: McpCallTraceCallback, private readonly onTurnTiming?: TurnTimingCallback) {
+    onDiagnostic?: McpCallTraceCallback, private readonly onTurnTiming?: TurnTimingCallback,
+    private readonly onPermissionPending?: () => void) {
     this.#descriptor = descriptor;
     this.#lease = lease;
     this.#descriptorPath = descriptorPath;
@@ -117,7 +122,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
 
   /** Match execution/configuration identity, serialize first launch and rotate bridge credentials under a fresh controller lease. */
   static async #connect(options: ReconnectableAcpRuntimeHostClientOptions, recoverDeadHost: boolean, relocatedCwd?: string,
-    unknownOutcomes = 0): Promise<ReconnectableAcpRuntimeHostClient> {
+    unknownOutcomes = 0, requiredStop?: RuntimeDescriptor): Promise<ReconnectableAcpRuntimeHostClient> {
     const fetchImpl = options.fetchImpl ?? fetch;
     const providerKind = selectedOpenCodeProvider(options.environment, options.agent);
     const environment = {
@@ -165,6 +170,10 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     }
     const descriptorPath = join(options.serviceDirectory, "connection.json");
     let descriptor = await readDescriptor(descriptorPath);
+    // Recheck at the point of use. A successor may have replaced the marker after the final poll.
+    if (requiredStop && (!descriptor || digest(descriptor) !== digest(requiredStop))) {
+      throw failure("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
+    }
     const retainedDescriptor = descriptor;
     // The retained hint only requires loading existing history in the current cwd.
     // It never authorizes a changed execution digest or an old workspace attach.
@@ -227,7 +236,9 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
         const bootstrap = await open(bootstrapPath, "wx", 0o600);
         try {
           await bootstrap.writeFile(JSON.stringify({
-            instanceId, token: randomUUID(), descriptorPath, configurationDigest, binding: options.binding,
+            instanceId, token: randomUUID(), launcherPid: process.pid, descriptorPath, configurationDigest, binding: options.binding,
+            ...(retainedDescriptor?.stopped && retainedDescriptor.retiredRequestDigest !== undefined
+              ? { retiredRequestDigest: retainedDescriptor.retiredRequestDigest } : {}),
             executionConfigurationDigest,
             ...(options.runtimeReleaseDigest === undefined ? {} : { runtimeReleaseDigest: options.runtimeReleaseDigest }),
             ...(installedRuntimeDigest === undefined ? {} : { installedRuntimeDigest }),
@@ -263,50 +274,62 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     const bridgeUrl = options.environment["ORCHESTRA_AGENT_BRIDGE_URL"];
     const bridgeToken = options.environment["ORCHESTRA_AGENT_BRIDGE_TOKEN"];
     let response: Response;
+    let result: Record<string, unknown>;
     try {
       response = await fetchImpl(new URL("/runtime/v1/attach", descriptor.baseUrl), {
         method: "POST", headers: { Authorization: `Bearer ${descriptor.token}`, "Content-Type": "application/json",
           ...(options.onDiagnostic === undefined ? {} : { [MCP_TRACE_CURSOR_HEADER]: "0" }) },
-        body: JSON.stringify({ controllerId: randomUUID(), binding: options.binding,
+        body: JSON.stringify({ controllerId: randomUUID(), controllerPid: process.pid, binding: options.binding,
           configurationDigest: identity.runtimeUpgrade ? descriptor.configurationDigest : configurationDigest,
           ...(providerKind === undefined ? {} : { provider: { kind: providerKind,
             baseUrl: options.environment[`ORCHESTRA_${providerKind.toUpperCase()}_BASE_URL`], token: options.environment[`ORCHESTRA_${providerKind.toUpperCase()}_ROUTE_TOKEN`] } }),
           ...(bridgeUrl === undefined || bridgeToken === undefined ? {} : { bridge: { baseUrl: bridgeUrl, token: bridgeToken } }) }),
         signal: AbortSignal.timeout(10_000), redirect: "error",
       });
+      result = await responseBody(response, undefined, true);
     } catch (error) {
+      if (error instanceof AcpRuntimeHostClientError) throw error;
+      const cause = error instanceof Error ? error.cause : undefined;
+      const code = isRecord(cause) ? cause["code"] : undefined;
+      // A retiring host closes sockets before publishing its native stop marker. A dropped
+      // attach (including a partial response) is never permission to retransmit a command.
+      if (recoverDeadHost && descriptor === retainedDescriptor &&
+          (code === "ECONNRESET" || code === "UND_ERR_SOCKET" || error instanceof EventStreamTransportError)) {
+        const proof = await retirementProof(descriptorPath, descriptor, nativeStopTimeoutMs, fetchImpl);
+        if (proof) return this.#connect(options, false, previousCwd, unknownOutcomes, proof);
+      }
       // A crash cannot write the ordinary stopped marker. Only replace a retained
       // host when its port refuses connections AND its process is provably gone.
       // Timeouts, live/reused PIDs and uncertain effects retain their real fences.
       const pid = descriptor.pid;
-      const cause = error instanceof Error ? error.cause : undefined;
       if (!recoverDeadHost || descriptor !== retainedDescriptor ||
-          !isRecord(cause) || cause["code"] !== "ECONNREFUSED" ||
+          code !== "ECONNREFUSED" ||
           !Number.isSafeInteger(pid) || pid! < 1 ||
           (options.isProcessAlive ?? processAlive)(pid!)) {
         throw failure("ACP_RUNTIME_RECONNECT_UNAVAILABLE");
       }
-      unknownOutcomes += await quiesceAndReport(options);
       const current = await readDescriptor(descriptorPath);
+      // The listener can disappear before this check reads a verified retirement.
+      // Preserve its replay fence through the normal stopped-host handoff.
+      if (current?.instanceId === descriptor.instanceId && current?.stopped === true) {
+        return this.#connect(options, false, previousCwd, unknownOutcomes, current);
+      }
+      unknownOutcomes += await quiesceAndReport(options);
       const currentIdentity = current === undefined ? undefined : descriptorIdentity(current, options.binding,
         executionConfigurationDigest, options.runtimeReleaseDigest, configurationDigest, installedRuntimeDigest);
       if (current?.instanceId !== descriptor.instanceId || currentIdentity === undefined ||
           !currentIdentity.executionMatches || (!currentIdentity.runtimeUpgrade && !currentIdentity.configurationMatches)) {
         throw failure("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
       }
+      const afterStop = await readDescriptor(descriptorPath);
+      if (!afterStop || digest(afterStop) !== digest(current)) throw failure("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
       await rename(options.serviceDirectory, `${options.serviceDirectory}-archive-${randomUUID()}`);
       return this.#connect(options, false, previousCwd, unknownOutcomes);
     }
-    const result = await responseBody(response);
     if (!response.ok) {
-      // Startup retirement may win the race with this exact project's attach.
-      // Reconnect only after the old host publishes native stop proof.
       if (recoverDeadHost && responseReason(result) === "ACP_RUNTIME_HOST_CLOSED") {
-        for (let poll = 0; poll < Math.ceil(nativeStopTimeoutMs / 100); poll += 1) {
-          if ((await readDescriptor(descriptorPath))?.stopped === true) return this.#connect(options, false, previousCwd, unknownOutcomes);
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
-        if ((await readDescriptor(descriptorPath))?.stopped === true) return this.#connect(options, false, previousCwd, unknownOutcomes);
+        const proof = await retirementProof(descriptorPath, descriptor, nativeStopTimeoutMs);
+        if (proof) return this.#connect(options, false, previousCwd, unknownOutcomes, proof);
       }
       throw failure(responseReason(result));
     }
@@ -314,7 +337,7 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
     const status = result["status"];
     const client = new ReconnectableAcpRuntimeHostClient(descriptor, descriptorPath, result["lease"], fetchImpl,
       isRecord(status) && Number.isSafeInteger(status["sequence"]) ? status["sequence"] as number : 0, startupRequestTimeoutMs, nativeStopTimeoutMs,
-      unknownOutcomes, options.isProcessAlive, options.onDiagnostic, options.onTurnTiming);
+      unknownOutcomes, options.isProcessAlive, options.onDiagnostic, options.onTurnTiming, options.onPermissionPending);
     client.#diagnostics.snapshot(result["diagnostics"]);
     // A finished turn has no active execution; refresh its packaged tools or installed CLI before another turn starts.
     if (identity.runtimeUpgrade && isRecord(status) && ["ready", "finished", "failed"].includes(String(status["state"]))) {
@@ -436,6 +459,11 @@ export class ReconnectableAcpRuntimeHostClient implements AcpRuntimeHostClientPo
               const frame = pending.slice(0, end);
               pending = pending.slice(end + 2);
               if (Buffer.byteLength(frame) > MAX_EVENT_FRAME) throw failure("ACP_RUNTIME_EVENT_FRAME_TOO_LARGE");
+              // Like a heartbeat, a wake-up has no sequence and must never affect execution replay.
+              if (frame === ": permission-pending") {
+                try { this.onPermissionPending?.(); } catch { /* Background discovery is the fallback. */ }
+                continue;
+              }
               const data = frame.split("\n").find(line => line.startsWith("data: "))?.slice(6);
               if (data === undefined) continue;
               const value = JSON.parse(data) as Record<string, unknown>;
@@ -695,6 +723,35 @@ function eventReconnectDelay(signal: AbortSignal, delayMs: number): Promise<void
   });
 }
 
+/** A socket drop alone allows only a brief marker check. A matching host reporting
+ * retirement can take the native stop budget. Only its exact stopped descriptor counts. */
+async function retirementProof(path: string, expected: RuntimeDescriptor, timeoutMs: number,
+  probe?: typeof fetch): Promise<RuntimeDescriptor | undefined> {
+  const stoppedDigest = digest({ ...expected, stopped: true });
+  let polls = Math.ceil(timeoutMs / EVENT_RECONNECT_DELAY_MS);
+  for (let poll = 0; ; poll++) {
+    const current = await readDescriptor(path);
+    if (!current || digest({ ...current, stopped: true }) !== stoppedDigest) {
+      throw failure("ACP_RUNTIME_EXECUTION_BINDING_CHANGED");
+    }
+    if (current.stopped === true) return current;
+    if (poll === 0 && probe) {
+      let retiring = false;
+      try {
+        const response = await probe(new URL("/runtime/v1/status", expected.baseUrl), {
+          headers: { Authorization: `Bearer ${expected.token}` }, redirect: "error", signal: AbortSignal.timeout(500),
+        });
+        const status = await responseBody(response);
+        retiring = response.ok && status["schemaVersion"] === VERSION && status["retiring"] === true &&
+          digest(status["binding"]) === digest(expected.binding);
+      } catch { /* The listener may have closed just before the stopped marker was written. */ }
+      if (!retiring) polls = Math.min(polls, 2);
+    }
+    if (poll >= polls) return undefined;
+    await new Promise(resolve => setTimeout(resolve, EVENT_RECONNECT_DELAY_MS));
+  }
+}
+
 /** Read only a bounded regular descriptor with a loopback endpoint and valid token/digest; only absence permits first launch. */
 export async function readDescriptor(path: string): Promise<RuntimeDescriptor | undefined> {
   try {
@@ -708,6 +765,7 @@ export async function readDescriptor(path: string): Promise<RuntimeDescriptor | 
         value.executionConfigurationDigest !== undefined && !/^[a-f0-9]{64}$/u.test(value.executionConfigurationDigest) ||
         value.runtimeReleaseDigest !== undefined && !/^[a-f0-9]{64}$/u.test(value.runtimeReleaseDigest) ||
         value.installedRuntimeDigest !== undefined && !/^[a-f0-9]{64}$/u.test(value.installedRuntimeDigest) ||
+        value.retiredRequestDigest !== undefined && (typeof value.retiredRequestDigest !== "string" || !/^[a-f0-9]{64}$/u.test(value.retiredRequestDigest)) ||
         value.previousCwd !== undefined && (typeof value.previousCwd !== "string" || value.previousCwd.length > 2048 || !isAbsolute(value.previousCwd))) {
       throw failure("ACP_RUNTIME_DESCRIPTOR_INVALID");
     }

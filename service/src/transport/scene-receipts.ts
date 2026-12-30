@@ -85,13 +85,27 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
     [...scene.exports.values()].map(job => ({ ...job, identity, revision: scene.revision, review: scene.review! })));
   const cited = new Set(report.checks.filter(check => check.name === "creative-3d").flatMap(check => check.files));
   const checked = report.files.filter(file => paths.includes(file.path) && (cited.has(file.path) || folder.test(file.path)));
+  // Games often copy a GLB into their static assets folder. Accept that copy only
+  // alongside a cited, unchanged managed export on this same attempt. A copy
+  // cannot replace the original, supply an editable source, or satisfy a review.
+  const originals = new Map(checked.filter(file => folder.test(file.path) && file.path.endsWith(".glb") &&
+    cited.has(file.path) && exports.some(job => job.files.get(file.path) === file.digest))
+    .map(file => [file.digest, file]));
   const selected = new Map<string, { editable: boolean; delivered: boolean }>();
   const receipts: string[] = [];
   for (const file of checked) {
     const bound = exports.find(job => job.files.get(file.path) === file.digest || job.review.files.get(file.path) === file.digest);
     if (!bound) {
+      if (file.path.startsWith("output/") && !file.path.startsWith("output/three-d/") && /\.glb$/iu.test(file.path)) {
+        const original = originals.get(file.digest);
+        if (!original) return { report, gap: "No matching verified GLB for " + JSON.stringify(file.path) + ". " +
+          "Check the runtime copy against the export and cite both unchanged paths in files and creative-3d. " + repair };
+        receipts.push(hash([key, "runtime-copy", original.referenceId, file.referenceId, file.digest]));
+        continue;
+      }
       // Extra evidence or a custom viewer may accompany an export. Neither can stand in for a model.
-      if (model.test(file.path) || folder.test(file.path)) return { report, gap: repair };
+      if (model.test(file.path) || folder.test(file.path)) return { report,
+        gap: "No matching current review and export for " + JSON.stringify(file.path) + ". " + repair };
       continue;
     }
     const evidence = selected.get(bound.identity) ?? { editable: false, delivered: false };

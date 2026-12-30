@@ -64,6 +64,7 @@
 .reliability-metrics > div { border-left: 3px solid var(--o-line-strong); padding-inline: 10px; }
 .reliability-metrics dd { font-size: 19px; font-weight: 600; }
 .reliability-time > div { display: grid; grid-template-columns: minmax(0, 6rem) minmax(2rem, 1fr) minmax(0, 6rem); gap: 8px; align-items: center; }
+.reliability-time span { overflow-wrap: anywhere; }
 .reliability-time small { text-align: right; }
 .reliability-time meter { width: 100%; min-width: 0; height: 12px; }
 .reliability-time meter::-webkit-meter-bar { border: none; background: var(--o-surface-soft); }

@@ -10,7 +10,7 @@ import { DiagnosticTraceReader } from "./diagnostic-trace-reader.js";
 const timingCodes = ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"];
 const dispatchCodes = new Set(["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_FIRST_VISIBLE_OUTPUT", "TASK_RESUMED_RUNTIME_ACTIVITY"]);
 const workspaceStages = new Set(WORKSPACE_PREPARATION_STAGES.map(stage => "workspacePreparation:" + stage));
-const turnCounters = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs", "firstOutputMs", "firstToolMs",
+const turnCounters = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs", "providerWaitMs", "firstOutputMs", "firstToolMs",
   "outputEvents", "reasoningEvents", "tools", "permissions"];
 const helperModes = new Set(["analyze", "implement", "investigate"]);
 
@@ -38,7 +38,9 @@ function measurement(record: DiagnosticRecordV1): string | undefined {
       : stage === "workspacePreparation:gitMaterializeFiles" ? select(["files", "batches", "checkoutIndexMs", "copyFilesMs"]) : undefined;
     return JSON.stringify({ ...base, stage, counters });
   }
-  return JSON.stringify({ ...base, counters: select(turnCounters) });
+  const reasonCode = record.reasonCode;
+  const timeout = reasonCode === "MODEL_IDLE_TIMEOUT" || reasonCode === "SHELL_TOOL_TIMEOUT" || reasonCode === "COMPACTION_TIMEOUT";
+  return JSON.stringify({ ...base, ...(timeout ? { reasonCode } : {}), counters: select(turnCounters) });
 }
 
 export class TaskTimingHistory implements DiagnosticTraceQueryPort {

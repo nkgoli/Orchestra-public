@@ -560,9 +560,11 @@ export async function verifyContract() {
     const [other, common, verify, inspect, followup] = result.taskIds;
     const starts = () => f.activations.map(item => item.activation.taskContext.workItemId);
     assert.deepEqual(starts(), [common, other], "order starts only, never reorder the receipt");
+    assert.deepEqual(f.activations[0].activation.rank, { dependents: 2, depth: 2 });
     await f.ownerClose(common);
     await f.reconcile(f.lifecycle(), common);
     assert.deepEqual(starts(), [common, other, inspect, verify]);
+    assert.equal(f.activations[2].activation.rank.depth, 1);
     assert.equal((await f.workItems.read(other, workAuthority)).lifecycle, "IN_PROGRESS");
     assert.equal((await f.workItems.read(followup, workAuthority)).lifecycle, "CLAIMED");
     assert.deepEqual(f.failures, []);

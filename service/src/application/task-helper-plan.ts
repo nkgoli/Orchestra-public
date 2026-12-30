@@ -1,6 +1,6 @@
 /** Schedule only explicitly requested work. A helper never waits behind the owner for a slot. */
 import type { ConsultationExecutorPort, HelperPatch, TaskHelperJob, TaskHelperWorkspacePort } from "../ports/index.js";
-import { dependentCounts, taskResources } from "./task-scheduling.js";
+import { compareStarts, dependencyRanks, taskResources } from "./task-scheduling.js";
 import type { SubagentTurnSlots } from "./subagent-turn-slots.js";
 
 type Execute = NonNullable<ConsultationExecutorPort["implementForOwner"]>;
@@ -33,8 +33,8 @@ export async function runHelperPlan(slots: SubagentTurnSlots, engine: HelperImpl
   owner: Owner, plan: HelperPlan): Promise<readonly Result[]> {
   const { projectId, workItemId, ownerId, attemptId, projectRevision, bindingDigest, assertCurrent } = owner;
   const { jobs } = plan;
-  const counts = dependentCounts(jobs.map(job => job.after));
-  const pending = new Set([...jobs].sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0)));
+  const ranks = dependencyRanks(jobs.map(job => [job.id, job.after] as const));
+  const pending = new Set([...jobs].sort((a, b) => compareStarts(ranks.get(a.id)!, ranks.get(b.id)!)));
   // Identical read-only requests share one observation inside this owner attempt. Distinct
   // profiles, different instructions, prerequisite chains and every write still run separately.
   const investigations = new Map<string, string>();

@@ -7,7 +7,7 @@ import { registerAgentTraceRoutes } from "./agent-trace-routes.js";
 import { chatroomProgress, ConsultantContextReadError, consultantRelatedWork, consultantTaskContextSection, ProjectDesignImageError, projectDesignRefusal,
   type ProjectDesignAuthority } from "../application/index.js";
 import { bindSceneReceipt } from "./scene-receipts.js";
-import { creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
+import { boundedRepair, failedCheckRepair, missingCheckEvidence, visualPixelGap, creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
 import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, taskReportPath, type TaskWorkReport } from "../domain/index.js";
 
 import type {
@@ -151,13 +151,17 @@ export function registerAgentBridgeRoutes(
   artifacts?: Pick<import("../application/index.js").ProjectArtifactCatalog<import("../application/index.js").CollaborationAuthority>, "list" | "read">,
   /** ADR-350: keeps the screenshots that browser checks cite, so the phase review shows them after the checkout is gone. */
   browserEvidence?: {
-    keep(input: { readonly projectId: string; readonly workspaceRoot: string;
+    compare?(projectId: string, attemptId: string, ...args: Parameters<import("../application/index.js").CompareBrowserFrames>):
+      ReturnType<import("../application/index.js").CompareBrowserFrames>;
+    keep(input: { readonly projectId: string; readonly attemptId: string; readonly workspaceRoot: string;
       readonly files: readonly { readonly path: string; readonly sha256: string }[] }): Promise<number>;
   },
   /** ADR-354: the research Task's owner records journal steps and reads its run live. */
   research?: AgentResearchBridge,
   /** ADR-360: every agent reads the project's designs, each with its outline in words. ADR-389: subagents write them too, while their Task is their own. */
   designs?: {
+    /** Verify native checks against the authenticated design writer and the current saved revision. */
+    bindAttemptChecks?: import("../application/index.js").ProjectDesignService["bindAttemptChecks"];
     list(tenantId: string, projectId: string): Promise<readonly object[]>;
     /** ADR-404: `screen` reads one screen's markup of an HTML design with its stylesheet; `note` says what a read left out. */
     read(tenantId: string, projectId: string, name: string, revision?: number, screen?: string):
@@ -193,7 +197,7 @@ export function registerAgentBridgeRoutes(
     const files = [...new Map(report.checks.flatMap(check => browserCheckScreenshots(report, check))
       .map(file => [file.sha256, file] as const)).values()].slice(0, 16);
     if (browserEvidence === undefined || files.length === 0) return;
-    const kept = await browserEvidence.keep({ projectId: packet.task.scope.projectId, workspaceRoot, files }).catch(() => 0);
+    const kept = await browserEvidence.keep({ projectId: packet.task.scope.projectId, attemptId: packet.attemptId, workspaceRoot, files }).catch(() => 0);
     await recordOperation({
       severity: kept === files.length ? "info" : "warning",
       code: kept === files.length ? "TASK_BROWSER_SCREENSHOTS_KEPT" : "TASK_BROWSER_SCREENSHOTS_PARTIAL",
@@ -495,37 +499,67 @@ export function registerAgentBridgeRoutes(
             const context = packet.resolved ?
               [packet.resolved.objective, ...(packet.resolved.requirements ?? []), ...(packet.resolved.acceptanceCriteria ?? [])] : [];
             let sceneGap: string | undefined;
+            let designGap: string | undefined;
+            let captureRoot: string | undefined;
             let captured: Awaited<ReturnType<NonNullable<typeof workingSetResources>["snapshot"]>>["files"];
             if (reported) {
               if (!workingSetResources) throw unavailable("TASK_WORK_REPORT_SNAPSHOT_UNAVAILABLE");
               const session = bridge.workingSetSession(request.orchestraAuth.subjectId);
               const reportedPaths = [...new Set([...reported.files, ...reported.checks.flatMap(check => check.files)])];
+              // Each list can be valid by itself while their union exceeds the report contract.
+              // Give the current owner a repairable receipt before starting a workspace read.
+              if (reportedPaths.length > 64) {
+                const reasonCode = "TASK_REPORT_FILES_LIMIT_EXCEEDED";
+                const receipt = await bridge.update(request.orchestraAuth.subjectId,
+                  incompleteObservation({ ...update, summary: "The owner can narrow the file citations on this Task.",
+                    idempotencyKey: "evidence-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reported, reasonCode])) }));
+                return { ...receipt, outcome: "needsWork", reasonCode,
+                  guidance: "This report cites " + reportedPaths.length + " distinct paths. The limit is 64 across files and all checks[].files combined. " +
+                    "Keep all deliverables and required evidence. Omit only redundant or unrelated citations, leave files intact and resubmit on this same Task. " +
+                    "If the required set alone exceeds 64, report the blocker." };
+              }
               const snapshot = await workingSetResources.snapshot(session.workspaceRoot, session.packet, reportedPaths);
               captured = snapshot.files;
+              captureRoot = session.workspaceRoot;
+              const missing = missingCheckEvidence(reported, captured ?? []);
+              if (missing) {
+                const reasonCode = "TASK_CHECK_EVIDENCE_MISSING";
+                const receipt = await bridge.update(request.orchestraAuth.subjectId,
+                  incompleteObservation({ ...update, summary: "Check evidence is missing. The owner can repair it on this Task.",
+                    idempotencyKey: "evidence-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reported, missing])) }));
+                return { ...receipt, outcome: "needsWork", reasonCode, guidance: missing };
+              }
               const report = bindTaskWorkReport(reported, {
                 taskId: state.id, attemptId: packet.attemptId, workspaceDigest: snapshot.digest, files: snapshot.files ?? [], digest: reportDigest,
               });
               const scene = bindSceneReceipt(server, packet.task.scope.projectId, report, reported.files,
                 sceneEvidencePolicy(packet.task, context, reported.files));
               sceneGap = scene.gap;
-              update = withTaskWorkReport(update, scene.report);
+              const native = state.kind === "design" && state.executionContract?.action === "work" &&
+                (state.executionContract.artifactPolicy === "workspaceChanges" ||
+                  (state.executionContract.artifactPolicy === "projectOutput" && report.reportOnly === true)) && designs?.bindAttemptChecks
+                ? await designs.bindAttemptChecks(state.tenantId, state.projectId, packet.agentId, scene.report) : undefined;
+              designGap = native?.gap;
+              update = withTaskWorkReport(update, native?.report ?? scene.report);
               await keepBrowserScreenshots(report, packet, session.workspaceRoot);
             }
             // Only a fresh report can need repair. A replay returns the original receipt above.
             // Never stage files or change the Git branch before the owner has checked the deliverables.
-            const gap = creativeReviewGap(packet.task, reported, update.workReport, captured, context) ?? sceneGap;
+            const gap = creativeReviewGap(packet.task, reported, update.workReport, captured, context) ?? sceneGap ?? designGap ??
+              (reported && update.workReport && captureRoot ? await visualPixelGap(packet.task, update.workReport, reported.files,
+                captureRoot, browserEvidence?.compare?.bind(browserEvidence, packet.task.scope.projectId, packet.attemptId)) : undefined);
             if (gap) {
               const reasonCode = "CREATIVE_CHECKS_INCOMPLETE";
               const receipt = await bridge.update(request.orchestraAuth.subjectId,
                 incompleteObservation({ ...update, summary: "Creative verification is incomplete. The owner will check the result on this Task.",
                   idempotencyKey: "creative-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reasonCode, gap])) }));
-              return { ...receipt, outcome: "needsWork", reasonCode, guidance: gap };
+              return { ...receipt, outcome: "needsWork", reasonCode, guidance: boundedRepair(gap) };
             }
             // Incomplete self-checks stay on this Task and emit progress instead of a terminal completion.
             if (taskReportNeedsWork(state.executionContract, update)) {
               await consultantTasks.submit(packet, update);
               const receipt = await bridge.update(request.orchestraAuth.subjectId, incompleteObservation(update));
-              return { ...receipt, outcome: "needsWork" };
+              return { ...receipt, outcome: "needsWork", reasonCode: "TASK_CHECKS_INCOMPLETE", guidance: failedCheckRepair(update) };
             }
             if (state.executionContract?.deliberation?.chatroom !== undefined) {
               if (!clock) throw unavailable("CHATROOM_CLOCK_UNAVAILABLE");

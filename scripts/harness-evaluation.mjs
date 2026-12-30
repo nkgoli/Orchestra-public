@@ -5,6 +5,53 @@ const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest(
 const scene = /^scene-mcp:v1:[a-f0-9]{64}$/u;
 const normalize = (path) => path.replace(/^output\//u, "");
 
+const nativeRef = /^design:v1:([a-z0-9][a-z0-9-]{0,39}):([1-9][0-9]*):([a-f0-9]{64})$/u;
+
+// An explicit report-only design has no Output tree, even when the project uses Output for builds.
+const nativeDesignRow = (row) => row.workKind === "design" && row.report && !row.report.repositoryChanges &&
+  !row.report.files.length && (row.policy === "workspaceChanges" || (row.policy === "projectOutput" && row.report.reportOnly === true));
+
+/** Read only service-issued native revisions. Keep screen IDs and hashes, never markup or check prose. */
+export async function collectNativeDesignEvidence(receipts, readDesign) {
+  const found = new Map();
+  for (const row of receipts) {
+    if (!nativeDesignRow(row)) continue;
+    for (const check of row.report?.checks ?? []) {
+      const match = nativeRef.exec(check.referenceId);
+      if (!match || !row.checkRefs?.includes(check.referenceId)) continue;
+      const name = match[1], revision = Number(match[2]);
+      const key = name + ":" + revision;
+      if (!Number.isSafeInteger(revision) || found.has(key)) continue;
+      const design = await readDesign(name, revision);
+      if (!design || design.name !== name || design.revision !== revision || design.savedBy !== "subagent" ||
+          !design.savedByAgent || design.pendingScreens?.length || !design.screens?.length) continue;
+      const { history: _history, ...view } = design;
+      const screens = view.screens.map((screen) => screen.id);
+      if (screens.some((id) => !id) || new Set(screens).size !== screens.length) continue;
+      const content = JSON.stringify(view, (_, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.keys(value).sort().map((field) => [field, value[field]]))
+          : value,
+      );
+      found.set(key, { name, revision, screens, digest: digest(content) });
+    }
+  }
+  return [...found.values()];
+}
+
+/** A design receipt backs only its own fileless check, never a runnable deliverable or a browser test. */
+function verifiedNativeCheck(run, row, check, index) {
+  if (!nativeDesignRow(row) || check.files.length || check.kind || /^(?:visual-|creative-(?!art\b)|(?:tool|runtime|provider|blender) availability\b)/iu.test(check.name) ||
+      !run.projectId || !/^[a-f0-9]{64}$/u.test(check.detailsHash)) return false;
+  const match = nativeRef.exec(check.referenceId);
+  if (!match) return false;
+  const design = run.designs?.find((d) => d.name === match[1] && d.revision === Number(match[2]));
+  if (!design?.screens?.length) return false;
+  const proof = digest(JSON.stringify([run.projectId, row.id, row.report.attemptId, index, check.name, check.required,
+    check.outcome, check.detailsHash, design.name, design.revision, design.screens, design.digest]));
+  return proof === "sha256:" + match[3];
+}
+
 /** Count overlapping permission waits only once. A stalled request may extend
  * observation by at most 20 minutes, without affecting the service policy. */
 export function harnessBudget(records, start, now, turns) {
@@ -18,13 +65,19 @@ export function harnessBudget(records, start, now, turns) {
     if (row.code === "ACP_TOOL_PERMISSION_WAITING") interval.from = time;
     if (row.code === "ACP_TOOL_PERMISSION_ALLOWED" || row.code === "ACP_TOOL_PERMISSION_STOPPED") {
       interval.to = time;
-      // The start can rotate out of the bounded log before the decision arrives.
-      if (Number.isFinite(row.durationMs)) interval.from ??= Math.max(start, time - row.durationMs);
+      // The controller can collect the decision one poll after it was made.
+      // Prefer the host clock, even when the waiting record is also available.
+      if (Number.isSafeInteger(row.durationMs) && row.durationMs >= 0) interval.duration = row.durationMs;
     }
     pending.set(row.requestId, interval);
   }
-  for (const { from, to = now } of pending.values()) {
-    if (from !== undefined && to > from) intervals.push([from, to]);
+  for (const { from, to = now, duration } of pending.values()) {
+    if (from === undefined && duration === undefined) continue;
+    // A single batch can carry both records. Keep the measured interval
+    // inside the project window even if both share the same collection time.
+    const begin = duration === undefined ? from : Math.max(start, Math.min(from ?? to, to - duration));
+    const end = duration === undefined ? to : Math.min(now, begin + duration);
+    if (end > begin) intervals.push([begin, end]);
   }
   let until = start;
   let permissionMs = 0;
@@ -65,6 +118,12 @@ export async function evaluateHarnessRun(test, run, readOutput) {
     entryPoints = 0;
   for (const row of deliveries) {
     const { report } = row;
+    // A cancelled Task can still hold a previous attempt's receipt. Match
+    // projectPlanTaskDelivered before trusting any evidence on this row.
+    if (row.resolution != null && !["COMPLETED", "FIXED", "VERIFIED"].includes(row.resolution)) {
+      gaps.add(row.workKind === "design" && row.resolution === "WONT_DO" ? "cancelled-design" : "undelivered-task");
+      continue;
+    }
     if (!report?.attemptId || report.taskId !== row.id) {
       gaps.add("missing-report");
       continue;
@@ -77,14 +136,15 @@ export async function evaluateHarnessRun(test, run, readOutput) {
       workspace && report.repositoryChanges?.mode === "commit" ? report.repositoryChanges.commitSha : undefined;
     const committed = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(commit ?? "");
     const passed = report.checks.filter(
-      (c) =>
+      (c, index) =>
         c.outcome === "passed" &&
         row.checkRefs?.includes(c.referenceId) &&
-        (committed || c.files.length > 0) &&
+        (nativeRef.test(c.referenceId) ? verifiedNativeCheck(run, row, c, index) : committed || c.files.length > 0) &&
         c.files.every((path) => bound.has(path)),
     );
     if (!passed.length || report.checks.some((c) => c.required && !passed.includes(c))) gaps.add("unverified-check");
     passedChecks += passed.length;
+    if (nativeDesignRow(row) && passed.some(c => nativeRef.test(c.referenceId))) continue;
     if (workspace && !committed) {
       if ([...bound.keys()].some((path) => /\.(?:html?|blend|glb)$/iu.test(path))) gaps.add("missing-revision");
       continue;
@@ -114,6 +174,9 @@ export async function evaluateHarnessRun(test, run, readOutput) {
       verified.add(path);
       if (
         /\.html?$/iu.test(path) &&
+        // A model's bundled viewer, handoff or design alone is not the finished product.
+        !/^(?:three-d\/|context\.html?$)/iu.test(normalize(path)) &&
+        (row.workKind !== "design" || passed.some(c => c.name === "visual-interaction" && c.files.includes(path))) &&
         checked.has(path) &&
         /<(?:body|script|canvas|main|html)\b/iu.test(bytes.toString("utf8"))
       )
@@ -147,6 +210,7 @@ export async function evaluateHarnessRun(test, run, readOutput) {
     turns: run.turns,
     totalAgentMs: run.totalAgentMs,
     timing: run.timing,
+    ...(run.bottlenecks ? { bottlenecks: run.bottlenecks } : {}),
     passedChecks,
     files,
     sceneProofs,

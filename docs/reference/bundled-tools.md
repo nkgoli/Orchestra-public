@@ -48,6 +48,16 @@ Server-specific protections:
 
 Agents can open your project's **Preview** in the bundled Playwright to check their work. A Task can also run its own Preview of its work in progress, separate from the project's Preview, within a limit on how many run at once.
 
+### Review interactions and movement
+
+When a browser Task calls for a visual interaction or motion check, the owner captures a pair of screenshots from the tested build. The check describes what changed and identifies the part of the screen to compare. For example, feeding a fish should change the area where the fish swims. A clock advancing in the corner does not count as movement there.
+
+Orchestra checks the screenshot hashes against the Task report and compares visible pixels inside that area. The owner still judges whether the intended action caused the right change. These screenshots document an observed run. They do not establish that every control works or replace a playtest.
+
+For each `visual-interaction` or `visual-motion` check, use two same-size Chromium PNGs in before and after order. Include a tight subject box in the check details, such as `region=120,90,80,45`. The numbers are the left edge, top edge, width and height in screenshot pixels. Keep the box inside the screenshot and within half its area. Use RGB or RGBA screenshots of up to 8,847,360 pixels and 36 MiB per file. The [browser screenshot limit](limits.md) controls which pictures remain available in review. A larger screenshot can still pass comparison. Orchestra reads screenshots in `output/` through a managed link only when it points to this Task attempt’s assigned folder.
+
+If cited evidence is missing, a required check fails or the selected area shows no visible change, the owner receives a correction on the same Task before delivery. The owner can reuse valid evidence for unchanged results and recheck what changed. If verification is unavailable, the owner reports the blocker.
+
 ## Connect more tools
 
 To add your own HTTP MCP servers, such as a database, a design tool or a hosting provider, see [Tools and MCP](../guides/tools-and-mcp.md).

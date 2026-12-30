@@ -307,8 +307,15 @@ export function createSceneTools(options, render = localRender, requestAsset = c
         drafts.set(sceneId, { sceneId, revision, recipe, scene });
         return { sceneId, revision, canExport: Boolean(options.outputRoot), partIds: scene.objects.map(part => part.id) };
       }
-      if (!args.sceneId) return { ...(options.sceneInputs?.length && { sceneInputs: imageCatalog(options.sceneInputs) }), drafts: [...drafts.values()].map(({ sceneId, revision, scene }) =>
-        ({ sceneId, revision, title: scene.title })), jobs: [...jobs.values()].slice(-8).map(view) };
+      if (!args.sceneId) {
+        const blender = options.cache && (await import("./dependencies.mjs")).blenderCacheStatus;
+        return {
+          ...(blender && { blender: await blender(options), canExport: Boolean(options.outputRoot) }),
+          ...(options.sceneInputs?.length && { sceneInputs: imageCatalog(options.sceneInputs) }),
+          drafts: [...drafts.values()].map(({ sceneId, revision, scene }) => ({ sceneId, revision, title: scene.title })),
+          jobs: [...jobs.values()].slice(-8).map(view),
+        };
+      }
       const draft = drafts.get(args.sceneId);
       if (!draft) fail("THREE_D_SCENE_NOT_FOUND");
       if (name === "scene_get") {

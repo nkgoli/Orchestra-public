@@ -300,18 +300,21 @@ async function startReadySidecar() {
   };
   /** Read retained host custody without opening project source or starting a model. */
   const retireHosts = async (stage: string): Promise<void> => {
+    const shutdown = stage === "shutdown-retirement";
     try {
       const summary = await retireStaleAcpRuntimeHosts({
         attemptsRoot: join(resolvedDataRoot, "acp-runtime", "attempts"),
         runtimeReleaseDigest: acpRuntimeReleaseDigest,
+        ...(shutdown ? { shutdownBudgetMs: limits.value("runtimeStopSeconds") * 1000 } : {}),
       });
-      await diagnostics.record({ severity: "info", code: "ACP_RUNTIME_STARTUP_RETIREMENT_COMPLETED",
+      await diagnostics.record({ severity: summary.truncated || summary.unavailable ? "warning" : "info",
+        code: shutdown ? "ACP_RUNTIME_SHUTDOWN_RETIREMENT_COMPLETED" : "ACP_RUNTIME_STARTUP_RETIREMENT_COMPLETED",
         subsystem: "runtime", stage, processId: process.pid,
         counters: { inspected: summary.inspected, retired: summary.retired,
           active: summary.active, unavailable: summary.unavailable,
           truncated: Number(summary.truncated) } });
     } catch {
-      await diagnostics.record({ severity: "warning", code: "ACP_RUNTIME_STARTUP_RETIREMENT_FAILED",
+      await diagnostics.record({ severity: "warning", code: shutdown ? "ACP_RUNTIME_SHUTDOWN_RETIREMENT_FAILED" : "ACP_RUNTIME_STARTUP_RETIREMENT_FAILED",
         subsystem: "runtime", stage, processId: process.pid,
         retryable: true }).catch(() => undefined);
     }
@@ -386,6 +389,7 @@ async function startReadySidecar() {
         return { createBridge: createRemoteChatAccessBridge, ...(keys === undefined ? {} : { keys }) };
       })(),
       onListenerReady: beginRetirement,
+      onRuntimeDrained: () => retireHosts("shutdown-retirement"),
       projectGitHub: nativeProjectGitHubFromEnvironment(process.env, acpRuntimeRoot, mcpConnections),
       projectGitHubPublication: nativeProjectGitHubPublicationFromEnvironment(process.env),
       projectGit,
@@ -462,6 +466,7 @@ async function startReadySidecar() {
       // ports; runtime discovery never chooses an assignee.
       const executor = new ProjectTeamCodingAgentExecutor({
         selectedOutputRevision: context.selectedOutputRevision,
+        dependencyOutput: context.dependencyOutput,
         ...(process.env["ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR"] === undefined ? {} : {
           processOwnership: new NativeAgentProcessOwnership({
             executable: process.env["ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR"]!,

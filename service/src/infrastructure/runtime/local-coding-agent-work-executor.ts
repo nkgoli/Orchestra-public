@@ -141,6 +141,7 @@ const CHILD_ENVIRONMENT = [
 /** Inject the owned execution root, selected output and recovery/Git ports; repository/baseSha supports the separate development snapshot path. */
 export interface LocalCodingAgentWorkspaceOptions {
   readonly selectedOutputRevision?: () => Promise<string | undefined>;
+  readonly dependencyOutput?: (workItemId: string) => Promise<import("../../ports/index.js").DependencyOutput | undefined>;
   readonly recoveryStore?: TaskRuntimeRecoveryStorePort;
   readonly projectGit?: ProjectGitWorkspacePort;
   readonly validateGitContract?: (projectId: string, git: TaskGitContract) => Promise<void>;
@@ -167,6 +168,7 @@ interface LocalWorkspaceLease {
   scratchDirectory?: string;
   readonly outputBinding: "staging" | "revision" | "none";
   readonly outputBaseRevision?: string;
+  readonly inheritedOutput?: NonNullable<TaskRuntimeRecoveryRecord["workspace"]["inheritedOutput"]>;
   readonly reviewSubject?: Parameters<ManagedWorkExecutorPort["assign"]>[0]["reviewSubject"];
   readonly retryPredecessor?: TaskRuntimeRecoveryRecord;
   retryPrepared?: boolean;
@@ -405,8 +407,26 @@ export class LocalCodingAgentWorkspacePool {
       pinnedOutput = await timing.step("readReviewOutput", () => this.#reviewOutputRevision(input.reviewSubject!.artifactRefs));
       outputBinding = pinnedOutput === null ? "none" : "revision";
     }
-    const currentRevision = () => timing.step("readOutputRevision", () =>
-      input.action === "publishPreview" ? this.#previewOutputRevision(input.projectId) : this.#currentOutputRevision());
+    let inheritedOutput = retainsStaging ? retryPredecessor?.workspace.inheritedOutput : undefined;
+    const currentRevision = () => timing.step("readOutputRevision", async () => {
+      if (input.action === "publishPreview") return this.#previewOutputRevision(input.projectId);
+      const selected = await this.#currentOutputRevision();
+      if (selected || predecessor || input.action !== "work" || input.workKind !== "implementation" ||
+          input.artifactPolicy !== "projectOutput" || input.reviewSubject || git?.targetRef ||
+          git?.historyPolicy === "rewrite") return selected;
+      const source = await this.#options.dependencyOutput?.(input.workItemId);
+      if (!source) return null;
+      // Verify the full seal first. A shared checkout may contain extra, never-submitted sibling files.
+      const revision = requireProjectOutputRevision(await this.#reviewOutputRevision([
+        "artifact:project-output-revision:" + source.revision,
+      ]));
+      const paths = new Map(source.files.map(file => [file.path, file.digest]));
+      const captured = revision.captured!.filter(file => paths.has(file.path));
+      if (revision.revision !== source.revision || !captured.length || captured.length !== source.files.length ||
+          captured.some(file => sha256(file.bytes) !== paths.get(file.path))) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+      inheritedOutput = { workItemId: source.workItemId, submissionId: source.submissionId, revision: source.revision };
+      return { ...revision, captured };
+    });
     await timing.step("createParent", () => mkdir(dirname(path), { recursive: true }));
     if (git !== undefined) {
       if (custody === undefined) throw new Error("PROJECT_GIT_UNAVAILABLE");
@@ -509,6 +529,7 @@ export class LocalCodingAgentWorkspacePool {
         outputRevision: pinnedOutput.revision, outputRevisionPath: pinnedOutput.path,
       }),
       ...(outputBaseRevision === undefined ? {} : { outputBaseRevision }),
+      ...(inheritedOutput && { inheritedOutput }),
     };
     this.#leases.set(key(input.workItemId, lease.assignment), lease);
     this.#leasesByAttempt.set(attemptId, lease);
@@ -777,8 +798,18 @@ export class LocalCodingAgentWorkspacePool {
     return true;
   }
 
+  /** Recheck the exact source before a new writer enters and before sealing. A hold or revision change revokes reuse. */
+  async #validateDependency(lease: LocalWorkspaceLease) {
+    const prior = lease.inheritedOutput;
+    if (!prior) return;
+    const current = await this.#options.dependencyOutput?.(lease.workItemId);
+    if (current?.revision !== prior.revision || current.workItemId !== prior.workItemId ||
+        current.submissionId !== prior.submissionId) throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+  }
+
   /** Prepare a reserved Git lease only after the preceding writer has stopped. */
   async prepareExecution(lease: LocalWorkspaceLease, quiesce: (attemptId: string) => Promise<void>, validate?: () => Promise<void>): Promise<void> {
+    await this.#validateDependency(lease);
     const predecessor = lease.retryPredecessor;
     if (predecessor && !lease.retryPrepared && predecessor.assignment.attemptId !== lease.assignment.attemptId) {
       await validate?.();
@@ -858,6 +889,7 @@ export class LocalCodingAgentWorkspacePool {
       return await this.requireSealedOutput(attemptId);
     }
     if (await this.#restoreOutputSeal(lease)) return this.requireSealedOutput(attemptId);
+    await this.#validateDependency(lease);
     const staging = lease.gitAttempt === undefined
       ? this.#stagingPath(attemptId)
       : workspacePreview ? join(lease.path, "output") : await ordinaryWorkspaceOutputRoot(lease.path, true);
@@ -895,12 +927,20 @@ export class LocalCodingAgentWorkspacePool {
     if (!sharedSelection && options.reportedFiles !== undefined) {
       // Deliver the owner's named results even when Output contains only a helper.
       // Explicit Output files win over same-named source files (e.g. build output).
-      const stagedPaths = new Set(files.map(file => file.path));
-      const delivered = new Map(files.map(file => [file.path, file]));
+      const staged = new Map(files.map(file => [file.path, file]));
+      const delivered = new Map(staged);
       let capturedBytes = files.reduce((size, file) => size + file.bytes.length, 0);
       for (const reported of options.reportedFiles) {
         const path = taskReportPath(reported.path);
-        if (path.startsWith("output/")) continue; // Captured through the validated mount above.
+        if (path.startsWith("output/")) {
+          // Match the bytes about to be sealed, before any same-named workspace files are merged.
+          // A Preview captured at the workspace root retains the output/ prefix.
+          const key = workspacePreview && sourceRoot === lease.path ? path : path.slice("output/".length);
+          const file = staged.get(key);
+          if (!file) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
+          if (sha256(file.bytes) !== reported.digest) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_CHANGED");
+          continue;
+        }
         const components = path.split("/");
         if (path.includes(":") || NON_DELIVERABLE_ROOT_FILES.has(path) || components.some(part => NON_DELIVERABLE_DIRECTORY_NAMES.has(part))) {
           throw new Error("PROJECT_OUTPUT_REPORTED_FILE_INVALID");
@@ -919,13 +959,13 @@ export class LocalCodingAgentWorkspacePool {
         if (sha256(bytes) !== reported.digest) throw new Error("PROJECT_OUTPUT_REPORTED_FILE_CHANGED");
         if (!delivered.has(path)) delivered.set(path, { path, bytes });
       }
-      files = [...delivered.values()].sort((a, b) => a.path.localeCompare(b.path));
+      if (delivered.size !== staged.size) files = [...delivered.values()].sort(compareSnapshotPaths);
       if (files.length > MAX_WORKSPACE_CAPTURE_FILES || files.reduce((size, file) => size + file.bytes.length, 0) > MAX_WORKSPACE_CAPTURE_BYTES) {
         throw new Error("LOCAL_CODING_WORKSPACE_CAPTURE_LIMIT");
       }
       if (!workspacePreview) {
         if (lease.gitAttempt === undefined) await requireProjectOutputBinding(join(lease.path, "output"), staging);
-        for (const file of files) if (!stagedPaths.has(file.path)) {
+        for (const file of files) if (!staged.has(file.path)) {
           const destination = join(staging, ...file.path.split("/"));
           await mkdir(dirname(destination), { recursive: true });
           const handle = await open(destination, "wx", 0o600);
@@ -3257,6 +3297,17 @@ interface WorkspaceFileSelection {
   readonly excludedRootDirectories?: ReadonlySet<string>;
   /** Exact file paths relative to root. Skip sibling subtrees before reading them. */
   readonly selectedPaths?: readonly string[];
+}
+
+/** Merging files from outside Output must preserve visitWorkspaceFiles' depth-first order.
+ * For example, a directory named fonts is visited before its sibling fonts.css. */
+function compareSnapshotPaths(left: CapturedWorkspaceFile, right: CapturedWorkspaceFile): number {
+  const a = left.path.split("/");
+  const b = right.path.split("/");
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return a[i]!.localeCompare(b[i]!);
+  }
+  return a.length - b.length;
 }
 
 /** Capture and read-only verification must agree on ordering, exclusions and link rejection. */

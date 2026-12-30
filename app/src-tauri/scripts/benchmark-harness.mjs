@@ -7,7 +7,7 @@ import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
-import { evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
+import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -157,11 +157,33 @@ async function launch(payload) {
   api = { request, instanceId: record.instanceId };
 }
 
+/** Pause only our temporary team's profiles after a failed or interrupted observation.
+ * A snapshot of visible attempts misses recovering turns and queued successors. */
+async function interruptFixture(run) {
+  check(runs.get(run.test.id) === run && run.id.startsWith("bench-" + run.test.id + "-"), "NON_FIXTURE_PROJECT");
+  const results = await Promise.allSettled(run.profiles.map(async profile => {
+    const path = "/projects/" + run.id + "/agents/" + encodeURIComponent(profile) + "/execution-control";
+    const current = await api.request(path, undefined, { timeout: 5000 });
+    if (current.paused) return;
+    const next = await api.request(path, {
+      action: "pause", expectedVersion: current.version, idempotencyKey: randomUUID(),
+    }, { timeout: 10000 });
+    check(next.paused, "FIXTURE_PAUSE_REFUSED");
+  }));
+  out({ stage: "fixture-drain", profiles: results.length, refused: results.filter(x => x.status === "rejected").length });
+}
+
 async function stop() {
   if (!child || stopped) return;
   if (api) {
     const { request, instanceId } = api;
-    for (let tries = 0; !stopped && tries < 8; tries++) {
+    const last = [...runs.values()].at(-1);
+    const draining = last && (!last.result || last.result === "budget");
+    if (draining) {
+      try { await interruptFixture(last); }
+      catch (error) { out({ stage: "fixture-drain", error: reason(error) }); }
+    }
+    for (let tries = 0; !stopped && tries < (draining ? 50 : 8); tries++) {
       try {
         const status = await request("/local/service/status", undefined, { timeout: 2500 });
         if (status.instanceId !== instanceId) break;
@@ -176,15 +198,48 @@ async function stop() {
       break;
     }
   }
-  // Fallback holds only our child handle. Its native supervisors also follow that exact parent.
+  // Fallback holds only our child handle. The reconnectable runtimes have independent lifetimes.
   if (!stopped) {
     child.kill();
     await Promise.race([childDone, delay(5000, undefined, { ref: false })]);
   }
   check(stopped, "FIXTURE_SHUTDOWN_UNCONFIRMED");
 }
+/** Verify native stop receipts after the fixture exits. A process exit alone is not proof.
+ * Only read this run's descriptors. Never claim or stop a host from a different service. */
+async function confirmRuntimeExit() {
+  if (!root || !stopped) return;
+  const attempts = join(root, "acp-runtime", "attempts");
+  const entries = await readdir(attempts, { withFileTypes: true }).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+    return [];
+  });
+  const files = entries.filter(entry => entry.isDirectory() && /^[a-f0-9]{32,64}$/u.test(entry.name))
+    .map(entry => join(attempts, entry.name, "runtime-service", "connection.json"));
+  // A just-finished turn can wait 60s for reconnect. Allow that grace and native shutdown.
+  const deadline = Date.now() + 105_000;
+  for (;;) {
+    let hosts = 0, unconfirmed = 0;
+    for (const file of files) {
+      try {
+        check((await realpath(file)).toLowerCase() === file.toLowerCase(), "LINKED_HOST_RECEIPT");
+        const descriptor = JSON.parse(await read(file, 4096));
+        hosts++;
+        if (descriptor.stopped !== true) unconfirmed++;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    if (!unconfirmed || Date.now() >= deadline) {
+      out({ stage: "runtime-cleanup", hosts, unconfirmed });
+      if (unconfirmed) process.exitCode = 1;
+      return;
+    }
+    await delay(500);
+  }
+}
 async function close() {
-  shutdown ??= stop();
+  shutdown ??= stop().then(confirmRuntimeExit);
   await shutdown;
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"])
@@ -343,8 +398,13 @@ async function start(test, settings) {
       projection.workspaceTeam?.consultants?.[0]?.runtimeKind === runtimeKind,
     "TEAM_MISMATCH",
   );
-  check(!runs.has(test.id) && settings.connections.length === 0, "LIVE_DISABLED");
-  const run = { test, id, start: Date.now(), posted: 1 };
+  // Activation checks the selected provider. A full Settings refresh would start unrelated runtimes.
+  const inventory = (await request("/runtime/coding-agents")).runtimes;
+  const row = inventory.find((r) => r.runtimeKind === runtimeKind && r.executionBackendId === "acp-runtime");
+  out({ stage: "probe", state: code(row?.state), reason: code(row?.reason), elapsed: age() });
+  check(row?.state === "available" && row?.reason === "authenticated", "PROVIDER_NOT_AUTHENTICATED");
+  check(!interrupted && !runs.has(test.id) && settings.connections.length === 0, "LIVE_DISABLED");
+  const run = { test, id, start: Date.now(), posted: 1, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
   runs.set(test.id, run);
   await request(
     "/phase3/channels/" + encodeURIComponent(projection.selectedChannelId) + "/messages",
@@ -387,6 +447,8 @@ async function observe(run) {
     const delivery = outputs.find((o) => o.output?.workItemId === task.id && o.output?.submissionId === submission?.id);
     snapshots.push({
       id: task.id,
+      workKind: item.workKind ?? item.kind,
+      resolution: item.latestResolution?.code,
       checkRefs: submission?.checkRefs,
       evidenceRefs: submission?.evidenceRefs,
       policy: item.executionContract?.artifactPolicy,
@@ -396,8 +458,10 @@ async function observe(run) {
         taskId: report.taskId,
         attemptId: report.attemptId,
         files: report.files,
+        reportOnly: report.reportOnly,
         repositoryChanges: report.repositoryChanges,
-        checks: report.checks.map(({ name, outcome, required, files, referenceId }) => ({
+        checks: report.checks.map(({ name, outcome, required, files, referenceId, details, kind }) => ({
+          ...(referenceId.startsWith("design:v1:") ? { detailsHash: sha(details), kind } : {}),
           name,
           outcome,
           required,
@@ -458,10 +522,16 @@ async function observe(run) {
     failures: summary.failed,
   };
   if (!run.result) return;
+  evidence.projectId = id;
+  evidence.designs = await collectNativeDesignEvidence(snapshots, async (name, revision) => {
+    const path = "/projects/" + id + "/designs/" + name + "?revision=" + revision;
+    return api.request(path).then((result) => result.design).catch(() => undefined);
+  });
   // Use completed ACP timings for actual provider turns. Dispatch counters
   // are only a safety budget and can include retries or omit Task owners.
   const timing = await turnTimingReport(records);
-  run.evidence = { ...evidence, turns: timing.turns, totalAgentMs: timing.totalAgentMs, timing: timing.totals };
+  run.evidence = { ...evidence, turns: timing.turns, totalAgentMs: timing.totalAgentMs,
+    timing: timing.totals, bottlenecks: timing.bottlenecks };
   // Committed files are available only through the authenticated workspace API.
   // Cache just the files used for the offline comparison, with a per-run bound.
   run.files = new Map();
@@ -532,18 +602,6 @@ async function main() {
     await launch(payload);
     stage = "readiness";
     out({ stage });
-    const ready = (r) => r.runtimeKind === providers.get(provider) && r.executionBackendId === "acp-runtime";
-    let authenticated = false;
-    for (let probe = 0; probe < 2 && !authenticated; probe++) {
-      const inventory = (
-        await api.request("/runtime/coding-agents/refresh", undefined, { method: "POST", timeout: 150000 })
-      ).runtimes;
-      const row = inventory.find(ready);
-      out({ stage: "probe", state: code(row?.state), reason: code(row?.reason), elapsed: age() });
-      authenticated = row?.state === "available" && row?.reason === "authenticated";
-      if (!["starting", "discoveryPending", "timeout"].includes(row?.reason)) break;
-    }
-    check(authenticated, "PROVIDER_NOT_AUTHENTICATED");
     const settings = await api.request("/settings/mcp");
     check(
       !settings.connections.length && settings.bundledServers.some((s) => s.id === sceneId && s.enabled),

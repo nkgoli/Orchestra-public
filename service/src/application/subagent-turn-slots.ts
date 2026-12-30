@@ -3,7 +3,7 @@
  * slot before any durable execution checkpoint, so a queued Task keeps its not-started
  * state and a restart finds it again. Resumed work (recovery, Agent replies) goes ahead
  * of new starts; human-directed turns never wait but still count. Waiting changes no
- * owner, scope or declared dependency. Starts favor the higher priority and then more direct dependents.
+ * owner, scope or declared dependency. Starts favor priority, then the longest remaining chain, then direct dependents.
  *
  * ADR-293: a turn may name exclusive keys. A model server on this machine or the local
  * network is shared across projects, so its profiles run one turn at a time; a waiting turn blocked only by

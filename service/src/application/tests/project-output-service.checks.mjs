@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProjectOutputService, readProjectOutputSelection } from "../../../dist/application/index.js";
+import { dependencyOutput } from "../../../dist/application/dependency-output.js";
+import { availableReviewAssets, ProjectOutputService, readProjectOutputSelection } from "../../../dist/application/index.js";
 import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
 import { FakeEventStore, FakeProjectOutputCustody } from "../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -14,8 +15,107 @@ const NOW = "2026-09-12T00:00:00.000Z";
 /** Hash fixture identities with the same shape as production digests. */
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
+/** A completed One shot producer and the private build that requires its original file layout. */
+function outputDependency() {
+  const revision = digest("sealed pond"), submissionId = "submission:" + digest("fish");
+  const task = (id, lifecycle) => ({
+    id, tenantId: "tenant", projectId: "project", lifecycle, kind: "implementation", reconciliationRequired: false,
+    links: [], checks: [], evidence: [], invalidations: [], resolutions: [], submissions: [],
+    executionContract: { action: "work", artifactPolicy: "projectOutput",
+      git: { operation: "work", repositoryId: "repository:pond", repositoryGeneration: 1, baseCommit: "a".repeat(40) } },
+  });
+  const producer = task("task:fish", "CLOSED"), consumer = task("task:pond", "IN_PROGRESS");
+  consumer.links.push({ kind: "depends_on", hard: true, sourceId: consumer.id, targetId: producer.id });
+  const paths = ["fish/model.glb", "fish/scene.blend", "fish/scene.json", "pond/index.html", "pond/mobile.png"];
+  const files = paths.map(path => ({ path: "output/" + path, digest: "sha256:" + digest(path), referenceId: "file:" + digest("ref/" + path) }));
+  const check = { name: "creative-3d", required: true, outcome: "passed", files: files.map(file => file.path),
+    referenceId: "scene-mcp:v1:" + digest("preview") };
+  const browser = { name: "visual-layout", kind: "browser", required: true, outcome: "passed",
+    files: ["output/pond/index.html", "output/pond/mobile.png"], referenceId: "owner-check:" + digest("mobile") };
+  const submission = { id: submissionId, submittedBy: { kind: "agent", id: "agent:builder" }, submittedAt: NOW,
+    artifactRefs: ["artifact:project-output-revision:" + revision], evidenceRefs: files.map(file => file.referenceId),
+    checkRefs: [check.referenceId, browser.referenceId], workReport: { source: "taskOwner", taskId: producer.id, files, checks: [check, browser] } };
+  producer.submissions.push(submission);
+  producer.resolutions.push({ code: "COMPLETED", policyDecisionId: "task-owner-self-reported-v1", evidenceIds: [...submission.evidenceRefs] });
+  const source = { revision: 1, sha256: digest(paths[0]), path: paths[0], verifiedOutput: true,
+    workItemId: producer.id, submissionId, outputRevision: revision };
+  const asset = { id: "aca0664e-7d1c-47d7-9ea2-54e43340be78", kind: "model3d", revisions: [source], feedback: [] };
+  const ledger = { version: 1, mode: "oneShot", assets: [asset] };
+  const tasks = [consumer, producer], manual = new Set();
+  const resolve = () => dependencyOutput("project", "tenant", consumer.id, tasks, availableReviewAssets(ledger, ledger.mode), manual);
+  return { producer, consumer, tasks, ledger, manual, source, asset, submission, resolve, expected: {
+    workItemId: producer.id, submissionId, revision, files: paths.map(path => ({ path, digest: "sha256:" + digest(path) })),
+  } };
+}
+
 /** Run the output-selection contract against both in-memory and SQLite event stores. */
 export async function verifyContract() {
+  await assertContractCase("One shot carries a verified producer's cited model, editable sources and nested page together", () => {
+    const { resolve, expected, asset, source } = outputDependency();
+    assert.deepEqual(resolve(), expected);
+    assert.equal(asset.approvedRevision, undefined, "private use must not manufacture a human decision");
+    // Identical model bytes can be registered by an earlier submission. The new submission still owns the tree.
+    source.submissionId = "submission:" + digest("earlier");
+    source.outputRevision = digest("earlier");
+    assert.deepEqual(resolve(), expected);
+    asset.approvedRevision = 1;
+    assert.deepEqual(resolve(), expected);
+  });
+
+  await assertContractCase("A stale, unverified or held asset prevents implicit reuse of the entire Output", () => {
+    for (const [label, alter] of [
+      ["feedback", f => f.asset.feedback.push({ revision: 1, text: "Revise the fins" })],
+      ["rejection", f => { f.asset.rejectedRevisions = [1]; }],
+      ["missing registration", f => { f.ledger.assets = []; }],
+      ["missing model listed as browser evidence", f => {
+        f.ledger.assets = [];
+        f.submission.workReport.checks[1].files.push(f.submission.workReport.files[0].path);
+      }],
+      ["missing evidence binding", f => { f.submission.evidenceRefs = []; }],
+      ["missing check binding", f => { f.submission.checkRefs = []; }],
+      ["unverified output", f => { f.source.verifiedOutput = false; }],
+      ["changed bytes", f => { f.source.sha256 = digest("other model"); }],
+      ["ambiguous seal", f => f.submission.artifactRefs.push("artifact:project-output-revision:" + digest("earlier"))],
+      ["unsafe path", f => { f.submission.workReport.files[1].path = "output/../scene.blend"; }],
+      ["manual review", f => f.manual.add(f.producer.id)],
+      ["failed check", f => { f.submission.workReport.checks[0].outcome = "failed"; }],
+      ["unsuccessful closure", f => { f.producer.resolutions[0].code = "WONT_DO"; }],
+      ["reconciliation", f => { f.producer.reconciliationRequired = true; }],
+      ["quarantined evidence", f => f.producer.evidence.push({ id: f.submission.evidenceRefs[0], quarantined: true })],
+    ]) {
+      const fixture = outputDependency();
+      alter(fixture);
+      assert.equal(fixture.resolve(), undefined, label);
+    }
+  });
+
+  await assertContractCase("Only a unique hard dependency on the same private project can supply implicit Output", () => {
+    for (const [label, alter] of [
+      ["Guided", f => { f.ledger.mode = "guided"; }],
+      ["wrong tenant", f => { f.producer.tenantId = "elsewhere"; }],
+      ["wrong project", f => { f.producer.projectId = "elsewhere"; }],
+      ["repository replaced", f => { f.consumer.executionContract.git.repositoryGeneration++; }],
+      ["soft dependency", f => { f.consumer.links[0].hard = false; }],
+      ["other relation", f => { f.consumer.links[0].kind = "relates_to"; }],
+      ["explicit pins", f => { f.consumer.executionContract.reviewedAssets = [{ assetId: f.asset.id, revision: 1 }]; }],
+      ["publication", f => { f.consumer.executionContract.git.targetRef = "refs/heads/main"; }],
+      ["remote", f => { f.consumer.executionContract.remoteExecution = {}; }],
+      ["ambiguous producers", f => {
+        const other = structuredClone(f.producer);
+        other.id = "task:second";
+        other.submissions[0].id = "submission:" + digest("other");
+        other.submissions[0].workReport.taskId = other.id;
+        other.submissions[0].artifactRefs = ["artifact:project-output-revision:" + digest("second seal")];
+        f.tasks.push(other);
+        f.consumer.links.push({ ...f.consumer.links[0], targetId: other.id });
+      }],
+    ]) {
+      const fixture = outputDependency();
+      alter(fixture);
+      assert.equal(fixture.resolve(), undefined, label);
+    }
+  });
+
   for (const backend of ["fake", "sqlite"]) await assertContractCase(`ADR-173/PM-134: exact output selection, concurrent writes and lost acknowledgement (${backend})`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "orchestra-output-selection-"));
     let events = backend === "fake" ? new FakeEventStore() : new SqliteEventStore({ dbPath: join(directory, "events.db") });

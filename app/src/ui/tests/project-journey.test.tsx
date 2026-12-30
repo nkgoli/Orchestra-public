@@ -130,7 +130,9 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
       ({ taskId: id, projectId: id === "t1" ? "p1" : "different", totals: { weightedTokens: 234, measurements: 1,
         inputTokens: 110, outputTokens: 124, cacheReadTokens: 0, cacheWriteTokens: 0 }, attempts: [] }) as never);
     const timing = vi.spyOn(TaskUsageClient.prototype, "loadExecution").mockRejectedValueOnce(new Error("timing unavailable"))
-      .mockResolvedValue({ taskId: "t2", projectId: "p1", observedMs: 3700, partial: true, helpers: [] });
+      .mockResolvedValue({ taskId: "t2", projectId: "p1", observedMs: 3700, partial: true, helpers: [],
+        turns: { count: 1, modelMs: 500, outputMs: 200, reasoningMs: 300, toolWaitMs: 100, permissionWaitMs: 400,
+          providerWaitMs: 1800, quietMs: 2700, timeouts: { model: 1, tool: 0, compaction: 0 } } });
     const details = vi.spyOn(TaskUsageClient.prototype, "loadTaskDetail").mockImplementation(async (_project, id) =>
       ({ item: { ...items.find(row => row.id === id), detail: undefined } }) as never);
     try {
@@ -145,6 +147,10 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
       expect(container.textContent).not.toContain("234");
       expect(container.textContent).toContain("3.7 s");
       expect(container.textContent).toContain("Only partial timing");
+      expect(container.textContent).toContain("Longest measured wait · Provider · 1.8 s");
+      expect(container.textContent).toContain("Confirmed timeouts · Model 1");
+      expect(container.querySelector('meter[aria-label="Unclassified"]')?.getAttribute("value")).toBe("900");
+      expect(container.querySelector('meter[aria-label="Reasoning"]')?.getAttribute("value")).toBe("300");
     } finally { usage.mockRestore(); timing.mockRestore(); details.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 

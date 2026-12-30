@@ -97,6 +97,7 @@ export type {
   ProjectLeadStorePort,
 } from "./project-lead.js";
 export type {
+  DependencyOutput,
   ManagedWorkAssignment,
   ManagedWorkExecutionResult,
   ManagedWorkExecutorPort,

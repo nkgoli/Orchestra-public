@@ -1,7 +1,7 @@
 /** ADR-276: at most six subagent Task turns run at once per project; queued turns keep their durable not-started state. */
 import assert from "node:assert/strict";
 import { ConsultantResponseOwner, SubagentTurnSlots, TaskActivationOwner } from "../../../dist/application/index.js";
-import { dependentCounts, taskResources } from "../../../dist/application/task-scheduling.js";
+import { dependentCounts, dependencyRanks, taskResources } from "../../../dist/application/task-scheduling.js";
 import { runHelperPlan } from "../../../dist/application/task-helper-plan.js";
 import { MAX_PARALLEL_SUBAGENTS } from "../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
@@ -24,6 +24,22 @@ export async function verifyContract() {
     await Promise.all([holding, ...waiting]);
     assert.deepEqual(started, expected);
     assert.equal(dependentCounts([["a", "a"], ["a", "b"]]).get("a"), 2);
+  });
+
+  await assertContractCase("PM-125: queued work favors the longest remaining chain without double-counting joins", async () => {
+    const ranks = dependencyRanks([["wide", []], ["left", ["wide"]], ["right", ["wide"]],
+      ["deep", []], ["step", ["deep", "deep"]], ["tail", ["step"]], ["join", ["left", "right", "tail"]]]);
+    assert.deepEqual(ranks.get("wide"), { depth: 2, dependents: 2 });
+    assert.deepEqual(ranks.get("deep"), { depth: 3, dependents: 1 });
+    const slots = new SubagentTurnSlots({ limit: 1 }), gate = Promise.withResolvers(), started = [];
+    const holding = slots.run("p", "busy", "start", () => gate.promise);
+    const waiting = ["wide", "deep"].map(id => slots.run("p", id, "start", async () => started.push(id), [], ranks.get(id)));
+    gate.resolve();
+    await Promise.all([holding, ...waiting]);
+    assert.deepEqual(started, ["deep", "wide"]);
+    assert.equal(dependencyRanks([["a", ["b"]], ["b", ["a"]]]).get("a").depth, 0);
+    const linear = Array.from({ length: 10000 }, (_, i) => [String(i), i ? [String(i - 1)] : []]);
+    assert.equal(dependencyRanks(linear).get("0").depth, linear.length - 1);
   });
 
   await assertContractCase("PM-125: local resource waits leave independent verification free and never reserve a partial set", async () => {

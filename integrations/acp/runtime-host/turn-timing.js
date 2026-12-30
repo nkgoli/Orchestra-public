@@ -9,6 +9,7 @@ const MAX_OPEN_IDS = 1_024;
 export class TurnTiming {
   #tools = new Set();
   #permissions = new Set();
+  #providerRequests = 0;
   #previousStream;
   #start;
   #last;
@@ -28,9 +29,27 @@ export class TurnTiming {
     const bucket = this.#permissions.size ? "permissionWaitMs" : this.#tools.size ? "toolWaitMs"
       : stream && this.#previousStream === stream && elapsed <= MAX_SAMPLE_GAP_MS ? stream : "quietMs";
     this.#counts[bucket] += elapsed;
+    // Keep the historical partition intact. Provider latency is a measured
+    // subset of quiet time, excluding tools, approvals and streamed tokens.
+    if (bucket === "quietMs" && this.#providerRequests > 0) this.#counts.providerWaitMs += elapsed;
     this.#last = at;
     this.#previousStream = stream;
     return at - this.#start;
+  }
+
+  /** Measure time until the first response bytes from an admitted upstream
+   * request. Overlapping requests count once, and the returned release is idempotent. */
+  waitForProvider() {
+    this.#advance();
+    this.#counts.providerWaitMs ??= 0;
+    this.#providerRequests++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#advance();
+      this.#providerRequests--;
+    };
   }
 
   observe(event, privateActivity = false) {

@@ -20,12 +20,38 @@ const media: Record<CreativeKind, RegExp | ((text: string) => boolean)> = {
   cad: /\b(?:cad|cad_create|stl|3mf|mounting plates?|3[ -]?d[ -]?print\w*|printable (?:model|solid)s?)\b/u,
 };
 
+// Keep the scope of a negative list across commas. A later affirmative
+// direction or sentence can still require a different medium on the same Task.
+const exclusion = /\b(?:without|except|exclud(?:e|es|ed|ing)|omit|skip|avoid|instead of|rather than|no|not(?! only\b)|neither|never|don['’]t|forbid)\b/u;
+const direction = /^(?:(?:please|then|also|and|instead)\s+)*(?:add|attach|build|compose|create|deliver|design|draw|export|generate|illustrate|implement|include|integrate|make|paint|produce|provide|record|render|require|use|write)\b/u;
+const excludedList = /\b(?:(?:is|are|remain|must be|should be)\s+)?(?:not (?:allowed|required|needed|requested|permitted)|excluded|omitted|prohibited|forbidden|out of scope)\s*$/u;
+
+function affirmativeClauses(sentence: string): string[] {
+  const clauses: string[] = [];
+  let excluding = false;
+  for (const part of sentence.split(",")) {
+    const clause = part.trim();
+    if (direction.test(clause)) excluding = false;
+    if (excluding) continue;
+    if (excludedList.test(clause)) {
+      // "3D, audio and video are excluded" qualifies the preceding nouns too.
+      while (clauses.length && !direction.test(clauses.at(-1)!)) clauses.pop();
+      continue;
+    }
+    const start = clause.search(exclusion);
+    if (start >= 0) excluding = true;
+    clauses.push(start < 0 ? clause : clause.slice(0, start));
+  }
+  return clauses;
+}
+
 /** Select each applicable discipline once. Ignore excluded formats, source material and incidental file support. */
 export function creativeKinds(text: string): readonly CreativeKind[] {
   const targets = text.toLowerCase().replace(/^(?:description|objective|outcome|text):\s*/gmu, "")
-    .split(/[\n;,!?]|\.(?=\s|$)|\bbut\b/u)
+    .split(/[\n;!?]|\.(?=\s|$)|\b(?:but|however|and then)\b/u)
+    .flatMap(affirmativeClauses)
     .filter(clause => !/^\s*(?:document\s|analyse\b|analyze\b|investigate\b|summari[sz]e\b|(?:write|send|update|edit|fix) (?:an? |the )?(?:email|readme|changelog|release notes?|analysis report)\b)/u.test(clause))
-    .map(clause => clause.replace(/\b(?:without|except|exclude|avoid|instead of|rather than|no|not|don['’]t|support for|based on|about|using existing|from (?:the |an? |this )?(?:existing |supplied |assigned )?(?:audio|video|music|pdf|slides?|presentation|logo|icons?|dashboard))\b.*/u, ""))
+    .map(clause => clause.replace(/\b(?:support for|based on|about|using existing|from (?:the |an? |this )?(?:existing |supplied |assigned )?(?:audio|video|music|pdf|slides?|presentation|logo|icons?|dashboard))\b.*/u, ""))
     .filter(clause => !/\b(?:accept|upload|download|parse|support|import) (?:\w+ ){0,2}(?:pdfs?|videos?|audio|music|icons?|images?|slides?|file formats?)\b|\b(?:database connection|database migration|authentication|routing bug|dependency upgrade)\b/u.test(clause))
     .filter(clause => !/\b(?:file support|file types?|content types?|mime|api endpoints?|file extensions?)\b/u.test(clause))
     .filter(clause => !/\b(?:image|video|audio|model|pdf|document|icon|thumbnail|slide|dashboard|sound)s? (?:players?|controls?|buttons?|loaders?|uploads?|downloads?|extensions?|support|formats?|parsers?|settings?|muting|playback|pickers?|pipelines?|decoders?|encoders?|library|libraries|api|routes?|components?|widgets?|cache|tests?)\b/u.test(clause));

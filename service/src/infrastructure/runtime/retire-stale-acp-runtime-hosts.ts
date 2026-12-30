@@ -1,4 +1,4 @@
-/** Retire superseded, idle ACP hosts after the new sidecar has acquired its process lease. */
+/** Retire idle ACP hosts while this sidecar owns the data-root lease. Warm sessions survive normal startup. */
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readDescriptor, type RuntimeDescriptor } from "./reconnectable-acp-runtime-host-client.js";
@@ -19,9 +19,12 @@ export interface AcpHostRetirementSummary {
 export async function retireStaleAcpRuntimeHosts(options: {
   readonly attemptsRoot: string;
   readonly runtimeReleaseDigest: string;
+  /** Only the draining owner may retire its own release. Bound the sweep by the configured stop budget. */
+  readonly shutdownBudgetMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly isProcessAlive?: (pid: number) => boolean;
 }): Promise<AcpHostRetirementSummary> {
+  const until = options.shutdownBudgetMs === undefined ? Infinity : performance.now() + options.shutdownBudgetMs;
   let entries;
   try {
     if (!(await lstat(options.attemptsRoot)).isDirectory() ||
@@ -40,7 +43,7 @@ export async function retireStaleAcpRuntimeHosts(options: {
   let cursor = 0;
   /** Bound concurrent disk and loopback reads without serially delaying ACP readiness for every retained attempt. */
   const worker = async (): Promise<void> => {
-    while (cursor < selected.length) {
+    while (cursor < selected.length && performance.now() < until) {
       const entry = selected[cursor++];
       if (entry === undefined) break;
       const directory = join(root, entry.name, "runtime-service");
@@ -49,12 +52,12 @@ export async function retireStaleAcpRuntimeHosts(options: {
         if (!stat.isDirectory() || stat.isSymbolicLink() || await realpath(directory) !== directory) continue;
         const descriptor = await readDescriptor(join(directory, "connection.json"));
         if (descriptor === undefined || descriptor.stopped ||
-            descriptor.runtimeReleaseDigest === options.runtimeReleaseDigest) continue;
+            (options.shutdownBudgetMs === undefined && descriptor.runtimeReleaseDigest === options.runtimeReleaseDigest)) continue;
         inspected += 1;
         if (!Number.isSafeInteger(descriptor.pid) || descriptor.pid! < 1 ||
             !(options.isProcessAlive ?? processAlive)(descriptor.pid!)) { unavailable += 1; continue; }
         // ADR-388: an idle host retires even with unobserved tool calls; its receipts stay and its Task's next start reports them.
-        const outcome = await retireOne(descriptor, directory, options.fetchImpl ?? fetch);
+        const outcome = await retireOne(descriptor, directory, options.fetchImpl ?? fetch, until);
         if (outcome === "active") { active += 1; continue; }
         if (outcome === "unavailable") { unavailable += 1; continue; }
         retired += 1;
@@ -64,25 +67,27 @@ export async function retireStaleAcpRuntimeHosts(options: {
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, selected.length) }, () => worker()));
-  return { inspected, retired, active, unavailable, truncated: attempts.length > MAX_ATTEMPTS };
+  return { inspected, retired, active, unavailable, truncated: cursor < attempts.length };
 }
 
 /** Ask the host to atomically retire itself; a legacy host without the atomic operation remains for exact-project recovery. */
-async function retireOne(descriptor: RuntimeDescriptor, directory: string, fetchImpl: typeof fetch): Promise<"retired" | "active" | "unavailable"> {
-  const retirement = await request(fetchImpl, descriptor, "/runtime/v1/retire-idle", {
+async function retireOne(descriptor: RuntimeDescriptor, directory: string, fetchImpl: typeof fetch, until: number): Promise<"retired" | "active" | "unavailable"> {
+  const timeout = Math.ceil(Math.min(DEADLINE_MS, until - performance.now()));
+  if (timeout <= 0) return "unavailable";
+  const retirement = await request(fetchImpl, descriptor, "/runtime/v1/retire-idle", timeout, {
     binding: descriptor.binding, configurationDigest: descriptor.configurationDigest,
   });
-  if (retirement.status === 202) return await stopped(directory) ? "retired" : "unavailable";
+  if (retirement.status === 202) return await stopped(directory, descriptor, until) ? "retired" : "unavailable";
   if (retirement.code === "ACP_RUNTIME_RETIRE_NOT_IDLE") return "active";
   return "unavailable";
 }
 
 /** Bound every local control call and decode only its small protocol receipt. */
-async function request(fetchImpl: typeof fetch, descriptor: RuntimeDescriptor, path: string, body?: object):
+async function request(fetchImpl: typeof fetch, descriptor: RuntimeDescriptor, path: string, timeout: number, body?: object):
     Promise<{ status: number; code?: string; body: Record<string, unknown> }> {
   try {
     const response = await fetchImpl(new URL(path, descriptor.baseUrl), {
-      method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(DEADLINE_MS),
+      method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(timeout),
       headers: { Authorization: `Bearer ${descriptor.token}`, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -103,10 +108,15 @@ async function request(fetchImpl: typeof fetch, descriptor: RuntimeDescriptor, p
 }
 
 /** Require the stopped descriptor, which is written only after native child-stop proof. */
-async function stopped(directory: string): Promise<boolean> {
-  for (let poll = 0; poll < RETIRE_CONFIRM_MS / 100; poll += 1) {
-    if ((await readDescriptor(join(directory, "connection.json")))?.stopped === true) return true;
-    await new Promise(resolve => setTimeout(resolve, 100));
+async function stopped(directory: string, expected: RuntimeDescriptor, until: number): Promise<boolean> {
+  const deadline = Math.min(until, performance.now() + RETIRE_CONFIRM_MS);
+  while (performance.now() < deadline) {
+    const current = await readDescriptor(join(directory, "connection.json"));
+    if (current?.instanceId !== expected.instanceId || current.pid !== expected.pid ||
+        current.configurationDigest !== expected.configurationDigest) return false;
+    if (current.stopped === true) return true;
+    const delay = Math.min(100, deadline - performance.now());
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
   }
   return false;
 }

@@ -1,3 +1,4 @@
+/** Project non-overlapping measured intervals and bounded Task bottleneck evidence on demand. */
 import type { DiagnosticQueryOutcome, DiagnosticTraceQueryPort } from "../ports/index.js";
 
 type Interval = { start: number; end: number };
@@ -27,7 +28,9 @@ function covered(intervals: Interval[]): number {
 export function taskExecutionProjection(projectId: string, taskId: string, page: DiagnosticQueryOutcome) {
   if (page.status !== "ok") return { projectId, taskId, helpers: [], partial: true };
   const setup: Interval[] = [], execution: Interval[] = [];
-  const turns = { count: 0, modelMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 0 };
+  const turns = { count: 0, modelMs: 0, outputMs: 0, reasoningMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 0 };
+  let providerWaitMs: number | undefined;
+  const timeouts = { model: 0, tool: 0, compaction: 0 };
   const helpers = new Map<string, Helper>();
   const seen = new Set<string>();
   let partial = page.truncatedScan || !!page.nextCursor || !!page.omittedUnsafeRecords;
@@ -61,6 +64,18 @@ export function taskExecutionProjection(projectId: string, taskId: string, page:
       execution.push({ start: end - ms, end });
       turns.count++;
       turns.modelMs += values[0]! + values[1]!;
+      turns.outputMs += values[0]!;
+      turns.reasoningMs += values[1]!;
+      const provider = counters?.["providerWaitMs"];
+      if (provider !== undefined) {
+        if (duration(provider) && provider <= values[4]!) providerWaitMs = (providerWaitMs ?? 0) + provider;
+        else partial = true;
+      }
+      if (outcome === "failed") {
+        if (fields["reasonCode"] === "MODEL_IDLE_TIMEOUT") timeouts.model++;
+        if (fields["reasonCode"] === "SHELL_TOOL_TIMEOUT") timeouts.tool++;
+        if (fields["reasonCode"] === "COMPACTION_TIMEOUT") timeouts.compaction++;
+      }
       turns.toolWaitMs += values[2]!;
       turns.permissionWaitMs += values[3]!;
       turns.quietMs += values[4]!;
@@ -68,7 +83,9 @@ export function taskExecutionProjection(projectId: string, taskId: string, page:
   }
   return { projectId, taskId, partial, helpers: [...helpers.values()],
     ...(execution.length || setup.length ? { observedMs: covered([...setup, ...execution]) } : {}),
-    ...(setup.length ? { preparationMs: covered(setup) } : {}), ...(turns.count ? { turns } : {}) };
+    ...(setup.length ? { preparationMs: covered(setup) } : {}),
+    ...(turns.count ? { turns: { ...turns, ...(providerWaitMs !== undefined ? { providerWaitMs } : {}),
+      ...(timeouts.model || timeouts.tool || timeouts.compaction ? { timeouts } : {}) } } : {}) };
 }
 
 /** Retained records are read on explicit request only. Never scan a checkout or infer execution from an assignment. */

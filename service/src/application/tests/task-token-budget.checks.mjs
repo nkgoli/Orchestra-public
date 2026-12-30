@@ -569,10 +569,20 @@ export async function verifyContract() {
     ]), projectId, taskId);
     assert.deepEqual(parseTaskExecution(result, projectId, taskId), {
       projectId, taskId, observedMs: 9000, preparationMs: 1000, partial: false,
-      turns: { count: 1, modelMs: 1500, toolWaitMs: 5000, permissionWaitMs: 500, quietMs: 1000 },
+      turns: { count: 1, modelMs: 1500, outputMs: 500, reasoningMs: 1000, toolWaitMs: 5000, permissionWaitMs: 500, quietMs: 1000 },
       helpers: [{ profileId: "worker", mode: "investigate", durationMs: 5000, outcome: "succeeded" },
         { profileId: "worker", mode: "investigate", outcome: "started" }],
     });
+    const stalled = record("ACP_TURN_TIMING", 20000, { durationMs: 8000, outcome: "failed", reasonCode: "MODEL_IDLE_TIMEOUT",
+      counters: { ...turn.fields.counters, providerWaitMs: 700 } });
+    const summary = parseTaskExecution(await readTaskExecution(reader([turn, stalled]), projectId, taskId), projectId, taskId);
+    assert.deepEqual(summary.turns.timeouts, { model: 1, tool: 0, compaction: 0 });
+    assert.equal(summary.turns.quietMs, 2000);
+    assert.equal(summary.turns.providerWaitMs, 700);
+    stalled.fields.counters.providerWaitMs = 1001;
+    const invalid = await readTaskExecution(reader([stalled]), projectId, taskId);
+    assert.equal(invalid.partial, true);
+    assert.equal(invalid.turns.providerWaitMs, undefined);
     assert.throws(() => parseTaskExecution(result, "foreign", taskId), /TASK_EXECUTION_INVALID/);
     assert.throws(() => parseTaskExecution({ ...result, prompt: "untrusted" }, projectId, taskId), /TASK_EXECUTION_INVALID/);
     const empty = await readTaskExecution(reader([record("ACP_TURN_TIMING", 700, { durationMs: 100, counters: {} })]), projectId, taskId);

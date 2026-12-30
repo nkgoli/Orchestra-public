@@ -22,6 +22,18 @@
       "properties": {
         "count": { "type": "integer", "minimum": 1 },
         "modelMs": { "$ref": "#/definitions/ms" },
+        "outputMs": { "$ref": "#/definitions/ms" },
+        "reasoningMs": { "$ref": "#/definitions/ms" },
+        "providerWaitMs": { "$ref": "#/definitions/ms", "description": "Observed time to first provider bytes, included in quietMs. Omitted when unobserved." },
+        "timeouts": {
+          "type": "object", "additionalProperties": false,
+          "required": ["model", "tool", "compaction"],
+          "properties": {
+            "model": { "type": "integer", "minimum": 0 },
+            "tool": { "type": "integer", "minimum": 0 },
+            "compaction": { "type": "integer", "minimum": 0 }
+          }
+        },
         "toolWaitMs": { "$ref": "#/definitions/ms" },
         "permissionWaitMs": { "$ref": "#/definitions/ms" },
         "quietMs": { "$ref": "#/definitions/ms" }

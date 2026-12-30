@@ -57,8 +57,17 @@ function TaskReport({ client, project, item, changes, stale }: {
   const turns = timing?.turns;
   const totals = usage?.totals;
   const attempts = usage?.attempts ?? [];
-  const measurements = [["Preparation", timing?.preparationMs], ["Model", turns?.modelMs],
-    ["Tools", turns?.toolWaitMs], ["Permissions", turns?.permissionWaitMs], ["Quiet", turns?.quietMs]] as const;
+  const activity = turns?.outputMs !== undefined && turns.reasoningMs !== undefined
+    ? [["Output", turns.outputMs], ["Reasoning", turns.reasoningMs]] as const
+    : [["Model", turns?.modelMs]] as const;
+  // Provider latency is a subset of quiet time in the wire format. Split
+  // it out once here, including a zero measurement when the host saw one.
+  const unknown = turns ? turns.quietMs - (turns.providerWaitMs ?? 0) : undefined;
+  const waits = [["Tools", turns?.toolWaitMs], ["Permissions", turns?.permissionWaitMs],
+    ["Provider", turns?.providerWaitMs]] as const;
+  const largest = waits.filter(([, ms]) => ms && ms > 0).sort((a, b) => b[1]! - a[1]!)[0];
+  const measurements = [["Preparation", timing?.preparationMs], ...activity, ...waits, ["Unclassified", unknown]] as const;
+  const timeout = turns?.timeouts;
   const previous = task.submissions.slice(0, -1).flatMap(s => s.workReport?.taskId === task.id ?
     s.workReport.checks.filter(c => c.outcome === "failed").map(c => c.name) : []);
   return <>
@@ -70,10 +79,19 @@ function TaskReport({ client, project, item, changes, stale }: {
       <div><dt>Attempts</dt><dd>{usage ? attempts.length : "—"}</dd></div>
       <div><dt>Failed helpers</dt><dd>{timing ? timing.helpers.filter(h => h.outcome === "failed").length : "—"}</dd></div>
     </dl>
+    {largest && <p><strong>Longest measured wait · {largest[0]} · {duration(largest[1])}</strong>{" "}
+      {largest[0] === "Permissions" ? "Review Tool approvals in Settings to check which actions need your input."
+        : largest[0] === "Tools" ? "Check tool calls in Task activity for slow steps."
+        : "This measures time to the first response bytes on requests Orchestra can observe."}</p>}
+    {timeout && <p><strong>Confirmed timeouts</strong> · Model {timeout.model} · Tool {timeout.tool} · Context compaction {timeout.compaction}</p>}
     {timing && <div className="reliability-time">{measurements.map(([name, ms]) =>
       <div key={name}><span>{name}</span><meter aria-label={name} min={0}
         max={Math.max(1, ...measurements.map(([, n]) => n ?? 0))} value={ms ?? 0} /><small>{duration(ms)}</small></div>)}</div>}
     {timing && <p>Bars compare recorded durations. Work may overlap. {timing.partial && "Only partial timing is available."}</p>}
+    {turns && <details><summary>How to read these times</summary>
+      <p>Output and reasoning measure observed streams. Provider time covers measured waits for the first response bytes.
+        A dash means no measurement. Unclassified gaps can include hidden provider work and do not prove a stall.
+        Only recorded deadline failures count as timeouts.</p></details>}
     {totals && totals.measurements > 0 && <p>{totals.inputTokens.toLocaleString()} input · {totals.outputTokens.toLocaleString()} output
       {" · "}{totals.cacheReadTokens.toLocaleString()} cache reads · {totals.cacheWriteTokens.toLocaleString()} cache writes</p>}
     {attempts.length > 0 && <details open={attempts.length > 1}><summary>Attempts and recovery</summary>
