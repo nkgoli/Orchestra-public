@@ -1,0 +1,56 @@
+name: Windows portable download
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+permissions: {}
+jobs:
+  install-and-launch:
+    if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'portable-v') && !github.event.release.prerelease)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      # Deliberately run without checking out source. This machine only sees the public release.
+      - name: Install the latest portable download
+        run: |
+          $setup = Invoke-RestMethod 'https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/scripts/install-portable.ps1'
+          & ([scriptblock]::Create($setup)) -NoLaunch
+      - name: Verify agent tools and open the desktop
+        run: |
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Orchestra Portable.lnk'))
+          $exe = $shortcut.TargetPath
+          $directory = $shortcut.WorkingDirectory
+          $packs = Join-Path $directory 'runtime-packs'
+          $prepare = Start-Process -FilePath $exe -ArgumentList @('--prepare-development-agent-dependencies-from', ('"{0}"' -f $packs)) -WorkingDirectory $directory -Wait -PassThru
+          if ($prepare.ExitCode -ne 0) { throw "Runtime preparation exited with $($prepare.ExitCode)." }
+          $desktop = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
+          $file = Join-Path $env:USERPROFILE '.orchestra\rendezvous.json'
+          $deadline = [DateTime]::UtcNow.AddMinutes(3)
+          do {
+              if ($desktop.HasExited) { throw "Desktop exited with $($desktop.ExitCode)." }
+              if (Test-Path -LiteralPath $file) {
+                  $connection = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json
+                  try {
+                      $uri = 'http://127.0.0.1:' + [int]$connection.port + '/handshake'
+                      $identity = Invoke-RestMethod $uri -Headers @{ 'X-Orchestra-Session' = $connection.sessionToken } -TimeoutSec 5 -MaximumRedirection 0
+                      if ($identity.instanceId -and $identity.instanceId -eq $connection.instanceId) { break }
+                  } catch { }
+              }
+              Start-Sleep -Seconds 2
+          } while ([DateTime]::UtcNow -lt $deadline)
+          if (-not $identity -or $identity.instanceId -ne $connection.instanceId) { throw 'Desktop service handshake failed.' }
+          $quit = Start-Process -FilePath $exe -ArgumentList @('--quit-for-rebuild', [string]$desktop.Id) -WorkingDirectory $directory -Wait -PassThru
+          if ($quit.ExitCode -ne 0 -or -not $desktop.WaitForExit(30000)) { throw 'Portable desktop did not quit.' }
+      - name: Check for updates and uninstall
+        run: |
+          $programs = [Environment]::GetFolderPath('Programs')
+          $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Orchestra Portable.lnk'))
+          $management = Join-Path $shortcut.WorkingDirectory 'setup'
+          & (Join-Path $management 'Install-Orchestra.ps1') -NoLaunch
+          & (Join-Path $management 'Uninstall-Orchestra.ps1')
+          if (Test-Path -LiteralPath $shortcut.TargetPath) { throw 'Uninstall left the desktop executable.' }
+          if (Test-Path -LiteralPath (Join-Path $programs 'Orchestra Portable.lnk')) { throw 'Uninstall left the app shortcut.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.orchestra\install\current.json'))) { throw 'Uninstall removed shared Orchestra data.' }

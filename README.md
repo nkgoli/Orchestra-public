@@ -4,7 +4,7 @@
 
 Orchestra is a Windows desktop app. Describe what you want in chat. The **Agent**, your project lead, plans the work, splits it into Tasks and hands each Task to a **subagent** running a model you chose: Claude Code, Codex, GitHub Copilot, a local Ollama model or any OpenAI-compatible API. Every message, Task, change and check is recorded on your computer, so you can always see what happened and why.
 
-[Install](docs/get-started/install.md) · [First project](docs/get-started/first-project.md) · [Documentation](docs/README.md) · [How it works](docs/concepts/how-orchestra-works.md) · [Architecture](docs/architecture/overview.md)
+**[Download for Windows (x64)](https://github.com/nkgoli/Orchestra-public/releases/latest/download/Orchestra-windows-x64.zip)** · [PowerShell setup](#install-on-windows) · [Build from source](#build-from-source) · [First project](docs/get-started/first-project.md) · [Documentation](docs/README.md) · [How it works](docs/concepts/how-orchestra-works.md) · [Architecture](docs/architecture/overview.md)
 
 ![Orchestra's Project Chat. The Agent, Maya, reports a finished change with the files it touched and the test result. Below it, the Changes card shows two passed checks and the merge into main, and a line above the message box shows a subagent at work.](docs/images/project-chat.png)
 
@@ -38,13 +38,29 @@ You decide what to build and approve plans. The Agent decides how to split the w
 
 ## Quick start
 
-Orchestra runs on x64 Windows 11, or x64 Windows 10 version 2004 or later. Open PowerShell and run:
+Orchestra runs on x64 Windows 11, or x64 Windows 10 version 2004 or later.
+
+### Install on Windows
+
+**[Download the Windows portable ZIP](https://github.com/nkgoli/Orchestra-public/releases/latest/download/Orchestra-windows-x64.zip)** or let setup download it for you. This is an unsigned preview. In 64-bit PowerShell, run the command below. If you already downloaded the ZIP, run it from that folder.
+
+```powershell
+irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/scripts/install-portable.ps1 | iex
+```
+
+Setup checks for updates, verifies the ZIP, extracts the compiled app and adds **Orchestra Portable** to Start. The ZIP includes the agent tools. On first launch the app prepares them locally.
+
+Run setup again or choose **Update Orchestra Portable** from Start for updates. Choose **Uninstall Orchestra Portable** to remove the app and keep your project history. [Install, update and uninstall](docs/get-started/install.md#install-the-windows-portable-zip)
+
+### Build from source
+
+To compile **Orchestra Development** on your computer, run this command in PowerShell. It installs the missing build tools, builds the app and opens it. [Source build details](docs/get-started/install.md#install-with-one-command)
 
 ```powershell
 irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/install.ps1 | iex
 ```
 
-This installs any build tools you're missing, builds the app and its local service, downloads the agent tools and opens **Orchestra Development**. The first time takes a while. [What it installs](docs/get-started/install.md#install-with-one-command). Then:
+### Open your first project
 
 1. Choose **File → New project**, or **File → Open folder…** for an existing app. A new project opens on its guided start; a folder with code opens in **Project Chat**.
 2. If the Agent has no model yet, select **Connect** on the first screen and choose one.
@@ -52,7 +68,7 @@ This installs any build tools you're missing, builds the app and its local servi
 
 In **Project Chat**, select **Approve for me** next to **+** to manage [automatic tool approvals for this project](docs/guides/working-with-the-agent.md#tool-permissions).
 
-[Your first project](docs/get-started/first-project.md) walks through it. If you have a signed release, see [Install a signed release](docs/get-started/install.md#install-a-signed-release).
+[Your first project](docs/get-started/first-project.md) walks through it.
 
 ## Documentation
 

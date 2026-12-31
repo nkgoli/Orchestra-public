@@ -2,17 +2,27 @@
 
 Orchestra runs on **x64 Windows 11**, or **x64 Windows 10 version 2004** or later. It needs the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
 
-There are three ways to get it:
-
-- [Install with one command](#install-with-one-command). Start here if you're not sure.
-- [Install a signed release](#install-a-signed-release), if you have one.
-- [Build from source by hand](#build-from-source-by-hand), to manage the build tools yourself.
+- **[Install the Windows portable ZIP](#install-the-windows-portable-zip)** for the precompiled app.
+- [Build from source with one command](#install-with-one-command), or [build by hand](#build-from-source-by-hand).
+- [Install a signed release](#install-a-signed-release) if you have an Orchestra App Installer feed.
 
 You then need [at least one agent](#install-an-agent) for the team to use.
 
+## Install the Windows portable ZIP
+
+Open 64-bit PowerShell as your usual Windows user and run:
+
+```powershell
+irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/scripts/install-portable.ps1 | iex
+```
+
+Setup checks the latest release, verifies its SHA-256 and extracts it to a version folder under `%LOCALAPPDATA%\OrchestraPortable`. It uses WinGet to install Git, WebView2 or the Visual C++ x64 Redistributable if missing. Windows may ask for permission. The unsigned preview includes the desktop, local service and agent packs.
+
+If you prefer to download the file yourself, save the [portable ZIP](https://github.com/nkgoli/Orchestra-public/releases/latest/download/Orchestra-windows-x64.zip), then run the same command from your downloads folder. Setup reuses a matching ZIP. Open **Orchestra Portable** from Start. The app identifies itself as **Orchestra Development**.
+
 ## Install with one command
 
-Open PowerShell from Start and run:
+To compile the app locally, open PowerShell from Start and run:
 
 ```powershell
 irm https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/install.ps1 | iex
@@ -99,7 +109,7 @@ Orchestra uses the Claude Code and Codex installations it finds on this computer
 
 ## Check that it works
 
-With Orchestra running, from the repository folder:
+For the portable build, open **Settings → General** to see the agent tools status. For a source build, you can also check from the repository folder while Orchestra is running:
 
 ```powershell
 npm.cmd run orchestra -- status
@@ -109,6 +119,8 @@ It prints the current project's state. Exit code `3` means Orchestra isn't runni
 
 ## Update and uninstall
 
+- **Portable update.** Choose **Update Orchestra Portable** from Start or rerun PowerShell setup. Setup checks GitHub each time and skips downloading an installed version. If another Orchestra instance is running, finish your work and restart Windows before opening the updated app.
+- **Portable uninstall.** Quit the portable app from the tray, then choose **Uninstall Orchestra Portable** from Start. This works offline and removes the portable versions and shortcuts. Shared agent tools, settings and projects stay in `%USERPROFILE%\.orchestra`.
 - **Signed release.** Windows checks the release feed for updates. To uninstall, remove **Orchestra** in Windows **Settings → Apps → Installed apps**.
 - **One command.** Run the install command again. It updates a clean `main` checkout. If you've edited the source or switched branch, it builds what's there.
 - **Source build.** Run `git pull`, then `npm.cmd run dev:refresh`.

@@ -30,6 +30,10 @@ npm.cmd run dev:refresh
 
 The refresh command installs the locked JavaScript dependencies, prepares the agent tools, builds the Windows executable and starts the local service. The first build needs internet access to fetch dependencies. If another Orchestra Development instance has active work, let the work finish or pause it in the app before rebuilding.
 
+## Build a Windows portable ZIP
+
+From a clean public checkout with the Windows build prerequisites, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-portable.ps1 -Tag portable-v0.0.1.1`, using the tag for the new preview. The command builds the unsigned desktop with the Development identity and stages the ZIP and PowerShell setup script in `dist/portable/<tag>`. Publish those two files together on the GitHub release for that tag and mark it latest. The installer reads its version and ZIP digest from GitHub on each run.
+
 ## Develop and test
 
 For JavaScript or TypeScript development without opening the native app:
