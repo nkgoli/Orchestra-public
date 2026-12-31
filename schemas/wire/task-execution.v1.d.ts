@@ -18,6 +18,14 @@ export interface TaskExecutionView {
     readonly partial: boolean;
     readonly observedMs?: Ms;
     readonly preparationMs?: Ms;
+    /**
+     * Cumulative observed agent execution including helper runs, excluding workspace preparation.
+     */
+    readonly agentMs?: number;
+    /**
+     * Agent time in excess of the union of observed execution intervals.
+     */
+    readonly overlapMs?: number;
     readonly turns?: {
         readonly count: number;
         readonly modelMs: Ms;
@@ -39,6 +47,31 @@ export interface TaskExecutionView {
             readonly compaction: number;
         };
         readonly toolWaitMs: Ms;
+        /**
+         * Coverage for profiled turns only. Foreground, background and unresolved time partition toolOpenMs. Parallel time is a subset. Group times sum individual calls and can overlap.
+         */
+        readonly toolActivity?: {
+            readonly profiledTurns: number;
+            readonly toolOpenMs: Ms;
+            readonly foregroundMs: Ms;
+            readonly backgroundMs: Ms;
+            readonly unresolvedMs: Ms;
+            readonly parallelMs: Ms;
+            readonly unfinished: number;
+            readonly oldestOpenMs: Ms;
+            readonly peakTools: number;
+            readonly backgroundCalls: number;
+            readonly trackedCalls: number;
+            readonly groups: readonly {
+                readonly name: "browser" | "blender" | "build" | "verification" | "shell" | "files" | "orchestra" | "mcp" | "other";
+                readonly calls: number;
+                readonly activeMs: Ms;
+                readonly longestMs: Ms;
+                readonly failed: number;
+                readonly unfinished: number;
+                readonly backgroundCalls: number;
+            }[];
+        };
         readonly permissionWaitMs: Ms;
         readonly quietMs: Ms;
     };

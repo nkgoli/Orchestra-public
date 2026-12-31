@@ -24,6 +24,8 @@ function validate(row, seen) {
       typeof row.runId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(row.runId) ||
       !["delivery-verified", "incomplete"].includes(row.outcome) || row.messages !== 1 ||
       ![row.elapsedMs, row.permissionMs, row.firstTaskMs, row.timing?.toolWaitMs].every(duration) ||
+      ![row.efficiency?.usage?.totalTokens, row.efficiency?.reads?.observed, row.efficiency?.reads?.repeated].every(duration) ||
+      (row.efficiency?.reads && !(row.efficiency.reads.repeated <= row.efficiency.reads.observed)) ||
       (row.featureResults !== undefined && !Array.isArray(row.featureResults))) throw new Error("INVALID_GRADE");
   if (seen.has(row.runId)) throw new Error("DUPLICATE_RUN");
   seen.add(row.runId);
@@ -77,6 +79,20 @@ function verdict(results) {
   return !results.length || results.some(row => row.status === "inconclusive") ? "inconclusive" : "stable";
 }
 
+// Do not count an unverified or incomplete project as a saving. Use medians for
+// complete runs only and preserve missing instrumentation, including old grades.
+function compareEfficiency(group, read) {
+  const sample = rows => {
+    const completed = rows.filter(({ row }) => delivered(row));
+    const measured = completed.map(({ row }) => read(row)).filter(n => Number.isSafeInteger(n) && n >= 0);
+    return { ...distribution(measured), eligible: completed.length };
+  };
+  const baseline = sample(group.baseline), candidate = sample(group.candidate);
+  const comparable = [baseline, candidate].every(s => s.count === s.eligible && s.count >= policy.minimumRuns);
+  return { baseline, candidate, savingsPercent: comparable && baseline.median > 0
+    ? 100 * (baseline.median - candidate.median) / baseline.median : null };
+}
+
 function compareGroup(group) {
   const metrics = {
     completion: compareRate(group, row => delivered(row) ? "passed" : "failed"),
@@ -90,9 +106,33 @@ function compareGroup(group) {
   for (const row of [...group.baseline, ...group.candidate]) for (const id of row.features.keys()) ids.add(id);
   const features = [...ids].sort().map(id => ({ id, ...compareRate(group, (_, results) => results.get(id)) }));
   const interactions = verdict(features);
-  return { ...group.identity, status: verdict([...Object.values(metrics), { status: interactions }]), metrics, interactions, features,
-    repairs: { baseline: summarizeRepairRuns(group.baseline.map(entry => entry.row.repairs)),
-      candidate: summarizeRepairRuns(group.candidate.map(entry => entry.row.repairs)) } };
+  const repairs = { baseline: summarizeRepairRuns(group.baseline.map(entry => entry.row.repairs)),
+    candidate: summarizeRepairRuns(group.candidate.map(entry => entry.row.repairs)) };
+  const efficiency = {
+    totalTokens: compareEfficiency(group, row => row.efficiency?.usage?.totalTokens),
+    repeatedReads: compareEfficiency(group, row => row.efficiency?.reads?.observed > 0 ? row.efficiency.reads.repeated : undefined),
+    executionMs: compareEfficiency(group, row => row.elapsedMs - row.permissionMs),
+    // Missing or partial breakdowns are never zero-cost samples.
+    foregroundMs: compareEfficiency(group, row => {
+      const detail = row.toolActivity;
+      if (detail?.partial !== false || detail.profiledTurns !== row.turns || detail.toolOpenMs !== row.timing?.toolWaitMs ||
+          ![detail.foregroundMs, detail.backgroundMs, detail.unresolvedMs].every(duration) ||
+          detail.foregroundMs + detail.backgroundMs + detail.unresolvedMs !== detail.toolOpenMs) return;
+      return detail.foregroundMs;
+    }),
+  };
+  const checks = [...Object.values(metrics), { status: interactions }];
+  // A cohort with no repair opportunities has no rate to regress. Never let
+  // missing observations inflate a measured recovery rate.
+  if (repairs.baseline.attempts && repairs.candidate.attempts) {
+    const complete = [repairs.baseline, repairs.candidate].every(summary => !summary.unobservedRuns && !summary.unknown &&
+      summary.attempts >= policy.minimumRuns && summary.observedRuns >= policy.minimumRuns);
+    repairs.status = !complete ? "inconclusive"
+      : 100 * (repairs.baseline.corrected * repairs.candidate.attempts - repairs.candidate.corrected * repairs.baseline.attempts)
+        >= policy.dropPercentagePoints * repairs.baseline.attempts * repairs.candidate.attempts ? "regression" : "stable";
+    checks.push(repairs);
+  }
+  return { ...group.identity, status: verdict(checks), metrics, interactions, features, repairs, efficiency };
 }
 
 /** Compare independent grade arrays by exact benchmark configuration. Missing cohorts, timings

@@ -80,6 +80,7 @@ export async function verifyContract() {
     assert.match(guidance, /referenceMatch/u);
     assert.match(guidance, /scene_create.*scene_preview.*inspection:true.*scene_export.*same reviewed revision/u);
     assert.match(guidance, /scene_status to completion.*reviewMetrics.*creative-3d/u);
+    assert.match(guidance, /Every delivered \.blend needs a matching inspected export.*Reuse identical models/u);
     assert.match(guidance, /Paid actions require explicit approval/u);
     assert.match(guidance, /One shot.*Guided/u);
     assert.equal(guidance.match(/Listen to the export/gu)?.length, 1);

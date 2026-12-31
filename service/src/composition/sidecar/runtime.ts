@@ -2775,8 +2775,9 @@ export async function startSidecar(
       ...(attention.requestSettlements.length === 0 ? {} : { settledRequests: attention.requestSettlements }),
       ...(finishedTasks.length === 0 ? {} : { finishedTasks }),
       ...(projectPlan === undefined ? {} : { projectPlan }),
-      ...(projectDiagrams.length === 0 ? {} : { projectDiagrams }),
-      ...(projectDesigns.length === 0 ? {} : { projectDesigns }),
+      // Preserve verified empty collections so the coordinator can distinguish
+      // an empty project from sections that were not read on this turn.
+      projectDiagrams, projectDesigns,
       ...(artifacts.length === 0 ? {} : { projectArtifacts: projectArtifactOverview(artifacts, limits) }),
     };
   };

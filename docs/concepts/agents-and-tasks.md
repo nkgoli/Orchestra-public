@@ -58,7 +58,9 @@ Orchestra compares the fingerprints of cited files in the prepared checkout. It 
 
 For local work, Orchestra also gives the owner a small map of relevant files already in the Task checkout or prepared Output. It links imports to files, points to named features and controls, and flags places to investigate, such as a `FIXME` near a checkout calculation. Each entry cites its file revision and line numbers. These are clues about the code, so a control still needs a functional check.
 
-Orchestra refreshes the map when the Task starts or receives a follow-up. It drops missing files, skips unreadable or linked files, and keeps the current accepted decisions separate. The map samples supported source files within the [memory and repository limits](../reference/limits.md). Large projects can have other relevant files. Startup, background recovery and remote work skip this local inspection.
+When a local Task starts or receives a follow-up, Orchestra updates a private project inventory of supported tracked files and prepared Output. It saves file fingerprints, names, links, and limitation markers on this computer. It leaves out file bodies and comment text. A later Task can find a matching function and the files that use it even when they were missing from an earlier brief. Orchestra checks the files again in the current workspace before showing any entries. Accepted decisions come from project memory separately.
+
+The inventory can cover more files than the Task brief. By default, the brief holds up to four files within 4 KiB. The map reports how many eligible files Orchestra could read on this pass. Large projects can take several passes within the [memory and repository limits](../reference/limits.md). Missing, unreadable, and linked files provide no evidence. Startup, background recovery, and remote work skip this local inspection.
 
 Your current instructions and the accepted plan still govern the work. History gives the owner no extra permissions and leaves mandatory checks and independent reviews in place.
 

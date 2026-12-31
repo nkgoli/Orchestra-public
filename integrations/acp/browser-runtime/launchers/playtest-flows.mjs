@@ -10,6 +10,8 @@ const features = {
 function observe(scenario) {
   const elements = document.querySelectorAll("body *");
   const controls = [], pieces = [], lines = new Map();
+  const player = /\b(?:dog|doggy|doggo|puppy|pup|player)\b|🐕|🐶/iu;
+  const pickup = /\b(?:treat|snack|biscuit|bone|cookie|collectible)\b|🦴|🍪/iu;
   const compact = value => (typeof value === "string" ? value : "").trim().replace(/\s+/gu, " ").slice(0, 160);
   const box = el => {
     const r = el.getBoundingClientRect();
@@ -40,22 +42,48 @@ function observe(scenario) {
         if (node.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
         let group = el;
         while (group.parentElement && getComputedStyle(group).display === "inline") group = group.parentElement;
-        if (lines.size < 100) lines.set(group, compact((lines.get(group) ?? "") + " " + node.textContent));
+        // Parents are visited before their children. Keep each visible piece until
+        // we can read e.g. "<b>0</b> <span>/</span> 3" in document order.
+        if (!lines.has(group) && lines.size < 100) lines.set(group, []);
+        const parts = lines.get(group);
+        if (parts && parts.length < 160) parts.push(node);
       }
     }
-    if (scenario !== "dog" || el.matches("h1,h2,h3,p,main,header,footer,[role=status],canvas") ||
-        el.closest('[role=status],header,footer') || el.matches(":disabled,[aria-disabled=true]")) continue;
-    const name = [label, el.id, el.getAttribute("class"), !el.children.length ? compact(el.textContent) : ""]
-      .join(" ").replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/[_\d-]/gu, " ");
-    const dog = /\b(?:dog|doggy|doggo|puppy|pup|player)\b|🐕|🐶/iu.test(name);
-    const treat = /\b(?:treat|snack|biscuit|bone|cookie|collectible)\b|🦴|🍪/iu.test(name);
+    if (scenario !== "dog" || el.matches("h1,h2,h3,p,main,header,footer,[role=status],canvas,[role=application]") ||
+        el.closest('[role=status],header,footer,[hidden],defs,symbol,clipPath,mask,pattern') ||
+        el.matches(":disabled,[aria-disabled=true]")) continue;
+    // A named SVG board is not itself the player. Only rendered instances count,
+    // never their definitions or an entire collection as a single game piece.
+    if (el instanceof SVGSVGElement && el.querySelector("use ~ use")) continue;
+    const words = value => value.replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/[_\d-]/gu, " ");
+    let shape = "", group = "";
+    if (el instanceof SVGUseElement) {
+      const ref = el.href.baseVal;
+      if (!ref.startsWith("#")) continue;
+      const source = document.getElementById(ref.slice(1));
+      if (!(source instanceof SVGElement) || source.ownerSVGElement !== el.ownerSVGElement) continue;
+      shape = compact(source.id);
+      const parent = el.parentElement;
+      if (parent instanceof SVGGElement)
+        group = words([parent.id, parent.getAttribute("class"), parent.getAttribute("aria-label")].join(" "));
+    }
+    const identity = words([el.id, el.getAttribute("class"), shape, !el.children.length ? compact(el.textContent) : ""].join(" "));
+    const name = words(label) + " " + identity;
+    // A destination button can say "Lead puppy to treat". Its own sprite must
+    // identify the pickup unambiguously. Keep checking the full label for exclusions.
+    const isPickupButton = action && pickup.test(identity) && !player.test(identity);
+    const dog = player.test(name) && !isPickupButton;
+    const treat = pickup.test(name) ||
+      /\b(?:treats|snacks|biscuits|bones|cookies|collectibles)\b/iu.test(group);
     if (dog === treat || /\b(?:score|counter|collected|found|done|hud|count|badge|board|game)\b/iu.test(name) ||
         /\b(?:pay|publish|send|delete|download|buy|remove|submit|share)\b/iu.test(label)) continue;
     // Exclude decorative subparts, captions and duplicate nested labels.
     if (pieces.length >= 32 || pieces.some(p => elements[p.index].contains(el))) continue;
     pieces.push({ ...center, index, dog });
   }
-  const result = { controls, lines: [...lines.values()] };
+  const result = { controls, lines: [...lines.values()].map(parts => compact(parts
+    .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+    .map(node => compact(node.textContent)).join(" "))) };
   if (scenario === "dog") {
     const dogs = pieces.filter(p => p.dog);
     if (dogs.length === 1) result.dog = dogs[0];
@@ -85,8 +113,12 @@ const button = (state, pattern) => unique(state.controls.filter(c => !c.field &&
 const replay = state => button(state, /\b(?:retry|restart|replay|(?:play|try|walk|start) again|start over|reset|new (?:quiz|game))\b/iu);
 const start = state => button(state, /^(?:let.s )?(?:begin|start|play)(?: (?:the )?(?:game|quiz|practice|walk|now))?[!. →]*$/iu);
 
-function count(state) {
-  const text = state.lines.join(" ").replace(/\b(?:q|question|step)\s*\d+\s*(?:\/|of)\s*3\b/giu, "");
+function count(state, quizResult = false) {
+  // A standalone completion indicator tracks questions attempted, not answers correct.
+  // Keep conflicting scores ambiguous, and never accept progress alone as a result.
+  const lines = quizResult ? state.lines.filter(line =>
+    !/^\d+\s*(?:\/|of)\s*3\s+(?:questions?\s+)?completed?[.!]?$/iu.test(line)) : state.lines;
+  const text = lines.join(" ").replace(/\b(?:q|question|step)\s*\d+\s*(?:\/|of)\s*3\b/giu, "");
   const all = text.matchAll(/\b(\d+)\s*(?:\/|(?:out )?of)\s*3\b/giu);
   const counts = new Set(Array.from(all, match => Number(match[1])));
   if (!counts.size) {
@@ -124,6 +156,18 @@ function feedback(state, before) {
   // Instructional copy such as "Choose the correct answer" isn't feedback.
   const text = state.lines.filter(line => !before?.lines.includes(line) &&
     !/\b(?:choose|pick|select|find|enter|tap|click) (?:the |a )?(?:right|correct) answer\b/iu.test(line)).join(" ");
+  // A newly revealed numeric correction can distinguish a wrong response. Check
+  // the displayed answer against our calculation, never the page's answer key.
+  const corrections = state.lines.filter(line => !before?.lines.includes(line)).flatMap(line => {
+    const match = /^(?:the )?(?:correct )?answer is\s+(-?\d{1,9}(?:\.\d+)?)[.!]?$/iu.exec(line.replace(/−/gu, "-"));
+    return match ? [Number(match[1])] : [];
+  });
+  if (before && corrections.length) {
+    const expected = question(before)?.answer;
+    if (expected === undefined || corrections.some(value => Math.abs(value - expected) >= 1e-8)) return "invalid";
+    // Repeating the same answer reveal for a right response is not positive feedback.
+    if (!/\b(?:correct(?!\s+answer)|that.s right|well done|great job|nice work|you got it|excellent|perfect|yes)\b|✅/iu.test(text)) return "wrong";
+  }
   if (/\b(?:incorrect|wrong|not quite|not (?:right|correct)|almost|oops|try again|better luck)\b|❌/iu.test(text)) return "wrong";
   if (/\b(?:correct(?!\s+answer)|right answer|that.s right|well done|great job|nice work|you got it|excellent|perfect|yes)\b|✅/iu.test(text)) return "right";
 }
@@ -171,9 +215,9 @@ async function quizFlow(io, initial, verdict) {
         if (!question(state) || question(state).key === before.key) return;
       }
     }
-    state = await io.until(s => !question(s) && count(s) !== undefined && replay(s), 1350);
+    state = await io.until(s => !question(s) && count(s, true) !== undefined && replay(s), 1350);
     if (question(state)) return;
-    const score = count(state);
+    const score = count(state, true);
     if (score === undefined || (!replay(state) && !/\b(?:results?|score|finished|complete)\b/iu.test(state.lines.join(" ")))) return;
     if (score !== (round ? 3 : 2)) verdict[1] = "failed";
     if (round === 1) {
@@ -195,8 +239,7 @@ async function quizFlow(io, initial, verdict) {
 }
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const finished = state => /\b(?:won|win|you did it|complete|completed|all (?:3|three) (?:treats|biscuits|bones)|great job)\b/iu
-  .test(state.lines.join(" "));
+const finishText = /\b(?:won|win|you did it|complete|completed|all (?:3|three) (?:treats|biscuits|bones)|great job)\b/iu;
 
 async function dogFlow(io, initial, verdict) {
   let state = initial;
@@ -209,6 +252,10 @@ async function dogFlow(io, initial, verdict) {
   if (counter !== undefined && counter !== 0) return;
   verdict.fill("inconclusive");
   const origin = state.dog, hadReplay = Boolean(replay(state));
+  // A persistent instruction such as "Collect all three treats" does not
+  // establish a win and must not disqualify a correctly reset board.
+  const directions = new Set(state.lines);
+  const finished = view => view.lines.some(line => !directions.has(line) && finishText.test(line));
   await io.wait(120);
   state = await io.read();
   if (state.treats.length !== 3 || counter !== count(state) ||

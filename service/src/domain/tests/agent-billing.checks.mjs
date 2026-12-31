@@ -137,6 +137,20 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("FR-RUNTIME-002: dated weekly resets use the provider clock and reject ambiguous dates", () => {
+    const prefix = "Runtime error: Internal error: You've hit your weekly limit · resets ";
+    const reset = (text, now = "2026-12-31T05:43:00Z") => providerSessionResetAt(prefix + text, Date.parse(now));
+    const deadline = "Jan 4, 2027, 2pm (America/Los_Angeles)";
+    assert.equal(reset(deadline), Date.parse("2027-01-04T22:00:00Z"));
+    assert.equal(reset("Jan 4, 2027, 12:05am (Asia/Kathmandu)"), Date.parse("2027-01-03T18:20:00Z"));
+    assert.equal(reset(deadline, "2027-01-04T22:00:00Z"), undefined);
+    assert.equal(reset("Mar 8, 2026, 2:30am (America/Los_Angeles)", "2026-03-07T09:00:00Z"), undefined);
+    assert.equal(reset("Nov 1, 2026, 1:30am (America/Los_Angeles)", "2026-11-01T06:00:00Z"), undefined);
+    assert.equal(reset("Feb 30, 2027, 4pm (UTC)", "2027-02-28T15:00:00Z"), undefined);
+    for (const text of ["Jan 4, 2027, 2pm", "Jan 4, 2027, 2pm (Missing/Zone)", "Jan 9, 2027, 2pm (UTC)"])
+      assert.equal(reset(text), undefined);
+  });
+
   await assertContractCase("FR-RUNTIME-002: explicit subscription deadlines exclude unrelated, stale and invalid errors", () => {
     const now = Date.parse("2026-11-04T22:00:00Z");
     const quota = "Subscription quota exhausted. Your usage window resets at ";

@@ -20,7 +20,8 @@ export interface VisualEvidence {
 
 /** Compare only the cited file pair, under the same workspace and digest checks used when retaining evidence. */
 export type CompareBrowserFrames = (root: string, pair: readonly { readonly path: string; readonly sha256: string }[],
-  region: readonly [number, number, number, number]) => Promise<"changed" | "unchanged" | "unreadable">;
+  region: readonly [number, number, number, number], kind: "interaction" | "motion") =>
+  Promise<"changed" | "unchanged" | "unreadable">;
 
 const pairRule = "Cite exactly two same-size PNGs in before/after order for this check. In details name the subject, what happened before and after, and include region=x,y,w,h (integer screenshot pixels, e.g. region=100,50,80,60). Use a tight subject box, at most half the image. Exclude clocks, pointers and unrelated motion.";
 
@@ -39,10 +40,10 @@ export async function verifyVisualRegions(checks: readonly VisualCheck[], report
     if (check.comparison !== "frames") continue;
     const row = report.checks.find(item => item.name === check.name);
     const region = row && subjectRegion(row.details);
-    const result = row && region && compare ? await compare(root, browserCheckScreenshots(report, row), region)
-      .catch(() => "unreadable") : "unreadable";
+    const result = row && region && compare ? await compare(root, browserCheckScreenshots(report, row), region,
+      check.name === "visual-motion" ? "motion" : "interaction").catch(() => "unreadable") : "unreadable";
     if (result !== "changed") failures.push(check.name + (result === "unchanged"
-      ? " showed no visible change in that region. Inspect the actual result, fix a frozen subject or unresponsive control, and recapture the expected change."
+      ? " showed no visible change attributable to the subject. Recapture a tight box around the result, excluding unrelated animation and background flashes."
       : " could not compare that region. Check the bounds and recapture unmodified Chromium RGB/RGBA PNGs up to 8,847,360 pixels and 36 MiB each."));
   }
   if (failures.length) return [...failures, pairRule, "Repair on this Task and resubmit all checks. Keep unaffected evidence. Report a blocker if verification is unavailable."].join("\n");

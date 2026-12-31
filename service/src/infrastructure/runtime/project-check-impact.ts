@@ -11,12 +11,16 @@ export interface ProjectCheckBaseline {
 // A declaration cannot narrow config, dependency or shared edits. Unrecognized and
 // new paths also affect the whole suite, even when every named input still exists.
 function globalInput(path: string): boolean {
-  if (/(?:^|[./_-])(?:shared|common|configs?|settings?|dependencies|vendor|node_modules)(?:[./_-]|$)/iu.test(path)) return true;
+  // Split camel-case names as well as path separators so sharedUtils.ts and
+  // appSettings.js have the same scope as shared-utils.ts and app-settings.js.
+  const words = path.replace(/([a-z0-9])([A-Z])/gu, "$1-$2");
+  if (/(?:^|[./_-])(?:shared|common|globals?|configs?|configurations?|settings?|env|environments?|dependencies|deps|vendor|node_modules)(?:[./_-]|$)/iu.test(words)) return true;
   const name = path.split("/").at(-1)!;
   return /(?:^|\/)\./u.test(path) ||
-    /^(?:package(?:-lock)?|npm-shrinkwrap|composer|tsconfig(?:\.[^/]*)?|jsconfig|deno|global)\.jsonc?$/iu.test(name) ||
+    /^(?:package(?:-lock)?|npm-shrinkwrap|composer|(?:tsconfig|jsconfig|appsettings)(?:\.[^/]*)?|deno|global)\.jsonc?$/iu.test(name) ||
+    /^(?:setup\.py|build\.sbt|package\.swift|mix\.exs|pubspec\.lock|vcpkg\.json)$/iu.test(name) ||
     /^(?:cargo|pyproject|pipfile|poetry|gemfile|go|requirements|dockerfile|makefile|cmakelists|pnpm-lock|yarn|bun|gradle|pom)(?:[.-]|$)/iu.test(name) ||
-    /\.(?:lock|lockb|toml|ini|yaml|yml|props|targets|csproj|sln|gradle(?:\.kts)?)$/iu.test(name);
+    /\.(?:lock|lockb|toml|ini|cfg|conf|properties|yaml|yml|props|targets|csproj|sln|gradle(?:\.kts)?)$/iu.test(name);
 }
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");

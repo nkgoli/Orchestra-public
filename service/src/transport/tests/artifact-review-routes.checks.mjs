@@ -381,6 +381,32 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   const edited = (await library()).assets[0];
   assert.equal(edited.revisions[3].workItemId, "task:edit", "an exact revision pin survives a generated filename change");
   assert.equal(edited.approvedRevision, 1);
+  // A required browser check cites the exports it exercised alongside the actual screenshots.
+  const models = ["three-d/first/model.glb", "three-d/second/model.glb"];
+  const integrated = await seed("integrated", {
+    [models[0]]: triangle(undefined, "First"), [models[1]]: triangle(undefined, "Second"),
+    "splash.ogg": "sound", "pond.mp4": "film", "mobile.png": "screenshot", "capture.mp4": "recording",
+    "preview.glb": "auxiliary", "other.glb": "unbound", "unconfirmed.wav": "optional",
+  });
+  const submission = integrated.submissions[0];
+  const check = (name, paths) => ({ name, required: true, outcome: "passed", files: paths.map(path => "output/" + path),
+    referenceId: (name === "creative-3d" ? "scene-mcp:v1:" : "owner-check:") + digest(JSON.stringify([name, paths])) });
+  submission.workReport.checks = [
+    { ...check("creative-integration", []), kind: "browser", files: submission.workReport.files.map(file => file.path) },
+    check("creative-3d", [...models, "preview.glb", "mobile.png"]),
+    check("creative-audio", ["splash.ogg"]), check("creative-video", ["pond.mp4"]),
+    { ...check("creative-audio", ["unconfirmed.wav"]), required: false },
+  ];
+  submission.checkRefs = submission.workReport.checks.map(row => row.referenceId);
+  submission.workReport.checks.push(check("creative-3d", ["other.glb"]));
+  await seed("evidence", { "clip.mp4": "proof" }, { executionContract: { action: "verifyPreview", artifactPolicy: "evidenceOnly" } });
+  await sync();
+  await sync();
+  const registeredMedia = (await library()).assets.filter(asset => asset.revisions[0].workItemId === integrated.id);
+  assert.deepEqual(registeredMedia.map(asset => asset.revisions[0].path), [...models, "splash.ogg", "pond.mp4"]);
+  assert.ok(registeredMedia.every(asset => asset.revisions[0].verifiedOutput && asset.approvedRevision === undefined));
+  assert.ok(!reads.includes("clip.mp4"), "an evidence-only task cannot deliver media");
+
   // An oversized earlier receipt must not suppress later deliveries or create an unverified asset.
   const oversized = await seed("large", { "large.png": Buffer.from("large") });
   const later = await seed("later", { "later.png": Buffer.from("later") });

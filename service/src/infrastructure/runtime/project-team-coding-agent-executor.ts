@@ -1925,7 +1925,7 @@ export class ProjectTeamCodingAgentExecutor
     if (
       input.action === "verifyPreview"
     ) {
-      return await workspace.requireSealedOutput(input.attemptId);
+      return await workspace.requireSealedOutput(input.attemptId, input.action);
     }
     if (input.forPreview === true) {
       return workspace.sealOutput(input.attemptId, { forPreview: true, ...(input.previewScope === "task" ? { previewScope: "task" as const } : {}) });

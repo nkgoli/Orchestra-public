@@ -58,8 +58,12 @@ test("P10REFLECTIONHISTORY-01/FR-RUNTIME-008: exact history failures remain term
 });
 
 test("FR-RUNTIME-008: a confirmed account limit needs a decision even when no usable reset time was reported", () => {
+  const weekly = "Internal error: You've hit your weekly limit \u00b7 resets Jan 4, 2027, 2pm (America/Los_Angeles)";
   const muse = "turn failed (terminal 'failed', kind 'modelError'): API error 429 [request_id=abc-123]: Subscription quota exhausted.";
   for (const error of [
+    { message: weekly },
+    { message: "Runtime error: " + weekly },
+    { code: "PROVIDER_RATE_LIMITED", cause: { data: { message: weekly } } },
     { message: "Subscription quota exhausted" },
     { message: "Billing hard limit has been reached." },
     { message: "billing_hard_limit_reached" },
@@ -75,13 +79,16 @@ test("FR-RUNTIME-008: a confirmed account limit needs a decision even when no us
     assert.equal(turnFailureRetryable(error, result.error.code), false);
     assert.equal(result.error.message, error.message ?? error.cause.data.message);
   }
+  assert.deepEqual(normalizeTurnResult({ status: "completed", message: weekly }), { status: "completed" });
   for (const message of [
+    "Previous error: " + weekly, "You've hit your weekly limit for requests per minute",
     "Warning: You've hit your session limit", "Previous error: Subscription quota exhausted.",
     "You've hit your session limit for requests per minute", "Too many tokens per minute", "API error 429: Busy",
     "Context window exceeded", "OAuth token expired", " ".repeat(4000) + muse,
   ]) assert.notEqual(normalizedFailureCode({ message }), "PROVIDER_QUOTA_EXHAUSTED", message);
   for (const code of ["AUTHENTICATION_REQUIRED", "PERMISSION_DENIED", "CANCELLED", "CONTEXT_WINDOW_EXCEEDED", "TURN_LIMIT_EXCEEDED"]) {
     assert.equal(normalizedFailureCode({ code, message: muse }), code);
+    assert.equal(normalizedFailureCode({ code, message: weekly }), code);
   }
 });
 

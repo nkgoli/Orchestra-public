@@ -14,6 +14,15 @@ export class RepeatedToolGuard {
   #stopped = false;
   #lastFingerprint;
   #count = 0;
+  #recentReads = new Set();
+  #observedReads = 0;
+  #repeatedReads = 0;
+
+  /** Aggregate confirmed identical request/result pairs within this turn.
+   * The bounded history stays local and never changes cancellation decisions. */
+  get readCounts() {
+    return { observedReads: this.#observedReads, repeatedReads: this.#repeatedReads };
+  }
 
   /** ADR-327: the person sets how many identical reads come before the warning (six by default). */
   constructor(limit = MAX_REPEATED_READS) {
@@ -56,19 +65,25 @@ export class RepeatedToolGuard {
     this.#completed.add(event.toolCallId);
     const pending = this.#pending.get(event.toolCallId);
     this.#pending.delete(event.toolCallId);
+    const { category, tool, input, result, uncertain, poll } = observation(event, pending);
+    const identity = JSON.stringify([category, tool, input, result]);
+    if (READ_CATEGORIES.has(category) && event.status === "completed" && input && result && !uncertain) {
+      this.#observedReads++;
+      if (this.#recentReads.delete(identity)) this.#repeatedReads++;
+      if (this.#recentReads.size >= MAX_PENDING) this.#recentReads.delete(this.#recentReads.values().next().value);
+      this.#recentReads.add(identity);
+    }
     // Never cancel a running tool because the model is polling alongside it.
     if (this.#pending.size || this.#permissionWaits.size) {
       this.#reset();
       return false;
     }
-    const { category, tool, input, result, uncertain, poll } = observation(event, pending);
     if (!READ_CATEGORIES.has(category) || event.status !== "completed" || !input || uncertain) {
       this.#reset();
       return false;
     }
     // A provider that never reports output retains the existing input-only
     // bound. A transition to or from visible output always breaks the streak.
-    const identity = JSON.stringify([category, tool, input, result]);
     this.#count = this.#lastFingerprint === identity ? this.#count + 1 : 1;
     this.#lastFingerprint = identity;
     if (this.#count === this.#limit) {

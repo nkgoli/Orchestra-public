@@ -40,8 +40,8 @@ async function measure({ images, regions }) {
 async function aquarium(page, viewport, shot, compare, models, results) {
   const fish = page.locator(".fish, [data-fish], [aria-label=fish i]").first();
   const turtle = page.locator(".turtle, [data-turtle], [aria-label=turtle i]").first();
-  const tank = page.locator(".tank, [data-tank], [aria-label=aquarium i]").first();
-  const light = page.getByRole("switch", { name: /light/i }).first();
+  const tank = page.locator('.tank, [data-tank], [aria-label=aquarium i], canvas[aria-label*="aquarium" i], canvas[aria-label*="tank" i]').first();
+  const light = page.getByRole("switch", { name: /light/i }).or(page.getByRole("checkbox", { name: /light/i }));
   if (!(await tank.isVisible())) return;
   const region = await tank.boundingBox();
   if (!region || !inside(center(region), viewport)) return;
@@ -57,8 +57,12 @@ async function aquarium(page, viewport, shot, compare, models, results) {
     distance(center(initial), center(at)) > 3 && swimmer.changed >= 12 && swimmer.detail >= 4);
   if (shell && models.size) results[1] = verdict(inside(center(shell), viewport) &&
     model.changed >= 24 && model.detail >= 5);
-  if (!(await light.isVisible())) return;
-  const first = await light.getAttribute("aria-checked");
+  if (await light.count() !== 1 || !(await light.isVisible())) return;
+  // Native checkboxes expose live state through checked, even when styled as switches.
+  // This establishes only the light response. A canvas label cannot prove animal motion.
+  const readLight = () => light.evaluate(el => el instanceof HTMLInputElement && el.type === "checkbox"
+    ? (el.indeterminate ? null : String(el.checked)) : el.getAttribute("aria-checked"));
+  const first = await readLight();
   if (!["true","false"].includes(first)) return;
   const levels = [level.mean];
   let switched = true;
@@ -66,7 +70,7 @@ async function aquarium(page, viewport, shot, compare, models, results) {
     if (viewport.width === 390) await light.tap();
     else await light.click();
     await page.waitForTimeout(1100);
-    switched &&= (await light.getAttribute("aria-checked")) === target;
+    switched &&= (await readLight()) === target;
     levels.push((await compare([await shot()], [region]))[0].mean);
   }
   const direction = first === "true" ? 1 : -1;

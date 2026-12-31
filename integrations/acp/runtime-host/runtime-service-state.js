@@ -390,7 +390,10 @@ export class RuntimeServiceState {
       else if (event.kind === "turn.result" || event.kind === "turn.failure") {
         // Optional envelope metadata, outside model replay and its byte budget.
         // Leave room for the SSE envelope on near-limit frames.
-        if (bytes < 511 * 1024) entry.turnTiming = measured.timing.finish();
+        if (bytes < 511 * 1024) {
+          const { toolActivity, ...timing } = measured.timing.finish();
+          entry.turnTiming = bytes < 508 * 1024 && toolActivity ? { ...timing, toolActivity } : timing;
+        }
         delete measured.timing;
       }
     }

@@ -12,6 +12,7 @@ import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs"
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { replayAsset } from "../../../scripts/harness-features.mjs";
 import { createRepairTracker, summarizeRepairBatch } from "../../../scripts/harness-repairs.mjs";
+import { measureEfficiency, namedScenario, providerStop } from "../../../scripts/harness-efficiency.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -534,6 +535,7 @@ async function observe(run) {
     failures: summary.failed,
   };
   if (!run.result) return;
+  if (run.result === "idle" || run.result === "blocked") run.providerStop = providerStop(p.managerCommunication, tasks, records);
   evidence.projectId = id;
   evidence.repairs = run.repairs.measure(evidence);
   out({ stage: "repairs", project: test.id, ...evidence.repairs });
@@ -543,9 +545,12 @@ async function observe(run) {
   });
   // Use completed ACP timings for actual provider turns. Dispatch counters
   // are only a safety budget and can include retries or omit Task owners.
-  const timing = await turnTimingReport(records);
-  run.evidence = { ...evidence, turns: timing.turns, totalAgentMs: timing.totalAgentMs,
-    timing: timing.totals, bottlenecks: timing.bottlenecks };
+  const usage = await api.request("/projects/" + id + "/usage-dashboard?range=all").catch(() => undefined);
+  run.evidence = evidence;
+  run.metrics = { records: records.filter(r => ["ACP_TURN_TIMING", "ACP_READ_COUNTS", "ACP_TOOL_TIMING", "ACP_TOOL_GROUP", "TASK_ACTIVATION_SLOT_ACQUIRED",
+    "MANAGER_MCP_CALL_COMPLETED", "MANAGER_MCP_CALL_REJECTED", "AGENT_TOOL_CALL_FAILED", "MCP_REQUEST_FINISHED",
+    "MCP_REQUEST_FAILED", "MCP_LIVE_REQUEST_COMPLETED", "MCP_LIVE_REQUEST_FAILED"].includes(r.code)),
+    taskIds: new Set(tasks.map(t => t.id)), usage: usage?.summary };
   // Committed files are available only through the authenticated workspace API.
   // Cache just the files used for the offline comparison, with a per-run bound.
   run.files = new Map();
@@ -586,6 +591,21 @@ async function observe(run) {
 // The grader then compares the complete bytes with the submitted digests.
 async function grade(run, payload) {
   const { id, test, evidence } = run;
+  const { records, taskIds, usage } = run.metrics;
+  // A turn interrupted by the budget emits its timing and read totals only at shutdown.
+  // Keep the original deadline, delivery snapshot and repair outcome fixed.
+  if (run.result === "budget") {
+    const seen = new Set(records.map(r => r.diagnosticId));
+    for (const row of await traces()) {
+      if ((row.projectId === id || (row.workItemId && taskIds.has(row.workItemId))) &&
+          ["ACP_TURN_TIMING", "ACP_READ_COUNTS", "ACP_TOOL_TIMING", "ACP_TOOL_GROUP"].includes(row.code) && !seen.has(row.diagnosticId)) records.push(row);
+    }
+  }
+  run.efficiency = measureEfficiency(records, run.start, usage, evidence.receipts);
+  out({ stage: "efficiency", project: test.id, ...run.efficiency });
+  const timing = await turnTimingReport(records);
+  Object.assign(evidence, { turns: timing.turns, totalAgentMs: timing.totalAgentMs,
+    timing: timing.totals, bottlenecks: timing.bottlenecks });
   check(stopped && id.startsWith("bench-"), "FIXTURE_NOT_STOPPED");
   const replay = async input => {
     const { PackagedChromiumDesignRenderer } = await import("../../../service/dist/infrastructure/design-render/packaged-chromium-design-renderer.js");
@@ -615,7 +635,11 @@ async function grade(run, payload) {
     check((await realpath(file)).toLowerCase() === file.toLowerCase(), "LINKED_OUTPUT");
     return read(file, 128 * 1024 * 1024);
   }, sealedWorkspaceReader(root, id), replay);
-  Object.assign(score, { provider, runId: randomUUID(), scenarioDigest: sha(JSON.stringify(test)), repairs: evidence.repairs });
+  Object.assign(score, { ...(timing.requestTimings && { requestTimings: timing.requestTimings }),
+    ...(timing.browserTimings && { browserTimings: timing.browserTimings }),
+    ...(timing.toolActivity && { toolActivity: timing.toolActivity }),
+    ...(timing.concurrency && { concurrency: timing.concurrency }), provider, runId: randomUUID(), scenarioDigest: sha(JSON.stringify(test)), repairs: evidence.repairs, efficiency: run.efficiency });
+  if (run.providerStop) score.providerStop = run.providerStop;
   if (score.outcome !== "delivery-verified" || score.interactions === "failed") process.exitCode = 1;
   await writeFile(join(root, test.id + ".json"), JSON.stringify(score, null, 2), { flag: "wx" });
   out({ ...score, pendingInteractionChecks: score.featureResults.filter(result => result.status !== "passed").length });
@@ -625,13 +649,13 @@ async function main() {
   const { values } = parseArgs({
     options: {
       live: { type: "boolean" }, provider: { type: "string" }, cases: { type: "string" },
-      "no-auto-approve": { type: "boolean" },
+      "no-auto-approve": { type: "boolean" }, "quiz-name": { type: "string" }, "fish-name": { type: "string" },
     },
   });
   provider = values.provider ?? "codex";
   const live = values.live === true;
   check(live && process.env.LIVE_PROVIDER_TESTS === "1" && providers.has(provider), "LIVE_OPT_IN_REQUIRED");
-  const queue = [...projects]
+  const queue = projects.map(test => namedScenario(test, values["quiz-name"], values["fish-name"]))
     .sort((a, b) => Number(!!a.blender) - Number(!!b.blender))
     .filter((test) => !values.cases || values.cases.split(",").includes(test.id));
   check(queue.length && (!values.cases || values.cases.split(",").length === queue.length), "INVALID_CASES");
@@ -661,6 +685,10 @@ async function main() {
         if (!run.result) await delay(6000);
       }
       if (run.result !== "settled") process.exitCode = 1;
+      if (run.providerStop) {
+        out({ stage: "provider-stop", project: test.id, reason: run.providerStop });
+        break;
+      }
     }
   } finally {
     await close();

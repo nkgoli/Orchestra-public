@@ -563,12 +563,13 @@ export async function verifyContract() {
       record("TASK_WORKSPACE_PREPARATION_STAGE", 1000, { durationMs: 1000, projectId: "other" }),
       record("TASK_HELPER_TURN", 3000, { ...helper, outcome: "started" }),
       record("TASK_HELPER_TURN", 8000, { ...helper, durationMs: 5000 }),
+      record("TASK_HELPER_TURN", 8000, { ...helper, durationMs: 5000 }), // repeated terminal helper receipt
       record("TASK_HELPER_TURN", 7000, { ...helper, runId: "helper:2", outcome: "started" }),
       record("TASK_HELPER_TURN", 9000, { ...helper, runId: "wrong", workItemId: "other", durationMs: 4000 }),
       turn, turn,
     ]), projectId, taskId);
     assert.deepEqual(parseTaskExecution(result, projectId, taskId), {
-      projectId, taskId, observedMs: 9000, preparationMs: 1000, partial: false,
+      projectId, taskId, observedMs: 9000, preparationMs: 1000, agentMs: 13000, overlapMs: 5000, partial: false,
       turns: { count: 1, modelMs: 1500, outputMs: 500, reasoningMs: 1000, toolWaitMs: 5000, permissionWaitMs: 500, quietMs: 1000 },
       helpers: [{ profileId: "worker", mode: "investigate", durationMs: 5000, outcome: "succeeded" },
         { profileId: "worker", mode: "investigate", outcome: "started" }],
@@ -596,6 +597,66 @@ export async function verifyContract() {
     assert.throws(() => parseTaskExecution({ ...result, prompt: "untrusted" }, projectId, taskId), /TASK_EXECUTION_INVALID/);
     const empty = await readTaskExecution(reader([record("ACP_TURN_TIMING", 700, { durationMs: 100, counters: {} })]), projectId, taskId);
     assert.deepEqual(empty, { projectId, taskId, helpers: [], partial: true });
+  });
+  await assertContractCase("FR-COST-003: profile exact turns, keep interrupted calls and distinguish missing groups from zero activity", async () => {
+    const { projectId, taskId } = scope;
+    const record = (code, runtimeTurnId, stage, counters, end = 1000) => ({
+      code, observedAt: new Date(end).toISOString(),
+      fields: { projectId, workItemId: taskId, runtimeTurnId, stage, counters, durationMs: 1000, outcome: "succeeded" },
+    });
+    const read = async records => parseTaskExecution(await readTaskExecution({ query: async () =>
+      ({ status: "ok", records, scanned: records.length, truncatedScan: false }) }, projectId, taskId), projectId, taskId);
+    const turn = (id, end, tools = 3, toolWaitMs = 650) => record("ACP_TURN_TIMING", id, "turnTiming", {
+      outputMs: 0, reasoningMs: 0, toolWaitMs, quietMs: 1000 - toolWaitMs, permissionWaitMs: 0, tools }, end);
+    const activity = { toolOpenMs: 650, foregroundMs: 350, backgroundMs: 200, unresolvedMs: 100,
+      parallelMs: 500, unfinished: 1, oldestOpenMs: 300, peakTools: 3, backgroundCalls: 2, trackedCalls: 3 };
+    const profile = (id, edits = {}) => record("ACP_TOOL_TIMING", id, "toolTiming", { ...activity, ...edits });
+    const calls = { calls: 2, activeMs: 1100, longestMs: 600, failed: 1, unfinished: 1, backgroundCalls: 2 };
+    const group = (id, name = "shell", edits = {}) => record("ACP_TOOL_GROUP", id, name, { ...calls, ...edits });
+    const remaining = id => group(id, "browser", { calls: 1, activeMs: 100, longestMs: 100, failed: 0, unfinished: 0, backgroundCalls: 0 });
+    // Interleaving turns with identical durations must never attach a group to the wrong turn.
+    const rows = [group("a"), profile("b", { peakTools: 2, oldestOpenMs: 490 }), remaining("b"), turn("a", 1000),
+      group("b", "shell", { longestMs: 700 }), remaining("a"), profile("a"), turn("b", 1700)];
+    const result = await read(rows);
+    assert.equal(result.partial, false);
+    assert.equal(result.agentMs, 2000);
+    assert.equal(result.observedMs, 1700);
+    assert.equal(result.overlapMs, 300);
+    const expected = { profiledTurns: 2, toolOpenMs: 1300, foregroundMs: 700, backgroundMs: 400, unresolvedMs: 200,
+      parallelMs: 1000, unfinished: 2, oldestOpenMs: 490, peakTools: 3, backgroundCalls: 4, trackedCalls: 6,
+      groups: [{ name: "shell", calls: 4, activeMs: 2200, longestMs: 700, failed: 2, unfinished: 2, backgroundCalls: 4 },
+        { name: "browser", calls: 2, activeMs: 200, longestMs: 100, failed: 0, unfinished: 0, backgroundCalls: 0 }] };
+    assert.deepEqual(result.turns.toolActivity, expected);
+    const mixed = await read([...rows, turn(undefined, 3000)]);
+    assert.equal(mixed.partial, true);
+    assert.equal(mixed.turns.count, 3);
+    assert.deepEqual(mixed.turns.toolActivity, expected);
+    assert.equal((await read([turn(undefined, 1000)])).turns.toolActivity, undefined);
+    const empty = Object.fromEntries(Object.keys(activity).map(key => [key, 0]));
+    const zero = await read([turn("zero", 1000, 0, 0), profile("zero", empty)]);
+    assert.deepEqual(zero.turns.toolActivity, { ...empty, profiledTurns: 1, groups: [] });
+    assert.equal(zero.partial, false);
+    const truncated = await read([turn("a", 1000), profile("a"), remaining("a"), group("a", "untrusted"), group("b")]);
+    assert.equal(truncated.partial, true);
+    assert.deepEqual(truncated.turns.toolActivity.groups.map(row => row.name), ["browser"]);
+    assert.doesNotMatch(JSON.stringify(truncated), /untrusted|runtimeTurnId/u);
+    const duplicate = await read([...rows, group("a"), turn("a", 1000)]);
+    assert.equal(duplicate.partial, true);
+    assert.equal(duplicate.agentMs, 2000);
+    assert.deepEqual(duplicate.turns.toolActivity, expected);
+    for (const invalid of [profile("foreign"), profile("a", { foregroundMs: 1 }), profile("a", { parallelMs: 651 }),
+      profile("a", { unfinished: 4 }), profile("a", { oldestOpenMs: 1001 }), profile("a", { backgroundMs: "200" })]) {
+      const rejected = await read([turn("a", 1000), invalid]);
+      assert.equal(rejected.partial, true);
+      assert.equal(rejected.turns.toolActivity, undefined);
+      assert.equal(rejected.turns.toolWaitMs, 650);
+    }
+    for (const change of [{ profiledTurns: 3 }, { toolOpenMs: 1301 }, { parallelMs: 1301 },
+      { groups: [...expected.groups, expected.groups[0]] }, { groups: [{ ...expected.groups[0], name: "secret" }] }]) {
+      assert.throws(() => parseTaskExecution({ ...result, turns: { ...result.turns,
+        toolActivity: { ...expected, ...change } } }, projectId, taskId), /TASK_EXECUTION_INVALID/u);
+    }
+    assert.throws(() => parseTaskExecution({ ...result, overlapMs: 2001 }, projectId, taskId), /TASK_EXECUTION_INVALID/u);
   });
   await verifyBudgetService();
   await verifyExecutorGate();

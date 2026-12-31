@@ -105,7 +105,7 @@ try {
 
 The live runner enables **Approve for me** in each new isolated benchmark project before sending its single brief. Eligible Task tool calls can proceed immediately. To measure first-use waits, append `--no-auto-approve`. Each report records the initial setting in `projectApproval`. The runner refuses an existing decision, never changes your desktop projects and never answers questions or grants separate approvals.
 
-The runner waits for the current project to settle before sending another brief. On timeout it preserves the incomplete grade and requests a stop for the isolated project’s active attempts before shutting down its test service. It requests software rendering where supported. A case has a 40-minute observation budget plus up to 20 minutes for recorded permission waits. Overlapping waits count once. The runner also stops above 48 dispatches. If work is still active when the budget expires, the runner stops the test service and exits. Run the remaining cases separately.
+The runner waits for the current project to settle before sending another brief. On timeout it preserves the incomplete grade and collects timing and read counts emitted when the last turn exits. This does not extend the delivery deadline. It records the pre-shutdown usage snapshot and requests a stop for the isolated project’s active attempts before shutting down its test service. It requests software rendering where supported. A case has a 40-minute observation budget plus up to 20 minutes for recorded permission waits. Overlapping waits count once. The runner also stops above 48 dispatches. If work is still active when the budget expires, the runner stops the test service and exits. The batch also stops if the settled project reports an account limit, required sign-in or an initial tool refusal with no completed Manager call and no Task. Remaining cases are marked missing. Run the remaining cases separately once the cause is resolved.
 
 On normal shutdown the service asks its idle runtimes to exit. After a crash, a runtime can shut itself down when its controller process is gone, the lease has expired and all work has drained. A slow controller or a missed heartbeat alone cannot end a turn. The benchmark checks the stopped records for its own runtimes before grading.
 
@@ -115,6 +115,22 @@ The runner prints a repair result for each project when observation ends. At shu
 
 The `repairs` field counts unique Task attempts that received correction guidance. Multiple rejections of the same attempt count once. A correction requires the same owner and attempt, a matching accepted report, passing required checks and successful resolution. The rate divides confirmed corrections by all guided attempts. Reports show failures, interventions and unknown results separately. No recorded opportunity or no known outcome leaves the rate null. Older reports cannot establish the rate. If log rotation leaves a gap between observations, `coverageLost` is true and the rate stays null.
 
+### Measure an unassisted run
+
+The optional `--quiz-name` and `--fish-name` flags preserve short names used in earlier runs. They accept one alphanumeric name each. Reuse the same flags in both cohorts. An altered brief gets a different digest. Send no follow-up messages or answers.
+
+The `efficiency` section separates the elapsed time before a Task entered the slot queue from time spent in the queue. The older `firstTaskMs` milestone includes polling delay. Compare `efficiency.start.toSlotMs` (any Task) with `efficiency.start.toImplementationMs` (the first implementation Task). Both start at the original brief. A design Task can start early, while a Manager who draws the design directly may start implementation sooner. Missing starts are null. Inventory and plan rejection counts cover the period before the first slot. Plan argument rejections occur before the Manager receives the call. The MCP summary counts completed tool calls at the transport once, with their cumulative duration, longest duration and number taking at least ten seconds. Durations can overlap. Compare them separately from total tool wait. The provider's token total includes reported cached reads. Missing usage stays null. Read counts cover successful reads with both input and output recorded by supported adapters. A repeat means the same operation, arguments and result within the recent history of a single turn. No arguments, results or fingerprints enter the report. A repeated read can be useful, and a fresh investigation can involve different calls.
+
+Repeat serially with another signed-in provider by changing `--provider` to `claude`, `muse` or `copilot`. Allow the current runner to confirm shutdown before starting the next. Check provider availability, costs and disk headroom before a multi-run series. A cross-provider difference alone does not measure the effect of a code change.
+
+Preview a series first. This example plans 24 independent projects without contacting any provider.
+
+```powershell
+npm.cmd run benchmark:series -- --provider codex --provider claude --rounds 3 --quiz-name EZTest --fish-name Kaede
+```
+
+To run the series, set `LIVE_PROVIDER_TESTS=1` and add `--live`. Each project has a separate service and one opening brief. Rounds alternate providers after each set of cases. A failed case, interrupted runner or unconfirmed shutdown stops the series. The summary reports missing grades separately from inconclusive and unsupported interactions. Collect the individual JSON reports under `service/.live-evidence/benchmark-*` for the comparison below. Each live run can use model credits.
+
 ### Compare saved benchmark results
 
 Use matching projects, providers, brief digests and approval settings. Supply at least three distinct run IDs per group on each side. Each file can hold one report or an array. Repeat either flag for more files.
@@ -123,13 +139,15 @@ Use matching projects, providers, brief digests and approval settings. Supply at
 npm.cmd run benchmark:compare -- --baseline earlier.json --candidate current.json
 ```
 
-The comparison pools repair counts by guided attempt and shows how many runs lack repair observations. It leaves that rate out of the regression verdict. The offline comparison flags a drop of at least 10 percentage points in completion or a feature's pass rate. It compares median times on verified deliveries. A slowdown must reach 20% and at least one second for permission or tool waits, or 12 seconds for first Task or total elapsed time. Missing observations stay visible. The command exits with 0 for stable results, 1 for a regression and 2 for invalid or insufficient evidence. The standard checks use synthetic reports and require no provider account.
+The comparison pools repair counts by guided attempt and shows how many runs lack repair observations. When both sides have repair opportunities, a verdict requires at least three observed runs and three guided attempts on each side with no unknown outcomes or missing runs. A drop of at least 10 percentage points in the repair rate then flags a regression. The report also compares median token counts, repeated reads and elapsed time after subtracting recorded permission waits, using only verified deliveries. The offline comparison flags a drop of at least 10 percentage points in completion or a feature's pass rate. It compares median times on verified deliveries. A slowdown must reach 20% and at least one second for permission or tool waits, or 12 seconds for first Task or total elapsed time. Missing observations stay visible. The command exits with 0 for stable results, 1 for a regression and 2 for invalid or insufficient evidence. The standard checks use synthetic reports and require no provider account.
 
 The `bottlenecks` field breaks down quiet time. A proxy can measure upstream provider waits. For a direct CLI, `firstActivityMs` measures the wait until the first observed activity. It can include work outside the provider. The two measurements cover separate turns and are already included in quiet time. `measuredProviderTurns` and `firstActivityTurns` show coverage. The remainder is unclassified. Timeout counts come from explicit failure records.
 
 A local One shot implementation Task with projectOutput can inherit files from multiple completed Output Tasks linked as hard dependencies. Every contributing Task must be eligible. Orchestra verifies the seals and owner-cited file digests, preserves relative paths and checks asset eligibility again before execution and sealing. Identical files share a path. Conflicting bytes, casing or file and directory collisions require a decision. For inherited Blender exports the receiving Task can retain exact verified files. The service checks their original delivery, required 3D check and receipt, sealed revision, current permissions and the receiving workspace’s file digests. Integration checks still run, and an authoring assignment still needs its own reviewed export. Explicitly selected Output, existing work and retained retries take precedence. Project selection and asset approvals remain unchanged.
 
 Saved project permissions apply only to matching calls. New requests still follow the configured approval wait. The runtime start timer also bounds native prompt acknowledgment once a prompt reaches the front of its queue. A finished tool error returns to the model silence timer. Repeated unchanged cycles of two or three status reads count toward the same stop as consecutive identical reads. Recovery checks outstanding work and receipts before allowing a continuation.
+
+A local One shot Preview test with no checkout can use one direct dependency when no Output is selected. The test gets a read-only view only when every file in the sealed directory matches the authorized delivery. A changed selection or revoked grant stops verification. Browser checks may cite models, sound and video alongside screenshots. To register those media files, cite them in the relevant required creative check as well. For an unchanged 3D handoff, both owners must cite the original export paths and recipes in the submission and the `creative-3d` check.
 
 For interactive browser deliveries, the bundled browser can replay up to 24 MiB of digest-verified files in a disposable offline session. The generic check compares idle frames with a click or tap. For supported assignments, Orchestra tests the requested sequence before issuing a `playtest:v1:` receipt. Clear failures go back to the owner for correction on the same Task. The owner remains responsible for the full brief.
 
@@ -153,6 +171,18 @@ node app/src-tauri/scripts/replay-harness-history.mjs --read-only --project "Exa
 ```
 
 Replay builds a synthetic phase claim from each sampled Task and checks that removing evidence invalidates it. It never submits a phase or changes the project.
+
+### Read tool and agent timing
+
+Run `node scripts/turn-timing.mjs "$HOME\.orchestra\logs" $project` for a local, aggregate report. A third argument can restrict the report to records since an ISO timestamp. The benchmark also saves timings in each private run grade. Work and Reliability use the same validation for Task records.
+
+- **Time with tools open** (`toolWaitMs`) counts an interval once per turn, even with many tools running. Permission waits have priority. Keep this measure for historical comparisons.
+- **Estimated foreground wait** counts time with at least one foreground call that reported completion. An explicit background flag identifies a background command. A shell call lasting at least 15 seconds also qualifies if two other calls started and finished in sequence during it. Concurrent starts alone do not qualify. This estimate cannot establish when a model was unable to make progress.
+- **Background only** covers periods when only those background calls were open. **Unresolved** covers other periods without a foreground call where a tool lacked a finish event. The three buckets sum to open time for the profiled turns. The count and age of unfinished calls include background jobs. These observations never trigger a timeout or recovery.
+- **Overlap** counts the extra time from adding concurrent agent turns. Elapsed agent time uses the union of recorded turn intervals. A delivery also includes gaps, setup and coordination outside those turns. The separate parallel-tool counter is already part of open time.
+- **Tool groups** show cumulative lifetimes, longest calls, failures and incomplete calls. Lifetimes can overlap and include permission time. The MCP report measures individual transport requests, including median and 95th percentile latency. Counts can differ when a single agent tool invokes more than one request.
+
+Old records have no foreground estimate. The comparison skips estimates when profiling is incomplete. Provider arguments, paths, raw names and output never appear in these timing summaries.
 
 ## Measure Task and Manager performance
 

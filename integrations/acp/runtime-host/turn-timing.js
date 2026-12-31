@@ -1,3 +1,6 @@
+/** Partition turn time and retain a separate, optional open-tool breakdown. */
+import { ToolActivity } from "./tool-activity.js";
+
 // A single delta proves an observation, not how long the provider was computing.
 // Only consecutive samples on the same stream estimate streaming time. A larger
 // gap is unknown in full, even when the next sample reports more reasoning.
@@ -5,9 +8,11 @@ const MAX_SAMPLE_GAP_MS = 2_000;
 const MAX_OPEN_IDS = 1_024;
 
 /** Partition observed elapsed time, independent of watchdogs and provider usage.
- * Content and tool names never enter the counters. IDs exist only while open. */
+ * Only numeric totals and allowlisted groups leave the observer. */
 export class TurnTiming {
   #tools = new Set();
+  #settled = new Set();
+  #activity = new ToolActivity();
   #permissions = new Set();
   #providerRequests = 0;
   #previousStream;
@@ -73,19 +78,36 @@ export class TurnTiming {
         event.toolCallId.length === 0 || event.toolCallId.length > 512) return;
     // Private frames also mirror ordinary ACP tools before commentary filtering.
     // Only the permission pair is missing from the public activity stream.
-    if (privateActivity && !event.toolCallId.startsWith("permission:")) return;
+    const terminal = ["completed", "failed", "error", "cancelled"].includes(event.status);
+    if (event.status === "pending") this.#settled.delete(event.toolCallId);
+    else if (this.#settled.has(event.toolCallId)) return;
+    if (privateActivity && !event.toolCallId.startsWith("permission:")) {
+      if (event.status === "pending" || event.status === "in_progress" ||
+          (event.status === undefined && this.#tools.has(event.toolCallId))) this.#activity.hint(event.toolCallId, event.timingHint);
+      const { observedReads, repeatedReads } = event;
+      if (Number.isSafeInteger(observedReads) && Number.isSafeInteger(repeatedReads) &&
+          observedReads >= (this.#counts.observedReads ?? 0) && repeatedReads >= (this.#counts.repeatedReads ?? 0) &&
+          repeatedReads <= observedReads) Object.assign(this.#counts, { observedReads, repeatedReads });
+      // A cancellation or commentary filter can suppress the public terminal.
+      // Only close visible calls. A later public mirror must be idempotent.
+      if (!terminal || !this.#tools.has(event.toolCallId)) return;
+      privateActivity = false;
+    }
     const open = privateActivity ? this.#permissions : this.#tools;
     if (["pending", "in_progress"].includes(event.status) && !open.has(event.toolCallId) && open.size < MAX_OPEN_IDS) {
       const elapsed = this.#advance();
       this.#firstActivityMs ??= elapsed;
+      this.#activity.observe(event, elapsed, privateActivity, true);
       open.add(event.toolCallId);
       if (privateActivity) this.#counts.permissions++;
       else {
         this.#counts.firstToolMs ??= elapsed;
         this.#counts.tools++;
       }
-    } else if (["completed", "failed", "error", "cancelled"].includes(event.status) && open.has(event.toolCallId)) {
-      this.#advance();
+    } else if (terminal && open.has(event.toolCallId)) {
+      if (this.#settled.size >= MAX_OPEN_IDS) this.#settled.delete(this.#settled.values().next().value);
+      this.#settled.add(event.toolCallId);
+      this.#activity.observe(event, this.#advance(), privateActivity, false);
       open.delete(event.toolCallId);
     }
   }
@@ -95,6 +117,8 @@ export class TurnTiming {
     // boundary. Never add that interval on a turn with upstream measurements.
     const first = this.#counts.providerWaitMs === undefined && this.#firstActivityMs !== undefined
       ? { firstActivityMs: this.#firstActivityMs } : {};
-    return { durationMs: this.#advance(), ...this.#counts, ...first };
+    const durationMs = this.#advance();
+    const toolActivity = this.#activity.finish(durationMs, this.#counts.toolWaitMs, this.#counts.tools);
+    return { durationMs, ...this.#counts, ...first, ...(toolActivity && { toolActivity }) };
   }
 }

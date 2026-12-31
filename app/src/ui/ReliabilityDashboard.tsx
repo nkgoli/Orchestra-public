@@ -4,7 +4,8 @@ import type { GitChangeReference, WorkHierarchyItem } from "@orchestra/schemas/w
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 import type { TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
 import { ReliabilityHistory } from "./ReliabilityHistory.js";
-import { timingInsights } from "./timing-insights.js";
+import { AgentTiming, ToolTiming } from "./ExecutionTiming.js";
+import { executionTime, timingInsights } from "./timing-insights.js";
 import { TaskUsageClient } from "../client/task-usage.js";
 import type { OverviewProps } from "./ProjectOverview.js";
 import { projectHealth, recentChanges } from "./project-overview-model.js";
@@ -12,8 +13,7 @@ import { deviceSkills, setDeviceSkill, verificationEvidence, type VerificationSk
 import { useTaskDetail, withTaskDetail } from "./work-task-detail.js";
 
 const stateLabel = (state: string) => state[0] + state.slice(1).toLowerCase().replaceAll("_", " ");
-const duration = (ms?: number) => ms === undefined ? "—" : ms < 1000 ? ms + " ms" :
-  ms < 60000 ? Number((ms / 1000).toFixed(1)) + " s" : Math.floor(ms / 60000) + " min " + Math.floor(ms / 1000) % 60 + " s";
+const duration = (ms?: number) => ms === undefined ? "—" : executionTime(ms);
 
 /** Save a bounded, versioned recipe only after showing exactly what will travel. */
 function SaveSkill({ skill }: { skill: VerificationSkill }) {
@@ -63,7 +63,8 @@ function TaskReport({ client, project, item, changes, stale }: {
     ? [["Output", turns.outputMs], ["Reasoning", turns.reasoningMs]] as const
     : [["Model", turns?.modelMs]] as const;
   const { largest, waits, unknown, guidance, coverage } = timingInsights(turns);
-  const measurements = [["Preparation", timing?.preparationMs], ...activity, ...waits, ["Unclassified", unknown]] as const;
+  const measurements = [["Preparation", timing?.preparationMs], ...activity, ["Tools open", turns?.toolWaitMs],
+    ...waits, ["Unclassified", unknown]] as const;
   const timeout = turns?.timeouts;
   const previous = task.submissions.slice(0, -1).flatMap(s => s.workReport?.taskId === task.id ?
     s.workReport.checks.filter(c => c.outcome === "failed").map(c => c.name) : []);
@@ -71,18 +72,21 @@ function TaskReport({ client, project, item, changes, stale }: {
     {(usage === undefined || timing === undefined) && <p role="status">Reading Task measurements…</p>}
     {(usage === null || timing === null) && <p role="alert">Some measurements could not be loaded. Refresh to try again.</p>}
     <dl className="reliability-metrics">
-      <div><dt>Measured time</dt><dd>{duration(timing?.observedMs)}</dd></div>
+      <div><dt>Measured elapsed time</dt><dd>{duration(timing?.observedMs)}</dd></div>
       <div><dt>Weighted tokens</dt><dd>{totals?.measurements ? totals.weightedTokens.toLocaleString() : "—"}</dd></div>
       <div><dt>Attempts</dt><dd>{usage ? attempts.length : "—"}</dd></div>
       <div><dt>Failed helpers</dt><dd>{timing ? timing.helpers.filter(h => h.outcome === "failed").length : "—"}</dd></div>
     </dl>
-    {largest && <p><strong>Longest measured wait · {largest[0]} · {duration(largest[1])}</strong></p>}
+    {timing && <AgentTiming timing={timing} />}
+    {largest && largest[0] !== "Foreground tools" &&
+      <p><strong>Longest measured wait · {largest[0]} · {duration(largest[1])}</strong></p>}
     {guidance.map(note => <p key={note}>{note}</p>)}
     {timeout && <p><strong>Confirmed timeouts</strong> · Model {timeout.model} · Tool {timeout.tool} · Context compaction {timeout.compaction}</p>}
     {timing && <div className="reliability-time">{measurements.map(([name, ms]) =>
       <div key={name}><span>{name}</span><meter aria-label={name} min={0}
         max={Math.max(1, ...measurements.map(([, n]) => n ?? 0))} value={ms ?? 0} aria-hidden={ms === undefined} />
         <small>{duration(ms)}</small></div>)}</div>}
+    {turns && <ToolTiming turns={turns} />}
     {coverage && <p>{coverage}</p>}
     {timing && <p>Bars compare recorded durations. Work may overlap. {timing.partial && "Only partial timing is available."}</p>}
     {turns && <details><summary>How to read these times</summary>

@@ -65,19 +65,44 @@ async function decodeRegion(bytes: Uint8Array, region: Region) {
   return { width, height, pixels };
 }
 
-/** Count material changes in the same visible area. This cannot prove the semantic cause of a change. */
-export async function comparePngRegion(a: Uint8Array, b: Uint8Array, region: Region): Promise<"changed" | "unchanged" | "unreadable"> {
+/** Check for coherent, visible changes. Motion needs a local difference beyond any uniform background flash. */
+export async function comparePngRegion(a: Uint8Array, b: Uint8Array, region: Region,
+  kind: "interaction" | "motion"): Promise<"changed" | "unchanged" | "unreadable"> {
   const before = await decodeRegion(a, region).catch(() => undefined);
   if (!before) return "unreadable";
   const after = await decodeRegion(b, region).catch(() => undefined);
   if (!after || before.width !== after.width || before.height !== after.height) return "unreadable";
-  let changed = 0;
-  for (let i = 0; i < before.pixels.length; i += 4) {
-    if (i % (4 * 65536) === 0) await yieldToService();
-    for (let c = i; c < i + 4; c++) {
-      if (Math.abs(before.pixels[c]! - after.pixels[c]!) < 8) continue;
-      if (++changed >= 4) return "changed";
-      break;
+  const [, , width, height] = region;
+  const delta = (i: number) => after.pixels[i]! - before.pixels[i]!;
+  // Estimate a common lighting shift only when all four corners agree. Ignore that
+  // shift AND static pixels, so a pulsing backdrop behind a frozen subject cannot pass.
+  // A control such as a light switch can legitimately affect its entire region.
+  const corners = [width - 1, (height - 1) * width, width * height - 1];
+  const background = [0, 1, 2, 3].map(delta);
+  const compensate = kind === "motion" && corners.every(pixel =>
+    background.every((value, channel) => Math.abs(delta(pixel * 4 + channel) - value) < 8));
+
+  // Count adjacent 2x2 patches rather than isolated pixels. Require patches in
+  // proportion to the cited box so four stray pixels cannot verify a large scene.
+  const needed = Math.ceil(width * height / 128);
+  const previous = new Uint8Array(width);
+  let patches = 0;
+  for (let row = 0; row < height; row++) {
+    if (row % 64 === 0) await yieldToService();
+    let left = 0, aboveLeft = 0;
+    for (let col = 0; col < width; col++) {
+      const offset = (row * width + col) * 4;
+      let visible = false, local = !compensate;
+      for (let c = 0; c < 4; c++) {
+        const change = delta(offset + c);
+        visible ||= Math.abs(change) >= 8;
+        local ||= Math.abs(change - background[c]!) >= 8;
+      }
+      const here = visible && local ? 1 : 0;
+      const above = previous[col]!;
+      if (here && left && above && aboveLeft && ++patches >= needed) return "changed";
+      previous[col] = left = here;
+      aboveLeft = above;
     }
   }
   return "unchanged";

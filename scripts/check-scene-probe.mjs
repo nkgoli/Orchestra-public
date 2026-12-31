@@ -71,5 +71,16 @@ export async function verifyScenes(browser) {
       }
     }
   }
+  for (const responsive of [false, true]) {
+    const html = shell + '<canvas aria-label="Aquarium tank"></canvas>' +
+      '<label><input type="checkbox" role="switch" checked>Tank light</label>' +
+      (responsive ? '<style>body:has(input:not(:checked)) canvas{filter:brightness(.3)}</style>' : "");
+    const rows = await playtest(browser, { scenario: "aquarium", widths: [1040, 390], entry: "index.html",
+      files: [["index.html", Buffer.from(html).toString("base64")], ["model.glb", model.toString("base64")]] });
+    for (const row of rows) {
+      assert.deepEqual(row.features.map(feature => feature.status), ["unsupported", "unsupported", responsive ? "passed" : "failed"]);
+      assert.equal(row.status, "unconfirmed");
+    }
+  }
   await assert.rejects(playtest(browser, { scenario:"arbitrary" }), /INVALID_TRIAL/u);
 }

@@ -1,0 +1,46 @@
+/* The same measurements fit both the narrow Work rail and the Reliability inspector. */
+.agent-timing, .tool-timing {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--o-ink);
+  font-variant-numeric: tabular-nums;
+}
+.agent-timing { container-type: inline-size; }
+.agent-timing dl { display: grid; gap: 4px 12px; }
+.agent-timing dl > div { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.agent-timing dd { font-weight: 600; }
+@container (min-width: 480px) {
+  .agent-timing dl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  div.agent-timing dl > div { display: grid; justify-content: start; align-content: start; }
+  .agent-timing dd { font-size: 15px; }
+}
+.tool-timing { padding-block: 10px; border-block: 1px solid var(--o-line); }
+.tool-timing__title, .tool-timing dl > div, .tool-timing li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.tool-timing__title span, .tool-timing p, .agent-timing p { color: var(--o-ink-muted); }
+.tool-timing__bar { display: flex; height: 7px; overflow: hidden; border-radius: 6px; }
+.tool-timing i[data-part="foreground"] { background: var(--o-accent); }
+.tool-timing i[data-part="background"] { background: var(--o-positive); }
+.tool-timing i[data-part="unresolved"] { background: var(--o-warning); }
+.tool-timing dt i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-inline-end: 7px;
+}
+.tool-timing summary { color: var(--o-accent); cursor: pointer; padding-block: 2px; }
+.tool-timing summary:focus-visible { outline: 2px solid var(--o-focus); outline-offset: 2px; }
+.tool-timing details[open] > summary { margin-block-end: 5px; }
+.tool-timing ul { padding: 0; list-style: none; }
+.tool-timing li { border-top: 1px solid var(--o-line); padding-block: 6px; }
+.tool-timing li p { flex-basis: 100%; }
+.tool-timing .tool-timing__unfinished { border-inline-start: 3px solid var(--o-warning); padding-inline-start: 9px; }
+.tool-timing .tool-timing__unfinished strong { color: var(--o-ink); }

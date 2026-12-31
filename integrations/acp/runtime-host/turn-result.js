@@ -125,7 +125,7 @@ function exhaustedProviderWindow(error) {
     .replace(/^turn failed \(terminal 'failed', kind 'modelError'\):\s*/iu, "")
     .replace(/^api error 429(?: \[request_id=[\w-]{1,128}\])?:\s*/iu, "");
   return /^subscription quota exhausted\.?(?:\s+(?:your usage window resets at\b|\(rate_limit_error\)|the host marks this non-retryable\b).*)?$/iu.test(reason) ||
-    /^you['’]ve hit your (?:session|usage) limit[.!]?(?:\s*·\s*resets\b.*)?$/iu.test(reason);
+    /^you['’]ve hit your (?:session|usage|weekly) limit[.!]?(?:\s*·\s*resets\b.*)?$/iu.test(reason);
 }
 
 /** Prefer explicit cancellation/request-size codes, then classify adapter failure details into Orchestra's terminal vocabulary. */

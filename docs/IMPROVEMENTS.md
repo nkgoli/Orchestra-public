@@ -6,11 +6,13 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## Pending improvements
 
-**11 of 12 priorities are complete in this checkout.** The remaining check needs a fresh live benchmark. The numbers match the original list.
+Implementation, live verification and measured targets are separate. Run the tracker command above for the current counts. Check marks below apply only to the stated behavior.
 
-| Priority | What works today | What remains |
-| --- | --- | --- |
-| [12. Automated regression laboratory](#12-automated-regression-laboratory) | Each benchmark reports individual feature results and counts verified repairs. Offline comparisons flag regressions across matching runs. | Collect new live repair outcomes with one initial brief per project. Report the denominator, interventions and unknowns. Earlier recordings lack the necessary events. See [how to run the benchmark](../DEVELOPMENT.md#check-one-shot-delivery). |
+| Priority | What remains |
+| --- | --- |
+| [4. Execution planning](#4-intelligent-execution-planning) | Confirm startup and delivery goals under matched permissions. |
+| [7. Living project knowledge](#7-living-project-knowledge) | Compare token and repeat-read coverage for verified deliveries. |
+| [12. Automated regression laboratory](#12-automated-regression-laboratory) | Repeat independent runs across providers to establish comparable cohorts. |
 
 ## 1. Runtime lifecycle management
 
@@ -21,6 +23,9 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 2. Execution bottleneck analysis
 
+- [x] Reuse the managed browser discovery connection only for its authenticated runtime and revision. [Connection and teardown tests](../service/src/infrastructure/runtime/tests/http-mcp.checks.mjs)
+- [x] Separate time before the first Task slot from time queued for it. Count early inventory calls and rejected plan edits. [Aggregate measurements](../scripts/harness-efficiency.mjs) and [fixtures](../scripts/test/harness-evaluation.test.mjs)
+- [x] Separate estimated foreground waiting, background processes and missing tool finishes. Show the longest unfinished call and report overlapping tools, agent wall time and cumulative time. Compare matched tool groups and request latencies. [Timing rules](../DEVELOPMENT.md#read-tool-and-agent-timing), [runtime and replay tests](../scripts/test/tool-activity.test.mjs), [Work and Reliability](../app/src/ui/ExecutionTiming.tsx) and [offline comparisons](../scripts/test/harness-regression.test.mjs)
 - [x] Break down observed model, provider, permission and tool time. Show unclassified gaps and explicit watchdog timeouts. [Timing](../integrations/acp/runtime-host/turn-timing.js) and [projection tests](../service/src/application/tests/task-token-budget.checks.mjs)
 - [x] Record direct CLI first activity separately from upstream proxy latency. Preserve zero measurements, missing coverage and unclassified time. Count overlapping tools, approvals and elapsed time once. [Recorded loopback and direct adapter turns](../scripts/test/acp-provider-retry.test.mjs) and [mixed history](../service/src/application/tests/task-token-budget.checks.mjs)
 - [x] Explain recorded timeouts, provider delays and permission waits in Reliability and Work. Keep unexplained gaps separate from confirmed stalls. [Guidance](../app/src/ui/timing-insights.ts) and [dashboard tests](../app/src/ui/tests/project-journey.test.tsx)
@@ -33,6 +38,8 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 4. Intelligent execution planning
 
+- [ ] Reach the first real Task in under 15 seconds and reduce end-to-end delivery time by at least 25% across comparable runs. Do not trade away requested design, planning or verification.
+- [x] Expose a verified empty inventory for a new One shot project. Return malformed plan operations together without applying a partial batch. [Context tests](../service/src/infrastructure/runtime/tests/manager-mcp-runtime.checks.mjs) and [plan tests](../service/src/application/tests/manager-plan-tools.checks.mjs)
 - [x] Prefer the longest remaining dependency chain among equally prioritized ready Tasks. Respect recovery, capacity and independent work. [Scheduling](../service/src/application/task-scheduling.ts) and [slot tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
 - [x] Combine verified files from multiple eligible direct Output dependencies. Preserve explicit choices and retries. Stop on conflicting paths or changed authority. [Eligibility](../service/src/application/dependency-output.ts) and [file tests](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs)
 - [x] Estimate remaining chains from comparable completed Tasks, show sample coverage and refresh after settlement or failure. [Execution plan](../service/src/application/project-execution-plan.ts) and [lifecycle tests](../service/src/application/tests/manager-mcp-lifecycle.checks.mjs)
@@ -40,12 +47,14 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 5. Self-healing verification
 
+- [x] Return missing deliverables to the original Task owner even if the missing paths were not cited by a check. [Submission tests](../service/src/transport/tests/creative-completion.checks.mjs)
 - [x] Return missing evidence, failed checks and incomplete submissions to the same owner with a bounded correction and no false completion. [Repair guidance](../service/src/application/verification-repair.ts) and [completion tests](../service/src/transport/tests/creative-completion.checks.mjs)
 - [x] Preserve the report repair budget across restarts and keep valid prior evidence. [Runtime](../service/src/infrastructure/runtime/local-coding-agent-work-executor.ts) and [recovery tests](../service/src/infrastructure/runtime/tests/current-task-recovery.checks.mjs)
 - [x] Exercise incomplete submissions, missing evidence and failed checks through the agent route with one scripted owner. The same Task and attempt close once on correction, with no second user brief or duplicate output. [Same-Task repair scenario](../service/src/transport/tests/creative-completion.checks.mjs)
 
 ## 6. Visual quality verification
 
+- [x] Compare responses against untouched playback and isolate visible subjects in moving scenes. Ignore background flashes and unrelated animation. [Software-rendered browser tests](../scripts/check-visual-probe.mjs)
 - [x] Check the relevant region of before and after frames. Reject identical captures, stale screenshots and unrelated movement. [Verification](../service/src/application/visual-verification.ts) and [browser fixtures](../scripts/check-visual-probe.mjs)
 - [x] Inspect layout, hierarchy, contrast and scene detail. Ask for another look at measured Blender framing, lighting, materials and proportion problems, with room for intentional styling. [Scene checks](../service/src/transport/scene-receipts.ts) and [repair tests](../service/src/transport/tests/creative-completion.checks.mjs)
 - [x] Replay eligible submitted pages privately. Verify a response to a click or tap at the requested widths. Treat inconclusive or unsupported cases separately. [Browser worker](../integrations/acp/browser-runtime/launchers/playtest.mjs) and [evidence tests](../service/src/infrastructure/runtime/tests/browser-check-evidence.checks.mjs)
@@ -53,6 +62,8 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 7. Living project knowledge
 
+- [ ] Measure a 50% reduction in repeated investigations and 30% fewer tokens for equivalent verified outcomes. Count identical reads as a proxy. Where prior read coverage is absent, establish a new baseline.
+- [x] Keep a private index of supported prepared source files across Tasks. Search dependencies, declarations and limitation markers, then recheck selected files before using them. [Inventory](../service/src/infrastructure/runtime/project-source-inventory.ts) and [workspace tests](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs)
 - [x] Carry relevant architecture notes, decisions, constraints, failures and file-backed evidence across Tasks. [Project memory](../service/src/application/relevant-project-memory.ts) and [memory tests](../service/src/application/tests/project-memory-context.checks.mjs)
 - [x] Refresh a bounded map of file dependencies, named features, controls and limitation markers in local Task context. Cite source locations and digests, discard stale entries and replace superseded decisions. This is a sample of supported sources. [Source map](../service/src/infrastructure/runtime/task-source-knowledge.ts), [checkout changes](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs), [managed Output](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs) and [decision changes](../service/src/infrastructure/runtime/tests/manager-continuity-context.checks.mjs)
 
@@ -68,6 +79,7 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 10. Safe incremental development
 
+- [x] Rerun all checks for shared settings and build inputs including `appsettings.json` and `setup.py`, even with a narrower feature declaration. [Change selection tests](../service/src/infrastructure/runtime/tests/parallel-checks.checks.mjs)
 - [x] Reuse declared file-only checks when all inputs match and bind integration checks to combined revisions. [Reuse rules](concepts/agents-and-tasks.md) and [integration tests](../service/src/application/tests/project-checks.checks.mjs)
 - [x] For deterministic checks with human-declared file inputs, compare changes by feature and rerun dependent checks. Run the full suite on missing coverage, uncertain provenance, or shared, configuration and dependency changes. [Impact mapping](../service/src/infrastructure/runtime/project-check-impact.ts), [full-suite comparison](../service/src/infrastructure/runtime/tests/parallel-checks.checks.mjs) and [Git integration](../service/src/infrastructure/runtime/tests/local-project-git-workspace.checks.mjs)
 
@@ -78,10 +90,81 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 12. Automated regression laboratory
 
+- [ ] Collect repeated live samples for each project on multiple providers. Keep provider, brief and approval setting fixed within each comparison. Report missing or unsupported evidence. The [series runner](../scripts/harness-series.mjs) and [offline tests](../scripts/test/harness-series.test.mjs) enforce serial execution and stop on a failed run or missing cleanup confirmation.
+- [x] Compare permission-adjusted time, reported tokens, repeated reads and owner repairs across matched runs. [Comparison tests](../scripts/test/harness-regression.test.mjs) and [read accounting](../scripts/test/acp-loop-fences.test.mjs)
 - [x] Run isolated projects serially from one brief each and grade saved submissions independently. [Harness](../app/src-tauri/scripts/benchmark-harness.mjs) and [grader tests](../scripts/test/harness-evaluation.test.mjs)
 - [x] Record separate grades for control responses and individual behaviors at desktop and phone widths. Distinguish passes, failures, unsupported cases and inconclusive evidence. [Grading](../scripts/harness-features.mjs) and [fixtures](../scripts/test/harness-features.test.mjs)
-- [ ] Measure how often live owners follow repair guidance without intervention. [Service receipts](../service/src/transport/tests/creative-completion.checks.mjs) and [repair grader tests](../scripts/test/harness-repairs.test.mjs) cover scripted corrections. The [live runner](../app/src-tauri/scripts/benchmark-harness.mjs) saves a batch summary including missing runs. A live rate needs new runs with recorded repair opportunities and at least one known outcome.
+- [x] Measure how often live owners follow repair guidance without intervention. [Service receipts](../service/src/transport/tests/creative-completion.checks.mjs) and [repair grader tests](../scripts/test/harness-repairs.test.mjs) cover scripted corrections. The [live runner](../app/src-tauri/scripts/benchmark-harness.mjs) saves a batch summary including missing runs. The four verified deliveries included one guided attempt. Its owner corrected the submission on the same attempt in 11 seconds. An earlier interrupted run had a separate unknown outcome. This is evidence of a live repair, with too little data to estimate a general success rate.
 - [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
+
+## Current local measurements
+
+### Regression follow-up
+
+Four isolated One shot attempts repeated the previous sample with matching provider, scenario digests and project grants. Each received one brief with no coaching. Both cohorts include unfinished attempts. The budget was 40 minutes each.
+
+| Measure | Previous attempts | After the first fixes |
+| --- | ---: | ---: |
+| Verified deliveries | 1 of 4 | 2 of 4 |
+| Total elapsed | 120 min 27 s | 104 min 19 s |
+| Mean time to first Task, polled | 60.4 s | 116.3 s |
+| Mean time to first implementation slot | 554.7 s | 470.7 s |
+| Estimated foreground wait | 737.3 s | 723.9 s |
+| Background only | 961.7 s | 1,746.1 s |
+| Unresolved | 25.7 s | 51.1 s |
+| Time with tools open | 1,724.7 s | 2,521.2 s |
+| Tool starts | 1,017 | 947 |
+| Repeated reads | 4 | 14 |
+
+The first Task took longer. On the two smaller projects the Manager created the design before delegating implementation. Both started implementation sooner. The two 3D projects started it later. Initial slot queueing totaled 29 ms in each batch. Long-running background commands account for most of the extra open time. [Timing definitions](../DEVELOPMENT.md#read-tool-and-agent-timing) separate these from estimated foreground waiting.
+
+The quiz and pond passed delivery verification. The collection game stopped on invalid phase citations. The aquarium finished its plan without an independent interaction receipt. Separate desktop and phone replays confirmed the quiz and pond behaviors. They leave the original grades unchanged.
+
+After [citation](../service/src/application/project-plan-evidence.ts) and [dependency handoff](../service/src/application/dependency-output.ts) changes, a separate two-project run verified the collection game in 9 min 58 s. The [interaction checker](../scripts/check-flow-probe.mjs) subsequently verified movement, collection and restart on that same delivery at both widths. The pond stopped before integration because a privacy instruction was interpreted as a review gate. Replaying the saved decision with the [corrected policy](../service/src/application/manager-reviewed-assets.ts) pinned the original model and image by digest, with no approval recorded. [Policy tests](../service/src/application/tests/project-quick-status.checks.mjs) preserve Guided and explicit holds. The live result remains incomplete.
+
+Across the two repeated scenarios, estimated foreground time fell from 466.9 s to 293.0 s. Both pairs verified one delivery apiece, on different projects. These results do not establish a repeatable speedup. Keep the startup, token and matched-delivery goals open.
+
+### Tool activity follow-up
+
+Four private One shot attempts used the same provider, brief digests and project grants as the preceding four verified deliveries. Each project received one initial message. The runner stopped at its 40-minute budget on two projects. The fourth project ran in a fresh fixture after the first fixture stopped. The table counts every attempt. A stopped run time is not a delivery time.
+
+| Measure | Preceding verified sample | New attempts |
+| --- | ---: | ---: |
+| Mean time to first Task | 135.8 s | 60.4 s |
+| Total elapsed across attempts | 81 min 32 s | 120 min 27 s |
+| Time with tools open | 37 min 32 s | 28 min 45 s |
+| Estimated foreground wait, same replay rules | 8 min 49 s | 12 min 18 s |
+| Background only, same replay rules | 28 min 16 s | 16 min 02 s |
+| Tool starts | 753 | 1,017 |
+| Agent overlap | 6 min 50 s | 1 min 59 s |
+| Repeated reads within turns | 24 | 4 |
+| Verified by the original delivery grader | 4 of 4 | 1 of 4 |
+
+The new runtime covered all 48 turns. It observed 11 calls without a finish event, six background calls and about 26 seconds of unresolved time. Historical estimates replay public tool starts and finishes, grouping by session and input. The replay cannot recover private hints and includes short approval intervals. It reproduces the recorded open time within half a second per batch. Estimates describe observed progress, with no claim that every foreground interval blocked the model. See [timing rules](../DEVELOPMENT.md#read-tool-and-agent-timing).
+
+All four started faster. The average reduction was 55.5%. First Task queueing after assignment totaled 29 ms. The work expanded from six Tasks to ten. Two implementation Tasks ran out of time after separate design and modeling Tasks. One failed browser script spent 115 seconds executing. Individual browser and 3D request durations can overlap agent work. The time and token targets remain open.
+
+One delivery had an intact, separately sealed nested build and no independent playtest receipt. The [grader](../scripts/harness-evaluation.mjs) now distinguishes missing receipts from changed files and supports tested nested entries. Independent mouse and touch checks confirmed all twelve requested behaviors at 1040 and 390 pixels. The quiz and walking game used verified files. The pond and aquarium used unfinished drafts. Separate playback does not change the original grades. A single attempt per scenario cannot establish a repeatable delivery improvement.
+
+### Earlier delivery comparison
+
+Four matched One shot scenarios received one opening brief each, with project approval enabled. Two attempts required fresh runs after fixes. Retain those incomplete attempts as failures and compare delivery times only for the four verified deliveries. These results describe successive development builds. There is one verified sample per scenario in each comparison. The [benchmark instructions](../DEVELOPMENT.md#measure-an-unassisted-run) describe how to collect repeated samples.
+
+| Measure | Previous | Current |
+| --- | ---: | ---: |
+| Mean time to first Task | 146.3 s | 135.8 s |
+| Combined delivery time | 79 min 00 s | 81 min 32 s |
+| Combined time with tools open | 27 min 55 s | 37 min 32 s |
+| Reported tokens including cache reads | 28.48 million | 35.98 million |
+| Reported tokens excluding cache reads | 1.26 million | 1.17 million |
+| Repeated identical reads within turns | Unavailable | 24 of 179 observed |
+| Verified deliveries / attempts | 4 verified reference runs | 4 of 6 |
+
+The table covers Codex. Both 3D projects required independent checks of the submitted files because the automated replay could not identify every subject. Desktop and emulated phone checks confirmed all twelve behaviors across the four deliveries.
+
+Startup improved on two scenarios and regressed on two. The queue took 7–9 ms after assignment. The larger delay came before assignment while the Manager planned and prepared designs. Time with tools open includes background processes. It can overlap other agent work. The [efficiency counters](../scripts/harness-efficiency.mjs) distinguish plan argument refusals, admitted commands and completed MCP requests. The [One shot tests](../service/src/application/tests/manager-plan-tools.checks.mjs) cover the default planning criterion that had stalled an initial run. The [visual tests](../scripts/check-visual-probe.mjs) distinguish blocked controls from transient timeouts. [Flow tests](../scripts/check-flow-probe.mjs) cover SVG controls and persistent instructions.
+
+Claude returned a weekly quota error despite successful sign-in. [Failure classification](../scripts/test/phase8-acp-turn-result.test.mjs) and [reset-time tests](../service/src/domain/tests/agent-billing.checks.mjs) cover this refusal. The [runner](../app/src-tauri/scripts/benchmark-harness.mjs) stops subsequent cases on known account holds and on an initial permission refusal with no handoff or Task. Muse could not forward the brief under the unattended permission policy. Copilot reported an authorization failure. The series runner confirmed shutdown and left three cases unstarted. No comparable cross-provider timing is available.
 
 ## Latest merged improvements
 

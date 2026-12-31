@@ -182,9 +182,24 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
       expect(container.textContent).toContain("Check pending approvals");
       expect(container.textContent).toContain("Provider response time was unavailable");
       expect(container.querySelector('meter[aria-label="Unclassified"]')?.getAttribute("value")).toBe("750");
-      await reload({ firstActivityMs: 0, firstActivityTurns: 1 });
+      await reload({ firstActivityMs: 0, firstActivityTurns: 1, toolWaitMs: 4200, quietMs: 800 });
+      expect(container.querySelector('meter[aria-label="Tools open"]')?.getAttribute("value")).toBe("4200");
+      expect(container.textContent).toContain("The wait for tools is unknown");
       expect(container.textContent).not.toContain("Longest measured wait");
       expect(container.textContent).not.toContain("stopped responding");
+      timing.mockResolvedValueOnce({ taskId: "t2", projectId: "p1", observedMs: 5000, partial: false, helpers: [],
+        agentMs: 5000, overlapMs: 0,
+        turns: { count: 1, modelMs: 0, toolWaitMs: 4200, permissionWaitMs: 0, quietMs: 800, providerWaitMs: 400,
+          toolActivity: { profiledTurns: 1, trackedCalls: 2, toolOpenMs: 4200, foregroundMs: 3200, backgroundMs: 1000,
+            parallelMs: 0, unresolvedMs: 0, peakTools: 1, unfinished: 0, oldestOpenMs: 0, backgroundCalls: 1, groups: [] } } });
+      await act(async () => button("Refresh").click());
+      expect(container.textContent).toContain("Elapsed agent time5 s");
+      expect(container.textContent).toContain("Estimated foreground wait3.2 s");
+      expect(container.textContent).toContain("Review long foreground calls");
+      expect(container.textContent).not.toContain("Longest measured wait");
+      expect(container.textContent).not.toContain("No finish recorded");
+      expect(container.textContent).not.toContain("Calls by tool");
+      expect(container.textContent).not.toContain("The wait for tools is unknown");
       history.mockRejectedValueOnce(new Error("history unavailable"));
       await reload({ providerWaitMs: 2000 });
       expect(container.textContent).toContain("Project history is unavailable");

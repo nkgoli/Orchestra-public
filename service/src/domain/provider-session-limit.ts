@@ -35,6 +35,15 @@ export function providerSessionResetAt(message: string, nowMs: number): number |
     return nextSessionClock(clock, session[4]!, nowMs);
   }
 
+  const weekly = /^you['\u2019]ve hit your weekly limit\s*\u00b7\s*resets(?: at)?\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+([1-9]|[12]\d|3[01]),\s*(\d{4}),\s*(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap]m)\s*\((UTC|GMT|[a-z]+(?:\/[\w+-]{1,32}){1,3})\)\.?$/iu.exec(reason);
+  if (weekly) {
+    const month = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ").indexOf(weekly[1]!.toLowerCase());
+    const hour = Number(weekly[4]) % 12 + (weekly[6]!.toLowerCase() === "pm" ? 12 : 0);
+    const wall = Date.UTC(Number(weekly[3]), month, Number(weekly[2]), hour, Number(weekly[5] ?? 0));
+    if (new Date(wall).getUTCMonth() !== month || Math.abs(wall - nowMs) > MAX_PROVIDER_RESET_MS + 24 * 60 * MINUTE) return undefined;
+    return weeklyReset(wall, weekly[7]!, nowMs);
+  }
+
   const quota = /^subscription quota exhausted\.\s*your usage window resets at\s+([0-9T:.+-]{18,34}[\dZ])\.?(?:\s*\(rate_limit_error\)\.?)?(?:\s*the host marks this non-retryable\.?)?$/iu.exec(reason);
   if (!quota) return undefined;
   const reset = quota[1]!;
@@ -59,6 +68,30 @@ function nextSessionClock(clock: string, timeZone: string, nowMs: number): numbe
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     // Unrecognized zone or out-of-range instant. Never fall back to the local machine's time zone.
+  }
+  return undefined;
+}
+
+/** Resolve the provider's dated wall clock using the offsets on either side of
+ * a possible daylight-saving transition. Reject gaps and repeated local times. */
+function weeklyReset(wall: number, timeZone: string, nowMs: number): number | undefined {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-GB", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit",
+      day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const local = (ms: number) => {
+      const parts = Object.fromEntries(fmt.formatToParts(ms).map(p => [p.type, Number(p.value)]));
+      return Date.UTC(parts["year"]!, parts["month"]! - 1, parts["day"]!, parts["hour"]!, parts["minute"]!);
+    };
+    const matches = new Set<number>();
+    for (const hours of [-24, 0, 24]) {
+      const sample = wall + hours * 60 * MINUTE;
+      const candidate = wall + (sample - local(sample));
+      if (local(candidate) === wall) matches.add(candidate);
+    }
+    const [only] = matches;
+    if (matches.size === 1 && only !== undefined && only > nowMs && only - nowMs <= MAX_PROVIDER_RESET_MS) return only;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
   }
   return undefined;
 }

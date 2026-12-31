@@ -1,6 +1,6 @@
 /** Application-layer exports: use cases, command services and projections consumed by adapters and composition. */
 export { taskToolGuide } from "./task-tool-guide.js";
-export { boundedRepair, missingCheckEvidence, failedCheckRepair } from "./verification-repair.js";
+export { boundedRepair, missingReportFiles, failedCheckRepair } from "./verification-repair.js";
 export { type CompareBrowserFrames } from "./visual-verification.js";
 export { taskCreativeContext, creativeTaskGuidance, creativeReviewGap, visualPixelGap, checkSubmittedBrowser, type PlaySubmittedBrowser, sceneEvidencePolicy } from "./creative-task.js";
 export { projectChatrooms, chatroomProgress, chatroomSubmissionAttention } from "./chatroom.js";

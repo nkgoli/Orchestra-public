@@ -36,13 +36,17 @@ export async function verifyContract() {
   await assertContractCase("incremental checks match a fresh suite across feature changes, global edits, failures and uncertain inputs", async t => {
     const root = await mkdtemp(join(tmpdir(), "feature-checks-"));
     t.after(() => rm(root, { recursive: true, force: true }));
-    const files = new Map(["boat.js", "tilt.js", "audio.js", "dock.js", "water.js", "vite.config.ts", "package-lock.json",
-      "src/shared.ts", "common.js", "app.configs.json", "settings.gradle.kts", "unclaimed.js"].map(path => [path, "original"]));
+    // Each of these is declared by just one feature. Its name still makes it global.
+    const globalInputs = ["package-lock.json", "src/shared.ts", "common.js", "app.configs.json", "settings.gradle.kts",
+      "setup.py", "appsettings.json", "server/appsettings.Development.json", "src/sharedUtils.ts", "src/appSettings.js",
+      "client/runtimeConfiguration.ts", "services/application.properties", "server/setup.cfg", "build.sbt"];
+    const files = new Map(["boat.js", "tilt.js", "audio.js", "dock.js", "water.js", "vite.config.ts",
+      ...globalInputs, "unclaimed.js"].map(path => [path, "original"]));
     const check = (name, feature, inputs, after = []) => ({ name, command: name, after, fileScope: { feature, inputs } });
     const commands = [
       check("Sail", "Boat", ["boat.js", "water.js", "vite.config.ts"]),
       check("Tilt", "Boat", ["tilt.js"]),
-      check("Sound", "Audio", ["audio.js", "package-lock.json", "src/shared.ts", "common.js", "app.configs.json", "settings.gradle.kts"]),
+      check("Sound", "Audio", ["audio.js", ...globalInputs]),
       check("Dock", "Pier", ["dock.js", "water.js"]),
       check("Launch", "Launch", ["dock.js"], ["Sail"]),
     ];
@@ -87,8 +91,7 @@ export async function verifyContract() {
     await compare(["Sound"]);
     files.set("boat.js", "heading");
     await compare(["Sail", "Tilt", "Launch"]);
-    for (const path of ["water.js", "vite.config.ts", "package-lock.json", "src/shared.ts", "common.js",
-      "app.configs.json", "settings.gradle.kts", "unclaimed.js", "new.js"]) {
+    for (const path of ["water.js", "vite.config.ts", ...globalInputs, "unclaimed.js", "new.js"]) {
       files.set(path, "changed");
       await compare(all);
     }

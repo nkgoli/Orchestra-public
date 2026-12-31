@@ -189,6 +189,71 @@ export async function verifyContract() {
     assert.deepEqual(f.resolve(), f.expected);
   });
 
+  await assertContractCase("One shot Preview verification requires one eligible direct Output producer and a local evidence-only test", () => {
+    const verification = () => {
+      const f = outputDependency();
+      f.consumer.kind = "test";
+      f.consumer.executionContract = { action: "verifyPreview", artifactPolicy: "evidenceOnly" };
+      // Browser receipts can cite screenshots beside the sealed tree. Require their
+      // references as usual, but only the nine output/ paths authorize a mount.
+      const report = f.submission.workReport;
+      for (const path of ["main.js", "style.css", "controls.js", "settings.json"]) {
+        const file = { path: "output/" + path, digest: "sha256:" + digest(path), referenceId: "file:" + digest("ref/" + path) };
+        report.files.push(file);
+        f.submission.evidenceRefs.push(file.referenceId);
+        f.expected.files.push({ path, digest: file.digest });
+      }
+      for (let i = 0; i < 9; i++) {
+        const path = ".playwright-mcp/view-" + i + ".png";
+        const referenceId = "file:" + digest(path);
+        report.files.push({ path, referenceId, digest: "sha256:" + digest("capture/" + i) });
+        f.submission.evidenceRefs.push(referenceId);
+        report.checks[1].files.push(path);
+      }
+      return f;
+    };
+    const { resolve, expected, submission, producer } = verification();
+    assert.equal(submission.workReport.files.length, 18);
+    assert.equal(expected.files.length, 9);
+    assert.deepEqual(resolve(), expected, "an ordinary local producer can use Git while its verifier has no checkout");
+    delete producer.executionContract.git;
+    assert.deepEqual(resolve(), expected, "a local producer without Git grants the same sealed files");
+    for (const [label, alter] of [
+      ["Guided", f => { f.ledger.mode = "guided"; }],
+      ["unsettled", f => { f.producer.lifecycle = "VERIFYING"; }],
+      ["manual review", f => f.manual.add(f.producer.id)],
+      ["soft link", f => { f.consumer.links[0].hard = false; }],
+      ["wrong project", f => { f.producer.projectId = "other"; }],
+      ["wrong owner", f => { f.submission.workReport.taskId = "task:other"; }],
+      ["withdrawn evidence", f => { f.submission.evidenceRefs.pop(); }],
+      ["asset hold", f => { f.asset.rejectedRevisions = [1]; }],
+      ["other work", f => { f.consumer.kind = "implementation"; }],
+      ["publisher", f => { f.consumer.executionContract.action = "publishPreview"; }],
+      ["writer", f => { f.consumer.executionContract.artifactPolicy = "projectOutput"; }],
+      ["verifier checkout", f => { f.consumer.executionContract.git = f.producer.executionContract.git; }],
+      ["publishing producer", f => { f.producer.executionContract.git.targetRef = "refs/heads/main"; }],
+      ["history rewrite", f => { f.producer.executionContract.git.historyPolicy = "rewrite"; }],
+      ["remote producer", f => { f.producer.executionContract.remoteExecution = {}; }],
+      ["implementation missing checkout", f => {
+        f.consumer.kind = "implementation";
+        f.consumer.executionContract = { action: "work", artifactPolicy: "projectOutput" };
+      }],
+      ["remote", f => { f.consumer.executionContract.remoteExecution = {}; }],
+      ["human", f => { f.consumer.executionContract.humanDirection = {}; }],
+      ["multiple producers", f => {
+        const other = structuredClone(f.producer);
+        other.id = "task:other";
+        other.submissions[0].workReport.taskId = other.id;
+        f.tasks.push(other);
+        f.consumer.links.push({ ...f.consumer.links[0], targetId: other.id });
+      }],
+    ]) {
+      const fixture = verification();
+      alter(fixture);
+      assert.equal(fixture.resolve(), undefined, label);
+    }
+  });
+
   await assertContractCase("Only hard dependencies on the same private project can supply implicit Output", () => {
     for (const [label, alter] of [
       ["Guided", f => { f.ledger.mode = "guided"; }],

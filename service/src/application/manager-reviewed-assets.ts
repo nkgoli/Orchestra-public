@@ -26,6 +26,9 @@ const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|
 // Review also names the private viewer. Disregard an invitation for feedback
 // only when there is no prerequisite, and still check the rest of the rule.
 const feedbackViewer = /\b(?:use|open|offer|provide|show|in|via|through) (?:the )?(?:private )?review(?: panel| view| screen)? (?:for|to (?:collect|gather|get|leave|give|share|provide)) (?:optional )?feedback\b/giu;
+// A privacy-only sentence can name the review alongside the playable build.
+// Match the entire sentence so "wait for review" and mixed restrictions still hold.
+const reviewPrivacy = /^keep (?:the )?review(?: and (?:the )?(?:playable )?(?:build|preview|game|demo))? private$/iu;
 const optionalReview = /\b(?:optional|non[- ]blocking|available for(?: private)?) review\b/giu;
 const reviewPrerequisite = /\b(?:before|until|unless|without|first|prior to|only after|must|mandatory|prerequisite|pending|await|(?:not |non[- ]?)optional|requir\w*)\b/iu;
 
@@ -50,8 +53,14 @@ function onlyProjectOperations(text: string): boolean {
  */
 function requiresAssetReview(rule: string): boolean {
   if (!assetTerms.test(rule)) return false;
-  const parts = rule.split(/[.!?;\n]/u).map(part => part.trim().replace(/\s+/gu, " "))
-    .filter(part => !onlyProjectOperations(part));
+  // In an Output file list, "review images" can name exported files. Keep
+  // imperative reviews, prerequisites and every separate approval clause.
+  const files = reviewPrerequisite.test(rule) ? rule : rule.replace(
+    /((?:^|[.!?;\n])\s*(?:keep|save|store|retain|include|deliver) (?:(?:[\w, -]|\.(?=\w)){0,120}\b(?:exports|sources|renders|recipes|files),? and )?)review (images|sheets)(?= (?:in|under|to) (?:the )?(?:project )?output(?: folder)?(?:[.!?;\n]|$))/giu,
+    "$1$2",
+  );
+  const parts = files.split(/[.!?;\n]/u).map(part => part.trim().replace(/\s+/gu, " "))
+    .filter(part => !onlyProjectOperations(part) && !reviewPrivacy.test(part));
   const prerequisite = parts.some(part => reviewPrerequisite.test(part));
   return parts.some(text => {
     const part = prerequisite ? text : text.replace(feedbackViewer, "").replace(optionalReview, "");

@@ -93,6 +93,24 @@ export async function verifyContract() {
       ["index.html", Buffer.from(html)], ["game.mjs", Buffer.from(js)],
     ] }]);
     assert.deepEqual(store.kept, [], "replay does not retain source files or consume the screenshot budget");
+
+    // Git and the managed Output can both contain an entry and a script. Preserve the
+    // relative Output directory and never substitute a Git copy for changed Output bytes.
+    await mkdir(join(output, "play"));
+    for (const dir of [root, join(output, "play")]) {
+      await writeFile(join(dir, "index.html"), html);
+      await writeFile(join(dir, "game.mjs"), js);
+    }
+    const nested = "output/play/index.html";
+    const mixed = [file("index.html", html), file("game.mjs", js), file(nested, html), file("output/play/game.mjs", js)];
+    const intent = { scenario: "dog", taskId: "task:game" };
+    const replay = () => keeper.playtest("current", "assigned", root, nested, [390], mixed, intent);
+    assert.deepEqual(await replay(), result);
+    assert.deepEqual(trials.pop(), { entry: "play/index.html", scenario: "dog", widths: [390], files: [
+      ["play/index.html", Buffer.from(html)], ["play/game.mjs", Buffer.from(js)],
+    ] });
+    await writeFile(join(output, "play", "game.mjs"), "stale");
+    assert.equal(await replay(), undefined, "the matching Git copy cannot witness a stale Output script");
     await writeFile(join(output, "game.mjs"), "revised after submission");
     assert.equal(await run(), undefined, "the script no longer matches its snapshot");
     await rm(join(root, "output"));

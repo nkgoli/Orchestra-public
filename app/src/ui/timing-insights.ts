@@ -1,19 +1,30 @@
 /** Interpret measured owner turns the same way in Work and Reliability. No action runs automatically. */
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 
+/** Format recorded milliseconds in the same units across both inspectors, preserving missing values. */
+export function executionTime(ms?: number) {
+  if (ms === undefined) return "Unmeasured";
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${Number((ms / 1000).toFixed(2))} s`;
+  return `${Math.floor(ms / 60_000)} min ${Math.floor(ms / 1000) % 60} s`;
+}
+
 const suggestions = {
-  "Tools": "Check Task activity for the longest tool calls and their results.",
+  "Foreground tools": "Review long foreground calls in Task activity. Check their results before running the same work again.",
   "Permissions": "Check pending approvals and review Tool approvals in Settings for repeated requests.",
-  "Provider": "The longest wait was for provider responses. Check the connection and provider status before retrying.",
+  "Provider": "Check the connection and provider status before retrying a slow response.",
   "First activity": "Check the agent’s startup and first response in Task activity. This interval can include time inside the provider.",
 };
 
 /** Split observations within quiet time exactly once. Only explicit timeouts justify stall guidance. */
 export function timingInsights(turns: TaskExecutionView["turns"]) {
   const unknown = turns && turns.quietMs - (turns.providerWaitMs ?? 0) - (turns.firstActivityMs ?? 0);
-  const waits = [["Tools", turns?.toolWaitMs], ["Permissions", turns?.permissionWaitMs],
-    ["Provider", turns?.providerWaitMs], ["First activity", turns?.firstActivityMs]] as const;
-  const largest = waits.filter(([, ms]) => ms !== undefined && ms > 0).sort((a, b) => b[1]! - a[1]!)[0];
+  // Open time includes concurrent and unfinished work. Only an explicit foreground
+  // estimate can support a tool wait suggestion, even for legacy measurements.
+  const waits = [["Permissions", turns?.permissionWaitMs], ["Provider", turns?.providerWaitMs],
+    ["First activity", turns?.firstActivityMs]] as const;
+  const candidates = [...waits, ["Foreground tools", turns?.toolActivity?.foregroundMs] as const];
+  const largest = candidates.filter(([, ms]) => ms !== undefined && ms > 0).sort((a, b) => b[1]! - a[1]!)[0];
   const guidance: string[] = [];
   const timeout = turns?.timeouts;
   if (timeout?.model) guidance.push("The model stopped responding. Check its last action and saved work before resuming the Task.");

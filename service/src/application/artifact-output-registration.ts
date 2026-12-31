@@ -21,12 +21,21 @@ export function settledMedia(tasks: readonly WorkItemState[], tenantId: string, 
     const refs = submission.artifactRefs.filter(ref => ref.startsWith("artifact:project-output-revision:"));
     const revision = refs.length === 1 && /^artifact:project-output-revision:([a-f0-9]{32}|[a-f0-9]{64})$/u.exec(refs[0]!)?.[1];
     if (!revision) return [];
-    const screenshots = new Set(report.checks.flatMap(check => check.kind === "browser" ? check.files : []));
+    const browserFiles = new Set(report.checks.flatMap(check => check.kind === "browser" ? check.files : []));
     const files = report.files.flatMap(file => {
-      if (!file.path.startsWith("output/") || screenshots.has(file.path) || !/^sha256:[a-f0-9]{64}$/u.test(file.digest)) return [];
+      if (!file.path.startsWith("output/") || !/^sha256:[a-f0-9]{64}$/u.test(file.digest)) return [];
       const path = file.path.slice("output/".length);
       const kind = reviewKind(path);
-      return !kind || kind === "studio" || auxiliary.test(path) ? [] : [{ path, kind, sha256: file.digest.slice(7) }];
+      if (!kind || kind === "studio" || auxiliary.test(path)) return [];
+      // Integration checks cite both screenshots and the media they exercised. Keep browser
+      // evidence out of the library unless a separate, bound media check confirms the export.
+      if (browserFiles.has(file.path)) {
+        if (kind === "image") return [];
+        const name = kind === "model3d" ? "creative-3d" : "creative-" + kind;
+        if (!report.checks.some(check => check.name === name && check.kind !== "browser" && check.required &&
+            check.outcome === "passed" && submission.checkRefs.includes(check.referenceId) && check.files.includes(file.path))) return [];
+      }
+      return [{ path, kind, sha256: file.digest.slice(7) }];
     });
     return files.length ? [{ task, submission, revision, files }] : [];
   }).sort((a, b) => b.submission.submittedAt.localeCompare(a.submission.submittedAt) || b.task.id.localeCompare(a.task.id))

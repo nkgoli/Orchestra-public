@@ -16,6 +16,7 @@ import type {
   OperationalDiagnosticsPort,
 } from "../../ports/index.js";
 
+type LaunchOptions = ManagedMcpLaunchOptions & { current: () => boolean };
 type Running = {
   child: ChildProcessWithoutNullStreams;
   connection: McpTransportConnection;
@@ -81,6 +82,8 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
         throw mcpError("MCP_BUNDLED_BINDING_CHANGED", 409);
     }
     let pending = this.running.get(key);
+    // A session can close while its native process starts. Never retain a transport for a revoked launch.
+    const launch = { ...options, current: () => !this.closed && this.running.get(key) === pending };
     if (pending) {
       const previous = await pending;
       if (this.closed) throw mcpError("MCP_BUNDLED_RUNTIME_CLOSED");
@@ -90,13 +93,13 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
       } else if (previous.child.exitCode !== null || previous.child.signalCode !== null) {
         // The failed request remains failed. A subsequent agent call gets a fresh
         // process and MCP transport generation, even within the same Task attempt.
-        pending = this.relaunchAfterExit(id, context, previous, options, shared ? key : undefined);
+        pending = this.relaunchAfterExit(id, context, previous, launch, shared ? key : undefined);
         this.remember(key, pending);
       }
     }
     if (!pending) {
       if (this.running.size >= 64) throw mcpError("MCP_BUNDLED_SESSION_LIMIT", 429);
-      pending = this.launch(id, context, options, shared ? key : undefined);
+      pending = this.launch(id, context, launch, shared ? key : undefined);
       this.remember(key, pending);
     }
     const holders = this.holders.get(key) ?? new Set<string>();
@@ -121,7 +124,7 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
     });
   }
   /** Clean an exited launch, then use a distinct revision so the HTTP client cannot reuse its dead transport. */
-  private async relaunchAfterExit(id: string, context: McpRequestContext, previous: Running, options: ManagedMcpLaunchOptions, sharedKey?: string): Promise<Running> {
+  private async relaunchAfterExit(id: string, context: McpRequestContext, previous: Running, options: LaunchOptions, sharedKey?: string): Promise<Running> {
     await rm(previous.receipt, { force: true }).catch(() => undefined);
     await this.removeTemporaryRoot(previous.temporaryRoot).catch(() => undefined);
     return this.launch(id, context, options, sharedKey, previous.connection.revision + 1);
@@ -151,7 +154,7 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
     await Promise.allSettled(pending.map(async (value) => this.stop(await value)));
   }
   /** Start the packaged launcher under native supervision and require real HTTP discovery before marking it ready. */
-  private async launch(id: string, context: McpRequestContext, options: ManagedMcpLaunchOptions, sharedKey?: string, revision = context.configurationVersion + 1): Promise<Running> {
+  private async launch(id: string, context: McpRequestContext, options: LaunchOptions, sharedKey?: string, revision = context.configurationVersion + 1): Promise<Running> {
     const started = Date.now();
     // New on every launch, including recovery. It is never put in argv, receipts or diagnostics.
     const bearerToken = randomBytes(32).toString("hex");
@@ -275,7 +278,10 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
           }) + "\n",
         );
       });
-      const discovery = await this.options.connections.discover({ id, url, runtimeAuthorization }, context);
+      // Chrome DevTools starts an upstream process per HTTP session. Reuse only the browser host’s own authenticated discovery.
+      const browser = id === "bundled:playwright" || id === "bundled:chrome-devtools";
+      const discovery = await this.options.connections.discover({ id, url, runtimeAuthorization }, context,
+        browser && options.current() ? revision : undefined);
       const connection: McpTransportConnection = {
         runtimeAuthorization,
         id,

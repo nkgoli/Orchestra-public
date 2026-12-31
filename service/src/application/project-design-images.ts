@@ -79,6 +79,9 @@ export interface ProjectDesignTarget {
   readonly screens: readonly ProjectDesignScreenRef[];
   readonly protocol: "playwright-mcp";
   readonly browserEngine: "chromium";
+  /** HTML grants disable page callbacks. The link carries the wait policy even with a cached tool catalog. */
+  readonly pageScripts?: "disabled";
+  readonly waitGuidance?: string;
   readonly url: string;
   readonly expiresAtMs: number;
   /** The viewport width to set before comparing. */
@@ -224,6 +227,13 @@ export class ProjectDesignImageService {
     return {
       name: view.name, revision: view.revision, title: view.title, ...(screen === undefined ? {} : { screen }), screens,
       protocol: "playwright-mcp", browserEngine: "chromium",
+      // Match the grant policy, regardless of whether the caller is designing or checking a build.
+      ...(view.format === "html" ? {
+        pageScripts: "disabled" as const,
+        waitGuidance: "This HTML design disables page scripts. Avoid promises that wait for requestAnimationFrame or page timers. "
+          + "After input, check the visible result with a locator or await page.waitForFunction(predicate, arg, { polling: 50, timeout: 3000 }) "
+          + "using a synchronous state check. On timeout, inspect the current state before repeating any action.",
+      } : {}),
       url: screen === undefined ? grant.url : `${grant.url}?screen=${encodeURIComponent(screen.id)}`, expiresAtMs: grant.expiresAtMs,
       width: screen?.width ?? Math.max(...screens.map(({ width }) => width)) + WHOLE_DESIGN_MARGINS,
     };

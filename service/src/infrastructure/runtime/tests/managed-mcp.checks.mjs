@@ -562,6 +562,7 @@ process.stdin.resume();
 process.stdin.on("end", () => process.exit(0));
 process.stdin.resume();
 `);
+      const revisions = [];
       const supervisor = new ManagedMcpSupervisor({
         runtimeRoot: root,
         stateRoot: join(root, "state"),
@@ -572,7 +573,10 @@ process.stdin.resume();
           children.push(child);
           return child;
         },
-        connections: new FakeMcpConnections(),
+        connections: { discover: async (_binding, _context, revision) => {
+          revisions.push(revision);
+          return new FakeMcpConnections().discovery;
+        } },
         diagnostics: { record: async (event) => { events.push(event.code); } },
       });
       const context = {
@@ -595,6 +599,7 @@ process.stdin.resume();
           supervisor.start("bundled:playwright", context),
         ]);
         assert.equal(children.length, 2, "concurrent calls share one replacement launch");
+        assert.deepEqual(revisions, [first.revision, second.revision], "browser discovery is bound to each live process generation");
         assert.equal(second.revision, first.revision + 1, "a new revision prevents reuse of the dead HTTP transport");
         assert.equal(concurrent.revision, second.revision);
         assert.notEqual(second.runtimeAuthorization, first.runtimeAuthorization, "relaunch revokes the old process credential");

@@ -98,6 +98,7 @@ export class ManagedTaskLifecycleService {
   private async reconcileOnce(tenantId: string, projectId: string, managerId: string,
     failed: ManagedTaskLifecycleDependencies["failed"], submittedWorkItemId?: string): Promise<ReadonlySet<string>> {
     const settled = new Set<string>();
+    const revisit: Array<() => Promise<void>> = [];
     const groups = (await this.dependencies.jira.automatedWorkGroups({ tenantId, projectId }))
       .filter(group => group.managerId === managerId);
     if (groups.length === 0) return settled;
@@ -233,12 +234,14 @@ export class ManagedTaskLifecycleService {
         this.dependencies.refreshRanks?.(ranks);
       }
       // Only the dispatch pass is ranked. Settlement, joins and durable receipts keep their order.
-      for (const task of [...tasks].sort((a, b) => compareStarts(rank(a), rank(b)))) {
+      const dispatch = async (task: WorkItemState, recheck = false): Promise<void> => {
         const state = await this.dependencies.workItems.read(task.id, authority);
+        if (recheck && (state?.lifecycle !== "CLAIMED" || state.version !== task.version)) return;
         const contract = state?.executionContract;
         const owner = state?.assignments.findLast(assignment => assignment.active)?.owner;
-        if (!state || !contract || contract.humanDirection || contract.reviewTask || state.reconciliationRequired ||
-            owner?.kind !== "agent" || !this.dependencies.ready(owner.id) || state.waitKind !== "NONE") continue;
+        if (!state || (state.lifecycle !== "CLAIMED" && state.lifecycle !== "IN_PROGRESS") ||
+            !contract || contract.humanDirection || contract.reviewTask || state.reconciliationRequired ||
+            owner?.kind !== "agent" || !this.dependencies.ready(owner.id) || state.waitKind !== "NONE") return;
         const dependencyIds = state.links.filter(link => link.kind === "depends_on" && link.hard).map(link => link.targetId);
         const dependencies = await Promise.all(dependencyIds.map(id => this.dependencies.workItems.read(id, authority)));
         if (!dependencies.every(dependency => dependency?.projectId === projectId &&
@@ -249,8 +252,15 @@ export class ManagedTaskLifecycleService {
           if (endedIds.length > 0) {
             stranded.add(state.id);
             await failed(state, new TaskDependencyEndedError(endedIds));
+          } else if (!recheck && state.lifecycle === "CLAIMED") {
+            // A restart can move an older request's dependencies to a newer request.
+            // Revisit only claims whose prerequisites settle later in this pass.
+            const pending = dependencies.flatMap(item => item?.lifecycle === "VERIFYING" ? [item.id] : []);
+            if (pending.length) revisit.push(async () => {
+              if (pending.some(id => settled.has(id))) await dispatch(state, true);
+            });
           }
-          continue;
+          return;
         }
         try {
         await this.dependencies.validate();
@@ -272,7 +282,8 @@ export class ManagedTaskLifecycleService {
           if (activation) this.dependencies.activate(group.sourceMessageId, { ...activation, rank: rank(state) });
         }
         } catch (error) { await failed(state, error); }
-      }
+      };
+      for (const task of [...tasks].sort((a, b) => compareStarts(rank(a), rank(b)))) await dispatch(task);
       // ADR-326: after ready dependents start, a request that still works wakes the Agent once for
       // what finished, so free subagent slots get independent work instead of waiting for the rest.
       if (finished.length > 0 && this.dependencies.taskSettled !== undefined) {
@@ -297,6 +308,7 @@ export class ManagedTaskLifecycleService {
         }
       }
     }
+    for (const recheck of revisit) await recheck();
     return settled;
   }
 }

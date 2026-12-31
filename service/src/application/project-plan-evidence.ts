@@ -3,11 +3,11 @@ import { nativeDesignObservation } from "./project-design-service.js";
 import { PLANNING_STAGE_ID, ProjectPlanError, parseProjectPlanCriterion, PROJECT_PLAN_LIMITS,
   type ProjectJiraItem, type ProjectPlanProof, type ProjectPlanStage } from "../domain/index.js";
 
-function refuse(reason: string): never {
-  const error = new ProjectPlanError("PLAN_STAGE_EVIDENCE_REQUIRED");
-  error.message = reason + " Read the phase and latest Task reports. For missing evidence, verify the tested files in a later " +
+function refuse(reason: string, recovery = "Read the phase and latest Task reports. For missing evidence, verify the tested files in a later " +
     "linked fix or same-phase check naming the Task key. Submit each doneWhen criterion once with a new requestId. " +
-    "Cite the relevant Task keys in its note if wording differs. Preserve required human reviews.";
+    "Cite the relevant Task keys in its note if wording differs. Preserve required human reviews."): never {
+  const error = new ProjectPlanError("PLAN_STAGE_EVIDENCE_REQUIRED");
+  error.message = reason + " " + recovery;
   throw error;
 }
 
@@ -76,20 +76,31 @@ export function phaseProof(stage: ProjectPlanStage, input: readonly unknown[], i
     return { item, source, seal: digest(JSON.stringify([item.id, latest.id, source.seal])) };
   });
 
+  // Resolve all notes together so one corrected submission can address every bad citation.
+  // Only the selected proof sources qualify, even when a separate verification Task closed.
+  const issues: string[] = [];
+  const matched = criteria.map(({ criterion, note }, index) => {
+    const keys = taskKeys(note);
+    const cites = (key: string, row: typeof bindings[number]) => key === row.item.key || key === row.source.item.key;
+    const named = bindings.filter(row => keys.length ? keys.some(key => cites(key, row)) :
+      row.source.passed.some(check => normalize(check.name) === normalize(criterion)) ||
+      [row.item, row.source.item].some(task => task.executionContract?.acceptanceCriteria.some(text => normalize(text) === normalize(criterion))));
+    const invalid = [...new Set(keys.filter(key => !named.some(row => cites(key, row))))];
+    if (invalid.length) issues.push(`criteria[${index}].note cites ineligible ${invalid.join(", ")}.`);
+    else if (!named.length) issues.push(`criteria[${index}].note needs a Task key because no check or acceptance criterion matches.`);
+    return { criterion, named };
+  });
+  if (issues.length) {
+    const eligible = [...new Set(bindings.flatMap(row => [row.item.key, row.source.item.key]))];
+    refuse(issues.join(" "), "Eligible Task keys for this phase are " + eligible.join(", ") + ". " +
+      "Cite only the delivery or linked proof that supports each criterion. Mention other Tasks in the summary. " +
+      "If the existing reports support the criteria, correct the notes and retry submit_stage with a new requestId. " +
+      "No new Task or recheck is needed for a citation correction. Preserve required human reviews.");
+  }
   const checks = [...new Set(bindings.map(row => row.source))].flatMap(row => row.passed);
   return { tasks: delivered.length, checks: checks.length,
     sceneReceipts: checks.filter(check => check.name === "creative-3d" && /^scene-mcp:v1:[0-9a-f]{64}$/u.test(check.referenceId)).length,
-    criteria: criteria.map(({ criterion, note }) => {
-      // Cross-Task criteria can point to several reports. Only committed, passing sources
-      // qualify. A typo in a citation must not silently select a different Task.
-      const keys = taskKeys(note);
-      const cites = (key: string, row: typeof bindings[number]) => key === row.item.key || key === row.source.item.key;
-      const named = bindings.filter(row => keys.length ? keys.some(key => cites(key, row)) :
-        row.source.passed.some(check => normalize(check.name) === normalize(criterion)) ||
-        [row.item, row.source.item].some(task => task.executionContract?.acceptanceCriteria.some(text => normalize(text) === normalize(criterion))));
-      if (!named.length || keys.some(key => !named.some(row => cites(key, row)))) {
-        refuse("A completion criterion lacks a matching check, acceptance criterion or valid Task citation.");
-      }
-      return { criterion, digest: digest(JSON.stringify([stage.id, criterion, named.map(row => row.seal).sort()])) };
-    }) };
+    criteria: matched.map(({ criterion, named }) => ({
+      criterion, digest: digest(JSON.stringify([stage.id, criterion, named.map(row => row.seal).sort()])),
+    })) };
 }

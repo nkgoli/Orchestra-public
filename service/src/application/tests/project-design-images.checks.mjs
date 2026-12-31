@@ -148,6 +148,8 @@ export async function verifyContract() {
       screens: [{ id: "title", title: "Title screen", device: "desktop", width: 1280 }, { id: "hud", title: "In-game HUD", device: "desktop", width: 1280 }],
       protocol: "playwright-mcp", browserEngine: "chromium", url: "http://127.0.0.1:43210/d/design-view-0001/", expiresAtMs: 1_000_000 + 15 * 60_000, width: 1344 });
     const phone = await service.target(scope, { name: "sign-in", screen: "Sign in" });
+    assert.equal(phone.pageScripts, undefined);
+    assert.equal(phone.waitGuidance, undefined, "a screen URL alone cannot identify a script-free page");
     assert.deepEqual([phone.screen, phone.url, phone.width], [{ id: "sign-in", title: "Sign in", device: "phone", width: 390 },
       "http://127.0.0.1:43210/d/design-view-0002/?screen=sign-in", 390]);
     // Each link is bound to the whole revision it shows; nothing is drawn for it.
@@ -181,6 +183,12 @@ export async function verifyContract() {
     assert.deepEqual(grants.grants.at(-1).images.map(({ ref }) => ref).sort(), [designs.heroImage, designs.photoImage].sort());
     const cart = await service.target(scope, { name: "bakery", screen: "Cart" });
     assert.deepEqual([cart.screen.id, new URL(cart.url).search], ["cart", "?screen=cart"]);
+    for (const target of [link, cart]) {
+      assert.equal(target.pageScripts, "disabled");
+      assert.match(target.waitGuidance, /requestAnimationFrame.*page timers/u);
+      assert.match(target.waitGuidance, /page\.waitForFunction\(predicate, arg, \{ polling: 50, timeout: 3000 \}\)/u);
+      assert.match(target.waitGuidance, /inspect the current state before repeating/u);
+    }
   });
 
   await assertContractCase("ADR-498/UI-175: an HTML screen's elements are mapped as its picture is drawn, kept per revision, shared while in flight, and refused for block designs", async () => {

@@ -286,6 +286,70 @@ export async function verifyContract() {
       await rm(root, { recursive: true, force: true });
     }
   });
+  await assertContractCase("A Preview test may pin one fully cited dependency without selecting, publishing or editing it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-verify-dependency-"));
+    let selected, dependency;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      selectedOutputRevision: async () => selected, dependencyOutput: async () => dependency });
+    const verify = (id, options = {}) => pool.allocate({ ...input(id), workKind: "test",
+      action: "verifyPreview", artifactPolicy: "evidenceOnly", ...options });
+    try {
+      const partial = await handoffSource(pool, "source", {
+        "index.html": "original", "main.js": "source", "style.css": "style", "settings.json": "{}",
+        "assets/logo.svg": "logo", "assets/title.woff2": "font", "controls.js": "controls", "layout.css": "layout",
+      });
+      const other = await handoffSource(pool, "unrelated", { "index.html": "unrelated" });
+      const source = { ...partial, files: [...partial.files, {
+        path: "uncited.txt", digest: "sha256:" + createHash("sha256").update("source").digest("hex"),
+      }] };
+      for (const [label, value] of [
+        ["absent", undefined],
+        ["ambiguous", { sources: [source, other] }],
+        ["uncited", partial],
+        ["mismatch", { ...source, files: [{ ...source.files[0], digest: source.files[1].digest }, ...source.files.slice(1)] }],
+        ["duplicate", { ...source, files: [source.files[1], ...source.files.slice(1)] }],
+      ]) {
+        dependency = value;
+        await assert.rejects(verify(label), /PROJECT_OUTPUT_(?:REVISION_MISSING|DEPENDENCY_CHANGED)/u, label);
+      }
+      dependency = source;
+      await assert.rejects(verify("writer", { artifactPolicy: "projectOutput" }), /PROJECT_OUTPUT_REVISION_MISSING/u);
+      await assert.rejects(verify("build", { workKind: "implementation" }), /PROJECT_OUTPUT_REVISION_MISSING/u);
+      const lease = await verify("check");
+      const id = lease.assignment.attemptId;
+      const prepare = () => pool.prepareExecution(lease, async () => assert.fail("no predecessor"));
+      await prepare();
+      assert.equal(lease.outputBinding, "revision");
+      assert.equal(await pool.writableOutputRoot(lease), null);
+      assert.equal(await readFile(join(lease.path, "output", "index.html"), "utf8"), "original");
+      const bound = await pool.requireSealedOutput(id, "verifyPreview");
+      assert.equal(bound.revision, source.revision);
+      assert.equal(source.files.length, 9);
+      assert.deepEqual((await readdir(bound.path, { recursive: true })).sort(), [
+        "assets", join("assets", "logo.svg"), join("assets", "title.woff2"), "controls.js",
+        "index.html", "layout.css", "main.js", "settings.json", "style.css", "uncited.txt",
+      ].sort());
+      assert.equal(await pool.currentOutputRoot(), undefined);
+      for (const change of [undefined, partial, { ...source, submissionId: "submission:other" }]) {
+        dependency = change;
+        await assert.rejects(prepare(), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+        await assert.rejects(pool.requireSealedOutput(id, "verifyPreview"), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      }
+      assert.equal((await pool.requireSealedOutput(id)).revision, source.revision, "post-submission capture still checks the pinned bytes");
+      dependency = source;
+      selected = other.revision;
+      await assert.rejects(prepare(), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      const chosen = await verify("selected");
+      assert.equal(chosen.outputRevision, other.revision);
+      assert.equal(chosen.inheritedOutput, undefined);
+      selected = undefined;
+      const file = join(root, "project-output", "revisions", source.revision, "index.html");
+      await chmod(file, 0o600);
+      await writeFile(file, "changed");
+      await assert.rejects(verify("tampered"), /PROJECT_OUTPUT_REVISION_CHANGED/u);
+      await assert.rejects(pool.requireSealedOutput(id), /PROJECT_OUTPUT_REVISION_CHANGED/u);
+    } finally { await pool.removeAll(); }
+  });
   await assertContractCase("ADR-207/UI-159: publisher captures its existing input in the same Task; verifier cannot invent an input", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-publish-capture-"));
     let selected;

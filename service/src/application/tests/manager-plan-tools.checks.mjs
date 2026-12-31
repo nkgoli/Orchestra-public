@@ -174,7 +174,34 @@ export async function verifyContract() {
     assert.equal(phaseProof(phase, linked, [item, repair], digest).criteria.length, 1);
     assert.equal(phaseProof(phase, [{ criterion, met: true }], [item, repair], digest).criteria.length, 1);
     assert.equal(phaseProof({ ...phase, gate: "human" }, [{ criterion, met: false }], [item], digest), undefined);
-    const f = fixture({ closed: [item] });
+    // A later check may supplement a complete delivery without becoming its selected proof.
+    // Cite its observations in the summary, even if every check in that Task is file-backed.
+    const supplemental = { ...repair, request: { stageId: "gate", requestId: "test" }, dependencyWorkItemIds: ["gate"] };
+    const mixed = { ...other, note: "TASK-GATE and TASK-REPAIR and TASK-MISSING. Private details." };
+    const citationFailure = (items, claims) => {
+      let message;
+      assert.throws(() => phaseProof(phase, claims, items, digest), error => {
+        message = error.message;
+        return error.code === "PLAN_STAGE_EVIDENCE_REQUIRED";
+      });
+      return message;
+    };
+    const correction = citationFailure([checked, supplemental], [linked[0], mixed, other]);
+    assert.match(correction, /criteria\[1\]\.note cites ineligible TASK-REPAIR, TASK-MISSING\./u);
+    assert.match(correction, /criteria\[2\]\.note needs a Task key/u);
+    assert.match(correction, /Eligible Task keys for this phase are TASK-GATE\./u);
+    assert.doesNotMatch(correction, /criteria\[0\]|Private details|gate\.glb|A different phase outcome|verify the tested files/u);
+    const substituted = citationFailure([item, repair], [mixed]);
+    assert.match(substituted, /criteria\[0\]\.note cites ineligible TASK-MISSING\./u);
+    assert.match(substituted, /Eligible Task keys for this phase are TASK-GATE, TASK-REPAIR\./u);
+    assert.equal(phaseProof(phase, [{ ...other, note: "TASK-REPAIR" }], [item, repair], digest).checks, 1);
+    assert.deepEqual(phaseProof(phase, linked, [checked, supplemental], digest), phaseProof(phase, linked, [checked], digest));
+
+    const extra = supplemental.submissions[0];
+    const acceptance = { ...check, name: "acceptance", referenceId: "owner-check:" + "b".repeat(64), files: [] };
+    const test = { ...supplemental, submissions: [{ ...extra, checkRefs: [...extra.checkRefs, acceptance.referenceId],
+      workReport: { ...extra.workReport, checks: [acceptance, check] } }] };
+    const f = fixture({ closed: [item, test] });
     const get = () => f.plans.read("tenant-1", "project-1");
     await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a gate" },
       { op: "addStage", id: "gate", title: "Gate", doneWhen: [criterion] }] });
@@ -198,7 +225,16 @@ export async function verifyContract() {
     submission.evidenceRefs = ["file:gate"];
     await reject({ ...claim, criteria: [] });
     await reject({ ...claim, criteria: [...claim.criteria, ...claim.criteria] });
-    const receipt = await f.call("submit_stage", claim, "verified-gate");
+    const citation = await f.call("submit_stage", { ...claim, criteria: [{ ...claim.criteria[0], note: mixed.note }] });
+    assert.equal(citation.code, "PLAN_STAGE_EVIDENCE_REQUIRED");
+    assert.match(citation.instruction, /criteria\[0\]\.note cites ineligible TASK-REPAIR, TASK-MISSING\./u);
+    assert.match(citation.instruction, /Eligible Task keys for this phase are TASK-GATE\./u);
+    assert.match(citation.instruction, /summary.*submit_stage.*new requestId.*No new Task or recheck/u);
+    assert.doesNotMatch(citation.instruction, /Private details|missing evidence|linked fix/u);
+    assert.equal((await get()).review, undefined);
+    const corrected = { ...claim, summary: "TASK-REPAIR also checked the gate.",
+      criteria: [{ ...claim.criteria[0], note: "Opened in TASK-GATE" }] };
+    const receipt = await f.call("submit_stage", corrected, "verified-gate");
     assert.equal(receipt.action, "stageSubmitted");
     const { review } = await get();
     assert.equal(review.proof.sceneReceipts, 1);
@@ -208,7 +244,7 @@ export async function verifyContract() {
     await f.plans.decideStage(human, { expectedVersion: 4, stageId: "gate", approvalId: review.approvalId,
       decision: "approve", idempotencyKey: "accept-gate" });
     item.submissions = [];
-    assert.deepEqual(await f.call("submit_stage", claim, "verified-gate"), receipt);
+    assert.deepEqual(await f.call("submit_stage", corrected, "verified-gate"), receipt);
     assert.deepEqual((await get()).stages.at(-1).completion.proof, review.proof);
   });
 
@@ -318,6 +354,14 @@ export async function verifyContract() {
     assert.deepEqual([stale.status, stale.code, stale.statusCode], ["rejected", "PLAN_VERSION_CONFLICT", 409]);
     const long = await f.call("plan_edit", { expectedVersion: 1, ops: [{ op: "addTask", stageId: "phase-0", id: "x", title: "A".repeat(33) }] });
     assert.deepEqual([long.code, long.statusCode], ["PLAN_TEXT_TOO_LONG", 400]);
+    const invalid = await f.call("plan_edit", { expectedVersion: 1, ops: [
+      { op: "addTask", stageId: "phase-0", id: "b", title: "Do it", doneWhen: ["private text"] },
+      { op: "addStage", id: "c", title: "Next", doneWhen: "private text" },
+      { op: "recordDecision", text: "done", privateField: "secret" },
+    ] });
+    assert.equal(invalid.code, "PLAN_EDIT_INVALID");
+    assert.match(invalid.instruction, /ops\[0\].*one string.*ops\[1\].*8 strings.*ops\[2\].*allowed fields/u);
+    assert.doesNotMatch(invalid.instruction, /private|secret/u);
     const missing = await f.call("delegate_work", fixtures.characterDelegation("art", "artist"));
     assert.deepEqual([missing.status, missing.code], ["rejected", "MANAGER_TOOL_STAGE_NOT_FOUND"]);
     const yours = fixtures.characterDelegation("phase-0", "artist", { assignments: [{ ...fixtures.characterDelegation().assignments[0], planTaskId: "cast" }] });
@@ -328,6 +372,27 @@ export async function verifyContract() {
     assert.equal((await f.projectJira()).items.length, 0);
     const notActive = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission({ stageId: "mechanics" }) });
     assert.equal(notActive.code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+  });
+
+  await assertContractCase("One shot separates routine plan readiness from the human approval decision", async () => {
+    let mode = "oneShot";
+    const f = fixture({ readPhaseMode: async () => mode });
+    await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a game" },
+      { op: "addStage", id: "play", title: "Play" }] });
+    const criteria = async () => (await f.call("plan_read", {})).phases[0].doneWhen;
+    const original = ["You approve the plan: the goal, the phases and their tasks."];
+    const ready = ["The plan covers the goal, the phases and their tasks."];
+    assert.deepEqual(await criteria(), ready);
+    const saved = await f.plans.read("tenant-1", "project-1");
+    assert.deepEqual(saved.stages[0].doneWhen, original);
+    assert.deepEqual(managerPlanOverview(saved, await f.projectJira(), undefined, mode).active[0].doneWhen, ready);
+    assert.match((await f.call("get_playbook", { playbookId: "game" })).playbook.phases[0].doneWhen[0], /^The plan covers/u);
+    mode = "guided";
+    assert.deepEqual(await criteria(), original);
+    mode = "oneShot";
+    const custom = ["You approve the plan: wait until I review the budget."];
+    await f.call("plan_edit", { expectedVersion: 1, ops: [{ op: "updateStage", stageId: "phase-0", doneWhen: custom }] });
+    assert.deepEqual(await criteria(), custom);
   });
 
   await assertContractCase("PM-104: One shot keeps an interactive private preview available without a phase stop", async () => {

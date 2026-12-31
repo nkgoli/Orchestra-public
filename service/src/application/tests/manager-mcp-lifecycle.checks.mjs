@@ -16,6 +16,7 @@ import { ManagerMcpService } from "../../../dist/application/manager-mcp-service
 import { ManagerContextBridgeService } from "../../../dist/application/manager-context-bridge-service.js";
 import { ManagerMcpController, keptCheckAcceptances, managerTaskRetriesWithoutSubmission, managerTaskTakeoversWithoutSubmission, taskRecoveryHistory, queuedAgentDecisions } from "../../../dist/application/manager-mcp-controller.js";
 import { ManagedTaskLifecycleService, TaskResultMergeBlockedError } from "../../../dist/application/managed-task-lifecycle-service.js";
+import { SubagentTurnSlots } from "../../../dist/application/subagent-turn-slots.js";
 import { TaskRestartService, moveWaitingTasks, projectResetNote } from "../../../dist/application/task-restart-service.js";
 import { dependencyStartGit } from "../../../dist/application/task-dependency-base.js";
 import { MANAGER_DETAIL_BYTES, MANAGER_FINISHED_TASK_GUIDANCE, MANAGER_RECOVERY_STEP_GUIDANCE, MANAGER_REVIEW_GUIDANCE, MANAGER_SETTLED_REQUEST_GUIDANCE, managerContextOverview, managerOverviewStateBytes, managerWorkPage, managerReviewWorkItemIds } from "../../../dist/application/manager-context-view.js";
@@ -606,6 +607,51 @@ export async function verifyContract() {
     assert.equal(f.activations[2].activation.rank.depth, 1);
     assert.equal((await f.workItems.read(other, workAuthority)).lifecycle, "IN_PROGRESS");
     assert.equal((await f.workItems.read(followup, workAuthority)).lifecycle, "CLAIMED");
+    assert.deepEqual(f.failures, []);
+  });
+  await assertContractCase("PM-125/ADR-373: a later replacement releases all ready branches in the same settlement pass", async () => {
+    let minute = 0;
+    const f = fixture({}, undefined, { now: () => new Date(Date.UTC(2026, 8, 15, 12, minute)).toISOString() }, true);
+    const check = (ref, dependsOn) => assignment(ref, "lead", { artifactPolicy: "evidenceOnly", dependsOn });
+    const [stuck, first, second, join] = (await f.delegate([
+      assignment("source", "lead"), check("first", ["source"]), check("second", ["source"]), check("join", ["first", "second"]),
+    ], "fan-out")).taskIds;
+    const old = await f.workItems.read(stuck, workAuthority);
+    minute++;
+    const replacement = await f.service().command(authority, turn, "restart_work", { requestId: "replace-source",
+      arguments: { workItemId: stuck, expectedVersion: old.version, reason: "The source turn stopped." } });
+    assert.equal(replacement.status, "restarted");
+    assert.deepEqual(new Set(replacement.retargetedDependentIds), new Set([first, second]));
+    await f.submit(replacement.replacementId);
+    const starts = () => f.activations.map(({ activation }) => activation.taskContext.workItemId);
+    const slots = new SubagentTurnSlots({ limit: 2 });
+    const pending = [];
+    const gate = Promise.withResolvers();
+    let checking = true;
+    const lifecycle = f.lifecycle({
+      mergeResult: async () => checking ? { status: "waiting", candidateId: "replacement" } : undefined,
+      activate: (sourceId, activation) => {
+        f.activations.push({ sourceId, activation });
+        pending.push(slots.run(f.project.id, activation.taskContext.workItemId, "start", () => gate.promise));
+      },
+    });
+    await f.reconcile(lifecycle, replacement.replacementId);
+    assert.deepEqual(starts(), [stuck, replacement.replacementId], "unfinished checks still block both branches");
+    checking = false;
+    try {
+      await f.reconcile(lifecycle, replacement.replacementId);
+      assert.deepEqual(starts(), [stuck, replacement.replacementId, first, second]);
+      assert.deepEqual(slots.observe(f.project.id), { running: 2, limit: 2, queued: [] });
+    } finally {
+      gate.resolve();
+      await Promise.all(pending);
+    }
+    for (const { activation } of f.activations.slice(2)) {
+      assert.deepEqual(activation.taskContext.dependencyWorkItemIds, [replacement.replacementId]);
+    }
+    assert.equal((await f.workItems.read(join, workAuthority)).lifecycle, "CLAIMED");
+    await f.reconcile(lifecycle);
+    assert.deepEqual(starts(), [stuck, replacement.replacementId, first, second], "a second pass cannot repeat a start");
     assert.deepEqual(f.failures, []);
   });
   await assertContractCase("PM-124/125: native delegation carries exact prerequisites across requests", async () => {
