@@ -229,7 +229,7 @@ export function createSceneTools(options, render = localRender, requestAsset = c
     job.done = Promise.resolve().then(() => {
       controller.signal.throwIfAborted();
       return paid ? requestAsset(options, args, context) : render(options, draft.scene, context);
-    }).then(({ files, previewJpeg, reviewMetrics, performanceReport, refinedFrom }) => {
+    }).then(({ files, previewJpeg, reviewMetrics, performanceReport, refinedFrom, blendVerification }) => {
       if (!Array.isArray(files) || !files.length) fail("THREE_D_OUTPUT_MISSING");
       if (refinedFrom && corrected) {
         // A competing edit during rendering or publication always wins.
@@ -247,6 +247,7 @@ export function createSceneTools(options, render = localRender, requestAsset = c
           job.placementSuggestion = placementSuggestion(reviewMetrics, current);
       }
       if (performanceReport) status.performanceReport = performanceReport;
+      if (mode === "export" && formats.includes("blend") && blendVerification) job.blendVerification = blendVerification;
       progress("saved");
       Object.assign(status, { state: "completed", files });
     }).catch(error => {
@@ -277,6 +278,7 @@ export function createSceneTools(options, render = localRender, requestAsset = c
         }
         const receipt = view(job);
         if (name === "scene_status") {
+          if (receipt.state === "completed" && job.blendVerification) receipt.blendVerification = { ...job.blendVerification };
           if (job.previewJpeg) receipt.previewJpeg = job.previewJpeg;
           if (job.reviewMetrics) {
             receipt.reviewMetrics = structuredClone(job.reviewMetrics);

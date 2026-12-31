@@ -219,7 +219,7 @@ Set these in `limits.json`, using the key in the first column.
 
 ### Capacity (file)
 
-When several Tasks are ready, resumed work goes first. New starts with the same priority favor the Task with more direct dependents. Independent work can use free slots while another Task waits for a resource.
+When several Tasks are ready, resumed work goes first. New starts with the same priority favor the dependency chain expected to take the longest. Without comparable history, Orchestra counts remaining steps. Ties favor more direct dependents, then arrival order. Independent work can use free slots while another Task waits for a resource.
 
 Orchestra estimates heavy work from the assignment, including descriptions such as `CPU-intensive`, `GPU-intensive` and `memory-intensive`. The three limits below apply across projects to local Task turns and Orchestra-managed helpers. They govern scheduling and do not cap what a process can use. A human-directed turn starts immediately and counts toward capacity.
 

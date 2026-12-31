@@ -190,7 +190,8 @@ export class ProjectCheckService {
   }
 
   /**
-   * The candidate ID binds the submitted commit. Each combined head needs its own check even if the tree repeats.
+   * The candidate ID binds the submitted commit. Every combined head gets a new run, even for a repeated tree.
+   * Within that run the runner can reuse deterministic checks only after validating the combined inventory.
    * Only execution inputs identify evidence. Merge policy and engineering preferences can change independently.
    */
   private checkDigest(settings: ProjectCheckSettings, merge: ProjectGitCheckTree | undefined): string {

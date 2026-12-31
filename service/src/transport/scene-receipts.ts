@@ -2,12 +2,12 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { TaskWorkReport } from "../domain/index.js";
-import type { McpRequestContext } from "../ports/index.js";
+import type { DependencyOutput, McpRequestContext } from "../ports/index.js";
 
 type Receipt = { job: string; files: Map<string, string> };
 type Scene = { revision: number; review?: { digest: string; files: Map<string, string>; flags: string[] }; exports: Map<string, Receipt> };
 type Attempt = Map<string, Scene>;
-type ProofPolicy = { required: boolean; blender: boolean; avoidBlender: boolean; avoidMcp?: boolean; providerConflict?: boolean };
+type ProofPolicy = { required: boolean; blender: boolean; avoidBlender: boolean; avoidMcp?: boolean; providerConflict?: boolean; integrationOnly?: boolean };
 // The renderer keeps 32 drafts and 64 jobs per session. Bound retained attempts across sessions too.
 // Expired receipts can be restored from scene_status. Accepted submissions replay their stored proof.
 const servers = new WeakMap<FastifyInstance, Map<string, Attempt>>();
@@ -78,9 +78,26 @@ const repair = "Use the bundled 3D Creation MCP on this Task. Read scene_get and
   "Cite the exact unchanged export files in files and creative-3d. If the session expired, recover from the saved scene.json, " +
   "inspect and export again. Preserve the previous files. If recovery is unavailable, report the blocker.";
 
+/** Trust only an exact, service-verified dependency. Preserve the producing submission
+ * and revision in the new receipt. A renamed or edited file needs fresh evidence. */
+function inheritedProofs(inherited: DependencyOutput | undefined, checked: TaskWorkReport["files"], cited: Set<string>) {
+  const proofs = new Map<string, string>();
+  if (!inherited) return proofs;
+  const current = new Map(checked.map(file => [file.path, file.digest]));
+  for (const source of "sources" in inherited ? inherited.sources : [inherited]) {
+    for (const { path, digest, sceneReceipt } of source.files) {
+      const full = "output/" + path;
+      if (!sceneReceipt || !/^scene-mcp:v1:[0-9a-f]{64}$/u.test(sceneReceipt) ||
+          !folder.test(full) || !cited.has(full) || current.get(full) !== digest) continue;
+      proofs.set(full, hash([source.workItemId, source.submissionId, source.revision, sceneReceipt, full, digest]));
+    }
+  }
+  return proofs;
+}
+
 /** Correlate the owner's verified file digests with the exact scene revisions. No match can be inferred from prose. */
 export function bindSceneReceipt(server: FastifyInstance, projectId: string, report: TaskWorkReport, paths: readonly string[],
-  policy: ProofPolicy | undefined): { report: TaskWorkReport; gap?: string } {
+  policy: ProofPolicy | undefined, inherited?: DependencyOutput): { report: TaskWorkReport; gap?: string } {
   if (!policy) return { report };
   const key = hash([projectId, report.taskId, report.attemptId]);
   const scenes = servers.get(server)?.get(key);
@@ -92,11 +109,12 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
     [...scene.exports.values()].map(job => ({ ...job, identity, revision: scene.revision, review: scene.review! })));
   const cited = new Set(report.checks.filter(check => check.name === "creative-3d").flatMap(check => check.files));
   const checked = report.files.filter(file => paths.includes(file.path) && (cited.has(file.path) || folder.test(file.path)));
+  const prior = inheritedProofs(inherited, checked, cited);
   // Games often copy a GLB into their static assets folder. Accept that copy only
-  // alongside a cited, unchanged managed export on this same attempt. A copy
+  // alongside a cited, unchanged managed export submitted on this attempt. A copy
   // cannot replace the original, supply an editable source, or satisfy a review.
   const originals = new Map(checked.filter(file => folder.test(file.path) && file.path.endsWith(".glb") &&
-    cited.has(file.path) && exports.some(job => job.files.get(file.path) === file.digest))
+    cited.has(file.path) && (prior.has(file.path) || exports.some(job => job.files.get(file.path) === file.digest)))
     .map(file => [file.digest, file]));
   const selected = new Map<string, { editable: boolean; delivered: boolean }>();
   const receipts: string[] = [];
@@ -104,6 +122,11 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
   for (const file of checked) {
     const bound = exports.find(job => job.files.get(file.path) === file.digest || job.review.files.get(file.path) === file.digest);
     if (!bound) {
+      const producer = prior.get(file.path);
+      if (producer) {
+        receipts.push(hash([key, "inherited", producer, file.referenceId]));
+        continue;
+      }
       if (file.path.startsWith("output/") && !file.path.startsWith("output/three-d/") && /\.glb$/iu.test(file.path)) {
         const original = originals.get(file.digest);
         if (!original) return { report, gap: "No matching verified GLB for " + JSON.stringify(file.path) + ". " +
@@ -124,7 +147,11 @@ export function bindSceneReceipt(server: FastifyInstance, projectId: string, rep
     selected.set(bound.identity, evidence);
     receipts.push(hash([key, bound.identity, bound.revision, bound.review.digest, bound.job, file.referenceId, file.digest]));
   }
-  if (!receipts.length || [...selected.values()].some(source => !source.delivered)) return { report, gap: repair };
+  // Only integration can rely entirely on existing models. A render, recipe or
+  // review sheet alone never proves delivery, even when it has valid provenance.
+  const integrated = policy.integrationOnly && [...prior.keys()].some(path =>
+    path.endsWith("/model.glb") && (!policy.blender || prior.has(path.replace(/model\.glb$/u, "scene.blend"))));
+  if ((!selected.size && !integrated) || [...selected.values()].some(source => !source.delivered)) return { report, gap: repair };
   if (policy.blender && [...selected.values()].some(source => !source.editable)) {
     return { report, gap: "Include scene.blend from the reviewed revision of each Blender scene. " + repair };
   }

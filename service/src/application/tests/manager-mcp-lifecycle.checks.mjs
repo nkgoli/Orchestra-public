@@ -39,16 +39,16 @@ const assignment = (ref, agentId, extra = {}) => ({ ref, profileId: agentId, tit
   evidenceRequirements: ["Run the relevant checks"], ...extra });
 
 /** Build the Manager MCP, Jira, Work Item, and lifecycle services over shared events. */
-function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt, usageLimit, unchargedGenerations, repeatedRequestTooLarge } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
+function fixture(contextOverride = {}, retryFailure, { execution, checkout, providerResetAt, usageLimit, unchargedGenerations, repeatedRequestTooLarge, projectWork, now } = {}, solo = false, agentProfile = {}, subagentProfiles = {}, mergeResult, limits, repairWork, repairReceipt, queueBehindTurn) {
   const events = new FakeEventStore();
   let sequence = 0;
-  const clock = { now: () => "2026-09-15T12:00:00.000Z" };
+  const clock = { now: now ?? (() => "2026-09-15T12:00:00.000Z") };
   const eventIds = { nextId: () => `native-event-${++sequence}` };
   const workItems = new WorkItemService({ events, clock, eventIds, relationshipAuthorizer: new EventStoreWorkItemRelationshipAuthorizer(events) });
   const journal = new ManagerHierarchyCommandJournalService({ events, clock, eventIds, digest });
   const activations = [], failures = [], retryPreparations = [], retryStates = [], retryTargets = [], actionCalls = [], readWarnings = [], keptAcceptances = [], interrupts = [],
     recoveryWarnings = [], retiredNotices = [];
-  const jira = new ManagerJiraCommandService({ workItems, hierarchyJournal: journal,
+  const jira = new ManagerJiraCommandService({ workItems, hierarchyJournal: journal, projectWork,
     executor: { assign: async () => { throw new Error("Tests record dispatch without launching a provider"); } }, now: clock.now, digest, uuid: value => uuid(value, uuid.URL) });
   const project = { id: "project-1", name: "Sample", revision: 1, team: { manager: { id: "lead", name: "Lead", role: "Manager", ...agentProfile },
     consultants: solo ? [] : [{ id: "worker-a", name: "A", role: "Builder", ...subagentProfiles["worker-a"] },
@@ -547,6 +547,45 @@ export async function verifyContract() {
 
     const invalid = await f.delegate([assignment("invalid", "worker-b", { designSkill: "../anything" })], "invalid-skill");
     assert.equal(invalid.code, "MANAGER_TOOL_DESIGN_SKILL_INVALID");
+  });
+  await assertContractCase("PM-125: comparable completions reprice real Manager requests and dependent starts", async () => {
+    let minutes = 0;
+    const f = fixture({}, undefined, {
+      projectWork: () => f.allWork(),
+      now: () => new Date(Date.UTC(2026, 8, 15, 12, minutes)).toISOString(),
+    });
+    const check = (ref, dependsOn = []) => assignment(ref, "worker-a", { artifactPolicy: "evidenceOnly", dependsOn });
+    const render = (ref, dependsOn = []) => assignment(ref, "worker-b", { artifactPolicy: "evidenceOnly", kind: "design", dependsOn });
+    const old = await f.delegate([check("sample-check"), render("sample-render")], "history");
+    minutes = 1;
+    await f.ownerClose(old.taskIds[0]);
+    minutes = 10;
+    await f.ownerClose(old.taskIds[1]);
+    const next = await f.delegate([check("scan"), check("inspect", ["scan"]), render("model"),
+      check("report", ["model"]), render("texture", ["model"]), check("follow-up", ["inspect"])], "priority-with-history");
+    assert.equal(next.status, "committed");
+    const [scan, inspect, model, report, texture] = next.taskIds;
+    const ids = () => f.activations.slice(2).map(({ activation }) => activation.taskContext.workItemId);
+    assert.deepEqual(ids(), [model, scan]);
+    assert.equal(f.activations[2].activation.rank.chain.ms, 20 * 60_000);
+    assert.equal((await f.workItems.read(texture, workAuthority)).lifecycle, "CLAIMED");
+    minutes = 22;
+    await f.ownerClose(model);
+    const refreshes = [];
+    await f.reconcile(f.lifecycle({ refreshRanks: ranks => refreshes.push(ranks) }), model);
+    assert.deepEqual(ids(), [model, scan, texture, report]);
+    assert.equal(refreshes.at(-1).has(model), false);
+    assert.equal(refreshes.at(-1).get(texture).chain.ms, 11 * 60_000, "new duration contributes to the median");
+    assert.equal((await f.workItems.read(inspect, workAuthority)).lifecycle, "CLAIMED");
+    assert.deepEqual(f.failures, []);
+  });
+  await assertContractCase("PM-125: unavailable scheduling snapshot cannot fail an accepted delegation", async () => {
+    const f = fixture({}, undefined, { projectWork: async () => { throw new Error("unavailable"); } });
+    const next = await f.delegate([assignment("unrelated", "worker-a"), assignment("prereq", "worker-b"),
+      assignment("later", "worker-b", { dependsOn: ["prereq"], artifactPolicy: "evidenceOnly" })], "priority-without-history");
+    assert.equal(next.status, "committed");
+    const [unrelated, prereq] = next.taskIds;
+    assert.deepEqual(f.activations.map(item => item.activation.taskContext.workItemId), [prereq, unrelated]);
   });
   await assertContractCase("PM-125: dispatch shared prerequisites first and start an independent check without waiting for unrelated work", async () => {
     const f = fixture();

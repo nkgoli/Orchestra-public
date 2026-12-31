@@ -295,7 +295,8 @@ export function compileConsultantProjectBaseline(
       }),
     ),
   }));
-  const { linkedTaskHandoff: _priorHandoff, acceptedPlanContext: _priorPlan, ...projectContext } = project;
+  const { linkedTaskHandoff: _priorHandoff, acceptedPlanContext: _priorPlan,
+    sourceKnowledge: _previousCheckout, ...projectContext } = project;
   const scoped = {
     ...projectContext,
     ...(acceptedPlanContext === undefined ? {} : { acceptedPlanContext }),

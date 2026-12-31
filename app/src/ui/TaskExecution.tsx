@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import { teamAgentLabel } from "../core/subagent.js";
+import { timingInsights } from "./timing-insights.js";
 import "./task-execution.css";
 
 const modes = { analyze: "Analysis", implement: "Implementation", investigate: "Investigation" };
@@ -55,6 +56,7 @@ function Breakdown({ projectId, taskId, client, agents, onRefresh }: Props & { r
   if (data === "error") return <p role="alert">Couldn’t load measurements.{" "}
     <button className="request-results__link" type="button" onClick={onRefresh}>Retry</button></p>;
   const { turns, helpers, observedMs, preparationMs } = data;
+  const { unknown, coverage, guidance } = timingInsights(turns);
   return <section className="task-execution__body" aria-label="Recorded Task activity">
     <header><strong>{observedMs === undefined ? "No timing recorded" : `${time(observedMs)} measured`}</strong>
       <button className="request-results__link" type="button" onClick={onRefresh}>Refresh</button></header>
@@ -72,9 +74,12 @@ function Breakdown({ projectId, taskId, client, agents, onRefresh }: Props & { r
           </>}
         <div><dt>Waiting for tools</dt><dd>{time(turns.toolWaitMs)}</dd></div>
         <div><dt>Waiting for permission</dt><dd>{time(turns.permissionWaitMs)}</dd></div>
-        {turns.providerWaitMs !== undefined && <div><dt>Waiting for provider</dt><dd>{time(turns.providerWaitMs)}</dd></div>}
-        <div><dt>No visible activity</dt><dd>{time(turns.quietMs - (turns.providerWaitMs ?? 0))}</dd></div>
+        <div><dt>Waiting for provider</dt><dd>{time(turns.providerWaitMs)}</dd></div>
+        {turns.firstActivityMs !== undefined && <div><dt>Waiting for first activity</dt><dd>{time(turns.firstActivityMs)}</dd></div>}
+        <div><dt>Unclassified</dt><dd>{time(unknown)}</dd></div>
       </dl>
+      {coverage && <p>{coverage}</p>}
+      {guidance.map(note => <p key={note}>{note}</p>)}
     </> : <p>Owner turn timing unavailable.</p>}
     <strong>Observed helper turns{helpers.length > 0 && ` · ${helpers.length}`}</strong>
     {helpers.length ? <ul>{helpers.map((helper, index) => <li key={index}>

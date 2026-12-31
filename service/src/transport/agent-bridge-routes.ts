@@ -26,6 +26,7 @@ import type {
   AgentBridgeTaskPacket,
   AgentTaskUpdate,
   AgentTaskUpdateKind,
+  DependencyOutput,
   DeliveryPreviewSupervisorPort,
   DeliveryPreviewTaskScope,
   NodeWebDeliveryPreviewDeclaration,
@@ -106,7 +107,7 @@ export function registerAgentBridgeRoutes(
     "checkpoint" | "latest"
   >,
   workingSetResources?: {
-
+    inheritedSceneSources?(packet: AgentBridgeTaskPacket): Promise<DependencyOutput | undefined>;
     snapshot(workspaceRoot: string, packet?: AgentBridgeTaskPacket, paths?: readonly string[]): Promise<{
       readonly digest: string;
       readonly files?: readonly {
@@ -534,8 +535,15 @@ export function registerAgentBridgeRoutes(
               const report = bindTaskWorkReport(reported, {
                 taskId: state.id, attemptId: packet.attemptId, workspaceDigest: snapshot.digest, files: snapshot.files ?? [], digest: reportDigest,
               });
-              const scene = bindSceneReceipt(server, packet.task.scope.projectId, report, reported.files,
-                sceneEvidencePolicy(packet.task, context, reported.files));
+              const policy = sceneEvidencePolicy(packet.task, context, reported.files);
+              let scene = bindSceneReceipt(server, packet.task.scope.projectId, report, reported.files, policy);
+              // Resolve custody only if a managed export lacks proof on this attempt. Never take a
+              // producer ID or receipt from the reporting agent. Unavailable evidence stays a gap.
+              if (scene.gap && policy && !policy.avoidBlender && !policy.avoidMcp && !policy.providerConflict &&
+                  reported.files.some(path => path.startsWith("output/three-d/")) && workingSetResources.inheritedSceneSources) {
+                const inherited = await workingSetResources.inheritedSceneSources(packet).catch(() => undefined);
+                if (inherited) scene = bindSceneReceipt(server, packet.task.scope.projectId, report, reported.files, policy, inherited);
+              }
               sceneGap = scene.gap;
               const native = state.kind === "design" && state.executionContract?.action === "work" &&
                 (state.executionContract.artifactPolicy === "workspaceChanges" ||

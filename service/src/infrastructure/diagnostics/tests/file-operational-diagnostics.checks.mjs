@@ -197,7 +197,7 @@ export async function verifyContract() {
     for (let n = 0; n < 12; n++) await diagnostics.record({ severity: "info", code: "HTTP_REQUEST_COMPLETED" });
     assert.equal((await read()).turns, undefined, "the raw logs have rotated");
     const expected = { projectId: "project", taskId: "task", observedMs: 1300, preparationMs: 300, partial: false,
-      turns: { count: 1, modelMs: 400, outputMs: 300, reasoningMs: 100, providerWaitMs: 200, toolWaitMs: 150, quietMs: 400, permissionWaitMs: 50 },
+      turns: { count: 1, modelMs: 400, outputMs: 300, reasoningMs: 100, providerWaitMs: 200, measuredProviderTurns: 1, toolWaitMs: 150, quietMs: 400, permissionWaitMs: 50 },
       helpers: [{ profileId: "worker", mode: "investigate", outcome: "succeeded", durationMs: 600 }] };
     assert.deepEqual(await read(diagnostics.taskTiming), expected);
     const stored = await readFile(join(logDirectory, "task-timing", "sidecar.jsonl"), "utf8");

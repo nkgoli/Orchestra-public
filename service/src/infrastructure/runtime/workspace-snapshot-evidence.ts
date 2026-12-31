@@ -167,10 +167,10 @@ export async function captureSelectedWorkspaceEvidence(
 /**
  * ADR-350: read one file a Task owner cited, under the same rules as the report snapshot: a
  * workspace-relative path with only the authorized Output mount. Returns undefined when the file is missing, not a
- * regular file or larger than maxBytes.
+ * regular file or larger than maxBytes. Optional automatic inspection can also reject hard links and cancel reads.
  */
 export async function readSelectedWorkspaceFile(root: string, relativePath: string, maxBytes: number,
-  managedOutputRoot?: string): Promise<Uint8Array | undefined> {
+  managedOutputRoot?: string, options?: { readonly requireSingleLink: boolean; readonly signal: AbortSignal }): Promise<Uint8Array | undefined> {
   const { current: base, segments, physicalBase, outputMount } =
     await selectedLocation(root, await realpath(root), relativePath, managedOutputRoot);
   let current = base;
@@ -184,7 +184,7 @@ export async function readSelectedWorkspaceFile(root: string, relativePath: stri
     if (stat.isSymbolicLink()) throw new Error("TASK_REPORT_PATH_OUTSIDE_WORKSPACE");
   }
   const stat = await lstat(current);
-  if (!stat.isFile() || stat.size > maxBytes) return undefined;
+  if (!stat.isFile() || stat.size > maxBytes || options?.requireSingleLink && stat.nlink !== 1) return undefined;
   const physicalFile = await realpath(current);
   const contained = relative(physicalBase, physicalFile);
   if (!contained || isAbsolute(contained) || contained === ".." || contained.startsWith(`..${sep}`)) {
@@ -193,12 +193,13 @@ export async function readSelectedWorkspaceFile(root: string, relativePath: stri
   // Bound the read itself in case the file grows after the first stat.
   const bytes = Buffer.alloc(stat.size);
   let read = 0;
-  if (stat.size) for await (const chunk of createReadStream(current, { end: stat.size - 1 })) {
+  if (stat.size) for await (const chunk of createReadStream(current, { end: stat.size - 1, signal: options?.signal })) {
     chunk.copy(bytes, read);
     read += chunk.length;
   }
   const after = await lstat(current);
   if (read !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs ||
+    options?.requireSingleLink && (after.nlink !== 1 || after.ino !== stat.ino || after.dev !== stat.dev) ||
     await realpath(current) !== physicalFile || outputMount !== undefined && await realpath(outputMount) !== physicalBase) {
     throw new Error("TASK_REPORT_FILE_CHANGED_DURING_CAPTURE");
   }

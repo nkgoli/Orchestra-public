@@ -151,6 +151,22 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
       expect(container.textContent).toContain("Confirmed timeouts · Model 1");
       expect(container.querySelector('meter[aria-label="Unclassified"]')?.getAttribute("value")).toBe("900");
       expect(container.querySelector('meter[aria-label="Reasoning"]')?.getAttribute("value")).toBe("300");
+      expect(container.textContent).toContain("The model stopped responding");
+      const reload = async (waits: Record<string, number>) => {
+        timing.mockResolvedValueOnce({ taskId: "t2", projectId: "p1", observedMs: 5000, partial: false, helpers: [],
+          turns: { count: 1, modelMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 5000, ...waits } });
+        await act(async () => button("Refresh").click());
+      };
+      await reload({ providerWaitMs: 4000, measuredProviderTurns: 1 });
+      expect(container.textContent).toContain("Check the connection and provider status");
+      expect(container.textContent).not.toContain("stopped responding");
+      await reload({ permissionWaitMs: 4000, quietMs: 1000, firstActivityMs: 250, firstActivityTurns: 1 });
+      expect(container.textContent).toContain("Check pending approvals");
+      expect(container.textContent).toContain("Provider response time was unavailable");
+      expect(container.querySelector('meter[aria-label="Unclassified"]')?.getAttribute("value")).toBe("750");
+      await reload({ firstActivityMs: 0, firstActivityTurns: 1 });
+      expect(container.textContent).not.toContain("Longest measured wait");
+      expect(container.textContent).not.toContain("stopped responding");
     } finally { usage.mockRestore(); timing.mockRestore(); details.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 

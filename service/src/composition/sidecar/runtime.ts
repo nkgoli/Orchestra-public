@@ -35,7 +35,7 @@ import { readLimitsFile } from "../../infrastructure/index.js";
 import { isHumanSessionIdentity, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
   type LimitsFileReading } from "../../domain/index.js";
 import { ProviderSessionWaits, TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
-  isManagerSignInHold, isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
+  isManagerSignInHold, isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskDurationHistory, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
   assertManagerSessionCommand, steeredInputBelongsToTurn } from "../../application/index.js";
 import { HumanAgentInputOwner, ProjectSettlementQueue, SubagentInbox, queuedAgentDecisions, type QueuedAgentDecision } from "../../application/index.js";
 import { TaskCheckoutMaintenance, validateTaskCheckoutMaintenanceGuards, candidateTaskCheckouts, pendingTaskCheckoutReferences } from "../../application/index.js";
@@ -103,7 +103,7 @@ import { ACP_RUNTIME_BACKEND_ID, LocalTaskHelperWorkspace, OLLAMA_DEFAULT_BASE_U
 import { ProjectWorkspaceService, createTaskGitUpstreamAuthority } from "../../application/index.js";
 import { LocalProjectWorkspaceSelections } from "../../infrastructure/index.js";
 import { registerProjectWorkspaceRoutes } from "../../transport/index.js";
-import type { ProjectGitWorkspacePort, ProjectGitCommitCandidate, ManagerContextBridgeBinding } from "../../ports/index.js";
+import type { AgentBridgeTaskPacket, DependencyOutput, ProjectGitWorkspacePort, ProjectGitCommitCandidate, ManagerContextBridgeBinding } from "../../ports/index.js";
 import { ProjectGitHubService, ProjectGitHubPublicationService } from "../../application/index.js";
 import { ProjectGitHubError, mcpError, isMcpSkillCall } from "../../domain/index.js";
 import { registerProjectGitHubRoutes, registerProjectGitHubPublicationRoutes, registerDesktopControlRoutes } from "../../transport/index.js";
@@ -1047,6 +1047,10 @@ export interface StartSidecarOptions {
           projectId: string,
           attemptId: string,
         ) => Promise<readonly string[]>;
+        readonly inheritedSceneSources?: (
+          projectId: string,
+          attemptId: string,
+        ) => Promise<DependencyOutput | undefined>;
         readonly workingOutputRoot?: (
           projectId: string,
           attemptId: string,
@@ -2312,6 +2316,10 @@ export async function startSidecar(
           projectId: string,
           attemptId: string,
         ) => Promise<readonly string[]>;
+        readonly inheritedSceneSources?: (
+          projectId: string,
+          attemptId: string,
+        ) => Promise<DependencyOutput | undefined>;
         readonly workingOutputRoot?: (
           projectId: string,
           attemptId: string,
@@ -2354,7 +2362,8 @@ export async function startSidecar(
             managerJiraCommands.automatedWorkGroups({ tenantId: TENANT_ID, projectId }),
           ]);
           return dependencyOutput(projectId, TENANT_ID, workItemId, tasks,
-            { ...availableReviewAssets(reviews, mode, plan), mode }, new Set(groups.flatMap(group => group.manualWorkItemIds)));
+            { ...availableReviewAssets(reviews, mode, plan), mode }, new Set(groups.flatMap(group => group.manualWorkItemIds)),
+            value => createHash("sha256").update(value, "utf8").digest("hex"));
         },
         selectedOutputRevision: async (projectId) => (await readProjectOutputSelection(events, TENANT_ID, projectId))?.revision ?? undefined,
         ...(options.projectGit === undefined || projectWorkspaces === undefined ? {} : {
@@ -2519,6 +2528,12 @@ export async function startSidecar(
     "workingOutputRoot" in workRuntime &&
     typeof workRuntime.workingOutputRoot === "function"
       ? workRuntime.workingOutputRoot
+      : undefined;
+  const inheritedSceneSources =
+    workRuntime !== undefined &&
+    "inheritedSceneSources" in workRuntime &&
+    typeof workRuntime.inheritedSceneSources === "function"
+      ? workRuntime.inheritedSceneSources
       : undefined;
   const prepareOutputSubmission =
     workRuntime !== undefined &&
@@ -2808,8 +2823,9 @@ export async function startSidecar(
   const planningBudget = (projectId: string) => projectBudget.read({ tenantId: TENANT_ID, projectId })
     .then(status => status.reached ? "reached" as const : "open" as const, () => "unknown" as const);
   const currentPlanning = (project: RegisteredProject, page: readonly CommittedDomainEvent[], jira: ReturnType<typeof projectJira>,
-    budget: Awaited<ReturnType<typeof planningBudget>>) => ({
+    budget: Awaited<ReturnType<typeof planningBudget>>, sources: readonly ProjectJiraSource[]) => ({
     budget,
+    durations: taskDurationHistory(project.id, sources.map(source => source.state)),
     active: !closing && activatedProjects.get(project.id) === project.revision,
     holds: taskPlanningHolds(project.team, jira.items, executionControl.projectedPause(project.id, page),
       options.codingAgentReadiness?.snapshot() ?? []),
@@ -2863,7 +2879,7 @@ export async function startSidecar(
       deliveryPreview: managerPreview(projectId),
       projectMemory,
       statusView: buildProjectStatusView(projectId, jira),
-      subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, await budgetRead) },
+      subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, await budgetRead, jiraSources) },
       // ADR-344: the Agent knows the checks that hold or report every result.
       ...await (async () => {
         const checks = (await projectChecks.settings(projectId).catch(() => undefined))?.settings;
@@ -3347,6 +3363,7 @@ export async function startSidecar(
       ? undefined
       : new ManagerJiraCommandService({
           workItems: interruptedWorkItems,
+          projectWork: projectId => projectWorkStates(projectId),
           executor: workExecutor,
           hierarchyJournal: managerHierarchyJournal,
           now,
@@ -5505,6 +5522,7 @@ export async function startSidecar(
       if (managerJiraCommands === undefined || project.team.manager === undefined) return new Set<string>();
       const lifecycle = new ManagedTaskLifecycleService({
         workItems: interruptedWorkItems, jira: managerJiraCommands,
+        refreshRanks: ranks => subagentTurnSlots.refreshStartRanks(project.id, ranks),
         validate: async () => {
           const current = (await loadRegistry()).projects.find(item => item.id === project.id);
           if (closing || current?.revision !== project.revision || activatedProjects.get(project.id) !== project.revision) throw new Error("MANAGED_LIFECYCLE_PROJECT_INACTIVE");
@@ -11770,11 +11788,12 @@ export async function startSidecar(
           const projectMemory = includeNotes ? selectProjectMemory(page.events, projectId, true, limits) : [];
           const requirementSets = projectRequirementSets(page.events);
           const projectDiagrams = latestProjectDiagrams(page.events, projectId);
-          const jira = projectJira(projectJiraSources(page.events), { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
+          const jiraSources = projectJiraSources(page.events);
+          const jira = projectJira(jiraSources, { asOfPosition: page.nextAfter ?? "0", asOf: now(), truncated: false });
           const { workActivationFailures } = projectManagerAttention(page.events);
           const projectCheckSettings = checks?.settings;
           return projectIntelligence({ jira, projectMemory, projectDiagrams, workActivationFailures, requirementSets,
-            subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, budget) },
+            subagentTurns: { ...managerTurnProgress(projectId), planning: currentPlanning(project, page.events, jira, budget, jiraSources) },
             ...(projectCheckSettings ? { projectChecks: { names: projectCheckSettings.commands.map(check => check.name),
               holdMerge: projectCheckSettings.holdMerge } } : {}) }, projectId, now(), project.team.consultants.length > 0);
         },
@@ -12720,6 +12739,10 @@ export async function startSidecar(
             },
         taskWorkingSets,
         {
+          ...(inheritedSceneSources && {
+            inheritedSceneSources: (packet: AgentBridgeTaskPacket) =>
+              inheritedSceneSources(packet.task.scope.projectId, packet.attemptId),
+          }),
           // A Task names the files it wants to cite. Output delivery has its own
           // custody path; a checkpoint or report never needs a whole-tree walk.
           snapshot: async (workspaceRoot, packet, paths) =>

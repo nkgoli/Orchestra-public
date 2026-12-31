@@ -98,6 +98,7 @@ import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
 import { boundGitWorktree } from "./bound-git-worktree.js";
 import { WorkspaceSnapshotEvidenceBoundError } from "./workspace-snapshot-evidence.js";
 import { observeHandoffInputs } from "./linked-task-handoff.js";
+import { observeSourceKnowledge } from "./task-source-knowledge.js";
 import {
   hardenedGitArguments,
   hardenedGitEnvironment,
@@ -208,6 +209,9 @@ export class LocalCodingAgentWorkspacePool {
   readonly #leasesByAttempt = new Map<string, LocalWorkspaceLease>();
   // Only a fresh reservation may add missing files to Git. Never reseed an edited or restored checkout.
   readonly #pendingDependencyMounts = new WeakSet<LocalWorkspaceLease>();
+  // Retain only the prepared filenames until this lease is released. Never copy
+  // a whole Output inventory into a recovery packet or restore stale paths.
+  readonly #sourcePaths = new WeakMap<LocalWorkspaceLease, readonly string[]>();
   readonly #seals = new Map<string, Promise<ProjectOutputRevision>>();
   readonly #taskScratch = new TaskScratchDirectories();
   #latestPatch = Buffer.alloc(0);
@@ -251,6 +255,36 @@ export class LocalCodingAgentWorkspacePool {
     const git = this.#options.projectGit;
     if (git?.nativeRepository === undefined || lease.gitAttempt === undefined && await git.readProject(lease.projectId) === undefined) return undefined;
     return git.nativeRepository(lease.projectId);
+  }
+
+  /** Use the prepared Task's own tracked paths and staged Output manifest only.
+   * Never search an ancestor repository or traverse the user's working directory. */
+  async sourceKnowledge(lease: LocalWorkspaceLease, task: ManagedWorkTaskContext) {
+    if (this.load(lease.workItemId, lease.assignment) !== lease || task.scope.projectId !== lease.projectId ||
+        task.workItemId !== lease.workItemId || task.findingsSources?.length ||
+        task.executionContract?.remoteExecution || task.managerTask?.remoteExecution) return undefined;
+    const paths = [...(this.#sourcePaths.get(lease) ?? [])];
+    const limits = this.#options.limits ?? DEFAULT_ADJUSTABLE_LIMITS;
+    const git = lease.gitAttempt;
+    if (git) {
+      if (git.gitCommonDirectory && git.gitDirectory) {
+        await boundGitWorktree(lease.path, git.gitCommonDirectory, git.gitDirectory);
+      } else {
+        if (git.gitDirectory || git.gitCommonDirectory) return undefined;
+        const metadata = await lstat(join(lease.path, ".git"));
+        if (!metadata.isDirectory() || metadata.isSymbolicLink()) return undefined;
+      }
+      const result = await runGit(["-C", lease.path, "--git-dir=.git", "--work-tree=.", "ls-files", "--cached", "-z"],
+        { cwd: dirname(process.execPath), timeoutMs: Math.min(this.#gitCommandMs(), 1000) });
+      requireSuccess(result, "TASK_SOURCE_INDEX_UNAVAILABLE");
+      for (const path of new TextDecoder("utf-8", { fatal: true }).decode(result.stdout).split("\0", limits.value("repositoryFiles"))) {
+        if (path) paths.push(path);
+      }
+    }
+    if (!paths.length) return undefined;
+    const output = git ? undefined : lease.outputRevisionPath ??
+      (lease.outputBinding === "staging" ? this.#stagingPath(lease.assignment.attemptId) : undefined);
+    return observeSourceKnowledge(task, lease.path, paths, output, limits);
   }
 
   /** Bind generated scratch to the existing physical group; Git activation/hydration already completed before this call. */
@@ -404,6 +438,10 @@ export class LocalCodingAgentWorkspacePool {
     let outputBinding: LocalWorkspaceLease["outputBinding"] = "staging";
     let outputBaseRevision: string | undefined;
     let pinnedOutput: ProjectOutputRevision | null = null;
+    const sourcePaths: string[] = [];
+    const rememberOutputPaths = (output: ProjectOutputRevision) => {
+      for (const file of output.captured ?? []) sourcePaths.push("output/" + file.path);
+    };
     let gitAttempt: ProjectGitWorkspaceAttempt | undefined;
     const followupOutput = input.followupArtifactRefs === undefined ? undefined :
       await timing.step("readFollowupOutput", () => this.#reviewOutputRevision(input.followupArtifactRefs!));
@@ -445,7 +483,8 @@ export class LocalCodingAgentWorkspacePool {
       outputBinding = "none";
       if (stagesOutput) {
         outputBaseRevision ??= retainsStaging ? retryPredecessor!.workspace.outputBaseRevision : currentOutput?.revision;
-        await timing.step("prepareOutputStaging", () => this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput, inheritedFiles));
+        rememberOutputPaths(await timing.step("prepareOutputStaging", () =>
+          this.#prepareOutputStaging(attemptId, retainsStaging ? null : currentOutput, inheritedFiles)));
         outputBinding = "staging";
       }
     } else if (this.#repositoryBacked() && retryPredecessor === undefined) {
@@ -474,6 +513,7 @@ export class LocalCodingAgentWorkspacePool {
       const baseline = retryPredecessor === undefined && input.reviewSubject === undefined && input.followupArtifactRefs === undefined ? this.#latestFiles : [];
       if (baseline.length > 0) {
         await timing.step("materializeFiles", () => materializeWorkspace(baseline, path));
+        for (const file of baseline) sourcePaths.push(file.path);
       }
       const currentOutput = input.reviewSubject === undefined
         ? followupOutput === undefined ? await currentRevision() : followupOutput : pinnedOutput;
@@ -495,6 +535,7 @@ export class LocalCodingAgentWorkspacePool {
           pinnedOutput = outputTarget;
         }
         await timing.step("bindOutput", () => bindProjectOutput(join(path, "output"), outputTarget.path));
+        rememberOutputPaths(outputTarget);
       }
       const workspaceInstructions = installedWorkspaceInstructions(
         input.projectId,
@@ -533,6 +574,7 @@ export class LocalCodingAgentWorkspacePool {
       ...(outputBaseRevision === undefined ? {} : { outputBaseRevision }),
       ...(inheritedOutput && { inheritedOutput }),
     };
+    if (sourcePaths.length) this.#sourcePaths.set(lease, sourcePaths);
     if (gitAttempt && inheritedFiles && inheritedOutput && "sources" in inheritedOutput) this.#pendingDependencyMounts.add(lease);
     this.#leases.set(key(input.workItemId, lease.assignment), lease);
     this.#leasesByAttempt.set(attemptId, lease);
@@ -789,6 +831,19 @@ export class LocalCodingAgentWorkspacePool {
     const expected = this.#stagingPath(attemptId);
     await requireProjectOutputBinding(join(lease.path, "output"), expected);
     return expected;
+  }
+
+  /** Revalidate the live handoff and its sealed producer bytes. The bridge separately
+   * matches these digests to the owner's current snapshot. No staging edits are read here. */
+  async inheritedSceneSources(attemptId: string): Promise<DependencyOutput | undefined> {
+    const lease = this.#leasesByAttempt.get(attemptId);
+    if (!lease?.inheritedOutput || lease.outputBinding !== "staging" || lease.outputRevisionPath !== undefined ||
+        this.#pendingDependencyMounts.has(lease) || !await this.workingOutputRoot(attemptId)) return undefined;
+    const current = await this.#validateDependency(lease);
+    if (!current) return undefined;
+    await this.#captureDependencies(current);
+    // Sealing or retiring an attempt during the reads ends its authority.
+    return this.#leasesByAttempt.get(attemptId) === lease && lease.outputRevisionPath === undefined ? current : undefined;
   }
 
   /** Bind the exact accepted output revision into a read-only Manager workspace. */
@@ -1249,7 +1304,7 @@ export class LocalCodingAgentWorkspacePool {
     const baseline =
       current === null ? inheritedFiles : current.captured ?? await this.#verifiedOutputFiles(current);
     await materializeWorkspace(baseline, staging);
-    return { revision: current?.revision ?? "unsealed", path: staging };
+    return { revision: current?.revision ?? "unsealed", path: staging, captured: baseline };
   }
 
   /** Preview can use saved Output before administrative selection has occurred. */
@@ -1865,10 +1920,17 @@ export class LocalCodingAgentWorkExecutor
       } } };
     }
     const baseline = effectiveTaskContext.projectBaseline;
-    if (input.recovery !== "reconnect" && baseline?.linkedTaskHandoff) {
-      const linkedTaskHandoff = await step("observeHandoffInputs", () => observeHandoffInputs(baseline.linkedTaskHandoff!, lease.path));
-      if (linkedTaskHandoff !== baseline.linkedTaskHandoff) {
-        const updated = { ...baseline, linkedTaskHandoff };
+    if (baseline && input.recovery !== "reconnect") {
+      const linkedTaskHandoff = baseline.linkedTaskHandoff && await step("observeHandoffInputs", () =>
+        observeHandoffInputs(baseline.linkedTaskHandoff!, lease.path));
+      // Optional hints never delay recovery or authorize work. Missing observations
+      // retire the previous map even if this is a retained provider conversation.
+      const sourceKnowledge = input.recovery === undefined && baseline.projectMemorySelection
+        ? await step("observeSourceKnowledge", () => this.#options.workspace.sourceKnowledge(lease, effectiveTaskContext)).catch(() => undefined)
+        : undefined;
+      if (linkedTaskHandoff !== baseline.linkedTaskHandoff || sourceKnowledge || baseline.sourceKnowledge) {
+        const { sourceKnowledge: _stale, ...current } = baseline;
+        const updated = { ...current, ...(linkedTaskHandoff ? { linkedTaskHandoff } : {}), ...(sourceKnowledge ? { sourceKnowledge } : {}) };
         effectiveTaskContext = { ...effectiveTaskContext, projectBaseline: {
           ...updated, canonicalPayloadHash: sha256(JSON.stringify({ ...updated, canonicalPayloadHash: undefined })),
         } };

@@ -176,10 +176,16 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
       },
     };
   }
+  // Optional source hints yield to the actual request, decisions and prior evidence.
+  const sourceKnowledge = task.projectBaseline?.sourceKnowledge;
+  if (sourceKnowledge) {
+    const withSources = { ...bootstrap, sourceKnowledge };
+    if (escapedBytes(withSources) <= contextByteLimit) return withSources;
+  }
   return bootstrap;
 }
 
-/** Same-attempt replies replace both pieces of continuity, including explicit absence. */
+/** Same-attempt replies replace current continuity, including explicit absence. */
 export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLimit = CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT,
   linkedHandoffHeld = false) {
   const workingSet = task.workingSet === undefined ? null : compactWorkingSet(task.workingSet);
@@ -192,9 +198,22 @@ export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLim
   const heads = task.projectBaseline.projectMemory.map(({ recordId, version }) => ({ recordId, version }));
   // Even when the selected notes need an on-demand read, explicitly retire stale plan decisions.
   const versioned = { ...brief, acceptedPlanVersion: task.projectBaseline.acceptedPlanContext?.version ?? null };
-  const refreshed = { ...versioned, selectedMemoryHeads: heads };
-  return escapedBytes(refreshed) <= contextByteLimit ? refreshed :
-    { ...versioned, selectedMemoryHeads: { section: "project", tool: "get_current_task_context" } };
+  // Replace hints even when their source was renamed, deleted or can no longer be observed.
+  const sourceKnowledge = task.projectBaseline.sourceKnowledge ?? null;
+  const withSources = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge };
+  if (escapedBytes(withSources) <= contextByteLimit) return withSources;
+  const project = { section: "project", tool: "get_current_task_context" } as const;
+  const refreshed = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: sourceKnowledge && project };
+  if (escapedBytes(refreshed) <= contextByteLimit) return refreshed;
+  // References can cost more than short selections. Check the entire envelope
+  // before replacing larger sections, preserving explicit nulls and held history.
+  const compact = escapedBytes(heads) > escapedBytes(project) ? { ...refreshed, selectedMemoryHeads: project } : refreshed;
+  if (escapedBytes(compact) <= contextByteLimit) return compact;
+  const linked = linkedTaskHandoff && !linkedHandoffHeld ? handoffReference(linkedTaskHandoff) : undefined;
+  const referenced = linked && escapedBytes(linked) < escapedBytes(compact.linkedTaskHandoff)
+    ? { ...compact, linkedTaskHandoff: linked } : compact;
+  if (escapedBytes(referenced) <= contextByteLimit || !workingSet) return referenced;
+  return { ...referenced, workingSet: { section: "checkpoint", tool: "get_current_task_context" } };
 }
 
 /** Retain recovery decisions and progress while leaving detailed evidence in the exact packet. */

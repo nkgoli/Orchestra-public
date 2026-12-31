@@ -56,6 +56,10 @@ At the start of a Task, Orchestra gives its owner the latest assignment, relevan
 
 Orchestra compares the fingerprints of cited files in the prepared checkout. It shows which files changed and which it couldn't confirm. It withholds findings from the automatic brief if those files changed or went missing. Reports without comparable files provide historical leads only. A matching file check is reusable only if its owner declared all inputs and they still match. Builds that depend on tools, services or the environment need separate confirmation.
 
+For local work, Orchestra also gives the owner a small map of relevant files already in the Task checkout or prepared Output. It links imports to files, points to named features and controls, and flags places to investigate, such as a `FIXME` near a checkout calculation. Each entry cites its file revision and line numbers. These are clues about the code, so a control still needs a functional check.
+
+Orchestra refreshes the map when the Task starts or receives a follow-up. It drops missing files, skips unreadable or linked files, and keeps the current accepted decisions separate. The map samples supported source files within the [memory and repository limits](../reference/limits.md). Large projects can have other relevant files. Startup, background recovery and remote work skip this local inspection.
+
 Your current instructions and the accepted plan still govern the work. History gives the owner no extra permissions and leaves mandatory checks and independent reviews in place.
 
 ## Task statuses

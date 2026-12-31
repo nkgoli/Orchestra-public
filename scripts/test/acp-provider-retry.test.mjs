@@ -8,6 +8,7 @@ import { join, relative, isAbsolute } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { startRuntimeService } from "../../integrations/acp/runtime-host/runtime-service.js";
 import { providerFailureDetails, providerFailureResponse, providerRetryOwner } from "../../integrations/acp/runtime-host/provider-request-retry.js";
+import { turnTimingReport } from "../turn-timing.mjs";
 import { fakeDeadlineClock } from "../../testkit/src/fake-command-process.mjs";
 import { deliverTerminalNotification } from "../../integrations/acp/managed-runtime/terminal-notification.mjs";
 
@@ -285,6 +286,61 @@ createInterface({input:process.stdin}).on('line', line => {
       Authorization: `Bearer ${route.token}`, "Content-Type": "application/json",
     }, body, signal: signal ?? AbortSignal.timeout(10000) }); } };
 }
+
+test("FR-RUNTIME-008: direct and proxied turns keep distinct first-response evidence across concurrent tools", async t => {
+  const samples = [];
+  for (const direct of [true, false]) {
+    const f = await fixture(t, "openrouter", direct ? "codex" : "openrouter", { noProvider: direct });
+    const identity = { sessionKey: "timing-session", requestId: direct ? "direct" : "proxy" };
+    const command = async (method, params) => {
+      const response = await f.post("/runtime/v1/request", { method, params }, f.lease);
+      assert.equal(response.status, 200);
+      await response.text();
+    };
+    const emit = (kind, payload) => command("models.list", { testEvent: { ...identity, kind, ...payload } });
+    const tool = (id, status, privateFrame = false) => emit(privateFrame ? "turn.activity" : "turn.event",
+      { [privateFrame ? "activity" : "event"]: { type: "tool_call", toolCallId: id, status } });
+    await command("turn.start", { ...identity, text: "fixture" });
+    await emit("turn.event", { event: { type: "status", tag: "turn_started" } });
+    await wait(15);
+    if (!direct) {
+      // A loopback server delays the body after sending the headers.
+      f.setHandler((_, response) => {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.flushHeaders();
+        setTimeout(() => response.end('{"ok":true}'), 20);
+      });
+      assert.equal((await (await f.send()).json()).ok, true);
+    }
+    await tool("A", "pending");
+    await tool("B", "in_progress");
+    await wait(10);
+    await tool("permission:first", "pending", true);
+    await tool("B", "completed");
+    await wait(10);
+    await tool("permission:first", "completed", true);
+    await tool("A", "completed");
+    await emit("turn.result", { result: { status: "completed" } });
+    const { turnTiming } = f.runtime.state.events(0).find(e => e.payload.kind === "turn.result");
+    assert.equal(turnTiming.tools, 2);
+    assert.equal(turnTiming.permissions, 1);
+    assert.ok(turnTiming.permissionWaitMs > 0 && turnTiming.toolWaitMs > 0);
+    if (direct) {
+      assert.equal(turnTiming.firstActivityMs, turnTiming.firstToolMs);
+      assert.ok(turnTiming.firstActivityMs > 0);
+      assert.equal(turnTiming.providerWaitMs, undefined);
+    } else {
+      assert.ok(turnTiming.providerWaitMs >= 10);
+      assert.equal(turnTiming.firstActivityMs, undefined);
+    }
+    samples.push({ diagnosticId: identity.requestId, code: "ACP_TURN_TIMING", durationMs: turnTiming.durationMs, counters: turnTiming });
+  }
+  const { bottlenecks, totals, totalAgentMs } = await turnTimingReport([...samples, ...samples]);
+  assert.equal(bottlenecks.firstActivityTurns, 1);
+  assert.equal(bottlenecks.measuredProviderTurns, 1);
+  assert.equal(totals.toolWaitMs + totals.permissionWaitMs + bottlenecks.unclassifiedMs +
+    bottlenecks.firstActivityMs + bottlenecks.providerWaitMs, totalAgentMs);
+});
 
 test("ADR-303: the saved request ceiling reaches the proxy and streamed frames consume one request", async t => {
   const f = await fixture(t);

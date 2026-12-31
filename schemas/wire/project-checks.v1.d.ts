@@ -63,6 +63,16 @@ export interface ProjectCheckCommandView {
      */
     readonly parallelWithPrevious?: true;
     /**
+     * Human-confirmed read-only check whose outcome depends only on the listed tracked files.
+     */
+    readonly fileScope?: {
+        readonly feature: string;
+        /**
+         * @maxItems 64
+         */
+        readonly inputs: readonly string[];
+    };
+    /**
      * Wait only for these earlier checks to pass. An empty list starts immediately.
      */
     readonly after?: readonly string[];

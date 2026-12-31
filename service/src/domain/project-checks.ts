@@ -17,6 +17,8 @@ export interface ProjectCheckCommand {
   readonly parallelWithPrevious?: true;
   /** Only these named earlier checks must pass. An explicit empty list allows immediate start. */
   readonly after?: readonly string[];
+  /** Human assertion that the check is read-only, deterministic and depends only on these tracked files. */
+  readonly fileScope?: { readonly feature: string; readonly inputs: readonly string[] };
 }
 
 /** Project instructions for coding work. Switching them off preserves each individual preference. */
@@ -74,6 +76,23 @@ function parseEngineeringStandards(value: unknown): ProjectEngineeringStandards 
   return { ...DEFAULT_ENGINEERING_STANDARDS, ...input };
 }
 
+/** File scopes are exact portable paths. Wildcards, aliases and empty sets cannot authorize reuse. */
+function parseFileScope(value: unknown): NonNullable<ProjectCheckCommand["fileScope"]> {
+  const refuse = (): never => { throw new ProjectCheckError("PROJECT_CHECKS_SCOPE_INVALID"); };
+  if (!value || typeof value !== "object" || Object.keys(value).some(key => key !== "feature" && key !== "inputs")) return refuse();
+  const { feature, inputs } = value as Record<string, unknown>;
+  if (typeof feature !== "string" || !feature.trim() || feature.length > PROJECT_CHECK_LIMITS.name || /[\u0000-\u001f\u007f]/u.test(feature) ||
+      !Array.isArray(inputs) || !inputs.length || inputs.length > 64) return refuse();
+  const seen = new Set<string>();
+  for (const path of inputs) {
+    if (typeof path !== "string" || !path || path.length > 1024 || path !== path.trim() || /[\u0000-\u001f\u007f\\:<>"|?*]/u.test(path) ||
+        path.split("/").some(part => !part || /[. ]$/u.test(part) || part.toLowerCase() === ".git") ||
+        seen.has(path.toLowerCase())) return refuse();
+    seen.add(path.toLowerCase());
+  }
+  return { feature: feature.trim(), inputs: [...inputs] };
+}
+
 /** Validate the human's check list: bounded names and commands, unique names, and a timeout within its range. */
 export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
@@ -87,7 +106,7 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
   const names = new Set<string>();
   const commands = input["commands"].map((entry): ProjectCheckCommand => {
     if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
-      Object.keys(entry).some(key => !["name", "command", "parallelWithPrevious", "after"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
+      Object.keys(entry).some(key => !["name", "command", "parallelWithPrevious", "after", "fileScope"].includes(key))) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
     if ("parallelWithPrevious" in entry && entry.parallelWithPrevious !== true) throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
     if ("after" in entry && (!Array.isArray(entry.after) || entry.after.length > PROJECT_CHECK_LIMITS.commands)) {
       throw new ProjectCheckError("PROJECT_CHECKS_INVALID");
@@ -100,6 +119,7 @@ export function parseProjectCheckSettings(value: unknown): ProjectCheckSettings 
     if (names.has(name.toLowerCase())) throw new ProjectCheckError("PROJECT_CHECKS_NAME_REPEATED");
     names.add(name.toLowerCase());
     return { name, command, ...(entry.parallelWithPrevious === true ? { parallelWithPrevious: true } : {}),
+      ...("fileScope" in entry ? { fileScope: parseFileScope(entry.fileScope) } : {}),
       ...(entry.after === undefined ? {} : { after: [...entry.after] }) };
   });
   projectCheckPrerequisites(commands);

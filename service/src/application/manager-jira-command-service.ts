@@ -1,5 +1,5 @@
 /** Apply authored Jira hierarchy commands and prepare exact-owner activations. Durable command and step records make materialization resumable; scope, assignments and explicit review remain authored inputs. */
-import { compareStarts, dependencyRanks, type StartRank } from "./task-scheduling.js";
+import { compareStarts, projectTaskRanks, type StartRank } from "./task-scheduling.js";
 import { taskWorkspacePreparationTiming } from "./task-workspace-preparation-timing.js";
 import {
   canonicalize,
@@ -65,6 +65,8 @@ export interface ManagerJiraCommandServiceDependencies {
     "read" | "create" | "ready" | "assign" | "start" | "link"
   >;
   readonly executor: ManagedWorkExecutorPort;
+  /** A single optional snapshot for scheduling, never a condition for dispatch. */
+  readonly projectWork?: (projectId: string) => Promise<readonly WorkItemState[]>;
   readonly hierarchyJournal: Pick<
     ManagerHierarchyCommandJournalService,
     "accept" | "complete" | "completed" | "load" | "pending" | "recordStep"
@@ -87,8 +89,15 @@ export interface ManagerJiraActivation {
 
 // Order only starts already admitted by materialization. The receipt's Task IDs and
 // the persisted dependency graph stay in their authored order.
-function rankedStarts(activations: ManagerJiraActivation[], dependencies: ReadonlyMap<string, readonly string[]>) {
-  const ranks = dependencyRanks(dependencies);
+async function rankedStarts(activations: ManagerJiraActivation[], tasks: WorkItemState[],
+  read: ManagerJiraCommandServiceDependencies["projectWork"]) {
+  if (!activations.length || !tasks.length) return activations;
+  const projectId = tasks[0]!.projectId;
+  // A snapshot failure after the command committed must not cause a duplicate request.
+  const history = await read?.(projectId).catch(() => []) ?? [];
+  const current = new Map(history.filter(task => task.projectId === projectId).map(task => [task.id, task]));
+  for (const task of tasks) current.set(task.id, task);
+  const ranks = projectTaskRanks(projectId, [...current.values()]);
   return activations.map(activation => ({
     ...activation, rank: ranks.get(activation.taskContext.workItemId) ?? {},
   })).sort((a, b) => compareStarts(a.rank, b.rank));
@@ -529,7 +538,7 @@ export class ManagerJiraCommandService {
     const featureTaskIds = (featureId: string) => plan.content.tasks
       .filter((task) => task.featureId === featureId).map((task) => taskWorkItemIds.get(task.taskId)!);
     const activations: ManagerJiraActivation[] = [];
-    const prerequisites = new Map<string, string[]>();
+    const createdTasks: WorkItemState[] = [];
     for (const task of orderPlanTasks(plan.content.tasks)) {
       const feature = featureById.get(task.featureId);
       if (
@@ -599,7 +608,7 @@ export class ManagerJiraCommandService {
         authority,
         attachments: new Map(),
       });
-      prerequisites.set(created.state.id, [...taskDependencies, ...featureDependencies]);
+      createdTasks.push(created.state);
       if (created.activation !== undefined) activations.push(created.activation);
       await this.#dependencies.hierarchyJournal.recordStep(
         commandId,
@@ -608,7 +617,7 @@ export class ManagerJiraCommandService {
       );
     }
     await this.#dependencies.hierarchyJournal.complete(commandId, journalAuthority);
-    return this.#acceptedPlanResult(input, commandId, input.humanDirection ? activations : rankedStarts(activations, prerequisites));
+    return this.#acceptedPlanResult(input, commandId, input.humanDirection ? activations : await rankedStarts(activations, createdTasks, this.#dependencies.projectWork));
   }
 
   /** Return the accepted plan's request and Task coordinates and only the activations produced by the current materialization pass. */
@@ -823,7 +832,7 @@ export class ManagerJiraCommandService {
     ]));
     const taskIds: string[] = [];
     const activations: ManagerJiraActivation[] = [];
-    const prerequisites = new Map<string, string[]>();
+    const createdTasks: WorkItemState[] = [];
     for (const coordinate of coordinates) {
       const dependencyWorkItemIds = [...(coordinate.feature.dependsOn ?? []).map(
         (dependencyRef) => {
@@ -902,7 +911,7 @@ export class ManagerJiraCommandService {
         authority,
         attachments,
       });
-      prerequisites.set(created.state.id, dependencyWorkItemIds);
+      createdTasks.push(created.state);
       taskIds.push(created.state.id);
       if (created.activation !== undefined) {
         activations.push(created.activation);
@@ -922,7 +931,7 @@ export class ManagerJiraCommandService {
       journeyId,
       requestId: commandId,
       taskIds,
-      activations: input.humanDirection ? activations : rankedStarts(activations, prerequisites),
+      activations: input.humanDirection ? activations : await rankedStarts(activations, createdTasks, this.#dependencies.projectWork),
     };
   }
 

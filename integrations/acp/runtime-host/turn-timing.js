@@ -11,6 +11,7 @@ export class TurnTiming {
   #permissions = new Set();
   #providerRequests = 0;
   #previousStream;
+  #firstActivityMs;
   #start;
   #last;
   #counts = { outputMs: 0, reasoningMs: 0, toolWaitMs: 0, permissionWaitMs: 0, quietMs: 0,
@@ -57,10 +58,12 @@ export class TurnTiming {
         (event.type === "public_commentary" || event.type === "text_delta" &&
           (event.stream === "output" || event.stream === "thought"))) {
       if (event.type === "text_delta" && event.stream === "thought") {
-        this.#advance("reasoningMs");
+        const elapsed = this.#advance("reasoningMs");
+        this.#firstActivityMs ??= elapsed;
         this.#counts.reasoningEvents++;
       } else {
         const elapsed = this.#advance("outputMs");
+        this.#firstActivityMs ??= elapsed;
         this.#counts.firstOutputMs ??= elapsed;
         this.#counts.outputEvents++;
       }
@@ -74,6 +77,7 @@ export class TurnTiming {
     const open = privateActivity ? this.#permissions : this.#tools;
     if (["pending", "in_progress"].includes(event.status) && !open.has(event.toolCallId) && open.size < MAX_OPEN_IDS) {
       const elapsed = this.#advance();
+      this.#firstActivityMs ??= elapsed;
       open.add(event.toolCallId);
       if (privateActivity) this.#counts.permissions++;
       else {
@@ -87,6 +91,10 @@ export class TurnTiming {
   }
 
   finish() {
-    return { durationMs: this.#advance(), ...this.#counts };
+    // A direct adapter can expose its first signal without exposing an HTTP
+    // boundary. Never add that interval on a turn with upstream measurements.
+    const first = this.#counts.providerWaitMs === undefined && this.#firstActivityMs !== undefined
+      ? { firstActivityMs: this.#firstActivityMs } : {};
+    return { durationMs: this.#advance(), ...this.#counts, ...first };
   }
 }

@@ -27,7 +27,8 @@ import type {
 } from "../../ports/index.js";
 
 // ADR-327: the repository files and bytes indexed for search are the human's (10,000 files and 64 MiB by default).
-const MAX_SOURCE_BODY_BYTES = 240 * 1_024;
+/** Shared maximum for a single Git source file in search and the Task source map. */
+export const MAX_SOURCE_BODY_BYTES = 240 * 1_024;
 const MAX_SYMBOLS = 2_048;
 const TEXT_EXTENSIONS = new Set([
   ".c", ".cc", ".cpp", ".cs", ".css", ".go", ".h", ".hpp", ".java",

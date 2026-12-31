@@ -26,6 +26,7 @@ import {
 } from "../../domain/index.js";
 import { agentSessionIdentity, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, resolveSubagent, resolveTeamAgent, subagentProfileId, type AdjustableLimitsPort } from "../../domain/index.js";
 import type {
+  DependencyOutput,
   ManagedWorkExecutorPort,
   AgentAttemptControlPort,
   ActiveAgentAttemptControl,
@@ -1860,6 +1861,13 @@ export class ProjectTeamCodingAgentExecutor
   ): Promise<string | undefined> {
     if (!this.#isRunningAttempt(projectId, attemptId)) return undefined;
     return this.#workspace(projectId).workingOutputRoot(attemptId);
+  }
+
+  /** Resolve inherited proof only while this project's exact attempt remains active through verification. */
+  async inheritedSceneSources(projectId: string, attemptId: string): Promise<DependencyOutput | undefined> {
+    if (!this.#isRunningAttempt(projectId, attemptId)) return undefined;
+    const sources = await this.#workspace(projectId).inheritedSceneSources(attemptId);
+    return this.#isRunningAttempt(projectId, attemptId) ? sources : undefined;
   }
 
   /** Require the exact observed attempt to remain in the running state, excluding requested interruptions. */

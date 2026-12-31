@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { bindTaskWorkReport } from "../../../dist/domain/index.js";
 import { dependencyOutput } from "../../../dist/application/dependency-output.js";
 import { availableReviewAssets, ProjectOutputService, readProjectOutputSelection } from "../../../dist/application/index.js";
 import { SqliteEventStore } from "../../../dist/infrastructure/index.js";
@@ -16,7 +17,7 @@ const NOW = "2026-09-12T00:00:00.000Z";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 /** A completed One shot producer and the private build that requires its original file layout. */
-function outputDependency() {
+function outputDependency(folder = "fish") {
   const revision = digest("sealed pond"), submissionId = "submission:" + digest("fish");
   const task = (id, lifecycle) => ({
     id, tenantId: "tenant", projectId: "project", lifecycle, kind: "implementation", reconciliationRequired: false,
@@ -26,7 +27,7 @@ function outputDependency() {
   });
   const producer = task("task:fish", "CLOSED"), consumer = task("task:pond", "IN_PROGRESS");
   consumer.links.push({ kind: "depends_on", hard: true, sourceId: consumer.id, targetId: producer.id });
-  const paths = ["fish/model.glb", "fish/scene.blend", "fish/scene.json", "pond/index.html", "pond/mobile.png"];
+  const paths = [folder + "/model.glb", folder + "/scene.blend", folder + "/scene.json", "pond/index.html", "pond/mobile.png"];
   const files = paths.map(path => ({ path: "output/" + path, digest: "sha256:" + digest(path), referenceId: "file:" + digest("ref/" + path) }));
   const check = { name: "creative-3d", required: true, outcome: "passed", files: files.map(file => file.path),
     referenceId: "scene-mcp:v1:" + digest("preview") };
@@ -42,10 +43,38 @@ function outputDependency() {
   const asset = { id: "aca0664e-7d1c-47d7-9ea2-54e43340be78", kind: "model3d", revisions: [source], feedback: [] };
   const ledger = { version: 1, mode: "oneShot", assets: [asset] };
   const tasks = [consumer, producer], manual = new Set();
-  const resolve = () => dependencyOutput("project", "tenant", consumer.id, tasks, availableReviewAssets(ledger, ledger.mode), manual);
+  const resolve = () => dependencyOutput("project", "tenant", consumer.id, tasks, availableReviewAssets(ledger, ledger.mode), manual, digest);
   return { producer, consumer, tasks, ledger, manual, source, asset, submission, resolve, expected: {
     workItemId: producer.id, submissionId, revision, files: paths.map(path => ({ path, digest: "sha256:" + digest(path) })),
   } };
+}
+
+const exportRoot = "three-d/cb5d88f5-dae5-45fe-97ee-4c4afe8504c2";
+const reviewRoot = "three-d/50f5dfca-976b-4c26-bc79-49c019049ebe";
+const sceneReceipt = "scene-mcp:v1:" + digest("reviewed Blender job");
+
+/** Bind the real ordered union of delivered and check-only paths before stamping the producer's check. */
+function sceneDependency(adjust = () => {}, folder = exportRoot) {
+  const fixture = outputDependency(folder);
+  const { submission, producer, ledger, source } = fixture;
+  const review = reviewRoot + "/review.png";
+  ledger.assets.push({ id: "e50d3da4-9111-4687-be30-3711d190c91e", kind: "image", feedback: [],
+    revisions: [{ ...source, path: review, sha256: digest(review) }] });
+  const files = [...submission.workReport.files.map(file => file.path), "output/" + review];
+  const input = { files, reportOnly: false, repositoryChanges: { mode: "keepUncommitted", paths: ["app.js"] },
+    checks: [{ name: "creative-3d", details: "Checked the turtle export.", files: [...files], required: true, outcome: "passed" },
+      { name: "visual-layout", details: "Checked mobile.", files: files.slice(3, 5), kind: "browser", required: true, outcome: "passed" }] };
+  adjust(input);
+  const captured = [...new Set([...input.files, ...input.checks.flatMap(check => check.files)])];
+  const report = bindTaskWorkReport(input, { taskId: producer.id, attemptId: "attempt:producer", digest,
+    workspaceDigest: "sha256:" + digest("workspace"),
+    files: captured.map(relativePath => ({ relativePath, digest: "sha256:" + digest(relativePath.slice(7)) })) });
+  report.checks[0].referenceId = sceneReceipt;
+  submission.workReport = report;
+  submission.checkRefs = report.checks.map(check => check.referenceId);
+  submission.evidenceRefs = report.files.map(file => file.referenceId);
+  producer.resolutions[0].evidenceIds = [...submission.evidenceRefs];
+  return { ...fixture, report };
 }
 
 /** Run the output-selection contract against both in-memory and SQLite event stores. */
@@ -60,6 +89,50 @@ export async function verifyContract() {
     assert.deepEqual(resolve(), expected);
     asset.approvedRevision = 1;
     assert.deepEqual(resolve(), expected);
+  });
+
+  await assertContractCase("Only exact delivered exports and their separately rendered review carry producer proof", () => {
+    const { resolve, expected } = sceneDependency();
+    const review = reviewRoot + "/review.png";
+    expected.files.push({ path: review, digest: "sha256:" + digest(review) });
+    for (const file of expected.files) if (file.path.startsWith("three-d/")) file.sceneReceipt = sceneReceipt;
+    assert.deepEqual(resolve(), expected);
+    const minimal = sceneDependency(input => {
+      delete input.repositoryChanges;
+      delete input.reportOnly;
+    });
+    assert.deepEqual(minimal.resolve(), expected, "omitted optional report fields preserve the original digest");
+
+    const partial = sceneDependency(input => {
+      input.files.pop(); // A preexisting managed review cited only as check evidence.
+      input.checks[0].files.splice(2, 1); // The recipe is delivered, but not cited under the stamped check.
+    });
+    assert.deepEqual(partial.resolve().files.filter(file => file.sceneReceipt).map(file => file.path),
+      [exportRoot + "/model.glb", exportRoot + "/scene.blend"]);
+  });
+
+  await assertContractCase("A producer receipt must prove both delivered model and editable source in one export", () => {
+    for (const [label, fixture] of [
+      ["optional", sceneDependency(input => { input.checks[0].required = false; })],
+      ["unrelated check", sceneDependency(input => { input.checks[0].name = "creative-tools"; })],
+      ["malformed job", sceneDependency(undefined, "three-d/" + "a".repeat(36))],
+      ["check-only scene", sceneDependency(input => { input.files.splice(1, 1); })],
+      ["uncited model", sceneDependency(input => { input.checks[0].files.shift(); })],
+      ["different export", sceneDependency(input => {
+        input.files[1] = input.checks[0].files[1] = "output/" + reviewRoot + "/scene.blend";
+      })],
+    ]) assert.equal(fixture.resolve().files.some(file => file.sceneReceipt), false, label);
+    for (const ref of ["owner-check:" + digest("legacy"), sceneReceipt.slice(0, -1), sceneReceipt + "0"]) {
+      const { report, submission, resolve } = sceneDependency();
+      report.checks[0].referenceId = submission.checkRefs[0] = ref;
+      assert.equal(resolve().files.some(file => file.sceneReceipt), false, ref);
+    }
+    const { submission, report, resolve } = sceneDependency();
+    submission.checkRefs.shift();
+    assert.equal(resolve(), undefined, "a missing required reference blocks the entire dependency");
+    submission.checkRefs.unshift(sceneReceipt);
+    report.inputDigest = "sha256:" + digest("other report");
+    assert.equal(resolve().files.some(file => file.sceneReceipt), false, "unverified top-level paths");
   });
 
   await assertContractCase("A stale, unverified or held asset prevents implicit reuse of the entire Output", () => {

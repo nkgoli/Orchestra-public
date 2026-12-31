@@ -156,6 +156,7 @@ export type {
   ManagerStatusAnswerDecision,
   ManagerDeliveryPreviewContext,
   ManagerProjectContext,
+  TaskDurationHistory,
   ManagerProjectRepositoryContext,
   ManagerProjectMemoryItem,
   ManagerMemoryWrite,

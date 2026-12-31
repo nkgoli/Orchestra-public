@@ -169,6 +169,19 @@ export class SubagentTurnSlots {
     return taken.length >= this.#limit;
   }
 
+  /** Reprice only queued starts after progress. Never admit extra work, change
+   * authored priority, or move recovery and human turns behind a new start. */
+  refreshStartRanks(projectId: string, ranks: ReadonlyMap<string, StartRank>): void {
+    const slots = this.#projects.get(projectId);
+    if (!slots?.waiting.length) return;
+    const previous = slots.waiting;
+    slots.waiting = previous.map(waiter => {
+      if (waiter.lane !== "start") return waiter;
+      return { ...waiter, rank: { ...ranks.get(waiter.workItemId), ...(waiter.rank.priority ? { priority: waiter.rank.priority } : {}) } };
+    }).sort(compareWaiting);
+    if (slots.waiting.some((waiter, i) => waiter.order !== previous[i]?.order)) this.options.changed?.(projectId);
+  }
+
   /** Admit queued turns a raised limit now has room for; the service calls it after the human changes the limit. */
   admitQueued(): void {
     this.#admitAcrossProjects();

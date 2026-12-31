@@ -486,6 +486,7 @@ export {
   TASK_CONTEXT_SECTIONS,
 } from "./consultant-task-context-view.js";
 export { taskPredecessors } from "./task-predecessors.js";
+export { taskDurationHistory } from "./task-scheduling.js";
 export { taskPlanningHolds } from "./project-execution-plan.js";
 export { projectIntelligence } from "./project-intelligence.js";
 export { selectRelevantProjectMemory } from "./relevant-project-memory.js";

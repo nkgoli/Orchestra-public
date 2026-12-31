@@ -906,6 +906,48 @@ export async function verifyGitCommandShutdownContract() {
 
 /** Check both sides separately and together without putting the combined files into either real checkout. */
 export async function verifyCombinedBranchChecksContract() {
+  await assertContractCase("a target edit reruns only affected native checks and still blocks a failing combined tree", () => fixture(async ({ root, custody }) => {
+    const binding = await custody.prepareProject({ projectId: "check-select", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const candidate = await sealedResult(custody, binding, "draft", "boat.txt", "ok\n");
+    const { projectId, repositoryId, repositoryGeneration } = binding;
+    const { candidateId, commitSha } = candidate;
+    const supervisorExecutable = prepareNativeCommandTestSupervisor();
+    const runner = new LocalProjectCheckRunner({ folders: custody, receiptRoot: join(root, "receipts"), parentEnvironment: process.env,
+      launcher: async () => options => startManagedCommand({ ...options, supervisorExecutable }) });
+    const commands = ["boat", "pier", "lights", "audio"].map(name => ({
+      name, fileScope: { feature: name, inputs: [name + ".txt"] },
+      command: process.platform === "win32"
+        ? `if ((Get-Content -Raw ${name}.txt).Trim() -eq 'bad') { exit 2 }`
+        : `if test "$(cat ${name}.txt)" = bad; then exit 2; fi`,
+    }));
+    const target = task(await custody.readProject(projectId), "target", "builder");
+    const attempt = await custody.allocateForExecution(target);
+    for (const name of ["pier", "lights", "audio"]) await commit(attempt.workspace, name + ".txt", "ok\n");
+    const initial = await custody.seal({ ...target, workspace: attempt.workspace });
+    const base = git(binding.workspaceRoot, ["rev-parse", "HEAD"]);
+    await custody.mergeCandidate({ operationId: "merge:initial", projectId, candidateId: initial.candidateId, repositoryId,
+      repositoryGeneration, commitSha: initial.commitSha, targetRef: binding.integrationRef, expectedTargetCommit: base,
+      requestedAt: NOW }, async () => {});
+    async function check(runId, suite = commands) {
+      const { targetRef, targetCommit } = await custody.observeCandidateMerge(projectId, candidateId);
+      const treeSha = await custody.previewCandidateMerge(projectId, candidateId, targetRef, targetCommit);
+      return runner.run({ runId, projectId, repositoryId, repositoryGeneration, candidateId, commitSha,
+        merge: { targetRef, targetCommit, treeSha }, commands: suite, timeoutMs: 60_000 });
+    }
+    const baseline = await check("baseline");
+    assert.ok(baseline.every(row => row.status === "passed" && row.exitCode === 0));
+    await mergedResult(custody, binding, "audio-edited", "audio.txt", "quiet\n");
+    const selected = await check("selected");
+    assert.deepEqual(selected.map(row => row.exitCode), [undefined, undefined, undefined, 0]);
+    assert.ok(selected.slice(0, 3).every(row => row.reasonCode === "PROJECT_CHECKS_INPUTS_UNCHANGED"));
+    await mergedResult(custody, binding, "audio-regressed", "audio.txt", "bad\n");
+    const changed = await check("selected-failure");
+    const full = await check("full-failure", commands.map(({ fileScope, ...command }) => command));
+    assert.deepEqual(changed.map(row => row.status), ["passed", "passed", "passed", "failed"]);
+    assert.deepEqual(changed.map(row => row.status), full.map(row => row.status));
+    assert.equal(changed[3].exitCode, 2);
+  }));
+
   await assertContractCase("P10CHECKS-01/FR-GIT-001: a check that passes on each branch fails on their combined files, before publication", () => fixture(async ({ root, custody }) => {
     const binding = await custody.prepareProject({ projectId: "check-combined", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
     const input = task(binding, "check-combined", "builder"), attempt = await custody.allocateForExecution(input);
@@ -929,7 +971,19 @@ export async function verifyCombinedBranchChecksContract() {
     assert.equal((await run("alone", {}))[0].status, "passed");
     assert.equal((await run("target", { candidateId: target.candidateId, commitSha: target.commitSha }))[0].status, "passed");
     assert.equal((await run("together", { merge }))[0].exitCode, 2);
-    await custody.withCheckFolder({ ...request, merge }, async (folder) => {
+    await custody.withCheckFolder({ ...request, merge }, async (folder, inventory) => {
+      assert.deepEqual((await inventory.files()).map(file => file.path), ["candidate.txt", "target.txt"],
+        "selection sees both sides of the frozen merge");
+      assert.equal(await inventory.unchanged(), true);
+      await writeFile(join(folder, "target.txt"), "dirty\n");
+      assert.equal(await inventory.unchanged(), false, "a mutating check cannot establish reusable evidence");
+      git(folder, ["add", "--", "target.txt"]);
+      await writeFile(join(folder, "target.txt"), "target\n");
+      assert.equal(await inventory.unchanged(), false, "working-copy bytes do not hide a staged edit");
+      git(folder, ["restore", "--staged", "--worktree", "--", "target.txt"]);
+      assert.equal(await inventory.unchanged(), true);
+      await writeFile(join(folder, "new-config.js"), "export default {};\n");
+      assert.equal(await inventory.unchanged(), false, "new untracked inputs invalidate reuse");
       assert.equal(git(folder, ["rev-parse", "HEAD^{tree}"]), treeSha);
       assert.equal(git(folder, ["show", "-s", "--format=%P"]), targetCommit + " " + commitSha);
     });

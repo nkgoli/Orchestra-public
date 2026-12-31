@@ -135,17 +135,20 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   const producesModel = files.some(path => /\.(?:blend|glb|gltf|fbx|usdz|obj)$/iu.test(path)) &&
     /\b(?:make|build|create|author|sculpt|model|rig|animate|export|refine)\b/iu.test(text) &&
     !/\b(?:existing|approved|supplied|provided|assigned) (?:\w+ ){0,3}(?:asset|model|mesh|glb|export)s?\b/iu.test(text);
-  const authorsScene = !integration || producesModel || files.some(path => path.startsWith("output/three-d/")) ||
+  const authoringAssigned = !integration || producesModel ||
     /\b(?:sculpt|author|model|make|create|build|export)\b[^.\n]{0,80}\b(?:in|with|using) Blender\b|\b(?:deliver|include|export|save)\b[^\n]{0,40}\.blend\b/iu.test(text) ||
     /\b(?:sculpt|author|create|model|export|refine|remodel|rig|texture|animate)\b(?![^.\n]{0,32}\b(?:existing|approved|supplied)\b)[^.\n]{0,48}\b(?:asset|models?|meshes|mesh|scene|geometry|glb|character|prop|blender)\b/iu.test(text) ||
     /\buse (?:the )?(?:bundled )?(?:3D Creation MCP|Blender) to (?:create|model|sculpt|build|make|refine|export)\b/iu.test(text);
+  // Managed files always require a service receipt. An integration-only assignment
+  // may retain the producer's receipt for unchanged, pinned dependency files.
+  const authorsScene = authoringAssigned || files.some(path => path.startsWith("output/three-d/"));
   const blender = output && needsBlender && authorsScene;
   if (tools.length) checks.push({ name: "creative-tools", tools,
     test: "Name each tool and explain how you honored its requirement (" + tools.join(", ") + ")" +
       (blender ? " and verify the editable .blend file" : ""),
     ...(blender ? { files: /\.blend$/iu } : {}) });
   const scene = output && model && authorsScene ? {
-    required: modeFor("3D Creation MCP") === "require", blender,
+    required: modeFor("3D Creation MCP") === "require", blender, ...(!authoringAssigned && { integrationOnly: true }),
     providerConflict: task.taskTools?.some(tool => tool.component === "3d-creation" && tool.provider !== "builtin") ?? false, avoidMcp: modeFor("3D Creation MCP") === "avoid", avoidBlender: modeFor("Blender") === "avoid",
   } : undefined;
   return { output, text, kinds: [...kinds], checks, constraints, scene, handoff, visuals };

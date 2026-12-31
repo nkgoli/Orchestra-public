@@ -35,7 +35,7 @@ test("FR-RUNTIME-008: terminal timings count concurrent waits once and mark unob
   const terminal = state.observe({ kind: "turn.failure", ...identity, code: "MODEL_IDLE_TIMEOUT" });
   assert.deepEqual(terminal.turnTiming, {
     durationMs: 4_500, outputMs: 100, reasoningMs: 100, toolWaitMs: 300, permissionWaitMs: 600, quietMs: 3_400,
-    tools: 2, permissions: 1, outputEvents: 2, reasoningEvents: 3, firstOutputMs: 3_300, firstToolMs: 3_500,
+    tools: 2, permissions: 1, outputEvents: 2, reasoningEvents: 3, firstOutputMs: 3_300, firstToolMs: 3_500, firstActivityMs: 100,
   });
   assert.equal(JSON.stringify(state.events(0)).includes("permission:secret"), false);
   assert.equal(terminal.payload.turnTiming, undefined);

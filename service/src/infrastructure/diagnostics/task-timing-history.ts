@@ -10,7 +10,7 @@ import { DiagnosticTraceReader } from "./diagnostic-trace-reader.js";
 const timingCodes = ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"];
 const dispatchCodes = new Set(["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_FIRST_VISIBLE_OUTPUT", "TASK_RESUMED_RUNTIME_ACTIVITY"]);
 const workspaceStages = new Set(WORKSPACE_PREPARATION_STAGES.map(stage => "workspacePreparation:" + stage));
-const turnCounters = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs", "providerWaitMs", "firstOutputMs", "firstToolMs",
+const turnCounters = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs", "providerWaitMs", "firstActivityMs", "firstOutputMs", "firstToolMs",
   "outputEvents", "reasoningEvents", "tools", "permissions"];
 const helperModes = new Set(["analyze", "implement", "investigate"]);
 
