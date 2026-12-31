@@ -109,7 +109,19 @@ The runner waits for the current project to settle before sending another brief.
 
 On normal shutdown the service asks its idle runtimes to exit. After a crash, a runtime can shut itself down when its controller process is gone, the lease has expired and all work has drained. A slow controller or a missed heartbeat alone cannot end a turn. The benchmark checks the stopped records for its own runtimes before grading.
 
-In each case report, `playtestProofs` counts delivered pages with a service-observed control response. Check the requested feature sequence separately before reporting a playthrough as successful. If a Git commit omits `output/`, the grader can verify a tested `output/index.html` against the same Task attempt’s saved Output. It checks the complete revision and every reported Output digest. Unreadable Git history, mismatched files and another attempt’s Preview cannot substitute for that evidence.
+Each project writes a JSON report in its benchmark directory. `outcome` covers the delivery, `playtestProofs` counts pages with a service-observed response and `featureResults` records each behavior at 1040 and 390 CSS pixels. The offline grader uses the exact submitted revision after shutdown. When Git omits `output/`, it checks the same Task attempt's sealed Output and file digests. Ambiguous builds or unreadable files leave the interaction result inconclusive. A failed interaction fails the live command even when delivery verification passed. An unsupported or incomplete playthrough counts as pending.
+
+The `repairs` field counts unique Task attempts that received correction guidance. Multiple rejections of the same attempt count once. A correction requires the same owner and attempt, a matching accepted report, passing required checks and successful resolution. The rate divides confirmed corrections by all guided attempts. Reports show failures, interventions and unknown results separately. No recorded opportunity or no known outcome leaves the rate null. Older reports cannot establish the rate. If log rotation leaves a gap between observations, `coverageLost` is true and the rate stays null.
+
+### Compare saved benchmark results
+
+Use matching projects, providers, brief digests and approval settings. Supply at least three distinct run IDs per group on each side. Each file can hold one report or an array. Repeat either flag for more files.
+
+```powershell
+npm.cmd run benchmark:compare -- --baseline earlier.json --candidate current.json
+```
+
+The comparison pools repair counts by guided attempt and shows how many runs lack repair observations. It leaves that rate out of the regression verdict. The offline comparison flags a drop of at least 10 percentage points in completion or a feature's pass rate. It compares median times on verified deliveries. A slowdown must reach 20% and at least one second for permission or tool waits, or 12 seconds for first Task or total elapsed time. Missing observations stay visible. The command exits with 0 for stable results, 1 for a regression and 2 for invalid or insufficient evidence. The standard checks use synthetic reports and require no provider account.
 
 The `bottlenecks` field breaks down quiet time. A proxy can measure upstream provider waits. For a direct CLI, `firstActivityMs` measures the wait until the first observed activity. It can include work outside the provider. The two measurements cover separate turns and are already included in quiet time. `measuredProviderTurns` and `firstActivityTurns` show coverage. The remainder is unclassified. Timeout counts come from explicit failure records.
 
@@ -117,7 +129,14 @@ A local One shot implementation Task with projectOutput can inherit files from m
 
 Saved project permissions apply only to matching calls. New requests still follow the configured approval wait. The runtime start timer also bounds native prompt acknowledgment once a prompt reaches the front of its queue. A finished tool error returns to the model silence timer. Repeated unchanged cycles of two or three status reads count toward the same stop as consecutive identical reads. Recovery checks outstanding work and receipts before allowing a continuation.
 
-For interactive static browser deliveries, the bundled browser can independently replay a submitted page offline. The page and its runtime assets must be in the submitted files, with matching digests. The trial uses up to 24 MiB of submitted files in a disposable browser with no access to the user's session. It compares a sample taken during idle time with the result of a click or tap, using desktop and phone widths for responsive work. Only a witnessed change at every tested width earns a `playtest:v1:` reference. This samples a control. The owner still verifies the full interaction and motion against the brief. Missing resources, server-dependent apps, external browser providers and inconclusive interactions receive no automatic proof.
+For interactive browser deliveries, the bundled browser can replay up to 24 MiB of digest-verified files in a disposable offline session. The generic check compares idle frames with a click or tap. For supported assignments, Orchestra tests the requested sequence before issuing a `playtest:v1:` receipt. Clear failures go back to the owner for correction on the same Task. The owner remains responsible for the full brief.
+
+- The three-question arithmetic quiz checks answer feedback, scores from two different answer sequences and a clean retry.
+- The puppy game checks movement toward tapped treats, finishing at three and resetting on replay.
+- The aquarium checks swimming, a visible turtle with a loaded model and a measurable change in tank brightness in both directions.
+- The pond checks the koi and school, food appearing at the tap and movement toward it. This adapter uses numeric locations from `pondSnapshot()` and checks the corresponding rendered regions independently.
+
+For a matching isolated Node Task Preview that is already running, the service can snapshot small JSON responses for supported same-origin GET calls. It verifies the complete revision and session generation. The offline browser receives only the submitted files and captured data. The post-shutdown benchmark cannot retrieve live server data. Missing resources, unsupported scene structures, external browser providers and inconclusive measurements receive no automatic proof.
 
 The visual review flags broken layouts, placeholder text and blank frames. It calls for a second look at sparse or flat scenes, low contrast, weak hierarchy and small controls. Blender reviews use the measured composition, lighting, surface and proportion scores. A reviewer can explain deliberate styling in the relevant visual-layout or creative-3d check. Correct defects and retest the affected views on the same Task.
 

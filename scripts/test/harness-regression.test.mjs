@@ -1,0 +1,183 @@
+/** Offline One shot regression gate. Use fixed baseline grades and independent synthetic Task
+ * receipts, permission events and browser observations. No installation, account or browser. */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { evaluateHarnessRun, harnessBudget } from "../harness-evaluation.mjs";
+import { compareHarnessRuns } from "../harness-regression.mjs";
+
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const ids = ["quiz-feedback", "quiz-score", "quiz-retry"];
+const identity = n => ({
+  project: "quiz", provider: "offline", scenarioDigest: sha("three-question-quiz-v1"), projectApproval: true,
+  runId: "00000000-0000-4000-8000-" + String(n).padStart(12, "0"),
+});
+const baseline = [1, 2, 3].map(n => ({
+  ...identity(n), messages: 1, outcome: "delivery-verified", elapsedMs: 120_000, firstTaskMs: 18_000,
+  permissionMs: 500, timing: { toolWaitMs: 10_000 }, featureResults: ids.map(id => ({ id, status: "passed" })),
+}));
+
+// The reference grades above never come from the production code under test. Change the
+// candidate evidence itself to ensure the grader notices corrupt bytes and incorrect scores.
+async function grade(n, { corrupt = false, wrongScore = false, delay = 0, project = "quiz" } = {}) {
+  const html = Buffer.from("<main>Quiz " + n + "</main>");
+  const file = { path: "output/index.html", referenceId: "file:" + n, digest: "sha256:" + sha(html) };
+  const check = { name: "visual-interaction", outcome: "passed", required: true, files: [file.path],
+    referenceId: "playtest:v1:" + sha("browser-" + n) };
+  const id = "task:" + n;
+  const receipt = {
+    id, policy: "projectOutput", checkRefs: [check.referenceId], evidenceRefs: [file.referenceId], files: ["index.html"],
+    report: { taskId: id, attemptId: "attempt:" + n, checks: [check], files: [file] },
+    source: { workItemId: id, submissionId: "submission:" + n, outputRevision: sha("seal-" + n) },
+  };
+  const elapsedMs = 120_000 + delay;
+  const { permissionMs } = harnessBudget([
+    { requestId: id, code: "ACP_TOOL_PERMISSION_WAITING", observedAt: new Date(20_000).toISOString() },
+    { requestId: id, code: "ACP_TOOL_PERMISSION_ALLOWED", observedAt: new Date(20_500 + delay).toISOString() },
+  ], 0, elapsedMs, 3);
+  const run = { ...identity(n), project, mode: "oneShot", openingMessages: 1, result: "settled", accepted: true,
+    phases: ["done"], tasks: ["CLOSED"], receipts: [receipt], elapsedMs, firstTaskMs: 18_000 + delay,
+    permissionMs, timing: { toolWaitMs: 10_000 + delay } };
+  const replay = async ({ widths, entry, files }) => {
+    assert.equal(entry, "index.html");
+    assert.deepEqual(files, [[entry, html]]);
+    return widths.map(width => ({ width, status: "state",
+      features: ids.map(id => ({ id, status: wrongScore && id === "quiz-score" ? "failed" : "passed" })) }));
+  };
+  const delivery = await evaluateHarnessRun({ id: project, browserScenario: "quiz" }, run, async () => corrupt ? Buffer.from("changed") : html,
+    undefined, replay);
+  return { ...identity(n), ...delivery };
+}
+
+const candidates = options => Promise.all([4, 5, 6].map(n => grade(n, options)));
+const compare = rows => compareHarnessRuns(baseline, rows).comparisons[0];
+
+test("repeatable offline grades catch delivery, gameplay and timing regressions independently", async () => {
+  const current = await candidates();
+  assert.ok(current.every(row => row.playtestProofs === 1));
+  assert.equal(compareHarnessRuns(baseline, current).status, "stable");
+  const changed = compare([...current.slice(0, 2), await grade(7, { corrupt: true })]);
+  assert.equal(changed.status, "regression");
+  assert.equal(changed.metrics.completion.status, "regression");
+  assert.equal(changed.metrics.completion.candidate.failed, 1);
+  assert.equal(changed.metrics.completion.candidate.passRate, 2 / 3);
+  assert.equal(changed.metrics.elapsedMs.status, "inconclusive", "early failure is not a faster delivery");
+
+  const wrong = compare(await candidates({ wrongScore: true }));
+  assert.equal(wrong.metrics.completion.status, "stable");
+  assert.equal(wrong.interactions, "regression");
+  assert.equal(wrong.features.find(f => f.id === "quiz-score").candidate.failed, 3);
+  const slow = compare(await candidates({ delay: 30_000 }));
+  for (const label of ["permissionMs", "toolWaitMs", "firstTaskMs", "elapsedMs"]) {
+    assert.equal(slow.metrics[label].status, "regression", label);
+    assert.equal(slow.metrics[label].deltaMs, 30_000);
+  }
+});
+
+test("a single outlier and noise below absolute or relative floors do not trigger a slowdown", async () => {
+  const rows = (await candidates()).map(row => ({ ...row, elapsedMs: 139_000, firstTaskMs: 29_999,
+    permissionMs: 1_499, timing: { toolWaitMs: 11_999 } }));
+  rows[2] = await grade(7, { delay: 60_000 });
+  assert.equal(compare(rows).status, "stable");
+  rows[1].timing.toolWaitMs = 12_000;
+  assert.equal(compare(rows).metrics.toolWaitMs.status, "regression");
+});
+
+test("missing observations, unsupported interactions and insufficient samples are not success or failure", async () => {
+  const rows = await candidates();
+  delete rows[0].featureResults;
+  rows[1].featureResults.find(f => f.id === "quiz-score").status = "unsupported";
+  rows[2].featureResults.find(f => f.id === "quiz-score").status = "inconclusive";
+  delete rows[1].timing;
+  const group = compare(rows);
+  assert.equal(group.status, "inconclusive");
+  assert.equal(group.metrics.toolWaitMs.status, "inconclusive");
+  assert.deepEqual(group.features.find(f => f.id === "quiz-score").candidate,
+    { passed: 0, failed: 0, unsupported: 1, missing: 1, inconclusive: 1, runs: 3, passRate: null });
+  const incomplete = (await candidates({ wrongScore: true })).slice(0, 2);
+  assert.equal(compare(incomplete).status, "inconclusive");
+  assert.equal(compareHarnessRuns([], []).status, "inconclusive");
+  const dropRetry = row => ({ ...row, featureResults: row.featureResults.slice(0, 2) });
+  const partial = compareHarnessRuns(baseline.map(dropRetry), (await candidates()).map(dropRetry));
+  assert.equal(partial.status, "inconclusive");
+  assert.equal(partial.comparisons[0].features.find(f => f.id === "quiz-retry").candidate.missing, 3);
+});
+
+test("rate checks use the full denominator and never assume missing observations failed", async () => {
+  const good = await grade(7), bad = await grade(8, { wrongScore: true });
+  const cohort = Array.from({ length: 11 }, (_, i) => ({ ...(i === 0 ? bad : good), runId: identity(i + 10).runId }));
+  assert.equal(compare(cohort).interactions, "stable", "1 of 11 is below 10 percentage points");
+  assert.equal(compare(cohort.slice(0, 10)).interactions, "regression", "1 of 10 is material");
+  delete cohort[1].featureResults;
+  assert.equal(compare(cohort).interactions, "inconclusive");
+  assert.equal(compare(cohort.slice(0, 10)).interactions, "regression", "the drop holds even if the missing score passed");
+});
+
+test("never pool different scenarios, approval settings or providers, or double-count a run", async () => {
+  const rows = await candidates({ delay: 30_000 });
+  for (const edit of [{ project: "dog" }, { scenarioDigest: sha("changed") }, { provider: "another" }, { projectApproval: false }]) {
+    const result = compareHarnessRuns(baseline, rows.map(row => ({ ...row, ...edit })));
+    assert.equal(result.status, "inconclusive");
+    assert.equal(result.comparisons.length, 2);
+  }
+  const separate = rows.map((row, i) => ({ ...row, runId: identity(i + 7).runId, provider: "another" }));
+  assert.equal(compareHarnessRuns(baseline, [...rows, ...separate]).status, "regression");
+  assert.throws(() => compareHarnessRuns(baseline, baseline), /DUPLICATE_RUN/u);
+  assert.throws(() => compare([...rows, rows[0]]), /DUPLICATE_RUN/u);
+  for (const edit of [{ messages: 2 }, { permissionMs: -1 }, { runId: "" }, { scenarioDigest: "" },
+    { featureResults: [{ id: "score", status: "unknown" }] }, { featureResults: [...rows[0].featureResults, ...rows[0].featureResults] }]) {
+    assert.throws(() => compare([{ ...rows[0], ...edit }]), /INVALID_/u);
+  }
+});
+
+test("older project IDs retain their original identity when playing a known scenario", async () => {
+  const score = await grade(10, { project: "arithmetic" });
+  assert.equal(score.project, "arithmetic");
+  assert.equal(score.interactions, "passed");
+  assert.equal(score.outcome, "delivery-verified");
+});
+
+test("repair rates count unique guided attempts and show missing coverage", async () => {
+  const rows = await candidates();
+  rows[0].repairs = { status: "measured", attempts: 1, corrected: 1, failed: 0, intervened: 0, unknown: 0 };
+  rows[1].repairs = { status: "partial", attempts: 3, corrected: 0, failed: 1, intervened: 1, unknown: 1 };
+  const report = compare(rows).repairs;
+  assert.equal(report.baseline.rate, null);
+  assert.deepEqual(report.candidate, { observedRuns: 2, unobservedRuns: 1, attempts: 4, corrected: 1,
+    failed: 1, intervened: 1, unknown: 1, rate: .25 });
+  rows[0].repairs.attempts = 0;
+  assert.throws(() => compare(rows), /INVALID_GRADE/u);
+});
+
+test("CLI reads individual reports or arrays and returns only safe diagnostics and grade fields", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "orchestra-regression-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const reference = join(directory, "baseline.json");
+  const before = join(directory, "other baseline.json");
+  const current = join(directory, "candidate.json");
+  const marker = "DO-NOT-LOG-private-contents";
+  const run = () => spawnSync(process.execPath, [join(import.meta.dirname, "../harness-regression.mjs"),
+    "--baseline", reference, "--baseline", before, "--candidate", current], { encoding: "utf8", windowsHide: true });
+  await writeFile(reference, JSON.stringify(baseline[0]));
+  await writeFile(before, JSON.stringify(baseline.slice(1)));
+  const rows = await candidates();
+  for (const [reports, code, status] of [[rows, 0, "stable"], [await candidates({ wrongScore: true }), 1, "regression"],
+    [rows.slice(0, 1), 2, "inconclusive"]]) {
+    await writeFile(current, JSON.stringify(reports.map(row => ({ ...row, notes: marker }))));
+    const result = run();
+    assert.equal(result.status, code);
+    assert.equal(JSON.parse(result.stdout).status, status);
+    assert.equal(result.stdout.includes(marker), false);
+    assert.equal(result.stderr, "");
+  }
+  await writeFile(current, marker);
+  const invalid = run();
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stdout, "");
+  assert.equal(JSON.parse(invalid.stderr).status, "invalid");
+  assert.equal(invalid.stderr.includes(marker) || invalid.stderr.includes(directory), false);
+});

@@ -1,6 +1,8 @@
 /** Replay local static deliveries in a disposable Chromium context. All resources come from
  * already digest-checked report bytes. No agent-provided program runs on the worker's Node side. */
 import { extname } from "node:path";
+import { probeFlow } from "./playtest-flows.mjs";
+import { probeScene } from "./playtest-scenes.mjs";
 
 const ORIGIN = "https://orchestra-check.invalid";
 const types = new Map(Object.entries({
@@ -94,10 +96,10 @@ async function sampleFrame(png) {
 }
 
 /** Require a state change that was absent during the idle sample. Ignore clicking through an overlay. */
-async function trial(browser, files, entry, width, analysis) {
+async function trial(browser, files, entry, width, analysis, scenario) {
   const context=await browser.newContext({viewport:{width,height:width===390?844:760},hasTouch:width===390,
     permissions:[],serviceWorkers:"block",acceptDownloads:false,offline:true,deviceScaleFactor:1});
-  const missing=new Set();
+  const missing=new Set(), models=new Set();
   let external=false, error=false, count=0, bytes=0;
   try {
     await context.routeWebSocket("**/*",socket=>socket.close());
@@ -107,12 +109,14 @@ async function trial(browser, files, entry, width, analysis) {
       if(url.origin!==ORIGIN || request.method()!=="GET"){external=true;return route.abort();}
       let path;
       try {path=decodeURIComponent(url.pathname.slice(1));} catch {return route.abort();}
-      const file=files.get(path);
+      const file=path.startsWith("api/") && url.search ? undefined : files.get(path);
       if(!file || ++count>300 || (bytes+=file.byteLength)>96*1024*1024) {
         if(!url.pathname.endsWith("/favicon.ico")) missing.add(path);
         return route.abort();
       }
-      return route.fulfill({body:file,headers,contentType:types.get(extname(path).toLowerCase())});
+      if (/\.glb$/iu.test(path) && file.length >= 20 && file.readUInt32LE(0) === 0x46546c67 &&
+          file.readUInt32LE(4) === 2 && file.readUInt32LE(8) === file.length) models.add(path);
+      return route.fulfill({body:file,headers,contentType:types.get(extname(path).toLowerCase()) ?? "application/json"});
     });
     const page=await context.newPage();
     context.on("page",p=>void p.close().catch(()=>{}));
@@ -135,6 +139,12 @@ async function trial(browser, files, entry, width, analysis) {
     const measure=s=>JSON.stringify([s.text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+(?:\.\d+)?\s*(?:fps|ms|seconds?|secs?)\b/gi,"#"),s.flags]);
     const result=(status)=>({width,status:external?"external":missing.size?"missing":error?"error":status,
       issues,colors:b.colors,edges:b.edges,dominant:b.dominant});
+    if (scenario) {
+      const features = ["quiz", "dog"].includes(scenario)
+        ? await probeFlow(page, scenario, width)
+        : await probeScene(page, scenario, analysis, models);
+      return { ...result(features.every(feature => feature.status === "passed") ? "state" : "unconfirmed"), features };
+    }
     const controls=page.locator(selector);
     let clicked=false;
     for(const target of before.targets){
@@ -178,19 +188,20 @@ async function trial(browser, files, entry, width, analysis) {
 
 /** Only a static, in-memory set of known file types can be served. Do not take URLs, paths to disk or code to evaluate. */
 export async function playtest(browser,request) {
+  if(request.scenario !== undefined && !["quiz","dog","aquarium","koi"].includes(request.scenario))throw Error("INVALID_TRIAL");
   if(!Array.isArray(request.files)||request.files.length>64||!Array.isArray(request.widths)||
     !request.widths.length||request.widths.length>2||!request.widths.every(w=>[390,1040].includes(w)))throw Error("INVALID_TRIAL");
   const files=new Map();
   for(const [path,data] of request.files){
     if(typeof path!=="string" || path.length>1024 || typeof data!=="string" ||
         path.split("/").some(p=>!p||p==="."||p===".."||/[\\:\x00-\x1f]/u.test(p))||files.has(path))throw Error("INVALID_TRIAL");
-    if(types.has(extname(path).toLowerCase()))files.set(path,Buffer.from(data,"base64"));
+    if(types.has(extname(path).toLowerCase()) || /^api\/(questions|quiz|fish|turtles|pond|game|level)$/u.test(path))files.set(path,Buffer.from(data,"base64"));
   }
   if(!files.has(request.entry)||!/[.]html?$/i.test(request.entry))throw Error("INVALID_TRIAL");
   const analysis=await browser.newPage({offline:true,serviceWorkers:"block"});
   try {
     const observations=[];
-    for(const width of request.widths)observations.push(await trial(browser,files,request.entry,width,analysis));
+    for(const width of request.widths)observations.push(await trial(browser,files,request.entry,width,analysis,request.scenario));
     return observations;
   }finally{await analysis.close();}
 }

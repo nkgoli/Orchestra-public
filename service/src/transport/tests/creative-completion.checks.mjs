@@ -1,6 +1,8 @@
 /** Exercise the installed notification protocol against an isolated HTTP bridge and actual workspace digests. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { measureHarnessRepairs } from "../../../../scripts/harness-repairs.mjs";
+import { buildDiagnosticRecord } from "../../../dist/infrastructure/diagnostics/diagnostic-record.js";
 import { crc32, deflateSync } from "node:zlib";
 import { BrowserCheckEvidenceKeeper } from "../../../dist/infrastructure/runtime/browser-check-evidence.js";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -45,7 +47,7 @@ export async function verifyContract() {
     t.after(() => rm(root, { recursive: true, force: true }));
     await mkdir(join(root, "output"));
     const digest = bytes => createHash("sha256").update(bytes).digest("hex");
-    const tenantId = "tenant:local", projectId = "project:repair", taskId = "task:repair", attemptId = "attempt:repair";
+    const tenantId = "tenant:local", projectId = "bench-sample-01234567", taskId = "task:repair", attemptId = "attempt:repair";
     const agentId = "agent:owner", owner = { kind: "agent", id: agentId, agentAttemptId: attemptId };
     const authority = { tenantId, projectId, workspaceId: "workspace:repair", classification: ["internal"],
       aclSnapshotId: "acl:1", retentionPolicyId: "retention:1", actor: { kind: "agent", id: "agent:lead" },
@@ -75,24 +77,39 @@ export async function verifyContract() {
     const packet = { agentId, attemptId, executorId: "executor:fixture", task: { workItemId: taskId,
       workItemVersion: started.version, assignmentGeneration: started.assignmentGeneration, scope: { tenantId, projectId, journeyId: "journey:1" },
       outcomeRef: brief, executionContract } };
-    const deliveries = [], terminal = [], reasons = [];
+    const deliveries = [], terminal = [], reasons = [], observations = [], pending = new Map();
     const server = await buildHttpServer({
       authenticator: { authenticate: async () => ({ status: "authenticated", subject: { tenantId, subjectId: attemptId, method: "agentAttempt" } }) },
       requestIds: ids, correlationIds: ids,
       registerRoutes(instance) {
         registerAgentBridgeRoutes(instance, {
           executionTask: () => packet, workingSetSession: () => ({ packet, workspaceRoot: root }),
-          update: async (subject, update) => ({ kind: update.kind, attemptId: subject, eventRef: ids.nextId() }),
+          // Two HTTP callers share the original binding and the same pending submission.
+          deliverSubmission(subject, key, fingerprint, deliver) {
+            const token = JSON.stringify([subject, key, fingerprint]);
+            if (!pending.has(token)) pending.set(token, deliver());
+            return pending.get(token);
+          },
+          update: async (subject, update) => ({ kind: update.kind, workItemId: taskId, attemptId: subject, eventRef: ids.nextId() }),
         }, undefined, tasks, {
           prepareSubmission: async input => { deliveries.push(input); return { revision: "a".repeat(64) }; },
-        }, undefined, { snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths), digest });
+        }, undefined, { snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths), digest },
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, {
+          async record(event) {
+            observations.push(event);
+            if (observations.length === 1) throw new Error("fixture diagnostic unavailable");
+          },
+        });
       },
     });
     t.after(() => server.close());
     const notify = fields => deliverTerminalNotification("completion", { summary: "Sprite check", ...fields }, {
       base: "http://127.0.0.1", token: "fixture", previewEvidencePath: join(root, "unused.jsonl"),
       fetchImpl: async (url, options) => {
-        const { statusCode, body } = await server.inject({ method: "POST", url: url.pathname, headers: options.headers, payload: options.body });
+        const post = () => server.inject({ method: "POST", url: url.pathname, headers: options.headers, payload: options.body });
+        const [{ statusCode, body }, duplicate] = await Promise.all([post(), post()]);
+        assert.equal(duplicate.statusCode, statusCode);
+        assert.equal(duplicate.body, body);
         const receipt = acceptedTerminalReceipt(url.pathname, options.method, Buffer.from(options.body), statusCode, Buffer.from(body));
         if (receipt) terminal.push(receipt);
         return new Response(body, { status: statusCode });
@@ -141,7 +158,30 @@ export async function verifyContract() {
     const closed = await tasks.settleSubmission(packet);
     assert.equal(closed.lifecycle, "CLOSED");
     assert.deepEqual(closed.submissions.map(item => item.workReport.checks[1].outcome), ["failed", "passed"]);
+    assert.deepEqual(observations.map(entry => entry.code), [...reasons.map(() => "TASK_REPAIR_GUIDANCE_ISSUED"),
+      "TASK_OWNER_SUBMISSION_ACCEPTED"]);
+    assert.equal(new Set(observations.map(entry => entry.runId)).size, 1);
+    assert.equal(new Set(observations.map(entry => entry.operationId)).size, 4);
+    assert.ok(observations.every(entry => entry.projectId === projectId && entry.attemptId === attemptId &&
+      entry.workItemId === taskId && entry.counters.directed === 0));
+    const final = closed.submissions.at(-1).workReport;
+    assert.equal(observations.at(-1).operationId, "report:" + digest(JSON.stringify([taskId, attemptId,
+      final.files.map(file => file.referenceId), final.checks.map(check => check.referenceId)])));
+    assert.doesNotMatch(JSON.stringify(observations), /sprite|agent:owner|reference-bytes|output\/|creative-art|details|guidance/u);
     assert.ok(closed.submissions.every(item => item.workReport.taskId === taskId && item.workReport.attemptId === attemptId));
+    // Grade the records that would survive the simulated logging outage, using the real log schema.
+    const records = observations.slice(1).map((event, i) => {
+      const result = buildDiagnosticRecord({ ...event, component: "sidecar", diagnosticId: ids.nextId(),
+        observedAt: new Date(1000 + i).toISOString() });
+      assert.equal(result.ok, true);
+      return result.record;
+    });
+    const last = closed.submissions.at(-1);
+    const repairs = measureHarnessRepairs(records, { projectId, mode: "oneShot", openingMessages: 1,
+      receipts: [{ id: taskId, resolution: closed.resolutions.at(-1)?.code, report: last.workReport,
+        checkRefs: last.checkRefs, evidenceRefs: last.evidenceRefs }] });
+    assert.deepEqual(repairs, { status: "measured", guidance: 2, attempts: 1, corrected: 1,
+      failed: 0, intervened: 0, unknown: 0, rate: 1 });
   });
 
   await assertContractCase("FR-TOOL-004: creative checks return repair guidance before Output and only the corrected report ends the turn", async t => {

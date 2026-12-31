@@ -70,8 +70,39 @@ export interface PointablePageSnapshot extends PointableElementMap {
   readonly png: Uint8Array;
 }
 
+/** Fixed replay vocabulary. Project content cannot supply probe code or instructions. */
+export const BROWSER_FEATURES = {
+  "quiz": [
+    "quiz-feedback",
+    "quiz-score",
+    "quiz-retry"
+  ],
+  "dog": [
+    "dog-movement",
+    "dog-collect",
+    "dog-replay"
+  ],
+  "aquarium": [
+    "aquarium-swim",
+    "aquarium-turtle",
+    "aquarium-light"
+  ],
+  "koi": [
+    "koi-school",
+    "koi-feed",
+    "koi-approach"
+  ]
+} as const;
+export type BrowserScenario = keyof typeof BROWSER_FEATURES;
+export interface BrowserFeature {
+  readonly id: string;
+  readonly status: "passed" | "failed" | "unsupported" | "inconclusive";
+}
+
 /** Offline browser trials return measurements only. A missing or unsupported trial supplies no proof. */
 export interface BrowserTrialObservation {
+  readonly features?: readonly BrowserFeature[];
+  readonly serverDigest?: string;
   readonly width: number;
   readonly status: "state" | "pixels" | "missing" | "external" | "error" | "covered" | "untested" | "unconfirmed";
   readonly issues: readonly string[];
@@ -81,6 +112,7 @@ export interface BrowserTrialObservation {
 }
 
 export interface BrowserTrial {
+  readonly scenario?: BrowserScenario;
   readonly files: readonly (readonly [string, Uint8Array])[];
   readonly entry: string;
   readonly widths: readonly number[];

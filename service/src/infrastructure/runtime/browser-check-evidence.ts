@@ -1,8 +1,10 @@
 /** ADR-350: copy the screenshots that browser checks cite from a Task's workspace into the project's evidence store. */
-import type { BrowserTrialObservation, DesignScreenRendererPort, ProjectEvidenceStorePort } from "../../ports/index.js";
+import type { BrowserScenario, BrowserTrialObservation, DeliveryPreviewSupervisorPort,
+  DesignScreenRendererPort, ProjectEvidenceStorePort } from "../../ports/index.js";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { captureReplayReads, replayReads } from "./browser-preview-reads.js";
 import { comparePngRegion } from "./compare-png-region.js";
 import { readSelectedWorkspaceFile } from "./workspace-snapshot-evidence.js";
 
@@ -15,11 +17,13 @@ export class BrowserCheckEvidenceKeeper {
   constructor(private readonly store: Pick<ProjectEvidenceStorePort, "keep">, private readonly maxBytes: () => number,
     private readonly workingOutputRoot?: (projectId: string, attemptId: string) => Promise<string | undefined>,
     private readonly renderer?: Pick<DesignScreenRendererPort, "playtest">,
-    private readonly enabled?: (projectId: string) => Promise<boolean>) {}
+    private readonly enabled?: (projectId: string) => Promise<boolean>,
+    private readonly previews?: Pick<DeliveryPreviewSupervisorPort, "observe">) {}
 
-  /** Replay only the submitted static bundle. Never serve a directory, user's profile or private Preview URL. */
+  /** Replay verified submitted files, optionally with service-captured data. Never give the renderer a private URL. */
   async playtest(projectId: string, attemptId: string, root: string, entry: string, widths: readonly number[],
-    files: readonly { readonly path: string; readonly digest: string }[]): Promise<readonly BrowserTrialObservation[] | undefined> {
+    files: readonly { readonly path: string; readonly digest: string }[],
+    intent?: { readonly scenario: BrowserScenario; readonly taskId: string }): Promise<readonly BrowserTrialObservation[] | undefined> {
     if (!this.renderer?.playtest || !await this.enabled?.(projectId)) return;
     const output = entry.startsWith("output/");
     const location = output ? await this.workingOutputRoot?.(projectId, attemptId) : undefined;
@@ -39,7 +43,33 @@ export class BrowserCheckEvidenceKeeper {
       bundle.push([relative(path), bytes]);
     }
     if (!bundle.some(([path]) => path === relative(entry))) return;
-    return this.renderer.playtest({ entry: relative(entry), files: bundle, widths });
+    const requests = intent ? replayReads(intent.scenario, bundle) : [];
+    let snapshot;
+    if (requests.length && intent) {
+      const supervisor = this.previews;
+      if (!supervisor || !intent.taskId || !attemptId || bundle.length + requests.length > 64) return;
+      const observe = () => supervisor.observe(projectId, { workItemId: intent.taskId, attemptId });
+      const verified = new Map(bundle);
+      for (const { path, digest } of files) {
+        if (path.startsWith("output/") !== output) continue;
+        if (requests.some(route => route === relative(path).toLowerCase())) return;
+        // Server-only modules count toward the Preview's revision but never enter the browser bundle.
+        if (!/\.cjs$/iu.test(path) || /(?:^|\/)\./u.test(path)) continue;
+        const bytes = await readSelectedWorkspaceFile(root, path, remaining, location);
+        if (!bytes || "sha256:" + createHash("sha256").update(bytes).digest("hex") !== digest) return;
+        remaining -= bytes.length;
+        verified.set(relative(path), bytes);
+      }
+      snapshot = await captureReplayReads(projectId, observe, verified, requests, remaining);
+      if (!snapshot) return;
+      bundle.push(...snapshot.files);
+    }
+    const rows = await this.renderer.playtest({ entry: relative(entry), files: bundle, widths,
+      ...(intent && { scenario: intent.scenario }) });
+    if (!rows || rows.some(row => row.serverDigest !== undefined)) return;
+    if (!snapshot) return rows;
+    const { serverDigest, current } = snapshot;
+    return current() ? rows.map(row => ({ ...row, serverDigest })) : undefined;
   }
 
   /** Read only the two cited screenshot bytes, rechecking the Task snapshot digests before pixel comparison. */

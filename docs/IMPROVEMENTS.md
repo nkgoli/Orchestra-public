@@ -4,6 +4,17 @@ Start here when reviewing an improvement. The numbers stay fixed across developm
 
 Run `npm run improvements` to list the open checks and validate evidence links. Standard verification prints the same status. Open work is informational. Reopen a box when its supporting behavior regresses.
 
+## Pending improvements
+
+**8 of 12 priorities are complete in this checkout.** Four checks remain open. The table gives the recommended order of work. The numbers match the original list.
+
+| Priority | What works today | What remains |
+| --- | --- | --- |
+| [12. Automated regression laboratory](#12-automated-regression-laboratory) | Each benchmark reports individual feature results and counts verified repairs. Offline comparisons flag regressions across matching runs. | Collect new live repair outcomes with one initial brief per project. Report the denominator, interventions and unknowns. Earlier recordings lack the necessary events. |
+| [11. Hardware-aware execution](#11-hardware-aware-execution) | Orchestra checks available resources before starting heavy work. | Monitor memory, disk and GPU pressure while work runs. Test slowing down, releasing resources and switching to software rendering under simulated pressure. |
+| [9. Project-wide reliability dashboard](#9-project-wide-reliability-dashboard) | The dashboard summarizes loaded history. | Include archived Tasks and show recurring failures, recovery rates and time per completed feature across restarts and reversions. |
+| [8. Provider capability center](#8-provider-capability-center) | A command-line probe tests a selected model. | Show measured capabilities, failures and untested features in Settings. Allow retesting and mark results stale when the configuration changes. |
+
 ## 1. Runtime lifecycle management
 
 - [x] Retire owned idle runtimes after shutdown or verified controller loss. Preserve active work and honor live leases. [Retirement](../service/src/infrastructure/runtime/retire-stale-acp-runtime-hosts.ts) and [recovery tests](../service/src/infrastructure/runtime/tests/current-task-recovery.checks.mjs)
@@ -41,7 +52,7 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 - [x] Check the relevant region of before and after frames. Reject identical captures, stale screenshots and unrelated movement. [Verification](../service/src/application/visual-verification.ts) and [browser fixtures](../scripts/check-visual-probe.mjs)
 - [x] Inspect layout, hierarchy, contrast and scene detail. Ask for another look at measured Blender framing, lighting, materials and proportion problems, with room for intentional styling. [Scene checks](../service/src/transport/scene-receipts.ts) and [repair tests](../service/src/transport/tests/creative-completion.checks.mjs)
 - [x] Replay eligible submitted pages privately. Verify a response to a click or tap at the requested widths. Treat inconclusive or unsupported cases separately. [Browser worker](../integrations/acp/browser-runtime/launchers/playtest.mjs) and [evidence tests](../service/src/infrastructure/runtime/tests/browser-check-evidence.checks.mjs)
-- [ ] Bind each interaction to its intended result across multi-step flows, moving canvases and apps requiring a local server. Demonstrate failures for wrong scores, stationary subjects, broken replay and decorative motion that hides dead controls.
+- [x] Check three outcomes each for the quiz, collection game, aquarium and pond. Detect incorrect scores, stationary subjects, misleading motion, failed lighting and broken replay. [Interactive controls](../scripts/check-flow-probe.mjs) and [animated scenes](../scripts/check-scene-probe.mjs) cover both display sizes. [Local data tests](../service/src/infrastructure/runtime/tests/browser-check-evidence.checks.mjs) cover read-only snapshots of supported isolated Task Previews.
 
 ## 7. Living project knowledge
 
@@ -71,10 +82,11 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 ## 12. Automated regression laboratory
 
 - [x] Run isolated projects serially from one brief each and grade saved submissions independently. [Harness](../app/src-tauri/scripts/benchmark-harness.mjs) and [grader tests](../scripts/test/harness-evaluation.test.mjs)
-- [ ] Measure how often live owners follow repair guidance without intervention. Turn automatic browser observations and feature-level results into distinct, durable grades. Preserve unsupported, inconclusive and failed outcomes alongside successful runs.
-- [ ] Compare against repeatable baselines and flag material regressions in completion, wait time and interaction quality. Exercise the checks in continuous verification. Live provider use stays opt-in.
+- [x] Record separate grades for control responses and individual behaviors at desktop and phone widths. Distinguish passes, failures, unsupported cases and inconclusive evidence. [Grading](../scripts/harness-features.mjs) and [fixtures](../scripts/test/harness-features.test.mjs)
+- [ ] Measure how often live owners follow repair guidance without intervention. [Service receipts](../service/src/transport/tests/creative-completion.checks.mjs) and [repair grader tests](../scripts/test/harness-repairs.test.mjs) cover scripted corrections. A live rate needs new runs with recorded repair opportunities.
+- [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
 
-## Current development round
+## Latest merged improvements
 
 | Change | Priority | Evidence |
 | --- | --- | --- |
@@ -82,6 +94,8 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 | Prioritize longer chains by estimated duration | 4 | Two-slot simulation and live queue tests with historical and cold starts |
 | Refresh knowledge from current files | 7 | Prepared checkout, saved Output and decision supersession tests |
 | Select checks by verified inputs | 10 | Local, dependent and global edits compared against full runs |
+| Enable eligible approvals by default in fresh benchmark projects | 3 | [Grant and opt-out tests](../scripts/test/harness-evaluation.test.mjs) cover fresh projects and existing decisions. Desktop defaults are unchanged. |
+| Verify deliveries split between Git and saved Output | 12 | [Mixed delivery tests](../scripts/test/harness-evaluation.test.mjs) require the exact Task attempt and matching files. |
 
 ## Previous development round
 
