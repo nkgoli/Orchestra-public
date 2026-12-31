@@ -166,6 +166,38 @@ function modelSaveFailure(status = 409): ServiceRequestError {
 }
 
 it("UI-157/NFR-MNT-001: settings-provider-accounts scenario", async () => {
+  await assertUICase("UI-157: capability checks show stale evidence and require paid usage confirmation", async () => {
+    const base = codexChoices(4, ["gpt-6-astra"], "gpt-6-astra");
+    const runtime = { ...base.runtimes![0]!, runtimeVersion: "1.2.3" };
+    const projection = { ...base, runtimes: [runtime] };
+    const snapshot = { runtimeKind: "codex-cli", runtimeVersion: "1.2.3", version: 4, confirmationId: "consent",
+      models: [{ modelId: "gpt-6-astra", testable: true, measurement: { runtimeVersion: "1.2.1", stale: true,
+        checkedAt: "2026-01-01T00:00:00.000Z", report: { tools: "verified", editing: "unproven", resume: "untested",
+          vision: "untested", stoppedAt: "resume", reason: "sessionUnavailable", turnsRequested: 2 } } }] } as const;
+    const read = vi.fn().mockResolvedValue(snapshot);
+    const post = vi.fn().mockResolvedValue(snapshot);
+    const client = { ...modelClient(), load: vi.fn().mockResolvedValue(projection), providerCapabilities: read, testProviderCapabilities: post };
+    await renderModels(client);
+    expect(read).not.toHaveBeenCalled();
+    const panel = container.querySelector<HTMLDetailsElement>(".provider-capabilities")!;
+    await act(async () => { panel.open = true; panel.dispatchEvent(new Event("toggle")); });
+    expect(read).toHaveBeenCalledWith("codex-cli");
+    expect(panel.textContent).toContain("Stale results");
+    expect(panel.textContent).toContain("Runtime 1.2.1");
+    expect([...panel.querySelectorAll("dd")].map(node => node.textContent)).toEqual(["Verified", "Not verified", "Failed", "Untested"]);
+    expect(panel.textContent).toContain("session could not be restored");
+    const click = async (label: string) => act(async () => {
+      [...panel.querySelectorAll("button")].find(button => button.textContent === label)!.click();
+    });
+    await click("Retest model");
+    expect(panel.textContent).toContain("credits");
+    await click("Cancel");
+    expect(post).not.toHaveBeenCalled();
+    await click("Retest model");
+    await click("Run live check");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith({ runtimeKind: "codex-cli", modelId: "gpt-6-astra", confirmationId: "consent", acceptLiveUsage: true });
+  }, { before: [scenarioFixture0], after: [scenarioFixture1] });
   await assertUICase("UI-157: reopening Agents picks up the replaced Codex catalog without another provider probe", async () => {
     const original = codexChoices(8, [""]);
     const runtime = { ...original.runtimes![0]!, discoveryState: "checked" as const };

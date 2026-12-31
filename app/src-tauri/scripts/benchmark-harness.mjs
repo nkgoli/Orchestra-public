@@ -11,7 +11,7 @@ import { sealedWorkspaceReader, workspaceOmitsOutput } from "./benchmark-output.
 import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { replayAsset } from "../../../scripts/harness-features.mjs";
-import { createRepairTracker } from "../../../scripts/harness-repairs.mjs";
+import { createRepairTracker, summarizeRepairBatch } from "../../../scripts/harness-repairs.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -411,7 +411,7 @@ async function start(test, settings, autoApprove) {
   const projectApproval = await prepareBenchmarkApproval(request, id, autoApprove);
   out({ stage: "tool-approval", project: test.id, enabled: projectApproval });
   check(!interrupted, "INTERRUPTED");
-  const run = { test, id, projectApproval, start: Date.now(), posted: 1, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
+  const run = { test, id, projectApproval, start: Date.now(), posted: 0, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
   run.repairs = createRepairTracker(id);
   runs.set(test.id, run);
   await request(
@@ -426,6 +426,7 @@ async function start(test, settings, autoApprove) {
     },
     { timeout: 45000 },
   );
+  run.posted = 1;
   out({ stage: "brief", project: test.id, id, seconds: age() });
 }
 
@@ -535,6 +536,7 @@ async function observe(run) {
   if (!run.result) return;
   evidence.projectId = id;
   evidence.repairs = run.repairs.measure(evidence);
+  out({ stage: "repairs", project: test.id, ...evidence.repairs });
   evidence.designs = await collectNativeDesignEvidence(snapshots, async (name, revision) => {
     const path = "/projects/" + id + "/designs/" + name + "?revision=" + revision;
     return api.request(path).then((result) => result.design).catch(() => undefined);
@@ -663,6 +665,13 @@ async function main() {
   } finally {
     await close();
     out({ stage: "closed", stopped, seconds: age() });
+    // Keep coverage even when a later start or playthrough failed. A missing run cannot
+    // silently turn into a successful repair or disappear from the requested cohort.
+    if (root) {
+      const summary = { provider, ...summarizeRepairBatch(queue, runs) };
+      await writeFile(join(root, "repair-summary.json"), JSON.stringify(summary, null, 2), { flag: "wx" });
+      out({ stage: "repair-summary", ...summary });
+    }
     for (const run of runs.values()) if (run.evidence && run.files) await grade(run, payload);
   }
 }

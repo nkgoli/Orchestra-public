@@ -20,6 +20,7 @@ import { FactoryIcon } from "./FactoryWorkspaceShared.js";
 import { ChoiceChips } from "./SelectionSheet.js";
 import { ModelBenchmarkBadge, ModelBenchmarkNote } from "./ModelBenchmarkBadge.js";
 import { ModelMetricsButton } from "./ModelMetrics.js";
+import { ProviderCapabilities } from "./ProviderCapabilities.js";
 import { OpenRouterModelBrowser } from "./OpenRouterModelBrowser.js";
 import { apiAccountFailure, endpointHost, SettingsApiAccounts, SettingsLocalAgents } from "./SettingsLocalAgents.js";
 import { ApiAccountSteps, type ApiAccountProgress } from "./ApiAccountSteps.js";
@@ -501,6 +502,8 @@ function SettingsProviderAccountsView({
                       <AgentApiAccount runtime={provider as ProviderRuntime} client={client} busy={busyProfileId !== undefined}
                         onBusy={(busy) => setBusyProfileId(busy ? `sign-in:${provider.runtimeKind}:api` : undefined)} onChange={setProjection} />
                     )}
+                    {"models" in provider && <ProviderCapabilities runtime={provider as ProviderRuntime} client={client}
+                      version={projection.version} disabled={refreshing || busyProfileId !== undefined} />}
                     <details className="factory-settings__provider-connection">
                     <summary>Connection details</summary>
                     {provider.runtimeKind === "ollama-local" && <p>OpenCode via ACP</p>}

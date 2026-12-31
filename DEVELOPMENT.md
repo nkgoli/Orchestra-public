@@ -111,6 +111,8 @@ On normal shutdown the service asks its idle runtimes to exit. After a crash, a 
 
 Each project writes a JSON report in its benchmark directory. `outcome` covers the delivery, `playtestProofs` counts pages with a service-observed response and `featureResults` records each behavior at 1040 and 390 CSS pixels. The offline grader uses the exact submitted revision after shutdown. When Git omits `output/`, it checks the same Task attempt's sealed Output and file digests. Ambiguous builds or unreadable files leave the interaction result inconclusive. A failed interaction fails the live command even when delivery verification passed. An unsupported or incomplete playthrough counts as pending.
 
+The runner prints a repair result for each project when observation ends. At shutdown, `repair-summary.json` gives the totals across all requested projects. Its coverage list distinguishes acknowledged briefs, unconfirmed sends and projects that never started. Only acknowledged briefs count toward `started`. Missing observations stay separate from repair attempts. Use the individual project reports for `benchmark:compare`.
+
 The `repairs` field counts unique Task attempts that received correction guidance. Multiple rejections of the same attempt count once. A correction requires the same owner and attempt, a matching accepted report, passing required checks and successful resolution. The rate divides confirmed corrections by all guided attempts. Reports show failures, interventions and unknown results separately. No recorded opportunity or no known outcome leaves the rate null. Older reports cannot establish the rate. If log rotation leaves a gap between observations, `coverageLost` is true and the rate stays null.
 
 ### Compare saved benchmark results

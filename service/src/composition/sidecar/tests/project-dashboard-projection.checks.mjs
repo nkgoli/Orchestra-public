@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseProjectReliability } from "@orchestra/schemas/wire/project-reliability";
+import { CANDIDATE_MERGE_AGGREGATE_TYPE, CANDIDATE_MERGE_EVENT_SCHEMA, PROJECT_CHECK_RUN_AGGREGATE_TYPE,
+  PROJECT_CHECK_RUN_EVENT_SCHEMA, REQUEST_UNDO_AGGREGATE_TYPE, REQUEST_UNDO_EVENT_SCHEMA } from "../../../../dist/application/index.js";
+import { createReliabilityReader, projectReliability, reliabilityLedger } from "../../../../dist/composition/sidecar/project-reliability.js";
 import { createWorkItem } from "../../../../dist/domain/index.js";
 import { SqliteEventStore } from "../../../../dist/infrastructure/index.js";
 import { startSidecar } from "../../../../dist/composition/sidecar/runtime.js";
@@ -47,6 +51,147 @@ export async function verifyContract() {
       const schema = "orchestra.work-item.transitioned.v1";
       await append("workItem", state.id, schema, { type: schema, action: "create", previousVersion: 0, state });
       assert.equal((await card()).openWorkItemCount, 1);
+    } finally {
+      store?.close();
+      await runtime?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  await assertContractCase("Reliability includes archived changes, repeated attempts and later undo without chat or checkout reads", async () => {
+    const projectId = "proj", tenantId = "local";
+    const at = minutes => new Date(Date.UTC(2026, 1, 1, 8, minutes)).toISOString();
+    const ledger = [];
+    function append(type, id, schema, payload, minute = 0) {
+      ledger.push({ tenantId, aggregate: { type, id, sequence: 1 }, schema, recordedAt: at(minute), payload,
+        actor: { id: "owner", agentAttemptId: "attempt" }, projectFeed: { projectId, position: String(ledger.length + 1) } });
+    }
+    append("project_workspace", projectId, "orchestra.projectWorkspace.bound.v1", {
+      summary: { projectId, repositoryId: "repo", repositoryGeneration: 1 },
+    });
+    const task = (id, candidateId, start = 0, end = 10) => ({ state: { id, key: id, titleRef: "title:" + id, tenantId, projectId,
+      kind: "implementation", lifecycle: "CLOSED", assignments: [{ assignedAt: at(start) }, { assignedAt: at(start + 1) }],
+      resolutions: [{ code: "COMPLETED", resolvedAt: at(end) }],
+      submissions: candidateId ? [{ artifactRefs: ["artifact:git-candidate:" + candidateId] }] : [] } });
+    const request = { requestId: "request", title: "One feature" };
+    const a = { ...task("a", "first"), request }, b = { ...task("b", undefined, 3, 16), request };
+    const c = task("c", "second");
+    const d = task("d");
+    d.state.assignments = [];
+    const other = task("other", "first");
+    other.state.projectId = "different";
+    const commitSha = "a".repeat(40);
+    function seal(candidateId, workItemId) {
+      append("project_git_candidate", candidateId, "orchestra.projectGit.candidateSealed.v1", { candidate: {
+        projectId, candidateId, workItemId, commitSha, repositoryId: "repo", repositoryGeneration: 1,
+        agentId: "owner", attemptId: "attempt", sealedAt: at(1), git: { operation: "work" },
+      } });
+    }
+    const check = (candidateId, minute, passed) => append(PROJECT_CHECK_RUN_AGGREGATE_TYPE, candidateId,
+      PROJECT_CHECK_RUN_EVENT_SCHEMA, { snapshot: { projectId, candidateId, phase: "completed", passed,
+        checks: [{ name: "unreported private label", status: passed ? "passed" : "failed" }] } }, minute);
+    const merge = (candidateId, minute, phase) => append(CANDIDATE_MERGE_AGGREGATE_TYPE, candidateId,
+      CANDIDATE_MERGE_EVENT_SCHEMA, { snapshot: { operation: { projectId, candidateId, commitSha },
+        phase, reasonCode: "PROJECT_GIT_MERGE_CONFLICT" } }, minute);
+    seal("first", "a"); seal("second", "c");
+    // The same candidate retries more than one page of attempts. Only its last result is in the snapshot.
+    for (let i = 0; i < 262; i++) check("first", 2, false);
+    merge("first", 3, "blocked");
+    check("second", 4, false);
+    check("first", 5, true);
+    merge("first", 8, "completed");
+    const store = { async readProjectFeed({ aggregateType, after, limit }) {
+      assert.ok([PROJECT_CHECK_RUN_AGGREGATE_TYPE, CANDIDATE_MERGE_AGGREGATE_TYPE].includes(aggregateType));
+      const events = ledger.filter(e => e.aggregate.type === aggregateType && +e.projectFeed.position > +after).slice(0, limit);
+      return { events, nextAfter: events.at(-1)?.projectFeed.position };
+    } };
+    const heads = () => ({ nextAfter: String(ledger.length), events: [...new Map(ledger.map(e => [
+      e.aggregate.type + e.aggregate.id, e,
+    ])).values()] });
+    const snapshot = heads();
+    check("first", 20, false); // A later change cannot leak through the frozen cursor.
+    const before = await reliabilityLedger(store, tenantId, projectId, snapshot);
+    ledger.pop();
+    const read = (facts, offset = 0, extra = []) =>
+      projectReliability(tenantId, projectId, [a, b, c, d, other, ...extra], facts, at(50))(offset);
+    const result = parseProjectReliability(read(before), projectId, 0);
+    assert.deepEqual(result.causes, { checks: 2, conflict: 1, timeout: 0, blocked: 0 });
+    assert.equal(result.tasks, 4);
+    assert.equal(result.affected, 2);
+    assert.equal(result.recovered, 1);
+    assert.equal(result.completed, 2);
+    assert.deepEqual(result.features[0], { title: request.title, tasks: 2, completedAt: at(16), elapsedMs: 960000 });
+    assert.equal(result.features[1].elapsedMs, null);
+    assert.deepEqual(result.weeks.map(week => week.features), [0, 0, 0, 2]);
+    assert.equal(result.weeks[3].medianMs, 960000);
+    assert.equal(JSON.stringify(result).includes("unreported"), false);
+    assert.throws(() => parseProjectReliability(result, "different", 0));
+    assert.throws(() => parseProjectReliability({ ...result, recovered: 5 }, projectId, 0));
+    const old = Array.from({ length: 620 }, (_, i) => task("archived" + i, undefined, -50000, -49999));
+    const page = parseProjectReliability(read(before, 620, old), projectId, 620);
+    assert.equal(page.tasks, 624);
+    assert.equal(page.features.length, 2);
+    assert.deepEqual(page.weeks, result.weeks);
+    let folds = 0;
+    const cached = createReliabilityReader(store, tenantId, () => { folds++; return [a, b, c, d, ...old]; });
+    const [one, two] = await Promise.all([0, 10].map(offset => cached(projectId, heads(), at(50), offset)));
+    assert.equal(folds, 1);
+    assert.equal(one.offset, 0);
+    assert.equal(two.offset, 10);
+    assert.equal(one.recovered, 1);
+    assert.equal(read(before, 0, [task("unsealed", "missing")]).completed, 2);
+    append(REQUEST_UNDO_AGGREGATE_TYPE, "undo", REQUEST_UNDO_EVENT_SCHEMA, { snapshot: { phase: "completed",
+      commitSha, operation: { projectId, candidates: [{ candidateId: "first" }] } } }, 22);
+    const undone = read(await reliabilityLedger(store, tenantId, projectId, heads()));
+    assert.equal((await cached(projectId, heads(), at(50), 0)).recovered, 0);
+    assert.equal(folds, 2);
+    assert.equal(undone.affected, 2);
+    assert.equal(undone.recovered, 0);
+    assert.equal(undone.reverted, 1);
+    assert.equal(undone.completed, 1);
+    assert.equal(undone.weeks[3].medianMs, null);
+  });
+
+  await assertContractCase("Reliability reads archived Task state after restart under the local registered project only", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-reliability-"));
+    let runtime, store;
+    try {
+      const projectId = "welcome";
+      runtime = await startSidecar({ dataRoot: root });
+      const request = (id, query = "") => fetch("http://127.0.0.1:" + runtime.port + "/projects/" + id + "/reliability" + query,
+        { headers: { "x-orchestra-session": runtime.sessionToken } });
+      assert.equal((await request("missing")).status, 404);
+      assert.equal((await request(projectId, "?offset=-1")).status, 400);
+      assert.equal((await request(projectId, "?query=all")).status, 400);
+      const read = async () => {
+        const response = await request(projectId);
+        assert.equal(response.status, 200);
+        return parseProjectReliability(await response.json(), projectId, 0);
+      };
+      const empty = await read();
+      assert.equal(empty.affected, 0);
+      store = new SqliteEventStore({ dbPath: join(root, "orchestra.db") });
+      const schema = "orchestra.work-item.transitioned.v1";
+      const state = createWorkItem({ id: "archived", key: "TASK-1", tenantId: "local", workspaceId: "workspace", projectId,
+        titleRef: "title:Archived result", descriptionRef: "description:Private text", kind: "implementation", priority: "P1",
+        readyPolicyVersionId: "ready", donePolicyVersionId: "done", classification: ["internal"],
+        aclSnapshotId: "acl", retentionPolicyId: "retention", originRef: "fixture" }).state;
+      const closed = { ...state, lifecycle: "CLOSED", assignments: [{ assignedAt: "2026-01-01T00:00:00.000Z" }],
+        resolutions: [{ code: "COMPLETED", resolvedAt: "2026-01-02T00:00:00.000Z" }] };
+      const event = { id: "event:archived", schema, tenantId: "local", projectId,
+        aggregateType: "workItem", aggregateId: state.id, occurredAt: "2026-01-02T00:00:00.000Z",
+        actor: { kind: "service", id: "fixture" }, correlationId: "reliability", classification: ["internal"],
+        payload: { type: schema, action: "close", previousVersion: 0, state: closed } };
+      assert.equal((await store.append({ event, expectedVersion: 0, idempotencyKey: event.id, idempotencyFingerprint: event.id })).status, "appended");
+      store.close();
+      store = undefined;
+      const first = await read();
+      assert.equal(first.tasks, empty.tasks + 1);
+      assert.equal(first.features[0].elapsedMs, 86400000);
+      assert.equal(JSON.stringify(first).includes("Private text"), false);
+      await runtime.close();
+      runtime = await startSidecar({ dataRoot: root });
+      assert.deepEqual((await read()).features, first.features);
     } finally {
       store?.close();
       await runtime?.close();

@@ -22,6 +22,14 @@ export class TaskUsageClient implements TaskUsageClientPort, ProjectBudgetClient
     this.#fetch = fetchImplementation;
   }
 
+  /** Read one page of complete project history without retrieving Task bodies or Git files. */
+  async loadReliability(projectId: string, offset: number, signal?: AbortSignal) {
+    if (!IDENTIFIER.test(projectId) || !Number.isSafeInteger(offset) || offset < 0) throw new Error("PROJECT_RELIABILITY_INVALID");
+    const { parseProjectReliability } = await import("@orchestra/schemas/wire/project-reliability");
+    const path = "/projects/" + encodeURIComponent(projectId) + "/reliability?offset=" + offset;
+    return parseProjectReliability(await this.#request("GET", path, undefined, signal), projectId, offset);
+  }
+
   async loadExecution(projectId: string, taskId: string, signal?: AbortSignal) {
     const { parseTaskExecution } = await import("@orchestra/schemas/wire/task-execution");
     return parseTaskExecution(await this.#request("GET", taskPath(projectId, taskId, "execution"), undefined, signal), projectId, taskId);

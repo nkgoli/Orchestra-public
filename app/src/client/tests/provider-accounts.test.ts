@@ -59,6 +59,23 @@ const projection = {
 };
 
 it("UI-157/NFR-MNT-001: provider-accounts scenario", async () => {
+  await assertUICase("UI-157: the live action is a separate authenticated request, never a retry or a read", async () => {
+    const snapshot = { runtimeKind: "codex-cli", runtimeVersion: "1.2.3", version: 1,
+      confirmationId: "one-time", models: [{ modelId: "fixture", testable: true }] };
+    const fetchPort = vi.fn(async (_url: URL | RequestInfo, _options?: RequestInit) => Response.json(snapshot));
+    const client = new ProviderAccountClient(bootstrap, fetchPort);
+    expect(await client.providerCapabilities("codex-cli")).toEqual(snapshot);
+    expect(fetchPort.mock.calls[0]![1]?.method).toBe("GET");
+    expect(fetchPort.mock.calls[0]![1]?.body).toBeUndefined();
+    const command = { runtimeKind: "codex-cli", modelId: "fixture", confirmationId: "one-time", acceptLiveUsage: true } as const;
+    fetchPort.mockRejectedValueOnce(new Error("connection lost"));
+    await expect(client.testProviderCapabilities(command)).rejects.toThrow("connection lost");
+    expect(fetchPort).toHaveBeenCalledTimes(2);
+    expect(fetchPort.mock.calls[1]![1]?.method).toBe("POST");
+    expect(new Headers(fetchPort.mock.calls[1]![1]?.headers).get("X-Orchestra-Session")).toBe(bootstrap.sessionAuthorization);
+    expect(JSON.parse(String(fetchPort.mock.calls[1]![1]?.body))).toEqual(command);
+    await expect(client.providerCapabilities("muse-code-cli")).rejects.toThrow("INVALID_PROVIDER_MEASUREMENT");
+  }, { before: [], after: [] });
   await assertUICase("P10MODELPREFERENCES-01/UI-157: model controls cross the authenticated projection intact", async () => {
     const controls = { reasoningEfforts: ["none", "ultra"], defaultReasoningEffort: "ultra", speeds: ["standard", "fast"] };
     const body = { ...projection, runtimes: [{ ...projection.runtimes[0]!, models: [{ ...projection.runtimes[0]!.models[0]!, controls }] }] };

@@ -126,6 +126,16 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     const items = [item, { ...item, id: "t2", key: "T2", title: "Verify" }];
     const props = { connection: { serviceBaseUrl: "http://127.0.0.1:1", sessionAuthorization: "fixture" },
       projection: { loadedProjectId: "p1", workHierarchy: { items } } } as unknown as OverviewProps;
+    const history = vi.spyOn(TaskUsageClient.prototype, "loadReliability").mockImplementation(async (projectId, offset) => ({
+      projectId, offset, tasks: 650, completed: 11, affected: 12, recovered: 9, reverted: 1,
+      causes: { checks: 8, timeout: 3, conflict: 2, blocked: 1 },
+      weeks: [1, 3, 2, 5].map((features, n) => ({ features, start: new Date(Date.UTC(2026, 8, n * 7 + 1)).toISOString(),
+        medianMs: [3600000, 2500000, 1250000, 980000][n]! })),
+      features: Array.from({ length: offset ? 1 : 10 }, (_, n) => ({
+        title: offset ? "Early delivery" : "Feature " + (11 - n), completedAt: "2026-09-22T10:00:00.000Z",
+        tasks: 2, elapsedMs: n ? null : 3600000,
+      })),
+    }));
     const usage = vi.spyOn(TaskUsageClient.prototype, "loadTask").mockImplementation(async (_project, id) =>
       ({ taskId: id, projectId: id === "t1" ? "p1" : "different", totals: { weightedTokens: 234, measurements: 1,
         inputTokens: 110, outputTokens: 124, cacheReadTokens: 0, cacheWriteTokens: 0 }, attempts: [] }) as never);
@@ -138,6 +148,14 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
     try {
       await act(async () => { root.render(<ReliabilityDashboard {...props} />); });
       expect(container.textContent).toContain("234");
+      expect(container.textContent).toContain("650");
+      expect(container.textContent).toContain("9 of 12 Tasks recovered");
+      expect(container.textContent).toContain("75%");
+      expect(container.querySelectorAll(".reliability-trend li")).toHaveLength(4);
+      expect(container.querySelectorAll(".reliability-deliveries li")).toHaveLength(10);
+      await act(async () => button("Older features").click());
+      expect(history.mock.calls.map(call => call[1])).toEqual([0, 10]);
+      expect(container.textContent).toContain("Early delivery");
       expect(container.textContent).toContain("Some measurements could not be loaded");
       expect(details.mock.calls.map(call => call[1])).toEqual(["t1"]);
       const select = container.querySelector("select")!;
@@ -167,7 +185,11 @@ it("UI-157/NFR-MNT-001: project-journey scenario", async () => {
       await reload({ firstActivityMs: 0, firstActivityTurns: 1 });
       expect(container.textContent).not.toContain("Longest measured wait");
       expect(container.textContent).not.toContain("stopped responding");
-    } finally { usage.mockRestore(); timing.mockRestore(); details.mockRestore(); }
+      history.mockRejectedValueOnce(new Error("history unavailable"));
+      await reload({ providerWaitMs: 2000 });
+      expect(container.textContent).toContain("Project history is unavailable");
+      expect(container.textContent).toContain("Longest measured wait · Provider · 2 s");
+    } finally { history.mockRestore(); usage.mockRestore(); timing.mockRestore(); details.mockRestore(); }
   }, { before: [scenarioFixture0], after: [scenarioFixture1] });
 
   await assertUICase("UI-157: only an explicit action copies a saved verification skill into a new project", async () => {

@@ -97,7 +97,15 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
   const scoped = events.filter((event) => event.tenantId === options.tenantId && event.projectFeed?.projectId === options.projectId);
   const sealed = sealedCandidates(scoped, options.projectId);
   if (sealed === undefined) return [];
-  const { binding, candidates } = sealed;
+  const { candidates } = sealed;
+  const { statuses, attempted } = publicationStatuses(scoped, options, sealed);
+  return changeCards(scoped, options, candidates, statuses, attempted);
+}
+
+/** Reuse the same binding and publication fences for the dashboard, independent of the loaded chat window. */
+function publicationStatuses(scoped: readonly CommittedDomainEvent[], options: { readonly projectId: string },
+  { binding, candidates }: NonNullable<ReturnType<typeof sealedCandidates>>,
+  onBlock?: (id: string, at: string, conflict: boolean) => void) {
   const intents = new Map(scoped.filter((event) => event.schema === "orchestra.projectGit.publication.v1" &&
     event.aggregate.type === "project_git_publication" && event.aggregate.sequence === 1 && event.payload["phase"] === "intent")
     .map((event) => [event.aggregate.id, event]));
@@ -127,6 +135,7 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
       // Once a candidate is factually integrated a later failed integration
       // cannot undo that fact. Only the Manager can choose a new operation.
       if (receipt.status === "conflict" && statuses.get(source.candidateId)?.status === "integrated") continue;
+      if (receipt.status === "conflict") onBlock?.(source.candidateId, event.recordedAt, true);
       statuses.set(source.candidateId, {
         status: receipt.status === "conflict" ? "blocked" : "integrated",
         statusRecordedAt: event.recordedAt, publicationCandidateId: candidate.candidateId,
@@ -153,11 +162,18 @@ export function projectGitChanges(events: readonly CommittedDomainEvent[], optio
     if (snapshot?.phase === "completed") {
       statuses.set(candidate.candidateId, { status: "integrated", statusRecordedAt: event.recordedAt, ...target });
     } else if (snapshot?.phase === "blocked") {
+      onBlock?.(candidate.candidateId, event.recordedAt, typeof snapshot.reasonCode === "string" && snapshot.reasonCode.includes("CONFLICT"));
       statuses.set(candidate.candidateId, { status: "blocked", statusRecordedAt: event.recordedAt, ...target,
         mergeReasonCode: typeof snapshot.reasonCode === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(snapshot.reasonCode)
           ? snapshot.reasonCode : "PROJECT_GIT_MERGE_INCOMPLETE" });
     } else if (statuses.get(candidate.candidateId)?.mergeReasonCode !== undefined) statuses.delete(candidate.candidateId);
   }
+  return { statuses, attempted };
+}
+
+function changeCards(scoped: readonly CommittedDomainEvent[], options: Parameters<typeof projectGitChanges>[1],
+  candidates: ReadonlyMap<string, ProjectGitCommitCandidate>, statuses: ReadonlyMap<string, PublicationStatus>,
+  attempted: ReadonlySet<string>): readonly ProjectGitChangeSummary[] {
   const undos = requestUndos(scoped, options.projectId, options.undoing ?? new Set());
   const taskUndoStates = taskUndos(scoped, options.projectId, options.undoingTasks ?? new Set());
   const reverted = revertedCandidates(scoped, options.projectId);
@@ -344,7 +360,8 @@ function checksHoldMerge(scoped: readonly CommittedDomainEvent[]): boolean {
 }
 
 /** ADR-344: each result's latest check run; a recorded run no process is running was interrupted. */
-function resultChecks(scoped: readonly CommittedDomainEvent[], projectId: string, checking: ReadonlySet<string>):
+function resultChecks(scoped: readonly CommittedDomainEvent[], projectId: string, checking: ReadonlySet<string>,
+  onFailure?: (id: string, at: string, timedOut: boolean) => void):
   ReadonlyMap<string, ProjectGitChangeChecks> {
   const runs = new Map<string, ProjectGitChangeChecks>();
   for (const event of scoped) {
@@ -362,9 +379,34 @@ function resultChecks(scoped: readonly CommittedDomainEvent[], projectId: string
     });
     const status = snapshot.phase === "completed" ? snapshot.passed === true ? "passed" as const : "failed" as const
       : checking.has(candidateId) ? "running" as const : "waiting" as const;
+    if (status === "failed") onFailure?.(candidateId, event.recordedAt, results.some(result => result.status === "timedOut"));
     if (snapshot.phase === "completed" || snapshot.phase === "running") runs.set(candidateId, { status, recordedAt: event.recordedAt, results });
   }
   return runs;
+}
+
+type Failure = { at: string; cause: import("@orchestra/schemas/wire/project-reliability").ReliabilityCause };
+
+/** Index sealed changes once. Unlike the chat cards this keeps prior attempts on the same candidate. */
+export function projectCandidateHistory(events: readonly CommittedDomainEvent[], tenantId: string, projectId: string) {
+  const scoped = events.filter(event => event.tenantId === tenantId && event.projectFeed?.projectId === projectId);
+  const sealed = sealedCandidates(scoped, projectId);
+  if (!sealed) return new Map<string, never>();
+  const failures = new Map<string, Failure[]>();
+  const add = (id: string, at: string, cause: Failure["cause"]) => {
+    const history = failures.get(id) ?? [];
+    history.push({ at, cause });
+    failures.set(id, history);
+  };
+  const { statuses } = publicationStatuses(scoped, { projectId }, sealed,
+    (id, at, conflict) => add(id, at, conflict ? "conflict" : "blocked"));
+  const checks = resultChecks(scoped, projectId, new Set(),
+    (id, at, timeout) => add(id, at, timeout ? "timeout" : "checks"));
+  const reverted = revertedCandidates(scoped, projectId);
+  return new Map([...sealed.candidates].map(([id, candidate]) => [id, {
+    workItemId: candidate.workItemId, status: statuses.get(id), checks: checks.get(id),
+    failures: failures.get(id) ?? [], reverted: reverted.has(id),
+  }] as const));
 }
 
 const CHECK_NAME = /^[^\u0000-\u001f\u007f]{1,60}$/u;

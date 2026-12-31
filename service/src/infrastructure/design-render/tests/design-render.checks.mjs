@@ -15,6 +15,7 @@ import { isPngImage } from "../../../../dist/ports/index.js";
 import { parseProjectDesignDocument } from "../../../../dist/domain/index.js";
 import { FakeDesignViewGrants, FakeProjectDesignFactory, FakeProjectDesignImageStore, fakeDesignScreenPng } from "../../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
+import { renderingOptions } from "../../../../../integrations/acp/browser-runtime/launchers/design-render.mjs";
 
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; "
   + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -267,6 +268,24 @@ export async function verifyContract() {
   }
   const shots = [{ screenId: "title", width: 1280 }, { screenId: "hud", width: 1280 }, { screenId: "menu", width: 390 }];
   const base64 = (bytes) => Buffer.from(bytes).toString("base64");
+
+  await assertContractCase("GPU pressure changes only the next renderer launch, keeping older worker arguments and trial isolation", async () => {
+    let software = false;
+    const { renderer, spawned } = rendererFixture(worker => {
+      software = !software;
+      worker.answer([]);
+    }, { softwareRendering: () => software });
+    const draw = () => renderer.render({ view, shots: shots.slice(0, 1), timeoutMs: 5_000, maxBytes: 1_024 });
+    await Promise.all([draw(), draw(), draw()]);
+    const flags = spawned.map(({ options }) => renderingOptions(false, options.env).args);
+    assert.deepEqual(flags.map(args => args.includes("--disable-gpu")), [false, true, false]);
+    assert.equal(flags[1].includes("--use-angle=swiftshader"), true);
+    assert.deepEqual(spawned[0].args, spawned[1].args, "an older worker must still recognize the CLI");
+    const trial = renderingOptions(true, {});
+    assert.equal(trial.chromiumSandbox, true);
+    assert.equal(trial.args.includes("--host-resolver-rules=MAP * ~NOTFOUND"), true);
+    assert.equal(trial.args.includes("--disable-gpu"), true);
+  });
 
   await assertContractCase("ADR-366 decision 3: the worker runs on the agent Node runtime with a scrubbed environment, and only wanted PNGs within bounds are kept", async () => {
     const oversized = new Uint8Array([...fakeDesignScreenPng("menu", 390), ...new Uint8Array(80)]);

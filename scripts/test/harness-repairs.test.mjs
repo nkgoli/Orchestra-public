@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { createRepairTracker, measureHarnessRepairs } from "../harness-repairs.mjs";
+import { createRepairTracker, measureHarnessRepairs, summarizeRepairBatch, summarizeRepairRuns } from "../harness-repairs.mjs";
 
 const hash = data => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const projectId = "bench-pond-1234abcd";
@@ -27,6 +27,39 @@ function example(n) {
 
 const grade = (records, receipts = [], overrides = {}) => measureHarnessRepairs(records, {
   projectId, project: "pond", mode: "oneShot", openingMessages: 1, receipts, ...overrides,
+});
+
+test("a batch reports completed, unobserved and missing runs separately from actual repair attempts", () => {
+  const { first, done, row } = example(1);
+  const summary = summarizeRepairRuns([
+    grade([first, done], [row]), grade([done], [row]), grade([first], []), grade([], []), undefined,
+  ]);
+  assert.deepEqual(summary, { observedRuns: 3, unobservedRuns: 2, attempts: 2,
+    corrected: 1, failed: 0, intervened: 0, unknown: 1, rate: 0.5 });
+  assert.equal(summarizeRepairRuns([grade([done], [row])]).rate, null);
+  assert.equal(summarizeRepairRuns([grade([first], []), undefined]).rate, null);
+});
+
+test("a lost brief acknowledgement or coverage gap cannot give credit for starting or repairing a project", () => {
+  const queue = ["a", "b", "c", "d"].map(id => ({ id, brief: "private brief" }));
+  const { first, done, row } = example(1);
+  const runs = new Map([
+    ["a", { id: "private id", posted: 1, evidence: { repairs: grade([first, done], [row]) } }],
+    ["b", { posted: 1, evidence: { repairs: { ...grade([], []), coverageLost: true } } }],
+    ["c", { posted: 0 }],
+  ]);
+  assert.deepEqual(summarizeRepairBatch(queue, runs), {
+    requested: 4, started: 2, observedRuns: 1, unobservedRuns: 3,
+    attempts: 1, corrected: 1, failed: 0, intervened: 0, unknown: 0, rate: 1,
+    coverage: [
+      { project: "a", brief: "acknowledged", status: "measured" },
+      { project: "b", brief: "acknowledged", status: "unobserved", coverageLost: true },
+      { project: "c", brief: "unconfirmed", status: "unobserved" },
+      { project: "d", brief: "not-started", status: "unobserved" },
+    ],
+  });
+  assert.equal(summarizeRepairBatch(queue, new Map()).rate, null);
+  assert.throws(() => summarizeRepairRuns([{ ...grade([first], []), status: "measured" }]), /INVALID_GRADE/u);
 });
 
 test("rolling logs preserve prior repair evidence and never silently bridge a coverage gap", () => {

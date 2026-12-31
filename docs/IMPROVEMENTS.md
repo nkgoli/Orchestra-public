@@ -6,14 +6,11 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## Pending improvements
 
-**8 of 12 priorities are complete in this checkout.** Four checks remain open. The table gives the recommended order of work. The numbers match the original list.
+**11 of 12 priorities are complete in this checkout.** The remaining check needs a fresh live benchmark. The numbers match the original list.
 
 | Priority | What works today | What remains |
 | --- | --- | --- |
-| [12. Automated regression laboratory](#12-automated-regression-laboratory) | Each benchmark reports individual feature results and counts verified repairs. Offline comparisons flag regressions across matching runs. | Collect new live repair outcomes with one initial brief per project. Report the denominator, interventions and unknowns. Earlier recordings lack the necessary events. |
-| [11. Hardware-aware execution](#11-hardware-aware-execution) | Orchestra checks available resources before starting heavy work. | Monitor memory, disk and GPU pressure while work runs. Test slowing down, releasing resources and switching to software rendering under simulated pressure. |
-| [9. Project-wide reliability dashboard](#9-project-wide-reliability-dashboard) | The dashboard summarizes loaded history. | Include archived Tasks and show recurring failures, recovery rates and time per completed feature across restarts and reversions. |
-| [8. Provider capability center](#8-provider-capability-center) | A command-line probe tests a selected model. | Show measured capabilities, failures and untested features in Settings. Allow retesting and mark results stale when the configuration changes. |
+| [12. Automated regression laboratory](#12-automated-regression-laboratory) | Each benchmark reports individual feature results and counts verified repairs. Offline comparisons flag regressions across matching runs. | Collect new live repair outcomes with one initial brief per project. Report the denominator, interventions and unknowns. Earlier recordings lack the necessary events. See [how to run the benchmark](../DEVELOPMENT.md#check-one-shot-delivery). |
 
 ## 1. Runtime lifecycle management
 
@@ -61,13 +58,13 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 ## 8. Provider capability center
 
-- [x] Probe the selected provider and model for tools, edits, session recovery and image input with explicit opt-in for live use. [Probe](../scripts/provider-capability-probe.mjs) and [probe tests](../scripts/test/provider-capability-probe.test.mjs)
-- [ ] Add the measured capability matrix to Settings. Show the model, runtime version, last test time, failures and untested capabilities. Refresh on request and invalidate stale results after configuration changes. [Existing account settings](../app/src/ui/SettingsProviderAccounts.tsx)
+- [x] Probe the selected provider and model for tools, edits, session recovery and image input with explicit opt-in for live use. [Probe](../service/src/infrastructure/runtime/provider-capability-probe.ts) and [probe tests](../scripts/test/provider-capability-probe.test.mjs)
+- [x] Show tool use, edits, session recovery and image input for a selected model under Settings. Show version, check time, failures and untested or stale results. Require confirmation before testing. [Capability panel](../app/src/ui/ProviderCapabilities.tsx), [desktop tests](../app/src/ui/tests/settings-provider-accounts.test.tsx) and [confirmation, runtime and persistence tests](../service/src/transport/tests/provider-capabilities.checks.mjs)
 
 ## 9. Project-wide reliability dashboard
 
 - [x] Show timings, evidence, failed changes and recovered merges for loaded history. [Dashboard](../app/src/ui/ReliabilityDashboard.tsx) and [UI tests](../app/src/ui/tests/project-journey.test.tsx)
-- [ ] Include archived work without loading the entire project in the UI. Verify trends, recurring causes, recovery rates with denominators and elapsed time per completed feature across restarts and reverted changes.
+- [x] Include archived work on demand. Show recurring causes, merge recovery with denominators and four weeks of deliveries. Page through completed features with elapsed time across restarts. Exclude undone deliveries. [History](../app/src/ui/ReliabilityHistory.tsx), [aggregation](../service/src/composition/sidecar/project-reliability.ts) and [restart, recovery and undo tests](../service/src/composition/sidecar/tests/project-dashboard-projection.checks.mjs)
 
 ## 10. Safe incremental development
 
@@ -77,19 +74,21 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 ## 11. Hardware-aware execution
 
 - [x] Limit concurrent heavy work and take available CPU and memory into account at admission. Use software rendering in supported private benchmark paths. [Limits](reference/limits.md) and [admission tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
-- [ ] Monitor memory, disk and GPU pressure during work. Verify throttling, release and software fallback with simulated resource pressure before device testing. Never repeat a known driver crash to collect measurements.
+- [x] Monitor free RAM, disk space and GPU load while Tasks run. Slow additional heavy work under sustained pressure and resume it after recovery. Use software rendering on supported Chromium paths when GPU readings are high or unavailable. [Native counters](../app/src-tauri/src/gpu_pressure.rs), [simulated pressure and release tests](../service/src/composition/sidecar/tests/work-pressure.checks.mjs), [renderer tests](../service/src/infrastructure/design-render/tests/design-render.checks.mjs) and [limits](reference/limits.md#capacity-file). Physical GPU stress testing remains outside this check.
 
 ## 12. Automated regression laboratory
 
 - [x] Run isolated projects serially from one brief each and grade saved submissions independently. [Harness](../app/src-tauri/scripts/benchmark-harness.mjs) and [grader tests](../scripts/test/harness-evaluation.test.mjs)
 - [x] Record separate grades for control responses and individual behaviors at desktop and phone widths. Distinguish passes, failures, unsupported cases and inconclusive evidence. [Grading](../scripts/harness-features.mjs) and [fixtures](../scripts/test/harness-features.test.mjs)
-- [ ] Measure how often live owners follow repair guidance without intervention. [Service receipts](../service/src/transport/tests/creative-completion.checks.mjs) and [repair grader tests](../scripts/test/harness-repairs.test.mjs) cover scripted corrections. A live rate needs new runs with recorded repair opportunities.
+- [ ] Measure how often live owners follow repair guidance without intervention. [Service receipts](../service/src/transport/tests/creative-completion.checks.mjs) and [repair grader tests](../scripts/test/harness-repairs.test.mjs) cover scripted corrections. The [live runner](../app/src-tauri/scripts/benchmark-harness.mjs) saves a batch summary including missing runs. A live rate needs new runs with recorded repair opportunities and at least one known outcome.
 - [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
 
 ## Latest merged improvements
 
 | Change | Priority | Evidence |
 | --- | --- | --- |
+| Check interactive behavior in delivered work | 6, 12 | [Independent browser grading](../scripts/harness-features.mjs) and [offline comparisons](../scripts/test/harness-regression.test.mjs) |
+| Count same-attempt repairs | 5, 12 | [Repair receipts and grader tests](../scripts/test/harness-repairs.test.mjs) distinguish assistance, replacement owners and missing evidence. |
 | Separate first activity and provider delays | 2 | Recorded direct and proxy calls, overlapping tools, permission waits and timeouts |
 | Prioritize longer chains by estimated duration | 4 | Two-slot simulation and live queue tests with historical and cold starts |
 | Refresh knowledge from current files | 7 | Prepared checkout, saved Output and decision supersession tests |

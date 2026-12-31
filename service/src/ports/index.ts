@@ -311,3 +311,5 @@ export type { ManagedMcpPort, ManagedMcpLaunchOptions, BundledMcpInventory, Bund
 export type * from "./remote-chat-relay.js";
 export type * from "./remote-chat-access.js";
 export * from "./project-archive.js";
+
+export * from "./provider-capabilities.js";

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 import type {
   ProviderAccountAuthority,
+  ProviderCapabilityCenter,
   ProviderAccountService,
 } from "../application/index.js";
 import {
@@ -11,7 +12,7 @@ import {
   PROVIDER_RUNTIME_KINDS,
 } from "../domain/index.js";
 import type { AuthenticatedSubject } from "./auth.js";
-import { AGENT_SIGN_IN_RUNTIME_KINDS, PROVIDER_MODEL_SORTS, PROVIDER_MODEL_CAPABILITIES } from "../ports/index.js";
+import { CHECKABLE_PROVIDERS, AGENT_SIGN_IN_RUNTIME_KINDS, PROVIDER_MODEL_SORTS, PROVIDER_MODEL_CAPABILITIES } from "../ports/index.js";
 
 type ProviderAccountRouteService = Pick<
   ProviderAccountService,
@@ -41,6 +42,7 @@ export interface ProviderAccountRouteAuthorizer {
 
 export interface ProviderAccountRouteDependencies {
   readonly service: ProviderAccountRouteService;
+  readonly capabilities?: ProviderCapabilityCenter;
   readonly fingerprint: (preimage: string) => string;
   readonly authorizer: ProviderAccountRouteAuthorizer;
 }
@@ -50,6 +52,29 @@ export function registerProviderAccountRoutes(
   server: FastifyInstance,
   dependencies: ProviderAccountRouteDependencies,
 ): void {
+  const capabilities = dependencies.capabilities;
+  if (capabilities) {
+    server.get("/settings/provider-accounts/capabilities", async (request, reply) => {
+      const authority = await authorize(request, dependencies);
+      const query = object(request.query);
+      exactKeys(query, ["runtimeKind"]);
+      const runtimeKind = enumValue(query["runtimeKind"], CHECKABLE_PROVIDERS);
+      const settings = await dependencies.service.projection(authority, { cachedOnly: true });
+      await reply.header("Cache-Control", "no-store").send(await capabilities.inspect(settings, runtimeKind, dependencies.fingerprint));
+    });
+    server.post("/settings/provider-accounts/capabilities", async (request, reply) => {
+      const authority = await authorize(request, dependencies);
+      const body = object(request.body);
+      exactKeys(body, ["runtimeKind", "modelId", "confirmationId", "acceptLiveUsage"]);
+      if (body["acceptLiveUsage"] !== true) throw invalid();
+      const runtimeKind = enumValue(body["runtimeKind"], CHECKABLE_PROVIDERS);
+      const confirmationId = identifier(body["confirmationId"]);
+      const modelId = boundedText(body["modelId"], 128);
+      const settings = await dependencies.service.projection(authority, { cachedOnly: true });
+      await reply.code(202).send(await capabilities.inspect(settings, runtimeKind, dependencies.fingerprint, { modelId, confirmationId }));
+    });
+  }
+
   server.post("/settings/provider-accounts/custom", async (request, reply) => {
     const authority = await authorize(request, dependencies);
     const body = object(request.body);

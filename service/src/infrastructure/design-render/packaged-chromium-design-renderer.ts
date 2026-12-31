@@ -24,6 +24,8 @@ export interface PackagedChromiumDesignRendererOptions {
   readonly ready?: () => Promise<void>;
   /** Development only: arguments naming a Chromium and a Playwright core outside a prepared runtime. */
   readonly developmentArguments?: readonly string[];
+  /** Read at worker launch, after any wait on the shared renderer queue. */
+  readonly softwareRendering?: () => boolean;
   readonly spawn?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
   /** Calls back after the given time unless cancelled; a real timer by default. */
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
@@ -221,6 +223,9 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
   /** Runs the worker with the request on stdin and returns its output lines, or fails when it overruns its time or size. */
   #run(request: string, timeoutMs: number, maxOutputBytes: number, trial = false): Promise<string[]> {
     const environment = Object.fromEntries(WORKER_ENVIRONMENT.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+    // A service and its runtime pack can be updated separately. Older workers
+    // reject new flags, but safely scrub an unknown private environment hint.
+    if (!trial && this.#options.softwareRendering?.()) environment["ORCHESTRA_DESIGN_SOFTWARE"] = "1";
     const child = (this.#options.spawn ?? spawnProcess)(this.#options.nodeExecutable,
       [this.#options.workerPath, this.#options.stateRoot, ...(trial ? ["--playtest"] : []), ...(this.#options.developmentArguments ?? [])],
       { stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env: environment });

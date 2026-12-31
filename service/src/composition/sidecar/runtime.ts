@@ -2,6 +2,7 @@
 import { BUNDLED_MCP_CREATION_SERVERS, MCP_COMPONENTS, bundledMcpSettings } from "@orchestra/schemas/wire/mcp";
 import { isDeepStrictEqual } from "node:util";
 import { availableParallelism, freemem } from "node:os";
+import type { WorkPressure } from "./work-pressure.js";
 
 import { ProjectStartupRecovery, startupTaskDiagnostic } from "./project-startup-recovery.js";
 import { latestConversationMessageId, latestHumanMessageId, managerReplyReconciliationSourceId } from "./manager-reply-reconciliation.js";
@@ -140,6 +141,7 @@ import {
   ProjectMemoryInspectorProjectionService,
   ProjectLeadService,
   ProviderAccountService,
+  ProviderCapabilityCenter,
   AgentSignInService,
   ProjectCorpusService,
   ProjectRegistryService,
@@ -295,6 +297,7 @@ import type {
   ProjectInputAttachmentStorePort,
   GeneratedChatImageStorePort,
   ProviderAuthDriverPort,
+  ProviderCapabilityPort,
   TaskWorkingSetContinuityPort,
 } from "../../ports/index.js";
 import {
@@ -326,6 +329,7 @@ import {
   registerTaskWorkingSetAuditRoutes,
   registerUsageDashboardRoutes,
   registerTaskTokenBudgetRoutes,
+  registerReliabilityRoutes,
   registerTaskDetailRoutes,
   registerStatusAnswerRoutes,
   registerTaskTakeoverRoutes,
@@ -363,6 +367,7 @@ import {
   projectGitChangeMessages,
 } from "./project-room.js";
 import { phaseReviewSource } from "./phase-review-source.js";
+import { createReliabilityReader } from "./project-reliability.js";
 import { gitCandidateResults, projectGitChangeProjection, requestGitCandidates, taskUndoImpact } from "./project-git-changes.js";
 import {
   agentActivityProjection,
@@ -944,6 +949,7 @@ export interface StartSidecarOptions {
   /** Exact high port already negotiated into the current WebView CSP, for one replacement. */
   readonly supervisedRecoveryPort?: number;
   readonly diagnostics?: OperationalDiagnosticsPort;
+  readonly workPressure?: Pick<WorkPressure, "throttled" | "watch" | "close">;
   readonly workExecutor?: ManagedWorkExecutorPort;
   readonly workExecutorFactory?: (
     context: {
@@ -1077,6 +1083,7 @@ export interface StartSidecarOptions {
   readonly codingAgentReadiness?: CodingAgentReadinessPort;
   /** Names the MCP servers in the agents' own settings for first start; absent, the route is not offered. */
   readonly ownMcpServers?: OwnMcpServersPort;
+  readonly providerChecks?: ProviderCapabilityPort;
   readonly providerAuthDrivers?: ProviderAuthDriverPort;
   /** ADR-419: Codex and Claude Code sign in and out through their own ACP connectors; absent, their cards offer neither. */
   readonly agentSignIn?: import("../../ports/index.js").AgentSignInPort;
@@ -1369,6 +1376,7 @@ export async function startSidecar(
     clearInterval(researchSweepTimer);
     for (const cancel of managedActivationWaits) cancel();
     // Queued subagent turns end without starting; running turns drain below.
+    options.workPressure?.close();
     subagentTurnSlots.close();
     for (const timer of chatroomAttentionDeadlines.values()) clearTimeout(timer);
     chatroomAttentionDeadlines.clear();
@@ -1380,7 +1388,8 @@ export async function startSidecar(
   const subagentTurnSlots = new SubagentTurnSlots({
     now,
     limit: () => limits.value("parallelSubagents"),
-    // Sample only at admission. Always allow a first turn so low memory cannot stall an empty queue.
+    hostPressure: () => options.workPressure?.throttled ?? false,
+    // Keep per-key limits in addition to the temporary cross-resource fence.
     keyCapacity: key => {
       if (key.startsWith("local-model:")) return limits.value("localModelTurns");
       if (key === "host-work:gpu") return limits.value("gpuHeavyTurns");
@@ -1388,7 +1397,10 @@ export async function startSidecar(
       if (key === "host-work:memory") return Math.min(limits.value("memoryHeavyTurns"), 1 + Math.floor(freemem() / (4 * 1024 ** 3)));
       return 1;
     },
-    changed: projectId => projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } }),
+    changed: projectId => {
+      options.workPressure?.watch(subagentTurnSlots.busy, () => subagentTurnSlots.admitQueued());
+      projectionInvalidations.publish({ tenantId: TENANT_ID, scope: { kind: "project", resourceId: projectId } });
+    },
   });
   const managerAttention = new ManagerAttentionService({
     events,
@@ -11752,6 +11764,16 @@ export async function startSidecar(
           return projectId === undefined || hasProject(await loadRegistry(), projectId);
         },
       });
+      const readReliability = createReliabilityReader(events, TENANT_ID, projectJiraSources);
+      registerReliabilityRoutes(instance, {
+        async authorize(subject, projectId) {
+          return subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && hasProject(await loadRegistry(), projectId);
+        },
+        async read(projectId, offset) {
+          const snapshot = await readRecoverySnapshotEvents({ projectId, activityLimit: 1 });
+          return readReliability(projectId, snapshot, now(), offset);
+        },
+      });
       // ADR-375: one Task's complete item, which the cockpit carries as a summary once the Task is closed or cancelled, or while
       // the project view is over its size.
       registerTaskDetailRoutes(instance, {
@@ -11888,6 +11910,7 @@ export async function startSidecar(
         authorize: subject => subject.tenantId === TENANT_ID && subject.subjectId === SUBJECT_ID && subject.method === "localSession" });
       registerProviderAccountRoutes(instance, {
         service: providerAccounts,
+        ...(options.providerChecks ? { capabilities: new ProviderCapabilityCenter(options.providerChecks, randomUUID, Date.now) } : {}),
         fingerprint: (preimage) =>
           createHash("sha256").update(preimage, "utf8").digest("hex"),
         authorizer: {
