@@ -18,6 +18,7 @@ try {
     $setup = [IO.Directory]::CreateDirectory((Join-Path $layout 'setup')).FullName
     Copy-Item -LiteralPath 'scripts\install-portable.ps1' -Destination (Join-Path $setup 'Install-Orchestra.ps1')
     Copy-Item -LiteralPath 'scripts\uninstall-portable.ps1' -Destination (Join-Path $setup 'Uninstall-Orchestra.ps1')
+    Copy-Item -LiteralPath 'app\src-tauri\scripts\development-service.ps1' -Destination (Join-Path $setup 'development-service.ps1')
     Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $layout 'LICENSE')
     $nodeVersion = (& node --version).Trim()
     if ($nodeVersion -notmatch '^v\d+\.\d+\.\d+$') { throw 'Cannot identify the bundled Node.js version.' }

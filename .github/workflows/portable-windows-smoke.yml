@@ -23,7 +23,7 @@ jobs:
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Orchestra Portable.lnk'))
           $exe = $shortcut.TargetPath
           $directory = $shortcut.WorkingDirectory
-          $packs = Join-Path $directory 'runtime-packs'
+          $packs = Join-Path (Split-Path -LiteralPath $exe) 'runtime-packs'
           $prepare = Start-Process -FilePath $exe -ArgumentList @('--prepare-development-agent-dependencies-from', ('"{0}"' -f $packs)) -WorkingDirectory $directory -Wait -PassThru
           if ($prepare.ExitCode -ne 0) { throw "Runtime preparation exited with $($prepare.ExitCode)." }
           $desktop = Start-Process -FilePath $exe -WorkingDirectory $directory -PassThru
@@ -48,9 +48,12 @@ jobs:
         run: |
           $programs = [Environment]::GetFolderPath('Programs')
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Orchestra Portable.lnk'))
-          $management = Join-Path $shortcut.WorkingDirectory 'setup'
+          $management = Join-Path (Split-Path -LiteralPath $shortcut.TargetPath) 'setup'
           & (Join-Path $management 'Install-Orchestra.ps1') -NoLaunch
+          $record = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.orchestra\rendezvous.json') | ConvertFrom-Json
+          $sidecar = Get-Process -Id $record.pid
           & (Join-Path $management 'Uninstall-Orchestra.ps1')
+          if (-not $sidecar.HasExited) { throw 'Uninstall left the portable service running.' }
           if (Test-Path -LiteralPath $shortcut.TargetPath) { throw 'Uninstall left the desktop executable.' }
           if (Test-Path -LiteralPath (Join-Path $programs 'Orchestra Portable.lnk')) { throw 'Uninstall left the app shortcut.' }
           if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.orchestra\install\current.json'))) { throw 'Uninstall removed shared Orchestra data.' }

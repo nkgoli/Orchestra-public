@@ -120,7 +120,7 @@ It prints the current project's state. Exit code `3` means Orchestra isn't runni
 ## Update and uninstall
 
 - **Portable update.** Choose **Update Orchestra Portable** from Start or rerun PowerShell setup. Setup checks GitHub each time and skips downloading an installed version. If another Orchestra instance is running, finish your work and restart Windows before opening the updated app.
-- **Portable uninstall.** Quit the portable app from the tray, then choose **Uninstall Orchestra Portable** from Start. This works offline and removes the portable versions and shortcuts. Shared agent tools, settings and projects stay in `%USERPROFILE%\.orchestra`.
+- **Portable uninstall.** Quit the portable app from the tray, then choose **Uninstall Orchestra Portable** from Start. This works offline, stops the portable service once its work is finished, and removes the portable versions and shortcuts. Shared agent tools, settings and projects stay in `%USERPROFILE%\.orchestra`.
 - **Signed release.** Windows checks the release feed for updates. To uninstall, remove **Orchestra** in Windows **Settings → Apps → Installed apps**.
 - **One command.** Run the install command again. It updates a clean `main` checkout. If you've edited the source or switched branch, it builds what's there.
 - **Source build.** Run `git pull`, then `npm.cmd run dev:refresh`.

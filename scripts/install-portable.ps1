@@ -50,7 +50,8 @@ function Set-OrchestraPortableShortcuts {
         $shortcut = $shell.CreateShortcut($path)
         if ($name -eq 'Orchestra Portable') {
             $shortcut.TargetPath = Join-Path $Destination 'orchestra-app.exe'
-            $shortcut.WorkingDirectory = $Destination
+            # Descendants can outlive the desktop. Keep their working directory outside every removable version.
+            $shortcut.WorkingDirectory = [Environment]::GetFolderPath('LocalApplicationData')
         } else {
             $script = if ($name -like 'Update*') { 'Install-Orchestra.ps1' } else { 'Uninstall-Orchestra.ps1' }
             $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -87,7 +88,7 @@ function Expand-OrchestraPortable {
         Write-Host 'Extracting Orchestra and its agent tools...'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
-        foreach ($file in 'orchestra-app.exe','orchestra-sidecar.exe','orchestra-preview-node.exe','orchestra-runner.exe','orchestra-agent-node.exe','agent-runtime-manifest.json','runtime-packs\agent-core.pack.gz','runtime-packs\managed-mcp.pack.gz','setup\Install-Orchestra.ps1','setup\Uninstall-Orchestra.ps1') {
+        foreach ($file in 'orchestra-app.exe','orchestra-sidecar.exe','orchestra-preview-node.exe','orchestra-runner.exe','orchestra-agent-node.exe','agent-runtime-manifest.json','runtime-packs\agent-core.pack.gz','runtime-packs\managed-mcp.pack.gz','setup\Install-Orchestra.ps1','setup\Uninstall-Orchestra.ps1','setup\development-service.ps1') {
             if (-not (Test-Path -LiteralPath (Join-Path $unpacked $file) -PathType Leaf)) { throw "Incomplete ZIP: $file" }
         }
         # Only an entirely extracted release can become a shortcut target.
@@ -128,6 +129,30 @@ function Initialize-OrchestraPortableRuntime {
     }
 }
 
+# A portable desktop can quit while its sidecar still holds the version directory open.
+# Match the native launch receipt to an installed portable payload before using the existing authenticated stop operation.
+function Stop-OrchestraPortableService {
+    param([string] $Root, [string] $DataRoot = (Join-Path $env:USERPROFILE '.orchestra'))
+    $rendezvous = Join-Path $DataRoot 'rendezvous.json'
+    $receiptPath = Join-Path $DataRoot 'install\development-launch.json'
+    if (-not (Test-Path -LiteralPath $rendezvous) -or -not (Test-Path -LiteralPath $receiptPath)) { return }
+    $receipt = Get-Content -Raw -LiteralPath $receiptPath | ConvertFrom-Json
+    $versions = @(Get-ChildItem -LiteralPath $Root -Directory | Where-Object { $_.Name -match '^portable-v\d+\.\d+\.\d+\.\d+-[a-f0-9]{12}$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+    $recorded = @($receipt.files | ForEach-Object { $_.path -replace '^\\\\\?\\','' })
+    $source = $versions | ForEach-Object { Join-Path $_.FullName 'orchestra-sidecar.exe' } | Where-Object { $_ -in $recorded } | Select-Object -First 1
+    if (-not $source) { return }
+    $module = $versions | ForEach-Object { Join-Path $_.FullName 'setup\development-service.ps1' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $module) { throw 'Restart Windows before removing this older portable build.' }
+    . $module
+    $service = Get-DevelopmentService -DataRoot $DataRoot
+    if ($null -eq $service) { return }
+    try {
+        if ($receipt.descriptor.helperSha256 -ne ('sha256:' + $service.Digest)) { throw 'The running service changed. Finish active work and restart Windows before uninstalling.' }
+        if ($service.Busy -or -not $service.GracefulStop) { throw 'Finish active Orchestra work before uninstalling the portable app.' }
+        Stop-DevelopmentService -Service $service
+    } finally { $service.Process.Dispose() }
+}
+
 # Caller holds the per-user setup mutex. Keep shared project data and prerequisites throughout removal or update.
 function Invoke-OrchestraPortableSetup {
     param([string] $Root, [string] $Programs, [string] $ArchivePath, [string] $ScriptDirectory, [switch] $NoLaunch, [switch] $Uninstall)
@@ -142,6 +167,7 @@ function Invoke-OrchestraPortableSetup {
     if ($Uninstall) {
         $open = Get-Process -Name orchestra-app -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase) }
         if ($open) { throw 'Choose Quit Orchestra from the tray, then run uninstall again.' }
+        Stop-OrchestraPortableService -Root $Root
         foreach ($item in Get-ChildItem -LiteralPath $Root -Directory -Force) {
             if ($item.Name -match '^(?:portable-v\d+\.\d+\.\d+\.\d+-[a-f0-9]{12}|stage-[a-f0-9]{32})$') {
                 Remove-OrchestraPortableDirectory $Root $item.FullName
@@ -170,7 +196,7 @@ function Invoke-OrchestraPortableSetup {
     if (-not $NoLaunch) {
         if (Get-Process -Name orchestra-app,orchestra-sidecar -ErrorAction SilentlyContinue) {
             Write-Host 'Orchestra is already running. To switch versions, finish active work and restart Windows before opening Orchestra Portable.'
-        } else { Start-Process -FilePath $exe -WorkingDirectory $destination }
+        } else { Start-Process -FilePath $exe -WorkingDirectory ([Environment]::GetFolderPath('LocalApplicationData')) }
     }
 }
 
