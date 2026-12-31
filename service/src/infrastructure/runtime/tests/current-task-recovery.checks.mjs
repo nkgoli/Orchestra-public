@@ -1564,13 +1564,18 @@ export async function verifyEventStreamReconnection() {
       const capture = sample => { measured.push(sample); };
       const result = { kind: "turn.failure", code: "MODEL_IDLE_TIMEOUT" };
       observeTurnTiming({ ...timing, providerWaitMs: 11 }, result, 1, capture);
-      assert.equal(measured.length, 0, "provider time cannot exceed quiet time");
+      observeTurnTiming({ ...timing, firstActivityMs: 11 }, result, 1, capture);
+      observeTurnTiming({ ...timing, firstActivityMs: 4, providerWaitMs: 1 }, result, 1, capture);
+      assert.equal(measured.length, 0, "first signal and upstream waits must be disjoint and within quiet time");
       observeTurnTiming({ ...timing, providerWaitMs: 8, outputEvents: 1, firstOutputMs: 2 }, result, 2, capture);
       assert.equal(measured[0].counters.providerWaitMs, 8);
       assert.equal(Object.keys(measured[0].counters).length, 12);
       assert.equal(measured[0].reasonCode, "MODEL_IDLE_TIMEOUT");
       observeTurnTiming(timing, { ...result, code: "sensitive-text" }, 3, capture);
       assert.equal(measured[1].reasonCode, undefined);
+      observeTurnTiming({ ...timing, firstActivityMs: 0, outputEvents: 1, firstOutputMs: 2 }, result, 4, capture);
+      assert.equal(measured[2].counters.firstActivityMs, 0);
+      assert.equal(Object.keys(measured[2].counters).length, 12);
       const frame = (sequence, turnTiming) => 'data: ' + JSON.stringify({ sequence, observedAt: NOW, turnTiming,
         payload: { kind: "turn.result", sessionKey: "session", requestId: "private-id", result: { status: "completed" } } }) + '\n\n';
       const samples = [];

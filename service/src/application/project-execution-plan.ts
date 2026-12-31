@@ -1,6 +1,6 @@
 /** PM-125, FR-GIT-001. Read-only scheduling advice from the current Task graph.
  * A suggested batch reserves nothing and cannot start, retry or assign a Task. */
-import { compareStarts, dependencyRanks } from "./task-scheduling.js";
+import { compareStarts, dependencyRanks, type StartRank } from "./task-scheduling.js";
 import type { PlanningItem, ProjectIntelligenceView } from "@orchestra/schemas/wire";
 import { canUseSubmittedDependency, ownedPathsOverlap, resolveTeamAgent, subagentProfileId, type ProjectJiraItem, type ProjectTeam } from "../domain/index.js";
 import type { CodingAgentReadinessObservation, ManagerProjectContext } from "../ports/index.js";
@@ -56,8 +56,18 @@ function shortList(keys: readonly string[]) {
   return keys.slice(0, 3).join(", ") + (keys.length > 3 ? ` and ${keys.length - 3} more` : "");
 }
 
+/** Keep the estimate visibly approximate, including fallback steps or the
+ * smallest number of comparable past Tasks behind any step of this chain. */
+function estimate(rank: StartRank | undefined) {
+  const chain = rank?.chain;
+  if (!chain) return "";
+  const duration = chain.ms < 60000 ? Math.ceil(chain.ms / 1000) + "s" : Math.ceil(chain.ms / 60000) + "m";
+  const basis = chain.unmatched ? `${chain.unmatched} unmatched` : `min ${chain.minSamples} sample${chain.minSamples === 1 ? "" : "s"}/step`;
+  return ` · Chain ~${duration} (${basis})`;
+}
+
 /** Start with actual occupied slots, then fit the independent, prerequisite-ready
- * subset in priority and dependency fan-out order. An unresolved prerequisite stays a wait.
+ * subset in priority and remaining chain order. An unresolved prerequisite stays a wait.
  * This view cannot observe a provider's next admission or an external side effect. */
 export function projectExecutionPlan(source: Source, delegating: boolean): ProjectIntelligenceView["plan"] {
   const turns = source.subagentTurns;
@@ -69,14 +79,23 @@ export function projectExecutionPlan(source: Source, delegating: boolean): Proje
   const queued = new Set(turns?.queued);
   const failed = new Set((source.workActivationFailures ?? []).filter(item => current.get(item.workItemId)?.version === item.workItemVersion)
     .map(item => item.workItemId));
-  const ranks = dependencyRanks(open.map(task => [task.id, task.dependencyWorkItemIds ?? []] as const));
+  const unavailable = new Set(failed);
+  for (const item of items) {
+    if (item.state === "CANCELLED" || item.attention === "BLOCKED" || item.reconciliationRequired ||
+        (item.state === "CLOSED" && !["COMPLETED", "FIXED", "VERIFIED"].includes(item.latestResolution?.code ?? "")))
+      unavailable.add(item.id);
+  }
+  const ranks = dependencyRanks(open.map(task => [task.id, task.dependencyWorkItemIds ?? []] as const),
+    turns?.planning?.durations, unavailable);
   const rows: PlanningItem[] = [];
   const occupied: { key: string; scope: Scope }[] = [];
   let observedRunning = 0;
   let scheduled = 0;
   function record(task: ProjectJiraItem, advice: Advice) {
+    const forecast = advice.group === "inspect" || task.state === "VERIFYING" || task.state === "RESOLVED"
+      ? "" : estimate(ranks.get(task.id));
     rows.push({ id: task.id, key: task.key.slice(0, 128), title: task.title.slice(0, 240) || task.key,
-      group: advice.group, reason: advice.reason.slice(0, 320) });
+      group: advice.group, reason: (advice.reason + forecast).slice(0, 320) });
   }
   const candidates: ProjectJiraItem[] = [];
   for (const task of open) {

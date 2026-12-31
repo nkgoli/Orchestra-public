@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { GitChangeReference, WorkHierarchyItem } from "@orchestra/schemas/wire";
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 import type { TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
+import { timingInsights } from "./timing-insights.js";
 import { TaskUsageClient } from "../client/task-usage.js";
 import type { OverviewProps } from "./ProjectOverview.js";
 import { projectHealth, recentChanges } from "./project-overview-model.js";
@@ -60,12 +61,7 @@ function TaskReport({ client, project, item, changes, stale }: {
   const activity = turns?.outputMs !== undefined && turns.reasoningMs !== undefined
     ? [["Output", turns.outputMs], ["Reasoning", turns.reasoningMs]] as const
     : [["Model", turns?.modelMs]] as const;
-  // Provider latency is a subset of quiet time in the wire format. Split
-  // it out once here, including a zero measurement when the host saw one.
-  const unknown = turns ? turns.quietMs - (turns.providerWaitMs ?? 0) : undefined;
-  const waits = [["Tools", turns?.toolWaitMs], ["Permissions", turns?.permissionWaitMs],
-    ["Provider", turns?.providerWaitMs]] as const;
-  const largest = waits.filter(([, ms]) => ms && ms > 0).sort((a, b) => b[1]! - a[1]!)[0];
+  const { largest, waits, unknown, guidance, coverage } = timingInsights(turns);
   const measurements = [["Preparation", timing?.preparationMs], ...activity, ...waits, ["Unclassified", unknown]] as const;
   const timeout = turns?.timeouts;
   const previous = task.submissions.slice(0, -1).flatMap(s => s.workReport?.taskId === task.id ?
@@ -79,17 +75,18 @@ function TaskReport({ client, project, item, changes, stale }: {
       <div><dt>Attempts</dt><dd>{usage ? attempts.length : "—"}</dd></div>
       <div><dt>Failed helpers</dt><dd>{timing ? timing.helpers.filter(h => h.outcome === "failed").length : "—"}</dd></div>
     </dl>
-    {largest && <p><strong>Longest measured wait · {largest[0]} · {duration(largest[1])}</strong>{" "}
-      {largest[0] === "Permissions" ? "Review Tool approvals in Settings to check which actions need your input."
-        : largest[0] === "Tools" ? "Check tool calls in Task activity for slow steps."
-        : "This measures time to the first response bytes on requests Orchestra can observe."}</p>}
+    {largest && <p><strong>Longest measured wait · {largest[0]} · {duration(largest[1])}</strong></p>}
+    {guidance.map(note => <p key={note}>{note}</p>)}
     {timeout && <p><strong>Confirmed timeouts</strong> · Model {timeout.model} · Tool {timeout.tool} · Context compaction {timeout.compaction}</p>}
     {timing && <div className="reliability-time">{measurements.map(([name, ms]) =>
       <div key={name}><span>{name}</span><meter aria-label={name} min={0}
-        max={Math.max(1, ...measurements.map(([, n]) => n ?? 0))} value={ms ?? 0} /><small>{duration(ms)}</small></div>)}</div>}
+        max={Math.max(1, ...measurements.map(([, n]) => n ?? 0))} value={ms ?? 0} aria-hidden={ms === undefined} />
+        <small>{duration(ms)}</small></div>)}</div>}
+    {coverage && <p>{coverage}</p>}
     {timing && <p>Bars compare recorded durations. Work may overlap. {timing.partial && "Only partial timing is available."}</p>}
     {turns && <details><summary>How to read these times</summary>
       <p>Output and reasoning measure observed streams. Provider time covers measured waits for the first response bytes.
+        On turns without provider timing, first activity measures the wait for text, reasoning, a tool or a permission request.
         A dash means no measurement. Unclassified gaps can include hidden provider work and do not prove a stall.
         Only recorded deadline failures count as timeouts.</p></details>}
     {totals && totals.measurements > 0 && <p>{totals.inputTokens.toLocaleString()} input · {totals.outputTokens.toLocaleString()} output

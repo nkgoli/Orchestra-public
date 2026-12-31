@@ -544,6 +544,8 @@ async function startReadySidecar() {
           executor.workingOutputFiles(projectId, attemptId),
         workingOutputRoot: (projectId: string, attemptId: string) =>
           executor.workingOutputRoot(projectId, attemptId),
+        inheritedSceneSources: (projectId: string, attemptId: string) =>
+          executor.inheritedSceneSources(projectId, attemptId),
         prepareOutputSubmission: (input: {
           readonly projectId: string;
           readonly attemptId: string;

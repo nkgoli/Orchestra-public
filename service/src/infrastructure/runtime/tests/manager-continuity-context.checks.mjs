@@ -2,11 +2,12 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { link, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../../dist/domain/task-work-report.js";
 import { observeHandoffInputs, briefLinkedTaskHandoff, linkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
+import { observeSourceKnowledge } from "../../../../dist/infrastructure/runtime/task-source-knowledge.js";
 import { captureSelectedWorkspaceEvidence } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import {
   compileConsultantProjectBaseline,
@@ -787,6 +788,60 @@ export async function verifyContract() {
     }
     current.version++;
     assert.equal(baseline(plan).acceptedPlanContext, undefined);
+  });
+
+  await assertContractCase("MEM-101: source hints stay bounded and never treat examples, untrusted links or generated files as feature code", async () => {
+    const { task, resolved } = taskInstructionFixture();
+    const root = await mkdtemp(join(tmpdir(), "orchestra-source-hints-"));
+    try {
+      const fixtureSources = {
+        "index.html": '<!--\n<script src="ghost.js"></script>\n<button id="absent"></button>\n-->\n<script src="ui.js"></script>\n<button id="finish"></button>',
+        "ui.js": "/*\nimport { absent } from './ghost.js';\nfunction example(){}\n*/\nconst text = \x60\nfunction fake() {}\n\x60;\nfunction finish() {}",
+        "calculation.py": '"""\ndef imaginary():\n"""\ndef update():\n  raise NotImplementedError()',
+        "ghost.js": "export function real() {}",
+      };
+      for (const [path, text] of Object.entries(fixtureSources)) await writeFile(join(root, path), text);
+      const files = Object.keys(fixtureSources);
+      const knowledge = await observeSourceKnowledge(task, root, files);
+      const file = name => knowledge.modules.find(entry => entry.path === name);
+      assert.deepEqual(file("index.html").imports, [{ line: 5, target: "ui.js" }]);
+      assert.deepEqual(file("index.html").featureSymbols, [{ line: 6, name: "finish" }]);
+      assert.deepEqual(file("ui.js").featureSymbols, [{ line: 8, name: "finish" }]);
+      assert.equal(file("ui.js").imports, undefined);
+      assert.deepEqual(file("calculation.py").featureSymbols, [{ line: 4, name: "update" }]);
+      assert.deepEqual(file("calculation.py").limitations, [{ line: 5, marker: "NOTIMPLEMENTEDERROR", afterSymbol: "update" }]);
+      const small = await observeSourceKnowledge(task, root, files, undefined,
+        adjustableLimits(() => ({ memoryBriefRecords: 1, memoryBriefKib: 1 })));
+      assert.equal(small.modules.length, 1);
+      assert.ok(Buffer.byteLength(JSON.stringify(small)) <= 1024);
+      assert.equal(small.modules[0].imports, undefined, "no dangling references to omitted files");
+      const invalid = ["config.secrets.ts", "settings.credentials.ts", "foo.private.py", "app.min.js", ".hidden.ts"];
+      for (const file of invalid) await writeFile(join(root, file), "export function invalid() {}");
+      await link(join(root, "foo.private.py"), join(root, "copy.py"));
+      await writeFile(join(root, "binary.js"), Buffer.from([0, 1]));
+      await writeFile(join(root, "large.js"), Buffer.alloc(256 * 1024, "a"));
+      assert.equal(await observeSourceKnowledge(task, root,
+        [...invalid, "copy.py", "large.js", "binary.js", "../index.html", "missing.ts"]), undefined);
+      const project = compileManagerProjectContinuity(fixture());
+      const baseline = compileConsultantProjectBaseline({ ...project, sourceKnowledge: knowledge }, task, "C1");
+      assert.equal(baseline.sourceKnowledge, undefined, "a previous checkout never lends its map to this assignment");
+      const refreshed = { ...task, projectBaseline: { ...baseline, sourceKnowledge: knowledge } };
+      assert.deepEqual(taskReplyContinuity(refreshed).sourceKnowledge, knowledge);
+      assert.deepEqual(taskBootstrapContext(refreshed, resolved).sourceKnowledge, knowledge);
+      const compact = taskReplyContinuity(refreshed, 512);
+      assert.equal(compact.sourceKnowledge.section, "project");
+      const nearLimit = { ...refreshed, projectBaseline: { ...refreshed.projectBaseline, projectMemory: [],
+        linkedTaskHandoff: { items: [{ relation: "dependency", workItemId: "one", title: "abc".repeat(225) }],
+          omittedTasks: 0, detailsTool: "get_related_work" } } };
+      const measuredBytes = item => Buffer.byteLength(JSON.stringify(JSON.stringify(item)));
+      const allowance = measuredBytes(taskReplyContinuity({ ...nearLimit,
+        projectBaseline: { ...nearLimit.projectBaseline, sourceKnowledge: undefined } }));
+      const reduced = taskReplyContinuity(nearLimit, allowance);
+      assert.ok(measuredBytes(reduced) <= allowance);
+      assert.equal(reduced.linkedTaskHandoff.section, "handoff");
+      assert.deepEqual(reduced.selectedMemoryHeads, []);
+      assert.equal(taskReplyContinuity({ ...task, projectBaseline: baseline }).sourceKnowledge, null);
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   await assertContractCase("MEM-101/REQ-112: a reopened Task keeps the latest result, current decisions and independent evidence standing", () => {

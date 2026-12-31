@@ -14,8 +14,8 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 ## 2. Execution bottleneck analysis
 
 - [x] Break down observed model, provider, permission and tool time. Show unclassified gaps and explicit watchdog timeouts. [Timing](../integrations/acp/runtime-host/turn-timing.js) and [projection tests](../service/src/application/tests/task-token-budget.checks.mjs)
-- [ ] Check attribution against recorded turns on direct CLI and proxy routes, including concurrent tools. Distinguish missing measurements from measured idle time and avoid double counting waits in elapsed time.
-- [ ] Demonstrate that a stalled turn, a slow provider and a permission wait each identify the correct cause and recovery action in Reliability.
+- [x] Record direct CLI first activity separately from upstream proxy latency. Preserve zero measurements, missing coverage and unclassified time. Count overlapping tools, approvals and elapsed time once. [Recorded loopback and direct adapter turns](../scripts/test/acp-provider-retry.test.mjs) and [mixed history](../service/src/application/tests/task-token-budget.checks.mjs)
+- [x] Explain recorded timeouts, provider delays and permission waits in Reliability and Work. Keep unexplained gaps separate from confirmed stalls. [Guidance](../app/src/ui/timing-insights.ts) and [dashboard tests](../app/src/ui/tests/project-journey.test.tsx)
 
 ## 3. One shot permission optimization
 
@@ -27,8 +27,8 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 
 - [x] Prefer the longest remaining dependency chain among equally prioritized ready Tasks. Respect recovery, capacity and independent work. [Scheduling](../service/src/application/task-scheduling.ts) and [slot tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
 - [x] Combine verified files from multiple eligible direct Output dependencies. Preserve explicit choices and retries. Stop on conflicting paths or changed authority. [Eligibility](../service/src/application/dependency-output.ts) and [file tests](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs)
-- [ ] Estimate dependency durations from completed comparable work, surface uncertainty and recompute the critical path after progress or failure.
-- [ ] Compare elapsed time and unused capacity on a mixed parallel workload against the current step-based scheduler. Confirm no prerequisite or permission is skipped.
+- [x] Estimate remaining chains from comparable completed Tasks, show sample coverage and refresh after settlement or failure. [Execution plan](../service/src/application/project-execution-plan.ts) and [lifecycle tests](../service/src/application/tests/manager-mcp-lifecycle.checks.mjs)
+- [x] Compare scheduling with and without historical estimates. Eight simulated Tasks on two slots finished in 21 vs 24 virtual minutes, with 10 vs 16 idle slot-minutes. Every prerequisite and approval held. [Workload comparison](../service/src/application/tests/subagent-turn-slots.checks.mjs)
 
 ## 5. Self-healing verification
 
@@ -46,7 +46,7 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 ## 7. Living project knowledge
 
 - [x] Carry relevant architecture notes, decisions, constraints, failures and file-backed evidence across Tasks. [Project memory](../service/src/application/relevant-project-memory.ts) and [memory tests](../service/src/application/tests/project-memory-context.checks.mjs)
-- [ ] Derive an architecture map, feature inventory and limitations from current sources. Attribute every record to its source and refresh or retire stale entries after a rename, edit, removal or superseding decision.
+- [x] Refresh a bounded map of file dependencies, named features, controls and limitation markers in local Task context. Cite source locations and digests, discard stale entries and replace superseded decisions. This is a sample of supported sources. [Source map](../service/src/infrastructure/runtime/task-source-knowledge.ts), [checkout changes](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs), [managed Output](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs) and [decision changes](../service/src/infrastructure/runtime/tests/manager-continuity-context.checks.mjs)
 
 ## 8. Provider capability center
 
@@ -61,7 +61,7 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 ## 10. Safe incremental development
 
 - [x] Reuse declared file-only checks when all inputs match and bind integration checks to combined revisions. [Reuse rules](concepts/agents-and-tasks.md) and [integration tests](../service/src/application/tests/project-checks.checks.mjs)
-- [ ] Map edits to features and checks. Compare selected checks with full-suite results for local, shared, configuration and dependency changes. Fall back to the full suite whenever coverage or provenance is uncertain.
+- [x] For deterministic checks with human-declared file inputs, compare changes by feature and rerun dependent checks. Run the full suite on missing coverage, uncertain provenance, or shared, configuration and dependency changes. [Impact mapping](../service/src/infrastructure/runtime/project-check-impact.ts), [full-suite comparison](../service/src/infrastructure/runtime/tests/parallel-checks.checks.mjs) and [Git integration](../service/src/infrastructure/runtime/tests/local-project-git-workspace.checks.mjs)
 
 ## 11. Hardware-aware execution
 
@@ -75,6 +75,15 @@ Run `npm run improvements` to list the open checks and validate evidence links. 
 - [ ] Compare against repeatable baselines and flag material regressions in completion, wait time and interaction quality. Exercise the checks in continuous verification. Live provider use stays opt-in.
 
 ## Current development round
+
+| Change | Priority | Evidence |
+| --- | --- | --- |
+| Separate first activity and provider delays | 2 | Recorded direct and proxy calls, overlapping tools, permission waits and timeouts |
+| Prioritize longer chains by estimated duration | 4 | Two-slot simulation and live queue tests with historical and cold starts |
+| Refresh knowledge from current files | 7 | Prepared checkout, saved Output and decision supersession tests |
+| Select checks by verified inputs | 10 | Local, dependent and global edits compared against full runs |
+
+## Previous development round
 
 | Change | Priority | Evidence |
 | --- | --- | --- |

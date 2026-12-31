@@ -1,7 +1,9 @@
 """Construct a studio scene from the validated local recipe. Only fixed filenames leave scratch."""
+import hashlib
 import json
 import math
 import runpy
+import stat
 from array import array
 from pathlib import Path
 
@@ -497,6 +499,35 @@ def review_sheet(scene, models, fixtures, has_ground, inspection, reference, cli
     sheet.save_render(str(Path("review.jpg").resolve()), scene=scene)
 
 
+def verify_blend(expected, saved):
+    """Reopen only this job's freshly saved file. Never retain Blender objects across a reload."""
+    path = Path.cwd() / "scene.blend"
+    current = path.lstat()
+    if (not stat.S_ISREG(current.st_mode) or current.st_nlink != 1 or current.st_size == 0
+            or (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != saved):
+        raise ValueError("Editable source changed")
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    opened = bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=False, use_scripts=False)
+    if "FINISHED" not in opened or not path.samefile(bpy.data.filepath):
+        raise ValueError("Could not reopen editable source")
+    # Ignore the studio floor, cameras, lights and rig. Only authored parts carry orchestraId.
+    parts = [obj for obj in bpy.context.scene.objects if "orchestraId" in obj]
+    if not expected or len(parts) != len(expected):
+        raise ValueError("Missing model parts")
+    for obj in parts:
+        if obj.type != "MESH" or obj.name not in expected:
+            raise ValueError("Unexpected model part")
+        part_id, vertices, faces = expected[obj.name]
+        mesh = obj.data
+        # validate() returns True if Blender had to correct the mesh. Never ship a repaired copy.
+        if (obj["orchestraId"] != part_id or vertices < 3 or faces < 1 or len(mesh.vertices) != vertices
+                or len(mesh.polygons) != faces or mesh.validate(clean_customdata=False)):
+            raise ValueError("Invalid editable mesh")
+    with path.with_name("blend-verified").open("x", encoding="ascii") as marker:
+        marker.write(f"{digest} {len(parts)}")
+
+
 def build(recipe, formats, preview, review=False, inspection=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -556,8 +587,16 @@ def build(recipe, formats, preview, review=False, inspection=False):
                         space.camera = scene.camera
                         space.region_3d.view_perspective = "CAMERA"
                         space.shading.color_type = "MATERIAL"
-        bpy.ops.wm.save_as_mainfile(filepath=str(Path("scene.blend").resolve()), copy=True,
-                                    relative_remap=False)
+        # Blender can disambiguate duplicate display names. Preserve its exact names and the stable recipe IDs.
+        expected = {obj.name: (spec["id"], len(obj.data.vertices), len(obj.data.polygons))
+                    for obj, spec in zip(models, recipe["objects"], strict=True)}
+        path = Path.cwd() / "scene.blend"
+        if path.is_symlink() or path.exists():
+            raise ValueError("Unexpected existing editable source")
+        if "FINISHED" not in bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True, relative_remap=False):
+            raise ValueError("Could not save editable source")
+        info = path.lstat()
+        saved = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
     if "png" in formats:
         render.filepath = str(Path("render.png").resolve())
         scene.cycles.samples = 10 if preview else 48
@@ -569,6 +608,9 @@ def build(recipe, formats, preview, review=False, inspection=False):
         scene.cycles.samples = 5
         scene.cycles.max_bounces = 2
         bpy.ops.render.render(animation=True)
+    if "blend" in formats:
+        # Opening a file invalidates all current render, scene and object references.
+        verify_blend(expected, saved)
 
 
 with open("recipe.json", encoding="utf-8") as source:

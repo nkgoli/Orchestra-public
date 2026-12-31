@@ -22,7 +22,7 @@ import type {
   ProjectGitCandidateChanges, ProjectGitCandidateDiff, ProjectGitFileChange,
   ProjectGitPublishReceipt, ProjectGitMergeOperation, ProjectGitTree, ProjectGitTreeEntry, ProjectGitWorkspaceAttempt,
   ProjectGitWorkspaceBinding, ProjectGitWorkspacePort, ProjectGitRevertOperation, ProjectGitRevertReceipt,
-  ProjectGitRemoteTracking, ProjectGitChangeRepair, ProjectGitCheckFolderRequest, ProjectGitMergeConflict,
+  ProjectGitRemoteTracking, ProjectGitChangeRepair, ProjectGitCheckFolderRequest, ProjectGitMergeConflict, ProjectCheckInventory,
   ProjectGitUpstreamReceipt, ProjectGitUpstreamStatus, ProjectWorkspaceSearchKind, ProjectWorkspaceSearchResponse, ProjectWorkspaceSearchSite,
   ProjectRepositoryFacts, AdoptProjectRepository, ProjectGitDependencyRepair, ProjectFolderFileReceipt, ProjectFolderFileWrite,
   ProjectGitTaskCheckout, ProjectGitPreparationObserver,
@@ -1762,7 +1762,7 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
    * private custody, never the project folder or a Task's checkout; untracked files go before each run and ignored ones,
    * such as installed dependencies, stay. Custody's own configuration runs no filters, and hooks stay off.
    */
-  withCheckFolder<T>(input: ProjectGitCheckFolderRequest, use: (root: string) => Promise<T>): Promise<T> {
+  withCheckFolder<T>(input: ProjectGitCheckFolderRequest, use: (root: string, inventory?: ProjectCheckInventory) => Promise<T>): Promise<T> {
     return this.#exclusive("checks:" + input.projectId, async () => {
       if (!SHA.test(input.commitSha)) fail("PROJECT_CHECKS_CONTRACT_CHANGED");
       const binding = await this.#requireBinding(input.projectId);
@@ -1795,7 +1795,17 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       }
       await this.#git(folder, ["clean", "-ffdq"]);
       if (await this.#text(folder, ["rev-parse", "--verify", "HEAD^{commit}"]) !== checkCommit) fail("PROJECT_CHECKS_FOLDER_UNAVAILABLE");
-      return use(await canonicalDirectory(folder));
+      // Read the frozen combined tree only on explicit demand, inside this check-folder lease.
+      return use(await canonicalDirectory(folder), {
+        files: () => this.#files(binding.repositoryPath, checkCommit, this.#bounds()),
+        unchanged: async () => {
+          // A staged edit can cancel a working-copy edit in a plain diff. Check the
+          // index, worktree, untracked sources and frozen HEAD in one observation.
+          const status = utf8(await this.#git(folder, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"]));
+          const rows = status.split("\0").filter(Boolean);
+          return rows.includes(`# branch.oid ${checkCommit}`) && rows.every(row => row.startsWith("# "));
+        },
+      });
     });
   }
 

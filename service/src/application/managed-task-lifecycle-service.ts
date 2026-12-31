@@ -1,5 +1,5 @@
 /** Reconcile work enrolled in a persisted completion policy: settle owner submissions, close eligible parents and start declared successful dependencies. Exact owners and explicit review/human policies remain fenced. */
-import { compareStarts, dependencyRanks } from "./task-scheduling.js";
+import { compareStarts, projectTaskRanks, type StartRank } from "./task-scheduling.js";
 import { completedTaskDependency, type TaskGitContract, type WorkItemState } from "../domain/index.js";
 import type { WorkItemCommandAuthority, WorkItemService } from "./work-item-service.js";
 import type { ManagerJiraCommandService, ManagerJiraActivation } from "./manager-jira-command-service.js";
@@ -14,6 +14,7 @@ export interface ManagedTaskLifecycleDependencies {
   readonly activationState: (state: WorkItemState) => Promise<"notStarted" | "other">;
   readonly ready: (agentId: string) => boolean;
   readonly projectWork: () => Promise<readonly WorkItemState[]>;
+  readonly refreshRanks?: (ranks: ReadonlyMap<string, StartRank>) => void;
   readonly failed: (state: WorkItemState, error: unknown) => Promise<void>;
   /**
    * ADR-279: this pass ended the last open Task of a request with at least two
@@ -104,11 +105,8 @@ export class ManagedTaskLifecycleService {
     // pass, never using this projection to authorize a write or a new wake-up.
     const observed = await this.dependencies.projectWork();
     const byId = new Map(observed.filter(state => state.projectId === projectId).map(state => [state.id, state]));
-    const ranks = dependencyRanks([...byId.values()].filter(state =>
-      state.lifecycle !== "CLOSED" && state.lifecycle !== "CANCELLED").map(state => [
-        state.id, (state.links ?? []).filter(link => link.kind === "depends_on" && link.hard && link.sourceId === state.id)
-          .map(link => link.targetId),
-      ] as const));
+    let ranks = projectTaskRanks(projectId, observed);
+    this.dependencies.refreshRanks?.(ranks);
     const rank = (state: WorkItemState) => ({ ...ranks.get(state.id), priority: state.priority });
     const subjects = (work: readonly WorkItemState[]) => new Set(work.filter(state => state.projectId === projectId &&
       !["CLOSED", "CANCELLED"].includes(state.lifecycle)).flatMap(state => {
@@ -159,6 +157,7 @@ export class ManagedTaskLifecycleService {
               idempotencyKey: key, idempotencyFingerprint: key, downstreamAcknowledged: true, reasonRef: group.sourceMessageId }, authority);
             requireAppend(result.append.status, "MANAGED_CANCELLATION_VERSION_CONFLICT");
             state = (await this.dependencies.workItems.read(state.id, authority))!;
+            byId.set(state.id, state);
             ended = true;
           } catch (error) { await failed(state, error); continue; }
         }
@@ -177,6 +176,7 @@ export class ManagedTaskLifecycleService {
             policyRef: group.sourceMessageId }, authority);
           requireAppend(result.append.status, "MANAGED_SUBMISSION_VERSION_CONFLICT");
           state = (await this.dependencies.workItems.read(state.id, authority))!;
+          byId.set(state.id, state);
           // Deliberation has its own delivery whether closure happened in
           // this pass or the owner had already closed it before the pass.
           if (!deliberation(state)) { ended = true; finished.push(state); }
@@ -227,6 +227,10 @@ export class ManagedTaskLifecycleService {
             await this.dependencies.requestSettled(group, current as WorkItemState[]);
           } catch { /* The handler reports its own failure. */ }
         }
+      }
+      if (ended) {
+        ranks = projectTaskRanks(projectId, [...byId.values()]);
+        this.dependencies.refreshRanks?.(ranks);
       }
       // Only the dispatch pass is ranked. Settlement, joins and durable receipts keep their order.
       for (const task of [...tasks].sort((a, b) => compareStarts(rank(a), rank(b)))) {

@@ -157,7 +157,7 @@ export async function verifyContract() {
     const effects = [], terminal = [];
     // Exercise both relay paths with a local fake bound to the same service-issued attempt.
     const component = "3d-creation", id = "bundled:" + component;
-    let mcpResult;
+    let mcpResult, inherited;
     const configuration = async () => ({ projectId: packet.task.scope.projectId,
       configuration: { version: 1, connections: [], bundledServers: [{ id, enabled: true }] } });
     const mcp = {
@@ -189,6 +189,11 @@ export async function verifyContract() {
         }, {
           prepareSubmission: async input => { effects.push(["output", input]); return { revision: "a".repeat(64) }; },
         }, undefined, {
+          inheritedSceneSources: async current => {
+            assert.equal(current, packet);
+            if (inherited instanceof Error) throw inherited;
+            return inherited;
+          },
           snapshot: (workspace, _packet, paths) => captureSelectedWorkspaceEvidence(workspace, paths, output),
           digest: input => createHash("sha256").update(input).digest("hex"),
         }, ...Array(11).fill(undefined), new BrowserCheckEvidenceKeeper({ keep: async () => undefined },
@@ -345,6 +350,55 @@ export async function verifyContract() {
     assert.match(verified.checks[0].referenceId, /^scene-mcp:v1:[0-9a-f]{64}$/u);
     assert.match(verified.checks[1].referenceId, /^owner-check:/u);
     assert.deepEqual(terminal, [{ kind: "submission", attemptId: packet.attemptId }]);
+
+    // The consumer must be able to retain its producer's verified turtle alongside
+    // a new export, without authorizing a changed image, a different path or a new model.
+    effects.length = terminal.length = 0;
+    const parentDir = "output/three-d/1298cbaf-f88c-4a6b-a521-bdb2f20993c1";
+    await mkdir(join(root, parentDir), { recursive: true });
+    const priorFiles = [];
+    for (const [name, data] of [["render.png", frame(0, 6)], ["scene.blend", bytes], ["model.glb", glb], ["scene.json", "{}"]]) {
+      await writeFile(join(root, parentDir, name), data);
+      priorFiles.push({ path: parentDir.slice(7) + "/" + name, digest: "sha256:" + createHash("sha256").update(data).digest("hex"),
+        sceneReceipt: "scene-mcp:v1:" + "a".repeat(64) });
+    }
+    const retained = priorFiles.map(file => "output/" + file.path);
+    const combined = [...retained, path, model];
+    const producer = { workItemId: "task:parent", submissionId: "submission:parent", revision: "c".repeat(64), files: priorFiles };
+    assert.match((await copied(combined)).guidance, /No matching current review/u);
+    inherited = producer;
+    assert.equal((await copied(retained)).outcome, "needsWork", "a new authoring assignment still needs its own export");
+    await writeFile(join(root, retained[0]), frame(1, 7));
+    assert.match((await copied(combined)).guidance, /No matching current review/u);
+    await writeFile(join(root, retained[0]), frame(0, 6));
+    inherited = { ...producer, files: priorFiles.map(file => ({ ...file, sceneReceipt: "owner-check:" + "a".repeat(64) })) };
+    assert.match((await copied(combined)).guidance, /No matching current review/u);
+    inherited = new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+    assert.match((await copied(combined)).guidance, /No matching current review/u);
+    assert.deepEqual([effects, terminal], [[], []]);
+    inherited = { sources: [producer] };
+    assert.equal((await copied(combined)).kind, "submission");
+    const mixed = effects[1][1].workReport;
+    assert.deepEqual(mixed.files.map(f => f.path), combined);
+    assert.match(mixed.checks[0].referenceId, /^scene-mcp:v1:[0-9a-f]{64}$/u);
+    effects.length = terminal.length = 0;
+    inherited = { ...producer, revision: "b".repeat(64) };
+    assert.equal((await copied(combined)).kind, "submission");
+    assert.notEqual(effects[1][1].workReport.checks[0].referenceId, mixed.checks[0].referenceId);
+    effects.length = terminal.length = 0;
+    packet.attemptId = "attempt:integration";
+    packet.task.outcomeRef = "Integrate the existing Blender turtle model.";
+    const existing = paths => submit({ files: paths, checks: [...sceneReport.checks,
+      { name: "creative-integration", required: true, outcome: "passed", details: "Checked the model at 60 fps in the viewer." }]
+      .map(check => ({ ...check, files: paths })) });
+    assert.equal((await existing(retained.slice(0, 2))).outcome, "needsWork", "no delivered model");
+    assert.equal((await copied(retained)).outcome, "needsWork", "integration still needs an observation");
+    assert.deepEqual([effects, terminal], [[], []]);
+    const integration = await existing(retained);
+    assert.equal(integration.kind, "submission", JSON.stringify(integration));
+    assert.match(effects[1][1].workReport.checks[0].referenceId, /^scene-mcp:v1:[0-9a-f]{64}$/u);
+    inherited = undefined;
+    packet.attemptId = "attempt:1";
 
     // Run both comparisons before any Output preparation. A clock moves outside the
     // affected area. The control has not changed the visible subject yet.

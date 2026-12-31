@@ -7,8 +7,8 @@ import projectCheckRun from './project-check-run.v1.validator.mjs';
 export function parseProjectChecks(value) {
   if (!projectChecks(value) || value.settings.commands.length > value.limits.commands || value.settings.commands[0]?.parallelWithPrevious) throw new Error('PROJECT_CHECKS_INVALID');
   const earlier = new Set();
-  for (const { name, after, parallelWithPrevious } of value.settings.commands) {
-    if (earlier.has(name) || (after && (parallelWithPrevious || after.some(required => !earlier.has(required))))) {
+  for (const { name, after, parallelWithPrevious, fileScope } of value.settings.commands) {
+    if (fileScope?.inputs.length === 0 || earlier.has(name) || (after && (parallelWithPrevious || after.some(required => !earlier.has(required))))) {
       throw new Error('PROJECT_CHECKS_INVALID');
     }
     earlier.add(name);

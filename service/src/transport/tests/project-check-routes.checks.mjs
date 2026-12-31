@@ -112,7 +112,7 @@ export async function verifyContract() {
       assert.equal(changed.statusCode, 200, changed.body);
       assert.deepEqual(parseProjectChecks(JSON.parse(changed.body)).settings, { commands: [{ name: "Tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 20 });
       assert.equal(updates.at(-1).subjectId, "local-user");
-      const commands = [{ name: "Build", command: "npm run build" }, { name: "Lint", command: "npm run lint", after: [] },
+      const commands = [{ name: "Build", command: "npm run build" }, { name: "Lint", command: "node --check page.js", after: [], fileScope: { feature: "Page", inputs: ["page.js"] } },
         { name: "Preview", command: "npm run preview", after: ["Build"] }];
       const scheduled = await put({ expectedVersion: 1, idempotencyKey: "checks:1", settings: { commands, holdMerge: true, engineering } });
       assert.equal(scheduled.statusCode, 200);
@@ -121,6 +121,9 @@ export async function verifyContract() {
       const reloaded = await server.inject({ method: "GET", url, headers: { "x-orchestra-session": "session" } });
       assert.deepEqual(parseProjectChecks(reloaded.json()).settings, expected);
       const invalid = JSON.parse(scheduled.body);
+      const missingInputs = structuredClone(invalid);
+      missingInputs.settings.commands[1].fileScope.inputs = [];
+      assert.throws(() => parseProjectChecks(missingInputs), /PROJECT_CHECKS_INVALID/u);
       invalid.settings.commands[1].after = ["Preview"];
       assert.throws(() => parseProjectChecks(invalid), /PROJECT_CHECKS_INVALID/u);
       assert.equal((await put({ expectedVersion: 0, idempotencyKey: "checks:1", settings: { commands: [], holdMerge: false } })).statusCode, 409);

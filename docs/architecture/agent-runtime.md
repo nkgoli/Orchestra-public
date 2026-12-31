@@ -74,7 +74,11 @@ Open **Project overview → Knowledge & planning** to inspect the project's curr
 
 The Agent gets a compact version made from the latest records on each coordination turn. Explicit citations and relevant matches take precedence over standing notes. The service omits optional suggestions first when space is tight.
 
-**Execution plan** proposes a batch of independent Tasks using priority, dependent counts and available slots. It checks prerequisites, current ownership, declared paths, local model waits and review boundaries. A paused owner, inactive project or known runtime problem also appears as a wait. Select a Task to open its details. A missing or conflicting source limits the suggestion. Suggestions reserve no resources. The Agent still decides what to start, and normal dispatch checks still apply.
+**Execution plan** proposes a batch of independent Tasks using priority, remaining dependency chains and available slots. It checks prerequisites, current ownership, declared paths, local model waits and review boundaries. A paused owner, inactive project or known runtime problem also appears as a wait. Select a Task to open its details. A missing or conflicting source limits the suggestion. Suggestions reserve no resources. The Agent still decides what to start, and normal dispatch checks still apply.
+
+A label such as **Chain ~8m (min 2 samples/step)** estimates the work in a Task and its longest downstream path. Each step draws on at least two comparable completed Tasks in this example. Orchestra uses the median elapsed time from assignment or the last prerequisite submission, whichever came later, to the owner's submission. This includes queue and tool waits. Matches require the same project, profile, Task kind and comparable execution settings. Reopened, reassigned and failed work is excluded.
+
+**Unmatched** counts steps that use the project median. With no matching history, Orchestra falls back to counting steps. Estimates describe whole Tasks and can include time already spent on an active Task. They are approximate and give no guaranteed finish time. Refresh the view to see changes after completions, failures or cancellations.
 
 ## Tools by role
 

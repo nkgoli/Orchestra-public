@@ -27,6 +27,12 @@ export interface TaskExecutionView {
          * Observed time to first provider bytes, included in quietMs. Omitted when unobserved.
          */
         readonly providerWaitMs?: number;
+        readonly measuredProviderTurns?: number;
+        /**
+         * Time before the first stream, tool or permission signal on turns without observed upstream timing. Included in quietMs.
+         */
+        readonly firstActivityMs?: number;
+        readonly firstActivityTurns?: number;
         readonly timeouts?: {
             readonly model: number;
             readonly tool: number;

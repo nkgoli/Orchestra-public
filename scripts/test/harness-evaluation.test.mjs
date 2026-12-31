@@ -2,6 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { sealedWorkspaceReader, workspaceOmitsOutput } from "../../app/src-tauri/scripts/benchmark-output.mjs";
+import { prepareBenchmarkApproval } from "../../app/src-tauri/scripts/benchmark-approval.mjs";
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../harness-evaluation.mjs";
 
 test("observation allows for concurrent and open permission waits, with an absolute ceiling", () => {
@@ -82,6 +87,43 @@ const run = {
   ],
 };
 const load = async (source, path) => (source.outputRevision === "r" ? data[path] : undefined);
+
+test("an isolated benchmark enables only its own tool grant before work and records the opt-out", async () => {
+  const id = "bench-pond-1234acdf";
+  const path = "/projects/" + id + "/tool-permissions";
+  for (const enabled of [undefined, false]) {
+    const calls = [];
+    const request = async (url, body, options) => {
+      calls.push(url);
+      if (body === undefined) return { projectApproval: { enabled: false, version: 0 } };
+      assert.deepEqual(body, { enabled: true, expectedVersion: 0 });
+      assert.match(options.key, /^[a-f0-9-]{36}$/u);
+      return { enabled: true, version: 1 };
+    };
+    const projectApproval = await prepareBenchmarkApproval(request, id, enabled);
+    const score = await evaluateHarnessRun(scenario, { ...run, projectApproval }, load);
+    assert.equal(score.projectApproval, enabled !== false);
+    assert.equal(score.messages, 1);
+    assert.deepEqual(calls, [path + "?includeAutoApprovals=1", ...(enabled === false ? [] : [path + "/project-approval"])]);
+  }
+  assert.equal("projectApproval" in await evaluateHarnessRun(scenario, run, load), false);
+});
+
+test("the benchmark never overwrites saved decisions or proceeds after a failed grant", async () => {
+  const id = "bench-dog-01234567";
+  for (const key of ["welcome", "dog", "bench-dog/other-01234567"]) {
+    await assert.rejects(prepareBenchmarkApproval(() => assert.fail(), key), /INVALID_BENCHMARK_APPROVAL/u);
+  }
+  for (const projectApproval of [undefined, { enabled: false, version: 2 }, { enabled: true, version: 1 }]) {
+    await assert.rejects(prepareBenchmarkApproval(async (_, body) => {
+      assert.equal(body, undefined);
+      return { projectApproval };
+    }, id), /EXPECTED_FRESH_PROJECT_APPROVAL/u);
+  }
+  await assert.rejects(prepareBenchmarkApproval(async (_, body) => body
+    ? { enabled: false, version: 2 }
+    : { projectApproval: { enabled: false, version: 0 } }, id), /BENCHMARK_APPROVAL_REFUSED/u);
+});
 
 test("automatic playtests count only responses bound to an unchanged delivered page", async () => {
   const referenceId = "playtest:v1:" + "b".repeat(64);
@@ -212,6 +254,82 @@ test("workspace checks open the reported commit and refuse mismatched bytes", as
   row.report.repositoryChanges = { mode: "commit", commitSha };
   const changed = await evaluateHarnessRun({ id: "pond" }, copy, async () => Buffer.from("modified"));
   assert.ok(changed.gaps.includes("changed-file"));
+});
+
+test("only a root listing for this exact commit can establish that Git omits Output", async () => {
+  const commit = "1".repeat(40);
+  const id = "bench-test-abcdef01";
+  const absent = { commitSha: commit, entries: [{ path: "index.html", kind: "file" }] };
+  const read = async path => {
+    assert.equal(path, "/projects/" + id + "/workspace/tree?commit=" + commit);
+    return absent;
+  };
+  assert.equal(await workspaceOmitsOutput(read, id, commit), true);
+  for (const tree of [undefined, {}, { ...absent, commitSha: "2".repeat(40) }, { ...absent, entries: [{}] },
+    { ...absent, entries: [{ path: "not-a-root/file", kind: "file" }] },
+    ...["output", "Output", "output/index.html"].map(path => ({ ...absent, entries: [{ path, kind: "directory" }] }))]) {
+    assert.equal(await workspaceOmitsOutput(async () => tree, id, commit), false);
+  }
+  assert.equal(await workspaceOmitsOutput(async () => { throw new Error("timeout"); }, id, commit), false);
+});
+
+test("a mixed delivery can use the tested attempt's whole Output seal only when Git omits output/", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-benchmark-output-")));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const projectId = "bench-pond-1234abcd";
+  const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+  const store = join(root, "workspaces/autonomous", sha(projectId).slice(0, 24), "project-output");
+  const build = { "assets/model.glb": Buffer.from("glTF"), "index.html": html, "main.js": Buffer.from("start()") };
+  const snapshot = createHash("sha256");
+  const files = [];
+  for (const [name, bytes] of Object.entries(build)) {
+    const header = Buffer.alloc(12);
+    header.writeUInt32BE(Buffer.byteLength(name));
+    header.writeBigUInt64BE(BigInt(bytes.length), 4);
+    snapshot.update(header).update(name).update(bytes);
+    files.push({ path: "output/" + name, digest: "sha256:" + sha(bytes), referenceId: name });
+  }
+  const revision = snapshot.digest("hex");
+  const directory = join(store, "revisions", revision);
+  await mkdir(join(directory, "assets"), { recursive: true });
+  for (const [name, bytes] of Object.entries(build)) await writeFile(join(directory, name), bytes);
+  await mkdir(join(store, "submissions"));
+  const pin = join(store, "submissions", sha(report.attemptId).slice(0, 16) + ".json");
+  const seal = { projectId, workItemId: report.taskId, assignment: { attemptId: report.attemptId, fence: 2 },
+    leaseId: "workspace-lease:" + report.attemptId + ":2", revision, preview: true };
+  const check = { name: "visual-interaction", required: true, outcome: "passed",
+    referenceId: "playtest:v1:" + "c".repeat(64), files: ["output/index.html", "output/assets/model.glb"] };
+  files.push({ ...files[0], path: "assets/model.glb", referenceId: "committed" });
+  const row = { id: report.taskId, policy: "workspaceChanges", evidenceRefs: files.map(f => f.referenceId),
+    checkRefs: [check.referenceId], report: { ...report, files, checks: [check],
+      repositoryChanges: { mode: "commit", commitSha: "b".repeat(40) } } };
+  const readGit = async (_, path) => path.startsWith("output/") ? null : build[path];
+  const grade = (read = readGit) => evaluateHarnessRun({ id: run.project }, { ...run, projectId, receipts: [row] },
+    read, sealedWorkspaceReader(root, projectId));
+  assert.equal((await grade()).outcome, "incomplete", "no receipt means no fallback");
+  for (const stale of [{ projectId: "other" }, { workItemId: "other" }, { assignment: { ...seal.assignment, attemptId: "other" } },
+    { leaseId: "workspace-lease:a:9" }, { revision: ".." }]) {
+    await writeFile(pin, JSON.stringify({ ...seal, ...stale }));
+    assert.equal((await grade()).outcome, "incomplete");
+  }
+  await writeFile(pin, JSON.stringify(seal));
+  const valid = await grade();
+  assert.equal(valid.outcome, "delivery-verified", valid.gaps.join(", "));
+  assert.equal(valid.playtestProofs, 1);
+  assert.equal(valid.files, 3);
+  for (const result of [undefined, Buffer.alloc(0), Buffer.from("different")]) {
+    assert.equal((await grade(async (s, path) => path === "output/index.html" ? result : readGit(s, path))).outcome,
+      "incomplete", "do not replace missing API responses or changed Git bytes");
+  }
+  assert.equal((await grade(async () => null)).outcome, "incomplete", "files outside output/ still require Git");
+  const proofId = check.referenceId;
+  row.checkRefs[0] = check.referenceId = "owner-check:" + "d".repeat(64);
+  assert.equal((await grade()).outcome, "incomplete", "a preview alone does not prove a tested build");
+  row.checkRefs[0] = check.referenceId = proofId;
+  await writeFile(join(directory, "main.js"), "other()");
+  assert.equal((await grade()).outcome, "incomplete", "an unchanged index cannot cover stale script bytes");
+  files[2].digest = "sha256:" + sha("other()");
+  assert.equal((await grade()).outcome, "incomplete", "even matching file claims must reproduce this complete revision");
 });
 
 test("extra coaching, a stale revision, failed checks and unbacked claims cannot pass", async () => {

@@ -579,6 +579,15 @@ export async function verifyContract() {
     assert.deepEqual(summary.turns.timeouts, { model: 1, tool: 0, compaction: 0 });
     assert.equal(summary.turns.quietMs, 2000);
     assert.equal(summary.turns.providerWaitMs, 700);
+    assert.equal(summary.turns.measuredProviderTurns, 1);
+    const direct = record("ACP_TURN_TIMING", 14000, { durationMs: 8000, counters: { ...turn.fields.counters, firstActivityMs: 0 } });
+    const mixed = parseTaskExecution(await readTaskExecution(reader([direct, stalled]), projectId, taskId), projectId, taskId);
+    assert.equal(mixed.observedMs, 14000, "overlap must not inflate wall time");
+    assert.equal(mixed.turns.firstActivityTurns, 1);
+    assert.equal(mixed.turns.firstActivityMs, 0, "zero latency differs from an absent sample");
+    for (const invalid of [{ firstActivityMs: 1400 }, { firstActivityTurns: 2 }, { measuredProviderTurns: 3 }]) {
+      assert.throws(() => parseTaskExecution({ ...mixed, turns: { ...mixed.turns, ...invalid } }, projectId, taskId), /TASK_EXECUTION_INVALID/);
+    }
     stalled.fields.counters.providerWaitMs = 1001;
     const invalid = await readTaskExecution(reader([stalled]), projectId, taskId);
     assert.equal(invalid.partial, true);

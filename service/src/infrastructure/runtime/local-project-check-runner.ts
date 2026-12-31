@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { projectCheckBaseline, reusableProjectChecks, type ProjectCheckBaseline } from "./project-check-impact.js";
 import { PROJECT_CHECK_LIMITS, projectCheckPrerequisites, type ProjectCheckResult } from "../../domain/index.js";
 import type { ProjectCheckRunRequest, ProjectCheckRunnerPort, ProjectGitWorkspacePort } from "../../ports/index.js";
 
@@ -39,6 +40,8 @@ const CHECK_ENVIRONMENT = [
 
 /** Run checks one result at a time per project through Git custody's check folder. */
 export class LocalProjectCheckRunner implements ProjectCheckRunnerPort {
+  // Git custody serializes check runs per project. Never import baselines from user files or archives.
+  readonly #baselines = new Map<string, ProjectCheckBaseline>();
   constructor(private readonly options: {
     readonly folders: Required<Pick<ProjectGitWorkspacePort, "withCheckFolder">>;
     /** The native command owner, loaded on first use. */
@@ -55,13 +58,18 @@ export class LocalProjectCheckRunner implements ProjectCheckRunnerPort {
   run(request: ProjectCheckRunRequest): Promise<readonly ProjectCheckResult[]> {
     return this.options.folders.withCheckFolder({ projectId: request.projectId, repositoryId: request.repositoryId,
       repositoryGeneration: request.repositoryGeneration, candidateId: request.candidateId, commitSha: request.commitSha,
-      ...(request.merge === undefined ? {} : { merge: request.merge }) }, async (root) => {
+      ...(request.merge === undefined ? {} : { merge: request.merge }) }, async (root, inventory) => {
       const plan = projectCheckPrerequisites(request.commands);
+      const previous = this.#baselines.get(request.projectId);
+      this.#baselines.delete(request.projectId);
+      const next = await projectCheckBaseline(request, inventory, checkEnvironment(this.options.parentEnvironment));
+      const reuse = reusableProjectChecks(previous, next, plan);
       const runs: Promise<ProjectCheckResult>[] = [];
       for (const [index, { name, command }] of request.commands.entries()) {
         const required = plan[index]!.map(position => runs[position]!);
         runs.push(Promise.all(required).then(async (results): Promise<ProjectCheckResult> => {
           if (results.some(result => result.status !== "passed")) return { name, command, status: "skipped" };
+          if (reuse.has(index)) return { name, command, status: "passed", reasonCode: "PROJECT_CHECKS_INPUTS_UNCHANGED" };
           try {
             return { name, command, ...await this.#runOne(request, index, command, root) };
           } catch {
@@ -69,7 +77,18 @@ export class LocalProjectCheckRunner implements ProjectCheckRunnerPort {
           }
         }));
       }
-      return Promise.all(runs);
+      const results = await Promise.all(runs);
+      if (next && inventory && results.every(result => result.status === "passed")) {
+        if (await inventory.unchanged().catch(() => false)) {
+          this.#baselines.set(request.projectId, next);
+        } else if (reuse.size) {
+          // A command violated its read-only contract. Do not repeat commands in this attempt
+          // or let a reused pass unblock a merge. The next attempt starts with a full run.
+          return results.map((result, index) => reuse.has(index)
+            ? { ...result, status: "error" as const, reasonCode: "PROJECT_CHECKS_INPUTS_UNCONFIRMED" } : result);
+        }
+      }
+      return results;
     });
   }
 

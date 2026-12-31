@@ -16,6 +16,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
   PROJECT_CHECKS_TOO_MANY: "A project can have at most eight checks.",
   PROJECT_CHECKS_NAME_INVALID: "Give every check a name of up to 60 characters.",
   PROJECT_CHECKS_COMMAND_INVALID: "Give every check a command of up to 2,000 characters.",
+  PROJECT_CHECKS_SCOPE_INVALID: "Give each feature up to 64 distinct, project-relative file paths. Use forward slashes and no wildcards.",
   PROJECT_CHECKS_NAME_REPEATED: "Give each check a different name.",
   PROJECT_CHECKS_DEPENDENCY_INVALID: "Choose each prerequisite once, from earlier checks in the list.",
   PROJECT_CHECKS_TIMEOUT_INVALID: "Stop a check after 1 to 120 minutes.",
@@ -47,7 +48,9 @@ type Draft = {
 const cleanName = (name: string) => name.trim().replace(/\s+/gu, " ");
 
 // Moving or removing a row must never silently put a different pair of commands in parallel.
-const separate = ({ name, command }: Check) => ({ name, command });
+const separate = ({ name, command, fileScope }: Check) => ({ name, command, ...(fileScope ? { fileScope } : {}) });
+const withoutScope = ({ fileScope: _scope, ...rest }: Check) => rest;
+const scopePaths = (inputs: readonly string[]) => inputs.map(path => path.trim()).filter(Boolean);
 
 /** Preserve selected prerequisites across a move. Removing a prerequisite restores the safe default. */
 function rearrange(before: Draft, commands: Check[]): Draft {
@@ -111,8 +114,9 @@ function ProjectChecksForm({ scope, client }: { readonly scope: ScopeDescriptor;
   const saved = current?.settings;
   const engineeringChanged = saved !== undefined && draft !== undefined && ENGINEERING_OPTIONS.some(({ key }) =>
     draft.engineering[key] !== (saved.engineering ?? DEFAULT_ENGINEERING)[key]);
-  const settings: ProjectCheckSettingsView | undefined = draft === undefined ? undefined : { commands: draft.commands.map(({ after, ...entry }) => ({
+  const settings: ProjectCheckSettingsView | undefined = draft === undefined ? undefined : { commands: draft.commands.map(({ after, fileScope, ...entry }) => ({
     ...entry, name: cleanName(entry.name), command: entry.command.trim(),
+    ...(fileScope ? { fileScope: { feature: fileScope.feature.trim(), inputs: scopePaths(fileScope.inputs) } } : {}),
     ...(after ? { after: after.map(position => cleanName(draft.commands[position]!.name)) } : {}) })),
     holdMerge: draft.holdMerge, timeoutMinutes: timeout,
     ...(engineeringChanged || saved?.engineering !== undefined ? { engineering: draft.engineering } : {}) };
@@ -126,11 +130,17 @@ function ProjectChecksForm({ scope, client }: { readonly scope: ScopeDescriptor;
     return words.every(word => text.includes(word));
   });
   const listed = new Set(draft?.commands.map(({ name }) => name.trim().toLowerCase()) ?? []);
-  const valid = rowsValid && timeoutValid;
+  const scopesValid = draft?.commands.every(({ fileScope }) =>
+    !fileScope || fileScope.feature.trim() && scopePaths(fileScope.inputs).length > 0);
+  const valid = rowsValid && scopesValid && timeoutValid;
 
   /** Change one row of the list. */
   const edit = (index: number, field: "name" | "command", value: string): void => setDraft((before) => before === undefined ? before
-    : { ...before, commands: before.commands.map((entry, at) => at === index ? { ...entry, [field]: value } : entry) });
+    : { ...before, commands: before.commands.map((entry, at) => at === index
+      ? { ...(field === "command" ? withoutScope(entry) : entry), [field]: value } : entry) });
+  const scopeCheck = (index: number, fileScope?: Check["fileScope"]) => setDraft(before => before &&
+    { ...before, commands: before.commands.map((row, at) => at !== index ? row :
+      fileScope ? { ...row, fileScope } : withoutScope(row)) });
   /** A check must stay below its selected prerequisites. */
   const move = (index: number, by: -1 | 1): void => setDraft((before) => {
     if (before === undefined || index + by < 0 || index + by >= before.commands.length) return before;
@@ -226,9 +236,33 @@ function ProjectChecksForm({ scope, client }: { readonly scope: ScopeDescriptor;
                       {entry.after.length === 0 && <span role="status">No prerequisites. Starts immediately.</span>}
                     </>}
                   </div>}
+                  <div className="settings-checks__scope">
+                    <label className="settings-checks__scope-toggle">
+                      <input type="checkbox" disabled={busy} checked={!!entry.fileScope}
+                        onChange={event => scopeCheck(index, event.target.checked ? { feature: entry.name, inputs: [] } : undefined)} />
+                      Reuse a passing result for unchanged files
+                    </label>
+                    {entry.fileScope && <>
+                      <p className="settings-limits__about">Only for read-only checks that depend entirely on the files below.
+                        Include scripts, rules and fixtures. Editing the command turns reuse off.</p>
+                      <label>Feature
+                        <input type="text" value={entry.fileScope.feature} disabled={busy} maxLength={limits.name}
+                          onChange={event => scopeCheck(index, { ...entry.fileScope!, feature: event.target.value })} />
+                      </label>
+                      <label>Input files, one path per line
+                        <textarea rows={3} spellCheck={false} disabled={busy} placeholder={"src/player.ts\ntest/player.test.ts"}
+                          value={entry.fileScope.inputs.join("\n")}
+                          onChange={event => scopeCheck(index, { ...entry.fileScope!, inputs: event.target.value.split("\n") })} />
+                      </label>
+                    </>}
+                  </div>
                 </li>
               ))}
             </ol>}
+            {draft.commands.some(row => row.fileScope) && <p className="settings-limits__about">
+              Reuse starts after every check has a feature and file list and the full suite passes. Shared or unknown changes run all checks.
+            </p>}
+            {!scopesValid && <p role="alert" className="settings-limits__range">Enter a feature and its input files for each reusable check.</p>}
             {!rowsValid && draft.commands.length > 0 && <p className="settings-limits__range" role="alert">Give each check its own name and a command.</p>}
             <div className="settings-checks__add">
               <button type="button" disabled={busy || draft.commands.length >= limits.commands}

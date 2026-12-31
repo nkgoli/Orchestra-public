@@ -318,6 +318,14 @@ export interface ProjectGitCheckTree {
   readonly treeSha: string;
 }
 
+/** A lazy view of the exact checked revision, including a proposed merge when present. */
+export interface ProjectCheckInventory {
+  /** All tracked paths and blob identities in stable tree order, never a partial list. */
+  files(): Promise<readonly { readonly path: string; readonly objectId: string; readonly mode: string }[]>;
+  /** A scoped check must leave HEAD, index and workspace at the checked revision. */
+  unchanged(): Promise<boolean>;
+}
+
 /** ADR-344: the result whose commit the project's check folder is set to. */
 export interface ProjectGitCheckFolderRequest {
   readonly projectId: string;
@@ -549,7 +557,7 @@ export interface ProjectGitWorkspacePort {
    * ADR-344: set the project's private check folder to a result's commit, without its untracked files and keeping ignored
    * ones, and hold it for `use`; one check run at a time per project. Never the project folder or a Task's checkout.
    */
-  withCheckFolder?<T>(input: ProjectGitCheckFolderRequest, use: (root: string) => Promise<T>): Promise<T>;
+  withCheckFolder?<T>(input: ProjectGitCheckFolderRequest, use: (root: string, inventory?: ProjectCheckInventory) => Promise<T>): Promise<T>;
   /** Live ancestry against the bound target; never inferred from a candidate's branch name. */
   observeCandidateMerge?(projectId: string, candidateId: string): Promise<{
     readonly targetRef: string; readonly targetCommit: string; readonly containsCandidate: boolean;

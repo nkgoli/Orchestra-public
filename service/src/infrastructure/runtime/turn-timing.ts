@@ -2,7 +2,7 @@
  * counters from one terminal frame may reach local operational diagnostics. */
 const durations = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs"];
 const required = [...durations, "durationMs", "outputEvents", "reasoningEvents", "tools", "permissions"];
-const fields = new Set([...required, "firstOutputMs", "firstToolMs", "providerWaitMs"]);
+const fields = new Set([...required, "firstOutputMs", "firstToolMs", "providerWaitMs", "firstActivityMs"]);
 
 export type TurnTimingCallback = (timing: {
   durationMs: number;
@@ -29,6 +29,10 @@ export function observeTurnTiming(value: unknown, payload: Record<string, unknow
         (numbers["firstOutputMs"] !== undefined) !== (numbers["outputEvents"]! > 0) ||
         (numbers["providerWaitMs"] ?? 0) > numbers["quietMs"]! ||
         (numbers["firstToolMs"] ?? 0) > durationMs || (numbers["firstOutputMs"] ?? 0) > durationMs) return;
+    const first = numbers["firstActivityMs"];
+    if (first !== undefined && (numbers["providerWaitMs"] !== undefined || first > numbers["quietMs"]! ||
+        first > (numbers["firstToolMs"] ?? durationMs) || first > (numbers["firstOutputMs"] ?? durationMs) ||
+        !["tools", "permissions", "outputEvents", "reasoningEvents"].some(key => numbers[key]! > 0))) return;
     delete numbers["durationMs"];
     const status = payload["kind"] === "turn.result" ? (payload["result"] as { status?: unknown } | undefined)?.status : undefined;
     const outcome = status === "completed" ? "succeeded" : status === "cancelled" ? "cancelled" : "failed";
@@ -37,7 +41,7 @@ export function observeTurnTiming(value: unknown, payload: Record<string, unknow
       ? reason : undefined;
     // A diagnostic admits twelve counters. Retain measured latency in preference
     // to the replay cursor when the full set of optional counters is present.
-    if (numbers["providerWaitMs"] === undefined) numbers["turnSequence"] = sequence;
+    if (numbers["providerWaitMs"] === undefined && first === undefined) numbers["turnSequence"] = sequence;
     void Promise.resolve(callback({ durationMs, counters: numbers, outcome, ...(reasonCode ? { reasonCode } : {}) }))
       .catch(() => undefined);
   } catch { /* A malformed or dropped measurement cannot affect delivery. */ }

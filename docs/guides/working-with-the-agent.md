@@ -98,7 +98,11 @@ In **Work**, search by title, Task ID, owner or request. Combine the search with
 
 In **Work**, open a Task or expand a request’s results and select **Timing and helpers**. The breakdown loads only when opened. **Refresh** reads the latest retained measurements.
 
-**Measured time** counts overlapping preparation, owner turns and helper turns once. It excludes gaps. Owner turns separate visible model activity from tool waits, permission waits and quiet time. A quiet interval doesn’t reveal what the model was doing.
+**Measured time** counts overlapping preparation, owner turns and helper turns once and excludes gaps. Individual bars add up the recorded work across turns, so their sum can exceed elapsed time. While a tool waits for approval, that interval counts toward permissions. Concurrent tools count once.
+
+**Provider** measures time waiting for the first response bytes when Orchestra can observe the request. Direct command-line agents often handle the connection themselves. On turns without a provider measurement, **First activity** measures time until the first output, reasoning, tool call or permission request. It can include startup and hidden model work. The two measures never cover the same turn. A dash means unavailable, while 0 ms means the wait was measured.
+
+Open **Reliability** and select a Task for the longest recorded wait, measurement coverage and suggested next steps. Only a recorded timeout is shown as a stall. **Unclassified** time can include hidden work, especially when an agent reports little activity.
 
 **Requested helpers** come from the Task instructions. **Observed helper turns** show the profiles Orchestra saw start and any recorded outcomes. A start alone doesn’t confirm a helper is still running. Provider-native helpers may be invisible, and older records may have expired. Missing measurements stay unmeasured.
 

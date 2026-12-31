@@ -142,6 +142,12 @@ export interface ManagerProjectRepositoryContext {
   };
 }
 
+/** Scheduling hints from comparable closed Tasks, in milliseconds. No historical Task content. */
+export interface TaskDurationHistory {
+  readonly typicalMs: number;
+  readonly matches: Readonly<Record<string, { readonly ms: number; readonly samples: number }>>;
+}
+
 /** Supplies current project projections, receipts and failures for Manager decisions, with explicit truncation state. */
 export interface ManagerProjectContext {
   /** Context for reconciling follow-ups only. Mentioning a tool never authorizes its use. */
@@ -194,7 +200,8 @@ export interface ManagerProjectContext {
   /** ADR-276: this project's running subagent Task turns; queued Tasks wait for a free slot. */
   readonly subagentTurns?: { readonly limit: number; readonly running: number; readonly queued: readonly string[];
     /** Saved project activity and per-Task launch holds for advisory execution planning. */
-    readonly planning?: { readonly active: boolean; readonly budget?: "open" | "reached" | "unknown"; readonly holds: Readonly<Record<string, string>> };
+    readonly planning?: { readonly active: boolean; readonly budget?: "open" | "reached" | "unknown"; readonly holds: Readonly<Record<string, string>>;
+      readonly durations?: TaskDurationHistory | undefined };
     readonly attempts?: readonly import("./managed-work.js").ActiveAgentAttemptControl[];
     readonly progress?: Readonly<Record<string, { readonly kind: "projectSlot" | "localModel" | "resource" | "admitted"; readonly since: string }>> };
   /** ADR-344: the human's checks that run on every submitted result, and whether a failure holds its merge. */
@@ -325,6 +332,18 @@ export interface LinkedTaskHandoffItem extends JsonObject {
 }
 
 export interface ManagerProjectContinuityContext {
+  /** Local, non-authoritative hints from the active prepared Task. Each file binds
+   * every symbol, relative import and limitation marker to an exact revision. */
+  readonly sourceKnowledge?: {
+    readonly scope: "partial, untrusted source hints";
+    readonly modules: readonly {
+      readonly path: string;
+      readonly digest: string;
+      readonly imports?: readonly { readonly line: number; readonly target: string }[];
+      readonly featureSymbols?: readonly { readonly line: number; readonly name: string }[];
+      readonly limitations?: readonly { readonly line: number; readonly marker: string; readonly afterSymbol?: string }[];
+    }[];
+  };
   readonly acceptedPlanContext?: {
     readonly version: number;
     readonly stageId: string;

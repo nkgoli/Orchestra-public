@@ -25,6 +25,9 @@
         "outputMs": { "$ref": "#/definitions/ms" },
         "reasoningMs": { "$ref": "#/definitions/ms" },
         "providerWaitMs": { "$ref": "#/definitions/ms", "description": "Observed time to first provider bytes, included in quietMs. Omitted when unobserved." },
+        "measuredProviderTurns": { "type": "integer", "minimum": 1 },
+        "firstActivityMs": { "$ref": "#/definitions/ms", "description": "Time before the first stream, tool or permission signal on turns without observed upstream timing. Included in quietMs." },
+        "firstActivityTurns": { "type": "integer", "minimum": 1 },
         "timeouts": {
           "type": "object", "additionalProperties": false,
           "required": ["model", "tool", "compaction"],

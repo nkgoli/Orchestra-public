@@ -73,6 +73,27 @@
 }
 .factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__parallel input[type="checkbox"] { width: auto; }
 
+/* Optional per-feature reuse stays next to its command and wraps in compact settings. */
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__scope {
+  display: grid;
+  grid-column: 2 / -1;
+  gap: 8px;
+  min-width: 0;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__row label.settings-checks__scope-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.factory-dialog.factory-settings.factory-settings--refined .factory-settings__panel .settings-checks__scope-toggle input[type="checkbox"] { width: auto; }
+.factory-dialog.factory-settings.factory-settings--refined .settings-checks__scope textarea {
+  box-sizing: border-box;
+  resize: vertical;
+  font-family: var(--o-font-mono);
+  font-size: 12.5px;
+  width: 100%;
+}
+
 /* ADR-480: suggested checks, each a name, what it finds and its command on request, with one Add action. */
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks .settings-limits__filter { margin-block: 12px; }
 .factory-dialog.factory-settings.factory-settings--refined .settings-checks__presets { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }

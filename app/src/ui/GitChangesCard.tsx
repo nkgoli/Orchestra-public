@@ -191,7 +191,7 @@ export function GitChangesCard({ projectId, change, authorName, taskKey, taskTit
         {output?.error !== undefined && <p role="alert">{output.error}</p>}
         {output?.run !== undefined && <div className="git-changes-card__check-output">
           {output.run.checks.map((check) => <details key={check.name} open={check.status !== "passed" && check.status !== "skipped"}>
-            <summary>{check.name}: {checkStatus(check)}{check.durationMs === undefined ? "" : ` · ${Math.max(1, Math.round(check.durationMs / 1000))} s`}</summary>
+            <summary>{check.name}: {check.reasonCode === "PROJECT_CHECKS_INPUTS_UNCHANGED" ? "Passed · reused" : checkStatus(check)}{check.durationMs === undefined ? "" : ` · ${Math.max(1, Math.round(check.durationMs / 1000))} s`}</summary>
             {check.command !== undefined && <code className="git-changes-card__check-command">{check.command}</code>}
             {check.reasonCode !== undefined && <p>{checkReason(check.reasonCode)} <code>{check.reasonCode}</code></p>}
             {check.output !== undefined ? <pre>{check.outputTruncated ? "…\n" : ""}{check.output}</pre>
@@ -330,6 +330,8 @@ function checkStatus(check: { readonly status: string; readonly exitCode?: numbe
 function checkReason(reasonCode: string): string {
   switch (reasonCode) {
     case "PROJECT_CHECKS_UNAVAILABLE": return "Checks cannot run in this installation.";
+    case "PROJECT_CHECKS_INPUTS_UNCHANGED": return "Reused a passing check. Its feature inputs and prerequisites are unchanged.";
+    case "PROJECT_CHECKS_INPUTS_UNCONFIRMED": return "The checked files may have changed. Retry to run the full check list.";
     case "PROJECT_CHECKS_COMMAND_OWNER_UNAVAILABLE": return "The command runner could not start.";
     case "PROJECT_CHECKS_COMMAND_UNAVAILABLE": return "The command could not start.";
     case "PROJECT_CHECKS_STOP_UNCONFIRMED": return "The command ran past its time limit, and Orchestra could not confirm that it stopped.";

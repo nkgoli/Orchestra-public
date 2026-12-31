@@ -10,7 +10,7 @@ export const WORKSPACE_PREPARATION_STAGES = [
   "bindOutput", "installInstructions", "installSkills", "restoreLease", "recoverGitWorkspace",
   "copyWorkspace", "copyOutput", "makeOutputWritable", "validateExecutionAuthority", "restoreExecution",
   "readExecutionRecovery", "prepareExecution", "readPredecessorOutcomes", "materializeInputs", "materializeReviewedAssets", "restoreWorkingSet",
-  "observeHandoffInputs", "resolveTaskContext", "resolveReviewSubject", "provisionBridge", "refreshBridge",
+  "observeHandoffInputs", "observeSourceKnowledge", "resolveTaskContext", "resolveReviewSubject", "provisionBridge", "refreshBridge",
   ...PROJECT_GIT_PREPARATION_STAGES,
 ] as const;
 type WorkspacePreparationStage = typeof WORKSPACE_PREPARATION_STAGES[number];

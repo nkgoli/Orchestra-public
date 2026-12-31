@@ -129,14 +129,19 @@ Agents can request short, built-in engineering guides for specific languages and
 
 ### Check commands
 
-Checks are commands that run on every submitted result of the open project, such as tests, lint or a build.
+By default, checks run on every submitted result of the open project. They can include tests, lint or a build.
 
 - Add each command in **Command**. **Suggested checks** offers common checks to add. Orchestra never adds a check itself.
 - **When a check fails**: turn on **Hold the merge when a check fails** to stop a failing result from merging. When it's off, results merge as before, and a failure only shows on the result's **Changes** card.
 - **Stop a check after** sets a time limit in minutes.
+- **Reuse a passing result for unchanged files** is for deterministic, read-only checks. Give each check a feature name and list **every** tracked file it reads, one exact path per line, including scripts, rules and fixtures. Use the same feature name for related checks. Editing a command turns its reuse off. Leave this off for installers, commands that write files, checks using external services or anything with uncertain inputs.
 - **How checks start.** Checks run in list order by default, each after the ones above it pass. From the second check, **Run alongside** gives a check the same prerequisites as the one before it, so the two start together. From the third, **Choose prerequisites** shows **Wait for** with the earlier checks: keep only those that must pass first, or clear them all to start at once. **Use list order** restores the default. Checks share one folder, so overlap only commands that can safely share files and ports.
 
 Select **Save**. See [Review and ship](../guides/review-and-ship.md#checks).
+
+Reuse starts when every check has a feature and file list, and the entire suite has passed. For example, if independent checks cover `src/map.js` and `src/audio.js`, editing only the map reruns its checks and any dependent checks. Open **Changes → Show check output** to see which passes were reused.
+
+Orchestra compares the complete Git tree, including incoming changes on the project branch. Shared inputs, configuration and dependency changes, edits outside the lists, new or missing files, a failed run or a service restart trigger a full run. If the check folder changes during a partial run, Orchestra reports an error and runs the full suite on retry.
 
 ## Project GitHub
 

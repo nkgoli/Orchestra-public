@@ -69,6 +69,19 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 60 },
         "command": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "parallelWithPrevious": { "const": true, "description": "Join the preceding group of independent commands in the same check folder." },
+        "fileScope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["feature", "inputs"],
+          "description": "Human-confirmed read-only check whose outcome depends only on the listed tracked files.",
+          "properties": {
+            "feature": { "type": "string", "minLength": 1, "maxLength": 60 },
+            "inputs": {
+              "type": "array", "maxItems": 64, "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+            }
+          }
+        },
         "after": {
           "type": "array",
           "items": { "type": "string", "minLength": 1, "maxLength": 60 },

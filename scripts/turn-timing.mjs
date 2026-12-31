@@ -13,7 +13,7 @@ export async function turnTimingReport(records) {
   const seen = new Set(), durations = [], firstOutput = [], firstTool = [];
   const totals = Object.fromEntries(buckets.map(key => [key, 0]));
   let elapsed = 0, reportingReasoning = 0, awaitingPermission = 0;
-  let measuredProviderTurns = 0, providerWaitMs = 0;
+  let measuredProviderTurns = 0, providerWaitMs = 0, firstActivityMs = 0, firstActivityTurns = 0;
   const timeouts = { model: 0, tool: 0, compaction: 0 };
   const visibleOutput = firstVisibleOutputTimings(), browser = browserTimings();
   for await (const record of records) {
@@ -25,9 +25,13 @@ export async function turnTimingReport(records) {
         buckets.reduce((sum, key) => sum + counters[key], 0) !== durationMs) continue;
     if (diagnosticId) seen.add(diagnosticId);
     for (const key of buckets) totals[key] += counters[key];
-    if (valid(counters.providerWaitMs) && counters.providerWaitMs <= counters.quietMs) {
+    if (counters.firstActivityMs === undefined && valid(counters.providerWaitMs) && counters.providerWaitMs <= counters.quietMs) {
       providerWaitMs += counters.providerWaitMs;
       measuredProviderTurns++;
+    } else if (counters.providerWaitMs === undefined && valid(counters.firstActivityMs) &&
+        counters.firstActivityMs <= counters.quietMs) {
+      firstActivityMs += counters.firstActivityMs;
+      firstActivityTurns++;
     }
     if (record.outcome === "failed") {
       if (record.reasonCode === "MODEL_IDLE_TIMEOUT") timeouts.model++;
@@ -49,7 +53,8 @@ export async function turnTimingReport(records) {
     // Preserve the five original buckets for historical comparisons. Never
     // add provider time to them again or infer a timeout from a silent gap.
     bottlenecks: { measuredProviderTurns, ...(measuredProviderTurns ? { providerWaitMs } : {}),
-      unclassifiedMs: totals.quietMs - providerWaitMs, timeouts },
+      ...(firstActivityTurns ? { firstActivityMs, firstActivityTurns } : {}),
+      unclassifiedMs: totals.quietMs - providerWaitMs - firstActivityMs, timeouts },
     sharePercent: elapsed === 0 ? null : Object.fromEntries(buckets.map(key => [key, Number((100 * totals[key] / elapsed).toFixed(2))])) };
 }
 

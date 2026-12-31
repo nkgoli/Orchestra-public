@@ -1,13 +1,78 @@
 /** ADR-276: at most six subagent Task turns run at once per project; queued turns keep their durable not-started state. */
 import assert from "node:assert/strict";
 import { ConsultantResponseOwner, SubagentTurnSlots, TaskActivationOwner } from "../../../dist/application/index.js";
-import { dependentCounts, dependencyRanks, taskResources } from "../../../dist/application/task-scheduling.js";
+import { projectExecutionPlan } from "../../../dist/application/project-execution-plan.js";
+import { dependentCounts, dependencyRanks, projectTaskRanks, taskDurationHistory, taskResources } from "../../../dist/application/task-scheduling.js";
 import { runHelperPlan } from "../../../dist/application/task-helper-plan.js";
 import { MAX_PARALLEL_SUBAGENTS } from "../../../dist/domain/index.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 /** Let queued promise continuations run. */
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+const timestamp = minutes => new Date(Date.UTC(2026, 1, 1) + minutes * 60_000).toISOString();
+
+/** Simulate two admitted lanes with the production planning view, a virtual
+ * clock and fixed Task durations. Permission for the integration is given at
+ * minute 13. The comparison changes only whether history is available. */
+function mixedWorkload(weighted) {
+  const jobs = [
+    ["a1", "investigation", 2], ["a2", "test", 2, "a1"], ["a3", "documentation", 2, "a2"],
+    ["b1", "investigation", 2], ["b2", "test", 2, "b1"], ["b3", "documentation", 2, "b2"],
+    ["render", "design", 12], ["integrate", "implementation", 8, "render"],
+  ];
+  const started = new Map(), running = new Map(), completed = new Map();
+  const tasks = jobs.map(([id, kind, minutes, prior]) => ({
+    ...sampleTask(id, kind, minutes), dependencyWorkItemIds: prior ? [prior] : [],
+    executionContract: ["render", "integrate"].includes(id)
+      ? { action: "work", artifactPolicy: "workspaceChanges", git: { operation: "implementation", ownedPaths: [id] } }
+      : { action: "work", artifactPolicy: "evidenceOnly" },
+  }));
+  const history = tasks.map(task => ({ ...task, id: "previous-" + task.id }));
+  const open = tasks.map(task => ({ ...task, lifecycle: "CLAIMED", submissions: [], resolutions: [] }));
+  const durations = weighted ? taskDurationHistory("p", [...history, ...open]) : undefined;
+  let now = 0, idle = 0;
+  while (completed.size < tasks.length) {
+    const items = tasks.map(task => ({
+      ...task, key: task.id, level: "task", title: task.id, priority: "P1", attention: "NORMAL",
+      state: completed.has(task.id) ? "CLOSED" : running.has(task.id) ? "IN_PROGRESS" : "CLAIMED",
+      latestResolution: completed.has(task.id) ? { code: "COMPLETED" } : null,
+      waitKind: task.id === "integrate" && now < 13 ? "APPROVAL" : "NONE",
+      assignedTo: task.assignments[0].owner,
+    }));
+    const plan = projectExecutionPlan({ jira: { items, truncated: false }, subagentTurns: {
+      limit: 2, queued: [], running: running.size, planning: { active: true, holds: {}, durations },
+      attempts: [...running.keys()].map(workItemId => ({ workItemId, agentId: "artist" })),
+    } }, true);
+    for (const task of plan.items.filter(item => item.group === "together")) {
+      const [, , minutes, prior] = jobs.find(([id]) => id === task.id);
+      assert.ok(!started.has(task.id));
+      if (prior) assert.ok(completed.get(prior) <= now, "prerequisite must be complete");
+      if (task.id === "integrate") assert.ok(now >= 13, "permission is still pending");
+      started.set(task.id, now);
+      running.set(task.id, now + minutes);
+    }
+    assert.ok(running.size <= 2);
+    const next = Math.min(...running.values(), now < 13 ? 13 : Infinity);
+    assert.ok(Number.isFinite(next) && next > now, "the plan must advance");
+    idle += (2 - running.size) * (next - now);
+    now = next;
+    for (const [id, end] of running) if (end === now) {
+      running.delete(id);
+      completed.set(id, now);
+    }
+  }
+  return { elapsedMinutes: now, idleSlotMinutes: idle, renderAt: started.get("render"), integrateAt: started.get("integrate") };
+}
+
+function sampleTask(id, kind, minutes) {
+  const owner = { kind: "agent", id: "artist" };
+  return {
+    projectId: "p", id, kind, lifecycle: "CLOSED", executionContract: { action: "work" },
+    assignments: [{ owner, assignedAt: timestamp(0) }], submissions: [{ submittedBy: owner, submittedAt: timestamp(minutes) }],
+    resolutions: [{ code: "COMPLETED" }], links: [], reopens: [],
+  };
+}
 
 /** Run every subagent slot contract. */
 export async function verifyContract() {
@@ -40,6 +105,66 @@ export async function verifyContract() {
     assert.equal(dependencyRanks([["a", ["b"]], ["b", ["a"]]]).get("a").depth, 0);
     const linear = Array.from({ length: 10000 }, (_, i) => [String(i), i ? [String(i - 1)] : []]);
     assert.equal(dependencyRanks(linear).get("0").depth, linear.length - 1);
+  });
+
+  await assertContractCase("PM-125: two planning lanes with independent checks, rendering and an explicit approval", async () => {
+    assert.deepEqual(mixedWorkload(false), { elapsedMinutes: 24, idleSlotMinutes: 16, renderAt: 4, integrateAt: 16 });
+    assert.deepEqual(mixedWorkload(true), { elapsedMinutes: 21, idleSlotMinutes: 10, renderAt: 0, integrateAt: 13 });
+  });
+
+  await assertContractCase("PM-125: use comparable completed owners, omit upstream time and flag missing estimates", async () => {
+    const past = sampleTask("completed", "implementation", 10);
+    const live = { ...past, id: "live", lifecycle: "CLAIMED", submissions: [], resolutions: [] };
+    const unknown = { ...live, id: "new", kind: "review" };
+    const prior = sampleTask("upstream", "investigation", 8);
+    const after = { ...past, id: "dependent", links: [{ kind: "depends_on", sourceId: "dependent", targetId: prior.id, hard: true }] };
+    const invalid = sampleTask("invalid", "implementation", 60);
+    const history = taskDurationHistory("p", [past, prior, after, live, unknown,
+      { ...invalid, projectId: "unrelated", id: "foreign" }, { ...invalid, id: "failure", resolutions: [{ code: "CANCELLED" }] },
+      { ...invalid, id: "reopened", reopens: [{}] }, { ...invalid, id: "lost", reconciliationRequired: true },
+      { ...invalid, id: "generation", assignments: [...past.assignments, ...invalid.assignments] },
+      { ...invalid, id: "mismatch", submissions: [{ submittedBy: { kind: "agent", id: "someone" }, submittedAt: timestamp(90) }] },
+      sampleTask("negative", "implementation", -20), sampleTask("zero", "implementation", 0),
+      { ...invalid, id: "remote", executionContract: { action: "work", remoteExecution: {} } },
+    ]);
+    assert.equal(history.matches.live.samples, 2);
+    assert.equal(history.matches.live.ms, 6 * 60_000, "median of 10 and (10 - 8)");
+    assert.equal(history.matches.new, undefined);
+    assert.equal(taskDurationHistory("p", [unknown, past]), undefined);
+    const plan = failures => projectExecutionPlan({
+      jira: { truncated: false, items: [live, unknown].map(task => ({
+        ...task, title: task.id, key: task.id, version: 1, level: "task", assignedTo: task.assignments[0].owner,
+        state: task.lifecycle, waitKind: "NONE", attention: "NORMAL", dependencyWorkItemIds: task === unknown ? ["live"] : [],
+      })) }, workActivationFailures: failures,
+      subagentTurns: { limit: 1, running: 0, queued: [], planning: { active: true, holds: {}, durations: history } },
+    }, true);
+    assert.match(plan([]).items[0].reason, /Chain ~15m \(1 unmatched\)/u);
+    const failed = plan([{ workItemId: "new", workItemVersion: 1 }]);
+    assert.match(failed.items[0].reason, /Chain ~6m \(min 2 samples\/step\)/u);
+    assert.equal(failed.items.find(item => item.id === "new").group, "inspect");
+    assert.match(plan([{ workItemId: "new", workItemVersion: 0 }]).items[0].reason, /Chain ~15m/u);
+  });
+
+  await assertContractCase("PM-125: a failed prerequisite removes its whole tail and reprices queued starts without dispatch", async () => {
+    const task = (id, kind, ...dependencies) => ({ ...sampleTask(id, kind, 1), lifecycle: "CLAIMED",
+      links: dependencies.map(targetId => ({ sourceId: id, targetId, hard: true, kind: "depends_on" })) });
+    const tasks = [task("a", "test"), task("b", "design"), task("c", "test"), task("join", "design", "a", "c"), task("tail", "test", "join"),
+      sampleTask("past-test", "test", 1), sampleTask("past-design", "design", 10)];
+    const ranks = projectTaskRanks("p", tasks);
+    assert.equal(ranks.get("a").chain.ms, 12 * 60_000);
+    const slots = new SubagentTurnSlots({ limit: 1 }), gate = Promise.withResolvers(), starts = [];
+    const hold = slots.run("p", "busy", "start", () => gate.promise);
+    const waiting = ["a", "b", "resume", "urgent"].map(id => slots.run("p", id, id === "resume" ? "resume" : "start",
+      async () => starts.push(id), [], id === "urgent" ? { priority: "P0" } : ranks.get(id)));
+    assert.deepEqual(slots.observe("p").queued, ["resume", "urgent", "a", "b"]);
+    const updated = projectTaskRanks("p", tasks.map(task => task.id === "c" ? { ...task, lifecycle: "CANCELLED" } : task));
+    assert.equal(updated.get("a").chain.ms, 60_000);
+    slots.refreshStartRanks("p", updated);
+    assert.deepEqual(starts, []);
+    assert.deepEqual(slots.observe("p").queued, ["resume", "urgent", "b", "a"]);
+    gate.resolve();
+    await Promise.all([hold, ...waiting]);
+    assert.deepEqual(starts, ["resume", "urgent", "b", "a"]);
   });
 
   await assertContractCase("PM-125: local resource waits leave independent verification free and never reserve a partial set", async () => {

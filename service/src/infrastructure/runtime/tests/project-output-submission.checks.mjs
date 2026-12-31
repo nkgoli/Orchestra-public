@@ -37,6 +37,39 @@ async function handoffSource(pool, id, entries) {
 
 /** Verify sealing never selects output, submissions remain addressable and recovery preserves prior bytes. */
 export async function verifyContract() {
+  await assertContractCase("Only a live inherited lease can recover current scene evidence from an intact seal", async () => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-output-scene-source-"));
+    let dependency;
+    const pool = new LocalCodingAgentWorkspacePool({ executionRoot: root, now: () => NOW,
+      dependencyOutput: async () => dependency });
+    try {
+      const path = "three-d/00000000-0000-4000-8000-000000000001/review.png";
+      const original = await handoffSource(pool, "model", { [path]: "review sheet" });
+      const unrelated = await pool.allocate({ ...input("other"), artifactPolicy: "projectOutput" });
+      dependency = original;
+      const lease = await pool.allocate({ ...input("build"), artifactPolicy: "projectOutput" });
+      const { attemptId } = lease.assignment;
+      const verified = { ...original, files: [{ ...original.files[0], sceneReceipt: "scene-mcp:v1:" + "a".repeat(64) }] };
+      // A restored lease has only producer coordinates. Look up evidence afresh without changing the binding.
+      dependency = verified;
+      assert.deepEqual(await pool.inheritedSceneSources(attemptId), verified);
+      assert.equal(await pool.inheritedSceneSources("missing"), undefined);
+      assert.equal(await pool.inheritedSceneSources(unrelated.assignment.attemptId), undefined);
+      assert.doesNotMatch(JSON.stringify(lease.inheritedOutput), /scene-mcp/u);
+      for (const stale of [undefined, { ...verified, submissionId: "submission:replacement" },
+        { ...verified, files: [{ ...verified.files[0], digest: "sha256:" + "f".repeat(64) }] }]) {
+        dependency = stale;
+        await assert.rejects(pool.inheritedSceneSources(attemptId), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
+      }
+      dependency = original;
+      assert.deepEqual(await pool.inheritedSceneSources(attemptId), original, "old receipts must not survive revocation");
+      dependency = verified;
+      const sibling = join(root, "project-output", "revisions", original.revision, "uncited.txt");
+      await chmod(sibling, 0o600);
+      await writeFile(sibling, "changed");
+      await assert.rejects(pool.inheritedSceneSources(attemptId), /PROJECT_OUTPUT_REVISION_CHANGED/u);
+    } finally { await pool.removeAll(); }
+  });
   await assertContractCase("A private continuation starts from cited files only and rechecks the source on submission", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-output-handoff-"));
     let selected, dependency;
@@ -60,6 +93,11 @@ export async function verifyContract() {
       dependency = source;
       const next = await allocate("next");
       assert.equal(next.outputBaseRevision, seal.revision);
+      const task = { scope: { projectId: next.projectId }, workItemId: next.workItemId, outcomeRef: "pond" };
+      const knowledge = await pool.sourceKnowledge(next, task);
+      assert.deepEqual(knowledge.modules.map(file => file.path), ["output/pond/index.html"]);
+      assert.equal(knowledge.modules[0].digest, digest("working pond"));
+      assert.doesNotMatch(JSON.stringify(next), /pond\/index\.html/u, "transient inventory stays out of recovery records");
       assert.equal(await pool.currentOutputRoot(), undefined);
       const out = join(next.path, "output");
       assert.deepEqual((await readdir(out)).sort(), ["fish.blend", "pond"]);
@@ -73,10 +111,12 @@ export async function verifyContract() {
       dependency = source;
       const finished = await pool.sealOutput(next.assignment.attemptId);
       assert.notEqual(finished.revision, seal.revision);
+      assert.equal(await pool.inheritedSceneSources(next.assignment.attemptId), undefined);
       selected = finished.revision;
       const chosen = await allocate("selected");
       assert.equal(await readFile(join(chosen.path, "output", "fish.blend"), "utf8"), "new model");
       assert.equal(chosen.inheritedOutput, undefined);
+      assert.equal(await pool.inheritedSceneSources(chosen.assignment.attemptId), undefined);
     } finally { await pool.removeAll(); }
   });
   await assertContractCase("Multiple hard dependencies share only verified files, retain edits on retry and recheck every source", async () => {
@@ -113,10 +153,12 @@ export async function verifyContract() {
       const retry = await allocate("build");
       assert.deepEqual(retry.inheritedOutput, next.inheritedOutput);
       await pool.prepareExecution(retry, async () => {});
+      assert.deepEqual(await pool.inheritedSceneSources(retry.assignment.attemptId), dependency);
       assert.equal(await readFile(join(retry.path, "output", "manifest.json"), "utf8"), "work in progress");
       for (const stale of [undefined, a, { sources: [a, { ...b, submissionId: "submission:new" }] },
         { sources: [a, { ...b, files: b.files.slice(1) }] }]) {
         dependency = stale;
+        await assert.rejects(pool.inheritedSceneSources(retry.assignment.attemptId), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
         await assert.rejects(pool.prepareExecution(retry, async () => {}), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
         await assert.rejects(pool.sealOutput(retry.assignment.attemptId), /PROJECT_OUTPUT_DEPENDENCY_CHANGED/u);
       }
@@ -126,6 +168,7 @@ export async function verifyContract() {
       selected = a.revision;
       const chosen = await allocate("chosen");
       assert.equal(chosen.inheritedOutput, undefined);
+      assert.equal(await pool.inheritedSceneSources(chosen.assignment.attemptId), undefined);
       assert.equal(await readFile(join(chosen.path, "output", "manifest.json"), "utf8"), "{}");
       assert.equal((await readdir(join(chosen.path, "output"))).includes("audio"), false);
     } finally { await pool.removeAll(); }
@@ -149,10 +192,12 @@ export async function verifyContract() {
       await writeFile(join(out, "index.html"), "unrelated");
       await writeFile(join(out, "water.wav"), "existing edit");
       await assert.rejects(pool.prepareExecution(lease, async () => {}), /PROJECT_OUTPUT_DEPENDENCY_CONFLICT/u);
+      assert.equal(await pool.inheritedSceneSources(lease.assignment.attemptId), undefined);
       assert.equal(await readFile(join(out, "water.wav"), "utf8"), "existing edit");
       assert.deepEqual((await readdir(out)).sort(), ["index.html", "water.wav"]);
       await writeFile(join(out, "water.wav"), "water");
       await pool.prepareExecution(lease, async () => {});
+      assert.deepEqual(await pool.inheritedSceneSources(lease.assignment.attemptId), dependency);
       assert.equal(await readFile(join(out, "index.html"), "utf8"), "unrelated");
       assert.equal(await readFile(join(out, "shapes", "model.glb"), "utf8"), "fish");
       await writeFile(join(out, "water.wav"), "new edit");

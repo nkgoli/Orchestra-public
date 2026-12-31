@@ -1,7 +1,10 @@
 /** FR-TOOL-001/004, UI-160. Synthetic sessions never install tools, show dialogs or issue network calls. */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -402,6 +405,61 @@ test("local jobs use one immutable revision, only selected engines, deduplicatio
   assert.equal((await call("scene_export", { ...update, formats: ["blend", "glb"] })).jobId, selected.jobId);
   assert.equal(renders.length, 3);
   assert.ok(result.timings.some(({ stage, ms }) => stage === "rendering_blender" && ms >= 0));
+});
+
+test("only a reopened Blender export with matching staged bytes and model count reaches Output and scene_status", async t => {
+  const options = await fixture(t);
+  const outputRoot = await realpath(options.outputRoot), scratch = await realpath(options.scratch);
+  // Intercept just this module's engine calls. Exercise real staging, publication and job receipts.
+  const renderer = new URL("../../integrations/acp/browser-runtime/launchers/three-d/render.mjs", import.meta.url);
+  renderer.searchParams.set("fixture", randomUUID());
+  const stub = "data:text/javascript," + encodeURIComponent(`
+    export const engine = {};
+    export const spawn = (...args) => engine.start(...args);
+    export const ensureEngine = () => process.execPath;
+    export const engineEnvironment = () => ({});
+  `);
+  const hooks = registerHooks({ resolve(name, context, next) {
+    if (context.parentURL === renderer.href && ["node:child_process", "./dependencies.mjs"].includes(name))
+      return { url: stub, shortCircuit: true };
+    return next(name, context);
+  } });
+  t.after(() => hooks.deregister());
+  const { engine } = await import(stub);
+  const { renderScene } = await import(renderer);
+  const bytes = "editable model", sha256 = createHash("sha256").update(bytes).digest("hex");
+  let marker;
+  engine.start = (_, args, { cwd }) => {
+    assert.ok(args.includes("--factory-startup") && args.includes("--disable-autoexec"));
+    assert.match(args.at(-1), /create-scene\.py$/u);
+    writeFileSync(join(cwd, "scene.blend"), bytes);
+    writeFileSync(join(cwd, "render.png"), "still");
+    if (marker) writeFileSync(join(cwd, "blend-verified"), marker);
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit("close", 0));
+    return child;
+  };
+  const call = createSceneTools({ outputRoot, scratch }, renderScene);
+  const ref = identity(await call("scene_create", { ...recipe, objects: [part, part] }));
+  const render = async formats => status(call, await call("scene_export", { ...ref, formats }));
+  for (marker of [undefined, sha256 + " 1", "0".repeat(64) + " 2"]) {
+    const failed = await render(["blend", "png"]);
+    assert.equal(failed.code, "THREE_D_BLEND_VERIFICATION_FAILED");
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.blendVerification, undefined);
+    assert.deepEqual(await readdir(join(outputRoot, "three-d")), []);
+  }
+  marker = sha256 + " 2";
+  const result = await render(["blend", "png"]);
+  assert.equal(result.state, "completed");
+  assert.deepEqual(result.blendVerification, { reopened: true, validMeshes: 2, sha256 });
+  assert.equal(result.files.find(file => file.path.endsWith("/scene.blend")).sha256, sha256);
+  const [folder] = await readdir(join(outputRoot, "three-d"));
+  assert.deepEqual((await readdir(join(outputRoot, "three-d", folder))).sort(), ["render.png", "scene.blend"]);
+  assert.equal((await render(["png"])).blendVerification, undefined);
+  assert.equal((await status(call, await call("scene_preview", ref))).blendVerification, undefined);
+  assert.doesNotMatch(JSON.stringify(await call("scene_get")), /blendVerification/u);
+  assert.deepEqual(await readdir(scratch), []);
 });
 
 test("a failed local job cannot start a paid fallback or leak raw errors", async () => {

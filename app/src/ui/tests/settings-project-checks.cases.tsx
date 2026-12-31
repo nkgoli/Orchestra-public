@@ -120,6 +120,32 @@ export async function verifySettingsProjectChecksContract(): Promise<void> {
     expect(container.textContent).toContain("Saved. Results now merge without checks.");
   }, { before: [mount], after: [unmount] });
 
+  await assertUICase("UI-157: only an explicit complete file scope survives a save and editing the command disables reuse", async () => {
+    const command = { name: "Dock", command: "node --check dock.js" };
+    const client = { load: vi.fn(async () => view(1, { commands: [command] })),
+      save: vi.fn(async (_projectId: string, version: number, settings: ProjectCheckSettingsView) => view(version + 1, settings)) };
+    await act(async () => { root.render(<SettingsProjectChecks scope={scope} client={client} />); });
+    await settle();
+    const reuse = () => checkbox("Reuse a passing result for unchanged files");
+    expect(reuse().checked).toBe(false);
+    await act(async () => { reuse().click(); });
+    expect(button("Save")!.disabled).toBe(true);
+    await type(container.querySelector<HTMLInputElement>(".settings-checks__scope input[type=text]")!, "Pier");
+    const inputs = container.querySelector<HTMLTextAreaElement>(".settings-checks__scope textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(inputs, "dock.js\n dock.test.js \n");
+      inputs.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Save");
+    expect(client.save.mock.calls[0]![2].commands).toEqual([{ ...command, fileScope: { feature: "Pier", inputs: ["dock.js", "dock.test.js"] } }]);
+    expect(reuse().checked).toBe(true);
+    expect(button("Save")!.disabled).toBe(true);
+    await type(rows()[0]!.command, "npm test");
+    expect(reuse().checked).toBe(false);
+    await click("Save");
+    expect(client.save.mock.calls[1]![2].commands).toEqual([{ name: "Dock", command: "npm test" }]);
+  }, { before: [mount], after: [unmount] });
+
   await assertUICase("UI-157: standards default on without dirtying old records and retain individual choices while disabled", async () => {
     const commands = [{ name: "Tests", command: "npm test" }];
     const client = { load: vi.fn(async () => view(4, { commands, holdMerge: true })),

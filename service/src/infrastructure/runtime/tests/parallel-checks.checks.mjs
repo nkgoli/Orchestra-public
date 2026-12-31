@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,13 @@ export async function verifyContract() {
     const parse = commands => parseProjectCheckSettings({ commands, holdMerge: true });
     assert.deepEqual(parse(commands).commands, commands);
     assert.throws(() => parse(commands.slice(2)));
+    const scoped = fileScope => parse([{ ...commands[0], fileScope }]);
+    const valid = { feature: "Deck", inputs: ["src/deck.js", "test/deck.js"] };
+    assert.deepEqual(scoped(valid).commands[0].fileScope, valid);
+    for (const inputs of [[], [".."], ["."], ["/absolute"], ["C:/outside.js"], ["folder/*.js"], ["x.js", "X.js"], [".git/HEAD"], ["a//b"], ["dir/../x.js"]]) {
+      assert.throws(() => scoped({ ...valid, inputs }), /SCOPE_INVALID/u);
+    }
+    assert.throws(() => scoped({ ...valid, feature: " " }), /SCOPE_INVALID/u);
     assert.throws(() => parse([commands[0], { ...commands[1], parallelWithPrevious: "true" }]));
     for (const after of [["lint"], ["build"], ["missing"], ["setup", "setup"], [0], "setup", null]) {
       assert.throws(() => parse([commands[0], { ...commands[1], after }, commands[3]]));
@@ -23,6 +31,100 @@ export async function verifyContract() {
     assert.throws(() => parse([commands[0], { ...commands[2], after: [] }]));
     assert.deepEqual(parse([commands[0], { ...commands[1], after: [] }, { ...commands[3], after: ["lint"] }])
       .commands[2].after, ["lint"]);
+  });
+
+  await assertContractCase("incremental checks match a fresh suite across feature changes, global edits, failures and uncertain inputs", async t => {
+    const root = await mkdtemp(join(tmpdir(), "feature-checks-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const files = new Map(["boat.js", "tilt.js", "audio.js", "dock.js", "water.js", "vite.config.ts", "package-lock.json",
+      "src/shared.ts", "common.js", "app.configs.json", "settings.gradle.kts", "unclaimed.js"].map(path => [path, "original"]));
+    const check = (name, feature, inputs, after = []) => ({ name, command: name, after, fileScope: { feature, inputs } });
+    const commands = [
+      check("Sail", "Boat", ["boat.js", "water.js", "vite.config.ts"]),
+      check("Tilt", "Boat", ["tilt.js"]),
+      check("Sound", "Audio", ["audio.js", "package-lock.json", "src/shared.ts", "common.js", "app.configs.json", "settings.gradle.kts"]),
+      check("Dock", "Pier", ["dock.js", "water.js"]),
+      check("Launch", "Launch", ["dock.js"], ["Sail"]),
+    ];
+    let generation = 1, sequence = 0, available = true, inventoryError = false, dirtyAfterRun = false;
+    const launches = [];
+    const runner = () => new LocalProjectCheckRunner({
+      folders: { withCheckFolder: async (_, run) => {
+        let visits = 0;
+        return run(root, available ? {
+          files: async () => {
+            if (inventoryError) throw new Error("inventory unavailable");
+            return [...files].map(([path, text]) => ({ path, mode: "100644", objectId: createHash("sha256").update(text).digest("hex") }));
+          },
+          unchanged: async () => !dirtyAfterRun || ++visits === 1,
+        } : undefined);
+      } },
+      launcher: async () => ({ command }) => {
+        launches.push(command);
+        const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null });
+        const inputs = commands.find(row => row.command === command).fileScope.inputs;
+        setImmediate(() => child.emit("exit", inputs.every(path => files.has(path) && files.get(path) !== "fault") ? 0 : 1));
+        return { child, stop: async () => {} };
+      },
+      parentEnvironment: {}, receiptRoot: root,
+    });
+    const incremental = runner();
+    async function compare(expected, overrides = {}) {
+      const request = { runId: "test-" + ++sequence, projectId: "project", repositoryId: "repo", repositoryGeneration: generation,
+        commands, timeoutMs: 2000, ...overrides };
+      launches.length = 0;
+      const selected = await incremental.run(request);
+      assert.deepEqual([...launches].sort(), [...expected].sort());
+      assert.deepEqual(selected.filter(row => row.reasonCode === "PROJECT_CHECKS_INPUTS_UNCHANGED").map(row => row.name),
+        selected.filter(row => !launches.includes(row.name) && row.status !== "skipped").map(row => row.name));
+      const full = await runner().run({ ...request, runId: request.runId + "-full" });
+      assert.deepEqual(selected.map(row => row.status), full.map(row => row.status));
+      return selected;
+    }
+    const all = commands.map(row => row.name);
+    await compare(all);
+    files.set("audio.js", "quiet");
+    await compare(["Sound"]);
+    files.set("boat.js", "heading");
+    await compare(["Sail", "Tilt", "Launch"]);
+    for (const path of ["water.js", "vite.config.ts", "package-lock.json", "src/shared.ts", "common.js",
+      "app.configs.json", "settings.gradle.kts", "unclaimed.js", "new.js"]) {
+      files.set(path, "changed");
+      await compare(all);
+    }
+    files.delete("new.js");
+    await compare(all);
+    files.set("boat.js", "fault");
+    const failure = await compare(["Sail", "Tilt"]);
+    assert.equal(failure[0].status, "failed");
+    assert.equal(failure[4].status, "skipped");
+    files.set("boat.js", "fixed");
+    await compare(all);
+    generation++;
+    await compare(all);
+    await compare(all, { timeoutMs: 4000 });
+    await compare(all);
+    available = false;
+    await compare(all);
+    available = true;
+    await compare(all);
+    inventoryError = true;
+    await compare(all);
+    inventoryError = false;
+    await compare(all);
+    dirtyAfterRun = true;
+    files.set("audio.js", "changed");
+    const uncertain = await incremental.run({ runId: "uncertain", projectId: "project", repositoryId: "repo",
+      repositoryGeneration: generation, commands, timeoutMs: 2000 });
+    assert.equal(uncertain[0].reasonCode, "PROJECT_CHECKS_INPUTS_UNCONFIRMED");
+    assert.equal(uncertain[0].status, "error");
+    dirtyAfterRun = false;
+    await compare(all);
+    files.delete("audio.js");
+    assert.equal((await compare(all))[2].status, "failed");
+    files.set("audio.js", "restored");
+    await compare(all);
+    await compare(all, { commands: commands.map(({ fileScope, ...entry }) => entry) });
   });
 
   for (const fail of [false, true]) await assertContractCase("only declared predecessors gate a branch, failure = " + fail, async t => {

@@ -203,7 +203,12 @@ export interface DependencyOutputSource {
   readonly workItemId: string;
   readonly submissionId: string;
   readonly revision: string;
-  readonly files: readonly { readonly path: string; readonly digest: string }[];
+  readonly files: readonly {
+    readonly path: string;
+    readonly digest: string;
+    /** Producer's bound Blender check for this exact managed file. Not part of the selection digest. */
+    readonly sceneReceipt?: string;
+  }[];
 }
 
 /** Executes explicitly assigned work and restores retained attempts only through admitted continuation paths. */

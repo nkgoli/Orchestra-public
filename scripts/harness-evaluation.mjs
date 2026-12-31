@@ -90,7 +90,7 @@ export function harnessBudget(records, start, now, turns) {
 }
 
 /** Preserve the difference between a settled project, a bound delivery and a human playtest. */
-export async function evaluateHarnessRun(test, run, readOutput) {
+export async function evaluateHarnessRun(test, run, readOutput, readSealedWorkspaceOutput) {
   const gaps = new Set();
   const deliveries = run.receipts.filter((row) => row.policy === "projectOutput" || row.policy === "workspaceChanges");
   if (!run.phases?.length) gaps.add("missing-plan");
@@ -157,12 +157,25 @@ export async function evaluateHarnessRun(test, run, readOutput) {
     }
     const checked = new Set(passed.flatMap((c) => c.files));
     const submitted = new Set((row.files ?? []).map(normalize));
+    const playtested = new Set();
+    for (const check of passed) {
+      if (check.name !== "visual-interaction" || !check.required || !/^playtest:v1:[a-f0-9]{64}$/u.test(check.referenceId)) continue;
+      const pages = check.files.filter(file => /\.html?$/iu.test(file));
+      const page = pages.length === 1 ? pages[0] : pages.find(file => /^(?:output\/)?index\.html?$/iu.test(file));
+      if (page) playtested.add(page);
+    }
     const verified = new Set();
     for (const [path, file] of bound) {
       if ((!workspace && !submitted.has(normalize(path))) || !/\.(?:html?|blend|glb)$/iu.test(path)) continue;
       let bytes;
       try {
         bytes = await readOutput(source, path);
+        // Null means that the exact commit tree omitted Output. An unavailable Git
+        // read, an empty blob or any changed bytes must fail without a fallback.
+        if (bytes === null && workspace && readSealedWorkspaceOutput && path.startsWith("output/") &&
+            checked.has(path) && [...playtested].some(page => /^output\/index\.html?$/iu.test(page))) {
+          bytes = await readSealedWorkspaceOutput(row, path, run.projectId);
+        }
       } catch {
         gaps.add("unreadable-file");
         continue;
@@ -183,11 +196,7 @@ export async function evaluateHarnessRun(test, run, readOutput) {
       ) {
         entryPoints++;
         // A service-observed response on this exact page does not prove the user's full gameplay loop.
-        if (passed.some(c => {
-          if (c.name !== "visual-interaction" || !c.required || !/^playtest:v1:[a-f0-9]{64}$/u.test(c.referenceId)) return false;
-          const pages = c.files.filter(file => /\.html?$/iu.test(file));
-          return path === (pages.length === 1 ? pages[0] : pages.find(file => /^(?:output\/)?index\.html?$/iu.test(file)));
-        })) playtestProofs++;
+        if (playtested.has(path)) playtestProofs++;
       }
     }
     const hasScene = passed.some(
@@ -211,6 +220,7 @@ export async function evaluateHarnessRun(test, run, readOutput) {
     gaps: [...gaps],
     elapsedMs: run.elapsedMs,
     permissionMs: run.permissionMs,
+    ...(typeof run.projectApproval === "boolean" && { projectApproval: run.projectApproval }),
     firstTaskMs: run.firstTaskMs,
     firstOutputMs: run.firstOutputMs,
     messages: run.openingMessages,

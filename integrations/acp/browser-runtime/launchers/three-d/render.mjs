@@ -31,7 +31,7 @@ async function receipt(path, name, signal) {
  * Publish a fixed set of ordinary scratch files in one directory rename. Return Task-relative
  * paths, byte counts and SHA-256 digests. Cancellation before the rename leaves no published result.
  */
-export async function saveFiles(outputRoot, dir, names, signal) {
+export async function saveFiles(outputRoot, dir, names, signal, blendMeshes) {
   signal.throwIfAborted();
   if (!names.length || names.some(name => !deliverables.has(name)) || new Set(names).size !== names.length)
     fail("THREE_D_OUTPUT_UNSAFE");
@@ -55,6 +55,15 @@ export async function saveFiles(outputRoot, dir, names, signal) {
       await ordinary(dirname(target));
       await copyFile(source, target, constants.COPYFILE_EXCL);
       files.push(await receipt(target, "output/three-d/" + id + "/" + name, signal));
+    }
+    if (blendMeshes !== undefined) {
+      // Match the script's private success marker against the bytes staged for publication.
+      const proof = join(dir, "blend-verified");
+      const blend = files.find(file => file.path.endsWith("/scene.blend"));
+      const expected = blend?.sha256 + " " + blendMeshes;
+      const marker = await ordinary(proof, true).catch(() => undefined);
+      if (!blend || !Number.isSafeInteger(blendMeshes) || blendMeshes < 1 || marker?.size !== expected.length ||
+          await readFile(proof, { signal, encoding: "utf8" }) !== expected) fail("THREE_D_BLEND_VERIFICATION_FAILED");
     }
     // Never replace a changed grant or a pre-existing destination, including a dangling link.
     if ((await ordinary(outputRoot)).ino !== root.ino || (await ordinary(parent)).ino !== grant.ino ||
@@ -427,7 +436,11 @@ export async function renderScene(options, scene, { signal, progress, mode, form
       names.push("orbit.mp4");
     }
     progress("saving");
-    return { files: await saveFiles(outputRoot, dir, names, signal), ...(performanceReport && { performanceReport }) };
+    const blendMeshes = formats.includes("blend") ? scene.objects.length : undefined;
+    const files = await saveFiles(outputRoot, dir, names, signal, blendMeshes);
+    const blendVerification = blendMeshes && { reopened: true, validMeshes: blendMeshes,
+      sha256: files.find(file => file.path.endsWith("/scene.blend")).sha256 };
+    return { files, ...(performanceReport && { performanceReport }), ...(blendVerification && { blendVerification }) };
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }

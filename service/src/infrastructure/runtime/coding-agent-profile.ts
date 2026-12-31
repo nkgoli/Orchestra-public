@@ -777,7 +777,7 @@ export function taskManagerResponsePrompt(
     `MANAGER_RESPONSE_JSON=${JSON.stringify(managerResponse)}`,
     ...taskVisualDirection(taskContext, true),
     ...(taskContext.projectBaseline?.projectMemorySelection === undefined ? [] : [
-      "selectedMemoryHeads replaces the prior selection. Earlier versions and omitted notes are historical. A null acceptedPlanVersion clears prior plan context. Check changed plan versions and needed notes with get_current_task_context(section=project).",
+      "selectedMemoryHeads replaces the prior selection. Earlier versions and omitted notes are historical. sourceKnowledge replaces the earlier source map, and null clears it. A null acceptedPlanVersion clears prior plan context. Check changed plan versions and needed notes with get_current_task_context(section=project).",
     ]),
     `TASK_CONTINUITY_JSON=${JSON.stringify(taskReplyContinuity(taskContext, contextByteLimit, linkedHandoffHeld))}`,
   ];

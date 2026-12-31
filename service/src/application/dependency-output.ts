@@ -1,13 +1,16 @@
 /** Resolve the exact owner-reported files a private One shot continuation may inherit. */
-import type { WorkItemState } from "../domain/index.js";
+import { taskReportDigest, type TaskWorkReport, type WorkItemState } from "../domain/index.js";
 import type { DependencyOutput, DependencyOutputSource } from "../ports/index.js";
 import { reviewKind, reviewPath } from "./artifact-review-ledger.js";
 import { routineDelivery, settledMedia } from "./artifact-output-registration.js";
 import type { ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 
+type Digest = (preimage: string) => string;
+
 /** Only inherit Output when every direct producer is eligible. Other dependencies only order work. */
 export function dependencyOutput(projectId: string, tenantId: string, workItemId: string,
-  tasks: readonly WorkItemState[], snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>): DependencyOutput | undefined {
+  tasks: readonly WorkItemState[], snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>,
+  digest: Digest): DependencyOutput | undefined {
   if (snapshot.mode !== "oneShot") return;
   const local = tasks.filter(task => task.projectId === projectId && task.tenantId === tenantId);
   const task = local.find(item => item.id === workItemId);
@@ -24,7 +27,7 @@ export function dependencyOutput(projectId: string, tenantId: string, workItemId
   const sources: DependencyOutputSource[] = [];
   for (const dependency of dependencies) {
     if (dependency.executionContract?.artifactPolicy !== "projectOutput") continue;
-    const source = verifiedSource(dependency, task, snapshot, manualReviewIds);
+    const source = verifiedSource(dependency, task, snapshot, manualReviewIds, digest);
     if (!source) return;
     sources.push(source);
   }
@@ -33,8 +36,46 @@ export function dependencyOutput(projectId: string, tenantId: string, workItemId
   return { sources };
 }
 
+// bindTaskWorkReport appends check-only paths after the owner's top-level files. Only the
+// latter were validated against live Blender jobs. Recover the exact prefix from the input
+// digest, starting with the common case of all files. Reports are bounded to 64 paths.
+function deliveredPaths(report: TaskWorkReport, digest: Digest): ReadonlySet<string> {
+  const files = report.files.map(file => file.path);
+  if (files.length > 64 || new Set(files).size !== files.length) return new Set();
+  const checks = report.checks.map(({ referenceId: _referenceId, ...check }) => check);
+  const cited = new Set(checks.flatMap(check => check.files));
+  while (files.length >= 2) {
+    if (taskReportDigest({ repositoryChanges: report.repositoryChanges, reportOnly: report.reportOnly,
+      files, checks }, digest) === report.inputDigest) return new Set(files);
+    if (!cited.has(files.pop()!)) break;
+  }
+  return new Set();
+}
+
+// A review sheet lives in a separate job folder. It can accompany a complete export in
+// the same stamped check, but cannot supply proof by itself or by matching bytes alone.
+function sceneReceipts(report: TaskWorkReport, checkRefs: readonly string[], digest: Digest): ReadonlyMap<string, string> {
+  const receipts = new Map<string, string>();
+  let paths: ReadonlySet<string> | undefined;
+  for (const check of report.checks) {
+    if (check.name !== "creative-3d" || check.required !== true || check.outcome !== "passed" ||
+        !/^scene-mcp:v1:[a-f0-9]{64}$/u.test(check.referenceId) || !checkRefs.includes(check.referenceId)) continue;
+    const delivered = paths ??= deliveredPaths(report, digest);
+    const cited = new Set(check.files.filter(path => delivered.has(path)));
+    const exports: string[] = [], reviews: string[] = [];
+    for (const path of cited) {
+      const match = /^(output\/three-d\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/)((?:godot\/)?[a-z0-9.-]+)$/u.exec(path);
+      if (!match) continue;
+      if (match[2] === "review.png") reviews.push(path);
+      else if (cited.has(match[1] + "scene.blend") && cited.has(match[1] + "model.glb")) exports.push(path);
+    }
+    if (exports.length) for (const path of [...exports, ...reviews]) receipts.set(path, check.referenceId);
+  }
+  return receipts;
+}
+
 function verifiedSource(source: WorkItemState, task: WorkItemState,
-  snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>): DependencyOutputSource | undefined {
+  snapshot: ReviewedAssetSnapshot, manualReviewIds: ReadonlySet<string>, digest: Digest): DependencyOutputSource | undefined {
   const { projectId, tenantId, executionContract: contract } = task;
   const previous = source.executionContract;
   if (!contract || source.lifecycle !== "CLOSED" || source.reconciliationRequired ||
@@ -54,8 +95,11 @@ function verifiedSource(source: WorkItemState, task: WorkItemState,
   const refs = submission.artifactRefs.filter(ref => ref.startsWith("artifact:project-output-revision:"));
   const revision = refs.length === 1 && /^artifact:project-output-revision:([a-f0-9]{64})$/u.exec(refs[0]!)?.[1];
   if (!revision) return;
-  const files = report.files.filter(file => file.path.startsWith("output/"))
-    .map(file => ({ path: file.path.slice(7), digest: file.digest }));
+  const receipts = sceneReceipts(report, submission.checkRefs, digest);
+  const files = report.files.filter(file => file.path.startsWith("output/")).map(file => {
+    const sceneReceipt = receipts.get(file.path);
+    return { path: file.path.slice(7), digest: file.digest, ...(sceneReceipt && { sceneReceipt }) };
+  });
   if (!files.length || files.some(file => !reviewPath(file.path) || !/^sha256:[a-f0-9]{64}$/u.test(file.digest) ||
       reviewKind(file.path) === "studio")) return;
 

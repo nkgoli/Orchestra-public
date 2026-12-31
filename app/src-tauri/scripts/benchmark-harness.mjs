@@ -6,6 +6,8 @@ import { lstat, mkdir, mkdtemp, readdir, realpath, writeFile } from "node:fs/pro
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { prepareBenchmarkApproval } from "./benchmark-approval.mjs";
+import { sealedWorkspaceReader, workspaceOmitsOutput } from "./benchmark-output.mjs";
 import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
@@ -350,7 +352,7 @@ const projects = [
     features: ["Three questions with answer feedback", "Accurate score", "Retry clears answers"],
   },
 ];
-async function start(test, settings) {
+async function start(test, settings, autoApprove) {
   const { request } = api;
   const runtimeKind = providers.get(provider);
   const member = (id, name, role, color) => ({ id, name, role, color, runtimeKind, executionBackendId: "acp-runtime" });
@@ -404,7 +406,10 @@ async function start(test, settings) {
   out({ stage: "probe", state: code(row?.state), reason: code(row?.reason), elapsed: age() });
   check(row?.state === "available" && row?.reason === "authenticated", "PROVIDER_NOT_AUTHENTICATED");
   check(!interrupted && !runs.has(test.id) && settings.connections.length === 0, "LIVE_DISABLED");
-  const run = { test, id, start: Date.now(), posted: 1, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
+  const projectApproval = await prepareBenchmarkApproval(request, id, autoApprove);
+  out({ stage: "tool-approval", project: test.id, enabled: projectApproval });
+  check(!interrupted, "INTERRUPTED");
+  const run = { test, id, projectApproval, start: Date.now(), posted: 1, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
   runs.set(test.id, run);
   await request(
     "/phase3/channels/" + encodeURIComponent(projection.selectedChannelId) + "/messages",
@@ -510,6 +515,7 @@ async function observe(run) {
   const evidence = {
     project: test.id,
     openingMessages: run.posted,
+    projectApproval: run.projectApproval,
     permissionMs: budget.permissionMs,
     elapsedMs,
     firstTaskMs: run.firstTaskMs,
@@ -539,8 +545,15 @@ async function observe(run) {
   for (const row of snapshots) {
     const commit = row.report?.repositoryChanges?.commitSha;
     if (!commit || row.policy !== "workspaceChanges") continue;
+    const separateOutput = row.report.files.some(file => file.path.startsWith("output/")) &&
+      await workspaceOmitsOutput(api.request, id, commit);
     for (const { path } of row.report.files) {
       if (!/\.(?:html?|blend|glb)$/iu.test(path) || cached >= 64 * 1024 * 1024) continue;
+      if (separateOutput && path.startsWith("output/")) {
+        // Only a verified absence may try this attempt's separate seal after shutdown.
+        run.files.set(commit + ":" + path, null);
+        continue;
+      }
       const bytes = await api
         .request("/projects/" + id + "/workspace/file?" + new URLSearchParams({ commit, path }), undefined, {
           binary: true,
@@ -578,7 +591,7 @@ async function grade(run) {
     );
     check((await realpath(file)).toLowerCase() === file.toLowerCase(), "LINKED_OUTPUT");
     return read(file, 128 * 1024 * 1024);
-  });
+  }, sealedWorkspaceReader(root, id));
   if (score.outcome !== "delivery-verified") process.exitCode = 1;
   await writeFile(join(root, test.id + ".json"), JSON.stringify(score, null, 2), { flag: "wx" });
   out({ ...score, pendingInteractionChecks: test.features.length });
@@ -586,7 +599,10 @@ async function grade(run) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { live: { type: "boolean" }, provider: { type: "string" }, cases: { type: "string" } },
+    options: {
+      live: { type: "boolean" }, provider: { type: "string" }, cases: { type: "string" },
+      "no-auto-approve": { type: "boolean" },
+    },
   });
   provider = values.provider ?? "codex";
   const live = values.live === true;
@@ -614,7 +630,7 @@ async function main() {
       if (interrupted) break;
       const status = await api.request("/local/service/status");
       check(!status.busy, "TEST_BUSY");
-      await start(test, settings);
+      await start(test, settings, !values["no-auto-approve"]);
       const run = runs.get(test.id);
       while (!run.result && !interrupted) {
         await observe(run);

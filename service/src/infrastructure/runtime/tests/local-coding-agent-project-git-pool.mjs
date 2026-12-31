@@ -12,6 +12,8 @@ import { hardenedGitArguments, hardenedGitEnvironment } from "../../../../dist/i
 import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { reviewedProjectPath } from "../../../../dist/domain/reviewed-asset.js";
 import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
+import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
+import { taskBootstrapContext, taskReplyContinuity } from "../../../../dist/infrastructure/runtime/task-model-context.js";
 
 // FR-GIT-001–004/FR-RUNTIME-004: deterministic commit and recovery timestamps.
 const NOW = "2026-09-08T12:00:00.000Z";
@@ -218,8 +220,75 @@ export async function verifyProjectAssetBindings() {
   }
 }
 
+/** Verify knowledge against the actual Task checkout, including changes made after assignment. */
+export async function verifyTaskSourceKnowledge() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-source-map-")));
+  try {
+    let ordinal = 0;
+    const projectId = "project-1";
+    const custody = new LocalProjectGitWorkspace({ stateRoot: join(root, "git"), workspaceRoot: join(root, "projects"),
+      now: () => NOW, createId: () => "map-" + ++ordinal });
+    const binding = await custody.prepareProject({ projectId, repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const pool = new LocalCodingAgentWorkspacePool({ projectGit: custody, executionRoot: join(root, "runtime"), now: () => NOW });
+    const allocation = { projectId, workItemId: "task:bounded-outcome", workKind: "implementation", agentId: "one",
+      displayName: "One", assignedRole: "Builder", responsibility: "consultant", lineageId: "one", executorId: "one",
+      action: "work", artifactPolicy: "workspaceChanges", git: { repositoryId: binding.repositoryId, repositoryGeneration: 1,
+        operation: "work", baseCommit: binding.initialCommit } };
+    const lease = await pool.allocate(allocation);
+    await pool.prepareExecution(lease, async () => {});
+    const { task, resolved } = taskInstructionFixture();
+    task.executionContract.git = allocation.git;
+    const entry = join(lease.path, "index.ts");
+    const module = join(lease.path, "checkout.ts");
+    await writeFile(entry, 'import { calculateTotal } from "./checkout.js";\nexport function pay() {}\n');
+    const original = "export function calculateTotal() {\n  // FIXME: NEVER_COPY_THIS_COMMENT\n  return 1;\n}\n";
+    await writeFile(module, original);
+    await writeFile(join(lease.path, "secrets.js"), "export function password() {}");
+    await writeFile(join(lease.path, "untracked.ts"), "export function neverShared() {}");
+    git(lease.path, ["add", "--", "index.ts", "checkout.ts", "secrets.js"]);
+    const read = () => pool.sourceKnowledge(lease, task);
+    const first = await read();
+    assert.deepEqual(first.modules.map(file => file.path), ["index.ts", "checkout.ts"]);
+    assert.deepEqual(first.modules[0].imports, [{ line: 1, target: "checkout.ts" }]);
+    assert.deepEqual(first.modules[1].featureSymbols, [{ line: 1, name: "calculateTotal" }]);
+    assert.deepEqual(first.modules[1].limitations, [{ line: 2, marker: "FIXME", afterSymbol: "calculateTotal" }]);
+    assert.equal(first.modules[1].digest, "sha256:" + createHash("sha256").update(original).digest("hex"));
+    assert.doesNotMatch(JSON.stringify(first), /NEVER_COPY|password|neverShared/u);
+    assert.deepEqual(first, await read(), "same source has the same coordinates");
+    task.projectBaseline = { sourceKnowledge: first, projectMemorySelection: {}, projectMemory: [] };
+    const brief = taskBootstrapContext(task, resolved);
+    assert.deepEqual(brief.sourceKnowledge, first);
+    const { sourceKnowledge, ...essential } = brief;
+    const budget = Buffer.byteLength(JSON.stringify(JSON.stringify(essential)));
+    assert.deepEqual(taskBootstrapContext(task, resolved, budget), essential, "the optional hints yield to the actual assignment");
+    await writeFile(module, "export function totalWithTax() {}\n");
+    const edited = await read();
+    assert.notEqual(edited.modules[1].digest, sourceKnowledge.modules[1].digest);
+    assert.deepEqual(edited.modules[1].featureSymbols, [{ line: 1, name: "totalWithTax" }]);
+    assert.equal(edited.modules[1].limitations, undefined);
+    git(lease.path, ["mv", "checkout.ts", "payment.ts"]);
+    const renamed = await read();
+    assert.deepEqual(renamed.modules.map(file => file.path), ["index.ts", "payment.ts"]);
+    assert.equal(renamed.modules[0].imports, undefined, "a dangling link is not a verified edge");
+    await rm(join(lease.path, "payment.ts"));
+    assert.deepEqual((await read()).modules.map(file => file.path), ["index.ts"]);
+    assert.equal(await pool.sourceKnowledge(lease, { ...task, workItemId: "other" }), undefined);
+    assert.equal(await pool.sourceKnowledge(lease, { ...task, findingsSources: [{ commitSha: "a".repeat(40) }] }), undefined);
+    assert.equal(await pool.sourceKnowledge(lease, { ...task, executionContract: { remoteExecution: {} } }), undefined);
+    await rm(entry);
+    assert.equal(await read(), undefined, "an unavailable checkout never supplies a cached map");
+    task.projectBaseline = { projectMemorySelection: {}, projectMemory: [] };
+    assert.equal(taskReplyContinuity(task).sourceKnowledge, null);
+  } finally {
+    const suffix = relative(await realpath(tmpdir()), await realpath(root));
+    assert.ok(!isAbsolute(suffix) && /^orchestra-source-map-[^\\/]+$/u.test(suffix));
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
 /** Exercise assignment, output sealing, retained-checkout handoff and native Git delivery through the production pool. */
 export async function verifyProjectGitPoolContract() {
+  await verifyTaskSourceKnowledge();
   await verifySharedOutputSelection();
   await verifyProjectAssetBindings();
 const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-git-pool-smoke-")));
