@@ -97,6 +97,7 @@ export type {
   ManagedAcpRuntimeHostLease,
   ManagedAcpRuntimeHostOptions,
 } from "./managed-acp-runtime-host.js";
+export { ManagedProviderChecks } from "./managed-provider-checks.js";
 export { ManagedAcpAgentSignIn } from "./acp-agent-sign-in.js";
 export type { ManagedAcpAgentSignInOptions } from "./acp-agent-sign-in.js";
 export {
@@ -254,6 +255,7 @@ export type {
 export { LocalProjectWorkspaceSelections } from "./local-project-workspace-selections.js";
 export { LocalProjectGitWorkspace } from "./local-project-git-workspace.js";
 export { observeNativeTaskCheckoutIdle } from "./native-task-checkout-idle.js";
+export { observeNativeGpuPressure } from "./native-gpu-pressure.js";
 export { LocalProjectCheckRunner, checkEnvironment, type CheckCommandLauncher, type CheckCommandProcess } from "./local-project-check-runner.js";
 export { validateDataRootRelocation, relocatedOwnedPath, previousOwnedPath } from "./data-root-relocation.js";
 export type { DataRootRelocation } from "./data-root-relocation.js";

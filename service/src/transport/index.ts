@@ -138,6 +138,7 @@ export { registerHumanProjectCommandRoutes } from "./human-project-command-route
 export { registerManagerMcpRoutes } from "./manager-mcp-routes.js";
 export { registerMcpConnectionRoutes } from "./mcp-connection-routes.js";
 export { registerTaskTokenBudgetRoutes } from "./task-token-budget-routes.js";
+export { registerReliabilityRoutes } from "./reliability-routes.js";
 export { registerTaskDetailRoutes } from "./task-detail-routes.js";
 export { registerStatusAnswerRoutes } from "./status-answer-routes.js";
 export { registerLimitSettingsRoutes } from "./limit-settings-routes.js";

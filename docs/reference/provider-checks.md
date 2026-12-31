@@ -2,9 +2,20 @@
 
 **Settings → Agents** shows which runtimes are available. Before assigning a model to work that needs file edits, images or long conversations, you can test the exact combination on Windows. These checks leave project assignments and settings alone.
 
+## Check a model in Settings
+
+1. Under **Settings → Agents**, expand **Capability checks** for Codex, Claude Code, GitHub Copilot, Muse Code or local Ollama.
+2. Choose a model to see its last check, runtime version and results for tool use, file edits, session recovery and image input. Opening the panel and choosing a model only read saved results.
+3. Select **Test model** or **Retest model**. Review the account and model. Select **Run live check** to start up to three turns, or **Cancel** to leave the saved result alone. A provider can charge for these turns. Local Ollama checks use this computer’s resources.
+4. You can leave Settings during a check. Reopen it to see the latest results. A failed check shows where it stopped. Later checks stay untested. Resolve any sign-in or quota issue before starting another check.
+
+Orchestra uses generated examples in a temporary workspace. It keeps the latest recorded result for each tested provider and model locally. Changes to the provider configuration or runtime can mark results **Stale**. Retest before relying on them. These checks do not change Task assignments or provider preferences.
+
+## Check from the command line
+
 From the [development checkout](../../DEVELOPMENT.md), run a dry run with `npm.cmd run check:provider`. It lists supported providers and sends no model requests.
 
-## Run one live check
+### Run one live check
 
 Use a Windows Development installation with a current runtime pack. Compile the service with `npm.cmd run build -w @orchestra/service`. Choose an exact model ID from the provider. Supported routes are `codex`, `claude`, `copilot`, `muse` and `ollama`. The first four use the installed CLI's sign-in. The Ollama check accepts only models identified as local by the default server on this computer.
 
@@ -26,7 +37,7 @@ The command checks the Development installation and runtime bundle before starti
 
 ## Read the result
 
-The JSON report identifies the selected provider, model, time and runtime digest. It omits prompts, replies, paths, account information and image contents.
+The command-line JSON report identifies the selected provider, model, time and runtime digest. It omits prompts, replies, paths, account information and image contents.
 
 | Check | What earns a verified result |
 | --- | --- |

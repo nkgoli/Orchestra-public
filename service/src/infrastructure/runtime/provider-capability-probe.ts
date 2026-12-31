@@ -4,12 +4,17 @@ import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
+import type { CapabilityReport } from "../../ports/index.js";
+import type { ManagedAcpRuntimeHostLease } from "./managed-acp-runtime-host.js";
+
+type Start = (cwd: string, access: "readOnly" | "readWrite") => Promise<ManagedAcpRuntimeHostLease>;
+type Session = { cwd: string; sessionKey: string; sessionMode: string; requireExisting?: boolean };
 const timeoutMs = 120_000;
 
 // A random binary picture keeps the answer out of filenames, metadata and instructions.
 // PNG grayscale with no filtering. Gray gutters separate adjacent cells of the same color.
 function picture() {
-  function chunk(type, data) {
+  function chunk(type: string, data: Buffer) {
     const bytes = Buffer.alloc(12 + data.length);
     bytes.writeUInt32BE(data.length);
     bytes.write(type, 4);
@@ -51,12 +56,13 @@ function picture() {
   };
 }
 
-function failure(code) {
+function failure(code: string | undefined) {
   return Object.assign(new Error("Provider check incomplete"), { code });
 }
 
 // Never copy exception messages, adapter payloads, filenames or arbitrary codes to the report.
-function reason(error) {
+function reason(value: unknown): NonNullable<CapabilityReport["reason"]> {
+  const error = value as { code?: unknown; reasonCode?: unknown } | undefined;
   if (error?.code === "AUTHENTICATION_REQUIRED") return "signInRequired";
   if (error?.reasonCode === "TASK_RETRY_CONTEXT_UNAVAILABLE") return "sessionUnavailable";
   if (error?.reasonCode === "CONFIGURATION_INVALID") return "modelConfiguration";
@@ -71,7 +77,7 @@ function reason(error) {
 }
 
 /** A turn must finish successfully on this exact request. Ignore reasoning, status and stale observations. */
-async function observe(client, sessionKey, requestId) {
+async function observe(client: ManagedAcpRuntimeHostLease["client"], sessionKey: string, requestId: string) {
   let output = "",
     usedTools = false,
     completedTool = false;
@@ -82,10 +88,11 @@ async function observe(client, sessionKey, requestId) {
     if (p.sessionKey !== sessionKey || p.requestId !== requestId || p.replayed) continue;
     if (p.kind === "turn.failure") throw failure(p.code);
     if (p.kind === "turn.result") {
-      if (p.result?.status !== "completed") throw failure(p.result?.error?.code ?? "TURN_FAILED");
+      const result = p.result as { status?: string; error?: { code?: string } } | undefined;
+      if (result?.status !== "completed") throw failure(result?.error?.code ?? "TURN_FAILED");
       return { output: output.trim(), completedTool, usedTools };
     }
-    const event = p.event;
+    const event = p.event as { type?: string; stream?: string; text?: string; status?: string; toolCallId?: string } | undefined;
     if (event?.type === "text_delta" && event.stream === "output" && typeof event.text === "string") {
       if (output.length + event.text.length > 4096) throw failure("TURN_FAILED");
       output += event.text;
@@ -101,18 +108,18 @@ async function observe(client, sessionKey, requestId) {
 }
 
 /** Reopen the host on each turn. A second prompt in an already open conversation cannot prove resume. */
-async function runTurn(start, session, prompt, report) {
+async function runTurn(start: Start, session: Session, prompt: Record<string, unknown>, report: CapabilityReport) {
   const lease = await start(session.cwd, session.sessionMode === "oneshot" ? "readOnly" : "readWrite");
-  let timer,
+  let timer: ReturnType<typeof setTimeout> | undefined,
     timedOut = false;
   const sessionKey = session.sessionKey;
   async function run() {
-    const opened = await lease.client.request("session.start", session);
+    const opened = await lease.client.request<{ sessionKey: string; backend: string }>("session.start", session);
     if (opened?.sessionKey !== sessionKey || opened.backend !== "acpx") throw failure("DISCONNECTED");
     const requestId = randomUUID();
     if (timedOut) throw failure("TIMEOUT");
     report.turnsRequested++;
-    const receipt = await lease.client.request("turn.start", {
+    const receipt = await lease.client.request<{ requestId: string; status: string }>("turn.start", {
       sessionKey,
       requestId,
       mode: "prompt",
@@ -121,7 +128,7 @@ async function runTurn(start, session, prompt, report) {
     });
     if (receipt?.requestId !== requestId || receipt.status !== "accepted") throw failure("TURN_FAILED");
     const result = await observe(lease.client, sessionKey, requestId);
-    const closed = await lease.client.request("session.close", {
+    const closed = await lease.client.request<{ sessionKey: string; closed: boolean }>("session.close", {
       sessionKey,
       discardPersistentState: session.requireExisting === true || session.sessionMode === "oneshot",
     });
@@ -131,7 +138,7 @@ async function runTurn(start, session, prompt, report) {
   try {
     return await Promise.race([
       run(),
-      new Promise((_, reject) => {
+      new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           timedOut = true;
           reject(failure("TIMEOUT"));
@@ -144,7 +151,7 @@ async function runTurn(start, session, prompt, report) {
   }
 }
 
-async function exactEdit(cwd, expected) {
+async function exactEdit(cwd: string, expected: string) {
   const path = join(cwd, "result.txt");
   const stat = await lstat(path).catch(() => undefined);
   if (!stat?.isFile() || stat.nlink !== 1 || stat.size > 128 || (await realpath(path)) !== path) return false;
@@ -156,9 +163,11 @@ async function exactEdit(cwd, expected) {
  * managed host factory and tears down the root. Abort on failed or uncertain execution, never replay.
  * A completed but incorrect response is evidence only for the checks it actually passed.
  */
-export async function checkCapabilities({ root, start, modelPreference, imageInput = true }) {
-  const report = { turnsRequested: 0, tools: "untested", editing: "untested", resume: "untested", vision: "untested" };
-  const verdict = (passed) => (passed ? "verified" : "unproven");
+export async function checkCapabilities({ root, start, modelPreference, imageInput = true }: {
+  root: string; start: Start; modelPreference?: string; imageInput?: boolean;
+}): Promise<CapabilityReport> {
+  const report: CapabilityReport = { turnsRequested: 0, tools: "untested", editing: "untested", resume: "untested", vision: "untested" };
+  const verdict = (passed: boolean) => (passed ? "verified" : "unproven");
   const session = {
     sessionKey: randomUUID(),
     sessionMode: "persistent",
@@ -167,7 +176,7 @@ export async function checkCapabilities({ root, start, modelPreference, imageInp
   };
   const token = randomBytes(16).toString("hex");
   const memory = randomBytes(16).toString("hex");
-  let stage = "workspace";
+  let stage: "workspace" | "resume" | "vision" = "workspace";
   try {
     await mkdir(session.cwd);
     await writeFile(join(session.cwd, "challenge.txt"), token, { flag: "wx" });

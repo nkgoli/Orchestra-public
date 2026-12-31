@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { inflateSync } from "node:zlib";
 import { loadPromptAttachments } from "../../integrations/acp/runtime-host/prompt-attachments.js";
-import { checkCapabilities } from "../provider-capability-probe.mjs";
+import { checkCapabilities } from "../../service/src/infrastructure/runtime/provider-capability-probe.ts";
 
 test("the command stays offline unless both opt-ins and one exact provider and model are present", () => {
   const entry = resolve(import.meta.dirname, "../../app/src-tauri/scripts/check-provider.mjs");

@@ -102,7 +102,11 @@ In **Work**, open a Task or expand a request’s results and select **Timing and
 
 **Provider** measures time waiting for the first response bytes when Orchestra can observe the request. Direct command-line agents often handle the connection themselves. On turns without a provider measurement, **First activity** measures time until the first output, reasoning, tool call or permission request. It can include startup and hidden model work. The two measures never cover the same turn. A dash means unavailable, while 0 ms means the wait was measured.
 
-Open **Reliability** and select a Task for the longest recorded wait, measurement coverage and suggested next steps. Only a recorded timeout is shown as a stall. **Unclassified** time can include hidden work, especially when an agent reports little activity.
+Open **Reliability** for project totals, including archived Tasks. **Merge recovery** counts Tasks that recovered after a failed check or blocked merge, divided by all Tasks with those problems. A Task can appear under more than one cause. A dash means there is no measurement. **Refresh** reads the latest saved history.
+
+**Weekly delivery** covers the last 28 UTC dates in four groups of seven. Expand **Completed features** to page through deliveries. A feature counts once all its Tasks are delivered. Undoing the latest merge removes it from the delivered count. Elapsed time includes waits and restarts, with parallel work counted once.
+
+Select a loaded Task for the longest recorded wait, measurement coverage and suggested next steps. Only a recorded timeout is shown as a stall. **Unclassified** time can include hidden work, especially when an agent reports little activity.
 
 **Requested helpers** come from the Task instructions. **Observed helper turns** show the profiles Orchestra saw start and any recorded outcomes. A start alone doesn’t confirm a helper is still running. Provider-native helpers may be invisible, and older records may have expired. Missing measurements stay unmeasured.
 

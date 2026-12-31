@@ -32,6 +32,7 @@ import {
   retireStaleAcpRuntimeHosts,
   ProviderAuthDriverRegistry,
   ManagedAcpAgentSignIn,
+  ManagedProviderChecks,
   RunnerdClient,
   RunnerdNodePreviewLauncher,
   createDevelopmentSidecarLifecycleHelper,
@@ -49,6 +50,7 @@ import {
   providerVerificationFailure,
 } from "../../infrastructure/index.js";
 import { startSidecar } from "./runtime.js";
+import { WorkPressure, hostResourceSource } from "./work-pressure.js";
 import { recordSidecarProcessFailures } from "./process-failures.js";
 import { observeSidecarProcessHealth, type SidecarProcessHealthObserver, type SidecarProcessStopCause } from "./process-health.js";
 import {
@@ -195,7 +197,10 @@ async function startReadySidecar() {
   // ADR-366: the design render page and its worker ship in the browser runtime pack; both wait for the pack to be verified.
   const designViews = new DesignViewServer({ pageRoot: join(acpRuntimeRoot, "browser-runtime", "design-render"), clock: { now: () => Date.now() },
     ready: verifyPackage });
+  const workPressure = new WorkPressure(hostResourceSource(resolvedDataRoot,
+    process.env["ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR"]), limits, diagnostics);
   const designRenderer = new PackagedChromiumDesignRenderer({ nodeExecutable: acpNodeExecutable,
+    softwareRendering: () => workPressure.softwareRendering,
     workerPath: join(acpRuntimeRoot, "browser-runtime", "launchers", "design-render.mjs"), stateRoot: join(resolvedDataRoot, "design-render"),
     grants: designViews, ready: verifyPackage });
   const ollamaStartupProbe = new OllamaLocalModelCatalog({ dataRoot: resolvedDataRoot, nodeExecutable: acpNodeExecutable });
@@ -382,7 +387,7 @@ async function startReadySidecar() {
       dataRoot: resolvedDataRoot,
       nativeToolPermissions,
       ...(limitsFile === undefined ? {} : { limitsFile }),
-      designRender: { renderer: designRenderer, views: designViews },
+      workPressure, designRender: { renderer: designRenderer, views: designViews },
       // ADR-368: phone access runs only when the human turns it on; the key comes from the native vault when one is attached.
       remoteChatAccess: (() => {
         const keys = nativeRemoteChatKeysFromEnvironment(process.env);
@@ -402,6 +407,11 @@ async function startReadySidecar() {
       ownMcpServers: new LocalOwnMcpServers(process.env),
       planUsage,
       // ADR-419: Sign in and Sign out run the agent's own ACP connector against the installed program discovery found.
+      providerChecks: new ManagedProviderChecks({
+        dataRoot: resolvedDataRoot, runtimeRoot: acpRuntimeRoot, nodeExecutable: acpNodeExecutable,
+        releaseDigest: acpRuntimeReleaseDigest, verifyPackage, installations: codingAgentRuntimes,
+        supervisor: process.env["ORCHESTRA_NATIVE_RUNTIME_SUPERVISOR"],
+      }),
       agentSignIn: new ManagedAcpAgentSignIn({
         runtimeRoot: acpRuntimeRoot, nodeExecutable: acpNodeExecutable, dataRoot: resolvedDataRoot,
         parentEnvironment: process.env, verifyPackage,

@@ -10,6 +10,7 @@ import { verifyContract as verify2 } from "../../domain/tests/provider-account.c
 import { verifyContract as verify3 } from "../../infrastructure/runtime/tests/native-provider-adapter-launcher.checks.mjs";
 import { verifyContract as verify4 } from "../../infrastructure/runtime/tests/nvidia-kimi-provider-adapter.checks.mjs";
 import { verifyContract as verify5 } from "../../infrastructure/runtime/tests/provider-auth-driver-registry.checks.mjs";
+import { verifyContract as verifyCapabilities } from "../../transport/tests/provider-capabilities.checks.mjs";
 import { verifyContract as verify6 } from "../../transport/tests/provider-account-routes.checks.mjs";
 import { verifyContract as verifyAgentSignIn } from "../../application/tests/agent-sign-in-service.checks.mjs";
 import { verifyContract as verifyAcpAgentSignIn } from "../../infrastructure/runtime/tests/acp-agent-sign-in.checks.mjs";
@@ -27,6 +28,7 @@ test("STAFF-101/FR-RUNTIME-002/005: human provider accounts and credentials", as
   await t.test("native-provider-adapter-launcher", () => runContractModule(() => verify3()));
   await t.test("nvidia-kimi-provider-adapter", () => runContractModule(() => verify4()));
   await t.test("provider-auth-driver-registry", () => runContractModule(() => verify5()));
+  await t.test("provider-capabilities", () => runContractModule(() => verifyCapabilities()));
   await t.test("provider-account-routes", () => runContractModule(() => verify6()));
   await t.test("agent-sign-in-service", () => runContractModule(() => verifyAgentSignIn()));
   await t.test("acp-agent-sign-in", () => runContractModule(() => verifyAcpAgentSignIn()));

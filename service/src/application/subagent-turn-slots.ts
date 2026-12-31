@@ -37,7 +37,8 @@ export type SubagentTurnProgress = {
 
 const isLocalModel = (key: string) => key.startsWith("local-model:");
 
-const sharedKey = (key: string) => isLocalModel(key) || key.startsWith("host-work:");
+const heavy = (key: string) => key.startsWith("host-work:");
+const sharedKey = (key: string) => isLocalModel(key) || heavy(key);
 
 interface Waiter {
   readonly rank: StartRank;
@@ -81,8 +82,15 @@ export class SubagentTurnSlots {
     readonly limit?: number | (() => number);
     /** ADR-327: how many turns may hold one exclusive key at once (one by default), such as a local model server's. */
     readonly keyCapacity?: (key: string) => number;
+    /** Sustained host pressure serializes new heavy starts without cancelling active work. */
+    readonly hostPressure?: () => boolean;
     readonly changed?: (projectId: string) => void;
   } = {}) {}
+
+  /** Whether any project still holds or awaits a turn, including borrowed slots. */
+  get busy(): boolean {
+    return this.#projects.size > 0;
+  }
 
   /** The limit in force now. */
   get #limit(): number {
@@ -293,6 +301,14 @@ export class SubagentTurnSlots {
    * this project's holders with its projected turns, leaving other projects intact. */
   #held(slots: ProjectSlots, exclusiveKeys: readonly string[],
     projected?: readonly { readonly exclusiveKeys: readonly string[] }[]): boolean {
+    // One combined host slot under sustained pressure. Keep a path forward for
+    // the first heavy turn and leave unrelated and remote work unaffected.
+    if (exclusiveKeys.some(heavy) && this.options.hostPressure?.()) {
+      for (const other of this.#projects.values()) {
+        const turns = other === slots && projected ? projected : other.running.values();
+        for (const turn of turns) if (turn.exclusiveKeys.some(heavy)) return true;
+      }
+    }
     return exclusiveKeys.some(key => {
       const shared = sharedKey(key);
       const holds = (turn: { readonly exclusiveKeys: readonly string[] }) => turn.exclusiveKeys.includes(key);

@@ -1,4 +1,5 @@
 /** Manage provider profiles through authenticated loopback HTTP. Parse service projections, preserve version ordering and send vault references rather than credential values. */
+import { parseCapabilities, type CapabilitySnapshot } from "../core/provider-capabilities.js";
 import { parseModelControls } from "@orchestra/schemas/wire/runtime";
 import type { ConnectionBootstrap } from "../shell/ports.js";
 import type {
@@ -32,6 +33,10 @@ import {
 
 /** Settings operations for profile lifecycle, model discovery and preferences, fenced by the observed aggregate version. */
 export interface ProviderAccountClientPort {
+  providerCapabilities?(runtimeKind: string): Promise<CapabilitySnapshot>;
+  testProviderCapabilities?(input: {
+    runtimeKind: string; modelId: string; confirmationId: string; acceptLiveUsage: true;
+  }): Promise<CapabilitySnapshot>;
   connectCustomModel(input: {
     readonly expectedVersion: number;
     readonly url: string;
@@ -243,6 +248,33 @@ export class ProviderAccountClient implements ProviderAccountClientPort {
         await readProviderModelFailure(response),
       );
     return readProviderModelPage(response);
+  }
+
+  /** Fetch saved observations only. Polling this route never contacts a provider. */
+  providerCapabilities(runtimeKind: string) {
+    return this.#capabilities(runtimeKind);
+  }
+
+  /** Send the single-use confirmation once. A lost response must only be followed by a read. */
+  testProviderCapabilities(input: Parameters<NonNullable<ProviderAccountClientPort["testProviderCapabilities"]>>[0]) {
+    return this.#capabilities(input.runtimeKind, input);
+  }
+
+  async #capabilities(runtimeKind: string, body?: object) {
+    const query = body ? "" : "?" + new URLSearchParams({ runtimeKind });
+    const response = await this.#fetch(new URL("/settings/provider-accounts/capabilities" + query, this.#base), {
+      method: body ? "POST" : "GET",
+      headers: {
+        Accept: "application/json", "X-Orchestra-Session": this.#session,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store", credentials: "omit", redirect: "error",
+    });
+    if (!response.ok) throw serviceRequestFailure(response, "PROVIDER_ACCOUNT_REQUEST_REFUSED");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > 1024 * 1024) throw invalid();
+    return parseCapabilities(JSON.parse(new TextDecoder().decode(bytes)), runtimeKind);
   }
 
   /** Submit the exact enabled and default model choices with version and command identity. */

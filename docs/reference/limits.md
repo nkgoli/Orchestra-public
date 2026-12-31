@@ -8,7 +8,7 @@ You can set limits in three places.
 | --- | --- | --- |
 | **Settings → Token budget** | Project costs and tokens, Task tokens and request limits | At the next turn or execution |
 | **Settings → Limits** | The 28 you're most likely to change | As each row says, usually from the limit's next use |
-| `limits.json` in the Orchestra data folder | The other 100 | When Orchestra starts |
+| `limits.json` in the Orchestra data folder | The other 104 | When Orchestra starts |
 
 Only you can change limits. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
 
@@ -221,7 +221,11 @@ Set these in `limits.json`, using the key in the first column.
 
 When several Tasks are ready, resumed work goes first. New starts with the same priority favor the dependency chain expected to take the longest. Without comparable history, Orchestra counts remaining steps. Ties favor more direct dependents, then arrival order. Independent work can use free slots while another Task waits for a resource.
 
-Orchestra estimates heavy work from the assignment, including descriptions such as `CPU-intensive`, `GPU-intensive` and `memory-intensive`. The three limits below apply across projects to local Task turns and Orchestra-managed helpers. They govern scheduling and do not cap what a process can use. A human-directed turn starts immediately and counts toward capacity.
+Orchestra estimates heavy work from the assignment, including descriptions such as `CPU-intensive`, `GPU-intensive` and `memory-intensive`. The scheduling limits below apply across projects to local Task turns and Orchestra-managed helpers. They govern scheduling and do not cap what a process can use. A human-directed turn starts immediately and counts toward capacity.
+
+After two consecutive readings below either reserve or at or above the GPU threshold, Orchestra schedules heavy local work one turn at a time. Running Tasks keep their slots. Ordinary Tasks can still start. For each affected resource, two readings with enough headroom lift its restriction. RAM and disk need 25% above the reserve. GPU activity needs to fall at least 10 percentage points below the threshold.
+
+If a sensor stops reporting, two missed readings release its hold. When GPU activity is high or unavailable, supported Chromium design previews use software rendering. This setting does not change the graphics driver or force third-party tools such as Blender to run on the CPU.
 
 | Key | Default | Range | What it controls |
 | --- | --- | --- | --- |
@@ -231,6 +235,10 @@ Orchestra estimates heavy work from the assignment, including descriptions such 
 | `taskCheckoutCleanupMinutes` | 15 minutes | 1–1,440 | **Task checkout cleanup interval.** How often the single background worker considers old closed Task checkouts. Cleanup never delays app startup. |
 | `taskCheckoutCleanupBatch` | 4 checkouts | 1–100 | **Task checkouts per cleanup pass.** The most old checkout groups considered in one background pass across all projects. |
 | `taskCheckoutProbeSeconds` | 45 seconds | 1–60 | **Checkout use observation deadline.** How long cleanup waits for the read-only native directory and process checks. An uncertain observation keeps the checkout. |
+| `hostSampleSeconds` | 10 seconds | 3–60 | How often Orchestra checks free RAM, free disk space and GPU activity while it has work to schedule. |
+| `hostMemoryReserveMiB` | 2,048 MiB | 128–65,536 | Free RAM to keep available when scheduling additional heavy work. |
+| `hostDiskReserveMiB` | 4,096 MiB | 128–1,048,576 | Free space to keep available on the volume containing Orchestra’s data. |
+| `hostGpuBusyPercent` | 90% | 50–100 | Utilization of the busiest GPU engine that triggers a slowdown. |
 | `cpuHeavyTurns` | 2 turns | 1–32 | **CPU-intensive work.** Heavy builds and video encoding can use up to one turn per two available logical processors, with at least one turn. |
 | `gpuHeavyTurns` | 1 turn | 1–8 | **GPU-intensive work.** Blender renders and local image-to-3D jobs share this limit. |
 | `memoryHeavyTurns` | 2 turns | 1–16 | **Memory-intensive work.** The first turn can always run. Each additional turn needs 4 GiB of free RAM at admission. |

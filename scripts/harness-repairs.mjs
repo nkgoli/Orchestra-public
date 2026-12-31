@@ -31,6 +31,43 @@ export function createRepairTracker(projectId) {
   };
 }
 
+/** Count guided attempts across the requested runs. Weight by opportunities and exclude
+ * unobserved runs. Invalid or inconsistent counts throw before any rate is reported. */
+export function summarizeRepairRuns(runs) {
+  const summary = { observedRuns: 0, unobservedRuns: 0, attempts: 0, corrected: 0, failed: 0, intervened: 0, unknown: 0 };
+  const fields = ["corrected", "failed", "intervened", "unknown"];
+  for (const r of runs) {
+    if (!r || r.status === "unobserved") {
+      summary.unobservedRuns++;
+      continue;
+    }
+    if (!["partial", "measured", "no-opportunities"].includes(r.status) ||
+        !["attempts", ...fields].every(key => Number.isSafeInteger(r[key]) && r[key] >= 0) ||
+        r.attempts !== fields.reduce((sum, key) => sum + r[key], 0) ||
+        (r.status === "no-opportunities") !== (r.attempts === 0) ||
+        (r.status === "partial") !== (r.unknown > 0) ||
+        !Number.isSafeInteger(summary.attempts + r.attempts)) throw new Error("INVALID_GRADE");
+    summary.observedRuns++;
+    summary.attempts += r.attempts;
+    for (const key of fields) summary[key] += r[key];
+  }
+  return { ...summary, rate: summary.attempts > summary.unknown ? summary.corrected / summary.attempts : null };
+}
+
+/** Report coverage for the entire requested cohort even if one brief never reaches the service.
+ * Only the public scenario name and receipt status belong in the batch file. */
+export function summarizeRepairBatch(queue, runs) {
+  const grades = queue.map(test => runs.get(test.id)?.evidence?.repairs);
+  const coverage = queue.map(({ id }, i) => {
+    const run = runs.get(id);
+    const grade = grades[i];
+    return { project: id, brief: !run ? "not-started" : run.posted === 1 ? "acknowledged" : "unconfirmed",
+      status: grade?.status ?? "unobserved", ...(grade?.coverageLost === true ? { coverageLost: true } : {}) };
+  });
+  return { requested: queue.length, started: coverage.filter(row => row.brief === "acknowledged").length,
+    ...summarizeRepairRuns(grades), coverage };
+}
+
 // The bridge hashes only bound service references, in report order. A later
 // acceptance for another submission or attempt cannot validate this report.
 function reportId(report) {

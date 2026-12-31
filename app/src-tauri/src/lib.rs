@@ -16,6 +16,7 @@ mod github;
 mod github_cli;
 mod github_git;
 mod github_http;
+pub mod gpu_pressure;
 mod installed_codex;
 mod installed_muse;
 #[allow(dead_code)]

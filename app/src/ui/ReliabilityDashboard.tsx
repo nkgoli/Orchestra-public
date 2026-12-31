@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { GitChangeReference, WorkHierarchyItem } from "@orchestra/schemas/wire";
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 import type { TaskUsageProjection } from "@orchestra/schemas/wire/task-usage";
+import { ReliabilityHistory } from "./ReliabilityHistory.js";
 import { timingInsights } from "./timing-insights.js";
 import { TaskUsageClient } from "../client/task-usage.js";
 import type { OverviewProps } from "./ProjectOverview.js";
@@ -116,7 +117,7 @@ function TaskReport({ client, project, item, changes, stale }: {
   </>;
 }
 
-/** Load just one Task's detailed records. Project counters are scoped to the visible history. */
+/** Keep the active Task inspector independent of archived project totals. */
 export default function ReliabilityDashboard(props: OverviewProps) {
   const { projection, connection } = props;
   const client = useMemo(() => new TaskUsageClient(connection), [connection]);
@@ -135,15 +136,13 @@ export default function ReliabilityDashboard(props: OverviewProps) {
   }
   const current = items.find(t => t.id === selected) ?? items.find(t => t.id === failures[0]?.workItemId) ??
     attention[0]?.item ?? items.find(t => recovered.has(t.id)) ?? items[0];
-  const stats = [["Tasks", items.length], ["Need attention", attention.length], ["Blocked or failed changes", failures.length],
-    ["Recovered merges", recovered.size]];
   return <div className="overview-stack">
     <div className="overview-actions"><h3>Reliability</h3>
       <button onClick={() => refresh(n => n + 1)}>Refresh</button>
       <button onClick={() => { props.onClose(); props.onUsage(); }}>Project usage</button>
     </div>
-    <dl className="overview-stats">{stats.map(([name, count]) => <div key={name}><dt>{name}</dt><dd>{count}</dd></div>)}</dl>
-    <p>Loaded history only. Recovered merges passed project checks after an earlier failed or blocked submission.</p>
+    <ReliabilityHistory key={projection.loadedProjectId} client={client} project={projection.loadedProjectId} revision={revision} />
+    <p>Loaded Tasks · {attention.length} need attention · {failures.length} blocked or failed changes</p>
     {!current ? <p>No Tasks loaded.</p> : <section>
       <label>Inspect a Task
         <select className="reliability-select" title={current.title} value={current.id} onChange={event => choose(event.target.value)}>

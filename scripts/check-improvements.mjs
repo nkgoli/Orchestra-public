@@ -38,7 +38,7 @@ for (const [index, section] of sections.entries()) {
 }
 if (sections.length < 12) errors.push("Keep priorities 1 through 12 in the tracker, including completed work.");
 console.log("\n" + complete + "/" + sections.length + " priorities closed. " +
-  (total - open) + "/" + total + " checks marked complete. " + open + " checks remain.");
+  (total - open) + "/" + total + " checks marked complete. " + (open === 1 ? "1 check remains." : open + " checks remain."));
 if (errors.length) {
   console.error(errors.join("\n"));
   process.exitCode = 1;

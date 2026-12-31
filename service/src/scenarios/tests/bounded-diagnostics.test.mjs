@@ -8,6 +8,7 @@ import { verifyContract as verify3 } from "../../infrastructure/diagnostics/test
 import { verifyContract as verify4 } from "../../infrastructure/diagnostics/tests/file-operational-diagnostics.checks.mjs";
 import { verifyContract as verify5 } from "../../infrastructure/diagnostics/tests/support-bundle.checks.mjs";
 import { verifyContract as verifyProcessFailures } from "../../composition/sidecar/tests/process-failures.checks.mjs";
+import { verifyContract as verifyWorkPressure } from "../../composition/sidecar/tests/work-pressure.checks.mjs";
 import { verifyContract as verifyProcessHealth } from "../../composition/sidecar/tests/process-health.checks.mjs";
 
 test("NFR-SUP-001/NFR-SEC-001: bounded diagnostics and support evidence", async (t) => {
@@ -20,4 +21,5 @@ test("NFR-SUP-001/NFR-SEC-001: bounded diagnostics and support evidence", async 
   await t.test("support-bundle", () => runContractModule(() => verify5()));
   await t.test("process-failures", () => runContractModule(() => verifyProcessFailures()));
   await t.test("process-health", () => runContractModule(() => verifyProcessHealth()));
+  await t.test("work-pressure", () => runContractModule(() => verifyWorkPressure()));
 });

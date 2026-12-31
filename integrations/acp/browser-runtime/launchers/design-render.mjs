@@ -31,10 +31,21 @@ const BROWSER_ARGUMENTS = [
   "--disable-sync", "--force-color-profile=srgb", "--hide-scrollbars", "--mute-audio", "--no-default-browser-check", "--no-first-run",
 ];
 
+/** Select a renderer before browser launch. An isolated playtest always uses
+ * software and retains its own network restrictions regardless of host load. */
+export function renderingOptions(trial, environment) {
+  return { ...(trial ? { chromiumSandbox: true } : {}), args: [
+    ...BROWSER_ARGUMENTS,
+    ...(trial || environment.ORCHESTRA_DESIGN_SOFTWARE === "1" ? ["--disable-gpu", "--use-angle=swiftshader"] : []),
+    ...(trial ? ["--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] : []),
+  ] };
+}
+
 /** Read the shots, draw each and write one line per shot. */
 export async function main() {
   const stateRoot = path.resolve(requiredArgument(2));
   const trial = process.argv[3] === "--playtest";
+  const launch = renderingOptions(trial, process.env);
   const overrides = developmentOverrides(process.argv.slice(trial ? 4 : 3));
   const runtimeRoot = path.resolve(import.meta.dirname, "..", "..");
   const request = trial ? JSON.parse(await readStdin(34 * 1024 * 1024)) : parseRequest(await readStdin());
@@ -42,10 +53,7 @@ export async function main() {
   const playwrightRoot = overrides.playwrightCore ?? path.join(runtimeRoot, "node_modules", "playwright-core");
   scrubEnvironment(stateRoot, runtimeRoot);
   const { chromium } = createRequire(path.join(playwrightRoot, "package.json"))("playwright-core");
-  const browser = await chromium.launch({ executablePath, headless: true, ...(trial ? {
-    chromiumSandbox: true, args: [...BROWSER_ARGUMENTS, "--disable-gpu", "--use-angle=swiftshader",
-      "--host-resolver-rules=MAP * ~NOTFOUND", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
-  } : { args: BROWSER_ARGUMENTS }) });
+  const browser = await chromium.launch({ executablePath, headless: true, ...launch });
   try {
     if (trial) {
       process.stdout.write(JSON.stringify(await playtest(browser, request)) + "\n");

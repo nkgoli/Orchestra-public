@@ -1,0 +1,24 @@
+/* Fit the four measured signals to the Settings column at any display scale. */
+.provider-capabilities { min-width: 0; color: var(--o-ink-muted); font-size: var(--o-type-caption); }
+.provider-capabilities > summary { cursor: pointer; padding-block: 8px; color: var(--o-ink); font-weight: 600; }
+.provider-capabilities__body, .provider-capabilities__confirm, .provider-capabilities__result {
+  display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere;
+}
+.provider-capabilities__body > button { justify-self: start; }
+.provider-capabilities__body p, .provider-capabilities__result dd { margin: 0; }
+.provider-capabilities__actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.provider-capabilities__actions select {
+  min-width: 0; max-width: 100%; background: var(--o-surface); border: 1px solid var(--o-line);
+  color: var(--o-ink); padding: 8px; font: inherit; border-radius: 8px;
+}
+.provider-capabilities__result dl {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(124px, 100%), 1fr));
+  gap: 1px; margin: 0; border: 1px solid var(--o-shell-line); border-radius: 10px;
+  overflow: hidden; background: var(--o-shell-line);
+}
+.provider-capabilities__result dl > div { padding: 10px; background: var(--o-surface); }
+.provider-capabilities__result dd { margin-top: 4px; font-weight: 650; }
+.provider-capabilities__result dl[data-stale="false"] dd[data-state="verified"] { color: var(--o-positive); }
+.provider-capabilities__result dd[data-state="unproven"], .provider-capabilities__stale { color: var(--o-warning); }
+.provider-capabilities [role="alert"], .provider-capabilities__result dd[data-state="failed"] { color: var(--o-danger); }
+.provider-capabilities__confirm { padding: 12px; color: var(--o-ink); background: var(--o-selected-surface); border-radius: 10px; }

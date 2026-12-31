@@ -5,6 +5,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { distribution } from "./continuity-metrics.mjs";
+import { summarizeRepairRuns } from "./harness-repairs.mjs";
 import { gradeInteractions } from "./harness-features.mjs";
 
 // This gate uses repeatability thresholds. Require independent runs, a
@@ -76,28 +77,6 @@ function verdict(results) {
   return !results.length || results.some(row => row.status === "inconclusive") ? "inconclusive" : "stable";
 }
 
-// Pool guided attempts rather than averaging project rates. Older reports lack coverage,
-// and a project with no rejections does not add an automatic success to the denominator.
-function repairs(rows) {
-  const summary = { observedRuns: 0, unobservedRuns: 0, attempts: 0, corrected: 0, failed: 0, intervened: 0, unknown: 0 };
-  const fields = ["corrected", "failed", "intervened", "unknown"];
-  for (const { row } of rows) {
-    const r = row.repairs;
-    if (!r || r.status === "unobserved") {
-      summary.unobservedRuns++;
-      continue;
-    }
-    if (!["partial", "measured", "no-opportunities"].includes(r.status) ||
-        !["attempts", ...fields].every(key => Number.isSafeInteger(r[key]) && r[key] >= 0) ||
-        r.attempts !== fields.reduce((sum, key) => sum + r[key], 0) ||
-        (r.status === "no-opportunities") !== (r.attempts === 0)) throw new Error("INVALID_GRADE");
-    summary.observedRuns++;
-    summary.attempts += r.attempts;
-    for (const key of fields) summary[key] += r[key];
-  }
-  return { ...summary, rate: summary.attempts > summary.unknown ? summary.corrected / summary.attempts : null };
-}
-
 function compareGroup(group) {
   const metrics = {
     completion: compareRate(group, row => delivered(row) ? "passed" : "failed"),
@@ -112,7 +91,8 @@ function compareGroup(group) {
   const features = [...ids].sort().map(id => ({ id, ...compareRate(group, (_, results) => results.get(id)) }));
   const interactions = verdict(features);
   return { ...group.identity, status: verdict([...Object.values(metrics), { status: interactions }]), metrics, interactions, features,
-    repairs: { baseline: repairs(group.baseline), candidate: repairs(group.candidate) } };
+    repairs: { baseline: summarizeRepairRuns(group.baseline.map(entry => entry.row.repairs)),
+      candidate: summarizeRepairRuns(group.candidate.map(entry => entry.row.repairs)) } };
 }
 
 /** Compare independent grade arrays by exact benchmark configuration. Missing cohorts, timings

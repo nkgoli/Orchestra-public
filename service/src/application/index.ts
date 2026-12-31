@@ -78,6 +78,7 @@ export {
   AgentSignInConflictError,
   AgentSignInService,
 } from "./agent-sign-in-service.js";
+export { ProviderCapabilityCenter } from "./provider-capability-center.js";
 export type { AgentSignInAccountState, AgentSignInServiceDependencies, AgentSignInStatus } from "./agent-sign-in-service.js";
 export { PlanUsageObservations } from "./plan-usage-observations.js";
 export {

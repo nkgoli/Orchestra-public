@@ -12,6 +12,9 @@
 /// Dispatch an explicitly selected helper mode, otherwise run the Tauri application.
 fn main() {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if let Some(exit_code) = orchestra_app_lib::gpu_pressure::command(&arguments) {
+        std::process::exit(exit_code);
+    }
     if let Some(exit_code) = orchestra_app_lib::checkout_idle::command(&arguments) {
         std::process::exit(exit_code);
     }

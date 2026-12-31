@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { checkCapabilities } from "../../../scripts/provider-capability-probe.mjs";
+import { checkCapabilities } from "../../../service/src/infrastructure/runtime/provider-capability-probe.ts";
 
 const cli = new Map([
   ["codex", "codex-cli"],

@@ -61,6 +61,10 @@
       "types": "./wire/usage-dashboard.d.mts",
       "import": "./wire/usage-dashboard.mjs"
     },
+    "./wire/project-reliability": {
+      "types": "./wire/project-reliability.d.mts",
+      "import": "./wire/project-reliability.mjs"
+    },
     "./wire/task-execution": {
       "types": "./wire/task-execution.d.mts",
       "import": "./wire/task-execution.mjs"
