@@ -93,6 +93,7 @@ export const PRODUCTION_ENTRY_POINTS = Object.freeze([
   moduleGraph("scripts/stage-development-runtime-install-media.mjs", "Development installer offline-media staging command"),
   moduleGraph("scripts/time-recovery-statement.mjs", "Signed trusted-time recovery content command"),
   moduleGraph("scripts/sign-release.mjs", "Declared release-signing command"),
+  moduleGraph("scripts/portable-preview-release.mjs", "Manual portable preview version reservation and publication"),
   moduleGraph("scripts/windows-release.mjs", "Tag-only Windows release assembly command"),
 
   moduleGraph("service/scripts/build-sidecar-sea.mjs", "Service build:sidecar command"),

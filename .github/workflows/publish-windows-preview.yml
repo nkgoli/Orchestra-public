@@ -1,0 +1,108 @@
+name: Publish Windows preview
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-windows-portable
+  cancel-in-progress: false
+permissions: {}
+
+jobs:
+  reserve:
+    name: Reserve the next portable version
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+      release-id: ${{ steps.version.outputs.id }}
+      published: ${{ steps.version.outputs.published }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: version
+        run: node scripts/portable-preview-release.mjs reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    name: Build unsigned Windows ZIP
+    needs: reserve
+    if: needs.reserve.outputs.published == 'false'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.reserve.outputs.tag }}
+    outputs:
+      artifact-id: ${{ steps.media.outputs.artifact-id }}
+      zip-sha: ${{ steps.build.outputs.zip }}
+      setup-sha: ${{ steps.build.outputs.setup }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: build
+        name: Build and measure the release files
+        shell: powershell
+        run: |
+          & .\scripts\build-portable.ps1 -Tag $env:TAG
+          $directory = Join-Path 'dist\portable' $env:TAG
+          foreach ($file in @{zip='Orchestra-windows-x64.zip'; setup='Install-Orchestra.ps1'}.GetEnumerator()) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $directory $file.Value)).Hash.ToLowerInvariant()
+              "$($file.Key)=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+      - id: media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: portable-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/portable/${{ env.TAG }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  test:
+    name: Test the candidate on fresh Windows
+    needs: [reserve, build]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/portable-windows-smoke.yml
+    with:
+      artifact-id: ${{ needs.build.outputs.artifact-id }}
+      tag: ${{ needs.reserve.outputs.tag }}
+      previous-tag: ${{ needs.reserve.outputs.previous }}
+      zip-sha: ${{ needs.build.outputs.zip-sha }}
+      setup-sha: ${{ needs.build.outputs.setup-sha }}
+
+  publish:
+    name: Publish tested files as Latest
+    needs: [reserve, build, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/portable-candidate
+          merge-multiple: true
+      - name: Verify GitHub asset digests and promote the draft
+        run: node scripts/portable-preview-release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.reserve.outputs.release-id }}
+          TAG: ${{ needs.reserve.outputs.tag }}
+          ZIP_SHA256: ${{ needs.build.outputs.zip-sha }}
+          SETUP_SHA256: ${{ needs.build.outputs.setup-sha }}
+          ARTIFACT_DIR: ${{ runner.temp }}/portable-candidate

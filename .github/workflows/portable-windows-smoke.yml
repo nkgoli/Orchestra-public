@@ -1,20 +1,62 @@
 name: Windows portable download
 on:
+  workflow_call:
+    inputs:
+      artifact-id:
+        type: string
+        required: true
+      tag:
+        type: string
+        required: true
+      previous-tag:
+        type: string
+        required: true
+      zip-sha:
+        type: string
+        required: true
+      setup-sha:
+        type: string
+        required: true
   workflow_dispatch:
   release:
     types: [published]
-permissions: {}
+permissions:
+  contents: read
 jobs:
   install-and-launch:
     if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'portable-v') && !github.event.release.prerelease)
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 35
     defaults:
       run:
         shell: powershell
     steps:
-      # Deliberately run without checking out source. This machine only sees the public release.
+      # Public-release checks use only the download. Private candidate checks add just the test harness.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: inputs.tag != ''
+        with:
+          persist-credentials: false
+          sparse-checkout: /scripts/test/portable-candidate.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: inputs.tag != ''
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          path: ${{ runner.temp }}/portable-candidate
+          merge-multiple: true
+      - name: Test clean candidate install and upgrade from the current release
+        if: inputs.tag != ''
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact-id }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS: ${{ inputs.previous-tag }}
+          ZIP_SHA: ${{ inputs.zip-sha }}
+          SETUP_SHA: ${{ inputs.setup-sha }}
+        run: |
+          if ($env:ARTIFACT_ID -notmatch '^\d+$') { throw 'Missing candidate artifact ID.' }
+          & .\scripts\test\portable-candidate.ps1 -Media (Join-Path $env:RUNNER_TEMP 'portable-candidate') -Tag $env:TAG -PreviousTag $env:PREVIOUS -ZipSha $env:ZIP_SHA -SetupSha $env:SETUP_SHA
       - name: Install the latest portable download
+        if: inputs.tag == ''
         run: |
           $setup = Invoke-RestMethod 'https://raw.githubusercontent.com/nkgoli/Orchestra-public/main/scripts/install-portable.ps1'
           & ([scriptblock]::Create($setup)) -NoLaunch
@@ -45,15 +87,17 @@ jobs:
           $quit = Start-Process -FilePath $exe -ArgumentList @('--quit-for-rebuild', [string]$desktop.Id) -WorkingDirectory $directory -Wait -PassThru
           if ($quit.ExitCode -ne 0 -or -not $desktop.WaitForExit(30000)) { throw 'Portable desktop did not quit.' }
       - name: Check for updates and uninstall
+        env:
+          CANDIDATE: ${{ inputs.artifact-id }}
         run: |
           $programs = [Environment]::GetFolderPath('Programs')
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $programs 'Orchestra Portable.lnk'))
           $management = Join-Path (Split-Path -LiteralPath $shortcut.TargetPath) 'setup'
-          & (Join-Path $management 'Install-Orchestra.ps1') -NoLaunch
+          if (-not $env:CANDIDATE) { & (Join-Path $management 'Install-Orchestra.ps1') -NoLaunch }
           $record = Get-Content -Raw -LiteralPath (Join-Path $env:USERPROFILE '.orchestra\rendezvous.json') | ConvertFrom-Json
           $sidecar = Get-Process -Id $record.pid
           & (Join-Path $management 'Uninstall-Orchestra.ps1')
           if (-not $sidecar.HasExited) { throw 'Uninstall left the portable service running.' }
-          if (Test-Path -LiteralPath $shortcut.TargetPath) { throw 'Uninstall left the desktop executable.' }
+          if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OrchestraPortable')) { throw 'Uninstall left a portable version installed.' }
           if (Test-Path -LiteralPath (Join-Path $programs 'Orchestra Portable.lnk')) { throw 'Uninstall left the app shortcut.' }
           if (-not (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.orchestra\install\current.json'))) { throw 'Uninstall removed shared Orchestra data.' }

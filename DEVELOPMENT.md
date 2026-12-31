@@ -30,9 +30,13 @@ npm.cmd run dev:refresh
 
 The refresh command installs the locked JavaScript dependencies, prepares the agent tools, builds the Windows executable and starts the local service. The first build needs internet access to fetch dependencies. If another Orchestra Development instance has active work, let the work finish or pause it in the app before rebuilding.
 
-## Build a Windows portable ZIP
+## Publish a Windows portable preview
 
-From a clean public checkout with the Windows build prerequisites, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-portable.ps1 -Tag portable-v0.0.1.1`, using the tag for the new preview. The command builds the unsigned desktop with the Development identity and stages the ZIP and PowerShell setup script in `dist/portable/<tag>`. Publish those two files together on the GitHub release for that tag and mark it latest. The installer reads its version and ZIP digest from GitHub on each run.
+Open [Publish Windows preview](https://github.com/nkgoli/Orchestra-public/actions/workflows/publish-windows-preview.yml), select **Run workflow**, choose **main**, and click **Run workflow**. Each run reserves a draft and increments the fourth component of the portable version. For example, `portable-v0.0.1.2` becomes `portable-v0.0.1.3`.
+
+GitHub builds the unsigned x64 ZIP and tests a clean install, an upgrade using the previous release’s installed updater, desktop startup, and offline uninstall on a fresh Windows runner. After the tests pass, the workflow uploads those same files, verifies their SHA-256 digests on GitHub, and marks the release **Latest**. A failed run leaves the previous download live. Use **Re-run failed jobs** to retry its reserved version. If another release has since become Latest, start a new run to test that upgrade.
+
+For a local build, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\build-portable.ps1 -Tag portable-v0.0.1.3` from a clean checkout with the Windows build prerequisites. The ZIP and PowerShell installer are written to `dist/portable/<tag>`.
 
 ## Develop and test
 
