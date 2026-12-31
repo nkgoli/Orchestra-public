@@ -6,7 +6,7 @@
  */
 import { spawn as spawnProcess, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { access } from "node:fs/promises";
-import { type BrowserTrial, type BrowserTrialObservation, isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort,
+import { BROWSER_FEATURES, type BrowserTrial, type BrowserTrialObservation, isPngImage, type DesignRenderImage, type DesignRenderShot, type DesignRenderView, type DesignScreenRendererPort, type DesignViewGrantsPort,
   type PointableElement, type PointableElementMap, type PointablePageSnapshot } from "../../ports/index.js";
 
 /** The only environment the worker starts with; it scrubs even these to its own list. */
@@ -199,11 +199,16 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
       if (await this.unavailable() || input.files.length > 64 || !input.widths.length || input.widths.length > 2 ||
           input.files.reduce((n, [, file]) => n + file.length, 0) > 24 * 1024 * 1024) return;
       const request = JSON.stringify({ ...input, files: input.files.map(([path, data]) => [path, Buffer.from(data).toString("base64")]) });
-      const lines = await this.#run(request, 20_000, 4096, true);
+      const expected = input.scenario && BROWSER_FEATURES[input.scenario];
+      const lines = await this.#run(request, expected ? 45_000 : 20_000, 4096, true);
       if (lines.length !== 1) return;
       const rows: unknown = JSON.parse(lines[0]!);
       if (!Array.isArray(rows) || rows.length !== input.widths.length || !rows.every((row, i) =>
-        row?.width === input.widths[i] && ["state", "pixels", "missing", "external", "error", "covered", "untested", "unconfirmed"].includes(row.status) &&
+        row?.width === input.widths[i] && row.serverDigest === undefined &&
+        (expected ? Array.isArray(row.features) && row.features.length === expected.length &&
+          expected.every((id, index) => row.features[index]?.id === id &&
+            ["passed", "failed", "unsupported", "inconclusive"].includes(row.features[index].status)) :
+          row.features === undefined) && ["state", "pixels", "missing", "external", "error", "covered", "untested", "unconfirmed"].includes(row.status) &&
         Array.isArray(row.issues) && row.issues.length <= 12 && row.issues.every((issue: unknown) =>
           typeof issue === "string" && /^[a-z-]{1,32}$/u.test(issue)) &&
         [row.edges, row.colors, row.dominant].every(n => Number.isSafeInteger(n) && n >= 0 && n <= 8064))) return;

@@ -67,7 +67,7 @@ async function verifiedFiles(store, projectId, row) {
       header.writeUInt32BE(Buffer.byteLength(path), 0);
       header.writeBigUInt64BE(BigInt(bytes.length), 4);
       seal.update(header).update(path).update(bytes);
-      if (/\.(?:html?|blend|glb)$/iu.test(path)) verified.set(key, bytes);
+      verified.set(key, bytes);
     }
   }
   const directory = join(store, "revisions", revision);

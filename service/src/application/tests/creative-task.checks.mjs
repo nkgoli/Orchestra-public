@@ -351,6 +351,71 @@ export async function verifyContract() {
     assert.deepEqual(requested, [390]);
   });
 
+  await assertContractCase("A generic click or ambient motion cannot prove the assigned interaction across views", async () => {
+    const { task, report, files, trial } = replayFixture();
+    const scenarios = {
+      quiz: ["Build Quick Maths, a math practice quiz with three questions, instant feedback, a final score and a retry button.",
+        ["quiz-feedback", "quiz-score", "quiz-retry"], [/correct/u, /final score/u, /Reset answers/u]],
+      dog: ["Make Dog Walk, a tiny game where a puppy follows my taps, collects three treats and can play again.",
+        ["dog-movement", "dog-collect", "dog-replay"], [/puppy toward/u, /third treat/u, /Play again/u]],
+      aquarium: ["Create a small interactive Aquarium with a swimming fish, a turtle modeled in Blender and a switch to turn the tank light on and off.",
+        ["aquarium-swim", "aquarium-turtle", "aquarium-light"], [/fish swims/u, /turtle visible/u, /back on/u]],
+      koi: ["Make a small interactive Koi Pond with a koi named Sora and a school of minnows. Use Blender for the fish and Three.js for the pond. Let me tap the water to feed them.",
+        ["koi-school", "koi-feed", "koi-approach"], [/Sora/u, /food at/u, /toward the food/u]],
+    };
+    const run = async (brief, rows, expected) => {
+      const current = { ...task, outcomeRef: "Build a responsive browser game. " + brief };
+      let intent;
+      const result = await checkSubmittedBrowser(current, report, files, "checkout", digest, async (...args) => {
+        intent = args[4];
+        return rows;
+      });
+      assert.deepEqual(intent, expected && { scenario: expected, taskId: report.taskId });
+      return result;
+    };
+    const desktop = trial(1040, "state"), phone = trial(390, "pixels");
+    for (const [scenario, [brief, ids, corrections]] of Object.entries(scenarios)) {
+      const features = ids.map(id => ({ id, status: "passed" }));
+      const rows = [desktop, phone].map(row => ({ ...row, features }));
+      const proved = await run(brief, rows, scenario);
+      assert.match(proved.report.checks[1].referenceId, /^playtest:v1:/u);
+      assert.deepEqual(parseTaskWorkReport(proved.report), proved.report);
+      const server = rows.map(row => ({ ...row, serverDigest: digest("server") }));
+      const live = await run(brief, server, scenario);
+      assert.match(live.report.checks[1].referenceId, /^playtest:v1:/u);
+      assert.notEqual(live.report.checks[1].referenceId, proved.report.checks[1].referenceId);
+      assert.deepEqual(await run(brief, [server[0], rows[1]], scenario), {});
+      assert.deepEqual(await run(brief, [server[0], { ...server[1], serverDigest: digest("other") }], scenario), {});
+      for (const partial of [undefined, features.slice(1), [features[0], features[0], features[2]],
+        ...["unsupported", "inconclusive"].map(status => [{ ...features[0], status }, ...features.slice(1)])]) {
+        const unknown = await run(brief, [rows[0], { ...phone, features: partial }], scenario);
+        assert.equal(unknown.gap, undefined);
+        assert.equal(unknown.report.checks[1].referenceId, report.checks[1].referenceId);
+        assert.match(unknown.report.checks[1].details, /inconclusive/u);
+      }
+      const unconfirmed = { ...rows[1], status: "unconfirmed" };
+      const uncertain = await run(brief, [rows[0], unconfirmed], scenario);
+      assert.equal(uncertain.gap, undefined);
+      assert.equal(uncertain.report.checks[1].referenceId, report.checks[1].referenceId);
+      for (const [index, correction] of corrections.entries()) {
+        const failed = features.map((step, i) => i === index ? { ...step, status: "failed" } : step);
+        const issue = await run(brief, [rows[0], { ...phone, features: failed }], scenario);
+        assert.match(issue.gap, correction);
+        assert.deepEqual(await run(brief, [rows[0], { ...unconfirmed, features: failed }], scenario), issue);
+        assert.match(issue.gap, /390px.*on this Task.*unaffected evidence/u);
+        assert.equal(issue.report, undefined);
+      }
+    }
+    for (const text of [
+      scenarios.quiz[0].replace("three", "thirteen"), scenarios.dog[0].replace("three", "four"),
+      scenarios.aquarium[0].replace("a turtle", "no turtle"), scenarios.koi[0].replace("Sora", "Kai"),
+      scenarios.dog[0] + " " + scenarios.quiz[0], "Add a reset button to Quick Maths and Dog Walk.",
+    ]) {
+      const generic = await run(text, [desktop, phone], undefined);
+      assert.match(generic.report.checks[1].referenceId, /^playtest:v1:/u);
+    }
+  });
+
   await assertContractCase("PM-125: visual review notes can explain style but cannot excuse broken gameplay", async () => {
     const { task, report, files, trial } = replayFixture();
     const run = (rows, bound = report) =>

@@ -481,6 +481,7 @@ export function registerAgentBridgeRoutes(
         ])) };
       }
     }
+    let submittingOwner: AgentBridgeTaskPacket | undefined;
     const deliver = async (): Promise<import("../application/agent-bridge-service.js").AgentBridgeSubmissionReceipt> => {
       try {
         const reported = taskReportInput(body);
@@ -488,6 +489,7 @@ export function registerAgentBridgeRoutes(
         if (update.kind === "submission") {
           if (consultantTasks === undefined) throw notFound();
           const packet = bridge.executionTask(request.orchestraAuth.subjectId);
+          submittingOwner = packet;
           // Permit only the freshly prepared output revision or artifacts already granted by the review subject.
           const authorizedReviewOutputs = new Set(packet.resolved?.reviewSubject?.artifactRefs ?? []);
           update = tidySubmission(update, packet, authorizedReviewOutputs);
@@ -708,6 +710,31 @@ export function registerAgentBridgeRoutes(
       ? await bridge.deliverSubmission(request.orchestraAuth.subjectId, update.idempotencyKey,
         reportDigest(JSON.stringify([requestDigests.get(request), terminalRequest?.binding ?? null])), deliver)
       : await deliver();
+    // A durable bridge receipt, never the owner's prose, establishes each repair opportunity.
+    // Concurrent retries can join the same delivery promise. Only the original request
+    // has the bound report. A joining request cannot attest to that report again.
+    if (operationalDiagnostics && (submittingOwner || update.kind !== "submission") &&
+        (receipt.guidance || ["submission", "question", "blocked"].includes(receipt.kind))) {
+      try {
+        const packet = submittingOwner ?? bridge.executionTask(request.orchestraAuth.subjectId);
+        const { workItemId, attemptId } = receipt;
+        if (packet.task.workItemId === workItemId && packet.attemptId === attemptId) {
+          const accepted = receipt.kind === "submission" && !receipt.outcome;
+          const report = accepted && update.workReport;
+          const operationId = report ? "report:" + reportDigest(JSON.stringify([
+            workItemId, attemptId, report.files.map(file => file.referenceId), report.checks.map(check => check.referenceId),
+          ])) : "receipt:" + reportDigest(receipt.eventRef);
+          await recordOperation({
+            severity: "info", stage: "taskSubmission", subsystem: "runtime", workItemId, attemptId,
+            code: accepted ? "TASK_OWNER_SUBMISSION_ACCEPTED" :
+              receipt.outcome === "needsWork" ? "TASK_REPAIR_GUIDANCE_ISSUED" : "TASK_OWNER_INPUT_REQUESTED",
+            outcome: accepted ? "succeeded" : "degraded", operationId, projectId: packet.task.scope.projectId,
+            runId: "owner:" + reportDigest(JSON.stringify([packet.agentId, packet.executorId, packet.task.assignmentGeneration])),
+            counters: { directed: Number(!!(packet.task.executionContract ?? packet.task.managerTask)?.humanDirection) },
+          });
+        }
+      } catch { /* Session revocation or diagnostic failure cannot change an already committed receipt. */ }
+    }
     await reply.code(202).send(receipt);
   });
 

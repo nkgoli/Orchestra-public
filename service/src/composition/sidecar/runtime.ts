@@ -12846,7 +12846,7 @@ export async function startSidecar(
             const id = MCP_COMPONENTS.find(component => component.id === "browser-automation")?.bundledId;
             return settings.componentProviders?.["browser-automation"] === undefined &&
               !!settings.bundledServers?.some(server => server.id === id && server.enabled);
-          }),
+          }, deliveryPreview),
         // ADR-354: a research Task's owner records its journal steps and reads its run live.
         researchRuns.bridge,
         // ADR-360: agents read the project's designs as the Agent's tools shape them, each with its outline in words.

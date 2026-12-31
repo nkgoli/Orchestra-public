@@ -1,5 +1,7 @@
 /** PM-125. Verify the exact on-demand skill using synthetic offline pages and the installed browser pack. */
 import assert from "node:assert/strict";
+import { verifyFlows } from "./check-flow-probe.mjs";
+import { verifyScenes } from "./check-scene-probe.mjs";
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -140,6 +142,8 @@ try {
   const [blocked] = await replay(`<button onclick="location.href='https://unavailable.invalid/'">Start</button>`);
   assert.equal(blocked.status, "external");
   await assert.rejects(replay("test", [1920]), /INVALID_TRIAL/u);
+  await verifyFlows(browser);
+  await verifyScenes(browser);
   console.log("Visual browser probe and Task evidence passed at phone and desktop widths, before and after repair.");
 } finally {
   await browser.close();

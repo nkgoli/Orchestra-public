@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BrowserCheckEvidenceKeeper, readSelectedWorkspaceFile } from "../../../../dist/infrastructure/runtime/index.js";
+import { BrowserCheckEvidenceKeeper, DeliveryPreviewSupervisor, readSelectedWorkspaceFile } from "../../../../dist/infrastructure/runtime/index.js";
 import { FakeProjectEvidenceStore } from "../../../../../testkit/src/fake-project-evidence-store.mjs";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 
@@ -98,6 +99,85 @@ export async function verifyContract() {
     await symlink(foreign, join(root, "output"), "junction");
     await assert.rejects(run(), /PROJECT_OUTPUT_BINDING_CHANGED/u);
     assert.equal(trials.length, 1);
+  });
+
+  await assertContractCase("A complete Task Preview can supply only a bounded JSON read from its verified generation", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-browser-node-"));
+    const output = join(root, "output");
+    await mkdir(output);
+    const calls = [], trials = [];
+    let reply = '[{"question":"2+2?"}]', redirect = false, replace = false;
+    const server = createServer((req, res) => {
+      if (req.url === "/ready") return res.writeHead(204).end();
+      calls.push({ path: req.url, method: req.method, auth: req.headers.authorization, cookie: req.headers.cookie });
+      if (redirect) return res.writeHead(302, { location: "/unexpected" }).end();
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8" }).end(reply);
+    });
+    const supervisor = new DeliveryPreviewSupervisor({ rootFor: () => undefined, nodeRuntime: {
+      async start() {
+        await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+        return { port: server.address().port, effectiveIsolationProfile: "containerStrong", isolationMechanism: "fixture",
+          exited: new Promise(() => undefined), stop: async () => { server.closeAllConnections(); server.close(); } };
+      },
+    } });
+    t.after(async () => { await supervisor.close(); await rm(root, { recursive: true, force: true }); });
+    const files = [];
+    for (const [name, text] of Object.entries({
+      "index.html": '<script src="client.js"></script>',
+      "client.js": "fetch('/api/questions'); fetch('/api/quiz?x=1'); fetch('/api/quiz', {method:'POST'});" +
+        "fetch('https://example.invalid/api/quiz'); fetch('/api/pond'); fetch('/api/secret');",
+      "package.json": JSON.stringify({ private: true, scripts: { preview: "node server.cjs" } }),
+      "server.cjs": "// Never executed",
+    })) {
+      await writeFile(join(output, name), text);
+      files.push({ path: "output/" + name, digest: "sha256:" + digest(text) });
+    }
+    const scope = { workItemId: "task:quiz", attemptId: "attempt:quiz" };
+    const intent = { taskId: scope.workItemId, scenario: "quiz" };
+    const published = await supervisor.publishNodeWeb("project:quiz", { kind: "nodeWeb", packageRoot: ".",
+      packageScript: "preview", initialRoute: "/", readinessPath: "/ready", expectedStatusClass: 2 }, output, scope);
+    assert.equal(published.state, "ready");
+    let alter = value => value;
+    const keeper = new BrowserCheckEvidenceKeeper(new FakeProjectEvidenceStore(), () => 1024, undefined, {
+      async playtest(input) {
+        trials.push(input);
+        if (replace) await supervisor.stopAttempt(scope.attemptId);
+        return [{ width: 1040, status: "state" }];
+      },
+    }, async () => true, { observe: (id, task) => alter(supervisor.observe(id, task)) });
+    const replay = (submitted = files, task = intent, attempt = scope.attemptId) =>
+      keeper.playtest("project:quiz", attempt, root, "output/index.html", [1040], submitted, task);
+    const first = await replay();
+    assert.match(first[0].serverDigest, /^sha256:[a-f0-9]{64}$/u);
+    assert.deepEqual(calls, [{ path: "/api/questions", method: "GET", auth: undefined, cookie: undefined }]);
+    assert.equal(trials[0].scenario, "quiz");
+    assert.deepEqual(trials[0].files.at(-1), ["api/questions", Buffer.from(reply)]);
+    assert.equal(trials[0].files.some(([path]) => path === "server.cjs"), false);
+    assert.equal(JSON.stringify(trials).includes(published.url), false);
+    assert.equal(await replay(files.slice(0, -1)), undefined, "partial manifest");
+    assert.equal(await replay(files, { ...intent, taskId: "task:other" }), undefined);
+    assert.equal(await replay(files, intent, "attempt:other"), undefined);
+    assert.equal(await replay([...files, { path: "output/API/questions", digest: "sha256:" + digest("") }]), undefined);
+    for (alter of [
+      s => ({ ...s, state: "starting" }),
+      s => ({ ...s, url: s.url + "?next=external" }),
+      s => ({ ...s, descriptor: { ...s.descriptor, effectiveIsolationProfile: "weak" } }),
+      s => ({ ...s, descriptor: { ...s.descriptor, outputRevision: digest("earlier") } }),
+    ]) assert.equal(await replay(), undefined);
+    assert.equal(calls.length, 1);
+    alter = value => value;
+    redirect = true;
+    assert.equal(await replay(), undefined);
+    assert.equal(calls.length, 2, "redirect was not followed");
+    redirect = false;
+    for (reply of ["not-json", '{"token":"private"}', JSON.stringify(["x".repeat(128 * 1024)])]) {
+      assert.equal(await replay(), undefined);
+    }
+    assert.equal(trials.length, 1);
+    reply = '[{"question":"3+3?"}]';
+    assert.notEqual((await replay())[0].serverDigest, first[0].serverDigest);
+    replace = true;
+    assert.equal(await replay(), undefined, "an ended attempt cannot retain a replay receipt");
   });
 
   await assertContractCase("PM-125: replay bounds the submitted workspace bundle independently of Output", async t => {

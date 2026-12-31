@@ -10,6 +10,8 @@ import { prepareBenchmarkApproval } from "./benchmark-approval.mjs";
 import { sealedWorkspaceReader, workspaceOmitsOutput } from "./benchmark-output.mjs";
 import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
+import { replayAsset } from "../../../scripts/harness-features.mjs";
+import { createRepairTracker } from "../../../scripts/harness-repairs.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -410,6 +412,7 @@ async function start(test, settings, autoApprove) {
   out({ stage: "tool-approval", project: test.id, enabled: projectApproval });
   check(!interrupted, "INTERRUPTED");
   const run = { test, id, projectApproval, start: Date.now(), posted: 1, profiles: [team.manager.id, ...team.consultants.map(p => p.id)] };
+  run.repairs = createRepairTracker(id);
   runs.set(test.id, run);
   await request(
     "/phase3/channels/" + encodeURIComponent(projection.selectedChannelId) + "/messages",
@@ -440,7 +443,9 @@ async function observe(run) {
   const plan = work?.plan;
   const active = p.dashboard?.cards?.find((card) => card.projectId === id)?.activeRunCount;
   const busy = active > 0 || ["responding", "starting", "working"].includes(p.managerCommunication?.state);
-  const records = (await traces()).filter(
+  const log = await traces();
+  run.repairs.observe(log);
+  const records = log.filter(
     (r) => r.projectId === id || (r.workItemId && tasks.some((i) => i.id === r.workItemId)),
   );
   const summary = summarize(records);
@@ -529,6 +534,7 @@ async function observe(run) {
   };
   if (!run.result) return;
   evidence.projectId = id;
+  evidence.repairs = run.repairs.measure(evidence);
   evidence.designs = await collectNativeDesignEvidence(snapshots, async (name, revision) => {
     const path = "/projects/" + id + "/designs/" + name + "?revision=" + revision;
     return api.request(path).then((result) => result.design).catch(() => undefined);
@@ -541,28 +547,34 @@ async function observe(run) {
   // Committed files are available only through the authenticated workspace API.
   // Cache just the files used for the offline comparison, with a per-run bound.
   run.files = new Map();
-  let cached = 0;
+  const required = [], optional = [];
   for (const row of snapshots) {
     const commit = row.report?.repositoryChanges?.commitSha;
     if (!commit || row.policy !== "workspaceChanges") continue;
     const separateOutput = row.report.files.some(file => file.path.startsWith("output/")) &&
       await workspaceOmitsOutput(api.request, id, commit);
     for (const { path } of row.report.files) {
-      if (!/\.(?:html?|blend|glb)$/iu.test(path) || cached >= 64 * 1024 * 1024) continue;
+      const mandatory = /\.(?:html?|blend|glb)$/iu.test(path);
+      if (!mandatory && !replayAsset(path)) continue;
       if (separateOutput && path.startsWith("output/")) {
         // Only a verified absence may try this attempt's separate seal after shutdown.
         run.files.set(commit + ":" + path, null);
-        continue;
-      }
-      const bytes = await api
-        .request("/projects/" + id + "/workspace/file?" + new URLSearchParams({ commit, path }), undefined, {
-          binary: true,
-        })
-        .catch(() => undefined);
-      if (!bytes) continue;
-      cached += bytes.length;
-      run.files.set(commit + ":" + path, bytes);
+      } else (mandatory ? required : optional).push({ commit, path });
     }
+  }
+  // Companion files from an early Task must never crowd out later delivery evidence.
+  let remaining = 64 * 1024 * 1024;
+  for (const { commit, path } of [...required, ...optional]) {
+    const key = commit + ":" + path;
+    if (!remaining || run.files.has(key)) continue;
+    const bytes = await api
+      .request("/projects/" + id + "/workspace/file?" + new URLSearchParams({ commit, path }), undefined, {
+        binary: true,
+      })
+      .catch(() => undefined);
+    if (!bytes || bytes.length > remaining) continue;
+    remaining -= bytes.length;
+    run.files.set(key, bytes);
   }
   if (run.result === "budget" && busy) fail("TEST_BUDGET");
 }
@@ -570,9 +582,18 @@ async function observe(run) {
 // Review APIs intentionally omit editable .blend sources and truncate large
 // HTML. Inspect only our own stopped fixture's sealed, receipt-bound files.
 // The grader then compares the complete bytes with the submitted digests.
-async function grade(run) {
+async function grade(run, payload) {
   const { id, test, evidence } = run;
   check(stopped && id.startsWith("bench-"), "FIXTURE_NOT_STOPPED");
+  const replay = async input => {
+    const { PackagedChromiumDesignRenderer } = await import("../../../service/dist/infrastructure/design-render/packaged-chromium-design-renderer.js");
+    const renderer = new PackagedChromiumDesignRenderer({
+      nodeExecutable: payload.node,
+      workerPath: join(payload.runtimeRoot, "browser-runtime", "launchers", "design-render.mjs"),
+      stateRoot: join(root, "behavior-replay"),
+    });
+    return renderer.playtest(input);
+  };
   const score = await evaluateHarnessRun(test, evidence, async (source, path) => {
     if (source.commit) return run.files.get(source.commit + ":" + path);
     const parts = path.replace(/^output\//u, "").split("/");
@@ -591,10 +612,11 @@ async function grade(run) {
     );
     check((await realpath(file)).toLowerCase() === file.toLowerCase(), "LINKED_OUTPUT");
     return read(file, 128 * 1024 * 1024);
-  }, sealedWorkspaceReader(root, id));
-  if (score.outcome !== "delivery-verified") process.exitCode = 1;
+  }, sealedWorkspaceReader(root, id), replay);
+  Object.assign(score, { provider, runId: randomUUID(), scenarioDigest: sha(JSON.stringify(test)), repairs: evidence.repairs });
+  if (score.outcome !== "delivery-verified" || score.interactions === "failed") process.exitCode = 1;
   await writeFile(join(root, test.id + ".json"), JSON.stringify(score, null, 2), { flag: "wx" });
-  out({ ...score, pendingInteractionChecks: test.features.length });
+  out({ ...score, pendingInteractionChecks: score.featureResults.filter(result => result.status !== "passed").length });
 }
 
 async function main() {
@@ -641,7 +663,7 @@ async function main() {
   } finally {
     await close();
     out({ stage: "closed", stopped, seconds: age() });
-    for (const run of runs.values()) if (run.evidence && run.files) await grade(run);
+    for (const run of runs.values()) if (run.evidence && run.files) await grade(run, payload);
   }
 }
 main().catch((error) => {

@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+/** Compare saved One shot grades offline. Repeat --baseline and --candidate for separate files,
+ * or supply JSON arrays. Never execute a fixture, consult a provider or print paths and raw reports. */
+import { lstat, readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
+import { distribution } from "./continuity-metrics.mjs";
+import { gradeInteractions } from "./harness-features.mjs";
+
+// This gate uses repeatability thresholds. Require independent runs, a
+// meaningful rate drop or a sustained slowdown above measurement noise. The harness polls
+// project milestones every six seconds, whereas permission and tool times use host clocks.
+const policy = Object.freeze({
+  minimumRuns: 3, dropPercentagePoints: 10, slowdownPercent: 20, waitFloorMs: 1_000, milestoneFloorMs: 12_000,
+});
+const slug = value => typeof value === "string" && /^[a-z][a-z0-9-]{0,63}$/u.test(value);
+const duration = value => value === undefined || (Number.isSafeInteger(value) && value >= 0);
+const delivered = row => row.outcome === "delivery-verified";
+
+function validate(row, seen) {
+  if (!slug(row?.project) || !slug(row.provider) || typeof row.projectApproval !== "boolean" ||
+      typeof row.scenarioDigest !== "string" || !/^[a-f0-9]{64}$/u.test(row.scenarioDigest) ||
+      typeof row.runId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(row.runId) ||
+      !["delivery-verified", "incomplete"].includes(row.outcome) || row.messages !== 1 ||
+      ![row.elapsedMs, row.permissionMs, row.firstTaskMs, row.timing?.toolWaitMs].every(duration) ||
+      (row.featureResults !== undefined && !Array.isArray(row.featureResults))) throw new Error("INVALID_GRADE");
+  if (seen.has(row.runId)) throw new Error("DUPLICATE_RUN");
+  seen.add(row.runId);
+  const features = new Map();
+  for (const feature of row.featureResults ?? []) {
+    if (!slug(feature?.id) || features.has(feature.id) ||
+        !["passed", "failed", "unsupported", "inconclusive"].includes(feature.status)) throw new Error("INVALID_FEATURE");
+    features.set(feature.id, feature.status);
+  }
+  return features;
+}
+
+function count(rows, result) {
+  const totals = { passed: 0, failed: 0, unsupported: 0, missing: 0, inconclusive: 0 };
+  for (const { row, features } of rows) totals[result(row, features) ?? "missing"]++;
+  const complete = rows.length > 0 && totals.passed + totals.failed === rows.length;
+  return { ...totals, runs: rows.length, passRate: complete ? totals.passed / rows.length : null };
+}
+
+function compareRate(group, result) {
+  const baseline = count(group.baseline, result), candidate = count(group.candidate, result);
+  let status = "inconclusive";
+  if (Math.min(baseline.runs, candidate.runs) >= policy.minimumRuns) {
+    // Unknowns never become passes or failures. Flag a drop only if it survives every
+    // possible resolution of the missing observations, including the best case for the new build.
+    const guaranteedDrop = baseline.passed * candidate.runs - (candidate.runs - candidate.failed) * baseline.runs;
+    if (100 * guaranteedDrop >= policy.dropPercentagePoints * baseline.runs * candidate.runs) status = "regression";
+    else if (baseline.passRate !== null && candidate.passRate !== null) status = "stable";
+  }
+  return { status, baseline, candidate };
+}
+
+function compareTime(group, read, floorMs) {
+  // An aborted project must not look like a faster delivery. Keep incomplete runs in
+  // the delivery rate, and compare like-for-like timings only on verified deliveries.
+  const summary = rows => {
+    const samples = rows.filter(({ row }) => delivered(row)).map(({ row }) => read(row));
+    return { ...distribution(samples), eligible: samples.length };
+  };
+  const baseline = summary(group.baseline), candidate = summary(group.candidate);
+  if ([baseline, candidate].some(t => t.count < policy.minimumRuns || t.count !== t.eligible)) {
+    return { status: "inconclusive", baseline, candidate };
+  }
+  const deltaMs = candidate.median - baseline.median;
+  const slower = deltaMs >= floorMs && deltaMs * 100 >= policy.slowdownPercent * baseline.median;
+  return { status: slower ? "regression" : "stable", baseline, candidate, deltaMs };
+}
+
+function verdict(results) {
+  if (results.some(row => row.status === "regression")) return "regression";
+  return !results.length || results.some(row => row.status === "inconclusive") ? "inconclusive" : "stable";
+}
+
+// Pool guided attempts rather than averaging project rates. Older reports lack coverage,
+// and a project with no rejections does not add an automatic success to the denominator.
+function repairs(rows) {
+  const summary = { observedRuns: 0, unobservedRuns: 0, attempts: 0, corrected: 0, failed: 0, intervened: 0, unknown: 0 };
+  const fields = ["corrected", "failed", "intervened", "unknown"];
+  for (const { row } of rows) {
+    const r = row.repairs;
+    if (!r || r.status === "unobserved") {
+      summary.unobservedRuns++;
+      continue;
+    }
+    if (!["partial", "measured", "no-opportunities"].includes(r.status) ||
+        !["attempts", ...fields].every(key => Number.isSafeInteger(r[key]) && r[key] >= 0) ||
+        r.attempts !== fields.reduce((sum, key) => sum + r[key], 0) ||
+        (r.status === "no-opportunities") !== (r.attempts === 0)) throw new Error("INVALID_GRADE");
+    summary.observedRuns++;
+    summary.attempts += r.attempts;
+    for (const key of fields) summary[key] += r[key];
+  }
+  return { ...summary, rate: summary.attempts > summary.unknown ? summary.corrected / summary.attempts : null };
+}
+
+function compareGroup(group) {
+  const metrics = {
+    completion: compareRate(group, row => delivered(row) ? "passed" : "failed"),
+    permissionMs: compareTime(group, row => row.permissionMs, policy.waitFloorMs),
+    toolWaitMs: compareTime(group, row => row.timing?.toolWaitMs, policy.waitFloorMs),
+    firstTaskMs: compareTime(group, row => row.firstTaskMs, policy.milestoneFloorMs),
+    elapsedMs: compareTime(group, row => row.elapsedMs, policy.milestoneFloorMs),
+  };
+  // Include expected features absent from both sides so incomplete coverage cannot turn green.
+  const ids = new Set(gradeInteractions(group.identity.project, []).featureResults.map(feature => feature.id));
+  for (const row of [...group.baseline, ...group.candidate]) for (const id of row.features.keys()) ids.add(id);
+  const features = [...ids].sort().map(id => ({ id, ...compareRate(group, (_, results) => results.get(id)) }));
+  const interactions = verdict(features);
+  return { ...group.identity, status: verdict([...Object.values(metrics), { status: interactions }]), metrics, interactions, features,
+    repairs: { baseline: repairs(group.baseline), candidate: repairs(group.candidate) } };
+}
+
+/** Compare independent grade arrays by exact benchmark configuration. Missing cohorts, timings
+ * or feature coverage remain inconclusive. Reject invalid grades and reused run IDs on either side. */
+export function compareHarnessRuns(baseline, candidate) {
+  const groups = new Map(), seen = new Set();
+  for (const [side, reports] of Object.entries({ baseline, candidate })) {
+    if (!Array.isArray(reports)) throw new Error("INVALID_GRADE_LIST");
+    for (const row of reports) {
+      const features = validate(row, seen);
+      const { project, provider, scenarioDigest, projectApproval } = row;
+      const identity = { project, provider, scenarioDigest, projectApproval };
+      const key = JSON.stringify(identity);
+      if (!groups.has(key)) groups.set(key, { identity, baseline: [], candidate: [] });
+      groups.get(key)[side].push({ row, features });
+    }
+  }
+  const comparisons = [...groups.keys()].sort().map(key => compareGroup(groups.get(key)));
+  return { status: verdict(comparisons), policy, comparisons };
+}
+
+async function readGrades(paths) {
+  if (!paths?.length) throw new Error("MISSING_REPORTS");
+  const rows = [];
+  for (const path of paths) {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > 8 * 1024 * 1024) throw new Error("INVALID_REPORT_FILE");
+    const value = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/u, ""));
+    if (Array.isArray(value) && !value.length) throw new Error("EMPTY_REPORT");
+    for (const row of Array.isArray(value) ? value : [value]) rows.push(row);
+  }
+  return rows;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const files = { type: "string", multiple: true };
+    const { values } = parseArgs({ options: { baseline: files, candidate: files } });
+    const result = compareHarnessRuns(await readGrades(values.baseline), await readGrades(values.candidate));
+    process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    process.exitCode = { stable: 0, regression: 1, inconclusive: 2 }[result.status];
+  } catch (error) {
+    // Node's filesystem and JSON diagnostics may contain private paths or file contents.
+    const known = ["INVALID_GRADE", "INVALID_FEATURE", "DUPLICATE_RUN", "INVALID_REPORT_FILE", "EMPTY_REPORT"];
+    const reason = known.includes(error.message) ? error.message : "EXPECTED_BASELINE_AND_CANDIDATE_JSON";
+    process.stderr.write(JSON.stringify({ status: "invalid", reason }) + "\n");
+    process.exitCode = 2;
+  }
+}

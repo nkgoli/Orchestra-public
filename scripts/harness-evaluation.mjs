@@ -1,5 +1,6 @@
 /** Score an isolated One shot run from the service's own Task records. Never interpret chat text as evidence. */
 import { createHash } from "node:crypto";
+import { replayDelivery } from "./harness-features.mjs";
 
 const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const scene = /^scene-mcp:v1:[a-f0-9]{64}$/u;
@@ -90,7 +91,10 @@ export function harnessBudget(records, start, now, turns) {
 }
 
 /** Preserve the difference between a settled project, a bound delivery and a human playtest. */
-export async function evaluateHarnessRun(test, run, readOutput, readSealedWorkspaceOutput) {
+export async function evaluateHarnessRun(test, run, readOutput, readSealedWorkspaceOutput, replay) {
+  // Historical fixtures can select a supported replay without changing the recorded project identity.
+  const scenario = test.browserScenario ?? test.id;
+  const candidates = [];
   const gaps = new Set();
   const deliveries = run.receipts.filter((row) => row.policy === "projectOutput" || row.policy === "workspaceChanges");
   if (!run.phases?.length) gaps.add("missing-plan");
@@ -195,6 +199,7 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
         /<(?:body|script|canvas|main|html)\b/iu.test(bytes.toString("utf8"))
       ) {
         entryPoints++;
+        if (row.workKind !== "design") candidates.push({ row, bound, source, path, witnessed: playtested.has(path) });
         // A service-observed response on this exact page does not prove the user's full gameplay loop.
         if (playtested.has(path)) playtestProofs++;
       }
@@ -233,6 +238,10 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
     files,
     sceneProofs,
     playtestProofs,
-    interactions: "unverified",
+    ...(replay ? await replayDelivery(scenario, gaps.size ? [] : candidates, async (source, path, row) => {
+      const bytes = await readOutput(source, path);
+      return bytes === null && source.commit && path.startsWith("output/") && candidates.some(c => c.row === row && c.witnessed)
+        ? readSealedWorkspaceOutput?.(row, path, run.projectId) : bytes;
+    }, replay) : { interactions: "unverified" }),
   };
 }

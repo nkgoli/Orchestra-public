@@ -1,7 +1,7 @@
 /** Bind creative guidance and completion evidence to the same Task. No tool, account or publication grants. */
 import { applicableCreativeRequirements, creativeInstructions, creativeKinds, creativeRequirements, isGeneratedPicturePath, type CreativeKind,
   type CreativeRequirement, type CreativeSubject, type TaskWorkReport, type TaskWorkReportInput } from "../domain/index.js";
-import type { BrowserTrialObservation, ManagedWorkTaskContext } from "../ports/index.js";
+import { BROWSER_FEATURES, type BrowserScenario, type BrowserTrialObservation, type ManagedWorkTaskContext } from "../ports/index.js";
 import { creationComponent } from "./task-tool-guide.js";
 import { verifyVisualRegions, type CompareBrowserFrames, missingVisualChecks, visualChecks, VISUAL_GUIDANCE, type VisualEvidence } from "./visual-verification.js";
 
@@ -161,9 +161,48 @@ export async function visualPixelGap(task: ManagedWorkTaskContext, report: TaskW
   return checks?.length ? verifyVisualRegions(checks, report, workspaceRoot, compare) : undefined;
 }
 
+// Match the assigned interaction, never the project name, screenshots or owner observations.
+// A partial or ambiguous assignment keeps the generic browser check.
+const scenarioRequirements: Record<BrowserScenario, readonly RegExp[]> = {
+  quiz: [/\b(?:maths?|arithmetic)\b/iu, /\bquiz\b/iu,
+    /\b(?:three|3)[ -](?:\w+[ -]){0,3}(?:questions|problems)\b/iu, /\bfeedback\b/iu, /\bscore\b/iu,
+    /\b(?:retry|retake|try again|restart|start over)\b/iu],
+  dog: [/\b(?:puppy|dog)\b/iu, /\b(?:follows?|moves?|walks?|runs?|movement)\b/iu,
+    /\b(?:taps?|clicks?|pointer)\b/iu, /\b(?:collect(?:s|ion|ing)?|gather(?:s|ing)?|pick(?:s)? up)\b/iu,
+    /\b(?:three|3)[ -]treats?\b/iu, /\b(?:play again|replay|restart|start over)\b/iu],
+  aquarium: [/\b(?:aquarium|tank)\b/iu, /\bfish\b/iu, /\bswim(?:s|ming)?\b/iu, /\bturtle\b/iu,
+    /\blight(?:s|ing)?\b/iu, /\b(?:toggles?|on\s*(?:\/|and|then)\s*off)\b/iu],
+  koi: [/\bkoi\b/iu, /\bsora\b/iu, /\bminnows?\b/iu, /\b(?:pond|water)\b/iu,
+    /\b(?:tap(?:s|ping)?|click(?:s|ing)?)\b/iu, /\bfeed(?:s|ing)?\b/iu],
+};
+
+function browserScenario(assignment: string): BrowserScenario | undefined {
+  const text = assignment.replace(/\s+/gu, " ");
+  if (/\b(?:no|skip|omit|without|instead of|do not)\s+(?:\w+\s+){0,2}(?:turtle|fish|puppy|treats|feedback|score|retry|replay|feeding|taps?|minnows|light)\b/iu.test(text)) return;
+  const matches = (Object.keys(scenarioRequirements) as BrowserScenario[]).filter(
+    scenario => scenarioRequirements[scenario].every(requirement => requirement.test(text)));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+const featureRepair: Record<(typeof BROWSER_FEATURES)[BrowserScenario][number], string> = {
+  "quiz-feedback": "Show whether each of the three answers is correct before advancing.",
+  "quiz-score": "Recalculate the final score from the answers. Test both correct and incorrect answers.",
+  "quiz-retry": "Reset answers, feedback and score when retrying. Start on question one.",
+  "dog-movement": "Move the puppy toward the tapped target. Check the puppy’s position independently of background motion.",
+  "dog-collect": "Count each treat once and finish the game when the puppy collects the third treat.",
+  "dog-replay": "Make Play again restore all three treats and reset the collection count.",
+  "aquarium-swim": "Check that the fish swims across the tank independently of the water animation.",
+  "aquarium-turtle": "Make the turtle visible in the tank and check its framing.",
+  "aquarium-light": "Make the light switch change the tank lighting both off and back on.",
+  "koi-school": "Check that Sora and the school of minnows are both visible.",
+  "koi-feed": "Show food at the point where the water was tapped.",
+  "koi-approach": "Make the fish move toward the food. Compare their distance to it before and after feeding.",
+};
+
 /** Only the service may attest to a replay. Use the owner's check as a separate fallback on unsupported targets. */
 export type PlaySubmittedBrowser = (root: string, entry: string, widths: readonly number[],
-  files: TaskWorkReport["files"]) => Promise<readonly BrowserTrialObservation[] | undefined>;
+  files: TaskWorkReport["files"], intent?: { scenario: BrowserScenario; taskId: string }) =>
+  Promise<readonly BrowserTrialObservation[] | undefined>;
 
 /** Replay the submitted page after screenshot verification and bind observed responses to this exact Task attempt. */
 export async function checkSubmittedBrowser(task: ManagedWorkTaskContext, report: TaskWorkReport, files: readonly string[],
@@ -180,13 +219,32 @@ export async function checkSubmittedBrowser(task: ManagedWorkTaskContext, report
   const widths = layout.comparison === "widths" ? [1040, 390] : [/\b(?:phone|mobile)[ -]only\b/iu.test(plan.text) ? 390 : 1040];
   const submitted = new Set(files);
   const bundle = report.files.filter(file => submitted.has(file.path));
-  const rows = await play(root, entry, widths, bundle).catch(() => undefined);
+  const scenario = browserScenario(plan.text);
+  const intent = scenario && { scenario, taskId: report.taskId };
+  const rows = await play(root, entry, widths, bundle, intent).catch(() => undefined);
   if (!rows || rows.length !== widths.length || rows.some((row, i) => row.width !== widths[i])) return {};
+  // Do not combine a static page with a server-backed page or two server revisions.
+  const server = rows[0]?.serverDigest;
+  if ((server !== undefined && !/^(?:sha256:)?[a-f0-9]{64}$/u.test(server)) ||
+      rows.some(row => row.serverDigest !== server)) return {};
   const defects: string[] = [];
+  const repairs: string[] = [];
+  let witnessed = rows.every(row => row.status === "state" || row.status === "pixels");
   const reviewHints: string[] = [];
   for (const row of rows) {
     // A site needing its own server, remote resources or additional workspace files cannot be graded offline.
     if (row.status === "external" || row.status === "missing") continue;
+    if (scenario && row.status !== "untested") {
+      // A moving background or changing button does not establish the requested outcome.
+      const expected = BROWSER_FEATURES[scenario];
+      if (row.features?.length !== expected.length) witnessed = false;
+      for (const id of expected) {
+        const matches = row.features?.filter(feature => feature.id === id);
+        const status = matches?.length === 1 ? matches[0]?.status : undefined;
+        if (status !== "passed") witnessed = false;
+        if (status === "failed") repairs.push(row.width + "px — " + featureRepair[id]);
+      }
+    }
     if (row.status === "error" || row.status === "covered") defects.push(row.width + "px " +
       (row.status === "covered" ? "controls could not be reached" : "uncaught browser error"));
     for (const problem of row.issues) {
@@ -196,16 +254,17 @@ export async function checkSubmittedBrowser(task: ManagedWorkTaskContext, report
     }
   }
   const notes = report.checks.find(row => row.name === "visual-layout")?.details ?? "";
-  if (defects.length || (reviewHints.length && !/\bart direction\s*[-:]\s*\S.{18}/iu.test(notes))) {
-    return { gap: ["Private browser replay of the submitted page.",
+  if (defects.length || repairs.length || (reviewHints.length && !/\bart direction\s*[-:]\s*\S.{18}/iu.test(notes))) {
+    return { gap: ["Private browser replay of the submitted page.", ...repairs,
       ...(defects.length ? ["Fix " + defects.join(", ") + ". Check that all runtime files are included."] : []),
       ...(reviewHints.length ? ["Reinspect " + reviewHints.join(", ") + " against the brief. Improve the result or explain the intentional styling under 'Art direction' in visual-layout details."] : []),
       "Retest the affected views on this Task. Preserve unaffected evidence."].join(" ") };
   }
-  const witnessed = rows.every(row => row.status === "state" || row.status === "pixels");
   const receipt = witnessed ? "playtest:v1:" + digest(JSON.stringify([task.scope.projectId, report.taskId, report.attemptId,
     check.referenceId, entry, bundle.map(file => [file.path, file.digest]), rows])) : check.referenceId;
-  const note = "\nPrivate browser replay" + (witnessed ? " observed a response" : " inconclusive") +
+  const note = "\nPrivate browser replay" + (witnessed
+    ? scenario ? " verified all requested interactions" : " observed a response"
+    : " inconclusive") +
     " (" + rows.map(row => row.width + "px " + row.status).join(", ") + ").";
   return { replaced: check.referenceId, report: { ...report, checks: report.checks.map(row => row !== check ? row :
     { ...row, referenceId: receipt, details: row.details.length + note.length <= 2048 ? row.details + note : row.details }) } };
