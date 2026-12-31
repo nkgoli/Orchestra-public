@@ -144,6 +144,24 @@ function conversationWithCites(conversation: CodingAgentManagerTurnOptions["conv
       ? { ...attachment, cite: `Artifacts/input:${attachment.attachmentId.slice("attachment:".length)}` } : attachment) });
 }
 
+/** The coordinator may draw a single flow directly. Only offer this shortcut
+ * when every role is visible. A designer assignment remains authoritative. */
+function openingWork(current: Record<string, unknown>): string {
+  const team = current.team;
+  const complete = team && typeof team === "object" && "omitted" in team && team.omitted === 0 &&
+    "subagentProfiles" in team && Array.isArray(team.subagentProfiles) &&
+    "total" in team && team.total === team.subagentProfiles.length &&
+    team.subagentProfiles.every(profile => profile && typeof profile === "object" && (profile.role === undefined || profile.role === "reviewer"));
+  return (complete
+    ? "For a small single flow, save its finished design directly with design_write. Show the key states in one responsive design. Keep the build, tests and handoff together in one Task. "
+    : "Honor assigned roles. A designated Designer owns the design. Check omitted roles before assigning work. ") +
+    "For independent design deliverables, start the longest authorized work on active phase-0 while preparing the map and remaining designs. " +
+    "For example, when separate local models are needed and their look is clear, delegate projectOutput asset design now alongside screen design. " +
+    "Pass independent assignments together without artificial dependencies. Wait for design evidence and submit verified Phase 0 before implementation. " +
+    "For a self-contained private deliverable with no repository changes or separate review requirement, one local projectOutput owner can build, create assets and test together. " +
+    "Use workspaceChanges for repository edits or integrating existing reviewedAssets. Preserve every requested artifact, check and explicit gate. No placeholder Tasks.";
+}
+
 /** Use the current plan even on retained turns where the mode and completed phases are absent from the delta. */
 function oneShotGuidance(current: Record<string, unknown>): string[] {
   const instructions = ["One shot is active. Keep this mode after feedback or phase completion. Apply feedback within scope and continue automatically to the next authorized phase. Honor explicit stops and approval gates. "
@@ -153,7 +171,14 @@ function oneShotGuidance(current: Record<string, unknown>): string[] {
   // A client can set the journey mode without appending the desktop's guide
   // to the brief. The same project workflow must apply to those requests.
   if (!plan || typeof plan !== "object" || !("accepted" in plan) || plan.accepted !== true) {
-    instructions.push("For a new product, check for existing work first. Unless the human skips a step, save the mind map, applicable design and plan before delegating implementation. Group features into phases and file implementation against the active phase. Do not create phases for standalone questions, checks or repairs.");
+    if (current.initialInventory && !plan) {
+      instructions.push("Use initialInventory as the saved Task, diagram, design and plan check. Do not list these again unless state changed. Check linked source, inputs and existing requirements separately when relevant. "
+        + "Apply the following planning steps only to new builds. Skip optional catalogs and get_playbook unless a template helps. "
+        + "Use one plan_edit batch at expectedVersion 0. For a small single outcome use setGoal and addStage with id, title (32 characters) and doneWhen (array of up to 8 strings, 80 characters each). A planned addTask uses stageId, id, title and a single doneWhen string. After the plan exists, " + openingWork(current));
+    } else {
+      instructions.push("For a new product, check for existing work first.");
+    }
+    instructions.push("For a new product, unless the human skips a step, save the mind map, applicable design and plan before delegating implementation. Group features into phases and file implementation against the active phase. Do not create phases for standalone questions, checks or repairs.");
     return instructions;
   }
   if ("finished" in plan && plan.finished === true) {
@@ -202,8 +227,8 @@ export function managerMcpPrompt(input: CodingAgentManagerTurnOptions): string {
     ] : []),
     ...(input.sessionKind !== "human" && (hint || current?.sceneBrief === true || current?.assetToolMention === "Blender")
       ? sceneGuidance(hint === "Blender" || current?.assetToolMention === "Blender", brief) : []),
+    ...(input.sessionKind !== "human" ? ["Keep each guardrail within 160 characters, decision and design summary within 280, and each Task criterion or check within 300. In submit_stage include every doneWhen phrase exactly once as a criterion. Keep each note within 280 characters. For Phase 0 cite the saved planning artifacts. For deliverable phases cite the delivery Task keys and observations from current submissions. Cite a repair key only when its report supplies missing proof. Put extra verification Task keys in the summary, outside criteria. Require checks citing tested files or the verified native design revision as applicable. Repair missing checks in the same phase. Never infer a pass or a human approval."] : []),
     // An unchanged mode is absent from the delta. Use the signed overview, never the wording of feedback or an older turn.
-    "For deliverable phases give the owner testable criteria and require checks citing the tested files. In submit_stage include every doneWhen phrase exactly once as a criterion. In each criterion note cite the relevant Task keys and observations from current submissions. Repair missing checks in the same phase. Never infer a pass or a human approval.",
     ...(input.sessionKind !== "human" && current?.journeyMode === "oneShot"
       ? oneShotGuidance(current) : []),
     ...(cancelledContinuation ? ["CANCELLED_TURN_CONTINUATION: The human explicitly requested Retry. Inspect current work and read_project_context(section=receipts) before continuing the interrupted turn. Preserve committed effects and use their original requestId when resolving uncertain commands; never blindly repeat a write. Cancellation does not establish that the human cancelled it.", MANAGER_GIT_INSPECTION_INSTRUCTIONS] : []),

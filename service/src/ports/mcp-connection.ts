@@ -51,7 +51,8 @@ export interface McpRequestContext {
 
 /** Own discovery, protocol requests and session disposal independently of server process launch. */
 export interface McpConnectionPort {
-  discover(connection: McpTransportBinding, context: McpRequestContext): Promise<McpDiscovery>;
+  /** A live managed browser launch can retain the verified transport for its own revision. Other probes are temporary. */
+  discover(connection: McpTransportBinding, context: McpRequestContext, browserRevision?: number): Promise<McpDiscovery>;
   request(connection: McpTransportConnection, context: McpRequestContext, method: string,
     params: Record<string, unknown>, signal?: AbortSignal, admittedAfterMs?: number): Promise<Record<string, unknown>>;
   closeSession(runtimeSessionId: string): Promise<void>;

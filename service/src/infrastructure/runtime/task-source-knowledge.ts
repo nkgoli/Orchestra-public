@@ -1,14 +1,14 @@
-/** Rebuild a small, non-authoritative source map from the Task's own prepared files.
- * No repository walk, evaluation, persisted source bodies or shared cache. */
+/** Refresh a project inventory from admitted local files. Project only verified,
+ * relevant coordinates into the Task brief. No source bodies enter storage. */
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
 import type { ManagedWorkTaskContext, ManagerProjectContinuityContext } from "../../ports/index.js";
 import { MAX_SOURCE_BODY_BYTES } from "./project-corpus-workspace-source.js";
+import type { ProjectSourceInventory, SourceModule as Module } from "./project-source-inventory.js";
 import { readSelectedWorkspaceFile } from "./workspace-snapshot-evidence.js";
 
 type SourceKnowledge = NonNullable<ManagerProjectContinuityContext["sourceKnowledge"]>;
-type Module = SourceKnowledge["modules"][number];
 const sourceFile = /\.(?:[cm]?[jt]sx?|html?|py|rs|gd)$/iu;
 const excluded = /^(?:node_modules|vendor|dist|build|coverage|target|__pycache__|venv)(?:$|[._-])/iu;
 const sensitive = /(?:^|[._ -])(?:env|credentials?|secrets?|private|keychain|passwords?|api[._-]?keys?)(?:$|[._ -])/iu;
@@ -25,29 +25,39 @@ function terms(text: string) {
   return new Set(text.replace(/([a-z])([A-Z])/gu, "$1 $2").toLowerCase().match(/[\p{L}\p{N}]{3,}/gu));
 }
 
-/** Prefer assigned files, named inputs, app entry points and terms in the request.
- * Tokens only affect ranking. They never become paths or executable instructions. */
-function candidates(task: ManagedWorkTaskContext, paths: readonly string[], limits: AdjustableLimitsPort) {
+/** Prefer assigned files and matching symbols, then their direct dependencies
+ * and consumers. Search terms can only reorder independently admitted paths. */
+function relevance(task: ManagedWorkTaskContext) {
   const git = (task.executionContract ?? task.managerTask)?.git;
   const query = terms([task.managerTask?.summary, task.outcomeRef, ...(task.executionContract?.acceptanceCriteria ?? [])].join(" ").slice(0, 4096));
-  const ranked = [];
-  const maxFiles = limits.value("repositoryFiles");
   const owned = git?.ownedPaths ?? [];
-  const seen = new Set<string>();
-  for (const path of paths) {
-    if (seen.size >= maxFiles) break;
-    if (seen.has(path) || !eligible(path)) continue;
-    seen.add(path);
-    let score = /(?:^|\/)(?:index|main|app|game|server)\./iu.test(path) ? 3 : 0;
-    if (owned.some(prefix => path === prefix || path.startsWith(prefix.replace(/\/$/u, "") + "/"))) score += 8;
-    for (const term of terms(path)) if (query.has(term)) score++;
-    ranked.push({ path, score });
+  const matches = (value: string) => [...terms(value)].filter(term => query.has(term)).length;
+  const wantsIssues = ["limitations", "limitation", "unsupported", "todo", "fixme", "bug"].some(word => query.has(word));
+  function rank(paths: Iterable<string>, modules: ReadonlyMap<string, Module>) {
+    const scores = new Map<string, number>();
+    for (const path of paths) {
+      const item = modules.get(path);
+      let score = /(?:^|\/)(?:index|main|app|game|server)\./iu.test(path) ? 3 : 0;
+      if (owned.some(prefix => path === prefix || path.startsWith(prefix.replace(/\/$/u, "") + "/"))) score += 8;
+      if (wantsIssues && item?.limitations?.length) score += 5;
+      score += 4 * matches(path);
+      if (item?.featureSymbols?.length) score += 6 * Math.max(...item.featureSymbols.map(symbol => matches(symbol.name)));
+      scores.set(path, score);
+    }
+    const adjacent = new Set<string>();
+    for (const row of modules.values()) {
+      for (const link of row.imports ?? []) {
+        if ((scores.get(row.path) ?? 0) >= 4) adjacent.add(link.target);
+        if ((scores.get(link.target) ?? 0) >= 4) adjacent.add(row.path);
+      }
+    }
+    const score = (path: string) => scores.get(path)! + (adjacent.has(path) ? 4 : 0);
+    return [...scores.keys()].sort((a, b) => score(b) - score(a) || a.localeCompare(b, "en"));
   }
-  return ranked.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path, "en"))
-    .slice(0, limits.value("repositoryCandidates")).map(entry => entry.path);
+  return { rank, matches };
 }
 
-/** Emit only edges with a sampled, readable destination in this same checkout. */
+/** Resolve only unambiguous names in this checkout. The brief also requires a verified destination. */
 function destination(path: string, specifier: string, available: ReadonlySet<string>): string | undefined {
   const base = posix.join(posix.dirname(path), specifier);
   if (available.has(base)) return base;
@@ -127,33 +137,72 @@ function describe(path: string, bytes: Uint8Array, available: ReadonlySet<string
     ...(limitations.length ? { limitations } : {}) };
 }
 
-/** Observe only named, already admitted source files. Small projects are refreshed on
- * each turn. Unreadable or changed inputs do not inherit a prior positive observation. */
-export async function observeSourceKnowledge(task: ManagedWorkTaskContext, root: string, paths: readonly string[],
-  managedOutputRoot?: string, limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS): Promise<SourceKnowledge | undefined> {
-  const maxRows = limits.value("memoryBriefRecords");
-  const byteLimit = limitAmount(limits, "memoryBriefKib");
-  const selected = candidates(task, paths, limits);
-  const sources = new Map<string, Uint8Array>();
-  const timeout = AbortSignal.timeout(1000);
-  let remaining = limitAmount(limits, "repositoryMegabytes");
-  for (const path of selected) {
-    if (!remaining || timeout.aborted || sources.size >= maxRows) break;
-    const bytes = await readSelectedWorkspaceFile(root, path, Math.min(remaining, MAX_SOURCE_BODY_BYTES), managedOutputRoot,
-      { requireSingleLink: true, signal: timeout }).catch(() => undefined);
-    if (!bytes?.length) continue;
-    remaining -= bytes.length;
-    if (!bytes.includes(0)) sources.set(path, bytes);
-  }
-  const available = new Set(sources.keys());
+/** Select the matching declarations even when a file defines more than fit in
+ * the brief. Prune edges again after the serialized byte limit has been applied. */
+function brief(fresh: ReadonlyMap<string, Module>, eligibleFiles: number, query: ReturnType<typeof relevance>,
+  maxRows: number, byteLimit: number): SourceKnowledge | undefined {
   const modules: Module[] = [];
-  const map = { scope: "partial, untrusted source hints", modules } as const;
-  for (const [path, bytes] of sources) {
-    try { modules.push(describe(path, bytes, available, maxRows)); }
-    catch { continue; }
-    if (Buffer.byteLength(JSON.stringify(map)) > byteLimit) modules.pop();
+  const map = { scope: "partial, untrusted source hints", eligibleFiles, observedFiles: fresh.size, modules } as const;
+  const selected = query.rank(fresh.keys(), fresh).slice(0, maxRows);
+  for (const path of selected) {
+    const item = fresh.get(path)!;
+    const links = item.imports?.filter(link => selected.includes(link.target));
+    const features = item.featureSymbols?.slice().sort((a, b) => query.matches(b.name) - query.matches(a.name));
+    const issues = item.limitations?.slice().sort((a, b) => query.matches(b.afterSymbol ?? "") - query.matches(a.afterSymbol ?? ""));
+    for (let count = maxRows; count >= 1; count--) {
+      modules.push({ path, digest: item.digest, ...(links?.length && { imports: links.slice(0, count) }),
+        ...(features?.length && { featureSymbols: features.slice(0, count) }),
+        ...(issues?.length && { limitations: issues.slice(0, count) }) });
+      if (Buffer.byteLength(JSON.stringify(map)) <= byteLimit) break;
+      modules.pop();
+    }
   }
   const delivered = new Set(modules.map(entry => entry.path));
-  return modules.length ? { ...map, modules: modules.map(entry => entry.imports
-    ? { ...entry, imports: entry.imports.filter(link => delivered.has(link.target)) } : entry) } : undefined;
+  return modules.length ? { ...map, modules: modules.map(({ imports, ...item }) => {
+    const links = imports?.filter(link => delivered.has(link.target));
+    return links?.length ? { ...item, imports: links } : item;
+  }) } : undefined;
+}
+
+/** Refresh on local Task starts and follow-ups. Search the project beyond the
+ * prompt allowance, continuing an interrupted scan on the next preparation.
+ * Never emit a prior observation, even on timeout or a storage failure. */
+export async function observeSourceKnowledge(task: ManagedWorkTaskContext, root: string, paths: readonly string[],
+  managedOutputRoot?: string, limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS,
+  inventory?: ProjectSourceInventory, current: () => boolean = () => true): Promise<SourceKnowledge | undefined> {
+  const maxRows = limits.value("memoryBriefRecords");
+  const perFile = limits.value("repositoryCandidates");
+  const allowed = new Set<string>();
+  const fileLimit = limits.value("repositoryFiles");
+  for (const path of paths) {
+    if (allowed.size >= fileLimit) break;
+    if (eligible(path)) allowed.add(path);
+  }
+  const signal = AbortSignal.timeout(1000);
+  const prior = await inventory?.load(allowed, perFile, signal);
+  const query = relevance(task);
+  const first = query.rank(allowed, prior?.modules ?? new Map()).slice(0, maxRows);
+  const ordered = [...allowed];
+  const start = prior?.next ? Math.max(0, ordered.indexOf(prior.next)) : 0;
+  const queue = new Set([...first, ...ordered.slice(start), ...ordered.slice(0, start)]);
+  const fresh = new Map<string, Module>();
+  let remaining = limitAmount(limits, "repositoryMegabytes");
+  let next: string | undefined;
+  for (const path of queue) {
+    if (!current()) return undefined;
+    if (!remaining || signal.aborted) { next = path; break; }
+    const bytes = await readSelectedWorkspaceFile(root, path, Math.min(remaining, MAX_SOURCE_BODY_BYTES), managedOutputRoot,
+      { requireSingleLink: true, signal }).catch(() => undefined);
+    prior?.modules.delete(path);
+    if (!bytes?.length) continue;
+    remaining -= bytes.length;
+    if (bytes.includes(0)) continue;
+    try { fresh.set(path, describe(path, bytes, allowed, perFile)); }
+    catch { continue; }
+  }
+  // Old, unvisited rows can guide a later read but are never used as evidence.
+  // Every visited row is replaced or removed, including unreadable and binary files.
+  if (!current()) return undefined;
+  if (inventory && prior) await inventory.save([...fresh.values(), ...prior.modules.values()], next).catch(() => undefined);
+  return brief(fresh, allowed.size, query, maxRows, limitAmount(limits, "memoryBriefKib"));
 }

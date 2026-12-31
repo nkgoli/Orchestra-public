@@ -142,7 +142,7 @@ export function designSchemas() {
   const design = z.object({
     format: z.enum(["html", "blocks"]).optional().describe("html: written in HTML and CSS, each screen's markup on the stylesheet in css; write new designs this way. "
       + "blocks (when left out): built from the block catalog, as designs written before it are."),
-    title: z.string().min(1).max(80), summary: z.string().min(1).max(280).optional(),
+    title: z.string().min(1).max(80), summary: z.string().min(1).max(280).optional().describe("Summarize the design in 280 characters or fewer."),
     wireframe: z.boolean().optional().describe("A block design only: draw every screen as a wireframe: greys, outlined controls and crossed image boxes, without gradients "
       + "or pictures. Only when the human asks for one or to settle a structure first; a design starts in its full look."),
     tokens: z.object({
@@ -157,7 +157,7 @@ export function designSchemas() {
       radius: z.number().int().min(0).max(24).optional().describe("Corner radius in pixels (8)."),
       spacing: z.number().int().min(2).max(16).optional().describe("The spacing unit in pixels (8)."),
     }).optional().describe("The design's look, which every screen shares; leave out what keeps its default. An HTML design's stylesheet uses it as custom properties."),
-    theme: themeId.optional().describe("The catalog theme the look started from; with tokens left out, the design takes the theme's. Keep it, as design_read gives it, when you write the design again."),
+    theme: themeId.optional().describe("Omit for a custom look. Otherwise use only a catalog ID from design_themes. It supplies missing tokens. Preserve the existing ID from design_read on updates."),
     themeSuggestions: z.array(themeSuggestion).max(3).optional().describe("The themes suggested for the design, first choice first; keep them as design_read gives them."),
     css: z.string().max(131_072).optional().describe(HTML_CSS_TEXT),
     screens: z.array(screen).min(1).max(40),

@@ -1,10 +1,18 @@
 /** Score an isolated One shot run from the service's own Task records. Never interpret chat text as evidence. */
 import { createHash } from "node:crypto";
-import { replayDelivery } from "./harness-features.mjs";
+import { replayAsset, replayDelivery } from "./harness-features.mjs";
 
 const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const scene = /^scene-mcp:v1:[a-f0-9]{64}$/u;
 const normalize = (path) => path.replace(/^output\//u, "");
+
+/** Require the witnessed page itself, or a checked model inside that same
+ * build. The seal reader still verifies every byte against the attempt. */
+function testedOutput(path, playtested) {
+  return [...playtested].some(page => page.startsWith("output/") &&
+    replayAsset(page) && /\/index\.html?$/iu.test(page) &&
+    (page === path || (!/\.html?$/iu.test(path) && path.startsWith(page.slice(0, page.lastIndexOf("/") + 1)))));
+}
 
 const nativeRef = /^design:v1:([a-z0-9][a-z0-9-]{0,39}):([1-9][0-9]*):([a-f0-9]{64})$/u;
 
@@ -176,9 +184,16 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
         bytes = await readOutput(source, path);
         // Null means that the exact commit tree omitted Output. An unavailable Git
         // read, an empty blob or any changed bytes must fail without a fallback.
-        if (bytes === null && workspace && readSealedWorkspaceOutput && path.startsWith("output/") &&
-            checked.has(path) && [...playtested].some(page => /^output\/index\.html?$/iu.test(page))) {
-          bytes = await readSealedWorkspaceOutput(row, path, run.projectId);
+        if (bytes === null && workspace && path.startsWith("output/")) {
+          if (!checked.has(path) || !testedOutput(path, playtested)) {
+            gaps.add("no-output-playtest-receipt");
+            continue;
+          }
+          bytes = await readSealedWorkspaceOutput?.(row, path, run.projectId);
+          if (!bytes) {
+            gaps.add("unreadable-file");
+            continue;
+          }
         }
       } catch {
         gaps.add("unreadable-file");

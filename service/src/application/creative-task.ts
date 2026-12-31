@@ -27,7 +27,11 @@ const media: Record<CreativeKind, { test: string; files: RegExp }> = {
 // delivers that exact reported file without requiring a second copy under output/.
 function outputInstructions(kinds: readonly CreativeKind[]): string {
   return "List final output/ paths in top-level files too. Never commit output/. Omit repositoryChanges for Output alone." +
-    (kinds.includes("3d") ? " In creative-3d verify and cite every submitted model, image and HTML viewer, including nested index.html." : "") +
+    (kinds.includes("3d") ? " In creative-3d verify and cite every submitted model, image and HTML viewer, including nested index.html. " +
+      "For a managed 3D handoff both Tasks must cite the original output/three-d/ paths in top-level files and the creative-3d check’s files. " +
+      "Include scene.blend, model.glb, scene.json, every recipe asset and all relevant review and export files. " +
+      "Keep those paths and bytes unchanged for verified dependencies. Cite runtime copies too. " +
+      "Use fresh inspected exports only for new, edited or unverified models within your assignment." : "") +
     (kinds.includes("art") ? " For generate_image pictures, use the returned generated-images/ paths in files and checks." : "");
 }
 
@@ -82,6 +86,18 @@ export function taskCreativeContext(task: ManagedWorkTaskContext, requirements: 
   };
 }
 
+// A game can animate an exact dependency at runtime. Distinguish that from making
+// another model. This scopes the assignment only. The bridge must prove every export.
+function reusesDependencyModels(task: ManagedWorkTaskContext, text: string, files: readonly string[]): boolean {
+  if (!task.dependencyWorkItemIds?.length ||
+      !files.some(path => /^output\/three-d\/[a-f0-9-]{36}\/model\.glb$/u.test(path))) return false;
+  if (/\b(?:sculpt|author|remodel|rig|refine|re-?export)\b/iu.test(text) ||
+      /\b(?:make|build|create|model|export)\s+(?:an? )?(?:new|another|second|additional|replacement|different)\b/iu.test(text) ||
+      /\b(?:make|create|build)\s+an?\s+(?!(?:[\w-]+\s+){0,5}(?:game|viewer|website|app|demo|experience|integration|interface)\b)/iu.test(text) ||
+      /\b(?:model|export|edit|modify|reshape)\s+(?:an?|the|each|both|these|those)\b/iu.test(text)) return false;
+  return /\b(?:use|reuse|integrate|load|keep|retain|preserve)s?\b[^.!?\n]{0,36}\b(?:exact|unchanged|unmodified|byte-identical)\b[^.!?\n]{0,48}\b(?:blender|glbs?|models?|mesh(?:es)?|exports?)\b/iu.test(text);
+}
+
 function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], files: readonly string[] = []) {
   if (!isProductionTask(task)) return;
   const output = (task.executionContract ?? task.managerTask)?.artifactPolicy === "projectOutput";
@@ -134,7 +150,8 @@ function review(task: ManagedWorkTaskContext, extra: readonly string[] = [], fil
   // gameplay requirement must not cancel proof of the authoring step.
   const producesModel = files.some(path => /\.(?:blend|glb|gltf|fbx|usdz|obj)$/iu.test(path)) &&
     /\b(?:make|build|create|author|sculpt|model|rig|animate|export|refine)\b/iu.test(text) &&
-    !/\b(?:existing|approved|supplied|provided|assigned) (?:\w+ ){0,3}(?:asset|model|mesh|glb|export)s?\b/iu.test(text);
+    !/\b(?:existing|approved|supplied|provided|assigned) (?:\w+ ){0,3}(?:asset|model|mesh|glb|export)s?\b/iu.test(text) &&
+    !(integration && reusesDependencyModels(task, text, files));
   const authoringAssigned = !integration || producesModel ||
     /\b(?:sculpt|author|model|make|create|build|export)\b[^.\n]{0,80}\b(?:in|with|using) Blender\b|\b(?:deliver|include|export|save)\b[^\n]{0,40}\.blend\b/iu.test(text) ||
     /\b(?:sculpt|author|create|model|export|refine|remodel|rig|texture|animate)\b(?![^.\n]{0,32}\b(?:existing|approved|supplied)\b)[^.\n]{0,48}\b(?:asset|models?|meshes|mesh|scene|geometry|glb|character|prop|blender)\b/iu.test(text) ||

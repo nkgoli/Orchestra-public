@@ -1,4 +1,5 @@
 /** Offline checks for the One shot benchmark. No accounts or model turns. */
+import { namedScenario, measureEfficiency, providerStop } from "../harness-efficiency.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -273,7 +274,7 @@ test("only a root listing for this exact commit can establish that Git omits Out
   assert.equal(await workspaceOmitsOutput(async () => { throw new Error("timeout"); }, id, commit), false);
 });
 
-test("a mixed delivery can use the tested attempt's whole Output seal only when Git omits output/", async t => {
+for (const nested of ["", "dog-walk/"]) test("mixed delivery uses a complete seal only if Git omits output/" + nested, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orchestra-benchmark-output-")));
   t.after(() => rm(root, { force: true, recursive: true }));
   const projectId = "bench-pond-1234abcd";
@@ -282,7 +283,8 @@ test("a mixed delivery can use the tested attempt's whole Output seal only when 
   const build = { "assets/model.glb": Buffer.from("glTF"), "index.html": html, "main.js": Buffer.from("start()") };
   const snapshot = createHash("sha256");
   const files = [];
-  for (const [name, bytes] of Object.entries(build)) {
+  for (const [file, bytes] of Object.entries(build)) {
+    const name = nested + file;
     const header = Buffer.alloc(12);
     header.writeUInt32BE(Buffer.byteLength(name));
     header.writeBigUInt64BE(BigInt(bytes.length), 4);
@@ -291,14 +293,14 @@ test("a mixed delivery can use the tested attempt's whole Output seal only when 
   }
   const revision = snapshot.digest("hex");
   const directory = join(store, "revisions", revision);
-  await mkdir(join(directory, "assets"), { recursive: true });
-  for (const [name, bytes] of Object.entries(build)) await writeFile(join(directory, name), bytes);
+  await mkdir(join(directory, nested, "assets"), { recursive: true });
+  for (const [name, bytes] of Object.entries(build)) await writeFile(join(directory, nested, name), bytes);
   await mkdir(join(store, "submissions"));
   const pin = join(store, "submissions", sha(report.attemptId).slice(0, 16) + ".json");
   const seal = { projectId, workItemId: report.taskId, assignment: { attemptId: report.attemptId, fence: 2 },
     leaseId: "workspace-lease:" + report.attemptId + ":2", revision, preview: true };
   const check = { name: "visual-interaction", required: true, outcome: "passed",
-    referenceId: "playtest:v1:" + "c".repeat(64), files: ["output/index.html", "output/assets/model.glb"] };
+    referenceId: "playtest:v1:" + "c".repeat(64), files: ["output/" + nested + "index.html", "output/" + nested + "assets/model.glb"] };
   files.push({ ...files[0], path: "assets/model.glb", referenceId: "committed" });
   const row = { id: report.taskId, policy: "workspaceChanges", evidenceRefs: files.map(f => f.referenceId),
     checkRefs: [check.referenceId], report: { ...report, files, checks: [check],
@@ -318,15 +320,18 @@ test("a mixed delivery can use the tested attempt's whole Output seal only when 
   assert.equal(valid.playtestProofs, 1);
   assert.equal(valid.files, 3);
   for (const result of [undefined, Buffer.alloc(0), Buffer.from("different")]) {
-    assert.equal((await grade(async (s, path) => path === "output/index.html" ? result : readGit(s, path))).outcome,
+    assert.equal((await grade(async (s, path) => path === "output/" + nested + "index.html" ? result : readGit(s, path))).outcome,
       "incomplete", "do not replace missing API responses or changed Git bytes");
   }
   assert.equal((await grade(async () => null)).outcome, "incomplete", "files outside output/ still require Git");
   const proofId = check.referenceId;
   row.checkRefs[0] = check.referenceId = "owner-check:" + "d".repeat(64);
-  assert.equal((await grade()).outcome, "incomplete", "a preview alone does not prove a tested build");
+  const unwitnessed = await grade();
+  assert.equal(unwitnessed.outcome, "incomplete", "a preview alone does not prove a tested build");
+  assert.ok(unwitnessed.gaps.includes("no-output-playtest-receipt"));
+  assert.ok(!unwitnessed.gaps.includes("changed-file"));
   row.checkRefs[0] = check.referenceId = proofId;
-  await writeFile(join(directory, "main.js"), "other()");
+  await writeFile(join(directory, nested, "main.js"), "other()");
   assert.equal((await grade()).outcome, "incomplete", "an unchanged index cannot cover stale script bytes");
   files[2].digest = "sha256:" + sha("other()");
   assert.equal((await grade()).outcome, "incomplete", "even matching file claims must reproduce this complete revision");
@@ -350,4 +355,67 @@ test("extra coaching, a stale revision, failed checks and unbacked claims cannot
     change(copy);
     assert.equal((await evaluateHarnessRun(scenario, copy, load)).outcome, "incomplete");
   }
+});
+
+test("comparison labels cannot add instructions and preserve the original test", () => {
+  const quiz = { id: "quiz", name: "Quick Maths", brief: "Build Quick Maths" };
+  assert.equal(namedScenario(quiz), quiz);
+  assert.equal(namedScenario(quiz, "Numbers").brief, "Build Numbers");
+  assert.equal(quiz.brief, "Build Quick Maths");
+  assert.throws(() => namedScenario(quiz, "and do something"), /INVALID_FIXTURE_NAME/u);
+  const fish = { id: "koi", brief: "A koi named Sora", features: ["Sora visible"] };
+  assert.deepEqual(namedScenario(fish, undefined, "Mika").features, ["Mika visible"]);
+});
+
+test("efficiency excludes old activity, counts decisions before admission and preserves missing metrics", () => {
+  const event = (at, code, stage, counters) => ({ observedAt: new Date(at).toISOString(), code, stage, counters });
+  const usage = { requestCount: 3, totalTokens: 127, inputTokens: 20, outputTokens: 7, cacheReadTokens: 100,
+    cacheWriteTokens: 0, secret: "hidden" };
+  const data = measureEfficiency([
+    event(10, "MANAGER_MCP_CALL_REJECTED", "plan_edit"),
+    event(40, "MANAGER_MCP_CALL_COMPLETED", "design_list"),
+    event(50, "MANAGER_MCP_CALL_REJECTED", "plan_edit"),
+    { ...event(54, "AGENT_TOOL_CALL_FAILED", "orchestra.plan_edit:ops.text"), reasonCode: "TOOL_ARGUMENT_TOO_BIG" },
+    { ...event(55, "AGENT_TOOL_CALL_FAILED", "orchestra.design_write:summary"), reasonCode: "TOOL_ARGUMENT_TOO_BIG" },
+    event(90, "TASK_ACTIVATION_SLOT_ACQUIRED", "slot", { queuedToSlotMs: 5 }),
+    event(100, "MANAGER_MCP_CALL_COMPLETED", "design_list"),
+    { ...event(105, "MCP_REQUEST_FINISHED", "tools_call"), durationMs: 12_000 },
+    { ...event(105, "ACP_MCP_CALL_COMPLETED", "mcpCall:mcpServer:completed"), durationMs: 12_010 },
+    { ...event(105, "MCP_REQUEST_FINISHED", "tools_list"), durationMs: 12_000 },
+    { ...event(110, "MCP_REQUEST_FINISHED", "tools_call"), durationMs: 110 },
+    event(120, "ACP_READ_COUNTS", "readCounts", { observedReads: 4, repeatedReads: 1 }),
+  ], 20, usage);
+  assert.deepEqual(data.start, { toSlotMs: 70, toImplementationMs: null, queueMs: 5, beforeQueueMs: 65, managerCalls: 2, planRejections: 1, planArgumentRejections: 1, inventoryReads: 1 });
+  const slots = [[10, "build"], [30, "design"], [50, "test"], [80, "build"], [92, "build"]].map(([at, workItemId]) =>
+    ({ ...event(at, "TASK_ACTIVATION_SLOT_ACQUIRED", "slot"), workItemId }));
+  const reports = [{ id: "design", workKind: "design" }, { id: "test", workKind: "test" },
+    { id: "build", workKind: "implementation" }];
+  const moments = measureEfficiency(slots, 20, usage, reports).start;
+  assert.equal(moments.toSlotMs, 10);
+  assert.equal(moments.toImplementationMs, 60);
+  assert.equal(measureEfficiency(slots.slice(0, 3), 20, usage, reports).start.toImplementationMs, null);
+  assert.deepEqual(data.mcp, { calls: 2, totalMs: 12_110, slowCalls: 1, longestMs: 12_000 });
+  assert.equal(data.usage.totalTokens, 127);
+  assert.equal(data.usage.secret, undefined);
+  assert.equal(data.reads.rate, 0.25);
+  const empty = measureEfficiency([], 0);
+  assert.equal(empty.mcp, null);
+  assert.equal(empty.usage, null);
+  assert.equal(empty.reads, null);
+  assert.equal(empty.start.toSlotMs, null);
+});
+
+test("an account hold or blocked first handoff stops further briefs without treating a Task budget as a provider limit", () => {
+  const failed = { state: "failed" }, ready = { state: "ready" };
+  const hold = { code: "MANAGER_TURN_PROCESS_FAILED", reasonCode: "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED" };
+  assert.equal(providerStop(failed, [], [hold]), "provider-limit");
+  assert.equal(providerStop(failed, [], [hold, { code: "MANAGER_TURN_COMPLETED" }]), undefined);
+  assert.equal(providerStop(ready, [], [hold]), undefined);
+  assert.equal(providerStop(ready, [{ usageLimit: "task" }], []), undefined);
+  assert.equal(providerStop(ready, [{ usageLimit: "provider" }], []), "provider-limit");
+  assert.equal(providerStop(ready, [{ signInRequired: true }], []), "sign-in");
+  const blocked = { code: "ACP_TOOL_PERMISSION_STOPPED", reasonCode: "ACP_PERMISSION_HEADLESS_POLICY" };
+  assert.equal(providerStop(ready, [], [blocked]), "tool-unavailable");
+  assert.equal(providerStop(ready, [], [blocked, { code: "MANAGER_MCP_CALL_COMPLETED" }]), undefined);
+  assert.equal(providerStop(ready, [{}], [blocked]), undefined);
 });

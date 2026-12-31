@@ -255,6 +255,8 @@ export async function verifyTaskSourceKnowledge() {
     assert.equal(first.modules[1].digest, "sha256:" + createHash("sha256").update(original).digest("hex"));
     assert.doesNotMatch(JSON.stringify(first), /NEVER_COPY|password|neverShared/u);
     assert.deepEqual(first, await read(), "same source has the same coordinates");
+    const inventory = () => readFile(join(root, "runtime", ".source-inventory-git.json"), "utf8");
+    assert.doesNotMatch(await inventory(), /NEVER_COPY|password|neverShared|return 1/u);
     task.projectBaseline = { sourceKnowledge: first, projectMemorySelection: {}, projectMemory: [] };
     const brief = taskBootstrapContext(task, resolved);
     assert.deepEqual(brief.sourceKnowledge, first);
@@ -277,6 +279,7 @@ export async function verifyTaskSourceKnowledge() {
     assert.equal(await pool.sourceKnowledge(lease, { ...task, executionContract: { remoteExecution: {} } }), undefined);
     await rm(entry);
     assert.equal(await read(), undefined, "an unavailable checkout never supplies a cached map");
+    assert.deepEqual(JSON.parse(await inventory()).modules, [], "the private inventory retires unreadable source");
     task.projectBaseline = { projectMemorySelection: {}, projectMemory: [] };
     assert.equal(taskReplyContinuity(task).sourceKnowledge, null);
   } finally {

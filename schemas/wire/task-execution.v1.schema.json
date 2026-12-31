@@ -16,6 +16,8 @@
     "partial": { "type": "boolean" },
     "observedMs": { "$ref": "#/definitions/ms" },
     "preparationMs": { "$ref": "#/definitions/ms" },
+    "agentMs": { "$ref": "#/definitions/ms", "description": "Cumulative observed agent execution including helper runs, excluding workspace preparation." },
+    "overlapMs": { "$ref": "#/definitions/ms", "description": "Agent time in excess of the union of observed execution intervals." },
     "turns": {
       "type": "object", "additionalProperties": false,
       "required": ["count", "modelMs", "toolWaitMs", "permissionWaitMs", "quietMs"],
@@ -38,6 +40,40 @@
           }
         },
         "toolWaitMs": { "$ref": "#/definitions/ms" },
+        "toolActivity": {
+          "type": "object", "additionalProperties": false,
+          "description": "Coverage for profiled turns only. Foreground, background and unresolved time partition toolOpenMs. Parallel time is a subset. Group times sum individual calls and can overlap.",
+          "required": ["profiledTurns", "toolOpenMs", "foregroundMs", "backgroundMs", "unresolvedMs", "parallelMs", "unfinished", "oldestOpenMs", "peakTools", "backgroundCalls", "trackedCalls", "groups"],
+          "properties": {
+            "profiledTurns": { "type": "integer", "minimum": 1, "maximum": 500 },
+            "toolOpenMs": { "$ref": "#/definitions/ms" },
+            "foregroundMs": { "$ref": "#/definitions/ms" },
+            "backgroundMs": { "$ref": "#/definitions/ms" },
+            "unresolvedMs": { "$ref": "#/definitions/ms" },
+            "parallelMs": { "$ref": "#/definitions/ms" },
+            "unfinished": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "oldestOpenMs": { "$ref": "#/definitions/ms" },
+            "peakTools": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "backgroundCalls": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "trackedCalls": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+            "groups": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["name", "calls", "activeMs", "longestMs", "failed", "unfinished", "backgroundCalls"],
+                "properties": {
+                  "name": { "enum": ["browser", "blender", "build", "verification", "shell", "files", "orchestra", "mcp", "other"] },
+                  "calls": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "activeMs": { "$ref": "#/definitions/ms" },
+                  "longestMs": { "$ref": "#/definitions/ms" },
+                  "failed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "unfinished": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                  "backgroundCalls": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+                }
+              }
+            }
+          }
+        },
         "permissionWaitMs": { "$ref": "#/definitions/ms" },
         "quietMs": { "$ref": "#/definitions/ms" }
       }

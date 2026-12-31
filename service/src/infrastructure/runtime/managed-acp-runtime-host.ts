@@ -28,6 +28,7 @@ import { resolveOpenCodeRoute } from "./open-code-provider-route.js";
 import { NativeAgentProcessOwnership } from "./native-agent-process-ownership.js";
 import { ORCHESTRA_AGENT_SKILLS, ORCHESTRA_MANAGER_DECISION_SKILL } from "./orchestra-agent-skills.js";
 import { executableMatchesFingerprint } from "./executable-fingerprint.js";
+import { turnTimingDiagnostics } from "./turn-timing.js";
 import { McpCallTraceReceiver } from "./mcp-call-trace.js";
 import type { HelperPermissionOwner, NativeToolPermissionDirectory } from "./native-tool-permissions.js";
 
@@ -614,9 +615,13 @@ export class ManagedAcpRuntimeHostSupervisor {
               onPermissionPending: () => {
                 if (permissionBinding && client) permissionDirectory?.permissionPending(permissionBinding, client);
               },
-              onTurnTiming: timing => diagnostics?.record({ ...this.#options.diagnosticCoordinates,
-                severity: "info", code: "ACP_TURN_TIMING", subsystem: "runtime", stage: "turnTiming", ...timing })
-                .then(() => undefined),
+              onTurnTiming: async timing => {
+                if (!diagnostics) return;
+                for (const event of turnTimingDiagnostics(timing)) {
+                  try { await diagnostics.record({ ...this.#options.diagnosticCoordinates, ...event }); }
+                  catch { /* One dropped diagnostic must not hide sibling observations or delay delivery. */ }
+                }
+              },
               ...(this.#options.terminalSubmissions === undefined ? {} : { terminalSubmissions: this.#options.terminalSubmissions }),
               ...(this.#options.workspaceRelocation === undefined ? {} : {
                 previousCwd: relocatedAcpWorkspace(this.#options.cwd, this.#options.workspaceRelocation),

@@ -68,8 +68,29 @@ export class HttpMcpClient implements McpConnectionPort {
     } = {},
   ) {}
 
-  /** Use a short-lived session to count the advertised catalogs within pagination and time limits. */
-  async discover(connection: Binding, context: McpRequestContext): Promise<McpDiscovery> {
+  /** Discover every catalog. Only a managed browser launch may keep its authenticated session for that revision. */
+  async discover(connection: Binding, context: McpRequestContext, browserRevision?: number): Promise<McpDiscovery> {
+    if (this.closed) throw mcpError("MCP_CLIENT_CLOSED");
+    const key = browserRevision !== undefined && connection.runtimeAuthorization && context.runtimeSessionId && context.projectId &&
+      (connection.id === "bundled:playwright" || connection.id === "bundled:chrome-devtools")
+      ? this.sessionKey(connection.id, browserRevision, context) : undefined;
+    if (!key || this.sessions.has(key) || this.sessions.size >= 256) {
+      const { discovery, session } = await this.probe(connection, context);
+      await this.dispose(session);
+      return discovery;
+    }
+    // Reserve the binding before any await. Close can revoke a pending probe, and a
+    // request can only acquire a session once all advertised catalogs passed validation.
+    const result = this.probe(connection, context);
+    const pending = result.then(({ session }) => session);
+    this.remember(key, pending);
+    const { discovery } = await result;
+    if (this.closed || this.sessions.get(key) !== pending) throw mcpError("MCP_SESSION_CLOSED");
+    return discovery;
+  }
+
+  /** Transfer ownership on success only. Drain outstanding pages and dispose rejected probes here. */
+  private async probe(connection: Binding, context: McpRequestContext) {
     if (this.closed) throw mcpError("MCP_CLIENT_CLOSED");
     const deadline = AbortSignal.timeout(60_000);
     const session = await this.connect(connection, context);
@@ -158,10 +179,29 @@ export class HttpMcpClient implements McpConnectionPort {
       await this.trace(session, "MCP_DISCOVERY_FINISHED", "discovery", "succeeded", {
         counters: { tools: discovery.tools, resources: discovery.resources, prompts: discovery.prompts },
       });
-      return discovery;
-    } finally {
+      session.touchedAt = this.now();
+      return { discovery, session };
+    } catch (error) {
       await this.dispose(session);
+      throw error;
     }
+  }
+
+  /** Keep discovery and calls on the same project, host, settings snapshot and process generation. */
+  private sessionKey(id: string, revision: number, context: McpRequestContext): string {
+    return JSON.stringify([context.projectId, context.runtimeSessionId, context.configurationVersion, id, revision]);
+  }
+
+  /** Failed starts release only their own reservation. Every retained session uses the same idle timer. */
+  private remember(key: string, pending: Promise<Session>) {
+    this.sessions.set(key, pending);
+    void pending.catch(() => {
+      if (this.sessions.get(key) === pending) this.sessions.delete(key);
+    });
+    this.timer ??= setInterval(() => {
+      void this.sweep();
+    }, 30_000);
+    this.timer.unref();
   }
 
   /** Reuse a connection only within its exact project/session/configuration revision; never replay a tool call. */
@@ -178,25 +218,12 @@ export class HttpMcpClient implements McpConnectionPort {
     if (signal?.aborted) throw mcpError("MCP_REQUEST_CANCELLED");
     if (!METHODS.has(method)) throw mcpError("MCP_METHOD_NOT_SUPPORTED", 400);
     if (!context.runtimeSessionId) throw mcpError("MCP_SESSION_REQUIRED", 403);
-    const key = JSON.stringify([
-      context.projectId,
-      context.runtimeSessionId,
-      context.configurationVersion,
-      connection.id,
-      connection.revision,
-    ]);
+    const key = this.sessionKey(connection.id, connection.revision, context);
     let pending = this.sessions.get(key);
     if (!pending) {
       if (this.sessions.size >= 256) throw mcpError("MCP_SESSION_LIMIT", 429);
       pending = this.connect(connection, context);
-      this.sessions.set(key, pending);
-      void pending.catch(() => {
-        if (this.sessions.get(key) === pending) this.sessions.delete(key);
-      });
-      this.timer ??= setInterval(() => {
-        void this.sweep();
-      }, 30_000);
-      this.timer.unref();
+      this.remember(key, pending);
     }
     const session = await pending;
     if (session.connection.url !== connection.url || session.connection.runtimeAuthorization !== connection.runtimeAuthorization ||

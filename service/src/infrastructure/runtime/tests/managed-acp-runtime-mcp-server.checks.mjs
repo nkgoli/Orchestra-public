@@ -157,7 +157,13 @@ export async function verifyContract() {
             "Icons: home", "thumbs-up, smile, award."]) assert.ok(catalog.includes(term), `${role} ${name} ${term}`);
           // ADR-390: a screen takes bars pinned to its edges, and a design up to forty screens. ADR-404: an HTML design's screen holds its markup in html.
           assert.deepEqual(Object.keys(screen.properties), ["id", "title", "device", "html", "top", "content", "bottom"], `${role} ${name}`);
-          if (name === "design_write") assert.equal(writing.inputSchema.properties.design.properties.screens.maxItems, 40, `${role} ${name}`);
+          if (name === "design_write") {
+            const { screens, summary, theme } = writing.inputSchema.properties.design.properties;
+            assert.match(theme.description, /Omit for a custom look.*catalog ID from design_themes.*design_read/u);
+            assert.equal(screens.maxItems, 40, role);
+            assert.equal(summary.maxLength, 280, role);
+            assert.match(summary.description, /280 characters/u, role);
+          }
           // ADR-394: the catalog travels once, on a screen's content; its bars and a design's components take the same blocks without repeating it.
           for (const other of [screen.properties.top.items, screen.properties.bottom.items,
             ...(name === "design_write" ? [writing.inputSchema.properties.design.properties.components.items.properties.content.items] : [])]) {
@@ -220,6 +226,15 @@ export async function verifyContract() {
           assert.equal(parseProjectDiagramDocument({ kind: "mindmap", title: "Example", nodes: JSON.parse(example[1]), edges: JSON.parse(example[2]) }).edges.length, 2);
           const delegation = tools.find(tool => tool.name === "delegate_work");
           assert.equal(delegation.inputSchema.properties.assignments.maxItems, 16);
+          const planOp = tools.find(tool => tool.name === "plan_edit").inputSchema.properties.ops.items.properties;
+          const notes = tools.find(tool => tool.name === "submit_stage").inputSchema.properties.criteria.items.properties.note;
+          const assignment = delegation.inputSchema.properties.assignments.items;
+          for (const [field, limit] of [[planOp.guardrails, 160], [planOp.text, 280], [notes, 280],
+            [assignment.properties.acceptanceCriteria, 300], [assignment.properties.evidenceRequirements, 300]]) {
+            assert.equal(field.items?.maxLength ?? field.maxLength, limit);
+            assert.ok(field.description.includes(limit + " characters"), field.description);
+          }
+          assert.match(assignment.properties.evidenceRequirements.description, /submitted index.html .*Output for projectOutput.*committed entry for repository changes/u);
           assert.ok(delegation.description.includes(MANAGER_TASK_OUTCOME_GUIDANCE));
           assert.match(delegation.description, /Scope Tasks before assigning profiles\. File independent Tasks in parallel\./u);
           assert.ok(tools.find(tool => tool.name === "plan_edit").description.includes(MANAGER_TASK_OUTCOME_GUIDANCE));
@@ -229,7 +244,6 @@ export async function verifyContract() {
             /^addStage\/updateStage: the earlier phases this phase comes after; it starts once they are done \(\[\] right after Phase 0; omitted, the phase before it\)\. Name only the phases it needs, so unrelated phases run side by side\./u);
           assert.match(delegation.inputSchema.properties.stageId.description, /Only an active phase takes work, not during its review/u);
           assert.match(tools.find(tool => tool.name === "submit_stage").description, /^Submit an active phase .* Other active phases keep taking work meanwhile\./u);
-          const assignment = delegation.inputSchema.properties.assignments.items;
           assert.deepEqual(assignment.properties.designSkill.enum, ["interface-design", "frontend-design", "impeccable"]);
           assert.equal(assignment.required.includes("designSkill"), false);
           assert.equal(assignment.required.includes("helperProfileIds"), false);
@@ -545,6 +559,9 @@ export async function verifyContract() {
     const linked = await projectDesignTargetToolResult({ name: "emberfall", screen: "hud" }, answer(target));
     assert.deepEqual([linked.content.length, JSON.parse(linked.content[0].text)], [1, target]);
     assert.deepEqual([sent.at(-1).url, sent.at(-1).body], ["http://127.0.0.1:49152/agent/v1/designs/target", { name: "emberfall", screen: "hud" }]);
+    const html = { ...target, pageScripts: "disabled", waitGuidance: "Use a bounded locator check." };
+    const staticLink = await projectDesignTargetToolResult({ name: "emberfall" }, answer(html));
+    assert.deepEqual(JSON.parse(staticLink.content[0].text), html, "wait guidance travels with the link without a schema refresh");
     const tokenRequest = { name: "emberfall", revision: 3, tokens: true };
     await projectDesignReadToolResult("read", tokenRequest, answer({}));
     assert.deepEqual([sent.at(-1).url, sent.at(-1).body], ["http://127.0.0.1:49152/agent/v1/designs/read", tokenRequest]);

@@ -11,8 +11,9 @@ export function boundedRepair(text: string): string {
   return text.slice(0, 4096 - suffix.length).replace(/[\uD800-\uDBFF]$/u, "") + suffix;
 }
 
-/** Collect missing check files in one pass. Leave unrelated missing deliverables on the normal typed error path. */
-export function missingCheckEvidence(input: TaskWorkReportInput, captured: readonly { readonly relativePath: string }[]): string | undefined {
+/** Return a single bounded repair for missing deliverables and check citations before any submission is prepared. */
+export function missingReportFiles(input: TaskWorkReportInput, captured: readonly { readonly relativePath: string }[]):
+  { reasonCode: string; guidance: string } | undefined {
   const present = new Set(captured.map(f => f.relativePath));
   const missing = new Map<string, string[]>();
   for (const check of input.checks) {
@@ -23,9 +24,15 @@ export function missingCheckEvidence(input: TaskWorkReportInput, captured: reado
       missing.set(path, names);
     }
   }
-  if (!missing.size || input.files.some(path => !present.has(path) && !missing.has(path))) return;
-  return boundedRepair("Check files not found in this Task's workspace. Restore missing evidence or correct the workspace-relative paths in checks[].files after inspecting the actual files. " +
-    continueWork + "\nMissing paths and affected checks " + JSON.stringify([...missing]));
+  const deliverables = input.files.filter(path => !present.has(path));
+  if (!missing.size && !deliverables.length) return;
+  // Preserve the existing reason for check files also listed as deliverables.
+  const reasonCode = deliverables.some(path => !missing.has(path)) ? "TASK_REPORT_FILES_MISSING" : "TASK_CHECK_EVIDENCE_MISSING";
+  const guidance = boundedRepair("Reported files are missing from this Task's workspace. Inspect the actual files. Restore missing deliverables and evidence or correct the workspace-relative paths in files and checks[].files. Keep all required deliverables. " +
+    continueWork +
+    (deliverables.length ? "\nMissing deliverables " + JSON.stringify(deliverables) : "") +
+    (missing.size ? "\nMissing paths and affected checks " + JSON.stringify([...missing]) : ""));
+  return { reasonCode, guidance };
 }
 
 /** Explain the exact failed required observations and self-check indexes, without relaying tool output. */

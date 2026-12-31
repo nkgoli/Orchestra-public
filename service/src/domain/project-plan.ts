@@ -241,7 +241,7 @@ export class ProjectPlanError extends Error {
   override readonly name = "ProjectPlanError";
 
   /** Carries a stable reason code, such as PLAN_STAGE_DONE. */
-  constructor(readonly code: string) {
+  constructor(readonly code: string, readonly correction?: string) {
     super(code);
   }
 }
@@ -271,7 +271,31 @@ const OP_KEYS: Readonly<Record<ProjectPlanEditOp["op"], readonly string[]>> = {
 /** Parses one batch of edit operations, rejecting unknown fields and normalizing text. */
 export function parseProjectPlanEditOps(value: unknown): readonly ProjectPlanEditOp[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > PROJECT_PLAN_LIMITS.ops) throw new ProjectPlanError("PLAN_EDIT_INVALID");
-  return value.map(parseOp);
+  // One invalid edit rejects the whole batch. Report every malformed operation
+  // together so a Manager can correct the batch in one round trip. Never echo values.
+  const ops: ProjectPlanEditOp[] = [];
+  const errors: string[] = [];
+  let first: ProjectPlanError | undefined;
+  for (const [index, entry] of value.entries()) {
+    try { ops.push(parseOp(entry)); }
+    catch (error) {
+      if (!(error instanceof ProjectPlanError)) throw error;
+      first ??= error;
+      const kind = entry?.op;
+      const known = typeof kind === "string" && Object.hasOwn(OP_KEYS, kind);
+      const fields = known ? OP_KEYS[kind as ProjectPlanEditOp["op"]] : [];
+      const hint = !known ? "use a supported op"
+        : Object.keys(entry).some(key => key !== "op" && !fields.includes(key)) ? "allowed fields " + fields.join(", ")
+        : error.code === "PLAN_ID_INVALID" ? "use lowercase letters, digits and hyphens, up to 40 characters"
+        : kind === "addStage" || kind === "updateStage" ? "use a title up to 32 characters and doneWhen as up to 8 strings of 80 characters each"
+        : kind === "addTask" || kind === "updateTask" ? "use a title up to 32 characters, doneWhen as one string of up to 80 characters and owner you, agent or team"
+        : "check required values for " + fields.join(", ");
+      errors.push("ops[" + index + "] " + (known ? kind + " " : "") + error.code + " - " + hint);
+    }
+  }
+  if (first) throw new ProjectPlanError(first.code, "No plan edits applied. Correct the batch and submit with a new requestId. " +
+    errors.join(". ").slice(0, 1800));
+  return ops;
 }
 
 /** Validates one operation's shape; plan-dependent rules are checked when it is applied. */
@@ -791,10 +815,13 @@ export function projectPlanPayload(value: ProjectPlanTransition): JsonObject {
     ...(value.change === undefined ? {} : { change: value.change }) };
 }
 
+/** Stored wording for the initial planning criterion. One shot presents readiness separately from consent. */
+export const DEFAULT_PLAN_CRITERION = "You approve the plan: the goal, the phases and their tasks.";
+
 /** Phase 0 as every plan starts: Planning, gated by the human, with no tasks yet. */
 function planningStage(): ProjectPlanStage {
   return { id: PLANNING_STAGE_ID, title: "Planning", goal: "Agree what we are making, the phases and their tasks.",
-    doneWhen: ["You approve the plan: the goal, the phases and their tasks."], gate: "human",
+    doneWhen: [DEFAULT_PLAN_CRITERION], gate: "human",
     roundLimit: DEFAULT_PLAN_ROUND_LIMIT, tasks: [] };
 }
 

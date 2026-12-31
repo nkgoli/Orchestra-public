@@ -1,7 +1,18 @@
 /** ADR-311: the shared plan as the Agent reads it: phases with status and rounds, planned and filed tasks, and what waits on whom. Derived from committed state only. */
-import { phaseReviewWait, projectPlanActiveStageIds, projectPlanOpenYouTasks, projectPlanPhaseLabel, projectPlanReviews, projectPlanRoundsSince, projectPlanStagePrerequisites,
+import { DEFAULT_PLAN_CRITERION, PLANNING_STAGE_ID, PROJECT_PLAYBOOKS, phaseReviewWait, projectPlanActiveStageIds, projectPlanOpenYouTasks, projectPlanPhaseLabel, projectPlanReviews, projectPlanRoundsSince, projectPlanStagePrerequisites,
   projectPlanStageStatus, projectPlaybook, projectPlaybookCatalog, type ProjectJiraItem, type ProjectJiraWorkListItem, type ProjectJiraProjection, type ProjectPlanStage,
   type ProjectPlanState, DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort, type AgentSessionKind } from "../domain/index.js";
+
+// Only exact, shipped planning defaults are about the built-in approval step.
+// Custom criteria, actual reviews, user decisions and the stored plan are immutable here.
+const planningDefaults = new Set([DEFAULT_PLAN_CRITERION, ...PROJECT_PLAYBOOKS.flatMap(p =>
+  p.phases[0]!.doneWhen.filter(line => line.startsWith("You approve the plan: ")))]);
+function visibleCriteria(stage: Pick<ProjectPlanStage, "id" | "doneWhen" | "explicitReview">, mode?: "oneShot" | "guided") {
+  const [line] = stage.doneWhen;
+  if (mode !== "oneShot" || stage.id !== PLANNING_STAGE_ID || stage.explicitReview ||
+      stage.doneWhen.length !== 1 || !line || !planningDefaults.has(line)) return stage.doneWhen;
+  return [line.replace("You approve the plan: ", "The plan covers ")];
+}
 
 /** Measures the serialized size, including JSON escaping. */
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -29,8 +40,8 @@ export const MANAGER_FLOW_GUIDANCE = "New product or large goal: Mind map, Desig
   + "One shot (oneShot): omit gate for routine phases. Advance without step or theme prompts to a verified private preview. Ask only for blockers or required decisions. Never infer permission to spend or publish. "
   + "Guided (guided) or explicit single step: use their template, theme or feel and fill gaps yourself. Stop after the requested step. Wait for their next choice, even at agent gates. "
   + "Otherwise: offer three matching themes for screens. After map and designs ask_human whether to continue, with choices. End turn. On \"No answer in … Continue on your own judgement.\" go on. "
-  + "Map people, features and constraints (diagram_write). Design for the medium: gameplay and art for games, storyboard for video, model views for 3D, outlines for reports. Use only fitting templates (design_from_template) and themes (design_theme_write). For apps design Home first, then linked screens per flow in parallel, one design Task or helper each. "
-  + "Plan (get_playbook, plan_edit): phases only for new features. Investigations and fixes are Tasks. Tasks cite Designs/<name> screens and Diagrams/<name> branches. Minimal setup, parallel phases, required predecessors only in after, separate paths. Architecture, flowchart or sequence only as needed. submit_stage(phase-0) with map and designs. "
+  + "Map people, features and constraints (diagram_write). Design: gameplay and art for games, storyboard for video, model views for 3D, outlines for reports. Use only fitting templates (design_from_template) and themes (design_theme_write). Multi-screen apps: Home first, then linked screens per flow in parallel, one design Task or helper each. "
+  + "Plan with plan_edit (get_playbook is optional): phases only for new features. Investigations and fixes are Tasks. Tasks cite Designs/<name> screens and Diagrams/<name> branches. Minimal setup, parallel phases, required predecessors only in after, separate paths. Architecture, flowchart or sequence only as needed. submit_stage(phase-0) with map and designs. "
   + "Active phases: delegate_work(stageId), verify, submit_stage. Cite approved artifacts and milestone evidence. Apply feedback promptly, preserve unaffected work and recheck revisions.";
 
 /** ADR-393: what plan_read and get_playbook tell the human session, which reads the plan while project coordination changes it. */
@@ -107,7 +118,7 @@ export function managerPlanRead(plan: ProjectPlanState | undefined, jira: Projec
       phase: index, id: stage.id, title: stage.title, status: projectPlanStageStatus(plan, stage.id), goal: stage.goal,
       // ADR-359: the phases it comes after; it runs alongside any phase it does not come after.
       ...(index === 0 ? {} : { after: projectPlanStageAfter(plan, stage.id) }),
-      doneWhen: stage.doneWhen, gate: stage.gate, ...(stage.explicitReview ? { explicitReview: true } : {}),
+      doneWhen: visibleCriteria(stage, projectPlanStageStatus(plan, stage.id) === "active" ? mode : undefined), gate: stage.gate, ...(stage.explicitReview ? { explicitReview: true } : {}),
       roundLimit: stage.roundLimit, rounds: projectPlanRounds(plan, jira.items, stage.id),
       tasks: stage.tasks, filedTasks: filed(jira.items, stage.id),
       ...(stage.completion === undefined ? {} : { completion: stage.completion }),
@@ -134,7 +145,7 @@ export function managerPlanRead(plan: ProjectPlanState | undefined, jira: Projec
  * ADR-311 step 4 `get_playbook`: the built-in playbooks, or one of them in full, with how to
  * start a plan from it. Undefined for an unknown playbook. ADR-393: the human session reads the playbooks with its own guidance.
  */
-export function managerPlaybookRead(playbookId: string | undefined, sessionKind?: AgentSessionKind) {
+export function managerPlaybookRead(playbookId: string | undefined, sessionKind?: AgentSessionKind, mode?: "oneShot" | "guided") {
   const human = sessionKind === "human";
   if (playbookId === undefined) {
     return { playbooks: projectPlaybookCatalog(), guidance: human ? `Read one with get_playbook(playbookId). ${MANAGER_HUMAN_PLAN_GUIDANCE}`
@@ -144,7 +155,7 @@ export function managerPlaybookRead(playbookId: string | undefined, sessionKind?
   if (playbook === undefined) return undefined;
   return {
     playbook: { id: playbook.id, title: playbook.title, summary: playbook.summary,
-      phases: playbook.phases.map((phase, index) => ({ phase: index, id: phase.id, title: phase.title, goal: phase.goal, doneWhen: phase.doneWhen, tasks: phase.tasks })) },
+      phases: playbook.phases.map((phase, index) => ({ phase: index, id: phase.id, title: phase.title, goal: phase.goal, doneWhen: visibleCriteria(phase, mode), tasks: phase.tasks })) },
     guidance: human ? MANAGER_HUMAN_PLAN_GUIDANCE : `Start the plan with plan_edit ops [{"op":"applyPlaybook","playbookId":"${playbook.id}"}] while it holds only Phase 0 (expectedVersion 0 creates it): this copies these phases and planned tasks. Adapt the sample phases to the requested features or deliverables. Fold setup, investigation and polish into their Tasks and doneWhen criteria. In One shot adapt the template in the same edit. Keep You tasks only for decisions the human reserved or must make. Assign routine choices and tests to the team and replace optional sign-offs in doneWhen with verifiable checks. Preserve required approvals. In other modes adapt the template with the human in this edit or later. ${PLANNING_GUIDANCE} A playbook only plans work. It files nothing.`,
   };
 }
@@ -159,7 +170,7 @@ export function managerPlanOverview(plan: ProjectPlanState | undefined, jira: Pr
     const omissions: { omittedTasks?: number; omittedFiledTasks?: number } = {};
     if (open.length > 8) omissions.omittedFiledTasks = open.length - 8;
     return {
-      id: stage.id, title: stage.title, doneWhen: stage.doneWhen, gate: stage.gate,
+      id: stage.id, title: stage.title, doneWhen: visibleCriteria(stage, projectPlanStageStatus(plan, stage.id) === "active" ? mode : undefined), gate: stage.gate,
       ...(stage.explicitReview ? { explicitReview: true } : {}),
       ...(projectPlanStageStatus(plan, stage.id) === "inReview" ? { inReview: true } : {}),
       rounds: { used: projectPlanRounds(plan, jira.items, stage.id), limit: stage.roundLimit },

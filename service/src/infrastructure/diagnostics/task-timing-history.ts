@@ -7,11 +7,15 @@ import { DiagnosticSegmentStore, MAX_CLOSED_GENERATIONS, MAX_RECORD_AGE_MS, MAX_
   type SegmentStoreOptions } from "./diagnostic-segment-store.js";
 import { DiagnosticTraceReader } from "./diagnostic-trace-reader.js";
 
-const timingCodes = ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING"];
+const timingCodes = ["TASK_HELPER_TURN", "TASK_WORKSPACE_PREPARATION_STAGE", "ACP_TURN_TIMING", "ACP_TOOL_TIMING", "ACP_TOOL_GROUP"];
 const dispatchCodes = new Set(["MANAGER_JIRA_ASSIGNMENT_DELIVERED", "TASK_FIRST_RUNTIME_ACTIVITY", "TASK_FIRST_VISIBLE_OUTPUT", "TASK_RESUMED_RUNTIME_ACTIVITY"]);
 const workspaceStages = new Set(WORKSPACE_PREPARATION_STAGES.map(stage => "workspacePreparation:" + stage));
 const turnCounters = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs", "providerWaitMs", "firstActivityMs", "firstOutputMs", "firstToolMs",
   "outputEvents", "reasoningEvents", "tools", "permissions"];
+const profileCounters = ["toolOpenMs", "foregroundMs", "backgroundMs", "unresolvedMs", "parallelMs", "unfinished",
+  "oldestOpenMs", "peakTools", "backgroundCalls", "trackedCalls"];
+const groupCounters = ["calls", "activeMs", "longestMs", "failed", "unfinished", "backgroundCalls"];
+const groupNames = new Set(["browser", "blender", "build", "verification", "shell", "files", "orchestra", "mcp", "other"]);
 const helperModes = new Set(["analyze", "implement", "investigate"]);
 
 /** Keep attempt identity only on dispatch pairs. No correlation, host or session metadata. */
@@ -38,9 +42,16 @@ function measurement(record: DiagnosticRecordV1): string | undefined {
       : stage === "workspacePreparation:gitMaterializeFiles" ? select(["files", "batches", "checkoutIndexMs", "copyFilesMs"]) : undefined;
     return JSON.stringify({ ...base, stage, counters });
   }
+  // A fresh, opaque turn ID joins out-of-order profile fragments without
+  // retaining command names, arguments, call IDs, host or session metadata.
+  const { runtimeTurnId, stage } = record;
+  if (code === "ACP_TOOL_TIMING" || code === "ACP_TOOL_GROUP") {
+    if (!runtimeTurnId || !stage || (code === "ACP_TOOL_TIMING" ? stage !== "toolTiming" : !groupNames.has(stage))) return undefined;
+    return JSON.stringify({ ...base, runtimeTurnId, stage, counters: select(code === "ACP_TOOL_TIMING" ? profileCounters : groupCounters) });
+  }
   const reasonCode = record.reasonCode;
   const timeout = reasonCode === "MODEL_IDLE_TIMEOUT" || reasonCode === "SHELL_TOOL_TIMEOUT" || reasonCode === "COMPACTION_TIMEOUT";
-  return JSON.stringify({ ...base, ...(timeout ? { reasonCode } : {}), counters: select(turnCounters) });
+  return JSON.stringify({ ...base, runtimeTurnId, ...(timeout ? { reasonCode } : {}), counters: select(turnCounters) });
 }
 
 export class TaskTimingHistory implements DiagnosticTraceQueryPort {

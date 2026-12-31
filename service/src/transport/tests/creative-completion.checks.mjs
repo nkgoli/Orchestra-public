@@ -269,6 +269,13 @@ export async function verifyContract() {
     assert.equal(folder.outcome, "needsWork");
     assert.equal(folder.reasonCode, "TASK_REPORT_PATH_NOT_FILE");
     assert.match(folder.guidance, /individual existing/u);
+    const missingFiles = await submit({ ...report, files: ["output/banner.png"] });
+    assert.equal(missingFiles.kind, "progress");
+    assert.equal(missingFiles.outcome, "needsWork");
+    assert.equal(missingFiles.reasonCode, "TASK_REPORT_FILES_MISSING");
+    assert.match(missingFiles.guidance, /Missing deliverables .*output\/banner\.png/u);
+    assert.match(missingFiles.guidance, /Missing paths and affected checks .*output\/sprite\.png.*creative-art/u);
+    assert.ok(missingFiles.guidance.length <= 4096 && missingFiles.guidance.includes("same Task"));
     const uncaptured = await submit(report);
     assert.equal(uncaptured.outcome, "needsWork");
     assert.equal(uncaptured.reasonCode, "TASK_CHECK_EVIDENCE_MISSING");

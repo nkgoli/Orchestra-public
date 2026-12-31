@@ -212,6 +212,32 @@ export async function verifyContract() {
         assert.doesNotMatch(managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(overview) }),
           /plan before delegating implementation/u);
       }
+      const inventory = (extra = {}) => managerContextOverview({
+        jira: { items: [], asOfPosition: "0", truncated: false }, journeyMode: "oneShot",
+        projectDiagrams: [], projectDesigns: [], ...extra,
+      }, { projectId: "new", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] });
+      assert.deepEqual(inventory().initialInventory, { tasks: 0, diagrams: 0, designs: 0, planVersion: 0 });
+      const fresh = managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(inventory()) });
+      assert.match(fresh, /only to new builds.*one plan_edit batch.*After the plan exists.*active phase-0.*Wait for design evidence/u);
+      assert.doesNotMatch(fresh, /check for existing work first/u);
+      assert.match(fresh, /small single flow.*design_write.*one Task/u);
+      assert.match(fresh, /longest authorized work.*active phase-0.*projectOutput asset design.*alongside screen design/u);
+      const overviewPrompt = overview => managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(overview) });
+      for (const team of [undefined, { total: 2, omitted: 1, subagentProfiles: [{}] },
+        { total: 1, omitted: 0, subagentProfiles: [{ role: "designer" }] }]) {
+        const withRoles = overviewPrompt({ ...inventory(), team });
+        assert.match(withRoles, /Honor assigned roles/u);
+        assert.doesNotMatch(withRoles, /save its finished design directly/u);
+      }
+      const reviewer = { total: 1, omitted: 0, subagentProfiles: [{ role: "reviewer" }] };
+      assert.match(overviewPrompt({ ...inventory(), team: reviewer }), /save its finished design directly/u);
+      assert.match(fresh, /Phase 0 cite the saved planning artifacts.*deliverable phases cite the delivery Task keys.*extra verification Task keys in the summary/u);
+      assert.doesNotMatch(overviewPrompt(inventory({ journeyMode: "guided" })), /longest authorized work|small single flow/u);
+      assert.doesNotMatch(overviewPrompt({ ...inventory(), plan: { accepted: true } }), /longest authorized work|small single flow/u);
+      assert.doesNotMatch(managerMcpPrompt({ ...input, sessionKind: "human" }), /In submit_stage include/u);
+      for (const partial of [{ projectDesigns: undefined }, { truncated: true }, { journeyMode: "guided" }, { sessionKind: "human" }]) {
+        assert.equal(inventory(partial).initialInventory, undefined);
+      }
       const automatic = managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify({ sceneBrief: true }) });
       assert.match(automatic, /without a setup question.*game-3d/u);
       assert.doesNotMatch(automatic, /carry Blender|verified \.blend source/u);
@@ -1049,7 +1075,7 @@ export async function verifyContract() {
     assert.match(managerTools, /instructions: z\.string\(\)\.min\(1\)\.max\(3000\)\.describe\("A one-sentence goal, then concise bullet points .* any file or screen hints you already know\./u,
       "delegate_work asks for a short goal with optional source hints (ADR-305/397)");
     assert.match(managerTools, /const bullet = z\.string\(\)\.min\(1\)\.max\(300\);/u);
-    assert.match(managerTools, /acceptanceCriteria: z\.array\(bullet\)\.min\(1\)\.max\(64\)\.describe\("Done when: concise bullet points, each one checkable outcome\."\), evidenceRequirements: z\.array\(bullet\)/u);
+    assert.match(managerTools, /acceptanceCriteria: z\.array\(bullet\)\.min\(1\)\.max\(64\)\.describe\("Done when: concise bullet points, each one checkable outcome of at most 300 characters\."\), evidenceRequirements: z\.array\(bullet\)/u);
     assert.match(managerTools, /Let the owner choose the design and tools, inspect the result and deliver a usable file/u);
     assert.match(managerTools, /Delegate directly when the outcome, scope, owner and dependencies are clear\./u);
     const delegateWork = managerTools.slice(managerTools.indexOf("delegate_work: {"), managerTools.indexOf("diagram_list: {"));

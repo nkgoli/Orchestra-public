@@ -7,7 +7,7 @@ import { registerAgentTraceRoutes } from "./agent-trace-routes.js";
 import { chatroomProgress, ConsultantContextReadError, consultantRelatedWork, consultantTaskContextSection, ProjectDesignImageError, projectDesignRefusal,
   type ProjectDesignAuthority } from "../application/index.js";
 import { bindSceneReceipt } from "./scene-receipts.js";
-import { boundedRepair, failedCheckRepair, missingCheckEvidence, visualPixelGap, checkSubmittedBrowser, creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
+import { boundedRepair, failedCheckRepair, missingReportFiles, visualPixelGap, checkSubmittedBrowser, creativeReviewGap, sceneEvidencePolicy, prepareTaskCheckpoint, taskReportInput, withTaskWorkReport } from "../application/index.js";
 import { bindTaskWorkReport, browserCheckScreenshots, taskCheckpointScope, taskReportDigest, taskReportNeedsWork, taskReportPath, type TaskWorkReport } from "../domain/index.js";
 
 import type {
@@ -526,13 +526,13 @@ export function registerAgentBridgeRoutes(
               const snapshot = await workingSetResources.snapshot(session.workspaceRoot, session.packet, reportedPaths);
               captured = snapshot.files;
               captureRoot = session.workspaceRoot;
-              const missing = missingCheckEvidence(reported, captured ?? []);
+              const missing = missingReportFiles(reported, captured ?? []);
               if (missing) {
-                const reasonCode = "TASK_CHECK_EVIDENCE_MISSING";
+                const { reasonCode, guidance } = missing;
                 const receipt = await bridge.update(request.orchestraAuth.subjectId,
-                  incompleteObservation({ ...update, summary: "Check evidence is missing. The owner can repair it on this Task.",
-                    idempotencyKey: "evidence-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reported, missing])) }));
-                return { ...receipt, outcome: "needsWork", reasonCode, guidance: missing };
+                  incompleteObservation({ ...update, summary: "Reported files are missing. The owner can repair the submission on this Task.",
+                    idempotencyKey: "evidence-repair:" + reportDigest(JSON.stringify([update.idempotencyKey, reported, guidance])) }));
+                return { ...receipt, outcome: "needsWork", reasonCode, guidance };
               }
               const report = bindTaskWorkReport(reported, {
                 taskId: state.id, attemptId: packet.attemptId, workspaceDigest: snapshot.digest, files: snapshot.files ?? [], digest: reportDigest,

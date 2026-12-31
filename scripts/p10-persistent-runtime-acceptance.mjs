@@ -21,7 +21,7 @@ await mkdir(join(root, "workspace"));
 for (const file of ["service.js", "runtime-service.js", "runtime-service-state.js", "provider-request-retry.js",
   "provider-consumption-guard.js", "provider-usage.js", "open-code-providers.js", "terminal-receipt.js",
   "shell-command-deadline.js", "runtime-limits.js", "adapter-usage.js", "provider-media-context.js",
-  "turn-timing.js", "agent-session-tools.js", "session-preparation-diagnostics.js", "activity-deadline.js",
+  "turn-timing.js", "tool-activity.js", "agent-session-tools.js", "session-preparation-diagnostics.js", "activity-deadline.js",
   "acp-model-idle.js", "native-awake-clock.js", "mcp-call-trace.js", "mcp-deadline.js"]) {
   await cp(join(repo, "integrations/acp/runtime-host", file), join(runtime, file));
 }

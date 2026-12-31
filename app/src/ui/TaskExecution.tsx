@@ -3,18 +3,12 @@ import { useEffect, useId, useState } from "react";
 import type { TaskExecutionView } from "@orchestra/schemas/wire/task-execution";
 import type { TaskUsageClientPort } from "../core/task-usage-port.js";
 import { teamAgentLabel } from "../core/subagent.js";
-import { timingInsights } from "./timing-insights.js";
+import { AgentTiming, ToolTiming } from "./ExecutionTiming.js";
+import { executionTime as time, timingInsights } from "./timing-insights.js";
 import "./task-execution.css";
 
 const modes = { analyze: "Analysis", implement: "Implementation", investigate: "Investigation" };
 const outcomes = { started: "Start recorded", succeeded: "Finished", failed: "Failed", cancelled: "Cancelled" };
-
-function time(ms?: number) {
-  if (ms === undefined) return "Unmeasured";
-  if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${Number((ms / 1000).toFixed(2))} s`;
-  return `${Math.floor(ms / 60_000)} min ${Math.floor(ms / 1000) % 60} s`;
-}
 
 interface Props {
   readonly projectId: string;
@@ -24,6 +18,7 @@ interface Props {
   readonly client?: TaskUsageClientPort | undefined;
 }
 
+/** Load a Task's measurements and helper history only when the user expands them. */
 export function TaskExecution({ projectId, taskId, agents, requested, client }: Props) {
   const [open, setOpen] = useState(false);
   const [revision, refresh] = useState(0);
@@ -60,7 +55,8 @@ function Breakdown({ projectId, taskId, client, agents, onRefresh }: Props & { r
   return <section className="task-execution__body" aria-label="Recorded Task activity">
     <header><strong>{observedMs === undefined ? "No timing recorded" : `${time(observedMs)} measured`}</strong>
       <button className="request-results__link" type="button" onClick={onRefresh}>Refresh</button></header>
-    {observedMs !== undefined && <p>Overlapping work counts once. Gaps between measurements are excluded.</p>}
+    {observedMs !== undefined && <p>Measured elapsed time includes preparation, counts overlap once and excludes gaps.</p>}
+    <AgentTiming timing={data} />
     <dl>
       <div><dt>Workspace preparation</dt><dd>{time(preparationMs)}</dd></div>
     </dl>
@@ -72,12 +68,13 @@ function Breakdown({ projectId, taskId, client, agents, onRefresh }: Props & { r
             <div><dt>Output stream</dt><dd>{time(turns.outputMs)}</dd></div>
             <div><dt>Reasoning stream</dt><dd>{time(turns.reasoningMs)}</dd></div>
           </>}
-        <div><dt>Waiting for tools</dt><dd>{time(turns.toolWaitMs)}</dd></div>
+        <div><dt>Tools open</dt><dd>{time(turns.toolWaitMs)}</dd></div>
         <div><dt>Waiting for permission</dt><dd>{time(turns.permissionWaitMs)}</dd></div>
         <div><dt>Waiting for provider</dt><dd>{time(turns.providerWaitMs)}</dd></div>
         {turns.firstActivityMs !== undefined && <div><dt>Waiting for first activity</dt><dd>{time(turns.firstActivityMs)}</dd></div>}
         <div><dt>Unclassified</dt><dd>{time(unknown)}</dd></div>
       </dl>
+      <ToolTiming turns={turns} />
       {coverage && <p>{coverage}</p>}
       {guidance.map(note => <p key={note}>{note}</p>)}
     </> : <p>Owner turn timing unavailable.</p>}

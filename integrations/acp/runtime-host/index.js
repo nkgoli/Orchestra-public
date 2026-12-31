@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import process from "node:process";
 import { createWorkspaceBoundary } from "./workspace-boundary.js";
 import { createGitInspector } from "./git-inspection.js";
+import { toolTimingHint } from "./tool-activity.js";
 import { createPermissionDiagnostics } from "./permission-diagnostics.js";
 import { createNativeToolPermissions } from "./native-tool-permissions.js";
 import { projectRuntimeActivityEvent } from "./activity-event.js";
@@ -681,17 +682,18 @@ async function streamTurn(sessionKey, requestId, handle, params, signal, admitte
       // Forward tool wait metadata before commentary filtering. This private
       // control frame contains no arguments/output and is never journaled or
       // displayed. Standalone stdio clients retain their existing vocabulary.
+      const stopRepeatedTools = repeatedTools.observe(event);
       if (process.env.ORCHESTRA_ACP_INDEPENDENT_SERVICE === "1" && ["claude", "codex", "muse"].includes(agent) &&
           event.type === "tool_call" && typeof event.toolCallId === "string" &&
           event.rawInput?.orchestraRuntimePhase !== "compaction") {
         send({ protocolVersion: PROTOCOL_VERSION, kind: "turn.activity", sessionKey, requestId,
-          activity: { type: "tool_call", toolCallId: event.toolCallId, status: event.status } });
+          activity: { type: "tool_call", toolCallId: event.toolCallId, status: event.status, timingHint: toolTimingHint(event), ...repeatedTools.readCounts } });
       }
       if (event.type === "status" && event.tag === "usage_update" &&
           Number.isFinite(event.used) && Number.isFinite(event.size) && event.used >= 0 && event.size > 0) {
         session.contextUsage = { used: event.used, size: event.size };
       }
-      if (repeatedTools.observe(event)) {
+      if (stopRepeatedTools) {
         send({ protocolVersion: PROTOCOL_VERSION, kind: "turn.event", sessionKey, requestId,
           event: { type: "status", tag: "repetitive_tool_loop", count: repeatedTools.limit } });
         await Promise.race([

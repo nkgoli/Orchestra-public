@@ -650,7 +650,6 @@ export async function verifyContract() {
         [{ files: null }, "TASK_WORK_REPORT_INVALID"],
         [{ checks: null }, "TASK_WORK_REPORT_INVALID"],
         [{ files: ["../outside.txt"] }, "TASK_REPORT_PATH_OUTSIDE_WORKSPACE"],
-        [{ files: ["src/missing.ts"] }, "TASK_REPORT_FILE_0_NOT_FOUND"],
         [{ files: ["C:\\outside.txt"] }, "TASK_REPORT_PATH_OUTSIDE_WORKSPACE"],
         [{ workReport: report }, "AGENT_BRIDGE_UPDATE_ENVELOPE_INVALID"],
       ]) {
@@ -658,6 +657,15 @@ export async function verifyContract() {
         assert.ok(rejected.statusCode >= 400, rejected.body);
         assert.equal(rejected.json().code, code);
       }
+      const missing = await send({ ...input, files: ["src/missing.ts"], idempotencyKey: "missing-deliverable" });
+      assert.equal(missing.statusCode, 202, missing.body);
+      assert.equal(missing.json().outcome, "needsWork");
+      assert.equal(missing.json().reasonCode, "TASK_REPORT_FILES_MISSING");
+      assert.match(missing.json().guidance, /same Task.*\nMissing deliverables .*src\/missing\.ts/u);
+      assert.doesNotMatch(missing.json().guidance, /counter, draft|browser-counter-interactions/u);
+      assert.equal(notifications.at(-1).kind, "progress");
+      assert.equal(submissions.length, 1);
+      assert.equal(captures, 1);
       for (const outcome of ["failed", "notRun"]) {
         const recorded = await send({ ...input, idempotencyKey: outcome, checks: [{ ...input.checks[0], outcome }] });
         assert.equal(recorded.statusCode, 202, recorded.body);
@@ -671,7 +679,7 @@ export async function verifyContract() {
       stale = true;
       assert.equal((await send(input)).json().code, "CONSULTANT_TASK_BINDING_STALE");
       assert.equal(submissions.length, 4);
-      assert.equal(notifications.length, 4);
+      assert.equal(notifications.length, 5);
       assert.equal(captures, 1, "rejected reports never capture output");
     } finally { await server.close(); }
   });

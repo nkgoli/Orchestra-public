@@ -236,6 +236,32 @@ export async function verifyContract() {
       { [png]: size(1280, 720), "after.png": size(1280, 720) }), undefined);
   });
 
+  await assertContractCase("Exact dependency integration retains managed scene proof without a new authoring assignment", () => {
+    const folder = "output/three-d/70482113-9a65-4120-8493-bcb980caa116/";
+    const files = ["output/index.html", ...["scene.blend", "model.glb", "scene.json", "render.png"].map(name => folder + name)];
+    const task = { ...assignment("Build the whole private experience. Use the exact inspected Blender characters from TASK-PREVIOUS. " +
+      "Keep original paths, sources and recipes. Animate the characters at runtime.", ["Use Blender for the characters."], {
+        acceptanceCriteria: ["The playable game loads the exact revision of each GLB. Retain the verified .blend and recipe."],
+        evidenceRequirements: ["Compare production GLB hashes against TASK-PREVIOUS. Use only the inspected export."],
+      }), dependencyWorkItemIds: ["task:previous"] };
+    const policy = (extra = [], paths = files) => sceneEvidencePolicy(task, extra, paths);
+    assert.equal(policy().integrationOnly, true);
+    assert.equal(policy().blender, true, "the editable source still requires verification");
+    assert.equal(policy([], ["output/index.html", "output/copy.glb"]).integrationOnly, undefined);
+    assert.equal(sceneEvidencePolicy({ ...task, dependencyWorkItemIds: [] }, [], files).integrationOnly, undefined);
+    for (const instruction of [
+      "Sculpt a new character.", "Create a turtle.", "Build another model.", "Rig both characters.",
+      "Edit the mesh.", "Use Blender to create a prop.", "Export the character again.",
+    ]) assert.equal(policy([instruction]).integrationOnly, undefined, instruction);
+    const guide = creativeTaskGuidance(task).join("\n");
+    assert.match(guide, /original output\/three-d\/ paths in top-level files and the creative-3d/u);
+    assert.match(guide, /scene\.blend, model\.glb, scene\.json, every recipe asset/u);
+    assert.match(guide, /fresh inspected exports only for new, edited or unverified models/u);
+    const incomplete = review(task, files, [check("3d", files.slice(1), "Inspected the model at each angle.")]);
+    assert.match(incomplete, /creative-3d is missing 1 .*index\.html/u);
+    assert.match(incomplete, /scene\.json, every recipe asset/u);
+  });
+
   await assertContractCase("PM-125: classify the assigned browser product across its objective, acceptance and evidence fields", () => {
     const packet = (workKind, outcome, acceptance, evidence, artifactPolicy = "workspaceChanges") => ({
       ...assignment(outcome, [], { artifactPolicy, acceptanceCriteria: [acceptance], evidenceRequirements: [evidence] }),

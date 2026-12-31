@@ -9,7 +9,9 @@ import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, symlink, writeFi
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { RuntimeServiceState } from "../../../../../integrations/acp/runtime-host/runtime-service-state.js";
-import { observeTurnTiming } from "../../../../dist/infrastructure/runtime/turn-timing.js";
+import { TurnTiming } from "../../../../../integrations/acp/runtime-host/turn-timing.js";
+import { buildDiagnosticRecord } from "../../../../dist/infrastructure/diagnostics/diagnostic-record.js";
+import { observeTurnTiming, turnTimingDiagnostics } from "../../../../dist/infrastructure/runtime/turn-timing.js";
 import { RuntimeEventStream, runtimeMcpProxyHeaders } from "../../../../../integrations/acp/runtime-host/runtime-service.js";
 import { terminalRequestIdentity, managerRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 import { MANAGER_MCP_COMMANDS, MANAGER_MCP_READ_COMMANDS } from "../../../../dist/application/manager-mcp-commands.js";
@@ -1593,6 +1595,66 @@ export async function verifyEventStreamReconnection() {
       }, () => new Response(frame(1, timing) + frame(2, timing) + frame(3, { ...timing, privateText: "hidden" }) +
         frame(4, { ...timing, durationMs: 30 }) + frame(5, timing)), undefined,
       sample => { samples.push(sample); throw new Error("diagnostics unavailable"); });
+    });
+    await assertContractCase("FR-RUNTIME-008/NFR-PERF-001: each terminal turn pairs only validated tool counters with its original diagnostic", () => {
+      let now = 0;
+      const clock = new TurnTiming(() => now);
+      const tool = (at, toolCallId, status, extra) => {
+        now = at;
+        clock.observe({ type: "tool_call", toolCallId, status, ...extra }, toolCallId.startsWith("permission:"));
+      };
+      for (let i = 0; i < 4; i++) tool(5, "private-" + i, "pending", { title: "browser_click" });
+      tool(7, "permission:private", "pending");
+      tool(12, "permission:private", "completed");
+      tool(12, "private-shell", "pending", { kind: "execute", rawInput: { command: "private", background: true } });
+      tool(13, "private-0", "failed");
+      for (let i = 1; i < 4; i++) tool(14, "private-" + i, "completed");
+      tool(17, "private-read", "in_progress", { kind: "read" });
+      now = 20;
+      const { toolActivity, ...legacy } = clock.finish();
+      const records = (detail, turn = legacy) => {
+        const events = [];
+        observeTurnTiming({ ...turn, observedReads: 2, repeatedReads: 1, toolActivity: detail },
+          { kind: "turn.failure", code: "SHELL_TOOL_TIMEOUT", requestId: "private-request" }, 2,
+          timing => { events.push(...turnTimingDiagnostics(timing)); });
+        return events.map((event, i) => {
+          const admitted = buildDiagnosticRecord({ ...event, component: "sidecar", runId: "run-original",
+            observedAt: NOW, diagnosticId: "diagnostic:" + i });
+          assert.equal(admitted.ok, true);
+          assert.equal(admitted.record.runId, "run-original");
+          return admitted.record;
+        });
+      };
+      const rows = records(toolActivity);
+      assert.deepEqual(rows.map(row => [row.code, row.stage, row.durationMs]), [
+        ["ACP_TURN_TIMING", "turnTiming", 20], ["ACP_READ_COUNTS", "readCounts", undefined],
+        ["ACP_TOOL_TIMING", "toolTiming", 20], ["ACP_TOOL_GROUP", "browser", 20],
+        ["ACP_TOOL_GROUP", "shell", 20], ["ACP_TOOL_GROUP", "files", 20],
+      ]);
+      assert.ok(rows[0].runtimeTurnId && rows.every(row =>
+        row.runtimeTurnId === rows[0].runtimeTurnId && row.outcome === "failed"));
+      assert.notEqual(records(toolActivity)[0].runtimeTurnId, rows[0].runtimeTurnId);
+      assert.equal(rows[0].reasonCode, "SHELL_TOOL_TIMEOUT");
+      assert.deepEqual(rows[1].counters, { observedReads: 2, repeatedReads: 1 });
+      assert.deepEqual(rows[2].counters, { toolOpenMs: 10, foregroundMs: 4, backgroundMs: 3, unresolvedMs: 3,
+        parallelMs: 7, unfinished: 2, oldestOpenMs: 8, peakTools: 5, backgroundCalls: 1, trackedCalls: 6 });
+      assert.deepEqual(rows[3].counters, { calls: 4, activeMs: 35, longestMs: 9, failed: 1, unfinished: 0, backgroundCalls: 0 });
+      assert.deepEqual(rows[4].counters, { calls: 1, activeMs: 8, longestMs: 8, failed: 0, unfinished: 1, backgroundCalls: 1 });
+      assert.doesNotMatch(JSON.stringify(rows), /private/);
+      const { groups } = toolActivity;
+      const original = rows.slice(0, 2).map(({ runtimeTurnId, ...record }) => record);
+      const invalidGroups = [{ name: "private" }, { name: "shell" }, { calls: 3 }, { rawInput: "private" },
+        { failed: -1 }, { longestMs: 21 }, { longestMs: 8 }, { activeMs: 8 }, { activeMs: Number.MAX_SAFE_INTEGER + 1 },
+        { failed: 4, unfinished: 1 }, { backgroundCalls: 5 }];
+      for (const detail of [undefined, null, {}, { ...toolActivity, raw: "private" },
+        ...[{ toolOpenMs: 9 }, { trackedCalls: 7 }, { foregroundMs: 0 }, { parallelMs: 11 }, { peakTools: 7 },
+          { peakTools: 1 }, { backgroundCalls: 2 }, { unfinished: 0 }, { oldestOpenMs: 21 }, { oldestOpenMs: 1.5 },
+          { groups: [] }, { groups: [null] }, { groups: "private" }].map(patch => ({ ...toolActivity, ...patch })),
+        ...invalidGroups.map(patch => ({ ...toolActivity, groups: [{ ...groups[0], ...patch }, ...groups.slice(1)] })),
+      ]) assert.deepEqual(records(detail).map(({ runtimeTurnId, ...record }) => record), original);
+      assert.deepEqual(records(toolActivity, { ...legacy, durationMs: 21 }), []);
+      const empty = new TurnTiming(() => 0).finish();
+      assert.equal(records(empty.toolActivity, empty).length, 3);
     });
     await assertContractCase("FR-RUNTIME-008/009: transient SSE fetch and partial-body drops replay only the last validated cursor", async () => {
       for (const mode of ["fetch", "body", "progress"]) await eventClientFixture(async ({ client, calls }) => {

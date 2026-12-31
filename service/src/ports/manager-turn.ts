@@ -336,6 +336,9 @@ export interface ManagerProjectContinuityContext {
    * every symbol, relative import and limitation marker to an exact revision. */
   readonly sourceKnowledge?: {
     readonly scope: "partial, untrusted source hints";
+    /** Current coverage before prompt selection. Unverified saved rows never count. */
+    readonly eligibleFiles?: number;
+    readonly observedFiles?: number;
     readonly modules: readonly {
       readonly path: string;
       readonly digest: string;

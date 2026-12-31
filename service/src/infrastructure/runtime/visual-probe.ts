@@ -4,10 +4,11 @@ interface ProbeOptions {
   readonly baseline?: { readonly width: number; readonly height: number; readonly boxes: readonly (number[] | null)[] };
   readonly expected?: string;
   readonly motion?: string;
+  readonly motionRegion?: readonly [number, number, number, number];
 }
 
 /** Keep self-contained for Playwright browser_evaluate. Return geometry and indices only, no content or images. */
-export async function inspectBrowserView({ selectors = [], baseline, expected, motion }: ProbeOptions = {}) {
+export async function inspectBrowserView({ selectors = [], baseline, expected, motion, motionRegion }: ProbeOptions = {}) {
   const width = innerWidth, height = innerHeight;
   const issues: string[] = [];
   const box = (e: Element | null) => {
@@ -65,13 +66,36 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
         if (subject instanceof HTMLCanvasElement || subject instanceof HTMLVideoElement) {
           const ctx = scratch.getContext("2d", { willReadFrequently: true });
           if (!ctx) return null;
-          ctx.drawImage(subject, 0, 0, 48, 27);
+          const w = subject instanceof HTMLVideoElement ? subject.videoWidth : subject.width;
+          const h = subject instanceof HTMLVideoElement ? subject.videoHeight : subject.height;
+          const region = motionRegion ?? [0, 0, w, h];
+          const [x, y, sw, sh] = region;
+          if (region.length !== 4 || region.some(v => !Number.isSafeInteger(v) || v < 0) ||
+              !sw || !sh || x + sw > w || y + sh > h) return null;
+          // Interpolating the stationary edge of a sprite with a pulsing background
+          // creates artificial local motion. Sample actual source pixels.
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(subject, x, y, sw, sh, 0, 0, scratch.width, scratch.height);
           return ctx.getImageData(0, 0, 48, 27).data;
         }
         const css = getComputedStyle(subject);
-        return [box(subject), css.opacity, css.transform, css.backgroundPosition].join("|");
+        return motionRegion ? null : [box(subject), css.transform, css.backgroundPosition].join("|");
       };
       try {
+        // A single changing pixel or a uniform fade over a static canvas is not
+        // evidence that the selected subject moved. Look for local contrast.
+        const moving = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+          let count = 0;
+          for (let i = 0; i < a.length; i += 4) {
+            for (let c = 0; c < 4; c++) {
+              const delta = b[i + c]! - a[i + c]!;
+              if (Math.abs(delta) < 8 || Math.abs(delta - (b[c]! - a[c]!)) < 8) continue;
+              if (++count >= 4) return true;
+              break;
+            }
+          }
+          return false;
+        };
         const start = sample();
         let changed = false;
         for (const ms of [175, 310]) {
@@ -82,7 +106,7 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
             break;
           }
           changed ||= typeof next === "string" || typeof start === "string"
-            ? next !== start : next.some((value, i) => Math.abs(value - start[i]!) > 3);
+            ? next !== start : moving(start, next);
         }
         if (!changed && !issues.includes("motion-unverified")) issues.push("no-motion-observed");
       } catch {

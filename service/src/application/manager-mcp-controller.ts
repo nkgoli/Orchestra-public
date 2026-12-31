@@ -647,7 +647,8 @@ export class ManagerMcpController {
       if (!(error instanceof ProjectPlanError)) throw error;
       if (error.code === "PLAN_STAGE_EVIDENCE_REQUIRED") throw managerToolFailure(error.code, 409, error.message);
       const code = command === "submit_stage" ? STAGE_TOOL_CODES[error.code] ?? error.code : error.code;
-      throw managerToolFailure(code, PLAN_NOT_FOUND.has(error.code) ? 404 : error.code === "PLAN_HUMAN_DECISION_REQUIRED" ? 403 : PLAN_CONFLICTS.has(error.code) ? 409 : 400);
+      const status = PLAN_NOT_FOUND.has(error.code) ? 404 : error.code === "PLAN_HUMAN_DECISION_REQUIRED" ? 403 : PLAN_CONFLICTS.has(error.code) ? 409 : 400;
+      throw managerToolFailure(code, status, error.correction);
     }
   }
 
@@ -933,13 +934,13 @@ export class ManagerMcpController {
       const plan = await this.#plans().read(authority.tenantId, project.id);
       const [jira, mode] = await Promise.all([
         this.dependencies.taskList(project.id),
-        plan && projectPlanReviews(plan).length ? this.dependencies.readPhaseMode(project.id) : undefined,
+        plan && (!plan.acceptedAt || projectPlanReviews(plan).length) ? this.dependencies.readPhaseMode(project.id) : undefined,
       ]);
       return managerToolJson(managerPlanRead(plan, jira, this.#limits, authority.sessionKind, mode));
     }
     if (command === "get_playbook") {
       const playbook = managerPlaybookRead(args.playbookId === undefined ? undefined : managerToolText(args.playbookId, "playbook_id", 64),
-        authority.sessionKind);
+        authority.sessionKind, args.playbookId === undefined ? undefined : await this.dependencies.readPhaseMode(project.id));
       if (playbook === undefined) throw managerToolFailure("MANAGER_TOOL_PLAYBOOK_NOT_FOUND", 404);
       return managerToolJson(playbook);
     }

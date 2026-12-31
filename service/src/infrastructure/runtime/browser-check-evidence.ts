@@ -74,7 +74,8 @@ export class BrowserCheckEvidenceKeeper {
 
   /** Read only the two cited screenshot bytes, rechecking the Task snapshot digests before pixel comparison. */
   async compare(projectId: string, attemptId: string, root: string, pair: readonly { readonly path: string; readonly sha256: string }[],
-    region: readonly [number, number, number, number]): Promise<"changed" | "unchanged" | "unreadable"> {
+    region: readonly [number, number, number, number], kind: "interaction" | "motion" = "interaction"):
+    Promise<"changed" | "unchanged" | "unreadable"> {
     if (pair.length !== 2) return "unreadable";
     const output = pair.some(shot => shot.path.startsWith("output/"))
       ? await this.workingOutputRoot?.(projectId, attemptId) : undefined;
@@ -84,7 +85,7 @@ export class BrowserCheckEvidenceKeeper {
       if (!bytes || createHash("sha256").update(bytes).digest("hex") !== shot.sha256) return "unreadable";
       frames.push(bytes);
     }
-    return comparePngRegion(frames[0]!, frames[1]!, region);
+    return comparePngRegion(frames[0]!, frames[1]!, region, kind);
   }
 
   /** Keep each cited image whose bytes still match the digest taken with the report; returns how many were kept. */

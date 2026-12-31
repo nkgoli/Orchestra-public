@@ -65,9 +65,32 @@ function inspect(selector) {
   }
   targets.sort((a,b)=>b.priority-a.priority);
   if (targets.length && targets.every(t=>t.tiny)) issues.push("tiny-targets");
-  return { issues, targets:targets.slice(0,4), text:body,
-    flags:controls.map(e=>[e.hidden,e.disabled,e.checked,e.open,e.getAttribute("aria-pressed"),e.getAttribute("aria-expanded"),
-      e.getAttribute("aria-selected"),e.getAttribute("aria-checked"),visible(e)]),
+  // Pair each observable state with its own visible area. Text and geometry stay
+  // inside the disposable worker. A hidden counter cannot borrow a spinner's pixels.
+  const states = [];
+  const record = (element, rect, key, control) => {
+    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
+        rect.width < 2 || rect.height < 2) return;
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    if (!element.contains(document.elementFromPoint(x, y))) return;
+    states.push({ key, control, box: [rect.left, rect.top, rect.right, rect.bottom] });
+  };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  for (let i = 0, node; i < 512 && (node = walker.nextNode()); i++) {
+    const text = node.data.trim().slice(0, 200).replace(
+      /\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+(?:\.\d+)?\s*(?:fps|ms|seconds?|secs?)\b/gi, "#");
+    if (!text || !node.parentElement || node.parentElement.matches("script,style,noscript")) continue;
+    range.selectNodeContents(node);
+    record(node.parentElement, range.getBoundingClientRect(), "text:" + text);
+  }
+  for (const [index, el] of controls.entries()) {
+    if (!visible(el)) continue;
+    const flags = [el.disabled, el.checked, el.closest("details")?.open, el.getAttribute("aria-pressed"),
+      el.getAttribute("aria-expanded"), el.getAttribute("aria-selected"), el.getAttribute("aria-checked")];
+    record(el, el.getBoundingClientRect(), "control:" + index + ":" + JSON.stringify(flags), index);
+  }
+  return { issues, targets: targets.slice(0, 4), states,
     canvas:[...document.querySelectorAll("canvas")].some(visible) };
 }
 
@@ -95,13 +118,65 @@ async function sampleFrame(png) {
   return { samples, range:max-min, colors:bins.size, edges, dominant:Math.round(1000*Math.max(...bins.values())/samples.length) };
 }
 
-/** Require a state change that was absent during the idle sample. Ignore clicking through an overlay. */
-async function trial(browser, files, entry, width, analysis, scenario) {
-  const context=await browser.newContext({viewport:{width,height:width===390?844:760},hasTouch:width===390,
-    permissions:[],serviceWorkers:"block",acceptDownloads:false,offline:true,deviceScaleFactor:1});
-  const missing=new Set(), models=new Set();
-  let external=false, error=false, count=0, bytes=0;
+/** Require a change inside the affected area, in pixels that stayed still in the untouched replay. */
+function visibleEffect(before, after, idleBefore, idleAfter, box, viewport, canvas = false) {
+  const [left, top, right, bottom] = box;
+  let count = 0;
+  for (let i = 0; i < after.samples.length; i++) {
+    const x = (i % 112 + .5) * viewport.width / 112, y = (Math.floor(i / 112) + .5) * viewport.height / 72;
+    if (x < left || x > right || y < top || y > bottom) continue;
+    if (Math.abs(before.samples[i] - idleBefore.samples[i]) > 14 ||
+        Math.abs(idleBefore.samples[i] - idleAfter.samples[i]) > 14) {
+      // Text and flags identify a distinct outcome. For pixels alone the entire
+      // tap area must be stable, including in independently animated copies.
+      if (canvas) return false;
+      continue;
+    }
+    if (Math.abs(before.samples[i] - after.samples[i]) > 14 &&
+        Math.abs(idleAfter.samples[i] - after.samples[i]) > 14) count++;
+  }
+  return count >= (canvas ? 8 : 2);
+}
+
+/** Confirm the same obstruction twice at the attempted point. A timeout alone proves nothing. */
+async function stablyCovered(page, target, position) {
+  let sample;
   try {
+    sample = await target.evaluateHandle((el, point) => {
+      const box = el.getBoundingClientRect();
+      const x = box.left + el.clientLeft + point.x, y = box.top + el.clientTop + point.y;
+      const blocker = () => {
+        if (!el.isConnected || el.matches(":disabled,[aria-disabled=true]")) return;
+        const rect = el.getBoundingClientRect();
+        if (["x", "y", "width", "height"].some(key => Math.abs(rect[key] - box[key]) > 1)) return;
+        const stack = document.elementsFromPoint(x, y);
+        const top = stack[0];
+        if (top && stack.includes(el) && !el.contains(top) && !top.contains(el)) return top;
+      };
+      // Keep both DOM identities in this browser context. A replaced control or
+      // disappearing overlay cannot establish a persistent obstruction.
+      const first = blocker();
+      return () => !!first && blocker() === first;
+    }, position, { timeout: 450 });
+    await page.waitForTimeout(120);
+    return await sample.evaluate(check => check());
+  } catch {
+    return false;
+  } finally {
+    await sample?.dispose().catch(() => {});
+  }
+}
+
+/** Replay one safe input. A separate offline context follows the same timeline without the action. */
+async function trial(browser, files, entry, width, analysis, scenario) {
+  const viewport = { width, height: width === 390 ? 844 : 760 };
+  const contexts = [], missing = new Set(), models = new Set();
+  let external = false, error = false;
+  const open = async () => {
+    const context = await browser.newContext({ viewport, hasTouch: width === 390,
+      permissions: [], serviceWorkers: "block", acceptDownloads: false, offline: true, deviceScaleFactor: 1 });
+    contexts.push(context);
+    let count = 0, bytes = 0;
     await context.routeWebSocket("**/*",socket=>socket.close());
     await context.route("**/*",async route=>{
       const request=route.request();
@@ -123,20 +198,25 @@ async function trial(browser, files, entry, width, analysis, scenario) {
     page.on("pageerror",()=>{error=true;});
     page.on("dialog",d=>void d.dismiss().catch(()=>{}));
     page.setDefaultTimeout(2500);
-    await page.goto(ORIGIN+"/"+entry.split("/").map(encodeURIComponent).join("/"),{waitUntil:"load",timeout:4200});
+    return page;
+  };
+  try {
+    const page = await open();
+    // Dedicated scenarios measure their own expected outcomes and do not need a second replay.
+    const idle = scenario ? undefined : await open();
+    const pages = idle ? [page, idle] : [page];
+    const url = ORIGIN + "/" + entry.split("/").map(encodeURIComponent).join("/");
+    await Promise.all(pages.map(p => p.goto(url, { waitUntil: "load", timeout: 4200 })));
     await page.waitForTimeout(480);
-    const snap=async()=>analysis.evaluate(sampleFrame,(await page.screenshot({type:"png",timeout:2200})).toString("base64"));
+    const snap = async p => analysis.evaluate(sampleFrame, (await p.screenshot({ type: "png", timeout: 2200 })).toString("base64"));
     const selector='button,[role=button],input[type=button],input[type=radio],input[type=checkbox],summary,[role=switch],[role=radio],[role=option],canvas,[data-orchestra-play],[role=application],[role=group][tabindex]';
-    const state=async()=>page.evaluate(inspect,selector);
-    const first=await state(), a=await snap();
-    await page.waitForTimeout(250);
-    const before=await state(), b=await snap();
+    const state = p => p.evaluate(inspect, selector);
+    const before = await state(page), b = await snap(page);
     const issues=[...before.issues];
     if(b.range<5 && b.colors<=2) issues.push("blank-screen");
     else if (b.range<52) issues.push("low-contrast");
     else if (b.dominant>966 && b.edges<75) issues.push("sparse-frame");
     else if (before.canvas && (b.colors<13 || b.edges<50)) issues.push("flat-scene");
-    const measure=s=>JSON.stringify([s.text.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+(?:\.\d+)?\s*(?:fps|ms|seconds?|secs?)\b/gi,"#"),s.flags]);
     const result=(status)=>({width,status:external?"external":missing.size?"missing":error?"error":status,
       issues,colors:b.colors,edges:b.edges,dominant:b.dominant});
     if (scenario) {
@@ -145,45 +225,73 @@ async function trial(browser, files, entry, width, analysis, scenario) {
         : await probeScene(page, scenario, analysis, models);
       return { ...result(features.every(feature => feature.status === "passed") ? "state" : "unconfirmed"), features };
     }
-    const controls=page.locator(selector);
-    let clicked=false;
-    for(const target of before.targets){
-      const el=controls.nth(target.index);
+    const controls = page.locator(selector);
+    if (!before.targets.length) return result("untested");
+    let selected, allCovered = true;
+    for (const target of before.targets) {
+      // An accessible Help or Settings panel must not rescue an unreachable primary control.
+      if (target.priority < before.targets[0].priority) break;
+      const el = controls.nth(target.index);
+      const mirror = idle.locator(selector).nth(target.index);
       try {
-        await el.scrollIntoViewIfNeeded({timeout:450});
-        const box=await el.boundingBox({timeout:450});
-        if(!box) continue;
-        const {point}=target;
-        const pos=point && point.x>0 && point.x<box.width && point.y>0 && point.y<box.height
-          ? point : {x:box.width/2,y:box.height/2};
-        if(width===390)await el.tap({position:pos,timeout:650});
-        else await el.click({position:pos,timeout:650});
-        clicked=true;
+        await Promise.all([el, mirror].map(item => item.scrollIntoViewIfNeeded({ timeout: 450 })));
+        const box = await el.boundingBox({ timeout: 450 });
+        if (!box) { allCovered = false; continue; }
+        const { point } = target;
+        const position = point && point.x > 0 && point.x < box.width && point.y > 0 && point.y < box.height
+          ? point : { x: box.width / 2, y: box.height / 2 };
+        // Match hover and scrolling before sampling. A hover style is not a click response.
+        if (width !== 390) {
+          const [primary, comparison] = await Promise.allSettled([el, mirror].map(item => item.hover({ position, timeout: 650 })));
+          if (primary.status === "rejected" || comparison.status === "rejected") {
+            allCovered &&= primary.status === "rejected" && await stablyCovered(page, el, position);
+            continue;
+          }
+        }
+        selected = { target, el, position, box };
         break;
-      }catch{ /* A blocked control should never receive a forced click. */ }
+      } catch { allCovered = false; }
     }
-    if(!clicked)return result(before.targets.length?"covered":"untested");
-    const changed=(a,b)=>a.samples.reduce((sum,v,i)=>sum+(Math.abs(v-b.samples[i])>14?1:0),0);
-    const idle=changed(a,b);
-    const baseline=measure(before);
-    if(measure(first)!==baseline)return result("unconfirmed");
-    // A character may need time to reach a target. Never click again to hurry a slow response.
-    // Do not credit a moving scene, focus outline or delayed clock tick as a state change.
-    for(const delay of [520,400,600,750]) {
+    if (!selected) return result(allCovered ? "covered" : "unconfirmed");
+    const { target, el, position, box } = selected;
+    const observe = async p => ({ view: await state(p), frame: await snap(p) });
+    const [start, reference] = await Promise.all(pages.map(observe));
+    try {
+      if (width === 390) await el.tap({ position, timeout: 650 });
+      else await el.click({ position, timeout: 650 });
+    } catch { return result(await stablyCovered(page, el, position) ? "covered" : "unconfirmed"); }
+
+    const seen = new Set([...start.view.states, ...reference.view.states].map(s => s.key));
+    const radius = Math.min(box.width, box.height) / 4;
+    const x = box.x + position.x, y = box.y + position.y;
+    const nearInput = [x - radius, y - radius, x + radius, y + radius];
+    let previous = new Set();
+    // Confirm on two samples. This gives delayed responses time to settle while
+    // rejecting transient press effects and timers that tick between page loads.
+    for (const delay of [380, 240, 460, 540, 650]) {
       await page.waitForTimeout(delay);
-      const after=await state();
-      const stableChange=measure(after)!==baseline;
-      if(!stableChange && !(delay===520 && before.canvas && idle<=1))continue;
-      const effect=changed(b,await snap());
-      if(stableChange && effect>=2) {
-        for(const issue of after.issues)if(!issues.includes(issue))issues.push(issue);
-        return result("state");
+      const [after, untouched] = await Promise.all(pages.map(observe));
+      for (const state of untouched.view.states) seen.add(state.key);
+      const changed = (area, canvas) => visibleEffect(start.frame, after.frame, reference.frame,
+        untouched.frame, area, viewport, canvas);
+      const current = new Set();
+      for (const { key, control, box } of after.view.states) {
+        if (seen.has(key) || (control !== undefined && control !== target.index)) continue;
+        if (changed(box)) current.add(key);
       }
-      if(idle<=1 && effect>=8 && before.canvas && !stableChange && !after.targets.some(t=>!t.canvas))
-        return result("pixels");
+      // A canvas-only response must be local to the actual tap, not another animation on the page.
+      if (target.canvas && changed(nearInput, true)) current.add("canvas");
+      for (const key of current) {
+        if (!previous.has(key)) continue;
+        for (const issue of after.view.issues) if (!issues.includes(issue)) issues.push(issue);
+        return result(key === "canvas" ? "pixels" : "state");
+      }
+      previous = current;
     }
     return result("unconfirmed");
-  } finally {await context.close().catch(()=>{});}
+  } finally {
+    await Promise.all(contexts.map(context => context.close().catch(() => {})));
+  }
 }
 
 /** Only a static, in-memory set of known file types can be served. Do not take URLs, paths to disk or code to evaluate. */

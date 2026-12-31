@@ -70,7 +70,8 @@ async () => (${inspectBrowserView.toString()})({})
   Intentional overflow or changed layouts can be valid. Inspect inputs beyond the sample separately.
 - Use browser_click or keyboard input for a safe assigned action. Set expected to a selector matching
   its visible result only after the action. Verify the transition, focus and any error, not just the click.
-- Set motion to one visible moving selector during normal playback. No observed movement across the
+- Set motion to one visible moving selector during normal playback. For canvas or video use
+  motionRegion: [x,y,width,height] in source pixels to isolate that subject. No movement in the
   half-second sample warrants inspection. A tainted canvas, blank WebGL buffer, slow motion or reduced
   motion needs direct frame review. Cite distinct PNGs of the same subject and describe what changed.
 - For visual-interaction and visual-motion use one before/after PNG pair per check from this exact build.

@@ -43,6 +43,73 @@ export async function verifyContract() {
       assert.equal(isMcpComponentProvider(connection), wireComponentProvider(connection));
     }
   });
+  await assertContractCase("FR-TOOL-001: managed browsers initialize once and retain only successful, live discovery sessions", async () => {
+    const sessions = new Map(), servers = [];
+    let starts = 0, closes = 0, calls = 0, catalogMode = "normal";
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const client = new HttpMcpClient({ fetch: async (url, init) => {
+      const frame = typeof init.body === "string" ? JSON.parse(init.body) : {};
+      let session = new Headers(init.headers).get("mcp-session-id");
+      if (frame.method === "initialize") {
+        session = "browser-" + ++starts;
+        const server = new Server({ name: "Browser fixture", version: "1" }, { capabilities: { tools: {} } });
+        const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => session });
+        server.setRequestHandler(ListToolsRequestSchema, async () => {
+          if (catalogMode === "invalid") return { tools: [{ name: "" }] };
+          if (catalogMode === "pending") { entered.resolve(); await release.promise; }
+          return { tools: [{ name: "snapshot", inputSchema: { type: "object" } }] };
+        });
+        server.setRequestHandler(CallToolRequestSchema, async () => ({ content: [{ type: "text", text: String(++calls) }] }));
+        await server.connect(transport);
+        sessions.set(session, transport);
+        servers.push(server);
+      }
+      if (init.method === "DELETE") closes++;
+      return sessions.get(session).handleRequest(new Request(url, init));
+    } });
+    const context = { projectId: "project:browser", runtimeSessionId: "agent:one:mcp:1", configurationVersion: 1, correlationId: "test" };
+    const binding = { id: "bundled:chrome-devtools", url: "http://127.0.0.1:9000/mcp", enabled: true, revision: 2,
+      runtimeAuthorization: "Bearer " + "a".repeat(64) };
+    const call = (target, scope = context) => client.request(target, scope, "tools/call", { name: "snapshot" });
+    try {
+      // Compare the same protocol exchanges with and without a managed launch revision.
+      await client.discover(binding, context);
+      await call(binding);
+      await client.closeSession("agent:one");
+      assert.deepEqual([starts, closes, calls], [2, 2, 1]);
+      for (const id of ["bundled:chrome-devtools", "bundled:playwright"]) {
+        const browser = { ...binding, id };
+        const before = starts;
+        const catalog = await client.discover(browser, context, browser.revision);
+        assert.deepEqual(catalog.toolNames, ["snapshot"]);
+        const [a, b] = await Promise.all([call(browser), call(browser)]);
+        assert.notDeepEqual(a, b, "never cache browser observations");
+        assert.equal(starts - before, 1, "the discovery transport handles both requests");
+        await assert.rejects(call({ ...browser, runtimeAuthorization: "Bearer " + "b".repeat(64) }), /MCP_SESSION_BINDING_CHANGED/u);
+        await call(browser, { ...context, runtimeSessionId: "agent:two" });
+        await call({ ...browser, revision: 3 });
+        assert.equal(starts - before, 3, "each host and replacement revision initializes independently");
+        await client.closeSession("agent:one");
+        await client.closeSession("agent:two");
+        assert.equal(closes, starts);
+      }
+      assert.equal(calls, 9);
+      catalogMode = "invalid";
+      await assert.rejects(client.discover(binding, context, binding.revision), /MCP_DISCOVERY_INVALID/u);
+      assert.equal(closes, starts, "invalid discovery releases the transport");
+      catalogMode = "pending";
+      const revoked = assert.rejects(client.discover(binding, context, binding.revision), /MCP_SESSION_CLOSED/u);
+      await entered.promise;
+      const closing = client.closeSession("agent:one");
+      release.resolve();
+      await Promise.all([closing, revoked]);
+      assert.equal(closes, starts, "closing during discovery cannot republish a transport");
+    } finally {
+      release.resolve();
+      await client.close();
+      await Promise.all(servers.map(server => server.close()));
+    }
+  });
   await assertContractCase("FR-TOOL-001: time browser setup separately and never reuse changing observations or log tool inputs", async () => {
     const records = [], servers = [];
     let calls = 0;

@@ -15,8 +15,9 @@ export function dependencyOutput(projectId: string, tenantId: string, workItemId
   const local = tasks.filter(task => task.projectId === projectId && task.tenantId === tenantId);
   const task = local.find(item => item.id === workItemId);
   const contract = task?.executionContract;
-  if (!task || task.lifecycle !== "IN_PROGRESS" || task.kind !== "implementation" || task.reconciliationRequired ||
-      contract?.action !== "work" || contract.artifactPolicy !== "projectOutput" || contract.remoteExecution ||
+  const build = task?.kind === "implementation" && contract?.action === "work" && contract.artifactPolicy === "projectOutput";
+  const verify = task?.kind === "test" && contract?.action === "verifyPreview" && contract.artifactPolicy === "evidenceOnly" && !contract.git;
+  if (!task || !contract || (!build && !verify) || task.lifecycle !== "IN_PROGRESS" || task.reconciliationRequired || contract.remoteExecution ||
       contract.reviewTask || contract.humanDirection || contract.reviewedAssets ||
       (contract.git && (contract.git.operation !== "work" || contract.git.targetRef || contract.git.historyPolicy === "rewrite"))) return;
   const ids = new Set(task.links.filter(link => link.kind === "depends_on" && link.hard && link.sourceId === task.id)
@@ -32,6 +33,8 @@ export function dependencyOutput(projectId: string, tenantId: string, workItemId
     sources.push(source);
   }
   if (sources.length <= 1) return sources[0];
+  // A verifier needs one immutable revision. Only an implementation can assemble a new tree.
+  if (verify) return;
   sources.sort((a, b) => a.workItemId < b.workItemId ? -1 : a.workItemId > b.workItemId ? 1 : 0);
   return { sources };
 }
@@ -82,8 +85,10 @@ function verifiedSource(source: WorkItemState, task: WorkItemState,
       !["COMPLETED", "FIXED", "VERIFIED"].includes(source.resolutions.at(-1)?.code ?? "") ||
       !routineDelivery(source, manualReviewIds) || previous?.action !== "work" || previous.remoteExecution ||
       (previous.git && (previous.git.operation !== "work" || previous.git.targetRef || previous.git.historyPolicy === "rewrite")) ||
-      previous.git?.repositoryId !== contract.git?.repositoryId ||
-      previous.git?.repositoryGeneration !== contract.git?.repositoryGeneration ||
+      // The local verifyPreview test has no checkout. It can read only the complete
+      // sealed Output. Implementations still need matching repository generations.
+      (contract.action !== "verifyPreview" && (previous.git?.repositoryId !== contract.git?.repositoryId ||
+        previous.git?.repositoryGeneration !== contract.git?.repositoryGeneration)) ||
       source.evidence.some(entry => entry.quarantined) || source.invalidations.length ||
       source.checks.some(check => check.required && check.state !== "PASSED" && check.state !== "WAIVED")) return;
   const submission = source.submissions.at(-1);

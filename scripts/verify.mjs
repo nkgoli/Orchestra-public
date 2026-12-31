@@ -28,7 +28,7 @@ const steps = [
   { name: "schema compatibility", command: [npm, "run", "-s", "check:schema-compat"] },
   { name: "harness evaluation", command: ["node", "--test",
     "scripts/test/harness-evaluation.test.mjs", "scripts/test/harness-features.test.mjs",
-    "scripts/test/harness-regression.test.mjs", "scripts/test/harness-repairs.test.mjs",
+    "scripts/test/harness-regression.test.mjs", "scripts/test/harness-repairs.test.mjs", "scripts/test/harness-series.test.mjs",
     "scripts/test/provider-capability-probe.test.mjs"] },
   { name: "continuity metrics", command: ["node", "--test", "scripts/test/continuity-metrics.test.mjs"] },
   { name: "ACP adapter conformance", command: [npm, "run", "-s", "test:acp-adapters"] },

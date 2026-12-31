@@ -17,4 +17,4 @@ jobs:
         run: >-
           node --test scripts/test/harness-evaluation.test.mjs
           scripts/test/harness-features.test.mjs scripts/test/harness-repairs.test.mjs
-          scripts/test/harness-regression.test.mjs
+          scripts/test/harness-regression.test.mjs scripts/test/harness-series.test.mjs

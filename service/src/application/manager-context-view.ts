@@ -365,6 +365,12 @@ export function managerContextOverview(source: ManagerProjectContext, identity: 
     ...(source.sceneBrief && { sceneBrief: true }),
     ...(source.journeyMode === undefined ? {} : { journeyMode: source.journeyMode }),
     ...(coordinator ? {} : { coordination: MANAGER_HUMAN_SESSION_OVERVIEW_NOTE }),
+    // Keep an explicit zero only when both source collections were read. The
+    // absence of a section in a shortened overview never establishes emptiness.
+    ...(coordinator && source.journeyMode === "oneShot" && !source.projectPlan &&
+      source.projectDiagrams?.length === 0 && source.projectDesigns?.length === 0 &&
+      !source.truncated && !source.jira.truncated && items.length === 0
+      ? { initialInventory: { tasks: 0, diagrams: 0, designs: 0, planVersion: 0 } } : {}),
     team: { agentId: identity.manager.id, total: agents.length, omitted: Math.max(0, agents.length - profileLimit), subagentProfiles: agents.slice(0, profileLimit) },
     // ADR-344: the human's checks run on every result with changes; with holdMerge a failure keeps it from merging.
     ...(source.projectChecks === undefined ? {} : { projectChecks: { names: source.projectChecks.names, holdMerge: source.projectChecks.holdMerge } }),

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../../dist/domain/task-work-report.js";
 import { observeHandoffInputs, briefLinkedTaskHandoff, linkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
 import { observeSourceKnowledge } from "../../../../dist/infrastructure/runtime/task-source-knowledge.js";
+import { ProjectSourceInventory } from "../../../../dist/infrastructure/runtime/project-source-inventory.js";
 import { captureSelectedWorkspaceEvidence } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import {
   compileConsultantProjectBaseline,
@@ -788,6 +789,65 @@ export async function verifyContract() {
     }
     current.version++;
     assert.equal(baseline(plan).acceptedPlanContext, undefined);
+  });
+
+  await assertContractCase("MEM-101: a later Task searches the persistent project inventory but receives only its own verified source", async () => {
+    const { task } = taskInstructionFixture();
+    const root = await mkdtemp(join(tmpdir(), "orchestra-source-index-"));
+    try {
+      const paths = [...Array.from({ length: 6 }, (_, i) => "feature" + i + ".ts"), "view.ts", "z.ts"];
+      const view = 'import { redeemVoucher } from "./z.js";\nexport function submit() {}';
+      const logic = "export function oldName() {}\nexport function filter() {}\nexport function redeemVoucher() {}\n// FIXME: OMIT_THIS_COMMENT";
+      const bodies = [...paths.slice(0, 6).map(() => "export function unrelated() {}"), view, logic];
+      for (const [i, file] of paths.entries()) await writeFile(join(root, file), bodies[i]);
+      const directory = join(root, "private-state");
+      const storage = () => new ProjectSourceInventory(directory, task.scope.tenantId, task.scope.projectId);
+      const limits = adjustableLimits(() => ({ memoryBriefRecords: 2, memoryBriefKib: 1, repositoryCandidates: 4 }));
+      const first = await observeSourceKnowledge(task, root, paths, undefined, limits, storage());
+      assert.equal(first.observedFiles, paths.length);
+      assert.equal(first.eligibleFiles, paths.length);
+      assert.deepEqual(first.modules.map(row => row.path), ["feature0.ts", "feature1.ts"]);
+      const read = (store = storage()) => store.load(new Set(paths), 4, new AbortController().signal);
+      const saved = await read();
+      assert.equal(saved.modules.size, paths.length);
+      assert.deepEqual(saved.modules.get("view.ts").imports, [{ line: 1, target: "z.ts" }]);
+      assert.equal(saved.modules.get("z.ts").limitations[0].afterSymbol, "redeemVoucher");
+      assert.doesNotMatch(JSON.stringify([...saved.modules.values()]), /OMIT_THIS_COMMENT|export function/u);
+      assert.equal((await read(new ProjectSourceInventory(directory, "another-tenant", task.scope.projectId))).modules.size, 0);
+      assert.equal((await read(new ProjectSourceInventory(directory, task.scope.tenantId, "other"))).modules.size, 0);
+      const next = { ...task, workItemId: "another-task", outcomeRef: "Redeem a voucher" };
+      // Simulate just enough remaining repository bytes for the two relevant files.
+      // Without the saved ranking, unrelated files consume the allowance first.
+      const limited = { value: key => key === "repositoryMegabytes"
+        ? Buffer.byteLength(view + logic) / (1024 * 1024) : limits.value(key) };
+      const brief = await observeSourceKnowledge(next, root, paths, undefined, limited, storage());
+      assert.deepEqual(brief.modules.map(row => row.path), ["z.ts", "view.ts"]);
+      assert.equal(brief.observedFiles, 2);
+      assert.equal(brief.modules[0].featureSymbols[0].name, "redeemVoucher");
+      assert.deepEqual(brief.modules[1].imports, [{ line: 1, target: "z.ts" }]);
+      assert.ok(Buffer.byteLength(JSON.stringify(brief)) <= 1024);
+      assert.equal((await read()).next, "feature0.ts");
+      await writeFile(join(root, "z.ts"), "export function validateReceipt() {}");
+      await rm(join(root, "feature2.ts"));
+      const changed = await observeSourceKnowledge({ ...next, outcomeRef: "Validate receipt" }, root, paths, undefined, limits, storage());
+      assert.equal(changed.modules[0].featureSymbols[0].name, "validateReceipt");
+      assert.doesNotMatch(JSON.stringify(changed), /redeemVoucher|FIXME/u);
+      assert.equal((await read()).modules.has("feature2.ts"), false);
+      await storage().save([{ ...saved.modules.get("z.ts"), featureSymbols: [{ name: "forged", line: 1 }] }]);
+      const verified = await observeSourceKnowledge(next, root, ["z.ts"], undefined, limits, storage());
+      assert.equal(verified.modules[0].featureSymbols[0].name, "validateReceipt");
+      assert.deepEqual([...(await read()).modules.keys()], ["z.ts"], "a narrower assignment retires inaccessible paths");
+      const stored = join(directory, ".source-inventory-output.json");
+      await writeFile(stored, "{bad JSON");
+      assert.deepEqual(await observeSourceKnowledge(next, root, ["z.ts"], undefined, limits, storage()), verified);
+      assert.equal(await observeSourceKnowledge(next, root, [], undefined, limits, storage(), () => false), undefined);
+      assert.equal((await read()).modules.size, 1, "a retired lease cannot replace the inventory");
+      await link(join(root, "z.ts"), join(root, "private.ts"));
+      await observeSourceKnowledge(next, root, ["view.ts", "z.ts"], undefined, limits, storage());
+      assert.equal((await read()).modules.get("view.ts").imports, undefined, "no saved edges to refused files");
+      assert.equal(await observeSourceKnowledge(next, root, ["z.ts"], undefined, limits, storage()), undefined);
+      assert.equal((await read()).modules.size, 0, "a hard-linked file loses even its saved hints");
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   await assertContractCase("MEM-101: source hints stay bounded and never treat examples, untrusted links or generated files as feature code", async () => {

@@ -181,3 +181,32 @@ test("CLI reads individual reports or arrays and returns only safe diagnostics a
   assert.equal(JSON.parse(invalid.stderr).status, "invalid");
   assert.equal(invalid.stderr.includes(marker) || invalid.stderr.includes(directory), false);
 });
+
+test("token and identical read savings require complete verified cohorts, and live repair drops count", async () => {
+  const measured = (rows, totalTokens, repeated, corrected) => rows.map(row => ({ ...row,
+    efficiency: { usage: { totalTokens }, reads: { repeated, observed: 8 } },
+    repairs: { status: "measured", attempts: 1, corrected, failed: 1 - corrected, intervened: 0, unknown: 0 } }));
+  const before = measured(baseline, 100, 4, 1);
+  const after = measured(await candidates(), 70, 2, 0);
+  const compare = () => compareHarnessRuns(before, after).comparisons[0];
+  assert.equal(compare().status, "regression");
+  assert.equal(compare().repairs.status, "regression");
+  assert.equal(compare().efficiency.totalTokens.savingsPercent, 30);
+  assert.equal(compare().efficiency.repeatedReads.savingsPercent, 50);
+  delete after[0].efficiency;
+  assert.equal(compare().efficiency.totalTokens.savingsPercent, null);
+  assert.equal(compare().efficiency.repeatedReads.savingsPercent, null);
+});
+
+test("foreground comparisons require complete matching profiles on both sides", async () => {
+  const profile = (rows, foregroundMs) => rows.map(r => ({ ...r, turns: 2, toolActivity: {
+    profiledTurns: 2, partial: false, toolOpenMs: r.timing.toolWaitMs, foregroundMs,
+    backgroundMs: r.timing.toolWaitMs - foregroundMs, unresolvedMs: 0 } }));
+  const before = profile(baseline, 6000), after = profile(await candidates(), 4500);
+  const savings = () => compareHarnessRuns(before, after).comparisons[0].efficiency.foregroundMs.savingsPercent;
+  assert.equal(savings(), 25);
+  after[0].toolActivity.partial = true;
+  assert.equal(savings(), null);
+  delete after[0].toolActivity;
+  assert.equal(savings(), null);
+});

@@ -277,6 +277,16 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       const loadExecution = vi.fn().mockResolvedValueOnce({ projectId: "p", taskId: task.id, observedMs: 6000, partial: false,
         turns: { count: 1, modelMs: 2000, toolWaitMs: 3000, permissionWaitMs: 1000, quietMs: 0 },
         helpers: [{ profileId: "owner", mode: "implement", outcome: "succeeded", durationMs: 2000 }] })
+        .mockResolvedValueOnce({ projectId: "p", taskId: task.id, observedMs: 6000, preparationMs: 1500,
+          agentMs: 6400, overlapMs: 1900, partial: false, helpers: [],
+          turns: { count: 2, modelMs: 500, toolWaitMs: 3000, permissionWaitMs: 1000, quietMs: 0,
+            toolActivity: { profiledTurns: 1, trackedCalls: 5, toolOpenMs: 2000,
+              foregroundMs: 250, backgroundMs: 1250, unresolvedMs: 500, parallelMs: 800,
+              unfinished: 1, oldestOpenMs: 500, peakTools: 3, backgroundCalls: 2,
+              groups: [
+                { name: "orchestra", calls: 1, activeMs: 500, longestMs: 500, failed: 0, unfinished: 1, backgroundCalls: 1 },
+                { name: "browser", calls: 3, activeMs: 2300, longestMs: 1150, failed: 1, unfinished: 0, backgroundCalls: 1 },
+              ] } } })
         .mockResolvedValueOnce({ projectId: "p", taskId: task.id, helpers: [], partial: true });
       const results: WorkResultContext = {
         agents: [{ id: "owner", name: "Mia" }, { id: "helper", name: "Sam" }],
@@ -314,7 +324,34 @@ it("UI-157/NFR-MNT-001: delivered-files-card scenario", async () => {
       expect(breakdown()).not.toContain("Sam");
       expect(breakdown()).toContain("Waiting for permission1 s");
       expect(breakdown()).toContain("Workspace preparationUnmeasured");
-      await act(async () => { container.querySelector<HTMLButtonElement>(".task-execution__body button")!.click(); });
+      expect(breakdown()).toContain("Tools open3 s");
+      expect(breakdown()).toContain("The wait for tools is unknown");
+      expect(breakdown()).not.toContain("Estimated foreground wait");
+      expect(breakdown()).not.toContain("Cumulative agent time");
+      expect(breakdown()).toContain("Check pending approvals");
+      const refreshTiming = async () => {
+        await act(async () => { container.querySelector<HTMLButtonElement>(".task-execution__body button")!.click(); });
+      };
+      await refreshTiming();
+      expect(breakdown()).toContain("Cumulative agent time6.4 s");
+      expect(breakdown()).toContain("Agent overlap1.9 s");
+      expect(breakdown()).toContain("Elapsed agent time4.5 s");
+      expect(breakdown()).toContain("Detailed timing covers 1 of 2 owner turns · 2 s");
+      expect(breakdown()).toContain("Estimated foreground wait250 ms");
+      expect(breakdown()).toContain("Background only1.25 s");
+      expect(breakdown()).toContain("Unresolved500 ms");
+      expect(breakdown()).toContain("800 ms with multiple tools open · up to 3 at once");
+      expect(breakdown()).toContain("No finish recorded for 1 call");
+      expect(breakdown()).toContain("Check pending approvals");
+      expect(breakdown()).not.toContain("timed out");
+      expect(container.querySelectorAll(".tool-timing__bar i")).toHaveLength(3);
+      const groups = container.querySelectorAll(".tool-timing li");
+      expect(groups[0]?.textContent).toContain("Browser · 3 calls");
+      expect(groups[0]?.textContent).toContain("2.3 s total");
+      expect(groups[0]?.textContent).toContain("Longest 1.15 s · 1 background · 1 failed");
+      expect(groups[1]?.textContent).toContain("1 background · 1 without a recorded finish");
+      expect(breakdown()).toContain("4 of 5 calls");
+      await refreshTiming();
       expect(breakdown()).toContain("No timing recorded");
       expect(breakdown()).not.toContain("0 ms");
       await press("Hide timing and helpers");

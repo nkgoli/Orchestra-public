@@ -99,6 +99,7 @@ import { boundGitWorktree } from "./bound-git-worktree.js";
 import { WorkspaceSnapshotEvidenceBoundError } from "./workspace-snapshot-evidence.js";
 import { observeHandoffInputs } from "./linked-task-handoff.js";
 import { observeSourceKnowledge } from "./task-source-knowledge.js";
+import { ProjectSourceInventory } from "./project-source-inventory.js";
 import {
   hardenedGitArguments,
   hardenedGitEnvironment,
@@ -281,10 +282,12 @@ export class LocalCodingAgentWorkspacePool {
         if (path) paths.push(path);
       }
     }
-    if (!paths.length) return undefined;
     const output = git ? undefined : lease.outputRevisionPath ??
       (lease.outputBinding === "staging" ? this.#stagingPath(lease.assignment.attemptId) : undefined);
-    return observeSourceKnowledge(task, lease.path, paths, output, limits);
+    const inventory = new ProjectSourceInventory(this.#options.executionRoot, task.scope.tenantId, lease.projectId, git);
+    const current = () => this.load(lease.workItemId, lease.assignment) === lease;
+    const result = await observeSourceKnowledge(task, lease.path, paths, output, limits, inventory, current);
+    return current() ? result : undefined;
   }
 
   /** Bind generated scratch to the existing physical group; Git activation/hydration already completed before this call. */
@@ -454,8 +457,19 @@ export class LocalCodingAgentWorkspacePool {
     const currentRevision = () => timing.step("readOutputRevision", async () => {
       if (input.action === "publishPreview") return this.#previewOutputRevision(input.projectId);
       const selected = await this.#currentOutputRevision();
-      if (selected || predecessor || input.action !== "work" || input.workKind !== "implementation" ||
-          input.artifactPolicy !== "projectOutput" || input.reviewSubject || git?.targetRef ||
+      if (selected || predecessor || input.reviewSubject) return selected;
+      if (input.action === "verifyPreview" && input.workKind === "test" && input.artifactPolicy === "evidenceOnly" && !git) {
+        // Only the exact authorized dependency can supply a private read-only baseline.
+        // The publisher's saved input and unrelated submissions are not selection authority.
+        const source = await this.#options.dependencyOutput?.(input.workItemId);
+        if (!source || "sources" in source) return null;
+        const output = requireProjectOutputRevision(await this.#reviewOutputRevision(["artifact:project-output-revision:" + source.revision]));
+        requirePreviewDependency(source, output.revision, output.captured!);
+        inheritedOutput = dependencyBinding(source);
+        return output;
+      }
+      if (input.action !== "work" || input.workKind !== "implementation" ||
+          input.artifactPolicy !== "projectOutput" || git?.targetRef ||
           git?.historyPolicy === "rewrite") return selected;
       const source = await this.#options.dependencyOutput?.(input.workItemId);
       if (!source) return null;
@@ -894,7 +908,9 @@ export class LocalCodingAgentWorkspacePool {
 
   /** Prepare a reserved Git lease only after the preceding writer has stopped. */
   async prepareExecution(lease: LocalWorkspaceLease, quiesce: (attemptId: string) => Promise<void>, validate?: () => Promise<void>): Promise<void> {
-    await this.#validateDependency(lease);
+    if (lease.outputBinding === "revision" && lease.inheritedOutput) {
+      await this.requireSealedOutput(lease.assignment.attemptId, "verifyPreview");
+    } else await this.#validateDependency(lease);
     const predecessor = lease.retryPredecessor;
     if (predecessor && !lease.retryPrepared && predecessor.assignment.attemptId !== lease.assignment.attemptId) {
       await validate?.();
@@ -1196,14 +1212,23 @@ export class LocalCodingAgentWorkspacePool {
     return stagedFiles.length === 0 ? null : await this.sealOutput(attemptId);
   }
 
-  /** Require a known revision, verify its contents and recheck the workspace binding for non-Git attempts. */
-  async requireSealedOutput(attemptId: string): Promise<ProjectOutputRevision> {
+  /** Check the seal and workspace binding. A live verifier must also retain its dependency grant
+   * at entry and submission. Post-submission capture can only check the already pinned bytes. */
+  async requireSealedOutput(attemptId: string, action?: "verifyPreview"): Promise<ProjectOutputRevision> {
     const lease = this.#leasesByAttempt.get(attemptId);
     if (lease === undefined) throw new Error("PROJECT_OUTPUT_ATTEMPT_MISSING");
     const current = requireProjectOutputRevision(lease.outputRevisionPath === undefined
       ? null : { revision: lease.outputRevision!, path: lease.outputRevisionPath });
     if (lease.gitAttempt === undefined) await requireProjectOutputBinding(join(lease.path, "output"), current.path);
-    await this.#verifiedOutputFiles(current);
+    const files = await this.#verifiedOutputFiles(current);
+    if (action === "verifyPreview" && lease.outputBinding === "revision" && lease.inheritedOutput) {
+      const source = await this.#validateDependency(lease);
+      const selected = await this.#currentOutputRevision();
+      if (!source || "sources" in source || (selected && selected.revision !== current.revision)) {
+        throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+      }
+      requirePreviewDependency(source, current.revision, files);
+    }
     return current;
   }
 
@@ -3387,6 +3412,15 @@ function runProcess(
 /** Convert a nonzero or missing process exit code into the caller’s stable operation failure. */
 function requireSuccess(result: ProcessResult, code: string): void {
   if (result.code !== 0) throw new Error(code);
+}
+
+/** Read-only binding exposes the entire sealed directory, so every file must be authorized. */
+function requirePreviewDependency(source: DependencyOutputSource, revision: string, files: readonly CapturedWorkspaceFile[]): void {
+  const expected = new Map(source.files.map(file => [file.path, file.digest]));
+  if (revision !== source.revision || !expected.size || expected.size !== source.files.length ||
+      expected.size !== files.length || files.some(file => expected.get(file.path) !== sha256(file.bytes))) {
+    throw new Error("PROJECT_OUTPUT_DEPENDENCY_CHANGED");
+  }
 }
 
 /** Keep single-source leases compatible. Bind every member of a combined tree, including its exact file selection. */

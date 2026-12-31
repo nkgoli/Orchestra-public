@@ -215,3 +215,18 @@ test("ADR-262: identical repeated Orchestra MCP reads stop like built-in reads; 
     assert.equal(lookalike.observe({ ...call, status: "completed" }), false, "a name that merely ends in a read tool's letters does not count");
   }
 });
+
+test("read metrics count only matching completed input/output pairs and keep all digests private", () => {
+  const guard = new RepeatedToolGuard();
+  const run = (id, file, output) => {
+    const event = { type: "tool_call", toolCallId: id, kind: "read", toolName: "read", rawInput: { file } };
+    guard.observe({ ...event, status: "pending" });
+    guard.observe({ ...event, status: "completed", rawOutput: output });
+  };
+  run("1", "a", "before");
+  run("2", "b", "other");
+  run("3", "a", "before");
+  run("4", "a", "changed");
+  run("5", "a", undefined);
+  assert.deepEqual(guard.readCounts, { observedReads: 4, repeatedReads: 1 });
+});

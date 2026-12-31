@@ -187,7 +187,14 @@ export async function verifyContract() {
     now += 1000;
     const turn = { ...base, code: "ACP_TURN_TIMING", durationMs: 1000,
       counters: { outputMs: 300, reasoningMs: 100, quietMs: 400, providerWaitMs: 200, toolWaitMs: 150, permissionWaitMs: 50, extraCount: 1 } };
+    turn.runtimeTurnId = "private-turn";
     await diagnostics.record(turn);
+    const profile = { toolOpenMs: 150, foregroundMs: 100, backgroundMs: 30, unresolvedMs: 20, parallelMs: 0,
+      unfinished: 1, oldestOpenMs: 25, peakTools: 1, backgroundCalls: 1, trackedCalls: 1 };
+    const group = { calls: 1, activeMs: 150, longestMs: 150, failed: 0, unfinished: 1, backgroundCalls: 1 };
+    await diagnostics.record({ ...turn, code: "ACP_TOOL_TIMING", stage: "toolTiming", counters: { ...profile, extraCount: 33 } });
+    await diagnostics.record({ ...turn, code: "ACP_TOOL_GROUP", stage: "files", counters: { ...group, extraCount: 44 } });
+    await diagnostics.record({ ...turn, code: "ACP_TOOL_GROUP", stage: "untrustedGroup", counters: group });
     assert.equal((await read(diagnostics.taskTiming)).turns.count, 1, "one diagnostic in both stores counts once");
     await diagnostics.record({ ...base, code: "TASK_HELPER_TURN", stage: "investigate", runId: "h-1",
       operationId: "worker", durationMs: 600 });
@@ -196,12 +203,13 @@ export async function verifyContract() {
     await diagnostics.record({ severity: "info", code: "ACP_TURN_TIMING", durationMs: 1, operationId: "unscoped" });
     for (let n = 0; n < 12; n++) await diagnostics.record({ severity: "info", code: "HTTP_REQUEST_COMPLETED" });
     assert.equal((await read()).turns, undefined, "the raw logs have rotated");
-    const expected = { projectId: "project", taskId: "task", observedMs: 1300, preparationMs: 300, partial: false,
-      turns: { count: 1, modelMs: 400, outputMs: 300, reasoningMs: 100, providerWaitMs: 200, measuredProviderTurns: 1, toolWaitMs: 150, quietMs: 400, permissionWaitMs: 50 },
+    const expected = { projectId: "project", taskId: "task", observedMs: 1300, preparationMs: 300, agentMs: 1600, overlapMs: 600, partial: false,
+      turns: { count: 1, modelMs: 400, outputMs: 300, reasoningMs: 100, providerWaitMs: 200, measuredProviderTurns: 1, toolWaitMs: 150, quietMs: 400, permissionWaitMs: 50,
+        toolActivity: { ...profile, profiledTurns: 1, groups: [{ name: "files", ...group }] } },
       helpers: [{ profileId: "worker", mode: "investigate", outcome: "succeeded", durationMs: 600 }] };
     assert.deepEqual(await read(diagnostics.taskTiming), expected);
     const stored = await readFile(join(logDirectory, "task-timing", "sidecar.jsonl"), "utf8");
-    assert.doesNotMatch(stored, /private-attempt|private-trace|extraCount|HTTP_REQUEST_COMPLETED|unscoped/u);
+    assert.doesNotMatch(stored, /private-attempt|private-trace|extraCount|HTTP_REQUEST_COMPLETED|unscoped|untrustedGroup/u);
     const restarted = new FileOperationalDiagnostics({ dataRoot: root, component: "sidecar", clock, retention });
     assert.deepEqual(await read(restarted.taskTiming), expected);
     assert.equal((await restarted.taskTiming.query({ projectId: "project" })).status, "unavailable");
@@ -249,7 +257,19 @@ export async function verifyContract() {
     await writeFile(join(logDirectory, "task-timing"), "fixture");
     await diagnostics.record({ severity: "info", outcome: "succeeded", projectId: "p", workItemId: "t",
       code: "TASK_WORKSPACE_PREPARATION_STAGE", durationMs: 12 });
+    const base = { severity: "info", outcome: "succeeded", projectId: "p", workItemId: "t",
+      runtimeTurnId: "turn-from-raw-log", durationMs: 12 };
+    await diagnostics.record({ ...base, code: "ACP_TURN_TIMING", stage: "turnTiming",
+      counters: { outputMs: 2, reasoningMs: 0, quietMs: 2, permissionWaitMs: 0, toolWaitMs: 8, tools: 1 } });
+    await diagnostics.record({ ...base, code: "ACP_TOOL_TIMING", stage: "toolTiming",
+      counters: { toolOpenMs: 8, foregroundMs: 8, backgroundMs: 0, unresolvedMs: 0, parallelMs: 0, unfinished: 0,
+        oldestOpenMs: 0, peakTools: 1, backgroundCalls: 0, trackedCalls: 1 } });
+    await diagnostics.record({ ...base, code: "ACP_TOOL_GROUP", stage: "build",
+      counters: { calls: 1, activeMs: 8, longestMs: 8, failed: 0, unfinished: 0, backgroundCalls: 0 } });
     const result = await readTaskExecution(new DiagnosticTraceReader({ logDirectory }), "p", "t", diagnostics.taskTiming);
+    assert.equal(result.turns.toolActivity.groups[0].name, "build", "raw records alone must still include the profile");
+    assert.equal(result.agentMs, 12);
+    assert.equal(result.overlapMs, 0, "workspace preparation isn't agent overlap");
     assert.equal(result.observedMs, 12);
     assert.equal(result.partial, true);
     assert.equal(diagnostics.droppedRecords(), 0);

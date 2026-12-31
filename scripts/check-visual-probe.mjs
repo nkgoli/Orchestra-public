@@ -59,6 +59,26 @@ try {
   assert.deepEqual((await probe({ motion: "button" })).issues, []);
   await page.addStyleTag({ content: "button{animation:none}" });
   assert.deepEqual((await probe({ selectors, baseline })).issues, []);
+  // The same moving decoration can appear beside a frozen sprite inside one canvas.
+  // Animate one half and vary the background of the other without moving its subject.
+  await page.evaluate(() => {
+    const ctx = document.querySelector("canvas").getContext("2d");
+    let step = 0;
+    window.testTimer = setInterval(() => {
+      step++;
+      ctx.fillStyle = "rgb(" + ((step * 20) % 255) + ",60,40)";
+      ctx.fillRect(0, 0, 150, 80);
+      ctx.fillStyle = "white";
+      ctx.fillRect(20, 30, 12, 12);
+      ctx.fillRect(80 + (step * 6) % 48, 30, 12, 12);
+    }, 60);
+  });
+  await page.waitForTimeout(100);
+  const observe = motionRegion => probe({ motion: "canvas", motionRegion });
+  assert.ok((await observe([0, 0, 75, 80])).issues.includes("no-motion-observed"));
+  assert.deepEqual((await observe([75, 0, 75, 80])).issues, []);
+  assert.ok((await observe([80, 0, 75, 80])).issues.includes("motion-unverified"));
+  await page.evaluate(() => clearInterval(window.testTimer));
   // The real report path must reject duplicate captures, then accept the narrow viewport after repair.
   const folder = await mkdtemp(join(tmpdir(), "orchestra-visual-probe-"));
   try {
@@ -107,6 +127,26 @@ try {
     const gaps = await frozen();
     assert.match(gaps, /visual-interaction showed no visible change/u);
     assert.match(gaps, /visual-motion showed no visible change/u);
+    // Even inside the cited box, a speck is too little evidence and a light
+    // change behind the stationary subject cannot establish movement.
+    await page.evaluate(() => {
+      const speck = document.createElement("i");
+      speck.style.cssText = "position:absolute;top:90px;left:70px;width:2px;height:2px;background:black";
+      document.body.append(speck);
+    });
+    await sample();
+    const noise = await (await pairedReview())();
+    assert.match(noise, /visual-interaction showed no visible change/u);
+    assert.match(noise, /visual-motion showed no visible change/u);
+    await page.evaluate(() => {
+      document.querySelector("i").remove();
+      document.body.style.background = "#bcc";
+    });
+    await sample();
+    const flash = await (await pairedReview())();
+    assert.match(flash, /visual-motion showed no visible change/u);
+    assert.doesNotMatch(flash, /visual-interaction showed no visible change/u);
+    await page.evaluate(() => document.body.style.background = "");
     await page.locator("button").click();
     await sample();
     assert.match(await frozen(), /could not compare/u, "a substituted PNG must not pass old evidence");
@@ -115,7 +155,7 @@ try {
     await rm(folder, { recursive: true, force: true });
   }
   // Independent Chromium replay must observe a real control, not a running clock or passive scene.
-  const replay = (html, widths = [1040]) => playtest(browser, { widths, entry: "index.html",
+  const replay = (html, widths = [1040], fixture = browser) => playtest(fixture, { widths, entry: "index.html",
     files: [["index.html", Buffer.from("<!doctype html>" + html).toString("base64")]] });
   const working = await replay(`<style>button{width:220px;height:64px;font-size:24px}</style>
     <button onclick="this.innerText='Lights on';this.style.background='gold'">Turn on the lights</button>`, [1040, 390]);
@@ -126,6 +166,47 @@ try {
   assert.equal(board.status, "state");
   const [delayed] = await replay(`<button onclick="setTimeout(()=>{this.innerText='Goal reached';this.style.background='gold'},1000)">Walk</button>`);
   assert.equal(delayed.status, "state");
+  const [idleUpdate] = await replay(`<button>Open</button><h1>Loading</h1>
+    <script>setTimeout(() => document.querySelector("h1").innerText = "Ready to use", 1450)</script>`);
+  assert.equal(idleUpdate.status, "unconfirmed", "a delayed load is independent of the click");
+  const [unrelated] = await replay(`<style>button{width:160px;height:50px;outline:none}</style>
+    <button aria-pressed="false" onclick="this.setAttribute('aria-pressed', 'true');
+      document.querySelector('aside').style.background = 'green'">Start</button>
+    <aside style="margin-top:90px;background:red;width:120px;height:120px"></aside>`);
+  assert.equal(unrelated.status, "unconfirmed", "unrelated pixels cannot verify an invisible state change");
+  const covered = await replay(`<button style="position:relative">Start</button>
+    <div style="position:absolute;inset:0;background:white;width:65px"></div>
+    <button style="margin-left:130px" onclick="this.innerText='More information'">Help</button>`, [1040, 390]);
+  assert.deepEqual(covered.map(row => row.status), ["covered", "covered"],
+    "a working secondary control cannot substitute for a blocked primary");
+  const moving = await replay(`<style>@keyframes slide{to{transform:translateX(180px)}}
+    button{animation:slide 1s infinite linear}</style><button>Start</button>`);
+  assert.equal(moving[0].status, "unconfirmed", "a timeout while positioning a moving target is not an obstruction");
+  const [transient] = await replay(`<button>Start</button><div style="position:fixed;inset:0"></div>
+    <script>setInterval(() => { const e = document.querySelector("div"); e.replaceWith(e.cloneNode()); }, 30)</script>`, [390]);
+  assert.equal(transient.status, "unconfirmed", "different intercepting elements cannot prove one stable obstruction");
+  // Only the untouched comparison page is blocked. The primary control remains accessible.
+  let opened = 0;
+  const comparisonOnly = {
+    newPage: options => browser.newPage(options),
+    async newContext(options) {
+      const context = await browser.newContext(options);
+      if (++opened === 2) await context.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+        const overlay = document.createElement("div");
+        overlay.style.cssText = "position:fixed;inset:0";
+        document.body.append(overlay);
+      }));
+      return context;
+    },
+  };
+  const [unavailable] = await replay("<button>Start</button>", [1040], comparisonOnly);
+  assert.equal(unavailable.status, "unconfirmed", "a failed comparison hover cannot condemn a reachable control");
+  const sketch = script => replay(`<canvas width="300" height="200"></canvas>
+    <script>const canvas = document.querySelector("canvas");
+    const draw = () => canvas.getContext("2d").fillRect(105,55,90,90);
+    ${script}</script>`);
+  assert.equal((await sketch("setTimeout(draw, 1170)"))[0].status, "unconfirmed", "passive canvas change");
+  assert.equal((await sketch("canvas.onclick = draw"))[0].status, "pixels", "visible drawing at the click");
   const [timer] = await replay(`<button>Start</button><h1>00:01</h1><script>setTimeout(()=>document.querySelector("h1").innerText="00:02",1550)</script>`);
   assert.equal(timer.status, "unconfirmed");
   const [inert] = await replay(`<button>Start game</button><div style="width:1200px">Lorem ipsum</div>
