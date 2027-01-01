@@ -40,7 +40,7 @@ export interface HumanWaitDefaultDependencies {
   /** Content hash for request-derived idempotency keys. */
   readonly digest: (preimage: string) => string;
   readonly approveStage: (project: RegisteredProject, input: { readonly expectedVersion: number; readonly stageId: string;
-    readonly approvalId: string; readonly idempotencyKey: string; readonly byDefault: ProjectPlanDefault }) => Promise<ProjectPlanState>;
+    readonly approvalId: string; readonly idempotencyKey: string; readonly byDefault: ProjectPlanDefault; readonly inlineReplyId?: string }) => Promise<ProjectPlanState>;
   readonly acceptProposal: (project: RegisteredProject, input: { readonly expectedVersion: number; readonly proposalId: string;
     readonly idempotencyKey: string; readonly byDefault: ProjectPlanDefault }) => Promise<ProjectPlanState>;
   readonly closeTask: (project: RegisteredProject, input: { readonly expectedVersion: number; readonly taskId: string;
@@ -67,7 +67,8 @@ export interface HumanWaitDefaultTrace {
 
 export interface HumanWaitDefaults {
   /** A submission, resume or mode switch only processes immediate reviews. The timer also handles recovery. */
-  sweep(project: RegisteredProject, options?: { readonly immediateOnly: true }): Promise<number>;
+  sweep(project: RegisteredProject, options?: { readonly immediateOnly: true;
+    readonly submission?: { readonly approvalId: string; readonly replyId: string } }): Promise<number>;
 }
 
 /** A refused or failed default is tried again after this long, so a stuck request does not fill the log. */
@@ -149,6 +150,7 @@ export function createHumanWaitDefaults(dependencies: HumanWaitDefaultDependenci
           const stageId = projectPlanReviews(plan).find(({ approvalId }) => approvalId === wait.id)?.stageId ?? "";
           decide = wait.kind === "review"
             ? (current) => dependencies.approveStage(current, { expectedVersion, stageId, approvalId: wait.id, idempotencyKey,
+              ...(wait.immediate && options?.submission?.approvalId === wait.id && { inlineReplyId: options.submission.replyId }),
               byDefault: wait.immediate ? { minutes: 0, oneShot: true } : byDefault })
             : wait.kind === "proposal"
               ? (current) => dependencies.acceptProposal(current, { expectedVersion, proposalId: wait.id, idempotencyKey, byDefault })

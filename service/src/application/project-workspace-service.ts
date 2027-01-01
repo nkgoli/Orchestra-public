@@ -110,10 +110,16 @@ export type ProjectCodeOrigin = "existingFolder";
 
 /** Where the project's code came from, read from its recorded workspace binding among the events; never the folder or Git (ADR-224). */
 export function projectCodeOrigin(events: readonly CommittedDomainEvent[], projectId: string): ProjectCodeOrigin | undefined {
+  const sourceKind = projectSourceKind(events, projectId);
+  return sourceKind === "files" || sourceKind === "git" ? "existingFolder" : undefined;
+}
+
+/** The recorded origin at setup, never a statement about the current checkout or HEAD. */
+export function projectSourceKind(events: readonly CommittedDomainEvent[], projectId: string): ProjectWorkspaceSummary["sourceKind"] | undefined {
   const binding = events.find((event) => event.schema === BINDING_SCHEMA && event.aggregate.type === "project_workspace" && event.aggregate.id === projectId);
   const summary: unknown = binding?.payload["summary"];
   const sourceKind = typeof summary === "object" && summary !== null && "sourceKind" in summary ? summary.sourceKind : undefined;
-  return sourceKind === "files" || sourceKind === "git" ? "existingFolder" : undefined;
+  return sourceKind === "empty" || sourceKind === "files" || sourceKind === "git" ? sourceKind : undefined;
 }
 const CANDIDATE_SCHEMA = "orchestra.projectGit.candidateSealed.v1";
 const PUBLICATION_SCHEMA = "orchestra.projectGit.publication.v1";

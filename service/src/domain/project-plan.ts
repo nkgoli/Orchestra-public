@@ -234,6 +234,8 @@ export interface ProjectPlanTransition {
   readonly state: ProjectPlanState;
   /** What a human edit changed, told to the Agent and the conversation (ADR-311 step 3). */
   readonly change?: string;
+  /** Expected Manager reply when this One shot approval returns in the submitting turn. */
+  readonly inlineReplyId?: string;
 }
 
 /** A typed rejection returned to whoever asked; the plan is unchanged. */
@@ -809,9 +811,10 @@ export function latestProjectPlan(events: readonly Pick<CommittedDomainEvent, "s
   return latest === undefined ? undefined : structuredClone(latest);
 }
 
-/** Persists the action, the full state and a human edit's summary; the event store supplies identity and ordering. */
+/** Delivery metadata belongs to the transition only. Later plan snapshots must never inherit it. */
 export function projectPlanPayload(value: ProjectPlanTransition): JsonObject {
   return { action: value.action, state: JSON.parse(JSON.stringify(value.state)) as JsonObject,
+    ...(value.inlineReplyId === undefined ? {} : { inlineReplyId: value.inlineReplyId }),
     ...(value.change === undefined ? {} : { change: value.change }) };
 }
 

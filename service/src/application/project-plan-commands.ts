@@ -127,6 +127,8 @@ export class ProjectPlanCommandService {
     readonly decision: "approve" | "anotherRound"; readonly feedback?: string; readonly headCommit?: string;
     /** ADR-337: the human's default approves after their wait. */
     readonly byDefault?: ProjectPlanDefault;
+    /** Service-only reply receipt for the active One shot submit_stage call. */
+    readonly inlineReplyId?: string;
     readonly idempotencyKey: string;
   }): Promise<ProjectPlanCommandResult> {
     const approval = await this.#approval(authority, input.approvalId, input.stageId);
@@ -137,6 +139,7 @@ export class ProjectPlanCommandService {
       ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
       ...(input.headCommit === undefined ? {} : { headCommit: input.headCommit }),
       ...(input.byDefault === undefined ? {} : { byDefault: input.byDefault }),
+      ...(input.byDefault?.oneShot && input.inlineReplyId && { inlineReplyId: input.inlineReplyId }),
       idempotencyKey: `${input.idempotencyKey}:plan`,
     };
     if (approval.status === "PENDING") {
@@ -155,7 +158,9 @@ export class ProjectPlanCommandService {
         if (allowed === false || (immediate && !allowed)) throw new ProjectPlanError("PLAN_HUMAN_DECISION_REQUIRED");
       }
       await this.#dependencies.approvals.decide({ ...decision, idempotencyFingerprint: this.#fingerprint(decision) }, authority);
-    } else if (approval.status !== "DECIDED" || (approval.decisionIdempotencyKey !== approvalKey && approval.outcome !== wanted)) {
+    } else if (approval.status !== "DECIDED" || (approval.decisionIdempotencyKey !== approvalKey &&
+      (approval.outcome !== wanted || input.byDefault?.oneShot))) {
+      // A real click can win the race with a sweep. Even a matching outcome belongs to its original author.
       throw new ProjectPlanError("PLAN_REVIEW_NOT_PENDING");
     }
     return this.#dependencies.plans.decideStage(plan, authority);

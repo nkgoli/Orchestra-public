@@ -43,7 +43,7 @@ import { TaskCheckoutMaintenance, validateTaskCheckoutMaintenanceGuards, candida
 import { humanTaskRetryAction, humanTaskRetryCapability, parseHumanTaskRetry, taskRetryObservations, type HumanTaskRetryDecision, humanOperatorRetryAction, parseHumanOperatorRetry, type HumanOperatorRetryDecision } from "../../application/index.js";
 import { operatorAuthorityDigest } from "../../infrastructure/index.js";
 import { ResearchRunService, researchRunCards, researchRunGate, researchTaskContext, withResearchRuns } from "../../application/index.js";
-import { projectCodeOrigin } from "../../application/index.js";
+import { projectCodeOrigin, projectSourceKind } from "../../application/index.js";
 import { DEFAULT_ENGINEERING_STANDARDS, latestResearchRuns } from "../../domain/index.js";
 import { boundCockpitProjection, isClosedCockpitWork, lazyCockpitWork, type CockpitTrim } from "./cockpit-lazy-load.js";
 import { registerResearchRunRoutes } from "../../transport/index.js";
@@ -2766,7 +2766,9 @@ export async function startSidecar(
     const projectDesigns = latestProjectDesigns(events, projectId);
     // ADR-316: every artifact the Agent may see, for the overview's line, from the events already read: every report record, not
     // only the few selected for memory, and the files the human's messages gave. Nothing is scanned on the way to a turn.
-    const artifacts = projectArtifactEntries({ inputs: projectArtifactInputs(events, projectId),
+    const inputs = projectArtifactInputs(events, projectId);
+    const sourceAtSetup = projectSourceKind(events, projectId);
+    const artifacts = projectArtifactEntries({ inputs,
       memory: selectProjectMemory(events, projectId, true), diagrams: projectDiagrams, designs: projectDesigns, outputs: input.outputs });
     return {
       managerReviewWorkItemIds: team.manager === undefined ? [] : managerReviewWorkItemIds(input.reviewGroups, jira.items),
@@ -2777,7 +2779,8 @@ export async function startSidecar(
       ...(projectPlan === undefined ? {} : { projectPlan }),
       // Preserve verified empty collections so the coordinator can distinguish
       // an empty project from sections that were not read on this turn.
-      projectDiagrams, projectDesigns,
+      projectDiagrams, projectDesigns, inputCount: inputs.length,
+      ...(sourceAtSetup === undefined ? {} : { sourceAtSetup }),
       ...(artifacts.length === 0 ? {} : { projectArtifacts: projectArtifactOverview(artifacts, limits) }),
     };
   };
@@ -5955,12 +5958,21 @@ export async function startSidecar(
     actions: (project, sourceId, actions) => applyManagerJiraActions(project, sourceId, actions),
     plans: projectPlanCommands,
     readPhaseMode,
-    async afterStageSubmission(project, submitted, stageId) {
+    async afterStageSubmission(project, submitted, stageId, sourceMessageId) {
       const review = projectPlanReviews(submitted).find(candidate => candidate.stageId === stageId);
       if (!review) return undefined;
       try {
         // An ordinary submission and a replay both reconcile the original, exact review.
-        if (await readPhaseMode(project.id) === "oneShot") await queueWaitSweep(project, true);
+        // submit_stage returns the updated plan to this turn. Only that exact review can
+        // share its reply. Background sweeps and unrelated reviews still wake the Manager.
+        if (await readPhaseMode(project.id) === "oneShot") {
+          // A recovered command can outlive the submitting turn. Without a live recipient,
+          // keep the normal decision message and wake rather than waiting for restart.
+          const active = managerTurnOwner.activity(project.id, "project");
+          await queueWaitSweep(project, true, active?.sourceMessageId === sourceMessageId ? {
+            approvalId: review.approvalId, replyId: channelMessageIdForIdempotencyKey(`manager-turn:${sourceMessageId}:reply`),
+          } : undefined);
+        }
         const current = await projectPlanCommands.read(TENANT_ID, project.id);
         if (!current) return "pending";
         if (!projectPlanReviews(current).some(candidate => candidate.approvalId === review.approvalId)) return current;
@@ -9950,6 +9962,9 @@ export async function startSidecar(
   // ADR-311: each human plan decision is posted as the human's message and wakes the Agent once.
   const projectPlanDecisions = createProjectPlanDecisions({
     commands: projectPlanCommands,
+    // A hidden draft also has durable delivery through reply reconciliation.
+    committedReplyIds: async project => new Set((await readJourneyMessages(project.id))
+      .filter(message => message.authorKind === "agent").map(message => message.messageId)),
     humanAuthority: (projectId, commandId) => ({ tenantId: TENANT_ID, projectId, actor: { kind: "human", id: SUBJECT_ID },
       correlationId: `correlation:project-plan:${commandId}`, classification: ["internal"] }),
     postDecision: (project, idempotencyKey, content) => postChannelMessageWithRetry(collaboration, {
@@ -10445,11 +10460,12 @@ export async function startSidecar(
   });
   /** Serialize decisions per project. Never lose a new submission behind an older timer snapshot. */
   const humanWaitSweeps = new Map<string, Promise<void>>();
-  const queueWaitSweep = (project: RegisteredProject, immediateOnly: boolean): Promise<void> => {
+  const queueWaitSweep = (project: RegisteredProject, immediateOnly: boolean,
+    submission?: { readonly approvalId: string; readonly replyId: string }): Promise<void> => {
     const previous = humanWaitSweeps.get(project.id) ?? Promise.resolve();
     const sweep = previous.then(async () => {
       if (closing || activatedProjects.get(project.id) !== project.revision || project.team.manager === undefined) return;
-      await humanWaitDefaults.sweep(project, immediateOnly ? { immediateOnly: true } : undefined);
+      await humanWaitDefaults.sweep(project, immediateOnly ? { immediateOnly: true, ...(submission && { submission }) } : undefined);
     }).catch(async (error: unknown) => {
       await recordDiagnostic(options.diagnostics, { severity: "error", code: "HUMAN_WAIT_SWEEP_FAILED", subsystem: "collaboration",
         stage: "humanWaitDefault:sweep", projectId: project.id, outcome: "failed",

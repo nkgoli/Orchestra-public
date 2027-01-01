@@ -28,11 +28,13 @@ function sidecar({ failPosts = 0, mode = () => undefined, headCommit = async () 
   });
   const attention = new ManagerAttentionService({ events, clock, eventIds, digest });
   const messages = new Map();
+  const replyIds = new Set();
   const wakes = [];
   const attentionAuthority = sourceId => ({ tenantId: "tenant-1", projectId: "project-1", actor: { kind: "service", id: "orchestra-sidecar" },
     correlationId: `correlation:attention:${sourceId}`, classification: ["internal"] });
   const decisions = createProjectPlanDecisions({
     commands,
+    committedReplyIds: async () => replyIds,
     humanAuthority: (projectId, commandId) => ({ tenantId: "tenant-1", projectId, actor: { kind: "human", id: "human:owner" },
       correlationId: `correlation:plan:${commandId}`, classification: ["internal"] }),
     postDecision: async (_project, key, content) => {
@@ -66,7 +68,7 @@ function sidecar({ failPosts = 0, mode = () => undefined, headCommit = async () 
     answerQuestion: async () => assert.fail("no question waits here"),
     trace: event => traces.push(event),
   });
-  return { approvals, commands, decisions, defaults, messages, wakes, traces, attentionAuthority,
+  return { approvals, commands, decisions, defaults, messages, replyIds, wakes, traces, attentionAuthority,
     restoreAttention: () => new ManagerAttentionService({ events, clock, eventIds, digest }), read: () => commands.read("tenant-1", "project-1"), at: (value) => { now = minute(value); } };
 }
 
@@ -160,7 +162,71 @@ export async function verifyContract() {
     }
   });
 
-  await assertContractCase("PM-104: One shot immediately accepts a routine plan and wakes the Agent exactly once", async () => {
+  await assertContractCase("PM-104: One shot returns the exact approval in submit_stage without a second human message or turn", async () => {
+    const s = sidecar({ mode: () => "oneShot" });
+    await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });
+    await s.commands.submitStage(agent, { expectedVersion: 1, ...plans.stageSubmission(), idempotencyKey: "submit" });
+    const { approvalId } = (await s.read()).review;
+    const replyId = digest("original reply");
+    assert.equal(await s.defaults.sweep(project, { immediateOnly: true, submission: { approvalId, replyId } }), 1);
+    const plan = await s.read();
+    assert.equal(plan.stages[0].completion.byDefault, true);
+    assert.equal(plan.activeStageId, "mechanics");
+    assert.match(oneShotIdleSource({ mode: "oneShot", plan, items: [], held: false }, digest), /^one-shot-idle:/u);
+    assert.deepEqual([s.messages.size, s.wakes.length], [0, 0]);
+    // A redelivery from another turn retains the original receipt and the original decision.
+    await s.decisions.decideStage(project, { expectedVersion: 2, stageId: "phase-0", approvalId, decision: "approve",
+      byDefault: { minutes: 0, oneShot: true }, inlineReplyId: digest("retry"), idempotencyKey: s.traces.at(-1).operationId });
+    s.replyIds.add(replyId);
+    assert.equal(await s.decisions.reconcile(project), 0);
+    assert.deepEqual([s.messages.size, s.wakes.length], [0, 0]);
+    assert.deepEqual(await s.restoreAttention().pending({ tenantId: agent.tenantId, projectId: project.id }), []);
+    assert.equal((await s.read()).version, plan.version);
+  });
+
+  await assertContractCase("PM-104: a crash before the last One shot reply restores one durable delivery", async () => {
+    const s = sidecar({ mode: () => "oneShot" });
+    await s.commands.edit(agent, { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Play the game" },
+      { op: "addStage", id: "play", title: "Play", doneWhen: ["Playable"] }], idempotencyKey: "draft" });
+    for (const stageId of ["phase-0", "play"]) {
+      const plan = await s.read();
+      const criteria = plan.stages.find(stage => stage.id === stageId).doneWhen.map(criterion => ({ criterion, met: true, note: "" }));
+      await s.commands.submitStage(agent, { expectedVersion: plan.version, ...plans.stageSubmission({ stageId, criteria }),
+        idempotencyKey: "submit-" + stageId });
+      const { approvalId } = (await s.read()).review;
+      const replyId = digest(stageId);
+      assert.equal(await s.defaults.sweep(project, { immediateOnly: true, submission: { approvalId, replyId } }), 1);
+      if (stageId === "phase-0") s.replyIds.add(replyId);
+    }
+    assert.ok((await s.read()).stages.every(stage => stage.completion));
+    assert.deepEqual([s.messages.size, s.wakes.length], [0, 0]);
+    assert.equal(await s.decisions.reconcile(project), 1);
+    const pending = () => s.restoreAttention().pending({ tenantId: agent.tenantId, projectId: project.id });
+    const [delivery] = await pending();
+    assert.equal((await pending()).length, 1);
+    assert.match([...s.messages.values()][0].content, /automatically approved Phase 1/u);
+    await s.restoreAttention().consume(delivery.sourceId, s.attentionAuthority(delivery.sourceId));
+    await s.decisions.reconcile(project);
+    assert.deepEqual(await pending(), []);
+    assert.deepEqual([s.messages.size, s.wakes.length], [1, 0], "startup restores attention without running a turn itself");
+  });
+
+  await assertContractCase("PM-104: an inline sweep cannot claim a matching decision already made by the human", async () => {
+    const s = sidecar({ mode: () => "oneShot" });
+    await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });
+    await s.commands.submitStage(agent, { expectedVersion: 1, ...plans.stageSubmission(), idempotencyKey: "submit" });
+    const { approvalId } = (await s.read()).review;
+    const approval = await s.approvals.load(agent.tenantId, approvalId);
+    const click = await s.approvals.decide({ aggregateId: approvalId, expectedVersion: approval.version, decision: "approve",
+      actionHash: approval.actionHash, idempotencyKey: "human-click", idempotencyFingerprint: "human-click" },
+    { ...agent, actor: { kind: "human", id: "human:owner" } });
+    assert.equal(await s.defaults.sweep(project, { immediateOnly: true, submission: { approvalId, replyId: digest("inline") } }), 0);
+    assert.equal(await s.decisions.applyApproval(project, click.state, true), true);
+    assert.equal((await s.read()).stages[0].completion.byDefault, undefined);
+    assert.deepEqual([s.messages.size, s.wakes.length], [1, 1]);
+  });
+
+  await assertContractCase("PM-104: a background One shot review immediately accepts the plan and wakes the Agent exactly once", async () => {
     const s = sidecar({ mode: () => "oneShot" });
     await s.commands.edit(agent, { expectedVersion: 0, ops: plans.gamePlanOps(), idempotencyKey: "draft" });
     await s.commands.submitStage(agent, { expectedVersion: 1, ...plans.stageSubmission(), idempotencyKey: "submit" });
@@ -283,15 +349,17 @@ export async function verifyContract() {
     assert.equal(await s.defaults.sweep(project), 1, "the regular recovery sweep also picks up a new routine review immediately");
     await submit("art");
     await submit("backend");
-    assert.equal(await s.defaults.sweep(project, { immediateOnly: true }), 2);
+    const approvalId = (await s.read()).reviews.find(review => review.stageId === "backend").approvalId;
+    assert.equal(await s.defaults.sweep(project, { immediateOnly: true, submission: { approvalId, replyId: digest("backend") } }), 2);
     assert.equal((await s.read()).activeStageId, "release");
-    assert.equal(s.wakes.length, 3);
+    assert.equal(s.wakes.length, 2);
+    assert.match(s.wakes.at(-1).content, /Art/u, "the sibling review still wakes the Manager");
     await submit("release");
     assert.equal(await s.defaults.sweep(project, { immediateOnly: true }), 0);
     s.at(30);
     assert.equal(await s.defaults.sweep(project), 0);
     assert.equal((await s.read()).review.stageId, "release");
-    assert.equal(s.wakes.length, 3);
+    assert.equal(s.wakes.length, 2);
   });
 
   await assertContractCase("PM-104: Guided keeps an outstanding phase review open until the human acts", async () => {

@@ -158,6 +158,9 @@ export interface ManagerProjectContext {
   readonly sceneBrief?: true;
   /** The latest saved project workflow preference, independent of tool permissions and approval decisions. */
   readonly journeyMode?: NonNullable<import("../domain/index.js").ChannelMessage["journeyMode"]>;
+  /** Historical workspace origin and saved inputs from the same project snapshot. No Git or file reads. */
+  readonly sourceAtSetup?: "empty" | "files" | "git";
+  readonly inputCount?: number;
   /** Sections not loaded for this overview; their absence is not evidence of an empty project. */
   readonly deferredSections?: readonly ("requirements" | "plans" | "outputs" | "memory" | "repository")[];
   /** ADR-393: the Agent session this context is built for; the human session's overview carries the coordinator's facts, not its instructions. */

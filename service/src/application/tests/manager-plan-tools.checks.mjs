@@ -20,7 +20,7 @@ const workAuthority = { tenantId: "tenant-1", projectId: "project-1", workspaceI
   retentionPolicyId: "retention-1", actor: { kind: "agent", id: "lead" }, correlationId: "correlation-1", classification: ["internal"],
   permissions: ["workItem:write", "workItem:assign", "workItem:projectLeadClose"] };
 const authority = { tenantId: "tenant-1", projectId: "project-1", subjectId: "manager-context:1", actorId: "lead",
-  attemptId: "attempt-1", correlationId: "correlation-1", classification: ["internal"], validate: async () => {} };
+  sourceMessageId: "message-1", attemptId: "attempt-1", correlationId: "correlation-1", classification: ["internal"], validate: async () => {} };
 const turn = { sourceMessageId: "message-1", attemptId: "attempt-1", contextReceiptId: "receipt-1", contextReceiptHash: "a".repeat(64), inputAttachments: [] };
 const human = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "human", id: "human:owner" }, correlationId: "correlation:human", classification: ["internal"] };
 
@@ -377,11 +377,12 @@ export async function verifyContract() {
   await assertContractCase("One shot separates routine plan readiness from the human approval decision", async () => {
     let mode = "oneShot";
     const f = fixture({ readPhaseMode: async () => mode });
-    await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a game" },
+    const draft = await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a game" },
       { op: "addStage", id: "play", title: "Play" }] });
     const criteria = async () => (await f.call("plan_read", {})).phases[0].doneWhen;
     const original = ["You approve the plan: the goal, the phases and their tasks."];
     const ready = ["The plan covers the goal, the phases and their tasks."];
+    assert.deepEqual(draft.planning, { stageId: "phase-0", gate: "human", explicitReview: false, doneWhen: ready });
     assert.deepEqual(await criteria(), ready);
     const saved = await f.plans.read("tenant-1", "project-1");
     assert.deepEqual(saved.stages[0].doneWhen, original);
@@ -395,6 +396,30 @@ export async function verifyContract() {
     assert.deepEqual(await criteria(), custom);
   });
 
+  await assertContractCase("Only the first edit includes confirmed opening criteria and preserves explicit stops", async () => {
+    for (const mode of ["guided", "oneShot", "unavailable"]) {
+      let reads = 0;
+      const f = fixture({ readPhaseMode: async () => {
+        reads++;
+        if (mode === "unavailable") throw Error("mode unavailable");
+        return mode;
+      } });
+      const args = { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a game" },
+        { op: "setGate", stageId: "phase-0", gate: "human", approvalBasis: "userRequestedStop" }] };
+      const draft = await f.call("plan_edit", args, "initial-plan");
+      assert.equal(draft.action, "created");
+      assert.deepEqual(await f.call("plan_edit", args, "initial-plan"), draft);
+      if (mode === "unavailable") assert.equal(draft.planning, undefined);
+      else {
+        assert.equal(draft.planning.explicitReview, true);
+        assert.deepEqual(draft.planning.doneWhen, ["You approve the plan: the goal, the phases and their tasks."]);
+      }
+      const edit = await f.call("plan_edit", { expectedVersion: 1, ops: [{ op: "setGoal", goal: "Build a new game" }] });
+      assert.equal(edit.planning, undefined);
+      assert.equal(reads, 1);
+    }
+  });
+
   await assertContractCase("PM-104: One shot keeps an interactive private preview available without a phase stop", async () => {
     let modeReads = 0;
     const f = fixture({
@@ -403,10 +428,13 @@ export async function verifyContract() {
         modeReads++;
         return "oneShot";
       },
-      afterStageSubmission: async (_project, plan, stageId) => (await f.plans.decideStage(human, {
-        expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
-        decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "continue-" + stageId,
-      })).state,
+      afterStageSubmission: async (_project, plan, stageId, sourceMessageId) => {
+        assert.equal(sourceMessageId, turn.sourceMessageId, "inline delivery belongs to the live turn");
+        return (await f.plans.decideStage(human, {
+          expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
+          decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "continue-" + stageId,
+        })).state;
+      },
     });
     const preview = { op: "addStage", id: "preview", title: "Realism and private Review",
       goal: "Let me interact with the game and give feedback before approving the project.",
@@ -420,7 +448,7 @@ export async function verifyContract() {
     assert.equal(await f.plans.read("tenant-1", "project-1"), undefined, "the rejected batch does not write the goal or stage");
     const draft = await f.call("plan_edit", { expectedVersion: 0, ops: [goal, preview] });
     assert.equal(draft.action, "created");
-    assert.equal(modeReads, 1, "normal drafts and command replay require no extra mode lookup");
+    assert.equal(modeReads, 2, "one mode lookup per new request, none for command replay");
     const plan = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
     assert.equal(plan.plan.activeStageId, preview.id);
     const result = await f.call("submit_stage", { expectedVersion: plan.plan.version, ...fixtures.stageSubmission({

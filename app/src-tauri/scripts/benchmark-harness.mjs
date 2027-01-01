@@ -13,7 +13,7 @@ import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "
 import { replayAsset } from "../../../scripts/harness-features.mjs";
 import { prepareReplayStatics, readReplayStaticBody } from "../../../scripts/harness-replay-static.mjs";
 import { createRepairTracker, summarizeRepairBatch } from "../../../scripts/harness-repairs.mjs";
-import { measureEfficiency, namedScenario, providerStop } from "../../../scripts/harness-efficiency.mjs";
+import { measureEfficiency, metricRecords, namedScenario, providerStop } from "../../../scripts/harness-efficiency.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -550,9 +550,7 @@ async function observe(run) {
   // are only a safety budget and can include retries or omit Task owners.
   const usage = await api.request("/projects/" + id + "/usage-dashboard?range=all").catch(() => undefined);
   run.evidence = evidence;
-  run.metrics = { records: records.filter(r => ["ACP_TURN_TIMING", "ACP_READ_COUNTS", "ACP_TOOL_TIMING", "ACP_TOOL_GROUP", "TASK_ACTIVATION_SLOT_ACQUIRED",
-    "MANAGER_MCP_CALL_COMPLETED", "MANAGER_MCP_CALL_REJECTED", "AGENT_TOOL_CALL_FAILED", "MCP_REQUEST_FINISHED",
-    "MCP_REQUEST_FAILED", "MCP_LIVE_REQUEST_COMPLETED", "MCP_LIVE_REQUEST_FAILED"].includes(r.code)),
+  run.metrics = { records: metricRecords(records),
     taskIds: new Set(tasks.map(t => t.id)), usage: usage?.summary };
   // Committed files are available only through the authenticated workspace API.
   // Cache just the files used for the offline comparison, with a per-run bound.

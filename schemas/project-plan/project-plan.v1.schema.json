@@ -11,6 +11,7 @@
       "enum": ["created", "edited", "stageSubmitted", "stageCompleted", "stageApproved", "stageReturned", "changeProposed", "proposalAccepted", "proposalDeclined"]
     },
     "state": { "$ref": "#/$defs/ProjectPlanState" },
+    "inlineReplyId": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Expected Manager reply for a routine One shot approval returned to the submitting turn." },
     "change": { "type": "string", "minLength": 1, "maxLength": 1200, "pattern": "^[^\\u0000]*$" }
   },
   "$defs": {

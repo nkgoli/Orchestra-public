@@ -30,6 +30,32 @@ export function providerStop(manager, tasks, records, idle = false) {
   return undefined;
 }
 
+// Bound the retained trace to the records the timing and delivery reports use.
+const metricCodes = new Set(["ACP_TURN_TIMING", "ACP_READ_COUNTS", "ACP_TOOL_TIMING", "ACP_TOOL_GROUP", "TASK_ACTIVATION_SLOT_ACQUIRED",
+  "MANAGER_TURN_DISPATCHED", "MANAGER_MCP_CALL_COMPLETED", "MANAGER_MCP_CALL_REJECTED", "AGENT_TOOL_CALL_FAILED", "MCP_REQUEST_FINISHED",
+  "MCP_REQUEST_FAILED", "MCP_LIVE_REQUEST_COMPLETED", "MCP_LIVE_REQUEST_FAILED"]);
+
+/** Filter an already project-scoped trace before fixture shutdown. Preserve event order. */
+export function metricRecords(records) {
+  return records.filter(row => metricCodes.has(row.code));
+}
+
+// These are elapsed milestones from the brief, not additive CPU or provider times.
+// In particular an asset Task can start before the Manager finishes the design.
+function managerMilestones(after, start) {
+  const elapsed = row => row ? Date.parse(row.observedAt) - start : null;
+  const completed = after.filter(row => row.code === "MANAGER_MCP_CALL_COMPLETED");
+  const first = stage => elapsed(completed.find(row => row.stage === stage));
+  return {
+    dispatchMs: elapsed(after.find(row => row.code === "MANAGER_TURN_DISPATCHED")),
+    firstCallMs: elapsed(completed[0]),
+    planMs: first("plan_edit"), mapMs: first("diagram_write"),
+    designMs: elapsed(completed.find(row => ["design_write", "design_from_template", "design_screen_write"].includes(row.stage))),
+    delegationMs: first("delegate_work"),
+    turns: after.filter(row => row.code === "MANAGER_TURN_DISPATCHED").length || null,
+  };
+}
+
 /** The service clock supplies the assignment boundary. Keep the slower polling milestone for earlier cohorts. */
 export function measureEfficiency(records, start, usage, receipts = []) {
   const after = records.filter(r => Date.parse(r.observedAt) >= start);
@@ -50,6 +76,7 @@ export function measureEfficiency(records, start, usage, receipts = []) {
   const calls = after.filter(r => r.code === "MCP_REQUEST_FINISHED" && r.stage === "tools_call" && count(r.durationMs));
   const tokenKeys = ["requestCount", "totalTokens", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"];
   return {
+    manager: managerMilestones(after, start),
     start: { toSlotMs: untilSlot ?? null, toImplementationMs: build ? Date.parse(build.observedAt) - start : null,
       queueMs: count(queued) ? queued : null,
       beforeQueueMs: count(queued) && queued <= untilSlot ? untilSlot - queued : null,

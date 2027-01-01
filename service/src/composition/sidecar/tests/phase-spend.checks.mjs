@@ -12,7 +12,7 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 /** Verify the composed path from the Agent's measured turns to the dashboard and the phase review. */
 export async function verifyContract() {
   /** Exercise the real submission and projection routes with only the model and project work replaced. */
-  async function phaseFixture(t, recordedTurns) {
+  async function phaseFixture(t, recordedTurns, onOpeningTurn) {
     const root = await mkdtemp(join(tmpdir(), "orchestra-phase-spend-"));
     let context;
     let available = true, publishReadiness;
@@ -29,6 +29,10 @@ export async function verifyContract() {
           ...(recordedTurns ? { observeReadiness: () => ({ state: available ? "ready" : "starting", observedAt: "2026-10-20T12:00:00.000Z" }) } : {}),
           decide: async ({ sourceMessageId, trigger }) => {
             recordedTurns?.push({ sourceMessageId, trigger });
+            if (onOpeningTurn && recordedTurns.length === 1) {
+              await activate(sourceMessageId);
+              await onOpeningTurn(tool);
+            }
             return { kind: "conversation", reply: "Planned." };
           } },
         assign: async command => ({ agentId: command.targetAgentId, lineageId: `lineage:${command.targetAgentId}`, attemptId: `attempt:${command.workItemId}`,
@@ -48,8 +52,9 @@ export async function verifyContract() {
     const project = await context.loadProject("spend");
     const session = context.managerContextBridge.provision({ projectId: "spend", projectRevision: project.revision, agentId: "lead", workspaceRoot: root,
       runtimeKind: "codex-cli" });
-    await context.managerContextBridge.activate(session.subjectId, { sourceMessageId: "message:plan", attemptId: "manager:plan",
+    const activate = sourceMessageId => context.managerContextBridge.activate(session.subjectId, { sourceMessageId, attemptId: "manager:plan",
       contextReceiptId: "receipt:plan", contextReceiptHash: "a".repeat(64), inputAttachments: [] });
+    if (!onOpeningTurn) await activate("message:plan");
     const tool = async (name, args) => {
       const response = await fetch(new URL(`/agent/v1/manager/${name}`, context.agentBridgeEndpoint()), { method: "POST",
         headers: { authorization: `Bearer ${session.bearerToken}`, "content-type": "application/json" },
@@ -72,6 +77,28 @@ export async function verifyContract() {
     return { tool, load, plan, agentTurn, headers, base, setAvailable };
   }
 
+  await assertContractCase("PM-125: the submitting project turn receives the automatic decision directly", { timeout: 30000 }, async t => {
+    const wakes = [];
+    const plans = new FakeProjectPlanFactory();
+    const result = Promise.withResolvers();
+    const { load, headers, base } = await phaseFixture(t, wakes, async tool => {
+      try {
+        const draft = await tool("plan_edit", { expectedVersion: 0, ops: plans.gamePlanOps() });
+        result.resolve(await tool("submit_stage", { expectedVersion: draft.plan.version, ...plans.stageSubmission() }));
+      } catch (error) { result.reject(error); }
+    });
+    const state = await load();
+    const response = await fetch(`${base}/phase3/channels/${state.selectedChannelId}/messages`, { method: "POST", headers,
+      body: JSON.stringify({ projectId: "spend", expectedVersion: state.selectedChannelVersion, content: "Build a private game.",
+        journeyMode: "oneShot", journeyKind: "game", idempotencyKey: "inline-plan" }) });
+    assert.equal(response.status, 202, await response.text());
+    assert.equal((await result.promise).plan.activeStageId, "mechanics");
+    for (let i = 0; wakes.length < 2 && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(wakes.length, 2, JSON.stringify(wakes));
+    assert.match(wakes[1].sourceMessageId, /^one-shot-idle:/u, "only the idle fallback should follow the opening turn");
+  });
+
+  // A submitted command without its matching live turn still needs the normal decision wake.
   for (const hold of ["none", "pause", "unavailable"]) await assertContractCase(
     "PM-125: a quiet One shot phase gets one project wake and no invented work, hold " + hold, { timeout: 30000 }, async t => {
     const wakes = [];

@@ -1,7 +1,7 @@
 // Verifies project workspaces, candidate integration, upstream refresh, and publication.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { ProjectWorkspaceService, projectCodeOrigin } from "../../../dist/application/index.js";
+import { ProjectWorkspaceService, projectCodeOrigin, projectSourceKind } from "../../../dist/application/index.js";
 import { FakeEventStore, FakeProjectGitWorkspace, FakeProjectWorkspaceSelections } from "../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 import { ProjectGitHubPublicationService } from "../../../dist/application/project-github-publication-service.js";
@@ -1260,11 +1260,14 @@ export async function verifyContract() {
       await service.configure("project", selection?.selectionId, authority);
       const observed = git.observations.length;
       assert.equal(projectCodeOrigin(events.events, "project"), origin, `${opened ? "an opened" : "a new"} ${sourceKind} workspace`);
+      assert.equal(projectSourceKind(events.events, "project"), opened ? sourceKind : "empty");
+      assert.equal(projectSourceKind(events.events, "other"), undefined);
       assert.equal(projectCodeOrigin(events.events, "other"), undefined, "another project's binding says nothing about this one");
       assert.equal(git.observations.length, observed, "reading the origin never touches the folder or Git");
     }
     const recorded = (summary) => [{ schema: "orchestra.projectWorkspace.bound.v1", aggregate: { type: "project_workspace", id: "project" }, payload: { summary } }];
     for (const summary of [null, [], "git", { sourceKind: "empty" }, { sourceKind: "unknown" }]) {
+      assert.equal(projectSourceKind(recorded(summary), "project"), summary?.sourceKind === "empty" ? "empty" : undefined);
       assert.equal(projectCodeOrigin(recorded(summary), "project"), undefined, JSON.stringify(summary));
     }
   });

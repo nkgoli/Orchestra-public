@@ -262,6 +262,22 @@ export async function verifyContract() {
     assert.match(incomplete, /scene\.json, every recipe asset/u);
   });
 
+  await assertContractCase("PM-125: overlap owner renders with independent work only on combined browser builds", () => {
+    const brief = ["Use Blender for the model."];
+    const task = { ...assignment("Create a 3D model in Blender and build an interactive browser game with tap controls.", brief),
+      scope: { workKind: "implementation" } };
+    const guide = (row, helper = false) => creativeTaskGuidance(row, [], helper).join("\n");
+    assert.match(guide(task), /Overlap independent controls.*Keep MCP calls with the owner.*scene_status.*inspected models/u);
+    assert.match(guide(task), /visual-interaction/u);
+    assert.match(guide(task), /creative-3d/u);
+    assert.doesNotMatch(guide(task, true), /Overlap independent controls/u);
+    assert.doesNotMatch(guide({ ...task, taskTools: [{ component: "3d-creation", provider: "other" }] }), /Overlap independent controls/u);
+    assert.doesNotMatch(guide(assignment("Make a 3D model in Blender.", brief)), /Overlap independent controls/u);
+    const tracked = assignment("Build an interactive browser game with tap controls.", [], { artifactPolicy: "workspaceChanges", git: {} });
+    assert.match(guide(tracked), /Test and cite those tracked paths/u);
+    assert.doesNotMatch(guide(task), /cite those tracked paths/u);
+  });
+
   await assertContractCase("PM-125: classify the assigned browser product across its objective, acceptance and evidence fields", () => {
     const packet = (workKind, outcome, acceptance, evidence, artifactPolicy = "workspaceChanges") => ({
       ...assignment(outcome, [], { artifactPolicy, acceptanceCriteria: [acceptance], evidenceRequirements: [evidence] }),

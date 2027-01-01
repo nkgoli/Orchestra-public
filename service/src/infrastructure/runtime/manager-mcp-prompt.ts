@@ -152,13 +152,19 @@ function openingWork(current: Record<string, unknown>): string {
     "subagentProfiles" in team && Array.isArray(team.subagentProfiles) &&
     "total" in team && team.total === team.subagentProfiles.length &&
     team.subagentProfiles.every(profile => profile && typeof profile === "object" && (profile.role === undefined || profile.role === "reviewer"));
+  const inventory = current.initialInventory;
+  const newWorkspace = inventory && typeof inventory === "object" && "sourceAtSetup" in inventory &&
+    inventory.sourceAtSetup === "empty" && "inputCount" in inventory && inventory.inputCount === 0;
   return (complete
-    ? "For a small single flow, save its finished design directly with design_write. Show the key states in one responsive design. Keep the build, tests and handoff together in one Task. "
+    ? "For a small single flow, save its finished design directly with design_write. Share CSS across states. For a custom look omit theme. Keep the build, tests and handoff in one Task. "
     : "Honor assigned roles. A designated Designer owns the design. Check omitted roles before assigning work. ") +
-    "For independent design deliverables, start the longest authorized work on active phase-0 while preparing the map and remaining designs. " +
-    "For example, when separate local models are needed and their look is clear, delegate projectOutput asset design now alongside screen design. " +
+    (complete && newWorkspace
+      ? "For one small self-contained private build needing no repository changes, prior assets or separate review, make the asset and app ONE implementation Task with artifactPolicy projectOutput after planning. New embedded models belong in that same build. The owner can overlap independent runtime and model work, then integrate the inspected exports and playtest the actual bundle. "
+      : "") +
+    "Only for independent design deliverables, start the longest authorized work on active phase-0 while preparing the map and remaining designs. " +
+    "For example, when separate local models are required and their look is clear, delegate projectOutput asset design alongside screen design. " +
     "Pass independent assignments together without artificial dependencies. Wait for design evidence and submit verified Phase 0 before implementation. " +
-    "For a self-contained private deliverable with no repository changes or separate review requirement, one local projectOutput owner can build, create assets and test together. " +
+    "Use planning.doneWhen from the plan_edit receipt directly unless state changed or details are missing. On confirmed advancement call delegate_work in this turn. " +
     "Use workspaceChanges for repository edits or integrating existing reviewedAssets. Preserve every requested artifact, check and explicit gate. No placeholder Tasks.";
 }
 
@@ -172,8 +178,8 @@ function oneShotGuidance(current: Record<string, unknown>): string[] {
   // to the brief. The same project workflow must apply to those requests.
   if (!plan || typeof plan !== "object" || !("accepted" in plan) || plan.accepted !== true) {
     if (current.initialInventory && !plan) {
-      instructions.push("Use initialInventory as the saved Task, diagram, design and plan check. Do not list these again unless state changed. Check linked source, inputs and existing requirements separately when relevant. "
-        + "Apply the following planning steps only to new builds. Skip optional catalogs and get_playbook unless a template helps. "
+      instructions.push("Use initialInventory for saved work, workspace origin and inputs. sourceAtSetup is historical, not current HEAD. Read only missing facts that affect this assignment. delegate_work resolves the live base. "
+        + "Apply the following planning steps only to new builds. For a clear standalone brief start with plan_edit, not a repository or catalog read. Save independent map and design in parallel where possible. "
         + "Use one plan_edit batch at expectedVersion 0. For a small single outcome use setGoal and addStage with id, title (32 characters) and doneWhen (array of up to 8 strings, 80 characters each). A planned addTask uses stageId, id, title and a single doneWhen string. After the plan exists, " + openingWork(current));
     } else {
       instructions.push("For a new product, check for existing work first.");

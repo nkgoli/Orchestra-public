@@ -315,12 +315,20 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
     ...(plan.constraints.length ? ["Current human tool requirements for these assets " + JSON.stringify(plan.constraints) +
       ". Follow current corrections. Ask before substituting a required tool."] : []),
     ...(builtinKinds.length ? [creativeInstructions(builtinKinds, plan.text)] : []),
+    // Only the owner can drive the scene tools. An independent UI or logic change
+    // can proceed while a render is in flight, never a second job on that scene.
+    ...(!helper && plan.visuals.some(check => check.buildsProduct) && plan.scene &&
+      !plan.scene.integrationOnly && !plan.scene.avoidMcp && !plan.scene.providerConflict && builtinKinds.includes("3d")
+      ? ["For a combined interactive build agree the model paths, scale and axes first. Overlap independent controls or tests with model work using a native helper on separate files when available. " +
+        "Keep MCP calls with the owner. During rendering work on independent code, then use scene_status with waitSeconds:10. Export only needed formats. Load the inspected models in the final build and verify it together."] : []),
     "Check the exact final version after edits. Never claim unseen or untested work. " +
       (helper ? "Return observations to the owner for the relevant checks." :
         "In notify_completion.checks use each name below with required:true, outcome passed only after testing, details describing what you observed, and files citing the tested files. " +
         (plan.output ? outputInstructions(plan.kinds) + " " : "Cite tested source or evidence in checks even for a commit. ") +
         "Repair failed checks on this Task. Report a blocker if a required check cannot run."),
     ...(plan.visuals.length && !helper ? [VISUAL_GUIDANCE] : []),
+    ...(!helper && plan.visuals.some(check => check.buildsProduct) && !plan.output && task.executionContract?.git
+      ? ["For a static Git delivery commit the actual entry page and runtime files in the repository. Test and cite those tracked paths. An ignored output/ preview alone cannot deliver a Git change."] : []),
     checkList([...plan.checks, ...plan.visuals]),
   ];
 }

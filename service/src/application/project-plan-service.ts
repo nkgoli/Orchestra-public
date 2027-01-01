@@ -52,6 +52,8 @@ export interface ProjectPlanCommandResult {
   readonly state: ProjectPlanState;
   /** What a human edit changed, for the Agent and the conversation. */
   readonly change?: string;
+  /** The original turn's delivery receipt, preserved on a duplicate command. */
+  readonly inlineReplyId?: string;
 }
 
 /** One plan per project, addressed by its project. */
@@ -117,14 +119,20 @@ export class ProjectPlanService {
     readonly headCommit?: string;
     /** ADR-337: the human's default approves after their wait. */
     readonly byDefault?: ProjectPlanDefault;
+    readonly inlineReplyId?: string;
   }, authority: ProjectPlanAuthority): Promise<ProjectPlanCommandResult> {
-    // The pinned head commit is observed when the decision is applied, so a retry after a merge still replays it.
-    const { headCommit: _observed, ...fingerprint } = command;
-    return this.#mutate("decideStage", command, authority, false, (current, actor, at) => decideProjectPlanStage(current!, {
-      stageId: command.stageId, approvalId: command.approvalId, decision: command.decision,
-      ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
-      ...(command.headCommit === undefined ? {} : { headCommit: command.headCommit }),
-      ...(command.byDefault === undefined ? {} : { byDefault: command.byDefault }), actor, at }), fingerprint);
+    // Head and delivery are observations at commit. A later sweep must replay the original
+    // decision even if a merge occurred or the Manager's original turn has since ended.
+    const { headCommit: _observed, inlineReplyId, ...fingerprint } = command;
+    return this.#mutate("decideStage", command, authority, false, (current, actor, at) => {
+      const decision = decideProjectPlanStage(current!, {
+        stageId: command.stageId, approvalId: command.approvalId, decision: command.decision,
+        ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
+        ...(command.headCommit === undefined ? {} : { headCommit: command.headCommit }),
+        ...(command.byDefault === undefined ? {} : { byDefault: command.byDefault }), actor, at });
+      return decision.action === "stageApproved" && command.byDefault?.oneShot && inlineReplyId && /^[0-9a-f]{64}$/u.test(inlineReplyId)
+        ? { ...decision, inlineReplyId } : decision;
+    }, fingerprint);
   }
 
   /** Records an Agent-authored change to an accepted plan for the human to decide. */
@@ -171,6 +179,7 @@ export class ProjectPlanService {
     if (append.status === "versionConflict") throw new ProjectPlanError("PLAN_VERSION_CONFLICT");
     if (append.status === "idempotencyConflict") throw new ProjectPlanError("PLAN_IDEMPOTENCY_CONFLICT");
     return append.status === "appended" ? { status: "appended", action: transition.action, state: transition.state,
+      ...(transition.inlineReplyId === undefined ? {} : { inlineReplyId: transition.inlineReplyId }),
       ...(transition.change === undefined ? {} : { change: transition.change }) }
       : committed("deduplicated", append.event);
   }
@@ -185,7 +194,8 @@ function planActor(actor: ActorRef): ProjectPlanActor {
 
 /** The exact result of an already committed command. */
 function committed(status: "deduplicated", event: CommittedDomainEvent): ProjectPlanCommandResult {
-  const payload = event.payload as { readonly action?: unknown; readonly change?: unknown };
+  const payload = event.payload as { readonly action?: unknown; readonly change?: unknown; readonly inlineReplyId?: unknown };
   return { status, action: String(payload.action), state: replayProjectPlan([event]),
+    ...(payload.action === "stageApproved" && typeof payload.inlineReplyId === "string" && { inlineReplyId: payload.inlineReplyId }),
     ...(typeof payload.change === "string" ? { change: payload.change } : {}) };
 }

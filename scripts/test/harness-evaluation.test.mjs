@@ -1,5 +1,5 @@
 /** Offline checks for the One shot benchmark. No accounts or model turns. */
-import { namedScenario, measureEfficiency, providerStop } from "../harness-efficiency.mjs";
+import { namedScenario, measureEfficiency, metricRecords, providerStop } from "../harness-efficiency.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
@@ -385,6 +385,15 @@ test("efficiency excludes old activity, counts decisions before admission and pr
     { ...event(110, "MCP_REQUEST_FINISHED", "tools_call"), durationMs: 110 },
     event(120, "ACP_READ_COUNTS", "readCounts", { observedReads: 4, repeatedReads: 1 }),
   ], 20, usage);
+  assert.deepEqual(data.manager, { dispatchMs: null, firstCallMs: 20, planMs: null, mapMs: null, designMs: null, delegationMs: null, turns: null });
+  const parallel = measureEfficiency(metricRecords([
+    event(19, "MANAGER_TURN_DISPATCHED"), event(20, "MANAGER_TURN_DISPATCHED"),
+    event(25, "MANAGER_MCP_CALL_REJECTED", "plan_edit"), event(30, "MANAGER_MCP_CALL_COMPLETED", "plan_edit"),
+    event(40, "MANAGER_MCP_CALL_COMPLETED", "delegate_work"), event(41, "TASK_ACTIVATION_SLOT_ACQUIRED"),
+    event(50, "MANAGER_MCP_CALL_COMPLETED", "diagram_write"), event(60, "MANAGER_MCP_CALL_COMPLETED", "design_write"),
+    event(70, "MANAGER_TURN_DISPATCHED"), event(80, "MANAGER_MCP_CALL_COMPLETED", "plan_edit"),
+  ]), 20);
+  assert.deepEqual(parallel.manager, { dispatchMs: 0, firstCallMs: 10, planMs: 10, mapMs: 30, designMs: 40, delegationMs: 20, turns: 2 });
   assert.deepEqual(data.start, { toSlotMs: 70, toImplementationMs: null, queueMs: 5, beforeQueueMs: 65, managerCalls: 2, planRejections: 1, planArgumentRejections: 1, inventoryReads: 1 });
   const slots = [[10, "build"], [30, "design"], [50, "test"], [80, "build"], [92, "build"]].map(([at, workItemId]) =>
     ({ ...event(at, "TASK_ACTIVATION_SLOT_ACQUIRED", "slot"), workItemId }));

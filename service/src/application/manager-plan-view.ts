@@ -7,7 +7,8 @@ import { DEFAULT_PLAN_CRITERION, PLANNING_STAGE_ID, PROJECT_PLAYBOOKS, phaseRevi
 // Custom criteria, actual reviews, user decisions and the stored plan are immutable here.
 const planningDefaults = new Set([DEFAULT_PLAN_CRITERION, ...PROJECT_PLAYBOOKS.flatMap(p =>
   p.phases[0]!.doneWhen.filter(line => line.startsWith("You approve the plan: ")))]);
-function visibleCriteria(stage: Pick<ProjectPlanStage, "id" | "doneWhen" | "explicitReview">, mode?: "oneShot" | "guided") {
+/** Show the effective criteria for the current journey without rewriting the saved plan. */
+export function visibleCriteria(stage: Pick<ProjectPlanStage, "id" | "doneWhen" | "explicitReview">, mode?: "oneShot" | "guided") {
   const [line] = stage.doneWhen;
   if (mode !== "oneShot" || stage.id !== PLANNING_STAGE_ID || stage.explicitReview ||
       stage.doneWhen.length !== 1 || !line || !planningDefaults.has(line)) return stage.doneWhen;

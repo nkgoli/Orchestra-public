@@ -223,9 +223,24 @@ export async function verifyContract() {
       assert.match(fresh, /small single flow.*design_write.*one Task/u);
       assert.match(fresh, /longest authorized work.*active phase-0.*projectOutput asset design.*alongside screen design/u);
       const overviewPrompt = overview => managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(overview) });
+      const managed = inventory({ sourceAtSetup: "empty", inputCount: 0, deferredSections: ["outputs", "repository"] });
+      assert.equal(managed.initialInventory.sourceAtSetup, "empty");
+      assert.equal(managed.initialInventory.inputCount, 0);
+      assert.ok(managed.deferredSections.includes("repository"), "setup does not prove current contents");
+      const standalone = overviewPrompt(managed);
+      assert.match(standalone, /sourceAtSetup is historical.*delegate_work resolves the live base/u);
+      assert.match(standalone, /ONE implementation Task.*projectOutput after planning.*inspected exports.*playtest/u);
+      assert.match(standalone, /planning\.doneWhen.*unless state changed.*confirmed advancement/u);
+      assert.match(standalone, /custom look omit theme/u);
+      for (const info of [{}, { sourceAtSetup: "empty" }, { sourceAtSetup: "empty", inputCount: 1 },
+        { sourceAtSetup: "git", inputCount: 0 }, { sourceAtSetup: "files", inputCount: 0 },
+        { sourceAtSetup: "empty", inputCount: 0, truncated: true }]) {
+        assert.doesNotMatch(overviewPrompt(inventory(info)), /ONE implementation Task/u);
+      }
       for (const team of [undefined, { total: 2, omitted: 1, subagentProfiles: [{}] },
         { total: 1, omitted: 0, subagentProfiles: [{ role: "designer" }] }]) {
-        const withRoles = overviewPrompt({ ...inventory(), team });
+        const withRoles = overviewPrompt({ ...managed, team });
+        assert.doesNotMatch(withRoles, /ONE implementation Task/u);
         assert.match(withRoles, /Honor assigned roles/u);
         assert.doesNotMatch(withRoles, /save its finished design directly/u);
       }

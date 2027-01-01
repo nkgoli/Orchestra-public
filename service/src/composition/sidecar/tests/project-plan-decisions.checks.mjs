@@ -35,6 +35,7 @@ function sidecar(durable, options = {}) {
     correlationId: `correlation:attention:${sourceId}`, classification: ["internal"] });
   const decisions = createProjectPlanDecisions({
     commands: options.commands ?? durable.commands,
+    committedReplyIds: async () => assert.fail("manual decisions never need a Manager reply lookup"),
     humanAuthority: (projectId, commandId) => ({ tenantId: "tenant-1", projectId, actor: { kind: "human", id: "human:owner" },
       correlationId: `correlation:plan:${commandId}`, classification: ["internal"] }),
     postDecision: async (_project, key, content) => {

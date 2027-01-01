@@ -1,7 +1,8 @@
 /**
  * ADR-311 composition: each human plan decision or edit is a typed command, then the human's
  * message in the conversation and, through durable attention, exactly one Agent wake-up,
- * including after a restart. Every step leaves a bounded trace (DIAGNOSTICS.md): stable
+ * including after a restart. An inline One shot approval uses the submitting Manager's
+ * reply instead. Every step leaves a bounded trace (DIAGNOSTICS.md): stable
  * codes, versions and counts keyed by the decision's idempotency key, never plan text.
  */
 import {
@@ -36,6 +37,8 @@ export interface ProjectPlanDecisionDependencies {
   readonly headCommit: (projectId: string) => Promise<string | undefined>;
   /** The project's committed plan events, oldest first and bounded. */
   readonly planHistory: (projectId: string) => Promise<readonly CommittedDomainEvent[]>;
+  /** Exact response receipts in the project room, read once at recovery if needed. */
+  readonly committedReplyIds: (project: RegisteredProject) => Promise<ReadonlySet<string>>;
   /** Records one content-free trace of a decision step; absent where diagnostics are not composed. */
   readonly trace?: (event: ProjectPlanTrace) => void;
 }
@@ -81,6 +84,7 @@ export interface ProjectPlanDecisions {
     readonly decision: "approve" | "anotherRound"; readonly feedback?: string; readonly idempotencyKey: string;
     /** ADR-337: the human's default approves after their wait. */
     readonly byDefault?: ProjectPlanDefault;
+    readonly inlineReplyId?: string;
   }): Promise<ProjectPlanState>;
   decideProposal(project: RegisteredProject, input: {
     readonly expectedVersion: number; readonly proposalId: string; readonly decision: "accept" | "decline";
@@ -156,7 +160,11 @@ export function createProjectPlanDecisions(dependencies: ProjectPlanDecisionDepe
       const result = await command(project, input.decision === "approve" ? "approveStage" : "anotherRound", input.idempotencyKey,
         { expectedVersion: input.expectedVersion }, () => dependencies.commands.decideStage(dependencies.humanAuthority(project.id, input.idempotencyKey),
           { ...input, ...(headCommit === undefined ? {} : { headCommit }) }));
-      await deliver(project, result.state.version, projectPlanDecisionMessage(result.state), true, input.idempotencyKey);
+      // An extra human message would invalidate this turn's prepared conversation and
+      // queue both a duplicate project decision and a human reply reconciliation.
+      if (!result.inlineReplyId) {
+        await deliver(project, result.state.version, projectPlanDecisionMessage(result.state), true, input.idempotencyKey);
+      }
       return result.state;
     },
     async decideProposal(project, input) {
@@ -206,9 +214,16 @@ export function createProjectPlanDecisions(dependencies: ProjectPlanDecisionDepe
     },
     async reconcile(project) {
       let delivered = 0;
+      let committedReplies: ReadonlySet<string> | undefined;
       for (const event of await dependencies.planHistory(project.id)) {
-        const { action, change } = event.payload as { readonly action?: unknown; readonly change?: unknown };
+        const { action, change, inlineReplyId } = event.payload;
         if (event.schema !== PROJECT_PLAN_EVENT_SCHEMA || typeof action !== "string") continue;
+        // No reply means the submitting turn may have crashed after the plan commit.
+        // Restore normal durable attention even for a final phase with no next idle wake.
+        if (action === "stageApproved" && typeof inlineReplyId === "string") {
+          committedReplies ??= await dependencies.committedReplyIds(project);
+          if (committedReplies.has(inlineReplyId)) continue;
+        }
         // A human edit carries its summary; a human decision's message is its decision line.
         const content = typeof change === "string" ? change
           : PROJECT_PLAN_HUMAN_DECISIONS.has(action) ? projectPlanDecisionMessage(replayProjectPlan([event])) : undefined;

@@ -10,7 +10,7 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 | Priority | What remains |
 | --- | --- |
-| [4. Execution planning](#4-intelligent-execution-planning) | Confirm startup and delivery goals under matched permissions. |
+| [4. Execution planning](#4-intelligent-execution-planning) | Reduce time to the first real Task and repeat the delivery measurement under matched permissions. |
 | [7. Living project knowledge](#7-living-project-knowledge) | Compare token and repeat-read coverage for verified deliveries. |
 | [12. Automated regression laboratory](#12-automated-regression-laboratory) | Repeat independent runs across providers to establish comparable cohorts. |
 
@@ -99,7 +99,29 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## Current local measurements
 
-### Current harness changes
+### Manager startup and delivery
+
+One additional serial Codex round used the preceding four briefs, project grants and 40-minute budget. Each isolated project received one opening message and no coaching. The [opening inventory](../service/src/infrastructure/runtime/tests/manager-mcp-runtime.checks.mjs) and [plan receipt](../service/src/application/tests/manager-plan-tools.checks.mjs) let the Manager start from saved facts. A confirmed One shot decision returns to [the submitting turn](../service/src/composition/sidecar/tests/phase-spend.checks.mjs). [Recovery tests](../service/src/composition/sidecar/tests/human-wait-defaults.checks.mjs) cover a missing reply, an unrelated review and a human decision arriving first.
+
+| Measure | Preceding round | Current round |
+| --- | ---: | ---: |
+| Verified deliveries | 3/4 | 4/4 |
+| Elapsed for all attempts | 91 min 56 s | 52 min 49 s |
+| Elapsed for the three projects verified in both rounds | 58 min 17 s | 36 min 01 s |
+| Mean time to first plan edit | 43.7 s | 13.6 s |
+| Mean time to first saved design | 109.6 s | 62.4 s |
+| Mean time to first Task slot | 89.4 s | 88.1 s |
+| Mean time to implementation | 462.7 s | 88.1 s |
+| Manager dispatches | 36 | 8 |
+| Inventory reads before the first Task | 7 | 0 |
+| Reported tokens including cache reads | 36.65 M | 16.52 M |
+| Repeated reads / observed reads | 12/158 | 19/88 |
+
+[Milestones](../scripts/harness-efficiency.mjs) use the service clock. Manager dispatch counts come from the original project traces in both rounds. The first version of the new timing report omitted dispatch events. Polling first observed a Task at 92.0 seconds on average in both rounds. Both 3D projects previously started a separate model Task early. Each now had one owner for the models, implementation and tests, so the first Task started later and implementation started earlier.
+
+The three matched successful deliveries took 38.2% less time. One run per case does not establish a sustained gain. Startup remains above 15 seconds and the repeated-read share rose. The automated interaction checks passed for the quiz and walking game. They were unsupported for the pond and inconclusive for the aquarium. Separate software-rendered checks of the saved builds at desktop and emulated phone widths confirmed schooling, feeding and approach in the pond, and swimming, turtle visibility and light switching in the aquarium. These observations leave the live grades unchanged.
+
+### Earlier harness changes
 
 | Area | Behavior and evidence |
 | --- | --- |
