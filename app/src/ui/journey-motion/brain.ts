@@ -283,28 +283,53 @@ export function createPainter(): Painter {
       else dot(u, v, 0.35 + rand(j) * 1.15, "#9f9eda");
     }
     g.globalAlpha = 1;
-    for (let k = 0; k < 2; k++)
+    // Let signals arrive along curved paths from both edges. Use the same
+    // position for the trail and its head, even when tool activity changes.
+    const room = (W - 286 * scale) / 2;
+    for (let k = 0; k < 2; k++) {
       group(k ? W : 0, H * 0.5, 1, 0, () => {
         if (k) g.scale(-1, 1);
-        const room = Math.max(0, (W - 290 * scale) / 2);
-        for (let i = 0; i < 8; i++) {
-          const h = rand(i * 5 + 9) * H - H / 2;
-          const dx = room * (0.12 + 0.46 * rand(i * 7));
-          const dy = h * (0.53 + rand(i) * 0.64);
-          line("#9795df28", 1, -4, h, dx, dy, room + 23, mix(dy, 0, 0.43));
-          dot(dx, dy, 2, "#8382d773");
-          if (!rest && (i % 3 === 0 || state === "tools")) {
-            const f = fract(t * (state === "tools" ? 0.43 : 0.15) + i * 0.23 + k / 3);
-            const px = mix(dx, room + 23, f),
-              py = mix(dy, mix(dy, 0, 0.43), f);
-            glow(px, py, state === "tools" ? 10 : 4, state === "tools" ? "#6bdaf3" : "#9dc5ff", S(f * Math.PI) * 0.7);
-            if (state === "tools") {
-              line("#94eaffab", 1.35, px, py, px - (room + 23 - dx) * 0.11, py + dy * 0.047);
-              dot(px, py, 1.5, "#c8fcff");
-            }
+        const color = k ? "#53e4fd" : "#be9aff";
+        for (let i = 0; i < 7; i++) {
+          const offset = i - 3;
+          const start = offset * H * 0.17 + 12 * S(i + k);
+          const end = offset * 16 * scale;
+          const span = room + 27 * scale;
+          const bend = 8 * S(i * 3.8 + k);
+          // Use the curve’s actual control points so the stationary junction
+          // and each pulse stay on the drawn path at any viewport width.
+          const point = (f: number): Point => [
+            span * f,
+            mix(start, end, ramp(f)) + 3 * bend * f * (1 - f),
+          ];
+          g.beginPath();
+          g.moveTo(0, start);
+          g.bezierCurveTo(span / 3, start + bend, 2 * span / 3, end + bend, span, end);
+          g.lineWidth = 1.2;
+          g.strokeStyle = color + (rest ? "1d" : "38");
+          g.stroke();
+          const junction = 0.26 + 0.37 * rand(i + k * 9);
+          const [a, b] = point(junction);
+          dot(a, b, 4, color + "2a");
+          dot(a, b, 1.7, color + "af");
+          if (rest || (i % 2 && state !== "tools")) continue;
+          const f = fract(t * (0.24 + 0.12 * rand(i + k * 9)) + i * 0.21 + k * 0.41);
+          const [px, py] = point(f);
+          const pulse = S(f * Math.PI);
+          const hue = state === "tools" && i % 2 ? "#ffbf7e" : color;
+          glow(a, b, 18, hue, clamp(1 - 9 * Math.abs(junction - f)) * 0.75);
+          for (let n = 0; n < 5; n++) {
+            const tail = Math.max(0, f - n * 0.032);
+            g.globalAlpha = (1 - n / 5) * pulse;
+            line(hue, 1.8, ...point(tail), ...point(Math.max(0, tail - 0.032)));
           }
+          g.globalAlpha = pulse;
+          glow(px, py, 13, hue, 0.88);
+          dot(px, py, 1.8, "#fcffff");
+          g.globalAlpha = 1;
         }
       });
+    }
     group(x, H * 0.91, scale, 0, () => {
       g.save();
       g.scale(1, 0.096);

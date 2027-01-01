@@ -19,7 +19,7 @@ A game starts with art direction and a gameplay scene. Video projects use a stor
 
 Open **Progress** to see the current activity, saved stages and team. Select **Watch me work** to open Project Chat. Answer questions directly on **Progress** or the current Guided step. Pick an option and add an optional note, or type your own answer. Select **Send answer** to confirm or **Skip** to continue without answering. For a Task that asks you to choose, pick an option and select **Submit choice**. A timed decision shows its deadline.
 
-You can give feedback at any time. To review a phase that needs your decision, choose **Feedback and approval**. Other requests open with **Review in Chat**.
+You can give feedback at any time. For a phase decision, choose **Feedback and approval**. If the Manager needs an asset decision, select **Review assets**. You can also open saved work through **Artifacts** beside **Project stages**.
 
 **One shot** stays on after feedback. When the next phase or another round starts, Orchestra returns from Project Chat to **Progress**. If you have an unsent message, another decision to make, or a different view open, you can stay there and reopen **Progress** when ready.
 
@@ -31,7 +31,22 @@ After the plan is complete, ask in Chat for what you want. “Find out why the d
 
 Under **Project stages**, the gold marker shows the current stage. **Saved** means the stage has a saved artifact. **Approved** means the plan was accepted. Select a saved stage to inspect it, or choose **Give feedback** and select the stage your note concerns. For example, “Keep the camera above the skier so I can see the next turn.” A note keeps the revision you selected, even if another version arrives. Check the Manager’s response and the new version to confirm the change.
 
-The scene and the five bars beside **In progress** or **Using tools** move during active work. They stop when work pauses or needs your input. Only the stage list and work updates show what’s finished. To change the animation for this project, choose a **Scene** or select **Off**. **Default** follows [Settings → Personalization](../reference/settings.md#personalization). With reduced motion enabled, scenes appear as still pictures.
+### Choose a progress scene
+
+On **Progress**, open **Scene** to change the animation for this project. You can also change it while a **Guided** step is running. Orchestra remembers your choice on this device.
+
+| Summit lift | Neural spark |
+| --- | --- |
+| ![A penguin riding a red cable car above snow-covered trees, with gold stops along the cable](../images/progress-summit.png) | ![Violet and blue signals flowing into a brain, with extra amber pulses while tools run](../images/progress-neural.png) |
+| The gondola moves when the project changes stage or build phase. During a long Task the snow keeps falling and the car stays at the same spot. | Signals travel along curved paths as the Agent works. Extra amber pulses appear during **Using tools**. |
+
+Check **Project stages** and **View work** to see what finished. The scene shows activity and gives no time estimate. It holds still when a question needs your attention and disappears when you pause the project. With reduced motion enabled, you see still pictures.
+
+- **Default** follows [Settings → Personalization](../reference/settings.md#personalization).
+- **Automatic** matches this project's type, even if you chose a favorite in Settings.
+- **Off** in the **Scene** menu hides this project's animation. If the menu is missing, check whether **Project activity animation** is off in Settings.
+
+### Switch modes
 
 To switch modes on **Progress**, select the other mode and read what will change. **Preview message** shows exactly what the Manager will receive in Project Chat. Confirm the switch to send it, or choose **Cancel** to keep your mode without sending anything. Existing assignments continue.
 
@@ -45,7 +60,7 @@ The top bar includes **Chat** and four numbered steps. Hover over a step or focu
 | Step | What its line says as you go |
 | --- | --- |
 | 1 · Mind map | Not started → 1 mind map |
-| 2 · Design | Not started → 2 designs · 9 screens |
+| 2 · Design | Not started → Design in progress · 2 of 3 screens ready → 1 design · 3 screens |
 | 3 · Plan | Not started → Draft · 3 phases → Waiting for your approval → Approved · 3 phases |
 | 4 · Code | After the plan → Building phase 1 of 3 → Phase 1 of 3 waits for you → Done |
 
@@ -94,7 +109,7 @@ Select **Design the screens**. **Give it a look** offers two starting points: a 
 
 *Give it a look: a template or a brand-new look, with the Home screen first.*
 
-When the Home screen is ready, Design mode opens it, and the bar offers **Design the other screens** or **Skip for now**. The Agent writes the screens in HTML and CSS, in the Home screen's look. Each design opens in **Click through**: select links and buttons to move between screens as a person would.
+When the Home screen is ready, Design mode opens it, and the bar offers **Design the other screens** or **Skip for now**. The Agent writes the screens in HTML and CSS, in the Home screen's look. Follow links directly on the **HTML** screens. If a screen is still empty, [check how many screens are ready](../guides/design-mode.md#while-screens-are-in-progress).
 
 - **Ask about what you see.** A message you send from Design includes the screen in view: "Make the due date stand out on this screen."
 - **Try other sizes.** **Device** previews the screens at desktop, tablet or phone width without changing the design.

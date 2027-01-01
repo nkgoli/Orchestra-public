@@ -1,8 +1,23 @@
-// One journey canvas owns its drawing scale and clock. The scene chooses what to draw at that time.
+/** Own a single canvas clock. Project milestones and elapsed animation time are independent. */
+import type { WorkFlow } from "../flow-steps.js";
+import type { Painter } from "./brushes.js";
+
 export type MotionState = "rest" | "active" | "tools";
 
 const HEIGHT = 300;
 const FRAME_MS = 1000 / 30;
+
+/** Map the current step onto the route, reserving its last two spans for the build phases.
+ * These are visual waypoints, never an estimate of time remaining. */
+export function scenePosition(flow: Pick<WorkFlow, "current" | "code"> | undefined): number {
+  if (!flow || flow.current === "mindmap") return 0;
+  if (flow.current === "design") return 0.2;
+  if (flow.current === "plan") return 0.4;
+  const { state, phase } = flow.code;
+  if (state === "done") return 1;
+  const completed = phase && phase.of > 0 ? (phase.position - 1) / phase.of : 0;
+  return 0.6 + 0.4 * Math.min(1, Math.max(0, completed));
+}
 
 /**
  * Paint in a 300-unit-high space with time in seconds. State changes keep the same
@@ -11,8 +26,9 @@ const FRAME_MS = 1000 / 30;
  */
 export function startPlayback(
   canvas: HTMLCanvasElement,
-  paint: (ctx: CanvasRenderingContext2D, width: number, height: number, time: number, state: MotionState) => void,
+  paint: Painter,
   initial: MotionState,
+  initialPosition: number,
   onUnavailable?: () => void,
 ) {
   let ctx: CanvasRenderingContext2D;
@@ -22,6 +38,7 @@ export function startPlayback(
   let inView = typeof IntersectionObserver === "undefined";
   let width = 0, height = 0;
   let state = initial, time = 0;
+  let position = initialPosition, from = position, target = position, changedAt = 0;
   let frame: number | undefined, previous: number | undefined;
   let disposed = false;
 
@@ -56,7 +73,11 @@ export function startPlayback(
       try {
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
-        paint(ctx, logicalWidth, HEIGHT, time, state);
+        // Animate only confirmed changes. Waiting and reduced motion show the new stop immediately.
+        const u = state === "rest" || reduced?.matches ? 1 : Math.min(1, (time - changedAt) / 1.2);
+        position = u === 1 ? target : from + (target - from) * u * u * (3 - 2 * u);
+        if (u === 1) from = target;
+        paint(ctx, logicalWidth, HEIGHT, time, state, position);
       }
       finally { ctx.restore(); }
     } catch {
@@ -93,8 +114,13 @@ export function startPlayback(
     refresh();
   }
 
-  function setState(next: MotionState) {
-    if (next === state || disposed) return;
+  function setState(next: MotionState, nextPosition = target) {
+    if (disposed || (next === state && nextPosition === target)) return;
+    if (nextPosition !== target) {
+      changedAt = time;
+      from = position;
+      target = nextPosition;
+    }
     state = next;
     refresh();
   }

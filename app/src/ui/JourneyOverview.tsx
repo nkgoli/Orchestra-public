@@ -140,7 +140,7 @@ function Progress({ input, feedbackScope, mode, projectKind, progress, busy, swi
   const focus = stages.find(stage => stage.current) ?? stages[0]!;
   const project = projection.projects?.find(entry => entry.id === input.projectId)?.name;
   const active = running[0]?.task;
-  const { picture, picker } = useJourneyMotion(input.projectId, projectKind, motion, working || (waiting && !stopped));
+  const { picture, picker } = useJourneyMotion(input.projectId, projectKind, motion, working || (waiting && !stopped), work?.flow);
   const animate = !!picture && working;
   const blocked = tasks.find(row => row.state === "blocked");
   const starting = tasks.find(row => row.state === "starting" || row.state === "recovering");

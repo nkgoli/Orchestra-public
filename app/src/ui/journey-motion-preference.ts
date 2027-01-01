@@ -2,12 +2,13 @@
 
 import { useSyncExternalStore } from "react";
 
-export type MotionChoice = "auto" | "brain" | "courier" | "cinema" | "off";
+export type MotionChoice = "auto" | "brain" | "summit" | "courier" | "cinema" | "off";
 type ProjectChoice = MotionChoice | "inherit";
 
 export const motionChoices: readonly { value: MotionChoice; label: string }[] = [
   { value: "auto", label: "Automatic" },
   { value: "brain", label: "Neural spark" },
+  { value: "summit", label: "Summit lift" },
   { value: "courier", label: "Star courier" },
   { value: "cinema", label: "Projection booth" },
   { value: "off", label: "Off" },

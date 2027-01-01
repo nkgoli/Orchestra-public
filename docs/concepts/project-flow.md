@@ -1,6 +1,6 @@
 # Project flow: from an idea to working code
 
-A small change goes straight to work: ask for it in **Project Chat**. A new product or a large goal benefits from agreeing on the idea, the screens and the plan first. Orchestra organizes that path as four steps, shown as tabs beside the project name:
+A small change goes straight to work: ask for it in **Project Chat**. A new product or a large goal benefits from agreeing on the idea, the screens and the plan first. The tabs beside the project name show the four steps. In **Guided** mode you choose when to move on.
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,8 @@ The mind map captures the idea before anything is designed: the people who use t
 
 **Design** holds the project's screens. The Agent writes designs in HTML and CSS, starting from a blank design or from one of 30 templates such as a dashboard, a museum exhibition, a rail journey or a support inbox. Each design has a theme you can change, and screens link to each other so you can click through them.
 
-- Designs open in **Click through**, so you can use the screens the way a person would. Turn **Click through** off to see the editing tools.
+- [**Design in progress**](../guides/design-mode.md#while-screens-are-in-progress) shows how many screens are ready, even while the Manager works on the plan.
+- Follow links directly on **HTML** screens. On block designs, turn **Click through** off to edit the blocks.
 - **Device** previews a screen at desktop, tablet or phone width without changing the design.
 - A message you send from **Design** includes the screen you're looking at, so "Move the filter above the list" applies to that screen.
 - When a save contains words that won't be readable on their background, or links to a screen that doesn't exist yet, the Agent gets a warning so it can fix the design.

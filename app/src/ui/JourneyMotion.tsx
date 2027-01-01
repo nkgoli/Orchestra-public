@@ -1,13 +1,15 @@
 /** Project-local scene selection. Artwork loads only on an active or waiting progress surface. */
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { WorkFlow } from "./flow-steps.js";
 import type { JourneyKind } from "./journey-profiles.js";
 import { motionChoices, useProjectMotionPreference, type MotionChoice } from "./journey-motion-preference.js";
-import { startPlayback, type MotionState } from "./journey-motion/playback.js";
+import { scenePosition, startPlayback, type MotionState } from "./journey-motion/playback.js";
 import "./journey-motion.css";
 import "./journey-dialogue.css";
 
 const scenes = {
   brain: () => import("./journey-motion/brain.js"),
+  summit: () => import("./journey-motion/summit.js"),
   courier: () => import("./journey-motion/courier.js"),
   cinema: () => import("./journey-motion/cinema.js"),
 };
@@ -16,11 +18,12 @@ type Scene = keyof typeof scenes;
 
 function resolve(choice: MotionChoice, kind: JourneyKind | undefined) {
   if (choice !== "auto") return choice;
+  if (kind === "model") return "summit";
   return kind === "game" ? "courier" : kind === "video" ? "cinema" : "brain";
 }
 
 /** Let a project follow Settings, follow its own type, or remember a specific scene. */
-export function useJourneyMotion(projectId: string, kind: JourneyKind | undefined, state: MotionState, visible: boolean) {
+export function useJourneyMotion(projectId: string, kind: JourneyKind | undefined, state: MotionState, visible: boolean, flow: WorkFlow | undefined) {
   const [local, setLocal, defaultChoice] = useProjectMotionPreference(projectId);
   const choice = local === "inherit" ? defaultChoice : local;
   const current = resolve(choice, kind);
@@ -35,7 +38,7 @@ export function useJourneyMotion(projectId: string, kind: JourneyKind | undefine
     </select>
   </label>;
   const picture = visible && current !== "off"
-    ? <MotionCanvas key={projectId + "/" + current} scene={current} state={state} /> : null;
+    ? <MotionCanvas key={projectId + "/" + current} scene={current} state={state} position={scenePosition(flow)} /> : null;
   return { picker, picture };
 }
 
@@ -57,24 +60,25 @@ export function JourneyDialogue({ picture, speaker, children, guided }: {
   </div>;
 }
 
-function MotionCanvas({ scene, state }: { readonly scene: Scene; readonly state: MotionState }) {
+function MotionCanvas({ scene, state, position }: { readonly scene: Scene; readonly state: MotionState; readonly position: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const player = useRef<ReturnType<typeof startPlayback> | undefined>(undefined);
-  const latest = useRef(state);
+  const latest = useRef({ state, position });
   const [failed, setFailed] = useState(false);
 
   // Updating a step or changing pace preserves the time and phase of the current animation.
   useEffect(() => {
-    latest.current = state;
-    player.current?.setState(state);
-  }, [state]);
+    latest.current = { state, position };
+    player.current?.setState(state, position);
+  }, [state, position]);
   useEffect(() => {
     const node = canvas.current;
     if (!node || typeof CanvasRenderingContext2D === "undefined") return;
     let retired = false;
     void scenes[scene]().then(({ createPainter }) => {
       if (retired) return;
-      player.current = startPlayback(node, createPainter(), latest.current, () => setFailed(true));
+      const { state, position } = latest.current;
+      player.current = startPlayback(node, createPainter(), state, position, () => setFailed(true));
     }).catch(() => {
       // An unavailable decorative chunk must never replace the status, chat, or feedback controls.
       if (!retired) setFailed(true);

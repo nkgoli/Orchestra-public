@@ -1,7 +1,7 @@
 // Drive the journey clock and browser visibility events without a display or real timers.
 import { expect, vi } from "vitest";
 import { assertUICase } from "../../tests/scenario-case.js";
-import { startPlayback } from "../journey-motion/playback.js";
+import { scenePosition, startPlayback } from "../journey-motion/playback.js";
 
 function display() {
   const canvas = document.createElement("canvas");
@@ -58,35 +58,74 @@ export async function verifyJourneyMotionPlayback(): Promise<void> {
 
   await assertUICase("A single clock changes speed without a phase jump and redraws at rest on resize", () => {
     const d = display(), paint = vi.fn();
-    playback = startPlayback(d.canvas, paint, "active");
+    playback = startPlayback(d.canvas, paint, "active", 0);
     d.visible(true);
     d.tick(0);
     expect([d.canvas.width, d.canvas.height]).toEqual([800, 300]);
     expect(d.ctx.setTransform).toHaveBeenCalledWith(1, 0, 0, 1, 0, 0);
-    expect(paint).toHaveBeenCalledExactlyOnceWith(d.ctx, 800, 300, 0, "active");
+    expect(paint).toHaveBeenCalledExactlyOnceWith(d.ctx, 800, 300, 0, "active", 0);
     d.tick(16);
     expect(paint).toHaveBeenCalledTimes(1);
     d.tick(1000);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 0.78, "active");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 0.78, "active", 0);
     playback.setState("tools");
     d.tick(2000);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 1.78, "tools");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 1.78, "tools", 0);
     playback.setState("rest");
     expect(d.frames.size).toBe(0);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 1.78, "rest");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 1.78, "rest", 0);
     d.resize(500, 300);
     expect([d.canvas.width, d.canvas.height]).toEqual([1000, 600]);
     expect(d.ctx.setTransform).toHaveBeenLastCalledWith(2, 0, 0, 2, 0, 0);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 500, 300, 1.78, "rest");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 500, 300, 1.78, "rest", 0);
     playback.setState("active");
     d.tick(50_000);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 500, 300, 1.78, "active");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 500, 300, 1.78, "active", 0);
+  }, fixtures);
+
+  await assertUICase("Summit follows the reported step and phase even on long or extended plans", () => {
+    const code = { state: "notStarted" } as const;
+    expect(scenePosition(undefined)).toBe(0);
+    expect(scenePosition({ current: "mindmap", code })).toBe(0);
+    expect(scenePosition({ current: "design", code })).toBe(0.2);
+    expect(scenePosition({ current: "plan", code })).toBe(0.4);
+    expect(scenePosition({ current: "code", code: { state: "building" } })).toBe(0.6);
+    expect(scenePosition({ current: "code", code: {
+      state: "building", phase: { position: 14, of: 26, title: "Lighting" },
+    } })).toBeCloseTo(0.8);
+    expect(scenePosition({ current: "code", code: { state: "done" } })).toBe(1);
+  }, fixtures);
+
+  await assertUICase("Travel requires a new waypoint and stops immediately at rest or with reduced motion", () => {
+    const d = display(), paint = vi.fn();
+    const position = () => paint.mock.calls.at(-1)?.[5];
+    playback = startPlayback(d.canvas, paint, "tools", 0.2);
+    d.visible(true);
+    d.tick(0);
+    d.tick(90_000);
+    expect(position()).toBe(0.2);
+    playback.setState("tools", 0.4);
+    d.tick(90_600);
+    expect(position()).toBeCloseTo(0.3);
+    playback.setState("active", 0.4);
+    d.tick(91_600);
+    expect(position()).toBe(0.4);
+    playback.setState("rest", 0.6);
+    expect(position()).toBe(0.6);
+    expect(d.frames.size).toBe(0);
+    d.reduce(true);
+    playback.setState("active", 0.8);
+    expect(position()).toBe(0.8);
+    expect(d.frames.size).toBe(0);
+    d.reduce(false);
+    d.tick(95_600);
+    expect(position()).toBe(0.8);
   }, fixtures);
 
   await assertUICase("Reduced motion, hidden documents and offscreen scenes suspend work until visible", () => {
     const d = display(), paint = vi.fn();
     d.reduce(true);
-    playback = startPlayback(d.canvas, paint, "tools");
+    playback = startPlayback(d.canvas, paint, "tools", 0);
     d.visible(true);
     expect(paint).toHaveBeenCalledTimes(1);
     expect(d.frames.size).toBe(0);
@@ -100,7 +139,7 @@ export async function verifyJourneyMotionPlayback(): Promise<void> {
     expect(d.frames.size).toBe(0);
     d.hide(false);
     d.tick(20_000);
-    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 0.5, "tools");
+    expect(paint).toHaveBeenLastCalledWith(d.ctx, 800, 300, 0.5, "tools", 0);
     d.reduce(true);
     expect(d.frames.size).toBe(0);
     d.reduce(false);
@@ -117,15 +156,15 @@ export async function verifyJourneyMotionPlayback(): Promise<void> {
     const d = display();
     vi.stubGlobal("CanvasRenderingContext2D", undefined);
     const failed = vi.fn();
-    startPlayback(d.canvas, vi.fn(), "active", failed).dispose();
+    startPlayback(d.canvas, vi.fn(), "active", 0, failed).dispose();
     expect(failed).toHaveBeenCalledTimes(1);
     expect(d.getContext).not.toHaveBeenCalled();
     vi.stubGlobal("CanvasRenderingContext2D", class {});
     d.getContext.mockReturnValueOnce(null);
-    startPlayback(d.canvas, vi.fn(), "active", failed).dispose();
+    startPlayback(d.canvas, vi.fn(), "active", 0, failed).dispose();
     expect(failed).toHaveBeenCalledTimes(2);
     const paint = vi.fn(() => { throw new Error("Drawing failed"); });
-    playback = startPlayback(d.canvas, paint, "active", failed);
+    playback = startPlayback(d.canvas, paint, "active", 0, failed);
     d.visible(true);
     d.tick(0);
     expect(paint).toHaveBeenCalledTimes(1);

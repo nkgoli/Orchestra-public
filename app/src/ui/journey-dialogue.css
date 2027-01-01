@@ -34,6 +34,12 @@
     flex-direction: column;
     align-items: center;
     isolation: isolate;
+    &:has([data-scene="summit"]) {
+      --ink: #f0fbff;
+      --accent: #ffda88;
+      --paper: #16374b;
+      --edge: #6496a8;
+    }
     &:has([data-scene="cinema"]) {
       --ink: #fff4db;
       --accent: #ffcb7e;

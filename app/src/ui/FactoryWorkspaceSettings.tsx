@@ -525,7 +525,7 @@ function FactoryWorkspaceSettingsView({
               <div className="settings-row__text">
                 <h3 id="factory-settings-motion-title"><label htmlFor="factory-settings-motion">Project activity animation</label></h3>
                 <p id="factory-settings-motion-help" className="settings-row__help">
-                  Automatic uses Star courier for games, Projection booth for videos and Neural spark for other projects.
+                  Automatic uses Summit lift for 3D models, Star courier for games, Projection booth for videos and Neural spark for other projects.
                   {" "}Off stops these animations in every project, even those with their own choice.
                 </p>
               </div>

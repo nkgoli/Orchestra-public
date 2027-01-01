@@ -1,13 +1,14 @@
 /** Canvas primitives shared by the project scenes. Every brush belongs to one drawing surface. */
 import type { MotionState } from "./playback.js";
 
-/** Logical dimensions use a height of 300. Time is animation time in seconds, never project progress. */
+/** Use a 300-unit height. Time is in seconds. Position follows reported waypoints from 0 to 1. */
 export type Painter = (
   context: CanvasRenderingContext2D,
   width: number,
   height: number,
   time: number,
   state: MotionState,
+  position: number,
 ) => void;
 type Fill = string | CanvasGradient;
 export const TAU = Math.PI * 2;

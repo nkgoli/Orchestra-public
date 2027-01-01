@@ -18,7 +18,7 @@ flowchart LR
     agent --> save{"Orchestra checks<br/>the save"}
     save -- "stored as a<br/>new revision" --> design[("Designs/name")]
     save -. "warnings: unreadable text,<br/>links to missing screens" .-> agent
-    design --> view["Design mode<br/>Click through · Device · Themes"]
+    design --> view["Design mode<br/>Screen tabs · Device · Themes"]
     design --> tasks["Build Tasks<br/>get the screens' outline"]
 ```
 
@@ -48,16 +48,25 @@ A design you start from a template is the project's own copy. Ask the Agent to m
 
 *A template preview. Choose a screen to see what opens when someone selects a link, then select **Use template**.*
 
+## While screens are in progress
+
+The Agent can save screen names before filling in the design. Open a screen marked **Design in progress** to see how many screens are ready in this design. If another screen is ready, use its **View** button to open it.
+
+A screen can also be waiting for artwork from a Task. Check **Work** for that Task. The project’s **Design** step counts screens across all designs, so its total can differ from the one you’re looking at.
+
+- **Empty screen in this revision** means you’re reading an earlier save. Choose **Back to the latest** to check the current version.
+- **Couldn’t draw this screen** or **Couldn’t open this design** means the viewer had trouble loading it. Choose **Retry**. Your saved revision stays intact.
+
 ## Look at a design
 
 ![Design mode showing the Overview screen of an HTML design called Folio Ledger, a revenue dashboard. Above it are the design picker, "Revision 3, saved by the Agent", New design, History, Themes, Remove, the screen tabs, Point, the HTML badge and Device set to Desktop. The chat is minimized to a bubble.](../images/design-mode.png)
 
-*An HTML design in Click through. The tabs under the bar are its screens.*
+*An HTML design. Follow links directly or use the tabs to switch screens.*
 
 | Control | What it does |
 | --- | --- |
-| **Designs** | Choose which design to open. |
-| **Click through** | On by default: links and buttons go to the screens they name, as they would for a person. Turn it off to see the editing tools. |
+| **Open a design** | Select the current design’s title to switch designs. |
+| **Click through** | On block designs only. Turn it off to edit the blocks or leave it on to follow links. |
 | **Device** | Preview the screens as **Web**, **Desktop**, **Tablet** or **Phone**. The design itself doesn't change. |
 | **Point** | On an HTML design, point at a part of the screen so your next message names it. See [Point at part of a screen](#point-at-part-of-a-screen). |
 | **Themes** | Apply a ready-made look. See [Themes](#themes). |

@@ -111,20 +111,24 @@ export async function verifyJourneyOverview(): Promise<void> {
       expect(cards.querySelector('[aria-current="step"]')).toBe(button("Art direction"));
       expect(button("Art direction").textContent).toContain("Saved · v2");
       expect(button("Build plan").disabled).toBe(true);
-      for (const kind of ["app", "research", "model", "website", undefined] as const) {
+      for (const kind of ["app", "research", "website", undefined] as const) {
         await render({ projectKind: kind });
         expect(scene()).toBe("brain");
       }
+      await render({ projectKind: "model" });
+      expect(scene()).toBe("summit");
       await render({ projectKind: "video" });
       expect(scene()).toBe("cinema");
       expect(cards.dataset.kind).toBe("video");
       await click("Final cut");
       expect(props.onOpen).toHaveBeenCalledWith("work");
-      await choose("courier");
+      await choose("summit");
+      expect(scene()).toBe("summit");
       await render({ input: project(2, "running", { projectId: "other" }) });
       expect(scene()).toBe("cinema");
       await render({ input: project() });
-      expect(scene()).toBe("courier");
+      expect(scene()).toBe("summit");
+      await choose("courier");
       await globalChoice("off");
       expect(pulseMoving()).toBe("false");
       expect(scene()).toBeUndefined();

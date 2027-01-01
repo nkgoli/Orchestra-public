@@ -24,7 +24,16 @@ Tabs in the **Project** group act on the project that's open. With no project se
 
 ## Personalization
 
-**Project activity animation** controls the scenes in Progress and Guided. **Automatic** uses Star courier for games, Projection booth for videos and Neural spark for other projects. You can also choose a favorite for all projects. **Off** hides every scene on this device and keeps your individual project choices for later.
+**Project activity animation** sets the default scene for **Progress** and **Guided** on this device. Choose a favorite, or leave **Automatic** selected to match the project type.
+
+| Project type | Automatic scene |
+| --- | --- |
+| Apps, websites and research | **Neural spark** |
+| 3D models | **Summit lift** |
+| Games | **Star courier** |
+| Videos | **Projection booth** |
+
+To change just one project, use [**Scene** on Progress](../get-started/idea-to-plan.md#choose-a-progress-scene). **Off** in Settings hides the scenes and their picker across all projects. Turning them back on restores your project choices.
 
 During **In progress** and **Using tools**, a dad joke changes every 12 seconds. Use **Pause jokes** beside the joke to keep a favorite on screen while work continues. **Resume jokes** starts the rotation again.
 

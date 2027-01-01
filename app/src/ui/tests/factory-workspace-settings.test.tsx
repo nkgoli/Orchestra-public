@@ -97,7 +97,9 @@ it("UI-157/NFR-MNT-001: factory-workspace-settings scenario", async () => {
     expect(motion().labels?.[0]?.textContent).toBe("Project activity animation");
     expect(motion().value).toBe("auto");
     expect([...motion().options].map(option => option.textContent))
-      .toEqual(["Automatic", "Neural spark", "Star courier", "Projection booth", "Off"]);
+      .toEqual(["Automatic", "Neural spark", "Summit lift", "Star courier", "Projection booth", "Off"]);
+    chooseMotion("summit");
+    expect(localStorage.getItem(motionKey)).toBe("summit");
     chooseMotion("courier");
     expect(localStorage.getItem(motionKey)).toBe("courier");
     const denied = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Storage denied"); });
