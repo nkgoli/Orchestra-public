@@ -58,6 +58,22 @@ class CancelFaultEventStore extends FakeEventStore {
 
 /** Run inside the existing workflow-owner scenario; this helper registers no scenarios. */
 export async function verifyContract() {
+  await assertContractCase("PM-124: the recorded project lane owns delivery and cancellation of an opening brief", async () => {
+    for (const cancel of [false, true]) {
+      const f = fixture({ supportsConcurrentSessions: true });
+      const { projectId, sourceId, agentId, content } = message;
+      await f.hold({ sessionKind: "project" });
+      await f.attention.recordPending({ sourceId, sourceKind: "humanMessage", sessionKind: "project",
+        agentInput: { agentId, version: 1, state: "queued" } }, f.authority(projectId, sourceId));
+      await f.owner.deliver({ projectId, sourceId, agentId, content });
+      assert.equal(f.effects.length, 0);
+      if (cancel) await f.owner.cancel({ projectId, sourceMessageId: sourceId, expectedVersion: 1, idempotencyKey: "cancel-brief" });
+      await f.finish();
+      assert.deepEqual(f.effects.map(turn => turn.sessionKind), cancel ? [] : ["project"]);
+      assert.equal((await f.read()).agentInput.state, cancel ? "cancelled" : "delivered");
+    }
+  });
+
   await assertContractCase("PM-124/FR-RUNTIME-008: stale steering waits behind reply-only reconciliation and its durable failure continuation", async () => {
     const humanIntent = { ...intent, agentAttemptId: "manager-attempt:human" };
     for (const mode of ["replyReconciliation", "reconciliation", "managerTurnFailure"]) {

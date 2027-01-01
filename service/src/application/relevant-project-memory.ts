@@ -7,17 +7,22 @@ const ignoredWords = new Set("a an and are as at be been but by can did do does 
 const encoder = new TextEncoder();
 const byteLength = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 
-/** Extracts distinct Unicode search terms while discarding short tokens and common connective words. */
-function words(text: string): Set<string> {
-  return new Set((text.toLocaleLowerCase("en-US").match(/[\p{L}\p{N}]+/gu) ?? [])
-    .filter(word => word.length > 1 && !ignoredWords.has(word)));
+/** Keep exact identifiers and their words, so a request for "pond camera" can find
+ * an earlier observation about updatePondCamera without matching "correspond". */
+function words(text: string, lower = text.toLocaleLowerCase("en-US")): Set<string> {
+  const tokens = new Set(lower.match(/[\p{L}\p{N}]+/gu) ?? []);
+  if (/[a-z][A-Z]|[A-Z][A-Z][a-z]/u.test(text)) {
+    const separated = text.replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/([A-Z])([A-Z][a-z])/gu, "$1 $2");
+    for (const word of separated.toLocaleLowerCase("en-US").match(/[\p{L}\p{N}]+/gu) ?? []) tokens.add(word);
+  }
+  return tokens;
 }
 
 /** Most short queries have no hit. Only tokenize possible hits, preserving whole Unicode word matches. */
 function matchingWords(text: string, terms: readonly string[]): ReadonlySet<string> | undefined {
   const lower = text.toLocaleLowerCase("en-US");
   if (terms.length <= 8 && !terms.some(term => lower.includes(term))) return undefined;
-  return new Set(lower.match(/[\p{L}\p{N}]+/gu) ?? []);
+  return words(text, lower);
 }
 
 /** Saved topic keys are explicit labels, never authority or inferred instructions. */
@@ -55,7 +60,7 @@ export function selectRelevantProjectMemory(source: readonly ManagerProjectMemor
   tasks: readonly ProjectJiraItem[] = [], relatedTasks: ReadonlySet<string> = new Set()) {
   const briefBytes = limitAmount(limits, "memoryBriefKib");
   const briefRecords = limits.value("memoryBriefRecords");
-  const terms = [...words(query.slice(0, 8192))].slice(0, 64);
+  const terms = [...words(query.slice(0, 8192))].filter(word => word.length > 1 && !ignoredWords.has(word)).slice(0, 64);
   /** Choose current heads before filtering; an older accepted version must not survive a newer removed or quarantined head. */
   const heads = new Map<string, ManagerProjectMemoryItem>();
   for (const item of source) {

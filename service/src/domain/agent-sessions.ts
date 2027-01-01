@@ -1,5 +1,14 @@
 /** ADR-391/393: the Agent's two persistent sessions share one identity; pure helpers keep their runtime identities and routing in one place. */
 
+import type { ChannelMessage } from "./channel.js";
+
+/** Only a committed opening build with a project type can skip the conversational forwarding turn. */
+export function isOpeningBuild(message: ChannelMessage, messages: readonly ChannelMessage[]): boolean {
+  return message.authorKind === "human" && message.journeyMode === "oneShot" && message.journeyKind !== undefined &&
+    !message.humanCommand && !message.agentInput && !message.design && !message.preview && !message.mentions?.length &&
+    messages.find(entry => entry.authorKind === "human")?.messageId === message.messageId;
+}
+
 /** The Agent's sessions: the human conversation and the project coordination. */
 export type AgentSessionKind = "human" | "project";
 

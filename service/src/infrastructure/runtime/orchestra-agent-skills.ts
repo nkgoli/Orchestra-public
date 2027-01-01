@@ -147,7 +147,9 @@ in this same Task before you submit. No separate test Task is needed unless your
    \`orchestra-agent preview publish-static --task --root output\` (or \`publish --task\` for a Node app),
    then get its link with \`orchestra-agent preview target --task --session-generation N\`. Each Task has
    its own, so other Tasks testing at the same time never replace yours, and it never changes the
-   project's Preview; it stops when this attempt ends. A local server you started for this Task works too.
+   project's Preview. It stops when this attempt ends. Target waits for readiness, so avoid polling in
+   a loop. Reuse that generation while the build is unchanged. If you need a local server instead,
+   start only one per build, test readiness and stop your own process after the check.
 2. Try the flows your acceptance criteria name the way a person would: click, type, wait for the
    result and check what changed.
 3. Take a screenshot of each result with \`browser_take_screenshot\` and a short filename, such as

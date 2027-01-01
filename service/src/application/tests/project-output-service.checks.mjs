@@ -91,6 +91,24 @@ export async function verifyContract() {
     assert.deepEqual(resolve(), expected);
   });
 
+  await assertContractCase("A model grant includes only its recorded cover in the same sealed submission", () => {
+    const f = outputDependency();
+    const path = "fish/model.png";
+    const file = { path: "output/" + path, digest: "sha256:" + digest(path), referenceId: "file:" + digest("ref/" + path) };
+    f.submission.workReport.files.push(file);
+    f.submission.evidenceRefs.push(file.referenceId);
+    f.expected.files.push({ path, digest: file.digest });
+    assert.equal(f.resolve(), undefined, "an unregistered image requires its own grant");
+    f.source.thumbnail = path;
+    assert.deepEqual(f.resolve(), f.expected);
+    f.source.submissionId = "submission:" + digest("older");
+    assert.equal(f.resolve(), undefined, "an earlier cover does not grant a new file at that path");
+    f.source.submissionId = f.submission.id;
+    f.ledger.assets.push({ id: "b994532f-1985-40df-a333-cb824cfe7439", kind: "image", feedback: [],
+      revisions: [{ ...f.source, path, sha256: digest(path) }], rejectedRevisions: [1] });
+    assert.equal(f.resolve(), undefined, "a separately recorded human rejection still wins");
+  });
+
   await assertContractCase("Only exact delivered exports and their separately rendered review carry producer proof", () => {
     const { resolve, expected } = sceneDependency();
     const review = reviewRoot + "/review.png";

@@ -1131,6 +1131,8 @@ export async function verifyContract() {
     assert.match(prompt, /selected browser-automation provider for browser checks/u);
     assert.match(prompt, /orchestra-agent preview target --session-generation N/u);
     assert.doesNotMatch(prompt, /Preview browser-operation budget:/u);
+    assert.match(prompt, /target --task --session-generation N once to wait for readiness/u);
+    assert.match(prompt, /sourceKnowledge and linkedTaskHandoff/u);
     assert.doesNotMatch(prompt, /orchestra-agent preview publish/u);
     assert.doesNotMatch(prompt, /orchestra-agent preview snapshot/u);
     assert.doesNotMatch(prompt, /orchestra-agent preview report/u);

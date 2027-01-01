@@ -127,3 +127,73 @@ test("interruption waits for the active harness and prevents the next launch", a
   assert.equal(result.attempted, 1);
   assert.equal(result.missing, 7);
 });
+
+test("collect retains a graded miss after cleanup and only bounded measurements cross the fixture", async () => {
+  const rows = [];
+  const result = await runSeries([...live, "--collect"], { optIn: "1", emit: x => rows.push(x), async execute(args, record) {
+    const data = receipts(args);
+    const miss = !rows.some(r => r.stage === "series-result");
+    if (miss) Object.assign(data[3], { outcome: "incomplete", elapsedMs: 12, timing: { toolWaitMs: 3 },
+      firstTaskMs: -1, efficiency: { usage: { totalTokens: "private" } } });
+    data.forEach(record);
+    return miss ? 1 : 0;
+  } });
+  const first = rows.find(r => r.stage === "series-result");
+  assert.equal(first.reason, "CHECK_FAILED");
+  assert.equal(first.elapsedMs, 12);
+  assert.equal(first.toolWaitMs, 3);
+  assert.equal("firstTaskMs" in first || "tokens" in first, false);
+  assert.equal(result.status, "incomplete");
+  assert.equal(result.attempted, 8);
+  assert.equal(result.coverage[0].delivered, 1);
+});
+
+test("join repeated grades without forwarding free text or incomplete turn profiles", async () => {
+  const rows = [], runId = "a07d3acc-fb4c-42cb-b54a-042408dc2c59", scenarioDigest = "7".repeat(64);
+  await runSeries(["--live", ...basic, "--cases", "quiz"], { optIn: "1", emit: x => rows.push(x), async execute(args, record) {
+    const data = receipts(args);
+    const second = rows.some(r => r.stage === "series-result");
+    Object.assign(data[3], { runId: second ? "private" : runId, scenarioDigest, projectApproval: false,
+      turns: 2, timing: { toolWaitMs: 8 }, toolActivity: { partial: second, profiledTurns: 2, toolOpenMs: 8,
+        foregroundMs: 3, backgroundMs: 4, unresolvedMs: 1 } });
+    data.forEach(record);
+    return 0;
+  } });
+  const [first, second] = rows.filter(r => r.stage === "series-result");
+  assert.equal(first.runId, runId);
+  assert.equal(first.scenarioDigest, scenarioDigest);
+  assert.equal(first.projectApproval, false);
+  assert.equal(first.foregroundMs, 3);
+  assert.equal("runId" in second || "backgroundMs" in second || "unresolvedMs" in second, false);
+});
+
+test("an operator stop before startup never advances the series", async () => {
+  const result = await runSeries([...live, "--collect"], { optIn: "1", async execute(args, record) {
+    record({ stage: "options", error: "BENCHMARK_PAUSED" });
+    return 1;
+  } });
+  assert.equal(result.reason, "BENCHMARK_PAUSED");
+  assert.equal(result.attempted, 1);
+  assert.equal(result.missing, result.planned);
+});
+
+test("collect never retries a blocked provider or overlaps an unconfirmed fixture", async () => {
+  for (const stop of ["sign-in", "provider-limit", "cleanup", "error", "launch"]) {
+    const calls = [];
+    const result = await runSeries([...live, "--collect"], { optIn: "1", async execute(args, record) {
+      const data = receipts(args);
+      calls.push(data[3].provider);
+      if (calls.length > 1) { data.forEach(record); return 0; }
+      data[3].outcome = "incomplete";
+      if (stop === "sign-in") data.splice(0, 4, data[1], data[2], {stage: "projects", error: "PROVIDER_NOT_AUTHENTICATED"});
+      if (stop === "provider-limit") data.unshift({stage: "provider-stop", reason: stop, project: "dog"});
+      if (stop === "cleanup") data[1].unconfirmed++;
+      if (stop === "error") data.push({stage: "projects", error: "UNEXPECTED"});
+      data.forEach(record);
+      return stop === "launch" ? null : 1;
+    } });
+    const blocked = ["sign-in", "provider-limit"].includes(stop);
+    assert.deepEqual(calls, blocked ? ["codex", ...Array(4).fill("claude")] : ["codex"]);
+    assert.equal(result.status, blocked ? "incomplete" : "stopped");
+  }
+});

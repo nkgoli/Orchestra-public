@@ -411,11 +411,20 @@ test("an account hold or blocked first handoff stops further briefs without trea
   assert.equal(providerStop(failed, [], [hold]), "provider-limit");
   assert.equal(providerStop(failed, [], [hold, { code: "MANAGER_TURN_COMPLETED" }]), undefined);
   assert.equal(providerStop(ready, [], [hold]), undefined);
+  assert.equal(providerStop(ready, [], [hold], true), "provider-limit");
+  assert.equal(providerStop(ready, [], [hold, { code: "MANAGER_TURN_COMPLETED" }], true), undefined);
+  assert.equal(providerStop(ready, [], [hold, { code: "MANAGER_TURN_DISPATCHED" }], true), undefined);
+  assert.equal(providerStop(ready, [{}], [hold], true), undefined);
+  assert.equal(providerStop(ready, [], [{ ...hold, reasonCode: "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED" }], true), "sign-in");
   assert.equal(providerStop(ready, [{ usageLimit: "task" }], []), undefined);
   assert.equal(providerStop(ready, [{ usageLimit: "provider" }], []), "provider-limit");
   assert.equal(providerStop(ready, [{ signInRequired: true }], []), "sign-in");
   const blocked = { code: "ACP_TOOL_PERMISSION_STOPPED", reasonCode: "ACP_PERMISSION_HEADLESS_POLICY" };
   assert.equal(providerStop(ready, [], [blocked]), "tool-unavailable");
+  for (const reasonCode of ["ACP_PERMISSION_ROLE_POLICY", "ACP_PERMISSION_MUSE_OPTIONS"]) {
+    assert.equal(providerStop(ready, [], [{ ...blocked, reasonCode }]), "tool-unavailable");
+    assert.equal(providerStop(ready, [{}], [{ ...blocked, reasonCode }]), undefined);
+  }
   assert.equal(providerStop(ready, [], [blocked, { code: "MANAGER_MCP_CALL_COMPLETED" }]), undefined);
   assert.equal(providerStop(ready, [{}], [blocked]), undefined);
 });

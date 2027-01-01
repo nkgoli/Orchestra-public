@@ -264,8 +264,10 @@ export class ManagerTurnOwner {
 
   /** Reserve cancellation before awaiting persistence so a ready queued turn cannot start in the gap. */
   cancelQueued<T>(projectId: string, sourceMessageId: string, commit: () => Promise<T>): Promise<T> {
-    const key = JSON.stringify([projectId, this.#sessionKind({ trigger: "humanMessage" }), sourceMessageId, "humanMessage"]);
-    const entry = this.#entries.get(key);
+    // The initial One shot brief and an ordinary follow-up occupy different lanes.
+    const find = (lane: "human" | "project") =>
+      this.#entries.get(JSON.stringify([projectId, lane, sourceMessageId, "humanMessage"]));
+    const entry = find("human") ?? find("project");
     if (entry?.state === "executing") return Promise.reject(new Error("AGENT_INPUT_ALREADY_RUNNING"));
     if (entry === undefined) return commit(); // Paused/restarted queue: durable attention is the fence.
     const precedingCancellation = entry.cancellation;

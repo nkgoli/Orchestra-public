@@ -1,6 +1,7 @@
 name: Offline benchmark regressions
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
 permissions:
@@ -18,3 +19,6 @@ jobs:
           node --test scripts/test/harness-evaluation.test.mjs
           scripts/test/harness-features.test.mjs scripts/test/harness-repairs.test.mjs
           scripts/test/harness-regression.test.mjs scripts/test/harness-series.test.mjs
+          scripts/test/harness-performance.test.mjs
+      - name: Measure production ACP processing and command admission overhead
+        run: node scripts/check-harness-performance.mjs

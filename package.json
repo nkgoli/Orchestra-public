@@ -49,6 +49,7 @@
     "improvements": "node scripts/check-improvements.mjs",
     "check:visual-probe": "node scripts/check-visual-probe.mjs",
     "check:provider": "node --no-warnings app/src-tauri/scripts/check-provider.mjs",
+    "check:harness-performance": "node scripts/check-harness-performance.mjs",
     "benchmark:series": "node scripts/harness-series.mjs",
     "benchmark:compare": "node scripts/harness-regression.mjs",
     "benchmark:harness": "node --no-warnings app/src-tauri/scripts/benchmark-harness.mjs",

@@ -87,6 +87,7 @@ export class CommandSessions {
         job.total += bytes.length;
         const maximum = this.limits.commandOutputBytes;
         job.output = Buffer.concat([job.output, bytes.subarray(-maximum)]).subarray(-maximum);
+        for (const listener of job.listeners) listener(true);
       };
       child.stdout.on("data", output); child.stderr.on("data", output);
       child.once("error", () => { job.spawnFailed = true; });
@@ -107,15 +108,19 @@ export class CommandSessions {
     return job;
   }
   /** Polling never starts another command and never extends its absolute deadline. */
-  async poll({ commandId, waitMs = this.limits.commandYieldMs }) {
+  async poll({ commandId, waitMs = this.limits.commandYieldMs, offset }) {
     const job = this.#require(commandId);
-    await this.#wait(job, this.#waitMs(waitMs));
-    return this.#snapshot(job);
+    if (offset !== undefined) this.#checkOffset(job, offset);
+    await this.#wait(job, this.#waitMs(waitMs), offset);
+    return offset === undefined ? this.#snapshot(job) : { ...this.#snapshot(job), log: this.log({ commandId, offset }) };
+  }
+  #checkOffset(job, offset) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > job.total) throw fail("COMMAND_LOG_OFFSET_INVALID");
   }
   /** The byte cursor makes a bounded tail explicit, including output already discarded. */
   log({ commandId, offset = 0 }) {
     const job = this.#require(commandId);
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > job.total) throw fail("COMMAND_LOG_OFFSET_INVALID");
+    this.#checkOffset(job, offset);
     const first = job.total - job.output.length, start = Math.max(first, offset);
     return { commandId, offset: start, nextOffset: job.total, lostBytes: Math.max(0, first - offset),
       text: job.output.subarray(start - first).toString("utf8") };
@@ -126,11 +131,17 @@ export class CommandSessions {
     if (!Number.isSafeInteger(value) || value < 0 || value > this.limits.commandYieldMs) throw fail("COMMAND_WAIT_INVALID");
     return value;
   }
-  #wait(job, milliseconds) {
-    if (job.state !== "running" || milliseconds === 0) return Promise.resolve();
+  #wait(job, milliseconds, offset) {
+    if (job.state !== "running" || milliseconds === 0 || (offset !== undefined && job.total > offset)) return Promise.resolve();
     return new Promise(resolve => {
       let timer;
-      const done = () => { this.unschedule(timer); job.listeners.delete(done); resolve(); };
+      // Only log readers wake on output. A normal build poll still waits for exit or the requested timeout.
+      const done = (output = false) => {
+        if (output && (offset === undefined || job.total <= offset)) return;
+        this.unschedule(timer);
+        job.listeners.delete(done);
+        resolve();
+      };
       job.listeners.add(done);
       timer = this.schedule(done, milliseconds);
     });

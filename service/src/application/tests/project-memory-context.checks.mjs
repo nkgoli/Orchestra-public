@@ -44,6 +44,13 @@ export async function verifyContract() {
     assert.deepEqual(brief([recent, choice, { ...choice, version: 2, governance: "tombstoned" }]), [recent]);
     assert.deepEqual(brief([recent, choice], { ...task, state: "CANCELLED" }), [recent]);
     assert.deepEqual(brief([recent, choice], { ...task, evidence: [{ quarantined: true }] }), [recent]);
+    const symbol = fact("camera-control", { title: "updatePondCamera", content: "Uses parseHTTPResponse." });
+    const ordinary = fact("unrelated", { title: "Correspondence", content: "CameraRoller" });
+    assert.deepEqual(selectRelevantProjectMemory([ordinary, symbol], "pond response").memory, [symbol]);
+    assert.deepEqual(selectRelevantProjectMemory([symbol], "updatepondcamera").memory, [symbol]);
+    const note = fact("geometry", { title: "Pond camera", content: "Use a fixed origin." });
+    assert.deepEqual(selectRelevantProjectMemory([note], "updatePondCamera").memory, [note]);
+    assert.deepEqual(selectRelevantProjectMemory([note, { ...note, version: 2, governance: "tombstoned" }], "updatePondCamera").memory, []);
     const accented = fact("unicode", { title: "CAFÉ", content: "年度 摘要" });
     const substring = fact("unrelated", { title: "caféteria", content: "年度別" });
     for (const query of ["café 年度", "café 年度 two three four five six seven eight nine ten"]) {

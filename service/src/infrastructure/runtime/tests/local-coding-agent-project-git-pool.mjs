@@ -263,6 +263,22 @@ export async function verifyTaskSourceKnowledge() {
     const { sourceKnowledge, ...essential } = brief;
     const budget = Buffer.byteLength(JSON.stringify(JSON.stringify(essential)));
     assert.deepEqual(taskBootstrapContext(task, resolved, budget), essential, "the optional hints yield to the actual assignment");
+    // When only the entry fits, do not lose the location or retain a dangling dependency.
+    const { imports, ...entryOnly } = first.modules[0];
+    assert.equal(imports[0].target, "checkout.ts");
+    const partial = { ...first, modules: [entryOnly] };
+    const size = value => Buffer.byteLength(JSON.stringify(JSON.stringify(value)));
+    const smaller = { ...essential, sourceKnowledge: partial };
+    assert.deepEqual(taskBootstrapContext(task, resolved, size(smaller)), smaller);
+    assert.deepEqual(taskBootstrapContext(task, resolved, size(smaller) - 1), essential);
+    const followup = { ...taskReplyContinuity(task), sourceKnowledge: partial };
+    assert.deepEqual(taskReplyContinuity(task, size(followup)), followup);
+    // A predecessor can reorder only files admitted to the current checkout.
+    const linkedTaskHandoff = { items: [{ workItemId: "prior", relation: "projectHistory",
+      reportedFiles: [{ path: "checkout.ts" }, { path: "untracked.ts" }, { path: "secrets.js" }] }],
+      omittedTasks: 0, detailsTool: "get_related_work" };
+    const inherited = await pool.sourceKnowledge(lease, { ...task, projectBaseline: { ...task.projectBaseline, linkedTaskHandoff } });
+    assert.deepEqual(inherited.modules.map(file => file.path), ["checkout.ts", "index.ts"]);
     await writeFile(module, "export function totalWithTax() {}\n");
     const edited = await read();
     assert.notEqual(edited.modules[1].digest, sourceKnowledge.modules[1].digest);

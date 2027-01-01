@@ -106,27 +106,34 @@ export async function verifyContract() {
   await assertContractCase("PM-121/UI-120: a fresh client can restore the project's type and current mode after service restart", async () => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-journey-"));
     let runtime, isMediaProject;
+    const turns = [], release = Promise.withResolvers();
     const boot = () => startSidecar({
       dataRoot: root,
       workExecutorFactory: async context => {
         isMediaProject = context.isMediaProject;
         return {
           executor: { async execute() { assert.fail("No Task was authorized"); } },
-          managerTurns: { async prepare() {}, async decide() { return { kind: "conversation", reply: "Recorded." }; } },
+          managerTurns: { supportsConcurrentSessions: true, async prepare() {}, async decide(turn) {
+            if (turn.projectId === "direct") {
+              turns.push(turn.sessionKind);
+              await release.promise;
+            }
+            return { kind: "conversation", reply: "Recorded." };
+          } },
         };
       },
     });
-    const load = async () => {
-      const response = await fetch(`http://127.0.0.1:${runtime.port}/client/cockpit?projectId=welcome&views=`,
+    const load = async (projectId = "welcome") => {
+      const response = await fetch(`http://127.0.0.1:${runtime.port}/client/cockpit?projectId=${projectId}&views=`,
         { headers: { "x-orchestra-session": runtime.sessionToken } });
       assert.equal(response.status, 200);
       return (await response.json()).projection;
     };
-    const post = async (state, content, selection) => {
+    const post = async (state, content, selection, projectId = "welcome") => {
       const response = await fetch(`http://127.0.0.1:${runtime.port}/phase3/channels/${state.selectedChannelId}/messages`, {
         method: "POST", headers: { "x-orchestra-session": runtime.sessionToken, "content-type": "application/json" },
-        body: JSON.stringify({ projectId: "welcome", expectedVersion: state.selectedChannelVersion, content,
-          idempotencyKey: "select-" + selection.journeyMode + "-" + state.selectedChannelVersion, ...selection }),
+        body: JSON.stringify({ projectId, expectedVersion: state.selectedChannelVersion, content,
+          idempotencyKey: "select-" + projectId + "-" + selection.journeyMode + "-" + state.selectedChannelVersion, ...selection }),
       });
       assert.equal(response.status, 202, await response.text());
     };
@@ -148,7 +155,23 @@ export async function verifyContract() {
         await post(await load(), "A video game with images.", { journeyMode: "guided", journeyKind: kind });
         assert.equal(await isMediaProject("welcome"), ["model", "video"].includes(kind), kind);
       }
+      // The welcome room has no assigned team. Exercise both real lanes on a staffed project.
+      const factory = new FakeProjectRegistryFactory(), base = "http://127.0.0.1:" + runtime.port + "/projects";
+      const headers = { "x-orchestra-session": runtime.sessionToken };
+      const { registry } = await (await fetch(base, { headers })).json();
+      const created = await fetch(base, { method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ project: factory.project({ id: "direct", team: factory.teamOfSize(2) }),
+          expectedVersion: registry.version, idempotencyKey: "direct-create" }) });
+      assert.equal(created.status, 201, await created.text());
+      assert.equal((await fetch(base + "/direct/activate", { method: "POST", headers })).status, 200);
+      for (const [index, content] of ["Start a game.", "Keep it private."].entries()) {
+        await post(await load("direct"), content, { journeyMode: "oneShot", journeyKind: "game" }, "direct");
+        const until = Date.now() + 8000;
+        while (turns.length <= index && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25));
+        assert.deepEqual(turns, ["project", "human"].slice(0, index + 1));
+      }
     } finally {
+      release.resolve();
       await runtime?.close();
       await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }

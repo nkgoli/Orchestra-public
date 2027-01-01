@@ -387,7 +387,7 @@ export async function verifyContract() {
       aquarium: ["Create a small interactive Aquarium with a swimming fish, a turtle modeled in Blender and a switch to turn the tank light on and off.",
         ["aquarium-swim", "aquarium-turtle", "aquarium-light"], [/fish swims/u, /turtle visible/u, /back on/u]],
       koi: ["Make a small interactive Koi Pond with a koi named Sora and a school of minnows. Use Blender for the fish and Three.js for the pond. Let me tap the water to feed them.",
-        ["koi-school", "koi-feed", "koi-approach"], [/Sora/u, /food at/u, /toward the food/u]],
+        ["koi-school", "koi-feed", "koi-approach"], [/the koi/u, /food at/u, /toward the food/u]],
     };
     const run = async (brief, rows, expected) => {
       const current = { ...task, outcomeRef: "Build a responsive browser game. " + brief };
@@ -406,6 +406,12 @@ export async function verifyContract() {
       const proved = await run(brief, rows, scenario);
       assert.match(proved.report.checks[1].referenceId, /^playtest:v1:/u);
       assert.deepEqual(parseTaskWorkReport(proved.report), proved.report);
+      if (scenario === "koi") {
+        for (const alternate of [brief.replace("Sora", "Kai"), brief.replace(" named Sora", "")]) {
+          const result = await run(alternate, rows, "koi");
+          assert.match(result.report.checks[1].referenceId, /^playtest:v1:/u);
+        }
+      }
       const server = rows.map(row => ({ ...row, serverDigest: digest("server") }));
       const live = await run(brief, server, scenario);
       assert.match(live.report.checks[1].referenceId, /^playtest:v1:/u);
@@ -434,7 +440,8 @@ export async function verifyContract() {
     }
     for (const text of [
       scenarios.quiz[0].replace("three", "thirteen"), scenarios.dog[0].replace("three", "four"),
-      scenarios.aquarium[0].replace("a turtle", "no turtle"), scenarios.koi[0].replace("Sora", "Kai"),
+      scenarios.aquarium[0].replace("a turtle", "no turtle"), scenarios.koi[0].replace("a school of minnows", "no minnows"),
+      scenarios.koi[0].replace("tap the water to feed them", "watch the pond"),
       scenarios.dog[0] + " " + scenarios.quiz[0], "Add a reset button to Quick Maths and Dog Walk.",
     ]) {
       const generic = await run(text, [desktop, phone], undefined);

@@ -50,6 +50,31 @@ test("bounded logs expose truncation and byte cursors without flooding poll resu
   assert.throws(() => commands.log({ ...session, offset: 21 }), /COMMAND_LOG_OFFSET_INVALID/u);
 });
 
+test("a readiness poll returns state and new bytes together while an exit poll keeps waiting", async t => {
+  const { commands, processes, clock } = await fixture(t, { commandOutputBytes: 8 });
+  const session = await commands.execute({ requestKey: "serve", command: "serve", yieldMs: 0 });
+  const child = processes.launches[0];
+  const exiting = commands.poll(session);
+  const ready = commands.poll({ ...session, offset: 0 });
+  child.output("boot ready", "stderr");
+  const seen = await ready;
+  assert.equal(seen.state, "running");
+  assert.deepEqual(seen.log, { commandId: session.commandId, offset: 2, nextOffset: 10, lostBytes: 2, text: "ot ready" });
+  assert.equal(clock.pendingCount, 2); // Execution deadline and the original exit poll.
+  child.output("!");
+  const next = await commands.poll({ ...session, offset: seen.log.nextOffset });
+  assert.equal(next.log.text, "!");
+  const idle = commands.poll({ ...session, offset: next.log.nextOffset, waitMs: 10 });
+  clock.advance(10);
+  assert.equal((await idle).log.text, "");
+  await assert.rejects(commands.poll({ ...session, offset: 12 }), /COMMAND_LOG_OFFSET_INVALID/u);
+  const last = commands.poll({ ...session, offset: next.log.nextOffset });
+  child.complete();
+  assert.equal((await last).state, "completed");
+  assert.equal((await exiting).log, undefined);
+  assert.equal(clock.pendingCount, 0);
+});
+
 test("polling never renews execution time, and missing native stop proof stays explicit", async t => {
   const { commands, processes, clock } = await fixture(t, { backgroundCommandMs: 100 }, true);
   const first = await commands.execute({ requestKey: "deadline", command: "long build", yieldMs: 0 });

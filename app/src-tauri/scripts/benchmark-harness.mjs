@@ -11,6 +11,7 @@ import { sealedWorkspaceReader, workspaceOmitsOutput } from "./benchmark-output.
 import { fixtureEnvironment, install, read, sha } from "./benchmark-runtime.mjs";
 import { collectNativeDesignEvidence, evaluateHarnessRun, harnessBudget } from "../../../scripts/harness-evaluation.mjs";
 import { replayAsset } from "../../../scripts/harness-features.mjs";
+import { prepareReplayStatics, readReplayStaticBody } from "../../../scripts/harness-replay-static.mjs";
 import { createRepairTracker, summarizeRepairBatch } from "../../../scripts/harness-repairs.mjs";
 import { measureEfficiency, namedScenario, providerStop } from "../../../scripts/harness-efficiency.mjs";
 import { turnTimingReport } from "../../../scripts/turn-timing.mjs";
@@ -139,6 +140,7 @@ async function launch(payload) {
       ...(body !== undefined && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(opts.timeout ?? 15000),
     });
+    if (opts.replayLimit !== undefined) return readReplayStaticBody(response, opts.replayLimit);
     check(Number(response.headers.get("content-length") ?? 0) < 32 * 1024 * 1024, "FIXTURE_RESPONSE_LIMIT");
     const bytes = Buffer.from(await response.arrayBuffer());
     check(bytes.length < 32 * 1024 * 1024, "FIXTURE_RESPONSE_LIMIT");
@@ -515,8 +517,9 @@ async function observe(run) {
   if (busy) run.idle = undefined;
   else run.idle ??= Date.now();
   const idle = run.idle && Date.now() - run.idle;
+  const hold = idle > 15000 && providerStop(p.managerCommunication, tasks, records, true);
   if (complete && idle > 8000) run.result = "settled";
-  else if (failed && idle > 15000) run.result = "blocked";
+  else if ((failed || hold) && idle > 15000) run.result = "blocked";
   else if (idle > 180000 && Date.now() - run.changed > 150000) run.result = "idle";
   else if (budget.exhausted) run.result = "budget";
   const evidence = {
@@ -535,7 +538,7 @@ async function observe(run) {
     failures: summary.failed,
   };
   if (!run.result) return;
-  if (run.result === "idle" || run.result === "blocked") run.providerStop = providerStop(p.managerCommunication, tasks, records);
+  if (run.result === "idle" || run.result === "blocked") run.providerStop = hold || providerStop(p.managerCommunication, tasks, records, true);
   evidence.projectId = id;
   evidence.repairs = run.repairs.measure(evidence);
   out({ stage: "repairs", project: test.id, ...evidence.repairs });
@@ -584,6 +587,13 @@ async function observe(run) {
     run.files.set(key, bytes);
   }
   if (run.result === "budget" && busy) fail("TEST_BUDGET");
+  // Supplemental styles, images and fonts can only help an offline browser load the
+  // selected immutable page. Keep them out of the submitted file and evidence map.
+  if (run.result === "settled") {
+    run.withStatic = await prepareReplayStatics(snapshots, run.files, (commit, path, limit) =>
+      api.request("/projects/" + id + "/workspace/file?" + new URLSearchParams({ commit, path }),
+        undefined, { replayLimit: limit }), remaining);
+  }
 }
 
 // Review APIs intentionally omit editable .blend sources and truncate large
@@ -607,14 +617,14 @@ async function grade(run, payload) {
   Object.assign(evidence, { turns: timing.turns, totalAgentMs: timing.totalAgentMs,
     timing: timing.totals, bottlenecks: timing.bottlenecks });
   check(stopped && id.startsWith("bench-"), "FIXTURE_NOT_STOPPED");
-  const replay = async input => {
+  const replay = async (input, page) => {
     const { PackagedChromiumDesignRenderer } = await import("../../../service/dist/infrastructure/design-render/packaged-chromium-design-renderer.js");
     const renderer = new PackagedChromiumDesignRenderer({
       nodeExecutable: payload.node,
       workerPath: join(payload.runtimeRoot, "browser-runtime", "launchers", "design-render.mjs"),
       stateRoot: join(root, "behavior-replay"),
     });
-    return renderer.playtest(input);
+    return renderer.playtest(run.withStatic?.(input, page) ?? input);
   };
   const score = await evaluateHarnessRun(test, evidence, async (source, path) => {
     if (source.commit) return run.files.get(source.commit + ":" + path);
@@ -659,6 +669,13 @@ async function main() {
     .sort((a, b) => Number(!!a.blender) - Number(!!b.blender))
     .filter((test) => !values.cases || values.cases.split(",").includes(test.id));
   check(queue.length && (!values.cases || values.cases.split(",").length === queue.length), "INVALID_CASES");
+  // An unattended series can be stopped between projects without killing a running fixture.
+  const stopFile = join(repo, "service/.live-evidence", "stop-after-current");
+  const stoppedByOperator = async () => lstat(stopFile).then(() => true, error => {
+    if (error.code !== "ENOENT") throw error;
+    return false;
+  });
+  check(!(await stoppedByOperator()), "BENCHMARK_PAUSED");
   stage = "installation";
   const payload = await install();
   try {
@@ -676,6 +693,7 @@ async function main() {
     // Run strictly serially. A still-busy or interrupted project cannot overlap the next project.
     for (const test of queue) {
       if (interrupted) break;
+      check(!(await stoppedByOperator()), "BENCHMARK_PAUSED");
       const status = await api.request("/local/service/status");
       check(!status.busy, "TEST_BUSY");
       await start(test, settings, !values["no-auto-approve"]);

@@ -85,7 +85,7 @@ export async function replayDelivery(scenario, candidates, read, replay) {
       remaining -= bytes.length;
     }
     if (!files.some(([name]) => name === relative(entry))) return unknown();
-    const rows = await replay({ scenario, widths: [1040, 390], entry: relative(entry), files });
+    const rows = await replay({ scenario, widths: [1040, 390], entry: relative(entry), files }, selected[0]);
     return gradeInteractions(scenario, rows);
   } catch {
     // Replaying a verified delivery is an additional observation. It cannot rewrite the original grade.

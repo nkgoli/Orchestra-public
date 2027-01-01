@@ -33,7 +33,7 @@ import { ONE_SHOT_IDLE_PREFIX, oneShotIdleSource } from "../../application/index
 import { LimitSettingsService, RemoteChatAccessService } from "../../application/index.js";
 import { registerLimitSettingsRoutes, registerRemoteChatAccessRoutes } from "../../transport/index.js";
 import { readLimitsFile } from "../../infrastructure/index.js";
-import { isHumanSessionIdentity, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
+import { isHumanSessionIdentity, isOpeningBuild, limitAmount, wakeUpSessionKind, type AdjustableLimitsPort, type AgentTaskBinding,
   type LimitsFileReading } from "../../domain/index.js";
 import { ProviderSessionWaits, TaskActivationOwner, ManagerTurnOwner, HumanCommandOwner, ConsultantResponseOwner, SubagentTurnSlots, type QueuedManagerTurn, CockpitReadModels,
   isManagerSignInHold, isTransientManagerTurnFailure, managerTurnContinuationDelayMs, projectIntelligence, taskDurationHistory, taskPlanningHolds, renderQuickStatus, supersededManagerTurnFailures, turnAnswersHuman, managerTurnSessionKind,
@@ -8610,6 +8610,7 @@ export async function startSidecar(
             {
               sourceId: message.messageId,
               sourceKind,
+              ...(channel && isOpeningBuild(message, channel.messages) ? { sessionKind: "project" as const } : {}),
               ...(sourceKind !== "humanMessage" || project.team.manager === undefined ? {} : { agentInput: {
                 agentId: project.team.manager.id, ...(message.agentInput === undefined ? {} : { agentAttemptId: message.agentInput.agentAttemptId }), version: 1, state: "queued" as const } }),
               ...(message.consultantUpdate === undefined
@@ -12710,7 +12711,11 @@ export async function startSidecar(
           // ADR-379: a plain message to a busy Agent joins its running turn when the runtime takes input mid-turn; otherwise
           // it waits in the human's lane for the next turn (ADR-377).
           const intent = input.agentInput ?? defaultAgentSteer(input.projectId, project.team.manager.id, (input.attachments?.length ?? 0) > 0);
-          await managerAttention.recordPending({ sourceId: input.messageId, sourceKind: "humanMessage", agentInput: {
+          // A human starting a typed One shot build already addressed project coordination.
+          // Persist the lane before activation. Later chat, switches and steering retain the conversation path.
+          const direct = input.openingBrief && !intent;
+          await managerAttention.recordPending({ sourceId: input.messageId, sourceKind: "humanMessage",
+            ...(direct ? { sessionKind: "project" as const } : {}), agentInput: {
             agentId: project.team.manager.id, ...(intent === undefined ? {} : { agentAttemptId: intent.agentAttemptId }), version: 1, state: "queued" } },
             managerAttentionAuthority(input.projectId, input.messageId));
           if (

@@ -29,7 +29,11 @@ const steps = [
   { name: "harness evaluation", command: ["node", "--test",
     "scripts/test/harness-evaluation.test.mjs", "scripts/test/harness-features.test.mjs",
     "scripts/test/harness-regression.test.mjs", "scripts/test/harness-repairs.test.mjs", "scripts/test/harness-series.test.mjs",
-    "scripts/test/provider-capability-probe.test.mjs"] },
+    "scripts/test/scene-model-parts.test.mjs", "scripts/test/harness-replay-static.test.mjs", "scripts/test/harness-performance.test.mjs", "scripts/test/provider-capability-probe.test.mjs"] },
+  { name: "offline ACP overhead", command: ["node", "scripts/check-harness-performance.mjs"] },
+  // Only the comparison process reads private report paths. Never interpolate them into a command.
+  ...(process.env.ORCHESTRA_HARNESS_BASELINE !== undefined || process.env.ORCHESTRA_HARNESS_CANDIDATE !== undefined
+    ? [{ name: "measured One shot regressions", command: ["node", "scripts/harness-regression.mjs", "--from-env"] }] : []),
   { name: "continuity metrics", command: ["node", "--test", "scripts/test/continuity-metrics.test.mjs"] },
   { name: "ACP adapter conformance", command: [npm, "run", "-s", "test:acp-adapters"] },
   ...(quick ? [] : [

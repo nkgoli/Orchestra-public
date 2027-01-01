@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 
 import {
   createAcpPermissionHandler,
+  createManagedPublicCommentaryController,
   createPublicCommentaryController,
   normalizeOrchestraToolEvent,
 } from "../../integrations/acp/runtime-host/public-commentary.js";
@@ -14,6 +15,82 @@ import { McpCallTraceJournal } from "../../integrations/acp/runtime-host/mcp-cal
 import { patchClaudePermissionWording } from "../../service/scripts/patch-claude-permission-wording.mjs";
 import { readFile } from "node:fs/promises";
 import { registerManagerCommandTools } from "../../integrations/acp/managed-runtime/manager-commands.mjs";
+
+/** Muse v0.12.1 forwards the MSP approval subject as rawInput and exposes
+ * permanent and one-time choices together. See upstream src/main.rs:9650-9755. */
+function museRequest(name = "diagram_write") {
+  const toolName = "mcp__orchestra__" + name;
+  return { sessionId: "active", inferredKind: "other", raw: { sessionId: "active",
+    toolCall: { toolCallId: "call_123", status: "pending", kind: "other", title: toolName, rawInput: { kind: "tool", toolName } },
+    options: [
+      { optionId: "allow_session", kind: "allow_always", name: "Session" },
+      { optionId: "allow_once", kind: "allow_once", name: "Once" },
+      { optionId: "allow_local_mcp_tool", kind: "allow_always", name: "Always" },
+      { optionId: "abort", kind: "reject_once", name: "Abort" },
+    ] } };
+}
+
+/** Use the live controller and handler, with only the active turn and catalog supplied by the fixture. */
+function museHandler({ environment = {}, servers = [{ name: "orchestra" }], taskHelper = false,
+  workspaceAccess = "readOnly", activeTurn = session => session === "active" ? "turn" : undefined,
+  hasTool = async name => ["diagram_write", "design_write", "plan_edit", "get_current_task_context"].includes(name) } = {}) {
+  const publicCommentary = createManagedPublicCommentaryController({ ORCHESTRA_ACP_AGENT: "muse",
+    ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "fixture",
+    ORCHESTRA_AGENT_BRIDGE_ROLE: "manager", ...environment }, servers, { activeTurn, hasTool });
+  return createAcpPermissionHandler({ publicCommentary, taskHelper, workspaceAccess, checkWorkspace() {} });
+}
+
+test("Muse headless Manager can dispatch the three registered Orchestra calls once without a prior tool start", async () => {
+  const decide = museHandler();
+  for (const name of ["diagram_write", "design_write", "plan_edit"]) {
+    const request = museRequest(name);
+    if (name === "design_write") delete request.raw.toolCall.title;
+    assert.deepEqual(await decide(request), { outcome: "allow_once" });
+  }
+  const task = museHandler({ environment: { ORCHESTRA_AGENT_BRIDGE_ROLE: undefined }, workspaceAccess: "readWrite" });
+  assert.deepEqual(await task(museRequest("get_current_task_context")), { outcome: "allow_once" });
+  assert.deepEqual(await decide(museRequest("get_current_task_context")), { outcome: "cancel" });
+});
+
+test("Muse tool subjects cannot borrow an identity, broader permissions or a persistent choice", async () => {
+  const decide = museHandler({ workspaceAccess: "readWrite" });
+  const base = museRequest();
+  const call = base.raw.toolCall;
+  const input = call.rawInput;
+  const once = base.raw.options[1];
+  for (const variant of [
+    { title: "mcp__orchestra__design_write" }, { kind: "execute" }, { status: "completed" }, { toolCallId: "?" },
+    { rawInput: undefined }, { rawInput: {} }, { rawInput: { kind: "tool" } },
+    ...[{ kind: "shell" }, { command: "echo test" }, { server: "foreign" }, { permissions: {} },
+      { additionalPermissions: {} }, { toolName: "mcp__foreign__diagram_write" }].map(fields => ({ rawInput: { ...input, ...fields } })),
+    { name: "Bash" }, { locations: [] }, { _meta: { claudeCode: { toolName: "PowerShell" } } },
+  ]) {
+    assert.deepEqual(await decide({ ...base, raw: { ...base.raw, toolCall: { ...call, ...variant } } }), { outcome: "cancel" });
+  }
+  for (const options of [[], [base.raw.options[0]], [once, once], [{ ...once, optionId: "allow_session" }],
+    [once, { ...once, kind: "allow_always" }], [once, null]]) {
+    assert.deepEqual(await decide({ ...base, raw: { ...base.raw, options } }), { outcome: "cancel" });
+  }
+  assert.deepEqual(await museHandler({ hasTool: async () => true })(museRequest("unregistered")), { outcome: "cancel" });
+});
+
+test("Muse grants stay scoped to the active ACP session, exact role, live bridge and advertising host", async () => {
+  const request = museRequest();
+  for (const config of [{ environment: { ORCHESTRA_AGENT_BRIDGE_TOKEN: "" } }, { servers: [] },
+    { environment: { ORCHESTRA_AGENT_BRIDGE_ROLE: "reader" } }, { environment: { ORCHESTRA_MANAGER_SESSION_KIND: "human" } },
+    { taskHelper: true }, { activeTurn: () => undefined }, { hasTool: async () => false }]) {
+    assert.deepEqual(await museHandler(config)(request), { outcome: "cancel" });
+  }
+  const decide = museHandler();
+  assert.deepEqual(await decide({ ...request, raw: { ...request.raw, sessionId: "foreign" } }), { outcome: "cancel" });
+  assert.deepEqual(await decide(request, { signal: AbortSignal.abort() }), { outcome: "cancel" });
+  let turn = "original";
+  const expired = museHandler({ activeTurn: () => turn, hasTool: async () => { turn = "replaced"; return true; } });
+  assert.deepEqual(await expired(request), { outcome: "cancel" });
+  const foreign = museHandler({ environment: { ORCHESTRA_ACP_AGENT: "codex" } });
+  delete request.raw.toolCall.title;
+  assert.deepEqual(await foreign(request), { outcome: "reject_once" });
+});
 
 test("FR-TOOL-001/NFR-SUP-001: record exact ACP permission causes and unknown adapter-only refusals", async () => {
   const cwd = process.cwd();

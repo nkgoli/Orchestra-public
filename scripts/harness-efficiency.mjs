@@ -12,15 +12,20 @@ export function namedScenario(test, quizName, fishName) {
 
 /** A shared account stop or an unavailable handoff cannot be solved by sending
  * more briefs to the same provider. Only inspect the settled, project-scoped case. */
-export function providerStop(manager, tasks, records) {
+export function providerStop(manager, tasks, records, idle = false) {
   const failed = manager?.state === "failed";
-  const last = failed && records.findLast(r => r.code === "MANAGER_TURN_PROCESS_FAILED" || r.code === "MANAGER_TURN_COMPLETED");
+  // A restored "ready" roster can conceal a failed first turn. Only a settled project
+  // with no Task and no newer dispatch or completion can use the diagnostic alone.
+  const last = (failed || (idle && !tasks.length)) && records.findLast(r =>
+    ["MANAGER_TURN_PROCESS_FAILED", "MANAGER_TURN_COMPLETED", "MANAGER_TURN_DISPATCHED"].includes(r.code));
   const cause = failed && (manager.reasonCode ?? last?.reasonCode);
   if (cause === "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED" ||
       last?.reasonCode === "PERSISTENT_BACKEND_PROVIDER_QUOTA_EXHAUSTED" || tasks.some(t => t.usageLimit === "provider")) return "provider-limit";
   const signIn = ["PROJECT_RUNTIME_NOT_AUTHENTICATED", "AUTHENTICATION_REQUIRED", "PERSISTENT_BACKEND_AUTHENTICATION_REQUIRED"];
   if (signIn.includes(cause) || signIn.includes(last?.reasonCode) || tasks.some(t => t.signInRequired)) return "sign-in";
-  if (!tasks.length && records.some(r => r.code === "ACP_TOOL_PERMISSION_STOPPED" && r.reasonCode === "ACP_PERMISSION_HEADLESS_POLICY") &&
+  if (!tasks.length && records.some(r => r.code === "ACP_TOOL_PERMISSION_STOPPED" &&
+      (r.reasonCode === "ACP_PERMISSION_HEADLESS_POLICY" || r.reasonCode === "ACP_PERMISSION_ROLE_POLICY" ||
+        r.reasonCode?.startsWith("ACP_PERMISSION_MUSE_"))) &&
       !records.some(r => r.code === "MANAGER_MCP_CALL_COMPLETED")) return "tool-unavailable";
   return undefined;
 }
