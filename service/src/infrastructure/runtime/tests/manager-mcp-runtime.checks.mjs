@@ -232,6 +232,9 @@ export async function verifyContract() {
       assert.match(standalone, /ONE implementation Task.*projectOutput after planning.*inspected exports.*playtest/u);
       assert.match(standalone, /planning\.doneWhen.*unless state changed.*confirmed advancement/u);
       assert.match(standalone, /plan_edit and diagram_write in parallel.*first tool batch.*design_write when ready.*Never hold the plan/u);
+      assert.match(standalone, /screenshots.*screen ids in design_write.*Inspect the returned images before handoff.*missing images without repeating/u);
+      assert.match(standalone, /save it before optional implementation research.*required by the brief/u);
+      assert.match(standalone, /each criterion and evidence bullet to 300 characters/u);
       assert.match(standalone, /saved artifacts and no holds.*submitPlanning.*only on confirmed advancement/u);
       assert.match(standalone, /design_screen_edit.*saved expectedRevision.*exact replacements/u);
       assert.match(standalone, /repeated SVG details.*htmlParts:.*values:/u);

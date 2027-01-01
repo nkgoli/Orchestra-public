@@ -36,6 +36,25 @@ test("browser checks group queue and tool durations without arbitrary labels or 
   } });
 });
 
+test("DevTools timings include failures and leave Playwright distributions independent", async () => {
+  const sample = { code: "MCP_REQUEST_FINISHED", instanceId: "bundled:chrome-devtools", diagnosticId: "a", stage: "tools_call",
+    counters: { devtoolsSnapshot: 1, queueMs: 31, executionMs: 250 } };
+  const records = [sample, sample,
+    { ...sample, diagnosticId: "b", code: "MCP_REQUEST_FAILED", counters: { devtoolsAudit: 1, queueMs: 0, executionMs: 5000 } },
+    { ...sample, diagnosticId: "c", instanceId: "bundled:playwright", counters: { browserSnapshot: 1, queueMs: 2, executionMs: 8 } },
+    { ...sample, diagnosticId: "d", instanceId: "bundled:playwright" },
+    { ...sample, diagnosticId: "e", counters: { ...sample.counters, browserSnapshot: 1 } },
+    { ...sample, diagnosticId: "f", counters: { devtoolsPrivate: 1, queueMs: 0, executionMs: 1 } },
+    { ...sample, diagnosticId: "g", counters: { browserSnapshot: 1, queueMs: 0, executionMs: 1 } }];
+  for (const report of [await runtimeMetrics(records), await turnTimingReport(records)]) {
+    assert.deepEqual(report.browserTimings, {
+      devtoolsSnapshot: { queueMs: distribution([31]), executionMs: distribution([250]) },
+      devtoolsAudit: { queueMs: distribution([0]), executionMs: distribution([5000]) },
+      browserSnapshot: { queueMs: distribution([2]), executionMs: distribution([8]) },
+    });
+  }
+});
+
 test("start time requires the exact Task and attempt, regardless of log order", async () => {
   const start = { code: "MANAGER_JIRA_ASSIGNMENT_DELIVERED", workItemId: "A", attemptId: "x", durationMs: 200 };
   const first = { ...start, code: "TASK_FIRST_RUNTIME_ACTIVITY", durationMs: 80 };

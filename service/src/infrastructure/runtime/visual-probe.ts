@@ -8,6 +8,7 @@ interface ProbeOptions {
   readonly selectors?: string[];
   readonly baseline?: { readonly width: number; readonly height: number; readonly boxes: readonly (number[] | null)[] };
   readonly expected?: string | readonly string[];
+  readonly waitForMs?: number;
   readonly motion?: string;
   readonly motionRegion?: MotionTarget["motionRegion"];
   readonly motions?: readonly MotionTarget[];
@@ -29,10 +30,14 @@ export function expandBrowserProbe(source: string): string {
   const region = (value: unknown) => value === undefined || Array.isArray(value) && value.length === 4 &&
     value.every((v, index) => Number.isSafeInteger(v) && v >= (index < 2 ? 0 : 1));
   if (!record(options) || Object.keys(options).some(k =>
-    !["selectors", "baseline", "expected", "motion", "motionRegion", "motions"].includes(k))) return invalid();
-  const { selectors, baseline, expected, motion, motionRegion, motions } = options;
+    !["selectors", "baseline", "expected", "waitForMs", "motion", "motionRegion", "motions"].includes(k))) return invalid();
+  const { selectors, baseline, expected, waitForMs, motion, motionRegion, motions } = options;
   if (selectors !== undefined && !list(selectors) ||
       expected !== undefined && !selector(expected) && !list(expected) ||
+      // The optional wait is one shared budget for the whole expected state. Bound
+      // untrusted input so a long script cannot occupy the browser until its transport deadline.
+      waitForMs !== undefined && (typeof waitForMs !== "number" || !Number.isSafeInteger(waitForMs) ||
+        waitForMs < 0 || waitForMs > 5000 || !(typeof expected === "string" || Array.isArray(expected) && expected.length)) ||
       motion !== undefined && !selector(motion) || motionRegion !== undefined && (motion === undefined || !region(motionRegion)) ||
       motions !== undefined && (motion !== undefined || !Array.isArray(motions) || motions.length < 1 || motions.length > 8 ||
         !motions.every(target => record(target) && Object.keys(target).every(k => k === "motion" || k === "motionRegion") &&
@@ -48,8 +53,7 @@ export function expandBrowserProbe(source: string): string {
 }
 
 /** Keep self-contained for Playwright browser_evaluate. Return geometry and indices only, no content or images. */
-export async function inspectBrowserView({ selectors = [], baseline, expected, motion, motionRegion, motions }: ProbeOptions = {}) {
-  const width = innerWidth, height = innerHeight;
+export async function inspectBrowserView({ selectors = [], baseline, expected, waitForMs = 0, motion, motionRegion, motions }: ProbeOptions = {}) {
   const issues: string[] = [];
   const box = (e: Element | null) => {
     if (!e || e.getClientRects().length === 0) return null;
@@ -58,6 +62,21 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
     const r = e.getBoundingClientRect();
     return r.width && r.height ? [r.x, r.y, r.width, r.height].map(Math.round) : null;
   };
+  const find = (selector: string) => {
+    try { return document.querySelector(selector); } catch { return null; }
+  };
+  // Wait in the page for all expected targets together. Measure the resulting
+  // layout only after readiness, never combine boxes from different page states.
+  const targets = typeof expected === "string" ? [expected] : expected ?? [];
+  if (waitForMs > 0 && targets.length) {
+    const deadline = performance.now() + waitForMs;
+    while (!targets.every(target => box(find(target)))) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(40, remaining)));
+    }
+  }
+  const width = innerWidth, height = innerHeight;
   if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) issues.push("horizontal-scroll");
   const controls = document.querySelectorAll("img,video,canvas,a[href],button,input,select,textarea,[role=button],h1,h2,h3,label");
   if (controls.length > 400) issues.push("sample-truncated");
@@ -85,9 +104,6 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
         x >= 0 && x < width && y >= 0 && y < height && !e.contains(document.elementFromPoint(x, y)))
       issues.push("covered-control:" + i);
   }
-  const find = (selector: string) => {
-    try { return document.querySelector(selector); } catch { return null; }
-  };
   const boxes = selectors.slice(0, 20).map(selector => box(find(selector)));
   if (baseline && (width !== baseline.width || height !== baseline.height || baseline.boxes.length !== boxes.length))
     issues.push("incompatible-baseline");

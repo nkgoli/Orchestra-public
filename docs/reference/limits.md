@@ -8,7 +8,7 @@ You can set limits in three places.
 | --- | --- | --- |
 | **Settings → Token budget** | Project costs and tokens, Task tokens and request limits | At the next turn or execution |
 | **Settings → Limits** | The 28 you're most likely to change | As each row says, usually from the limit's next use |
-| `limits.json` in the Orchestra data folder | The other 104 | When Orchestra starts |
+| `limits.json` in the Orchestra data folder | The other 108 | When Orchestra starts |
 
 Only you can change limits. Limits that protect a contract, a stored record or security are fixed in code and aren't listed here.
 
@@ -144,6 +144,7 @@ Set these in `limits.json`, using the key in the first column.
 | `commandYieldSeconds` | 10 seconds | 0–30 | **Command wait.** How long command execution or polling waits before returning its current state. |
 | `checkoutGitCommandSeconds` | 30 seconds | 10–1,800 | **Task checkout Git command timeout.** How long one Git command saving a Task's work may run. |
 | `mcpServerStartSeconds` | 55 seconds | 10–600 | **MCP server start timeout.** How long a bundled MCP server may take to start. |
+| `playwrightSettleMs` | 150 ms | 100–500 | **Headless Playwright settle delay.** How long bundled Playwright waits after a hidden browser action for work to start. Visible windows, explicit waits and action and navigation deadlines keep their existing behavior. |
 | `designRenderSeconds` | 60 seconds | 10–600 | **Design drawing time.** How long drawing one design's screens may take before it stops. |
 | `designTargetMinutes` | 15 minutes | 1–120 | **Design view link lifetime.** How long a design view link an agent opens in its own browser stays valid. |
 | `previewStartSeconds` | 20 seconds | 5–600 | **Preview start timeout.** How long a Preview server may take to start. |

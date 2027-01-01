@@ -9,7 +9,7 @@ import { McpConnectionService } from "../../../../dist/application/mcp-connectio
 import { McpProjectBindings } from "../../../../dist/composition/sidecar/mcp-project-bindings.js";
 import { buildHttpServer } from "../../../../dist/transport/server.js";
 import { registerMcpAgentRoutes } from "../../../../dist/transport/mcp-agent-routes.js";
-import { mcpError } from "../../../../dist/domain/index.js";
+import { adjustableLimits, mcpError } from "../../../../dist/domain/index.js";
 import { BundledMcpInventoryStore } from "../../../../dist/infrastructure/runtime/bundled-mcp-inventory-store.js";
 import { ManagedMcpSupervisor } from "../../../../dist/infrastructure/runtime/managed-mcp-supervisor.js";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -500,7 +500,9 @@ process.stdin.once("data", (chunk) => { appendFileSync(process.argv[2], String(c
 process.stdin.on("end", () => process.exit(0));
 process.stdin.resume();
 `);
+      let overrides = {};
       const supervisor = new ManagedMcpSupervisor({
+        limits: adjustableLimits(() => overrides),
         runtimeRoot: root, stateRoot: join(root, "state"), nodeExecutable: process.execPath, supervisorExecutable: process.execPath,
         spawnSupervisor: (_executable, _args, options) => spawn(process.execPath, [fakeSupervisor, packets], options),
         connections: new FakeMcpConnections(),
@@ -514,11 +516,14 @@ process.stdin.resume();
         await supervisor.start("bundled:playwright", context("hidden"));
         await supervisor.start("bundled:playwright", context("shown"), choice(true));
         await supervisor.start("bundled:playwright", context("shown"), choice(true));
+        overrides = { playwrightSettleMs: 500 };
         await supervisor.start("bundled:playwright", context("unreadable"), choice(new Error("settings unavailable")));
         await supervisor.start("bundled:semgrep", context("code"), choice(true));
         const sent = (await readFile(packets, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
         assert.deepEqual(sent.map(({ showBrowserWindow }) => showBrowserWindow), [false, true, false, false],
           "hidden by default, shown when chosen, hidden when the choice cannot be read, and never for a server without windows");
+        assert.deepEqual(sent.map(({ playwrightSettleMs }) => playwrightSettleMs), [150, undefined, 500, undefined],
+          "only headless Playwright receives the current post-action settle delay in milliseconds");
         assert.equal(reads, 2, "the choice is read only when a browser process starts");
         const videoInputs = [{ assetId: "test", revision: 1, path: join(root, "private.png"), format: "png", sha256: "0".repeat(64) }];
         const authorized = { ...context("video"), workspaceRoot: root, attemptId: "one", videoInputs };

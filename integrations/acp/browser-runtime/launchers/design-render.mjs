@@ -65,11 +65,15 @@ export async function main() {
     });
     // Only the design view listener (or the one running page's own server) answers; anything else is refused.
     await context.route("**/*", (route) => (new URL(route.request().url()).origin === origin ? route.continue() : route.abort()));
-    for (const shot of request.shots) {
-      const result = request.mode === "models" ? await inspectModels(context, shot, request)
-        : request.mode === "page" ? await snapshot(context, shot, request)
-        : request.mode === "elements" ? await mapScreen(context, shot, request) : await capture(context, shot, request);
-      process.stdout.write(`${JSON.stringify(result)}\n`);
+    // Two static screens at most share a single Chromium process. Keep output
+    // ordered and release both pages before starting the next pair. Interactive
+    // previews, element mapping and model inspection always run individually.
+    const draw = request.mode === "models" ? inspectModels : request.mode === "page" ? snapshot
+      : request.mode === "elements" ? mapScreen : capture;
+    const batch = request.pairedScreens ? 2 : 1;
+    for (let i = 0; i < request.shots.length; i += batch) {
+      const results = await Promise.all(request.shots.slice(i, i + batch).map(shot => draw(context, shot, request)));
+      for (const result of results) process.stdout.write(`${JSON.stringify(result)}\n`);
     }
   } finally {
     await browser.close();
@@ -367,7 +371,8 @@ function parseRequest(text) {
     origins.add(url.origin);
   }
   if (origins.size !== 1) throw new Error("DESIGN_RENDER_REQUEST_INVALID");
-  return { mode, shots, timeoutMs: value.timeoutMs, maxBytes: value.maxBytes };
+  const pairedScreens = mode === "images" && value.pairedScreens === true && shots.every(shot => shot.height !== undefined);
+  return { mode, shots, pairedScreens, timeoutMs: value.timeoutMs, maxBytes: value.maxBytes };
 }
 
 /** Standard input, bounded. */

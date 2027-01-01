@@ -276,6 +276,43 @@ export async function projectDesignScreenshotToolResult(input, options = {}) {
   }
 }
 
+/**
+ * Read one or two named screens at the exact saved revision. Concurrent reads share the service's render.
+ * Preserve the requested order and one normal screenshot's aggregate byte budget, including on partial failure.
+ * Only matching image blocks are returned. An aborted read cannot turn a confirmed mutation into a transport error.
+ */
+export async function projectDesignScreenshotBatch({ name, revision, screenshots }, options) {
+  const captures = await Promise.all(screenshots.map(async screen => {
+    try {
+      options.signal.throwIfAborted();
+      const result = await projectDesignScreenshotToolResult({ name, revision, screen }, options);
+      options.signal.throwIfAborted();
+      if (result.isError) return { screen, unavailable: "DESIGN_SCREENSHOT_UNAVAILABLE" };
+      const shown = JSON.parse(result.content[0].text);
+      if (shown.name !== name || shown.revision !== revision || shown.screen?.id !== screen)
+        return { screen, unavailable: "DESIGN_SCREENSHOT_MISMATCH" };
+      const image = result.content[1];
+      if (!image) return { screen, unavailable: "DESIGN_IMAGE_TOO_LARGE_TO_SHOW" };
+      if (image.data.length % 4 !== 0 || Buffer.from(image.data.slice(0, 12), "base64").subarray(0, 8).toString("hex") !== "89504e470d0a1a0a")
+        return { screen, unavailable: "DESIGN_IMAGE_INVALID" };
+      return { screen, image };
+    } catch {
+      return { screen, unavailable: "DESIGN_SCREENSHOT_UNAVAILABLE" };
+    }
+  }));
+  const images = [];
+  let remaining = MAX_SHOWN_IMAGE_BYTES;
+  const summary = captures.map(({ screen, image, unavailable }) => {
+    if (!image) return { screen, unavailable };
+    const size = Buffer.byteLength(image.data, "base64");
+    if (size > remaining) return { screen, unavailable: "DESIGN_SCREENSHOT_BATCH_FULL" };
+    remaining -= size;
+    images.push(image);
+    return { screen, imageNumber: images.length };
+  });
+  return { screenshots: summary, images };
+}
+
 /** A design view link for this agent's Playwright browser from Orchestra (ADR-410: never its own browser tools): one screen, or the whole design, with the width to set. */
 export async function projectDesignTargetToolResult(input, options = {}) {
   try {

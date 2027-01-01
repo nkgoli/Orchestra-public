@@ -100,6 +100,48 @@ function compareEfficiency(group, read) {
     ? 100 * (baseline.median - candidate.median) / baseline.median : null };
 }
 
+// The Manager's last design save is measured before the first Task. If a design
+// Task ran ahead of implementation that boundary cannot explain implementation time.
+function compareDesign(group) {
+  const milestone = (row, field) => {
+    const start = row.efficiency?.start;
+    const manager = row.efficiency?.manager;
+    const last = start?.lastDesignMs, slot = start?.toSlotMs;
+    if (slot !== start?.toImplementationMs || !Number.isSafeInteger(slot) ||
+        !Number.isSafeInteger(last) || last < 0 || last > slot) return;
+    if (field === "lastSaveMs") return last;
+    if (field === "afterDesignMs") return slot - last;
+    // Count only the portion of the design interval after both initial receipts.
+    // This is elapsed time, including any parallel activity and model latency.
+    const plan = manager?.planMs, map = manager?.mapMs;
+    if ([plan, map].every(n => Number.isSafeInteger(n) && n >= 0 && n <= slot))
+      return Math.max(0, last - Math.max(plan, map));
+  };
+  return Object.fromEntries(["lastSaveMs", "afterPlanAndMapMs", "afterDesignMs"].map(field =>
+    [field, compareEfficiency(group, row => milestone(row, field))]));
+}
+
+// Compare the exact transport separately from the agent's open-call clock.
+// Each independent delivery contributes one sample, including its own tail
+// latency. Never pool per-run percentiles into a claim about individual calls.
+function compareBrowser(group, name) {
+  const observations = new Map();
+  for (const { row } of [...group.baseline, ...group.candidate]) {
+    if (!Array.isArray(row.requestTimings)) continue;
+    const matches = row.requestTimings.filter(t => t?.name === name);
+    if (!matches.length) continue;
+    const { durationMs, cumulativeMs, longestMs, failed } = matches[0];
+    const { count: calls, median: medianMs, p95: p95Ms } = durationMs ?? {};
+    if (matches.length !== 1 || ![calls, medianMs, p95Ms, cumulativeMs, longestMs, failed]
+      .every(n => Number.isSafeInteger(n) && n >= 0) || !calls || failed > calls ||
+      medianMs > p95Ms || p95Ms > longestMs || longestMs > cumulativeMs || cumulativeMs > longestMs * calls)
+      throw new Error("INVALID_GRADE");
+    observations.set(row, { calls, cumulativeMs, medianMs, p95Ms, longestMs, failed });
+  }
+  return Object.fromEntries(["calls", "cumulativeMs", "medianMs", "p95Ms", "longestMs", "failed"].map(field =>
+    [field, compareEfficiency(group, row => observations.get(row)?.[field])]));
+}
+
 // Only time fully reconciled turns. Older grades and partially profiled runs are never zero waits.
 export function toolTime(row, key) {
   const detail = row.toolActivity;
@@ -144,6 +186,9 @@ function compareGroup(group) {
   });
   const efficiency = {
     firstSlotMs: compareEfficiency(group, row => row.efficiency?.start?.toSlotMs),
+    design: compareDesign(group),
+    playwright: compareBrowser(group, "playwright"),
+    devtools: compareBrowser(group, "devtools"),
     repeatedFileReads: repeats("files"),
     repeatedStatusPolls: repeats("statusPolls"),
     repeatedImagePaths: repeats("imageViews"),

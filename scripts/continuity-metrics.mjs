@@ -117,15 +117,19 @@ export function firstVisibleOutputTimings() {
 /** Count completed or failed browser dispatches once, with no arguments or free-form labels. */
 export function browserTimings() {
   const categories = ["browserNavigation", "browserSnapshot", "browserScreenshot", "browserWait",
-    "browserInspection", "browserScript", "browserInteraction", "browserOther"];
+    "browserInspection", "browserScript", "browserInteraction", "browserOther",
+    "devtoolsNavigation", "devtoolsSnapshot", "devtoolsScreenshot", "devtoolsWait", "devtoolsInspection",
+    "devtoolsScript", "devtoolsInteraction", "devtoolsEmulation", "devtoolsPerformance", "devtoolsAudit", "devtoolsOther"];
   const groups = new Map(), seen = new Set();
   return {
     observe({ code, stage, instanceId, diagnosticId, counters }) {
       if (!["MCP_REQUEST_FINISHED", "MCP_REQUEST_FAILED"].includes(code) ||
-          stage !== "tools_call" || instanceId !== "bundled:playwright" ||
+          stage !== "tools_call" || !["bundled:playwright", "bundled:chrome-devtools"].includes(instanceId) ||
           !validDuration(counters?.queueMs) || !validDuration(counters?.executionMs)) return;
       const category = categories.filter(name => counters[name] === 1);
-      if (category.length !== 1 || (diagnosticId && seen.has(diagnosticId))) return;
+      // Reject mixed or mislabeled rows. Keep prior Playwright reports directly comparable.
+      if (category.length !== 1 || !category[0].startsWith(instanceId === "bundled:playwright" ? "browser" : "devtools") ||
+          (diagnosticId && seen.has(diagnosticId))) return;
       if (diagnosticId) seen.add(diagnosticId);
       const samples = groups.get(category[0]) ?? { queue: [], execution: [] };
       samples.queue.push(counters.queueMs);

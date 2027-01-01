@@ -269,6 +269,48 @@ export async function verifyContract() {
   const shots = [{ screenId: "title", width: 1280 }, { screenId: "hud", width: 1280 }, { screenId: "menu", width: 390 }];
   const base64 = (bytes) => Buffer.from(bytes).toString("base64");
 
+  await assertContractCase("paired rendering stays within one static revision and respects pressure at queue admission", async () => {
+    let healthy = true;
+    const { renderer, spawned } = rendererFixture(worker => {
+      healthy = !healthy;
+      worker.answer([{ screenId: "title", ok: false, code: "DESIGN_RENDER_PAGE_FAILED" }]);
+    }, { allowPairedScreens: () => healthy });
+    const html = { ...view, format: "html" };
+    const input = { view: html, shots: shots.map(shot => ({ ...shot, height: 800 })), timeoutMs: 5000, maxBytes: 1024 };
+    await Promise.all([renderer.render(input), renderer.render(input), renderer.render(input)]);
+    healthy = true;
+    await renderer.render({ ...input, view });
+    healthy = true;
+    await renderer.render({ ...input, images: new Map([["photo", { content: fakeDesignScreenPng("title", 1280), mediaType: "image/png" }]]) });
+    healthy = true;
+    await renderer.render({ ...input, shots: input.shots.slice(0, 1) });
+    assert.deepEqual(spawned.map(({ worker }) => JSON.parse(worker.input).pairedScreens),
+      [true, undefined, true, undefined, undefined, undefined]);
+  });
+
+  await assertContractCase("a silent static renderer gets one serial attempt on the same grant and time budget", async () => {
+    const input = { view: { ...view, format: "html" }, shots: shots.slice(0, 2).map(s => ({ ...s, height: 800 })),
+      timeoutMs: 5000, maxBytes: 1024 };
+    const options = { allowPairedScreens: () => true };
+    let calls = 0;
+    const restarted = rendererFixture(worker => worker.answer(++calls === 1 ? [] : [
+      { screenId: "title", ok: true, png: base64(fakeDesignScreenPng("title", 1280)) },
+    ]), options);
+    assert.deepEqual([...(await restarted.renderer.render(input)).keys()], ["title"]);
+    const [first, second] = restarted.spawned.map(s => JSON.parse(s.worker.input));
+    assert.equal(first.pairedScreens, true);
+    assert.equal(second.pairedScreens, undefined);
+    assert.deepEqual(first.shots, second.shots);
+    assert.ok(second.timeoutMs <= first.timeoutMs);
+    assert.equal(restarted.timers[1].delayMs, second.timeoutMs);
+    const silent = rendererFixture(worker => worker.answer([]), options);
+    assert.equal((await silent.renderer.render(input)).size, 0);
+    assert.equal(silent.spawned.length, 2);
+    const refused = rendererFixture(worker => worker.answer([{ screenId: "title", ok: false, code: "DESIGN_IMAGE_TOO_LARGE" }]), options);
+    assert.equal((await refused.renderer.render(input)).size, 0);
+    assert.equal(refused.spawned.length, 1);
+  });
+
   await assertContractCase("GPU pressure changes only the next renderer launch, keeping older worker arguments and trial isolation", async () => {
     let software = false;
     const { renderer, spawned } = rendererFixture(worker => {

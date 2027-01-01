@@ -99,6 +99,26 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## Current local measurements
 
+### Design preparation and browser action timing
+
+The Manager can request up to two images with a design save. In ten paired replays of the four recorded save requests with original screenshots and a simulated bridge, the model-facing calls fell from 11 to 4 per round. The same 11 service operations ran in each version. All 70 image comparisons matched. The gap between the original writes and the first screenshot requests averaged 4.03 s. Only a live agent run can show how much of that interval the new call saves. [Revision and deadline tests](../scripts/test/manager-command-deadline.test.mjs)
+
+The real [browser worker](../integrations/acp/browser-runtime/launchers/design-render.mjs) drew the saved HTML designs locally with software rendering, one project at a time. After an untimed serial reference render, each case alternated four serial and four paired runs in balanced order. The times below are medians for drawing all screens of one revision, including worker startup.
+
+| Saved design | Screens | Serial | Paired | Time change |
+| --- | ---: | ---: | ---: | ---: |
+| EZTest | 4 | 2,304 ms | 2,177 ms | −5.5% |
+| Dog Walk | 2 | 1,482 ms | 1,291 ms | −12.9% |
+| Koi Pond | 2 | 2,229 ms | 2,232 ms | +0.1% |
+| Aquarium | 2 | 2,280 ms | 1,416 ms | −37.9% |
+| Sum of medians | 10 | 8,295 ms | 7,116 ms | −14.2% |
+
+An earlier Koi Pond run returned no images. The cause was inconclusive. The service now allows [one serial retry](../service/src/infrastructure/design-render/tests/design-render.checks.mjs) if a script-free worker exits without a reply and time remains. The final set of 36 workers needed no retries. All 80 measured images matched the serial reference bytes. The [generated design test](../scripts/test/design-render-timing.mjs) also checks output order, an odd batch and a missing screen.
+
+Two runs of the [authenticated Playwright benchmark](../scripts/test/managed-playwright-timing.mjs) each started six fresh software-rendered sessions. Each configuration exercised eight delayed state changes per run. All 48 interactions passed. A separate network check in each session exercised a 420 ms response. The first benchmark measured 1,062 ms for the median action, wait and read. With a 150 ms headless settle delay it took 579 ms, or 542 ms with the combined readiness and layout probe. The second run measured 1,069 ms, 569 ms and 548 ms respectively. Visible browser sessions retain their default timing.
+
+These offline tests isolate rendering and browser actions. They exclude model generation and complete project delivery. Keep the overall performance targets open until [matched live comparisons](../DEVELOPMENT.md#compare-saved-benchmark-results) have at least three verified runs per side, including runs with slow browser calls.
+
 ### Codex recovery after the planning changes
 
 Four fresh, isolated projects ran sequentially with Codex and one original brief each. All four brief hashes, project permission settings and the order matched the [previous round](#planning-design-edits-and-verification-reuse). No follow-up messages went to the agents. All four deliveries verified. Times measure the interval from the brief to the first implementation slot or the end of the run.

@@ -104,6 +104,123 @@ function pendingFetch(observe = () => undefined) {
   };
 }
 
+const saveDesign = { requestId: "design-retry", name: "autumn", expectedRevision: 2,
+  design: { screens: [{ id: "gate" }, { id: "lake" }] } };
+const designSaved = { status: "recorded", design: { name: "autumn", revision: 3, screens: 2 }, warnings: ["Review contrast"] };
+const pngBytes = (size, id) => {
+  const bytes = Buffer.alloc(size);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10, id.charCodeAt(0)]);
+  return bytes.toString("base64");
+};
+const shot = (id, extra = {}) => ({ name: "autumn", revision: 3, screen: { id }, mediaType: "image/png",
+  data: pngBytes(9, id), ...extra });
+
+test("A Manager can inspect two screens on the saved revision with one model call and the unchanged write receipt", async () => {
+  const clock = fakeClock(), calls = [], handlers = new Map(), pending = [];
+  registerManagerCommandTools({ registerTool: (name, schema, fn) => handlers.set(name, { schema, fn }) }, options(clock, {
+    fetchImpl: async (url, request) => {
+      const body = JSON.parse(request.body);
+      calls.push({ path: url.pathname, auth: request.headers.Authorization, body, redirect: request.redirect });
+      if (url.pathname.endsWith("/design_write")) return Response.json(designSaved);
+      return new Promise(resolve => pending.push(() => resolve(Response.json(shot(body.screen)))));
+    },
+  }));
+  const { schema, fn } = handlers.get("design_write");
+  const ids = ["gate", "lake"];
+  assert.deepEqual(schema.inputSchema.screenshots.parse(ids), ids);
+  assert.equal(schema.inputSchema.screenshots.safeParse([...ids, "third"]).success, false);
+  const ordinary = await fn(saveDesign, {});
+  assert.equal(calls.length, 1);
+  assert.equal(ordinary.content.length, 1);
+  const inspecting = fn({ ...saveDesign, screenshots: ids }, {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 2, "both reads dispatched after the save, before either image returns");
+  assert.deepEqual(calls[1], calls[0], "the optional inspection is absent from the durable command");
+  assert.deepEqual(calls.slice(2), ids.map(screen => ({ path: "/agent/v1/designs/image", auth: "Bearer private-token-canary",
+    body: { name: "autumn", screen, revision: 3 }, redirect: "error" })));
+  pending.reverse().forEach(finish => finish());
+  const result = await inspecting;
+  assert.deepEqual(decode(result), { ...decode(ordinary), screenshots: [{ screen: "gate", imageNumber: 1 }, { screen: "lake", imageNumber: 2 }] });
+  assert.deepEqual(result.content.slice(1), ids.map(id => ({ type: "image", data: shot(id).data, mimeType: "image/png" })));
+  assert.equal(clock.pending.size, 0);
+});
+
+test("An invalid inspection cannot dispatch a save or read. A refused, lost or unconfirmed save never reads a screenshot", async () => {
+  const clock = fakeClock();
+  let calls = 0;
+  const run = (screenshots, send) => managerCommandRequest("design_write", { ...saveDesign, screenshots },
+    options(clock, { fetchImpl: async () => { calls++; return send(); } }));
+  for (const bad of [null, [], ["gate", "lake", "third"], ["gate", "gate"], ["missing"], ["../gate"]]) {
+    assert.equal(decode(await run(bad)).code, "DESIGN_SCREENSHOTS_INVALID");
+  }
+  assert.equal(calls, 0);
+  for (const send of [() => Response.json({ status: "rejected" }, { status: 409 }), () => { throw new Error("lost"); },
+    () => Response.json({ status: "recorded", design: { name: "autumn", revision: 9 } }), () => Response.json({ status: "unknown" })]) {
+    calls = 0;
+    const result = await run(["gate"], send);
+    assert.equal(calls, 1);
+    assert.equal(result.content.some(item => item.type === "image"), false);
+  }
+  assert.equal(clock.pending.size, 0);
+});
+
+test("A partial, stale or oversized screenshot batch preserves the save and returns only matching images in budget", async () => {
+  for (const [reply, code] of [
+    [() => Response.json(shot("lake", { revision: 4 })), "DESIGN_SCREENSHOT_MISMATCH"],
+    [() => Response.json(shot("lake", { name: "elsewhere" })), "DESIGN_SCREENSHOT_MISMATCH"],
+    [() => Response.json(shot("other")), "DESIGN_SCREENSHOT_MISMATCH"],
+    [() => Response.json({ code: "DESIGN_RENDER_FAILED", detail: "private" }, { status: 503 }), "DESIGN_SCREENSHOT_UNAVAILABLE"],
+    [() => Response.json(shot("lake", { data: "QUJDRA==" })), "DESIGN_IMAGE_INVALID"],
+    [() => Response.json(shot("lake", { data: pngBytes(3_670_016, "lake") })), "DESIGN_SCREENSHOT_BATCH_FULL"],
+    [() => Response.json(shot("lake", { data: pngBytes(3_670_017, "lake") })), "DESIGN_IMAGE_TOO_LARGE_TO_SHOW"],
+  ]) {
+    const clock = fakeClock();
+    let saves = 0;
+    const result = await managerCommandRequest("design_write", { ...saveDesign, screenshots: ["gate", "lake"] }, options(clock, {
+      fetchImpl: async (url, request) => {
+        if (url.pathname.endsWith("/design_write")) { saves++; return Response.json(designSaved); }
+        return JSON.parse(request.body).screen === "gate" ? Response.json(shot("gate")) : reply();
+      },
+    }));
+    assert.equal(saves, 1);
+    assert.equal(result.isError, false);
+    assert.equal(decode(result).status, "recorded");
+    assert.deepEqual(decode(result).warnings, designSaved.warnings);
+    assert.match(decode(result).inspect, /design_screenshot.*Do not repeat/u);
+    assert.equal(decode(result).screenshots[1].unavailable, code);
+    assert.equal(result.content.length, 2);
+    assert.equal(result.content[1].data, shot("gate").data);
+    assert.doesNotMatch(result.content[0].text, /private/u);
+  }
+});
+
+test("Screenshot inspection respects both deadlines and SDK cancellation without losing the accepted mutation", async () => {
+  for (const stop of ["drawing", "overall", "cancel"]) {
+    const clock = fakeClock(), external = new AbortController(), reads = [];
+    const call = managerCommandRequest("design_write", { ...saveDesign, screenshots: ["gate"] }, options(clock, {
+      signal: external.signal, environment: { ORCHESTRA_RUNTIME_LIMITS: JSON.stringify({ designToolMs: 25_000, toolCallMs: 30_000 }) },
+      fetchImpl: async (url, request) => {
+        if (url.pathname.endsWith("/design_write")) {
+          if (stop === "overall") clock.advance(29_000);
+          return Response.json(designSaved);
+        }
+        return pendingFetch(() => reads.push(request))(url, request);
+      },
+    }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(reads.length, 1);
+    if (stop === "cancel") external.abort();
+    else clock.advance(stop === "overall" ? 1000 : 25_000);
+    assert.equal(reads[0].signal.aborted, true);
+    const result = await call;
+    assert.equal(decode(result).status, "recorded");
+    assert.equal(decode(result).requestId, saveDesign.requestId);
+    assert.equal(result.isError, false);
+    assert.equal(result.content.length, 1);
+    assert.equal(clock.pending.size, 0);
+  }
+});
+
 test("P10MCPSTOPCAUSE-01/FR-RUNTIME-008: configured tool, receipt and native deadlines are strictly ordered", () => {
   const previous = process.env.ORCHESTRA_RUNTIME_LIMITS;
   try {

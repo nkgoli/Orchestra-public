@@ -51,7 +51,7 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
       spawnSupervisor?: typeof spawn;
       connections: McpConnectionPort;
       diagnostics?: OperationalDiagnosticsPort;
-      /** ADR-327: the human-set start timeout (55 seconds by default). */
+      /** ADR-327: process startup and hidden Playwright post-action timing. */
       limits?: AdjustableLimitsPort;
     },
   ) {}
@@ -274,6 +274,8 @@ export class ManagedMcpSupervisor implements ManagedMcpPort {
             ...(id === "bundled:3d-creation" && context.workspaceRoot && context.attemptId && context.sceneInputs?.length
               ? { sceneInputs: context.sceneInputs } : {}),
             showBrowserWindow,
+            ...(id === "bundled:playwright" && !showBrowserWindow
+              ? { playwrightSettleMs: limitAmount(this.options.limits ?? DEFAULT_ADJUSTABLE_LIMITS, "playwrightSettleMs") } : {}),
             listenTimeoutMs: startTimeoutMs - 5_000,
           }) + "\n",
         );

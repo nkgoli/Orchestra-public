@@ -245,6 +245,55 @@ test("a delayed implementation or hidden background slowdown fails even when tot
   assert.throws(result, /INVALID_GRADE/u);
 });
 
+test("design latency separates initial planning overlap from the interval before implementation", async () => {
+  const measured = (rows, lastDesignMs) => rows.map(row => ({ ...row, efficiency: {
+    manager: { planMs: 8_000, mapMs: 10_000 },
+    start: { lastDesignMs, toSlotMs: 36_000, toImplementationMs: 36_000 } } }));
+  const before = measured(baseline, 30_000), after = measured(await candidates(), 18_000);
+  const design = () => compareHarnessRuns(before, after).comparisons[0].efficiency.design;
+  assert.equal(design().lastSaveMs.savingsPercent, 40);
+  assert.equal(design().afterPlanAndMapMs.savingsPercent, 60);
+  assert.equal(design().afterDesignMs.candidate.median, 18_000);
+  after[0].efficiency.start.lastDesignMs = 7_000;
+  after[1].efficiency.start.lastDesignMs = 10_000;
+  assert.equal(design().afterPlanAndMapMs.candidate.median, 0);
+  delete after[0].efficiency.manager.mapMs;
+  assert.equal(design().afterPlanAndMapMs.savingsPercent, null);
+  assert.equal(design().lastSaveMs.candidate.count, 3);
+  after[0].efficiency.start.toSlotMs = 12_000; // an independent asset Task started first
+  after[1].efficiency.start.lastDesignMs = null;
+  after[2].efficiency.start.lastDesignMs = 37_000;
+  assert.deepEqual(design().afterDesignMs.candidate, { count: 0, eligible: 3 });
+  assert.equal(design().lastSaveMs.savingsPercent, null);
+});
+
+test("browser transport samples separate volume, latency and slow calls across matched deliveries", async () => {
+  const timing = (name, count, median, tail) => ({ name, durationMs: { count, median, p95: tail },
+    cumulativeMs: median * (count - 1) + tail, longestMs: tail, failed: 1 });
+  const before = baseline.map(row => ({ ...row, requestTimings: [timing("playwright", 10, 400, 2_000)] }));
+  const after = (await candidates()).map((row, i) => ({ ...row, requestTimings: [
+    timing("playwright", 5, 100, i === 2 ? 30_000 : 1_000), timing("devtools", 3, 50, 250),
+    timing("private-label", 9, 50, 100), { name: "other", secret: "private-value" },
+  ] }));
+  const result = () => compareHarnessRuns(before, after).comparisons[0].efficiency;
+  const { playwright, devtools } = result();
+  assert.equal(playwright.calls.savingsPercent, 50);
+  assert.equal(playwright.medianMs.savingsPercent, 75);
+  assert.equal(playwright.cumulativeMs.candidate.median, 1_400);
+  assert.equal(playwright.p95Ms.candidate.median, 1_000);
+  assert.equal(playwright.longestMs.candidate.p95, 30_000);
+  assert.equal(playwright.failed.candidate.median, 1);
+  assert.equal(devtools.calls.candidate.median, 3);
+  assert.equal(devtools.calls.savingsPercent, null);
+  assert.doesNotMatch(JSON.stringify(result()), /private-/u);
+  delete after[0].requestTimings;
+  assert.equal(result().playwright.calls.savingsPercent, null);
+  after[1].requestTimings[0].failed = 9;
+  assert.throws(result, /INVALID_GRADE/u);
+  after[1].requestTimings = before[0].requestTimings.concat(before[0].requestTimings);
+  assert.throws(result, /INVALID_GRADE/u);
+});
+
 test("foreground comparisons require complete matching profiles on both sides", async () => {
   const profile = (rows, foregroundMs) => rows.map(r => ({ ...r, turns: 2, toolActivity: {
     profiledTurns: 2, partial: false, toolOpenMs: r.timing.toolWaitMs, foregroundMs,

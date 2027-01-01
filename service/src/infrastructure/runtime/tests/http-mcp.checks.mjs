@@ -139,12 +139,12 @@ export async function verifyContract() {
     const context = { projectId: "project:probe", runtimeSessionId: "agent:probe", configurationVersion: 1, correlationId: "correlation:probe" };
     const run = (source, connection = binding, extra = {}, name = "browser_evaluate") =>
       client.request(connection, context, "tools/call", { name, arguments: { function: source, ...extra } });
-    const options = { selectors: ["[data-private='probe']"], expected: ["button", "canvas"],
+    const options = { selectors: ["[data-private='probe']"], expected: ["button", "canvas"], waitForMs: 1500,
       motions: [{ motion: "canvas", motionRegion: [0, 10, 20, 30] }, { motion: ".subject" }] };
     const source = "() => orchestraCheck(" + JSON.stringify(options) + ")";
     try {
       const listing = await client.request(binding, context, "tools/list", {});
-      assert.match(listing.tools[0].description, /Evaluate JS.*orchestraCheck/u);
+      assert.match(listing.tools[0].description, /Evaluate JS.*orchestraCheck.*waitForMs/u);
       assert.equal(listing.tools[1].description, "Click");
       const remote = await client.request(external, context, "tools/list", {});
       assert.equal(remote.tools[0].description, "Evaluate JS");
@@ -157,7 +157,9 @@ export async function verifyContract() {
         assert.match(result.content[0].text, new RegExp("observation " + i + "[\\s\\S]+### Page\\nunchanged$"));
         assert.doesNotMatch(result.content[0].text, /data-private|motion-subject-missing/u);
       }
-      for (const raw of ["undefined", "{motion: 'button'}", "{}) || unsafe(", '{"motions":[]}', '{"motionRegion":[1,2,3,4]}',
+      for (const raw of ["undefined", "{motion: 'button'}", "{}) || unsafe(", '{"motions":[]}',
+        '{"waitForMs":1}', '{"expected":[],"waitForMs":10}', '{"expected":"a","waitForMs":5001}',
+        '{"expected":"a","waitForMs":-1}', '{"expected":"a","waitForMs":0.5}', '{"expected":"a","waitForMs":"1"}', '{"motionRegion":[1,2,3,4]}',
         '{"selectors":[3]}', '{"motion":"a","motions":[{"motion":"b"}]}', '{"baseline":{"boxes":[]}}',
         '{"motions":[{"motion":"x","motionRegion":[1,2,3,-1]}]}', '{"__proto__":{}}',
         JSON.stringify({ motions: Array(9).fill({ motion: "a" }) }), JSON.stringify({ expected: Array(21).fill("button") })]) {
@@ -200,12 +202,24 @@ export async function verifyContract() {
       assert.notDeepEqual(first, second);
       await run("private-tool-name");
       await run("browser_snapshot", { ...binding, id: "external:browser" });
+      const devtools = { ...binding, id: "bundled:chrome-devtools" };
+      const categories = [
+        ["new_page", "devtoolsNavigation"], ["take_snapshot", "devtoolsSnapshot"], ["take_screenshot", "devtoolsScreenshot"],
+        ["wait_for", "devtoolsWait"], ["list_network_requests", "devtoolsInspection"], ["evaluate_script", "devtoolsScript"],
+        ["press_key", "devtoolsInteraction"], ["emulate", "devtoolsEmulation"], ["performance_stop_trace", "devtoolsPerformance"],
+        ["lighthouse_audit", "devtoolsAudit"], ["private-tool-name", "devtoolsOther"], ["browser_evaluate", "devtoolsOther"],
+      ];
+      for (const [name] of categories) await run(name, devtools);
       const completed = records.filter(r => r.code === "MCP_REQUEST_FINISHED");
-      assert.equal(completed.length, 4);
+      assert.equal(completed.length, 4 + categories.length);
+      for (const [index, [, key]] of categories.entries()) {
+        assert.equal(completed[index + 4].instanceId, devtools.id);
+        assert.equal(completed[index + 4].counters[key], 1);
+      }
       assert.equal(completed[0].counters.browserSnapshot, 1);
       assert.equal(completed[2].counters.browserOther, 1);
       assert.deepEqual(completed[3].counters, { configurationVersion: 1 });
-      for (const { counters } of completed.slice(0, 3)) {
+      for (const { counters } of completed.filter(r => r.instanceId !== "external:browser")) {
         assert.equal(counters.admissionMs, 23);
         assert.ok(counters.queueMs >= 23 + counters.sessionWaitMs && counters.executionMs >= 0);
       }

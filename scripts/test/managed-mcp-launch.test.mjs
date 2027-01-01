@@ -69,6 +69,15 @@ createServer().listen(Number(process.argv[3]), "127.0.0.1");
     assert.deepEqual((await launchedArguments(root, { showBrowserWindow: "yes" })).slice(1), ["--isolated", "--headless"],
       "only an exact true shows the window");
     assert.deepEqual((await launchedArguments(root, { showBrowserWindow: true })).slice(1), ["--isolated"], "shown when chosen");
+    for (const playwrightSettleMs of [100, 150, 500]) {
+      assert.deepEqual((await launchedArguments(root, { playwrightSettleMs })).slice(1),
+        ["--isolated", "--headless", "--timeout-settle", String(playwrightSettleMs)]);
+    }
+    assert.deepEqual((await launchedArguments(root, { showBrowserWindow: true, playwrightSettleMs: 150 })).slice(1),
+      ["--isolated"], "visible browsers retain the vendor delay");
+    for (const playwrightSettleMs of [99, 501, 150.5, null, "150", "--timeout-action"]) {
+      await assert.rejects(launchedArguments(root, { playwrightSettleMs }), /MCP_BUNDLED_CONFIGURATION_INVALID/u);
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

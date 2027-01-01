@@ -49,12 +49,33 @@ function browserOperation(name: unknown): string {
   }
 }
 
+/** DevTools has a separate command vocabulary and cost profile. Never record a tool's raw name. */
+function devtoolsOperation(name: unknown): string {
+  switch (name) {
+    case "new_page": case "navigate_page": case "close_page": case "select_page": return "devtoolsNavigation";
+    case "take_snapshot": return "devtoolsSnapshot";
+    case "take_screenshot": return "devtoolsScreenshot";
+    case "wait_for": return "devtoolsWait";
+    case "list_pages": case "get_css_styles": case "get_network_request": case "list_network_requests":
+    case "get_console_message": case "list_console_messages": return "devtoolsInspection";
+    case "evaluate_script": return "devtoolsScript";
+    case "click": case "click_at": case "hover": case "press_key": case "type_text": case "fill":
+    case "fill_form": case "drag": case "handle_dialog": case "upload_file": return "devtoolsInteraction";
+    case "resize_page": case "emulate": return "devtoolsEmulation";
+    case "performance_start_trace": case "performance_stop_trace": case "performance_analyze_insight":
+    case "take_heapsnapshot": return "devtoolsPerformance";
+    case "lighthouse_audit": return "devtoolsAudit";
+    default: return "devtoolsOther";
+  }
+}
+
 /** Advertise the shortcut only where an existing bundled page evaluation is available. */
 function describeProbe(tool: unknown) {
   if (!tool || typeof tool !== "object" || !("name" in tool) || tool.name !== "browser_evaluate") return tool;
   const description = "description" in tool && typeof tool.description === "string" ? tool.description : "";
   return { ...tool, description: description + " For page checks set function to () => orchestraCheck({}) with JSON options. " +
-    "One call checks layout, selectors, baseline geometry, expected visible selector(s) and motions (1–8 objects with motion selector and optional motionRegion [x,y,w,h])." };
+    "One call checks layout, selectors, baseline geometry, expected visible selector(s) and motions (1–8 objects with motion selector and optional motionRegion [x,y,w,h]). " +
+    "Set waitForMs (0–5000) with expected for async changes. It returns as soon as all targets are visible, then measures the page." };
 }
 
 /** Playwright echoes the expanded script in a generated code block. Keep the exact
@@ -285,8 +306,9 @@ export class HttpMcpClient implements McpConnectionPort {
       // Keep every browser observation fresh. Even two identical requests may
       // see different DOM, account, device or animation state.
       const playwright = connection.id === "bundled:playwright";
-      const timing = method === "tools/call" && playwright
-        ? { [browserOperation(params.name)]: 1, admissionMs: Math.round(admittedAfterMs),
+      const categorize = playwright ? browserOperation : connection.id === "bundled:chrome-devtools" ? devtoolsOperation : undefined;
+      const timing = method === "tools/call" && categorize
+        ? { [categorize(params.name)]: 1, admissionMs: Math.round(admittedAfterMs),
           sessionWaitMs: Math.round(performance.now() - sessionStarted) }
         : undefined;
       let probe: string | undefined;

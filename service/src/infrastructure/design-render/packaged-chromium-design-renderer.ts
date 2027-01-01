@@ -26,6 +26,8 @@ export interface PackagedChromiumDesignRendererOptions {
   readonly developmentArguments?: readonly string[];
   /** Read at worker launch, after any wait on the shared renderer queue. */
   readonly softwareRendering?: () => boolean;
+  /** Check host pressure once the shared render queue admits this revision. */
+  readonly allowPairedScreens?: () => boolean;
   readonly spawn?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
   /** Calls back after the given time unless cancelled; a real timer by default. */
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
@@ -87,12 +89,28 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
     const grant = await this.#options.grants.grant({ view, ttlMs: timeoutMs + 5_000, ...(shown === undefined ? {} : { images: shown }) });
     try {
       const request = {
+        // Only script-free pages of one revision share the two-page budget.
+        // Screens with project images can consume much more memory on decode.
+        ...(view.format === "html" && shots.length > 1 && !shown?.size && this.#options.allowPairedScreens?.()
+          ? { pairedScreens: true } : {}),
         shots: shots.map(({ screenId, width, height }) => ({ screenId, width, ...(height === undefined ? {} : { height }),
           url: `${grant.url}?screen=${encodeURIComponent(screenId)}` })),
         timeoutMs, maxBytes,
       };
       // Each line carries one PNG in base64, plus its framing.
-      const lines = await this.#run(JSON.stringify(request), timeoutMs, shots.length * (Math.ceil(maxBytes / 3) * 4 + 1024));
+      const maxOutput = shots.length * (Math.ceil(maxBytes / 3) * 4 + 1024);
+      const deadline = performance.now() + timeoutMs;
+      let lines = await this.#run(JSON.stringify(request), timeoutMs, maxOutput);
+      // A browser can exit before writing even one line. Only a static read
+      // with no reply is safe to try once more. Keep the exact grant, use one
+      // page at a time and respect the original deadline and worker minimum.
+      if (view.format === "html" && !lines.length) {
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining >= 1000) {
+          const serial = { shots: request.shots, maxBytes, timeoutMs: remaining };
+          lines = await this.#run(JSON.stringify(serial), remaining, maxOutput);
+        }
+      }
       const wanted = new Set(shots.map(({ screenId }) => screenId));
       const images = new Map<string, Uint8Array>();
       for (const line of lines) {

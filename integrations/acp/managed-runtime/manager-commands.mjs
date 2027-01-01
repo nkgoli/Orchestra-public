@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { runtimeLimits } from "../runtime-host/runtime-limits.js";
 import { AGENT_READ_COMMANDS } from "../runtime-host/agent-session-tools.js";
 import * as z from "zod/v4";
-import { DESIGN_SCREEN_EDIT_TEXT, DESIGN_TEMPLATE_IDS, DESIGN_THEME_COLORS, DESIGN_THEME_FITS, DESIGN_THEME_MOODS, designSchemas, designSkillSchema } from "./project-designs.mjs";
+import { DESIGN_SCREEN_EDIT_TEXT, DESIGN_TEMPLATE_IDS, DESIGN_THEME_COLORS, DESIGN_THEME_FITS, DESIGN_THEME_MOODS, designSchemas, designSkillSchema, projectDesignScreenshotBatch } from "./project-designs.mjs";
 /** Classify read-only commands for retry guidance and mutation-only requestId schema fields. */
 const isRead = command => AGENT_READ_COMMANDS.includes(command);
 /** ADR-400: Claude loads a tool carrying this up front instead of behind its tool search; other runtimes ignore it. */
@@ -25,6 +25,7 @@ export async function managerCommandRequest(command, input, options = {}) {
   const timer = (options.schedule ?? setTimeout)(() => deadline.abort(), deadlineMs);
   const send = (name, args, settings) => exchange(name, args, settings, signal, deadline, deadlineMs);
   try {
+    if (command === "design_write" && input.screenshots !== undefined) return await writeAndInspect(input, options, send, signal);
     if (command === "delegate_work" && input.submitPlanning !== undefined) return await submitThenDelegate(input, options, send, signal);
     return await send(command, input, options);
   } finally {
@@ -86,6 +87,45 @@ async function exchange(command, input, options, signal, deadline, deadlineMs) {
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ requestId, callId, status: "unknown", reasonCode, delivery,
       instruction: isRead(command) ? "This read failed; retry it if needed. No project command was submitted."
         : "Read read_project_context(section=receipts, recordId=requestId). If retrying this exact command, reuse requestId and arguments; do not submit it as new work." }) }] };
+  }
+}
+
+/**
+ * The screenshots are optional reads, never part of the journaled mutation. A replay therefore preserves
+ * the original request identity and cannot render an unrelated revision after a later design edit.
+ */
+async function writeAndInspect(input, options, send, signal) {
+  const { screenshots, ...write } = input;
+  const screens = write.design?.screens;
+  if (options.sessionKind === "human" || !Array.isArray(screens) || !Array.isArray(screenshots) ||
+      screenshots.length < 1 || screenshots.length > 2 || new Set(screenshots).size !== screenshots.length ||
+      !screenshots.every(id => typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/u.test(id) && screens.some(s => s?.id === id))) {
+    return { isError: false, content: [{ type: "text", text: JSON.stringify({ status: "rejected", code: "DESIGN_SCREENSHOTS_INVALID",
+      instruction: "No command submitted. Supply one or two distinct screen ids from this design or omit screenshots." }) }] };
+  }
+  const saved = await send("design_write", write, options);
+  const receipt = JSON.parse(saved.content[0].text);
+  if (saved.isError || receipt.status !== "recorded") return saved;
+  const { name, revision } = receipt.design ?? {};
+  if (name !== write.name || !Number.isSafeInteger(revision) || revision < 1 || revision !== write.expectedRevision + 1) {
+    return { ...saved, content: [...saved.content, { type: "text",
+      text: "Save recorded. Revision unconfirmed. Read the design before inspecting it. Do not repeat the save." }] };
+  }
+
+  // The original tool deadline bounds the whole operation, including rendering. The shorter design
+  // timeout still applies to the concurrent reads. Losing an image must never invalidate the save.
+  const drawing = new AbortController();
+  const timer = (options.schedule ?? setTimeout)(() => drawing.abort(), runtimeLimits(options.environment).designToolMs);
+  try {
+    const results = await projectDesignScreenshotBatch({ name, revision, screenshots },
+      { ...options, signal: AbortSignal.any([signal, drawing.signal]) });
+    const missing = results.images.length !== screenshots.length;
+    const summary = { ...receipt, screenshots: results.screenshots, ...(missing ? {
+      inspect: "Save recorded. Retry only missing images with design_screenshot at this revision. For oversized images use design_target. Do not repeat the save.",
+    } : {}) };
+    return { ...saved, content: [{ type: "text", text: JSON.stringify(summary) }, ...results.images] };
+  } finally {
+    (options.unschedule ?? clearTimeout)(timer);
   }
 }
 
@@ -254,6 +294,8 @@ export function registerManagerCommandTools(server, options = {}) {
     } },
     design_write: { description: "Design what people will see: an app's or a game's screens. Write new designs in HTML and CSS (format html): each screen's markup on one stylesheet that uses the design's tokens, shown without scripts in an isolated view, with links between screens and the project's own pictures. Draw it in its full look from the start. Reuse the project's saved visual direction, tokens and components. When establishing a direction, record who uses it, their main action, and the choices that support it in the design summary. Draw a wireframe when the human asks for one or to settle a structure first. A design written in blocks keeps the block catalog: put parts several screens share, such as a header, under components and place them with Component blocks; an Image, or a Stack or Card behind its blocks, can show one of the project's own pictures (an Input or a delivered file, as artifact_list lists them). expectedRevision 0 creates one. For targeted changes use design_screen_edit. To replace a design, read it first and send the whole design with its current revision. Orchestra validates it and keeps every revision. The human sees it in Design mode, edits it there, and their saves are the next revisions; tell them its name. Subagents design too: to design several screens at once, write the design with its title, look and a stub for each screen, then file one Task per design outcome, citing Designs/<name> and the screens each subagent writes with design_screen_write.", inputSchema: {
       name: designName, expectedRevision: z.number().int().nonnegative(), design,
+      screenshots: z.array(designName.describe("Screen id in this design.")).min(1).max(2).optional()
+        .describe("Inspect one or two distinct screen ids in the save result. Images follow in the listed order. Retry missing images with design_screenshot only."),
       htmlParts: z.array(z.object({
         id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u), html: z.string().min(1).max(98_304),
         values: z.array(z.string().min(1).max(256)).min(1).max(128).optional(),

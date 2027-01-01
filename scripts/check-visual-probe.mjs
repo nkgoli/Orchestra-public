@@ -38,6 +38,26 @@ try {
     </style>
     <section><button aria-expanded="false">Details</button></section><canvas width="150" height="80"></canvas>
     <img src="data:image/png,bad" alt="fixture"><div class="overlay"></div>`);
+  // A delayed UI change can follow a successful click. The probe must measure
+  // the new layout, while a target that disappears before its sibling arrives fails.
+  await page.evaluate(() => {
+    const host = document.createElement("div");
+    host.id = "async-state";
+    host.innerHTML = "<div id='pending'>Pending</div><div hidden id='ready'>Ready</div>";
+    document.body.append(host);
+    setTimeout(() => {
+      host.querySelector("#pending").remove();
+      host.querySelector("#ready").hidden = false;
+      host.innerHTML += "<p id='next'>Next</p>";
+    }, 240);
+  });
+  const loaded = await probe({ waitForMs: 2000, expected: ["#ready", "#next"], selectors: ["#next"] });
+  assert.ok(loaded.boxes[0], "landmark geometry must come from the ready state");
+  assert.ok(!loaded.issues.some(issue => issue.startsWith("expected-state-missing")));
+  const timedOutState = await probe({ waitForMs: 60, expected: ["#pending", "#next", "#absent"] });
+  assert.deepEqual(timedOutState.issues.filter(issue => issue.startsWith("expected-state-missing")),
+    ["expected-state-missing:0", "expected-state-missing:2"]);
+  await page.evaluate(() => document.getElementById("async-state").remove());
   const selectors = ["button", "canvas"];
   await page.setViewportSize({ width: 390, height: 844 });
   const phone = await probe({ selectors, motion: "canvas", expected: "button[aria-expanded=true]" });

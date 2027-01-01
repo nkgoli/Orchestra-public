@@ -39,6 +39,13 @@ export async function launchManagedMcp(config) {
   const descriptor = manifest.servers?.[config.id];
   if (manifest.schemaVersion !== "orchestra.managed-mcp-launch.v1" || !descriptor)
     throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
+  const settle = config.playwrightSettleMs;
+  // Only the pinned headless Playwright server understands this delay. Keep its
+  // action, navigation and explicit waits. Old packets retain the vendor default.
+  const tuneSettle = config.id === "bundled:playwright" && config.showBrowserWindow !== true &&
+    descriptor.hiddenArguments?.includes("--headless") && settle !== undefined;
+  if (tuneSettle && (!Number.isSafeInteger(settle) || settle < 100 || settle > 500))
+    throw new Error("MCP_BUNDLED_CONFIGURATION_INVALID");
   const reservation = createServer();
   await new Promise((resolve, reject) => {
     reservation.once("error", reject);
@@ -100,6 +107,7 @@ export async function launchManagedMcp(config) {
         ...(config.hasWorkspaceRoot ? (descriptor.workspaceArguments ?? []) : []),
         // ADR-481: a browser server runs hidden unless the human chose to show its windows.
         ...(config.showBrowserWindow === true ? [] : (descriptor.hiddenArguments ?? [])),
+        ...(tuneSettle ? ["--timeout-settle", String(settle)] : []),
       ].map(expand),
       { cwd: config.workspaceRoot, env, windowsHide: true, stdio: [images ? "pipe" : "ignore", "ignore", "ignore"] },
     );

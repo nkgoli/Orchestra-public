@@ -7,7 +7,7 @@
  */
 
 /** How a value is counted; time and size units convert to milliseconds and bytes at the use site. */
-export type AdjustableLimitUnit = "count" | "seconds" | "minutes" | "hours" | "days" | "KiB" | "MiB" | "tokens" | "characters";
+export type AdjustableLimitUnit = "count" | "milliseconds" | "seconds" | "minutes" | "hours" | "days" | "KiB" | "MiB" | "tokens" | "characters";
 /** Where a person changes the limit. */
 export type AdjustableLimitSource = "settings" | "file";
 /** The Settings section a limit belongs to. */
@@ -143,6 +143,9 @@ export const ADJUSTABLE_LIMITS = {
   commandYieldSeconds: file("time", "Command wait", "How long command execution or polling waits before returning its current state.", "seconds", "seconds", 10, 0, 30),
   checkoutGitCommandSeconds: file("time", "Task checkout Git command timeout", "How long one Git command saving a Task's work may run.", "seconds", "seconds", 30, 10, 1800),
   mcpServerStartSeconds: file("time", "MCP server start timeout", "How long a bundled MCP server may take to start.", "seconds", "seconds", 55, 10, 600),
+  playwrightSettleMs: file("time", "Headless Playwright settle delay",
+    "How long bundled Playwright waits after each headless browser action for triggered work to start. Explicit waits and action and navigation deadlines are unchanged.",
+    "milliseconds", "ms", 150, 100, 500),
   // ADR-366: drawing a design's screens, and the design view links agents open in their own browser.
   designRenderSeconds: file("time", "Design drawing time", "How long drawing one design's screens may take before it stops.", "seconds", "seconds", 60, 10, 600),
   designTargetMinutes: file("time", "Design view link lifetime", "How long a design view link an agent opens in its own browser stays valid.", "minutes", "minutes", 15, 1, 120),
@@ -360,7 +363,7 @@ export function limitsFileTemplate(): string {
 }
 
 const UNIT_FACTORS: Readonly<Record<AdjustableLimitUnit, number>> = {
-  count: 1, tokens: 1, characters: 1, seconds: 1_000, minutes: 60_000, hours: 3_600_000, days: 86_400_000, KiB: 1_024, MiB: 1_048_576,
+  count: 1, tokens: 1, characters: 1, milliseconds: 1, seconds: 1_000, minutes: 60_000, hours: 3_600_000, days: 86_400_000, KiB: 1_024, MiB: 1_048_576,
 };
 
 /**
