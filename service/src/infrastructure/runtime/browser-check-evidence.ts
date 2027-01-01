@@ -1,6 +1,6 @@
-/** ADR-350: copy the screenshots that browser checks cite from a Task's workspace into the project's evidence store. */
-import type { BrowserScenario, BrowserTrialObservation, DeliveryPreviewSupervisorPort,
-  DesignScreenRendererPort, ProjectEvidenceStorePort } from "../../ports/index.js";
+/** Retain cited screenshots and verify private browser submissions against the current Task workspace. */
+import { BROWSER_FEATURES, type BrowserScenario, type BrowserTrialObservation, type DeliveryPreviewSupervisorPort,
+  type DesignScreenRendererPort, type ProjectEvidenceStorePort } from "../../ports/index.js";
 import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,12 +11,28 @@ import { readSelectedWorkspaceFile } from "./workspace-snapshot-evidence.js";
 // Permit a full 4096 × 2160 RGBA frame and PNG overhead, independent of how much the user wants to retain.
 const MAX_COMPARISON_BYTES = 36 * 1024 * 1024;
 
-/** Keeps cited screenshots one by one; a file that cannot be kept is skipped and never blocks the submission. */
+const fingerprint = (fields: readonly unknown[]) => createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+
+/** Only an entirely successful offline trial is reusable. Missing rows, review
+ * concerns and uncertain feature observations must get another chance to run. */
+function confirmed(rows: readonly BrowserTrialObservation[], widths: readonly number[], scenario?: BrowserScenario): boolean {
+  const expected = scenario && BROWSER_FEATURES[scenario];
+  return widths.length > 0 && widths.length <= 2 && rows.length === widths.length && rows.every((row, i) =>
+    row.width === widths[i] && (row.status === "state" || row.status === "pixels") && row.issues?.length === 0 &&
+    (expected ? row.features?.length === expected.length && expected.every((id, index) =>
+      row.features?.[index]?.id === id && row.features?.[index]?.status === "passed") : row.features === undefined));
+}
+
+/** Keep only the latest verified measurements per operation in this service instance.
+ * Never retain source, images, paths, URLs or an owner's check/receipt for reuse. */
 export class BrowserCheckEvidenceKeeper {
+  #trial: { key: string; rows: readonly BrowserTrialObservation[] } | undefined;
+  readonly #regions = new Map<"interaction" | "motion", string>();
+
   /** Injects the evidence store and the human-set screenshot size limit in bytes (ADR-327). */
   constructor(private readonly store: Pick<ProjectEvidenceStorePort, "keep">, private readonly maxBytes: () => number,
     private readonly workingOutputRoot?: (projectId: string, attemptId: string) => Promise<string | undefined>,
-    private readonly renderer?: Pick<DesignScreenRendererPort, "playtest">,
+    private readonly renderer?: Partial<Pick<DesignScreenRendererPort, "playtest" | "unavailable">>,
     private readonly enabled?: (projectId: string) => Promise<boolean>,
     private readonly previews?: Pick<DeliveryPreviewSupervisorPort, "observe">) {}
 
@@ -24,6 +40,8 @@ export class BrowserCheckEvidenceKeeper {
   async playtest(projectId: string, attemptId: string, root: string, entry: string, widths: readonly number[],
     files: readonly { readonly path: string; readonly digest: string }[],
     intent?: { readonly scenario: BrowserScenario; readonly taskId: string }): Promise<readonly BrowserTrialObservation[] | undefined> {
+    const previous = this.#trial;
+    this.#trial = undefined;
     if (!this.renderer?.playtest || !await this.enabled?.(projectId)) return;
     const output = entry.startsWith("output/");
     const location = output ? await this.workingOutputRoot?.(projectId, attemptId) : undefined;
@@ -32,6 +50,7 @@ export class BrowserCheckEvidenceKeeper {
     if (output && !location && !(await lstat(join(root, "output")).catch(() => undefined))?.isDirectory()) return;
     const relative = (path: string) => output ? path.slice(7) : path;
     const bundle: [string, Uint8Array][] = [];
+    const verifiedFiles: [string, string][] = [];
     let remaining = 24 * 1024 * 1024;
     for (const { path, digest } of files) {
       if (path.startsWith("output/") !== output || /(?:^|\/)\./u.test(path) ||
@@ -41,6 +60,7 @@ export class BrowserCheckEvidenceKeeper {
       if (!bytes || bytes.length > remaining || "sha256:" + createHash("sha256").update(bytes).digest("hex") !== digest) return;
       remaining -= bytes.length;
       bundle.push([relative(path), bytes]);
+      verifiedFiles.push([path, digest]);
     }
     if (!bundle.some(([path]) => path === relative(entry))) return;
     const requests = intent ? replayReads(intent.scenario, bundle) : [];
@@ -64,10 +84,23 @@ export class BrowserCheckEvidenceKeeper {
       if (!snapshot) return;
       bundle.push(...snapshot.files);
     }
+    // A corrected report may change citations or prose without changing the
+    // tested page. Recheck permissions, mount, byte bounds and every input hash
+    // before skipping Chromium. Server-backed trials always run against fresh data.
+    const key = snapshot ? undefined : fingerprint([projectId, attemptId, root, location, entry,
+      widths, intent?.scenario, intent?.taskId, verifiedFiles]);
+    if (key && previous?.key === key) {
+      if (await this.renderer.unavailable?.()) return;
+      this.#trial = previous;
+      return structuredClone(previous.rows);
+    }
     const rows = await this.renderer.playtest({ entry: relative(entry), files: bundle, widths,
       ...(intent && { scenario: intent.scenario }) });
     if (!rows || rows.some(row => row.serverDigest !== undefined)) return;
-    if (!snapshot) return rows;
+    if (!snapshot) {
+      if (key && confirmed(rows, widths, intent?.scenario)) this.#trial = { key, rows: structuredClone(rows) };
+      return rows;
+    }
     const { serverDigest, current } = snapshot;
     return current() ? rows.map(row => ({ ...row, serverDigest })) : undefined;
   }
@@ -85,7 +118,13 @@ export class BrowserCheckEvidenceKeeper {
       if (!bytes || createHash("sha256").update(bytes).digest("hex") !== shot.sha256) return "unreadable";
       frames.push(bytes);
     }
-    return comparePngRegion(frames[0]!, frames[1]!, region, kind);
+    // The same before/after pair can back two different checks. Neither a
+    // shifted subject box nor a different motion rule may inherit a pass.
+    const key = fingerprint([projectId, attemptId, root, output, pair.map(shot => [shot.path, shot.sha256]), region, kind]);
+    if (this.#regions.get(kind) === key) return "changed";
+    const result = await comparePngRegion(frames[0]!, frames[1]!, region, kind);
+    if (result === "changed") this.#regions.set(kind, key);
+    return result;
   }
 
   /** Keep each cited image whose bytes still match the digest taken with the report; returns how many were kept. */

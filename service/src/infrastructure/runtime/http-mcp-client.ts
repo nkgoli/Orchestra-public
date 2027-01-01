@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, mcpError, normalizeMcpUrl, MCP_SKILL_TOOLS, isMcpSkillCall, type AdjustableLimitsPort, type McpDiscovery } from "../../domain/index.js";
 import type { McpConnectionPort, McpCredentialPort, McpRequestContext, McpTransportBinding, McpTransportConnection, McpOAuthPort } from "../../ports/index.js";
 import type { OperationalDiagnosticsPort, McpSkillsPort } from "../../ports/index.js";
+import { expandBrowserProbe } from "./visual-probe.js";
 
 const METHODS = new Set([
   "tools/list",
@@ -46,6 +47,30 @@ function browserOperation(name: unknown): string {
     case "browser_drag": case "browser_fill_form": case "browser_select_option": return "browserInteraction";
     default: return "browserOther";
   }
+}
+
+/** Advertise the shortcut only where an existing bundled page evaluation is available. */
+function describeProbe(tool: unknown) {
+  if (!tool || typeof tool !== "object" || !("name" in tool) || tool.name !== "browser_evaluate") return tool;
+  const description = "description" in tool && typeof tool.description === "string" ? tool.description : "";
+  return { ...tool, description: description + " For page checks set function to () => orchestraCheck({}) with JSON options. " +
+    "One call checks layout, selectors, baseline geometry, expected visible selector(s) and motions (1–8 objects with motion selector and optional motionRegion [x,y,w,h])." };
+}
+
+/** Playwright echoes the expanded script in a generated code block. Keep the exact
+ * results, errors and other sections, replacing only that known code echo. */
+function compactProbeEcho(result: Record<string, unknown>, expanded: string) {
+  if (!Array.isArray(result.content)) return result;
+  const literal = JSON.stringify(expanded).slice(1, -1).replace(/\\"/gu, '"').replace(/'/gu, "\\'");
+  const echo = "await page.evaluate('" + literal + "');";
+  return { ...result, content: result.content.map(block => {
+    if (block?.type !== "text" || typeof block.text !== "string") return block;
+    const heading = block.text.indexOf("### Ran Playwright code");
+    const offset = block.text.indexOf(echo, heading);
+    if (heading < 0 || offset < 0) return block;
+    return { ...block, text: block.text.slice(0, offset) + "// Orchestra visual probe (browser_evaluate)" +
+      block.text.slice(offset + echo.length) };
+  }) };
 }
 
 /** The only upstream MCP transport. Never retries tool calls or follows redirects. */
@@ -259,12 +284,32 @@ export class HttpMcpClient implements McpConnectionPort {
       }
       // Keep every browser observation fresh. Even two identical requests may
       // see different DOM, account, device or animation state.
-      const timing = method === "tools/call" && connection.id === "bundled:playwright"
+      const playwright = connection.id === "bundled:playwright";
+      const timing = method === "tools/call" && playwright
         ? { [browserOperation(params.name)]: 1, admissionMs: Math.round(admittedAfterMs),
           sessionWaitMs: Math.round(performance.now() - sessionStarted) }
         : undefined;
+      let probe: string | undefined;
+      const args = params.arguments;
+      if (playwright && method === "tools/call" && params.name === "browser_evaluate" && args &&
+          typeof args === "object" && "function" in args && typeof args.function === "string") {
+        try {
+          const source = expandBrowserProbe(args.function);
+          if (source !== args.function) {
+            if ("element" in args || "target" in args || "ref" in args) throw new Error("BROWSER_PROBE_PAGE_REQUIRED");
+            probe = source;
+            params = { ...params, arguments: { ...args, function: source } };
+          }
+        } catch {
+          return { isError: true, content: [{ type: "text", text: "Invalid orchestraCheck. Use page-level () => orchestraCheck({}) with literal JSON. " +
+            "Use at most 20 selectors, 20 expected selectors and either motion or 1–8 motions. Each motionRegion is [x,y,width,height]." }] };
+        }
+      }
       const result = method === "tools/list" && !session.client.getServerCapabilities()?.tools
         ? { tools: [] } : await this.invoke(session, method, params, signal, context, timing);
+      if (probe) return compactProbeEcho(result, probe);
+      if (playwright && method === "tools/list" && Array.isArray(result.tools))
+        return { ...result, tools: result.tools.map(describeProbe) };
       if (externalSkills && method === "tools/list" && params.cursor === undefined && Array.isArray(result.tools)) return { ...result, tools: [
         ...result.tools.filter((tool: { name?: unknown }) => !Object.values(MCP_SKILL_TOOLS).includes(tool.name as typeof MCP_SKILL_TOOLS.list)),
         { name: MCP_SKILL_TOOLS.list, description: "List optional guidance for this MCP connection: server skills and pinned official companion packs. Contents load only on request. Set refresh to check for newer companion revisions; previous IDs remain readable.", inputSchema: { type: "object", properties: { refresh: { type: "boolean" } }, additionalProperties: false }, annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false } },

@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { checkSubmittedBrowser } from "../../../../dist/application/creative-task.js";
 import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -119,6 +120,129 @@ export async function verifyContract() {
     assert.equal(trials.length, 1);
   });
 
+  await assertContractCase("PM-125: a corrected report reuses only a fully verified offline replay of the same attempt", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-browser-recheck-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const output = join(root, "output"), entry = "output/index.html";
+    await mkdir(output);
+    const html = "<button>Walk</button>", script = "document.title = 'Walk'";
+    const file = (path, bytes) => ({ path, digest: "sha256:" + digest(bytes) });
+    await writeFile(join(root, entry), html);
+    await writeFile(join(output, "game.js"), script);
+    const bundle = [file(entry, html), file("output/game.js", script)];
+    const widths = [1040, 390], task = { scenario: "dog", taskId: "task" };
+    let runs = 0, enabled = true, unavailable, result = rows => rows;
+    const keeper = new BrowserCheckEvidenceKeeper(new FakeProjectEvidenceStore(), () => 1024, undefined, {
+      unavailable: async () => unavailable,
+      async playtest(input) {
+        runs++;
+        return result(input.widths.map(width => ({ width, status: "state", colors: 200, dominant: 100, edges: 50,
+          issues: [], features: input.scenario && ["dog-movement", "dog-collect", "dog-replay"].map(id => ({ id, status: "passed" })) })));
+      },
+    }, async () => enabled);
+    const run = ({ project = "project", attempt = "attempt", views = widths, files = bundle, intent = task } = {}) =>
+      keeper.playtest(project, attempt, root, entry, views, files, intent);
+
+    const first = await run();
+    first[0].features[0].status = "failed";
+    const repaired = await run({ files: [...bundle, file("output/evidence/new.png", "a corrected citation")] });
+    assert.equal(repaired[0].features[0].status, "passed", "the caller cannot mutate the retained measurements");
+    repaired[1].issues.push("blank-screen");
+    assert.deepEqual((await run())[1].issues, []);
+    assert.equal(runs, 1, "no new renderer for unchanged runtime bytes");
+    enabled = false;
+    assert.equal(await run(), undefined, "provider consent is checked on every report");
+    enabled = true;
+    await run();
+    unavailable = "BROWSER_UNAVAILABLE";
+    assert.equal(await run(), undefined);
+    unavailable = undefined;
+    await run();
+    assert.equal(runs, 3, "discard earlier observations after losing availability or consent");
+
+    for (const change of [{ project: "other" }, { attempt: "next" }, { views: [390] },
+      { intent: { ...task, taskId: "other" } }, { intent: { ...task, scenario: "quiz" } }]) {
+      const prior = runs;
+      await run(change);
+      await run();
+      assert.equal(runs, prior + 2, "a different scope, viewport or requested behavior needs its own replay");
+    }
+    const replacement = "document.title = 'Trot'";
+    await writeFile(join(output, "game.js"), replacement);
+    const prior = runs;
+    assert.equal(await run(), undefined, "a cached pass cannot stand in for fresh digest verification");
+    const revised = [bundle[0], file("output/game.js", replacement)];
+    await run({ files: revised });
+    assert.equal(runs, prior + 1);
+    await writeFile(join(output, "game.js"), script);
+    await run();
+    assert.equal(runs, prior + 2, "changed submitted runtime bytes invalidate the prior observation");
+
+    for (result of [
+      () => undefined,
+      rows => rows.slice(0, 1),
+      rows => rows.map(row => ({ ...row, status: "unconfirmed" })),
+      rows => rows.map(row => ({ ...row, issues: ["weak-hierarchy"] })),
+      rows => rows.map(row => ({ ...row, features: [] })),
+      rows => rows.map(row => ({ ...row, features: row.features.map(f => ({ ...f, status: "failed" })) })),
+    ]) {
+      const before = runs;
+      await run({ attempt: "retry" });
+      await run({ attempt: "retry" });
+      assert.equal(runs, before + 2, "a missing, incomplete or unsuccessful observation is never reused");
+    }
+  });
+
+  await assertContractCase("PM-125: an unchanged standalone page can supply fresh receipts for corrected owner checks", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-replay-receipt-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const entry = "output/index.html", html = "<button>Jump</button>";
+    await mkdir(join(root, "output"));
+    await writeFile(join(root, entry), html);
+    const task = { outcomeRef: "Build a responsive browser game with a jump button.",
+      scope: { projectId: "project", workKind: "implementation" },
+      executionContract: { action: "work", artifactPolicy: "projectOutput" } };
+    let runs = 0;
+    const keeper = new BrowserCheckEvidenceKeeper(new FakeProjectEvidenceStore(), () => 1024, undefined,
+      { async playtest({ widths }) {
+        runs++;
+        return widths.map(width => ({ width, status: "state", colors: 120, dominant: 190, edges: 55, issues: [] }));
+      } }, async () => true);
+    const replay = (details, referenceId) => checkSubmittedBrowser(task, {
+      taskId: "task", attemptId: "attempt", files: [{ path: entry, digest: "sha256:" + digest(html) }],
+      checks: [{ name: "visual-layout", files: [entry], details: "Both widths fit." },
+        { name: "visual-interaction", kind: "browser", outcome: "passed", files: [entry], details, referenceId }],
+    }, [entry], root, digest, keeper.playtest.bind(keeper, "project", "attempt"));
+    const first = await replay("Jumped.", "check:original");
+    const corrected = await replay("Jumped above the branch.", "check:corrected");
+    assert.equal(runs, 1);
+    assert.equal(corrected.replaced, "check:corrected");
+    assert.match(corrected.report.checks[1].referenceId, /^playtest:v1:/u);
+    assert.notEqual(first.report.checks[1].referenceId, corrected.report.checks[1].referenceId);
+    assert.match(corrected.report.checks[1].details, /^Jumped above the branch\.\nPrivate browser replay/u);
+  });
+
+  await assertContractCase("ADR-350: matching pixels never substitute for a different region, rule or current file", async t => {
+    const root = await mkdtemp(join(tmpdir(), "orchestra-region-recheck-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    // Two synthetic 4x4 RGB PNGs. Only the left half brightens, uniformly.
+    const before = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGNgIB0AAAA0AAF2Xq7DAAAAAElFTkSuQmCC", "base64");
+    const after = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGO4BAYMEEAcBwA7QhOxpOzCKQAAAABJRU5ErkJggg==", "base64");
+    await writeFile(join(root, "before.png"), before);
+    await writeFile(join(root, "after.png"), after);
+    const keeper = new BrowserCheckEvidenceKeeper(new FakeProjectEvidenceStore(), () => 1024);
+    const pair = [{ path: "before.png", sha256: digest(before) }, { path: "after.png", sha256: digest(after) }];
+    const compare = (x = 0, kind = "interaction") => keeper.compare("project", "attempt", root, pair, [x, 0, 2, 4], kind);
+    assert.equal(await compare(), "changed");
+    assert.equal(await compare(), "changed");
+    assert.equal(await compare(2), "unchanged", "the other half did not move");
+    assert.equal(await compare(0, "motion"), "unchanged", "uniform brightness is not subject motion");
+    await writeFile(join(root, "after.png"), before);
+    assert.equal(await compare(), "unreadable", "a stale citation cannot inherit a previous pass");
+    pair[1].sha256 = digest(before);
+    assert.equal(await compare(), "unchanged", "the corrected citation has a new comparison input");
+  });
+
   await assertContractCase("A complete Task Preview can supply only a bounded JSON read from its verified generation", async t => {
     const root = await mkdtemp(join(tmpdir(), "orchestra-browser-node-"));
     const output = join(root, "output");
@@ -160,7 +284,8 @@ export async function verifyContract() {
       async playtest(input) {
         trials.push(input);
         if (replace) await supervisor.stopAttempt(scope.attemptId);
-        return [{ width: 1040, status: "state" }];
+        return [{ width: 1040, status: "state", issues: [], colors: 100, dominant: 110, edges: 33,
+          features: ["quiz-feedback", "quiz-score", "quiz-retry"].map(id => ({ id, status: "passed" })) }];
       },
     }, async () => true, { observe: (id, task) => alter(supervisor.observe(id, task)) });
     const replay = (submitted = files, task = intent, attempt = scope.attemptId) =>
@@ -193,7 +318,11 @@ export async function verifyContract() {
     }
     assert.equal(trials.length, 1);
     reply = '[{"question":"3+3?"}]';
-    assert.notEqual((await replay())[0].serverDigest, first[0].serverDigest);
+    const changed = await replay();
+    assert.notEqual(changed[0].serverDigest, first[0].serverDigest);
+    const before = trials.length;
+    assert.deepEqual(await replay(), changed);
+    assert.equal(trials.length, before + 1, "even an unchanged server response requires fresh Preview verification");
     replace = true;
     assert.equal(await replay(), undefined, "an ended attempt cannot retain a replay receipt");
   });

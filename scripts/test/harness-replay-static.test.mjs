@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { replayDelivery } from "../harness-features.mjs";
-import { prepareReplayStatics, readReplayStaticBody } from "../harness-replay-static.mjs";
+import { prepareReplayStatics, readReplayStaticBody, replayRedirect } from "../harness-replay-static.mjs";
 
 const digest = bytes => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const commit = "b".repeat(40);
@@ -31,6 +31,29 @@ function fixture(html, style = "", extras = {}) {
   }, budget);
   return { cache, row, page, input, calls, prepare };
 }
+
+test("only an inert immediate refresh to a local descendant can identify a replay destination", async () => {
+  const refresh = '<meta http-equiv="refresh" content="0;url=app/index.html">';
+  const html = (head, body = "") => Buffer.from("<!doctype html><html><head>" + head + "</head><body>" + body + "</body></html>");
+  const alias = html(refresh + "<style>body{color:green}</style>", '<a href="./app/index.html">Open</a>');
+  assert.equal(await replayRedirect("index.html", alias), "app/index.html");
+  assert.equal(await replayRedirect("output/index.html", alias), "output/app/index.html");
+  assert.equal(await replayRedirect("nested/index.html", alias), undefined);
+  for (const bytes of [
+    html(refresh.replace("0;", "3;")),
+    html(refresh + refresh),
+    html('<base href="https://example.invalid/">' + refresh),
+    html(refresh, "<script>throw 0</script>"),
+    html(refresh, '<a href="app/index.html" onclick="return false">Open</a>'),
+    html(refresh, '<a href="different/index.html">Elsewhere</a>'),
+    html(refresh, "A separate page"),
+    html(refresh, "<canvas></canvas>"),
+    html(refresh + "<style>@import 'extra.css'</style>"),
+    ...["../app/index.html", "/app/index.html", "https://example.invalid/app/index.html", "tests/index.html",
+      "app/index.html#start", "app/index.html?state=1", "app/.hidden/index.html", "app/%2e%2e/index.html"]
+      .map(path => html(refresh.replace("app/index.html", path))),
+  ]) assert.equal(await replayRedirect("output/index.html", bytes), undefined);
+});
 
 test("only the selected page can load a passive dependency during independent replay", async () => {
   const f = fixture('<link rel="stylesheet" href="art.css">', "body {}", { "site/art.css": "main { display: block }" });

@@ -99,6 +99,49 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## Current local measurements
 
+### Codex recovery after the planning changes
+
+Four fresh, isolated projects ran sequentially with Codex and one original brief each. All four brief hashes, project permission settings and the order matched the [previous round](#planning-design-edits-and-verification-reuse). No follow-up messages went to the agents. All four deliveries verified. Times measure the interval from the brief to the first implementation slot or the end of the run.
+
+| Project | Implementation before | Implementation now | Delivery before | Delivery now | Delivery time change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EZTest | 76.8 s | 90.6 s | 9m 15s | 9m 46s | +5.4% |
+| Dog Walk | 150.2 s | 94.1 s | 11m 52s | 9m 45s | −17.8% |
+| Koi Pond | 100.2 s | 169.9 s | 20m 44s | 21m 08s | +1.9% |
+| Aquarium | 76.4 s | 109.3 s | 19m 07s | 16m 00s | −16.3% |
+| Mean start and combined delivery | 100.9 s | 116.0 s | 60m 58s | 56m 39s | −7.1% |
+
+- **Planning.** Saving the plan and mind map independently of drawing moved the mean first plan save from 74.2 s to 17.9 s. The final design before assignment arrived at 93.9 s on average, up from 79.1 s. Mean queue time was 7 ms. All four Managers used the combined planning submission and assignment. The mean interval from completed submission to the implementation slot was 42 ms.
+- **Design reuse.** Three Managers used [reusable markup](../service/src/application/manager-design-markup.ts). In a separate check on the previous Dog Walk design, the write arguments shrank from 11,175 to 5,799 bytes and the design read from 21,989 to 12,265 bytes. Both reconstructed the original. [Write checks](../service/src/application/tests/manager-design-tools.checks.mjs) and [read checks](../service/src/infrastructure/runtime/tests/managed-acp-runtime-mcp-server.checks.mjs) cover the contracts.
+- **Execution.** Combined delivery time after implementation started fell 9.8%. Model requests fell from 297 to 285. Reported tokens including cache reads fell from 21.63 M to 20.48 M (5.3%). Input plus output excluding cache reads fell from 708,983 to 690,752. Observed reads went from 108 to 82, including one repeat before and none now. Image views fell from 70 to 50.
+- **Verification.** Passed checks increased from 32 to 36. Estimated foreground tool wait rose from 398.0 s to 448.7 s (12.8%). Browser activity rose from 332.7 s to 360.3 s across 229 and 231 calls respectively. These intervals can overlap. Koi Pond had a 30 s failed browser script. The [offline probe check](../scripts/check-visual-probe.mjs) verifies concurrent observations separately. Live call counts alone cannot show how often agents used this shortcut.
+
+The built-in interaction replay passed Dog Walk, was inconclusive for EZTest and did not support the pond or aquarium builds. The series exited with code 2. Independent offline checks of those three exact saved builds passed all 18 combinations of behavior and viewport. They covered quiz feedback, scoring and retry, pond motion, feeding and approach, and aquarium motion, turtle visibility and lighting. Playback used software rendering at 1040 × 760 and emulated touch at 390 × 844. The original interaction grades stand.
+
+Against the [baseline before both rounds](#startup-and-repeated-file-reads), delivery still took 5.4% longer and reported tokens were 21.7% higher. One run per project per version cannot establish causality. Keep startup, wait time, delivery and token targets open.
+
+### Planning, design edits and verification reuse
+
+Four isolated One shot projects used Codex in sequence with one original brief each, no follow-ups and the same project approval settings as the [previous round](#startup-and-repeated-file-reads). All four brief digests matched. All four deliveries verified in both rounds. Times start at the brief and stop at the first implementation slot or the end of the run.
+
+| Project | Implementation before | Implementation now | Delivery before | Delivery now | Delivery time change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| EZTest | 74.8 s | 76.8 s | 9m 09s | 9m 15s | +1.1% |
+| Dog Walk | 101.5 s | 150.2 s | 10m 34s | 11m 52s | +12.4% |
+| Koi Pond | 95.0 s | 100.2 s | 18m 07s | 20m 44s | +14.5% |
+| Aquarium | 100.6 s | 76.4 s | 15m 54s | 19m 07s | +20.3% |
+| Mean start and combined delivery | 93.0 s | 100.9 s | 53m 43s | 60m 58s | +13.5% |
+
+- **Parallel saves.** All four Managers grouped the initial plan, map and design. Mean time between the first and last of those three receipts fell from 44.6 s to 0.12 s. This measures when saves finished. Codex can spend longer preparing a batch before returning any calls. Mean time to the last design before implementation rose from 68.3 s to 79.1 s, with Dog Walk accounting for the largest delay. [Ordering and replay tests](../service/src/application/tests/manager-mcp-lifecycle.checks.mjs)
+- **Implementation handoff.** All four Managers used the combined call. Time from the completed Phase 0 submission to the first implementation slot averaged 46 ms, previously 12.1 s. Measured from the final planning save, including preparation of the assignment, the mean fell from 24.7 s to 21.7 s (12.1%). [Bridge tests](../scripts/test/manager-command-deadline.test.mjs) and [mode checks](../service/src/application/tests/manager-plan-tools.checks.mjs)
+- **Tool context.** The [catalog contract](../service/src/infrastructure/runtime/tests/live-mcp.checks.mjs) reconstructs the original schemas from compact references. The full 3D catalog fixture took 45,385 bytes inline and 24,806 bytes compacted. Reported tokens rose from 16.84 M to 21.63 M (+28.5%). Cache reads accounted for 4.76 M of the 4.80 M increase. Input plus output excluding cache reads rose from 674,340 to 708,983 (+5.1%). Requests rose from 252 to 297. These counts do not establish a price change.
+- **Incremental design.** The pond correction used 180 bytes after a 5,397-byte design write. Total serialized design write and edit arguments fell from 52,381 to 27,091 bytes (48.3%). Screens and the number of corrections differed. [Atomic edit checks](../service/src/application/tests/manager-design-tools.checks.mjs)
+- **Verification.** The runs presented no reported repair opportunities. In a separate local test of the saved EZTest page, three pairs of checks at widths 1040 and 390 launched Chromium three times. The median first check took 3.73 s. Rechecking identical inputs with matching results took a median 4.25 ms. [Evidence tests](../service/src/infrastructure/runtime/tests/browser-check-evidence.checks.mjs)
+
+Observed browser calls rose from 122 to 229, including 28 to 94 on Aquarium. Estimated foreground tool waits rose from 317.0 s to 398.0 s. Recorded reads went from 0 repeats in 98 to 1 in 108. Both rounds used four implementation Tasks. Verified check counts varied from 36 to 32. Automated interaction replay passed EZTest, was inconclusive for Dog Walk and Aquarium, and did not support the pond build. The series exited with code 2. Independent offline software-rendered checks on those three saved submissions passed all 18 feature and viewport combinations at 1040 and 390 CSS pixels. They verified movement, collection and replay in Dog Walk, group swimming, feeding and approach in Koi Pond, and fish movement, turtle visibility and lighting in Aquarium. The smaller viewport used emulated touch. The independent checks leave the automated grades unchanged.
+
+This single paired round shows a faster handoff and slower overall delivery. The baseline preceded the final design preflight reminder. Keep startup, delivery and token targets open. Compare repeated runs before attributing a timing change to any one optimization.
+
 ### Startup and repeated file reads
 
 One new serial Codex round used the same four opening briefs, software rendering and project permissions. Each project received one message. All four Managers used the [compact mind map form](../service/src/application/tests/manager-diagram-tools.checks.mjs). Two used [shared HTML](../service/src/application/tests/manager-design-tools.checks.mjs) to describe multiple states. Saved screens and maps remain independently editable.

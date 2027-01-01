@@ -12,6 +12,7 @@ import { creativeReviewGap, visualPixelGap } from "../service/dist/application/c
 import { parseTaskWorkReportInput, bindTaskWorkReport } from "../service/dist/domain/task-work-report.js";
 import { captureSelectedWorkspaceEvidence } from "../service/dist/infrastructure/runtime/workspace-snapshot-evidence.js";
 import { join, resolve } from "node:path";
+import { expandBrowserProbe } from "../service/dist/infrastructure/runtime/visual-probe.js";
 import { ORCHESTRA_AGENT_SKILLS } from "../service/dist/infrastructure/runtime/orchestra-agent-skills.js";
 
 const root = resolve(import.meta.dirname, "..");
@@ -21,13 +22,14 @@ const { chromium } = require(join(root, "app/src-tauri/resources/agent-runtime/n
 const { browser: { executable } } = require(join(pack, "browser-runtime.lock.json"));
 const skill = ORCHESTRA_AGENT_SKILLS.find(entry => entry.name === "orchestra-browser");
 const code = skill.contents.split("```js\n")[1]?.split("\n```")[0];
-assert.ok(code?.endsWith("({})"), "missing executable browser probe");
+assert.equal(code, "() => orchestraCheck({})", "skill and bundled browser must agree on the compact call");
+assert.ok(!skill.contents.includes("document.querySelectorAll"), "avoid sending the inspector source in each skill read");
 
 const browser = await chromium.launch({ executablePath: join(pack, ".prepared", executable), headless: true,
   args: ["--disable-gpu", "--disable-webgl", "--disable-accelerated-2d-canvas", "--disable-background-networking"] });
 try {
   const page = await browser.newPage({ offline: true, acceptDownloads: false, serviceWorkers: "block" });
-  const probe = (options = {}) => page.evaluate("(" + code.slice(0, -3) + JSON.stringify(options) + "))()");
+  const probe = (options = {}) => page.evaluate("(" + expandBrowserProbe(code.replace("{}", () => JSON.stringify(options))) + ")()");
   await page.setContent(`<!doctype html>
     <style>button { height:44px; width:120px }
     @media(max-width:480px){section{overflow:hidden;width:48px}}
@@ -78,6 +80,12 @@ try {
   assert.ok((await observe([0, 0, 75, 80])).issues.includes("no-motion-observed"));
   assert.deepEqual((await observe([75, 0, 75, 80])).issues, []);
   assert.ok((await observe([80, 0, 75, 80])).issues.includes("motion-unverified"));
+  const together = await probe({ selectors, expected: ["canvas", "#missing"], motions: [
+    { motion: "canvas", motionRegion: [0, 0, 75, 80] }, { motion: "canvas", motionRegion: [75, 0, 75, 80] },
+  ] });
+  assert.ok(together.issues.includes("expected-state-missing:1"));
+  assert.ok(together.motionChecks[0].issues.includes("no-motion-observed"));
+  assert.deepEqual(together.motionChecks[1].issues, []);
   await page.evaluate(() => clearInterval(window.testTimer));
   // The real report path must reject duplicate captures, then accept the narrow viewport after repair.
   const folder = await mkdtemp(join(tmpdir(), "orchestra-visual-probe-"));

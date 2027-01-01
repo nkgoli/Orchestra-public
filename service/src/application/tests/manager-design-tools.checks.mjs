@@ -305,6 +305,67 @@ export async function verifyContract() {
     assert.match(MANAGER_DESIGN_GUIDANCE, /its tokens the project's theme variables, built from its token file \(design_read with tokens: true\) with Style Dictionary/u);
   });
 
+  await assertContractCase("UI-175/FR-TOOL-001: repeated authored fragments expand literally, once, before design validation", async () => {
+    const f = fixture();
+    const tools = new Map();
+    registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    const schema = tools.get("design_write").inputSchema.htmlParts;
+    const trees = { id: "trees", html: '<g transform="{{value}}"><circle r="12" fill="#346552"/></g>',
+      values: ["translate(12 16)", "translate(20 9) scale(.8)"] };
+    const label = { id: "label", html: "<p>Park $$</p>" };
+    const design = { format: "html", title: "Park", screens: [
+      { id: "start", title: "Walk", html: "<main>{{shared}}{{part:label}}</main>" },
+      { id: "end", title: "Rest", html: '<main class="end">{{shared}}</main>' },
+    ] };
+    const args = { name: "park", expectedRevision: 0, design,
+      sharedHtml: '<svg viewBox="0 0 50 50">{{part:trees}}</svg>', htmlParts: schema.parse([trees, label]) };
+    assert.equal(schema.safeParse(Array(21).fill(label)).success, false);
+    assert.equal(schema.safeParse([{ ...label, generate: "park" }]).success, false);
+    const saved = await f.call("design_write", args, "plant-trees");
+    assert.equal(saved.status, "recorded", JSON.stringify(saved));
+    assert.deepEqual(await f.call("design_write", args, "plant-trees"), saved);
+    const scene = '<svg viewBox="0 0 50 50"><g transform="translate(12 16)"><circle r="12" fill="#346552"/></g>'
+      + '<g transform="translate(20 9) scale(.8)"><circle r="12" fill="#346552"/></g></svg>';
+    const expected = parseProjectDesignDocument({ ...design, screens: [
+      { ...design.screens[0], html: "<main>" + scene + label.html + "</main>" },
+      { ...design.screens[1], html: '<main class="end">' + scene + "</main>" },
+    ] });
+    const read = () => f.designs.read("tenant-1", "project-1", "park");
+    assert.deepEqual((await read()).document, expected);
+    const write = changes => f.call("design_write", { ...args, expectedRevision: 1, ...changes });
+    for (const bad of [
+      [], [trees], [trees, label, { ...label, id: "unused" }], [trees, label, trees],
+      Array.from({ length: 21 }, (_, index) => ({ ...label, id: "part-" + index })),
+      [trees, label, { ...label, id: "shared" }], [trees, label, { ...label, id: "value" }],
+      [trees, { ...label, html: "{{part:trees}}" }], [trees, { ...label, html: "{{shared}}" }],
+      [trees, { ...label, html: "<script>bad()</script>" }], [trees, { ...label, html: "x".repeat(98_304) }],
+      ...[{ html: "{{value}}{{value}}" }, { html: "no slot" }, { values: [] }, { values: Array(129).fill("1") },
+        { values: ["x".repeat(257)] }, { values: ["{{shared}}"] }, { values: ['x" onclick="x'] },
+        { values: ["<script>"] }, { values: ["&quot;"] }, { values: ["javascript:alert(1)"] },
+        { html: "x".repeat(800) + "{{value}}", values: Array(128).fill("x") },
+      ].map(change => [{ ...trees, ...change }, label]),
+    ]) {
+      const denied = await write({ htmlParts: bad });
+      assert.deepEqual([denied.status, denied.code], ["rejected", "DESIGN_HTML_INVALID"]);
+    }
+    assert.equal((await write({ sharedHtml: "{{part:trees}}{{value}}" })).code, "DESIGN_HTML_INVALID");
+    const amplified = await write({ sharedHtml: "{{part:art}}".repeat(5_000), htmlParts: [{ id: "art", html: "x".repeat(90_000) }, label] });
+    assert.equal(amplified.code, "DESIGN_HTML_INVALID");
+    const one = { ...design, screens: [{ ...design.screens[0], html: "<main>{{part:label}}</main>" }] };
+    const missing = await f.call("design_write", { name: "map", expectedRevision: 0, design: one });
+    assert.equal(missing.code, "DESIGN_HTML_INVALID");
+    const single = await f.call("design_write", { name: "map", expectedRevision: 0, design: one, htmlParts: [label] });
+    assert.equal(single.status, "recorded");
+    // The repeated fragment fits one screen, but the combined UTF-8 document exceeds the normal design budget.
+    const large = { ...label, html: "\u2600".repeat(600) + "{{value}}", values: Array(100).fill("1") };
+    const tooLarge = await write({ htmlParts: [large], sharedHtml: "{{part:label}}",
+      design: { ...design, screens: ["a", "b", "c"].map(id => ({ id, title: id, html: "<main>{{shared}}</main>" })) } });
+    assert.equal(tooLarge.code, "DESIGN_TOO_LARGE");
+    const after = await read();
+    assert.equal(after.version, 1);
+    assert.deepEqual(after.document, expected);
+  });
+
   await assertContractCase("UI-175/FR-TOOL-001: shared scene markup expands once into independently editable, validated HTML screens", async () => {
     const f = fixture();
     const tools = new Map();
@@ -679,6 +740,57 @@ export async function verifyContract() {
     assert.deepEqual(Object.keys(registered.get("design_from_template").inputSchema).sort(), ["name", "requestId", "summary", "template", "theme", "title"]);
   });
 
+  await assertContractCase("UI-175/FR-TOOL-001: the Manager repairs tokens and several screens atomically at the exact revision", async () => {
+    const f = fixture();
+    const read = () => f.designs.read("tenant-1", "project-1", "pond");
+    const fix = { name: "pond", expectedRevision: 1, tokens: { colors: { text: "#17212b" } } };
+    const created = await f.call("design_write", { name: "pond", expectedRevision: 0, design: { title: "Pond", format: "html", theme: "nord",
+      tokens: { colors: { primary: "#315943", text: "#ffffff" }, font: "serif", spacing: 6, radius: 4 },
+      css: "p { color: var(--design-text); }", screens: [
+        { id: "home", title: "Shore", html: "<p>At rest</p>" }, { id: "play", title: "Feed", html: "<p>Tap once</p>" },
+      ] } });
+    assert.equal(created.design.revision, 1);
+    assert.match(created.attention, /design_screen_edit with expectedRevision 1/u);
+    const original = (await read()).document;
+    const fixed = await f.call("design_screen_edit", fix, "fix-contrast");
+    assert.deepEqual([fixed.status, fixed.design.revision, fixed.edited.tokens], ["recorded", 2, 1]);
+    assert.deepEqual((await read()).document, { ...original, tokens: { ...original.tokens, colors: { ...original.tokens.colors, text: "#17212b" } } });
+    const edits = [{ old_str: "At rest", new_str: "At the shore" }];
+    const home = { screen: "home", edits };
+    const batch = { name: "pond", expectedRevision: 2, screens: [home, { screen: "play", edits: [{ old_str: "Tap once", new_str: "Tap to feed" }] }],
+      cssEdits: [{ old_str: "--design-text", new_str: "--design-primary" }], tokens: { radius: 0, spacing: 8 } };
+    for (const [changes, code] of [
+      [{ expectedRevision: 1 }, "DESIGN_REVISION_CONFLICT"],
+      [{ tokens: { colors: { text: "red" } } }, "DESIGN_COLOR_INVALID"],
+      [{ tokens: { bogus: 4 } }, "DESIGN_TOKENS_INVALID"], [{ tokens: { colors: {} } }, "DESIGN_TOKENS_INVALID"],
+      [{ tokens: { radius: null } }, "DESIGN_TOKENS_INVALID"], [{ screens: [] }, "DESIGN_EDIT_INVALID"],
+      [{ screen: "home" }, "DESIGN_EDIT_INVALID"], [{ screens: [home, home] }, "DESIGN_EDIT_INVALID"],
+      [{ screens: [home, { screen: "play", edits: Array(64).fill(edits[0]) }] }, "DESIGN_EDIT_INVALID"],
+      [{ screens: [home, { screen: "elsewhere", edits }] }, "DESIGN_SCREEN_UNKNOWN"],
+      [{ screens: [home, { screen: "play", edits }] }, "DESIGN_EDIT_NOT_FOUND"],
+      [{ screens: [home, { screen: "play", edits: [{ old_str: "Tap once", new_str: "<script>bad()</script>" }] }] }, "DESIGN_HTML_INVALID"],
+    ]) {
+      const rejected = await f.call("design_screen_edit", { ...batch, ...changes });
+      assert.equal(rejected.code, code, JSON.stringify(rejected));
+    }
+    for (const change of [{ tokens: fix.tokens }, { screens: [home] }, { ...home, expectedRevision: 0 }]) {
+      assert.equal((await f.call("design_screen_edit", { name: "pond", ...change })).code, "DESIGN_REVISION_INVALID");
+    }
+    assert.equal((await read()).version, 2, "every rejected batch left both screens, CSS and tokens untouched");
+    const changed = await f.call("design_screen_edit", batch, "two-screens");
+    assert.deepEqual([changed.design.revision, changed.edited], [3, { edits: 2, screens: 2, cssEdits: 1, pictures: 0, tokens: 2 }]);
+    assert.deepEqual(await f.call("design_screen_edit", fix, "fix-contrast"), fixed, "the first receipt still replays at a later revision");
+    assert.deepEqual(await f.call("design_screen_edit", batch, "two-screens"), changed);
+    assert.equal((await f.call("design_screen_edit", { ...home, name: "pond", expectedRevision: 2 })).code, "DESIGN_REVISION_CONFLICT");
+    const final = await read();
+    assert.equal(final.version, 3);
+    assert.deepEqual(final.document.screens.map(screen => screen.html), ["<p>At the shore</p>", "<p>Tap to feed</p>"]);
+    assert.equal(final.document.css, "p { color: var(--design-primary); }");
+    assert.deepEqual([final.document.tokens.radius, final.document.tokens.spacing, final.document.tokens.colors.text], [0, 8, "#17212b"]);
+    await assert.rejects(f.designs.editScreen({ ...fix, expectedRevision: 3, idempotencyKey: "sub-token" },
+      { ...humanAuthority, actor: { kind: "agent", id: "worker.sub-1" }, subagent: true }), /DESIGN_ACTOR_INVALID/u);
+  });
+
   await assertContractCase("ADR-487/ADR-488/UI-175/FR-TOOL-001: the Agent changes part of an HTML screen with exact edits on the latest revision, fills picture slots, and a template's start lists its slots", async () => {
     const f = fixture();
     const started = await f.call("design_from_template", { name: "desk", template: "support-inbox" });
@@ -737,6 +849,8 @@ export async function verifyContract() {
       + "A picture slot is an element with data-picture=\"<id>\"; read the screen with design_read to see them.");
     // A block design takes whole screens; the human session reads designs and changes none.
     await f.call("design_write", { name: "blocks", expectedRevision: 0, design: { title: "Blocks", tokens: {}, screens: [{ id: "home", title: "Home", content: [] }] } });
+    const style = await f.call("design_screen_edit", { name: "blocks", expectedRevision: 1, tokens: { colors: { text: "#123456" } } });
+    assert.equal(style.design.revision, 2, "block designs share the same tokens");
     const blocks = await f.call("design_screen_edit", { name: "blocks", screen: "home", edits: [{ old_str: "a", new_str: "b" }] });
     assert.deepEqual([blocks.code, blocks.statusCode], ["DESIGN_EDIT_HTML_ONLY", 400]);
     await assert.rejects(f.humanCall("design_screen_edit", { name: "store", screen: "catalog", edits: [{ old_str: "Coffee", new_str: "Tea" }] }),
@@ -744,7 +858,11 @@ export async function verifyContract() {
     // The tool takes the edit's fields and, like every change, a requestId; the guidance names it.
     const registered = new Map();
     registerManagerCommandTools({ registerTool: (name, definition) => registered.set(name, definition) });
-    assert.deepEqual(Object.keys(registered.get("design_screen_edit").inputSchema).sort(), ["cssEdits", "edits", "name", "pictures", "requestId", "screen"]);
+    const schema = registered.get("design_screen_edit").inputSchema;
+    assert.deepEqual(Object.keys(schema).sort(), ["cssEdits", "edits", "expectedRevision", "name", "pictures", "requestId", "screen", "screens", "tokens"]);
+    assert.equal(schema.tokens.safeParse({ colors: { text: "#17212b" } }).success, true);
+    assert.equal(schema.tokens.safeParse({ colors: { typo: "#17212b" } }).success, false);
+    assert.equal(schema.tokens.safeParse({ typo: 1 }).success, false);
     assert.match(MANAGER_DESIGN_GUIDANCE, /A placeholder or drawing marked data-picture is a picture slot, which the outline lists with what it shows and its ratio; design_screen_edit's pictures fills one\. Change words, links or one rule with design_screen_edit's exact replacements instead of resending a screen\./u);
   });
 

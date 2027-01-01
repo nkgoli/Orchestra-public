@@ -89,6 +89,54 @@ const run = {
 };
 const load = async (source, path) => (source.outputRevision === "r" ? data[path] : undefined);
 
+test("replay resolves only a checked destination of a passive launcher from the exact same submission", async () => {
+  const root = "output/index.html", target = "output/app/index.html";
+  const files = {
+    [root]: Buffer.from('<html><meta http-equiv="refresh" content="0; url=app/index.html"><body><a href="./app/index.html">Open</a>'),
+    [target]: html,
+    "output/app/main.js": Buffer.from("void 0"),
+    "output/other/index.html": html,
+  };
+  const row = (id, paths) => ({
+    id, policy: "projectOutput", files: paths, evidenceRefs: paths, checkRefs: ["owner"],
+    source: { workItemId: id, outputRevision: "rev-" + id, submissionId: "sub-" + id },
+    report: {
+      taskId: id, attemptId: "attempt-" + id,
+      files: paths.map(path => ({ path, referenceId: path,
+        digest: "sha256:" + createHash("sha256").update(files[path]).digest("hex") })),
+      checks: [{ name: "browser", referenceId: "owner", required: true, outcome: "passed", files: paths }],
+    },
+  });
+  const calls = [];
+  const replay = (receipts, read = async (_, path) => files[path]) =>
+    evaluateHarnessRun({ id: run.project, browserScenario: "quiz" },
+      { ...run, receipts, tasks: receipts.map(() => "CLOSED") }, read, undefined, async (input, page) => {
+        calls.push({ entry: input.entry, files: input.files.map(([path]) => path), source: page.source });
+        return [];
+      });
+  for (const pages of [[root, target], [target, root]]) {
+    const submission = row("one", [...pages, "output/app/main.js"]);
+    const score = await replay([submission]);
+    assert.equal(score.outcome, "delivery-verified");
+    assert.equal(score.playtestProofs, 0);
+    assert.equal(score.interactions, "inconclusive");
+    assert.deepEqual(calls.pop(), { entry: "app/index.html", files: ["app/index.html", "app/main.js"], source: submission.source });
+  }
+  await replay([row("first", [root]), row("second", [target])]);
+  await replay([row("two", [root, target, "output/other/index.html"])]);
+  await replay([row("three", [root, "output/other/index.html"])]);
+  const pair = row("four", [root, target]);
+  const changed = await replay([pair], async (_, path) => path === target ? Buffer.from("changed") : files[path]);
+  assert.ok(changed.gaps.includes("changed-file"));
+  assert.deepEqual(calls, []);
+
+  const witness = "playtest:v1:" + "b".repeat(64);
+  pair.checkRefs.push(witness);
+  pair.report.checks.push({ name: "visual-interaction", referenceId: witness, required: true, outcome: "passed", files: [root] });
+  assert.equal((await replay([pair])).playtestProofs, 1);
+  assert.equal(calls.pop().entry, "index.html", "a service witness on the launcher cannot certify another page");
+});
+
 test("an isolated benchmark enables only its own tool grant before work and records the opt-out", async () => {
   const id = "bench-pond-1234acdf";
   const path = "/projects/" + id + "/tool-permissions";

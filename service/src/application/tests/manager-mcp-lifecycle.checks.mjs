@@ -682,6 +682,66 @@ export async function verifyContract() {
     const missing = await f.delegate([assignment("unknown", "worker-a", { taskDependencyWorkItemIds: ["task:missing"] })], "bad-prerequisite");
     assert.equal(missing.status, "rejected");
   });
+  await assertContractCase("Independent opening writes overlap within one Manager turn and guard the next mutation", async () => {
+    const fixture = () => {
+      const events = new FakeEventStore(), started = [], held = new Map();
+      let sequence = 0;
+      const journal = new ManagerHierarchyCommandJournalService({ events, digest,
+        clock: { now: () => "2026-11-14T00:00:00.000Z" }, eventIds: { nextId: () => "opening:" + ++sequence } });
+      const api = new ManagerMcpService({ journal, digest, execute: async (_authority, _turn, command, args) => {
+        started.push(command);
+        if (args.hold) await new Promise(resolve => held.set(command, resolve));
+        if (args.fail) throw new Error("opening unavailable");
+        return { status: "recorded", command };
+      } });
+      const call = (name, args, requestId = name, turnId = "activation-1") => api.command({ ...authority, turnId },
+        turn, name, { requestId, arguments: args });
+      return { call, started, held };
+    };
+    const tick = () => new Promise(resolve => setImmediate(resolve));
+    const { call, started, held } = fixture();
+    const plan = call("plan_edit", { expectedVersion: 0, hold: true });
+    const diagram = call("diagram_write", { expectedRevision: 0, hold: true, fail: true });
+    const design = call("design_write", { expectedRevision: 0 });
+    const submit = call("submit_stage", { stageId: "phase-0" });
+    await tick();
+    assert.deepEqual(started.slice().sort(), ["design_write", "diagram_write", "plan_edit"]);
+    await design;
+    const failed = assert.rejects(diagram, /opening unavailable/u);
+    held.get("diagram_write")();
+    await failed;
+    await tick();
+    assert.equal(started.length, 3);
+    held.get("plan_edit")();
+    await Promise.all([plan, submit]);
+    assert.equal(started.at(-1), "submit_stage");
+    assert.deepEqual(await call("design_write", { expectedRevision: 0 }), await design);
+    assert.equal(started.length, 4, "replay did not repeat the save");
+
+    for (const [command, args, turnId] of [
+      ["design_write", { expectedRevision: 1 }], ["plan_edit", { expectedVersion: 0 }],
+      ["diagram_write", { expectedRevision: 0 }, "other-activation"], ["delegate_work", {}],
+    ]) {
+      const f = fixture();
+      const first = f.call("plan_edit", { expectedVersion: 0, hold: true });
+      const second = f.call(command, args, "next", turnId);
+      await tick();
+      assert.deepEqual(f.started, ["plan_edit"]);
+      f.held.get("plan_edit")();
+      await Promise.all([first, second]);
+      assert.deepEqual(f.started, ["plan_edit", command]);
+    }
+    const f = fixture();
+    const first = f.call("plan_edit", { expectedVersion: 0, hold: true }, "collision");
+    const second = f.call("design_write", { expectedRevision: 0 }, "collision");
+    await tick();
+    assert.deepEqual(f.started, ["plan_edit"]);
+    f.held.get("plan_edit")();
+    await first;
+    await assert.rejects(second);
+    assert.deepEqual(f.started, ["plan_edit"], "a conflicting request id cannot acquire a different slot");
+  });
+
   await assertContractCase("P10MCPSTOPCAUSE-01/NFR-SUP-001/PM-125: scoped tool-call traces distinguish a disconnected queued command from rejection, failure and later completion", async () => {
     const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
     const firstStarted = deferred(), queued = deferred(), disconnected = deferred(), lateResult = deferred(), release = deferred();

@@ -6,7 +6,8 @@ import { PROJECT_DIAGRAM_KINDS, PROJECT_DIAGRAM_LIMITS, ProjectDiagramError, par
   MAX_MANAGER_QUESTION_CHARS, MAX_MANAGER_QUESTION_CHOICE_CHARS } from "../domain/index.js";
 import type { ProjectDiagramService } from "./project-diagram-service.js";
 import { hasProjectDiagramDocument, projectDiagramOutline, projectDiagramSummary, projectDiagramView } from "./project-diagram-view.js";
-import { PROJECT_DESIGN_HTML_LIMITS, PROJECT_DESIGN_LIMITS, ProjectDesignError, ProjectDesignThemeFilterError, parseProjectDesignDocument, parseProjectDesignName, parseProjectDesignThemeFilter,
+import { parseManagerDesign } from "./manager-design-markup.js";
+import { ProjectDesignError, ProjectDesignThemeFilterError, parseProjectDesignName, parseProjectDesignThemeFilter,
   projectDesignTemplate, projectDesignTemplateDocument, projectDesignWarnings } from "../domain/index.js";
 import type { ProjectDesignService } from "./project-design-service.js";
 import { hasProjectDesignDocument, projectDesignEditReply, projectDesignOpenSlots, projectDesignOutline, projectDesignReadView, projectDesignRefusal, projectDesignSummary,
@@ -637,10 +638,15 @@ export class ManagerMcpController {
       const readMode = () => modeRead ??= this.dependencies.readPhaseMode(project.id);
       const ops = command === "submit_stage" ? undefined : await this.#planOperations(readMode, args.ops);
       const opening = command === "plan_edit" && args.expectedVersion === 0;
+      const handoff = command === "submit_stage" && args.handoffStageId !== undefined;
       const [{ items }, mode] = await Promise.all([
         this.dependencies.taskList(project.id),
-        opening ? readMode().catch(() => undefined) : undefined,
+        opening || handoff ? readMode().catch(() => undefined) : undefined,
       ]);
+      if (handoff && (mode !== "oneShot" || args.stageId !== PLANNING_STAGE_ID ||
+          typeof args.handoffStageId !== "string" || args.handoffStageId === PLANNING_STAGE_ID)) {
+        throw managerToolFailure("MANAGER_TOOL_STAGE_NOT_ACTIVE", 409);
+      }
       if (command === "plan_edit") {
         const result = await plans.edit(planAuthority, { expectedVersion: args.expectedVersion, ops, idempotencyKey: sourceId });
         const planning = mode && result.state.stages.find(stage => stage.id === PLANNING_STAGE_ID &&
@@ -669,7 +675,12 @@ export class ManagerMcpController {
         }
         if (current !== undefined) {
           const completed = current.stages.find(stage => stage.id === submitted)?.completion;
-          return { status: "recorded", action: completed ? "stageApproved" : result.action, plan: planSummary(current, items),
+          const plan = planSummary(current, items);
+          // Bind the first assignment only to this automatic transition, never a later human decision.
+          const advanced = handoff && completed?.byDefault === true && current.version === result.state.version + 1 &&
+            plan.accepted && plan.activeStageIds.includes(String(args.handoffStageId)) && plan.waitingOnYou.length === 0;
+          return { status: "recorded", action: completed ? "stageApproved" : result.action, plan,
+            ...(advanced ? { oneShotHandoff: true } : {}),
             attention: completed ? `${projectPlanPhaseLabel(current, submitted)} is complete. Follow the updated plan and the latest feedback. No further approval is needed for this phase.`
               : "The review has changed. Follow the latest plan and feedback without resubmitting this result." };
         }
@@ -785,7 +796,7 @@ export class ManagerMcpController {
         return { design: read.design, outline: projectDesignOutline(view), cite: `Designs/${name}`, ...(warnings.length === 0 ? {} : { warnings }),
           ...(read.note === undefined ? {} : { note: read.note }) };
       }
-      // ADR-485: a design started from a template is a new one. ADR-487: an edit's exact text is its fence, so it names no revision.
+      // ADR-485: a design started from a template is a new one. editScreen checks its own revision and exact text.
       const revisionArgument = command === "design_screen_write" ? args.baseRevision
         : command === "design_from_template" || command === "design_screen_edit" ? 0 : args.expectedRevision;
       if (!Number.isSafeInteger(revisionArgument) || (revisionArgument as number) < (command === "design_screen_write" ? 1 : 0)) {
@@ -849,6 +860,8 @@ export class ManagerMcpController {
       // ADR-487: exact replacements in a screen and the stylesheet, and (ADR-488) pictures for its slots, on the latest revision.
       if (command === "design_screen_edit") {
         const result = await designs.editScreen({ name, ...(args.screen === undefined ? {} : { screen: args.screen }),
+          ...(args.expectedRevision === undefined ? {} : { expectedRevision: args.expectedRevision }),
+          ...(args.screens === undefined ? {} : { screens: args.screens }), ...(args.tokens === undefined ? {} : { tokens: args.tokens }),
           ...(args.edits === undefined ? {} : { edits: args.edits }), ...(args.cssEdits === undefined ? {} : { cssEdits: args.cssEdits }),
           ...(args.pictures === undefined ? {} : { pictures: args.pictures }), idempotencyKey: sourceId }, designAuthority);
         if (!hasProjectDesignDocument(result.state)) throw new ProjectDesignError("DESIGN_NOT_FOUND");
@@ -857,13 +870,13 @@ export class ManagerMcpController {
       const result = command === "design_screen_write"
         ? await designs.saveScreen({ name, baseRevision: revisionArgument as number, ...(args.screen === undefined ? {} : { screen: args.screen }),
           ...(args.css === undefined ? {} : { css: args.css }), idempotencyKey: sourceId }, designAuthority)
-        : await designs.save({ name, expectedRevision: revisionArgument as number, document: parseManagerDesign(args.design, args.sharedHtml), idempotencyKey: sourceId }, designAuthority);
+        : await designs.save({ name, expectedRevision: revisionArgument as number, document: parseManagerDesign(args.design, args.sharedHtml, args.htmlParts), idempotencyKey: sourceId }, designAuthority);
       if (!hasProjectDesignDocument(result.state)) throw new ProjectDesignError("DESIGN_NOT_FOUND");
       // ADR-389/ADR-490: links to screens not designed yet and words that will not read, reported and kept.
       const warnings = projectDesignWarnings(result.state.document);
       return { status: "recorded", design: projectDesignSummary(result.state), cite: `Designs/${name}`, ...(warnings.length === 0 ? {} : { warnings }),
         attention: `Tell the human that Designs/${name} is in Design mode, where they can edit its screens. ` +
-          `To change it, read it and write it again with expectedRevision ${result.state.version}, or write one screen with design_screen_write.` };
+          `For token fixes or edits across screens, use design_screen_edit with expectedRevision ${result.state.version}, or write one screen with design_screen_write.` };
     } catch (error) {
       if (error instanceof ProjectDesignThemeFilterError) throw managerToolFailure(error.message, 400, error.detail);
       if (!(error instanceof ProjectDesignError)) throw error;
@@ -895,7 +908,8 @@ export class ManagerMcpController {
    * work continues the phase's current round because its Tasks still run (ADR-326).
    */
   async #assertPlanTarget(authority: ManagerGitUpstreamAuthority, projectId: string, items: readonly ProjectJiraWorkListItem[],
-    decision: { readonly stageId?: string; readonly fixOf?: string; readonly features: readonly { readonly planTaskId?: string }[] }): Promise<boolean> {
+    decision: { readonly stageId?: string; readonly fixOf?: string; readonly features: readonly { readonly planTaskId?: string }[] },
+    openingPlanVersion?: unknown): Promise<boolean> {
     const plan = await this.#plans().read(authority.tenantId, projectId);
     /** Refuses the delegation and records which phase rule refused it. */
     const refuse = (code: string, statusCode: number, rounds?: number): never => {
@@ -904,6 +918,12 @@ export class ManagerMcpController {
       throw managerToolFailure(code, statusCode);
     };
     if (plan === undefined) return refuse("MANAGER_TOOL_STAGE_NOT_FOUND", 404);
+    // The two commands may straddle a plan edit, a mode change or a new human hold.
+    if (openingPlanVersion !== undefined && (plan.version !== openingPlanVersion ||
+        !plan.stages.find(stage => stage.id === PLANNING_STAGE_ID)?.completion?.byDefault ||
+        projectPlanWaitingOnYou(plan, items).length || await this.dependencies.readPhaseMode(projectId) !== "oneShot")) {
+      return refuse("MANAGER_TOOL_STAGE_NOT_ACTIVE", 409);
+    }
     const rounds = projectPlanRounds(plan, items, decision.stageId!);
     // ADR-326: while the round's Tasks still run, more work joins that round instead of starting another.
     // ADR-385: a fix continues the round of the request it fixes, so it never counts toward the round limit.
@@ -1044,7 +1064,7 @@ export class ManagerMcpController {
         // ADR-357: profiles left idle while one got several Tasks that start together; the Tasks are filed as asked.
         idleProfiles = idleProfilesPassedOver(project.team, decision.features, activeTasksByProfile(context.jira.items));
         if (fixes !== undefined) decision = fixDecision(decision, context.jira.items, fixes);
-        if (decision.stageId !== undefined && await this.#assertPlanTarget(authority, project.id, context.jira.items, decision)) {
+        if (decision.stageId !== undefined && await this.#assertPlanTarget(authority, project.id, context.jira.items, decision, args.openingPlanVersion)) {
           decision = { ...decision, continuesRound: true };
         }
         // ADR-290: the request's writing Tasks share one checkout, whoever does them.
@@ -1689,41 +1709,6 @@ function managerQuestionChoices(value: unknown): readonly string[] | undefined {
   });
   if (new Set(choices.map((choice) => choice.toLowerCase())).size !== choices.length) throw invalid();
   return choices;
-}
-
-/** The Manager may send the same scene once across HTML states. Expand only
- * literal slots, before the ordinary markup, link and canonical size checks. */
-function parseManagerDesign(input: unknown, sharedHtml: unknown) {
-  if (sharedHtml === undefined) return parseProjectDesignDocument(input);
-  const marker = "{{shared}}";
-  const design = managerToolObject(input);
-  if (typeof sharedHtml !== "string" || !sharedHtml.trim() || sharedHtml.length > PROJECT_DESIGN_HTML_LIMITS.html ||
-      sharedHtml.includes(marker) || design.format !== "html" || !Array.isArray(design.screens) || design.screens.length > PROJECT_DESIGN_LIMITS.screens) {
-    throw new ProjectDesignError("DESIGN_HTML_INVALID", "sharedHtml requires an HTML design and nonempty markup up to 96 KiB without {{shared}}.");
-  }
-  const encoder = new TextEncoder();
-  const extra = encoder.encode(JSON.stringify(sharedHtml)).length - 2 - marker.length;
-  let bytes = encoder.encode(JSON.stringify(design)).length;
-  let uses = 0;
-  const screens = design.screens.map(value => {
-    const screen = managerToolObject(value);
-    const html = screen.html;
-    if (typeof html !== "string" || !html.includes(marker)) return screen;
-    if (html.indexOf(marker) !== html.lastIndexOf(marker)) {
-      throw new ProjectDesignError("DESIGN_HTML_INVALID", "Use {{shared}} at most once per screen.");
-    }
-    if (html.length + sharedHtml.length - marker.length > PROJECT_DESIGN_HTML_LIMITS.html) {
-      throw new ProjectDesignError("DESIGN_HTML_INVALID", "The expanded screen exceeds 96 KiB of markup.");
-    }
-    bytes += extra;
-    if (bytes > PROJECT_DESIGN_HTML_LIMITS.bytes) {
-      throw new ProjectDesignError("DESIGN_TOO_LARGE", "The expanded design exceeds 512 KiB. Move some screens to another design.");
-    }
-    uses++;
-    return { ...screen, html: html.replace(marker, () => sharedHtml) };
-  });
-  if (uses < 2) throw new ProjectDesignError("DESIGN_HTML_INVALID", "Use {{shared}} in at least two screens or omit sharedHtml.");
-  return parseProjectDesignDocument({ ...design, screens });
 }
 
 /** ADR-359: while one phase waits for the human, the other active phases outside review keep taking work. */

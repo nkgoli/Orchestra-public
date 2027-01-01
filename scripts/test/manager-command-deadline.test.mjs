@@ -32,6 +32,67 @@ function options(clock, extra = {}) {
     now: clock.now, schedule: clock.schedule, unschedule: clock.unschedule, ...extra };
 }
 
+/** A private opening has two ordinary effect receipts even when the model makes one call. */
+test("One shot chains the authored assignment only to a confirmed automatic planning receipt", async () => {
+  const work = { requestId: "handoff", stageId: "build", title: "Private build",
+    submitPlanning: { expectedVersion: 1, criteria: [{ criterion: "Ready", met: true }], summary: "Ready", artifacts: ["Designs/home"] },
+    assignments: [{ kind: "implementation", artifactPolicy: "projectOutput", profileId: "owner" }] };
+  const plan = { accepted: true, activeStageIds: ["build"], version: 3, waitingOnYou: [] };
+  const success = { status: "recorded", action: "stageApproved", plan, oneShotHandoff: true };
+  const calls = [];
+  const call = async (receipt, command = work) => {
+    calls.length = 0;
+    return decode(await managerCommandRequest("delegate_work", command, options(fakeClock(), {
+      fetchImpl: async (url, { body }) => {
+        calls.push({ command: url.pathname.split("/").at(-1), ...JSON.parse(body) });
+        if (receipt === undefined) throw new Error("connection lost");
+        return { status: 200, json: async () => calls.length === 1 ? receipt : { status: "committed" } };
+      },
+    })));
+  };
+  const result = await call(success);
+  assert.deepEqual(calls.map(c => c.command), ["submit_stage", "delegate_work"]);
+  const [opening, assignment] = calls;
+  assert.equal(result.planningReceipt.requestId, opening.requestId);
+  assert.notEqual(opening.requestId, work.requestId);
+  assert.deepEqual(opening.arguments, { ...work.submitPlanning, stageId: "phase-0", handoffStageId: "build" });
+  assert.equal(assignment.requestId, work.requestId);
+  assert.equal(assignment.arguments.submitPlanning, undefined);
+  assert.equal(assignment.arguments.openingPlanVersion, 3);
+  assert.deepEqual(assignment.arguments.assignments, work.assignments);
+  for (const receipt of [undefined, { status: "rejected" }, { ...success, oneShotHandoff: false },
+    { ...success, action: "stageSubmitted" }, { ...success, plan: { ...plan, version: 4 } },
+    { ...success, plan: { ...plan, activeStageIds: [] } }, { ...success, plan: { ...plan, waitingOnYou: ["Approval"] } }]) {
+    const stopped = await call(receipt);
+    assert.equal(calls.length, 1);
+    assert.equal(stopped.delegation, "notDispatched");
+    assert.equal(stopped.requestId, opening.requestId);
+    assert.equal(stopped.delegationRequestId, work.requestId);
+  }
+  const refused = await call({ status: "rejected", instruction: "Supply the missing design." });
+  assert.equal(refused.instruction, "Supply the missing design.");
+  const clock = fakeClock();
+  const pending = managerCommandRequest("delegate_work", work, options(clock, {
+    fetchImpl: async url => {
+      if (url.pathname.endsWith("submit_stage")) {
+        clock.advance(25_000);
+        return { status: 200, json: async () => success };
+      }
+      clock.advance(5_000);
+      throw new Error("deadline");
+    },
+  }));
+  const interrupted = decode(await pending);
+  assert.equal(interrupted.reasonCode, "MANAGER_TOOL_DEADLINE_EXCEEDED");
+  assert.equal(interrupted.planningReceipt.requestId, opening.requestId);
+  assert.equal(interrupted.requestId, work.requestId);
+  assert.equal(clock.pending.size, 0);
+  for (const change of [{ historyPolicy: "rewrite" }, { action: "publishPreview" }, { publishToProject: true }, { kind: "approval" }, { reviewedAssets: [{}] }]) {
+    assert.equal((await call(success, { ...work, assignments: [{ ...work.assignments[0], ...change }] })).status, "rejected");
+    assert.equal(calls.length, 0);
+  }
+});
+
 /** A dispatched command has no response until its signal stops the exchange. */
 function pendingFetch(observe = () => undefined) {
   return async (url, request) => {

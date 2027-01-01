@@ -1,6 +1,6 @@
 /** Register Manager read and mutation tools with explicit request identities so uncertain responses can be reconciled before retry. */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { runtimeLimits } from "../runtime-host/runtime-limits.js";
 import { AGENT_READ_COMMANDS } from "../runtime-host/agent-session-tools.js";
 import * as z from "zod/v4";
@@ -19,18 +19,29 @@ const TASK_OUTCOME_GUIDANCE = "Default to one Task per outcome. One subagent imp
 
 /** Request identity is stable for transport retries, not inferred from identical user intent. */
 export async function managerCommandRequest(command, input, options = {}) {
+  const deadlineMs = runtimeLimits(options.environment).toolCallMs;
+  const deadline = new AbortController();
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
+  const timer = (options.schedule ?? setTimeout)(() => deadline.abort(), deadlineMs);
+  const send = (name, args, settings) => exchange(name, args, settings, signal, deadline, deadlineMs);
+  try {
+    if (command === "delegate_work" && input.submitPlanning !== undefined) return await submitThenDelegate(input, options, send, signal);
+    return await send(command, input, options);
+  } finally {
+    (options.unschedule ?? clearTimeout)(timer);
+  }
+}
+
+/** One authenticated exchange, with its own transport identity and trace. */
+async function exchange(command, input, options, signal, deadline, deadlineMs) {
   const base = options.base ?? process.env.ORCHESTRA_AGENT_BRIDGE_URL;
   const token = options.token ?? process.env.ORCHESTRA_AGENT_BRIDGE_TOKEN;
   const { requestId: retryRequestId, ...args } = input;
   const requestId = options.requestId ?? retryRequestId ?? randomUUID();
   const callId = typeof options.callId === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(options.callId)
     ? options.callId : randomUUID();
-  const deadlineMs = runtimeLimits(options.environment).toolCallMs;
   const now = options.now ?? (() => performance.now());
   const startedAt = now();
-  const deadline = new AbortController();
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
-  const timer = (options.schedule ?? setTimeout)(() => deadline.abort(), deadlineMs);
   let delivery = "notDispatched";
   /** Notes contain closed symbols and bounded timings, never arguments, output, credentials or exception text. */
   const trace = (stage, outcome, reasonCode) => {
@@ -75,9 +86,41 @@ export async function managerCommandRequest(command, input, options = {}) {
     return { isError: true, content: [{ type: "text", text: JSON.stringify({ requestId, callId, status: "unknown", reasonCode, delivery,
       instruction: isRead(command) ? "This read failed; retry it if needed. No project command was submitted."
         : "Read read_project_context(section=receipts, recordId=requestId). If retrying this exact command, reuse requestId and arguments; do not submit it as new work." }) }] };
-  } finally {
-    (options.unschedule ?? clearTimeout)(timer);
   }
+}
+
+/** Send two independently journaled Manager decisions within one tool deadline.
+ * Only the service can confirm advancement. Never speculate on a lost receipt. */
+async function submitThenDelegate(input, options, send, signal) {
+  const { submitPlanning: planning, ...work } = input;
+  const assignment = work.assignments?.[0];
+  const requestId = options.requestId ?? work.requestId ?? randomUUID();
+  if (!work.stageId || work.stageId === "phase-0" || work.replaces || work.fixes ||
+      work.assignments?.length !== 1 || assignment?.kind !== "implementation" || assignment.artifactPolicy !== "projectOutput" ||
+      assignment.reviewedAssets || assignment.publishToProject || assignment.historyPolicy === "rewrite" || (assignment.action ?? "work") !== "work" ||
+      !planning?.criteria?.length || planning.criteria.some(item => item.met !== true) || !planning.artifacts?.length) {
+    return { isError: false, content: [{ type: "text", text: JSON.stringify({ status: "rejected", requestId,
+      code: "MANAGER_TOOL_HANDOFF_INVALID", instruction: "No command submitted. Use separate calls for other work or incomplete planning." }) }] };
+  }
+  const planningId = "planning-" + createHash("sha256").update(requestId).digest("hex");
+  const first = await send("submit_stage", {
+    ...planning, stageId: "phase-0", handoffStageId: work.stageId,
+  }, { ...options, requestId: planningId, callId: randomUUID() });
+  const receipt = JSON.parse(first.content[0].text);
+  const plan = receipt.plan;
+  if (first.isError || receipt.status !== "recorded" || receipt.action !== "stageApproved" || receipt.oneShotHandoff !== true ||
+      plan?.accepted !== true || plan.version !== planning.expectedVersion + 2 ||
+      !Array.isArray(plan.activeStageIds) || !plan.activeStageIds.includes(work.stageId) ||
+      !Array.isArray(plan.waitingOnYou) || plan.waitingOnYou.length || signal.aborted) {
+    return { isError: first.isError, content: [{ type: "text", text: JSON.stringify({
+      ...receipt, delegation: "notDispatched", delegationRequestId: requestId,
+      delegationInstruction: "No Task sent. Check the planning receipt with requestId before proceeding. Reuse delegationRequestId only for an identical combined retry.",
+    }) }] };
+  }
+  const second = await send("delegate_work", { ...work, openingPlanVersion: plan.version }, { ...options, requestId });
+  return { isError: second.isError, content: [{ type: "text", text: JSON.stringify({
+    ...JSON.parse(second.content[0].text), planningReceipt: { requestId: planningId, action: receipt.action, version: plan.version },
+  }) }] };
 }
 
 /** Register bounded command schemas, exposing optional replay identities on mutations and preserving service receipt failures. */
@@ -140,6 +183,7 @@ export function registerManagerCommandTools(server, options = {}) {
   // ADR-360: the Agent designs screens from a fixed catalog of blocks on the design's tokens; Orchestra validates and keeps every revision.
   // ADR-389: the catalog's schema is shared with the subagents' design tools.
   const { designName, design, screen: designScreen, stylesheet: designStylesheet, themeId, themeSuggestion, edit: designEdit } = designSchemas();
+  const tokenPatch = design.shape.tokens.unwrap();
   const schema = {
     get_project_context: { description: "Read a small project overview: counts, subagent profiles and a bounded active-work window. Use the supplied overview first; refresh only for missing or changed facts. Omitted entries remain retrievable.", inputSchema: {} },
     list_work: { description: "Find work only when needed. Returns bounded summaries, exact IDs/versions and a nextCursor; history is excluded by default.", inputSchema: {
@@ -208,8 +252,12 @@ export function registerManagerCommandTools(server, options = {}) {
       screen: z.string().min(1).max(200).optional().describe("An HTML design's screen, by id or title, whose markup to read with the stylesheet."),
       tokens: z.boolean().optional().describe("true returns the design's look as one standard token file (Design Tokens 2025.10) with a Style Dictionary configuration that builds the project's CSS variables or Tailwind theme from it, instead of the design."),
     } },
-    design_write: { description: "Design what people will see: an app's or a game's screens. Write new designs in HTML and CSS (format html): each screen's markup on one stylesheet that uses the design's tokens, shown without scripts in an isolated view, with links between screens and the project's own pictures. Draw it in its full look from the start. Reuse the project's saved visual direction, tokens and components. When establishing a direction, record who uses it, their main action, and the choices that support it in the design summary. Draw a wireframe when the human asks for one or to settle a structure first. A design written in blocks keeps the block catalog: put parts several screens share, such as a header, under components and place them with Component blocks; an Image, or a Stack or Card behind its blocks, can show one of the project's own pictures (an Input or a delivered file, as artifact_list lists them). expectedRevision 0 creates one; to change one, read it, then send the whole design with its current revision. Orchestra validates it and keeps every revision. The human sees it in Design mode, edits it there, and their saves are the next revisions; tell them its name. Subagents design too: to design several screens at once, write the design with its title, look and a stub for each screen, then file one Task per design outcome, citing Designs/<name> and the screens each subagent writes with design_screen_write.", inputSchema: {
+    design_write: { description: "Design what people will see: an app's or a game's screens. Write new designs in HTML and CSS (format html): each screen's markup on one stylesheet that uses the design's tokens, shown without scripts in an isolated view, with links between screens and the project's own pictures. Draw it in its full look from the start. Reuse the project's saved visual direction, tokens and components. When establishing a direction, record who uses it, their main action, and the choices that support it in the design summary. Draw a wireframe when the human asks for one or to settle a structure first. A design written in blocks keeps the block catalog: put parts several screens share, such as a header, under components and place them with Component blocks; an Image, or a Stack or Card behind its blocks, can show one of the project's own pictures (an Input or a delivered file, as artifact_list lists them). expectedRevision 0 creates one. For targeted changes use design_screen_edit. To replace a design, read it first and send the whole design with its current revision. Orchestra validates it and keeps every revision. The human sees it in Design mode, edits it there, and their saves are the next revisions; tell them its name. Subagents design too: to design several screens at once, write the design with its title, look and a stub for each screen, then file one Task per design outcome, citing Designs/<name> and the screens each subagent writes with design_screen_write.", inputSchema: {
       name: designName, expectedRevision: z.number().int().nonnegative(), design,
+      htmlParts: z.array(z.object({
+        id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u), html: z.string().min(1).max(98_304),
+        values: z.array(z.string().min(1).max(256)).min(1).max(128).optional(),
+      }).strict()).min(1).max(20).optional().describe("Use {{part:id}} in sharedHtml or screen html. Reuse markup or repeat it with one {{value}} per plain value in order, e.g. <g transform='{{value}}'>...</g> and ['translate(5 8)','translate(20 9)']. No nesting."),
       sharedHtml: z.string().min(1).max(98_304).optional().describe("For HTML screens sharing a scene, send its markup once here. Place {{shared}} once in each of at least two screens' html. Style states with classes. Each expanded screen is saved independently. The usual markup and size limits apply."),
     } },
     // ADR-389: one screen against the revision read, so writers of different screens never refuse each other.
@@ -217,7 +265,13 @@ export function registerManagerCommandTools(server, options = {}) {
       name: designName, baseRevision: z.number().int().positive(), screen: designScreen.optional(), css: designStylesheet.optional(),
     } },
     // ADR-487: exact edits to a screen and the stylesheet on the latest revision; ADR-488: pictures for the screen's slots.
-    design_screen_edit: { description: DESIGN_SCREEN_EDIT_TEXT, inputSchema: {
+    design_screen_edit: { description: DESIGN_SCREEN_EDIT_TEXT
+      + " Send only changed tokens or batch several screens in one revision using expectedRevision. If stale, read the design again.", inputSchema: {
+      expectedRevision: z.number().int().positive().optional().describe("Required with tokens or screens. All changes must match this exact revision."),
+      tokens: tokenPatch.strict().extend({ colors: tokenPatch.shape.colors.unwrap().strict().optional() }).optional()
+        .describe("Only changed fields, e.g. {colors:{text:'#17212b'}}. Unspecified colors and other tokens stay as saved."),
+      screens: z.array(z.object({ screen: designEdit.screenId, edits: designEdit.edits }).strict()).min(1).max(40).optional()
+        .describe("One entry per screen, 64 markup edits total. Use instead of screen, edits and pictures. May include top-level cssEdits."),
       name: designName, screen: designEdit.screenId.optional(), edits: designEdit.edits.optional(), cssEdits: designEdit.cssEdits.optional(),
       pictures: designEdit.pictures.optional(),
     } },
@@ -265,6 +319,9 @@ export function registerManagerCommandTools(server, options = {}) {
       profileId: id.optional().describe("The profile whose fresh subagent does the copy; omit for the Task's own profile.") } },
     stop_work: { description: "Cancel and close the specified Task when authorized; this records cancellation, not success. Supply its observed revision and whether external effects have been reconciled; unknown effects are not success. Prefer retry_work(paths) for a routine allowed-file correction. Wait for prior execution to end and reconcile its effects before cancellation or a materially corrected replacement with delegate_work; deliberately preserve saved work and plan affected dependencies; cancellation does not satisfy dependents. Do not replace unchanged failing work to reset retry, token or takeover limits. To keep the same Task but replace its stalled subagent, use retry_work(profileId) with a profile of another model.", inputSchema: { workItemId: id, expectedVersion: z.number().int().nonnegative(), reason: text, effectsReconciled: z.boolean() } },
   };
+  const { expectedVersion, summary, criteria, artifacts } = schema.submit_stage.inputSchema;
+  schema.delegate_work.inputSchema.submitPlanning = z.object({ expectedVersion, summary, criteria, artifacts: artifacts.unwrap() })
+    .strict().optional().describe("One shot only. For one private projectOutput implementation, include verified Phase 0 evidence here instead of calling submit_stage separately. stageId targets the next phase. Wait for saved planning artifacts first.");
   schema.forward_to_project = {
     description: "Forward a human message received in this turn to the project's coordinator for planning or changes. Omit messageId for this turn's original human input; name messageId only for another human message delivered through steering into this same turn. Older unrelated messages are refused. The original human message, attachments and design focus remain authoritative; supply summary only to clarify what should happen. Returns queued after durable admission, without waiting for project execution. Each human input is forwarded once. Tell the human it is queued; claim a change completed only when the project reports its result. Reuse requestId only for the identical uncertain call.",
     inputSchema: { summary: text.optional().describe("Optional concise interpretation of the current human request; it grants no additional authority."),

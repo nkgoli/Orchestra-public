@@ -75,7 +75,7 @@ export function projectPlanOpenWork(items: readonly ProjectJiraItem[], stageId: 
 }
 
 /** What waits on the human, from the plan and its filed Tasks: a You task waits once the tasks it comes after are done. Empty when nothing does. */
-export function projectPlanWaitingOnYou(plan: ProjectPlanState, items: readonly ProjectJiraItem[], mode?: "oneShot" | "guided"): readonly string[] {
+export function projectPlanWaitingOnYou(plan: ProjectPlanState, items: readonly ProjectJiraWorkListItem[], mode?: "oneShot" | "guided"): readonly string[] {
   return [
     ...projectPlanReviews(plan).filter(review => !phaseReviewWait(plan, review, mode).immediate)
       .map(review => `Approve ${projectPlanPhaseLabel(plan, review.stageId)}, or ask for another round`),

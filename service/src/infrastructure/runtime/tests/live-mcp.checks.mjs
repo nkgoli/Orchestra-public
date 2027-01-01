@@ -13,11 +13,55 @@ import { FakeEventStore, FakeMcpConnections } from "../../../../../testkit/src/i
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { createOrchestraMcpServer } from "../../../../../integrations/acp/managed-runtime/public-commentary-server.mjs";
 import { liveMcpToolResult } from "../../../../../integrations/acp/managed-runtime/mcp-connections.mjs";
+import { sceneTools } from "../../../../../integrations/acp/browser-runtime/launchers/three-d/scene.mjs";
+import { videoTools } from "../../../../../integrations/acp/browser-runtime/launchers/video/tools.mjs";
+import { artTools } from "../../../../../integrations/acp/browser-runtime/launchers/art/tools.mjs";
+import { audioTools } from "../../../../../integrations/acp/browser-runtime/launchers/audio/tools.mjs";
+import { studioTools } from "../../../../../integrations/acp/browser-runtime/launchers/studio/tools.mjs";
 import { createPublicCommentaryController } from "../../../../../integrations/acp/runtime-host/public-commentary.js";
 import { isMcpReadOrLifecycleRequest } from "../../../../../integrations/acp/runtime-host/runtime-service.js";
 import { mcpToolRequestIdentity } from "../../../../../integrations/acp/runtime-host/terminal-receipt.js";
 
 export async function verifyContract() {
+  await assertContractCase("FR-TOOL-004: creative catalog pages share exact schema fields without changing any tool", async () => {
+    const read = async (page, expanded) => {
+      const input = { connectionId: page.connectionId, cursor: "page", expanded };
+      const options = { base: "http://127.0.0.1:1", token: "fixture", runtimeSession: "a".repeat(32),
+        fetchImpl: async (url, init) => {
+          assert.equal(init.method, "GET");
+          assert.equal(url.search, "?cursor=page", "format choice stays local");
+          return Response.json(page);
+        } };
+      return json(await liveMcpToolResult("tools", input, options));
+    };
+    for (const [kind, tools] of Object.entries({ "3d": sceneTools, video: videoTools, art: artTools, audio: audioTools, studio: studioTools })) {
+      const page = { connectionId: "bundled:" + kind + "-creation", revision: 32, tools, guidance: "Keep the original guide.", nextCursor: "next" };
+      const full = JSON.stringify(page);
+      const result = await read(page);
+      const { schemaNotes, ...body } = result;
+      if (kind === "3d") {
+        assert.match(schemaNotes, /JSON Pointers.*expanded:true/u);
+        assert.ok(Buffer.byteLength(JSON.stringify(result)) < Buffer.byteLength(full) * 0.7);
+      }
+      // Resolve against the response alone, including referrals nested within earlier fields.
+      const inline = value => {
+        if (!value || typeof value !== "object") return value;
+        if (Array.isArray(value)) return value.map(inline);
+        if (value.$ref) {
+          assert.deepEqual(Object.keys(value), ["$ref"]);
+          assert.match(value.$ref, /^#\/tools\/\d+\/inputSchema\//u);
+          return inline(value.$ref.slice(2).split("/").reduce((node, key) => node[key], result));
+        }
+        return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, inline(field)]));
+      };
+      assert.deepEqual(inline(body), JSON.parse(full));
+      assert.deepEqual(await read(page, true), JSON.parse(full), "full page remains available");
+      const external = { ...page, connectionId: "external" };
+      assert.deepEqual(await read(external), JSON.parse(JSON.stringify(external)), "external catalogs remain verbatim");
+    }
+    const existingRefs = { connectionId: "bundled:3d-creation", tools: sceneTools, extra: { $ref: "#/custom" } };
+    assert.deepEqual(await read(existingRefs), JSON.parse(JSON.stringify(existingRefs)));
+  });
   for (const component of ["3d-creation", "video-creation", "art-creation", "audio-creation", "studio-creation"]) {
     await assertContractCase("FR-TOOL-004: only the active built-in " + component + " catalog includes its guide on page one", async () => {
       const connectionId = "bundled:" + component;
@@ -345,7 +389,13 @@ export async function verifyContract() {
     const fixture = await setup(); const clients = [];
     try {
       for (const role of ["project", "task", "human", "reader"]) clients.push({ role, client: await owned(role, fixture) });
-      const nativeCatalogs = await Promise.all(clients.map(async ({ client }) => (await client.listTools()).tools.map(tool => tool.name)));
+      const nativeCatalogs = await Promise.all(clients.map(async ({ client }) => {
+        const { tools } = await client.listTools();
+        const listing = tools.find(tool => tool.name === "mcp_tools");
+        assert.equal(listing.inputSchema.properties.expanded.type, "boolean");
+        assert.match(listing.description, /expanded:true/u);
+        return tools.map(tool => tool.name);
+      }));
       for (const names of nativeCatalogs) { assert.ok(names.includes("mcp_connections")); assert.ok(names.includes("mcp_tools")); }
       assert.equal(nativeCatalogs[2].includes("mcp_call"), false); assert.equal(nativeCatalogs[3].includes("mcp_call"), false);
       for (const { client } of clients) assert.equal(json(await client.callTool({ name: "mcp_connections", arguments: {} })).connections.length, 0);

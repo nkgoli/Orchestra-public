@@ -1,4 +1,4 @@
-/** Supply only passive display resources to offline benchmark replays. They never become delivery evidence. */
+/** Recognize passive index redirects and display resources for offline replay. Never confer delivery evidence. */
 import { createHash } from "node:crypto";
 import { replayAsset } from "./harness-features.mjs";
 
@@ -22,6 +22,43 @@ function localPath(parent, value, allowed) {
   const path = url.pathname.slice(1);
   if (url.origin === origin && replayAsset(path) &&
       !/(?:^|\/)(?:tests?|fixtures?|output|coverage|__snapshots__)(?:\/|$)/iu.test(path)) return path;
+}
+
+/**
+ * Recognize a passive root index that immediately opens another local page.
+ * This is a selection hint only. The destination still needs its own check
+ * and digest in the same submission. Never navigate, fetch or run the markup.
+ */
+export async function replayRedirect(entry, bytes) {
+  if (!/^(?:output\/)?index\.html?$/iu.test(entry) || bytes.length > maxSource) return;
+  let dom;
+  try {
+    const html = text(bytes);
+    if (!/http-equiv/iu.test(html) || !/refresh/iu.test(html)) return;
+    const { JSDOM, VirtualConsole } = await import("jsdom");
+    dom = new JSDOM(html, { virtualConsole: new VirtualConsole() });
+    const { document } = dom.window;
+    const directives = document.querySelectorAll("meta[http-equiv]");
+    if (directives.length !== 1 || directives[0].parentElement !== document.head ||
+        directives[0].httpEquiv.toLowerCase() !== "refresh") return;
+    const match = /^0\s*;\s*url\s*=\s*([a-z0-9_./-]+)$/iu.exec(directives[0].content.trim());
+    const path = match && localPath("index.html", match[1], /\.html?$/iu);
+    if (!path || !path.includes("/")) return;
+    // A script, a second destination or another usable page is ambiguous.
+    for (const node of document.querySelectorAll("*")) {
+      if (!node.matches("html,head,head > meta,head > title,head > style,body,body > a[href]") ||
+          [...node.attributes].some(attr => !/^(?:lang|dir|charset|name|content|http-equiv|type|href)$/u.test(attr.name))) return;
+      if (node.matches("style") && !await passive("index.css", Buffer.from(node.textContent))) return;
+    }
+    const { body } = document;
+    const link = body.querySelector("a");
+    if (body.children.length > 1 || body.textContent.trim() !== (link?.textContent.trim() ?? "") ||
+        (link && localPath("index.html", link.getAttribute("href"), /\.html?$/iu) !== path)) return;
+    return entry.slice(0, entry.lastIndexOf("/") + 1) + path;
+  } catch {
+    // Failed parsing cannot make a competing page disappear.
+    return;
+  } finally { dom?.window.close(); }
 }
 
 /** Parse inert markup. Ignore anchors, scripts, JS expressions, embedded documents and speculative resource hints. */

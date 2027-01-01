@@ -42,8 +42,43 @@ export async function liveMcpToolResult(action, input = {}, options = {}) {
         input.connectionId?.startsWith("bundled:") && response.headers.get("x-orchestra-mcp-delivery") === "notDispatched";
       return failure(typeof code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/u.test(code) ? code : "MCP_REQUEST_FAILED", read, response.status < 500 || builtinStartupFailed);
     }
-    return read ? { content: [{ type: "text", text: JSON.stringify(result) }] } : result;
+    if (!read) return result;
+    const text = action === "tools" && !input.expanded && bytes <= 1_048_576 &&
+      input.connectionId === result?.connectionId && /^bundled:(?:3d|video|art|audio|studio)-creation$/u.test(input.connectionId)
+      ? creationCatalogText(result) : JSON.stringify(result);
+    return { content: [{ type: "text", text }] };
   } catch (error) { return failure(error?.message === "MCP_RESPONSE_LIMIT" ? "MCP_RESPONSE_LIMIT" : "MCP_CONNECTION_UNAVAILABLE", read, !sent); }
+}
+
+/** Compact only the model's copy of a built-in catalog page. The native tools,
+ * validators and call arguments continue to use complete individual schemas. */
+function creationCatalogText(page) {
+  const full = JSON.stringify(page);
+  if (!Array.isArray(page.tools) || full.length < 4096 || /"\$[^"]*":/u.test(full) || "schemaNotes" in page) return full;
+  const seen = new Map();
+  // Store the first occurrence in place. A pointer can only refer backwards
+  // within this response, never to a different connection, revision or page.
+  function visit(schema, path, depth) {
+    if (!schema || typeof schema !== "object" || depth >= 12) return;
+    for (const [key, field] of Object.entries(schema.properties ?? {})) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]*$/u.test(key) || !field || typeof field !== "object") continue;
+      const location = path + "/properties/" + key;
+      const body = JSON.stringify(field);
+      if (body.length > 160) {
+        const earlier = seen.get(body);
+        if (earlier) {
+          schema.properties[key] = { $ref: earlier };
+          continue;
+        }
+        seen.set(body, location);
+      }
+      visit(field, location, depth + 1);
+    }
+    if (schema.items) visit(schema.items, path + "/items", depth + 1);
+  }
+  page.tools.forEach((tool, index) => visit(tool?.inputSchema, "#/tools/" + index + "/inputSchema", 0));
+  const compact = JSON.stringify({ ...page, schemaNotes: "$ref values are JSON Pointers into this page. For inline schemas call mcp_tools with expanded:true." });
+  return compact.length < full.length ? compact : full;
 }
 
 /** A cached built-in memory tool can outlive its provider selection. Only read the local catalog to direct the caller. */

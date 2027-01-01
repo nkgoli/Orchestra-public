@@ -266,12 +266,20 @@ export class ProjectDesignService {
    * ADR-487: exact text edits to an HTML design's screen and stylesheet, and (ADR-488) pictures for the screen's slots, applied to
    * the latest revision. The edits' own text is their fence, so the writer names no revision: text someone else changed no longer
    * matches and is refused, and a save that lands between this read and its append is edited again, as a screen write is merged.
+   * Shared token and batch edits instead require the exact revision and never rebase over a concurrent change.
    */
   async editScreen(command: { readonly name: string; readonly screen?: unknown; readonly edits?: unknown; readonly cssEdits?: unknown;
-    readonly pictures?: unknown; readonly idempotencyKey: string }, authority: ProjectDesignAuthority): Promise<ProjectDesignCommandResult & { readonly edit: ProjectDesignScreenEdit }> {
+    readonly pictures?: unknown; readonly screens?: unknown; readonly tokens?: unknown; readonly expectedRevision?: unknown;
+    readonly idempotencyKey: string }, authority: ProjectDesignAuthority): Promise<ProjectDesignCommandResult & { readonly edit: ProjectDesignScreenEdit }> {
+    const { expectedRevision } = command;
+    const exact = command.screens !== undefined || command.tokens !== undefined || expectedRevision !== undefined;
+    if (exact && (authority.subagent || authority.actor.kind !== "agent")) throw new ProjectDesignError("DESIGN_ACTOR_INVALID");
+    if (exact && (typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1)) {
+      throw new ProjectDesignError("DESIGN_REVISION_INVALID");
+    }
     const edit = parseProjectDesignScreenEdit(command);
     // The receipt's fingerprint covers the edit as read, so a replay with the same key and changes returns the recorded result.
-    const recorded = { name: command.name, ...edit, idempotencyKey: command.idempotencyKey };
+    const recorded = { name: command.name, ...edit, ...(typeof expectedRevision === "number" ? { expectedRevision } : {}), idempotencyKey: command.idempotencyKey };
     for (let attempt = 1; ; attempt += 1) {
       try {
         const result = await this.#mutate("editScreen", command.name, recorded, authority,
@@ -279,11 +287,11 @@ export class ProjectDesignService {
             if (current?.document === undefined) throw new ProjectDesignError("DESIGN_NOT_FOUND");
             return saveProjectDesign(current, { aggregateId: projectDesignAggregateId(authority.projectId, command.name), tenantId: authority.tenantId,
               projectId: authority.projectId, name: command.name, document: editProjectDesignScreen(current.document, edit), actor, at });
-          }, "latest");
+          }, exact ? "expected" : "latest");
         return { ...result, edit };
       } catch (error) {
-        // Another writer's save landed after this read; the edits apply to it again, where their text still matches.
-        if (error instanceof ProjectDesignError && error.code === "DESIGN_REVISION_CONFLICT" && attempt < SCREEN_WRITE_ATTEMPTS) continue;
+        // Only an unfenced single-screen edit can apply to a newer revision where its exact text still matches.
+        if (!exact && error instanceof ProjectDesignError && error.code === "DESIGN_REVISION_CONFLICT" && attempt < SCREEN_WRITE_ATTEMPTS) continue;
         throw error;
       }
     }

@@ -132,7 +132,9 @@ export async function verifyContract() {
         for (const name of ["design_write", "design_screen_write", "design_screen_edit"]) assert.equal(tools.some(tool => tool.name === name), role !== "reader", `${role} ${name}`);
         if (role !== "reader") {
           const editing = tools.find(tool => tool.name === "design_screen_edit");
-          assert.deepEqual(Object.keys(editing.inputSchema.properties).sort(), ["cssEdits", "edits", "name", "pictures", "requestId", "screen"], role);
+          assert.deepEqual(Object.keys(editing.inputSchema.properties).sort(), role === "manager"
+            ? ["cssEdits", "edits", "expectedRevision", "name", "pictures", "requestId", "screen", "screens", "tokens"]
+            : ["cssEdits", "edits", "name", "pictures", "requestId", "screen"], role);
           assert.equal(editing.inputSchema.properties.edits.maxItems, 64);
           assert.deepEqual(Object.keys(editing.inputSchema.properties.pictures.items.properties).sort(), ["alt", "picture", "slot"]);
           assert.match(editing.description, /Copy each old_str exactly as design_read shows it now, with enough text around it to occur once/u, role);
@@ -566,6 +568,20 @@ export async function verifyContract() {
     const html = { ...target, pageScripts: "disabled", waitGuidance: "Use a bounded locator check." };
     const staticLink = await projectDesignTargetToolResult({ name: "emberfall" }, answer(html));
     assert.deepEqual(JSON.parse(staticLink.content[0].text), html, "wait guidance travels with the link without a schema refresh");
+    const shared = "<svg>" + "<path d='M0 0L8 8'/>".repeat(65) + "</svg>";
+    const screens = ["map", "play"].map(id => ({ id, html: "<main class='" + id + "'>" + shared + "<span>" + id + "</span></main>" }));
+    const whole = { design: { format: "html", screens, revision: 3 }, outline: "Two screens" };
+    const read = async (page, args = {}, compactScreens = true) => JSON.parse((await projectDesignReadToolResult("read",
+      { name: "emberfall", ...args }, { ...answer(page), compactScreens })).content[0].text);
+    const packed = await read(whole);
+    assert.ok(JSON.stringify(packed).length < JSON.stringify(whole).length);
+    assert.deepEqual(packed.design.screens.map(s => ({ ...s, html: s.html.replace("{{shared}}", () => packed.sharedHtml) })), screens);
+    for (const args of [{ screen: "map" }, { expanded: true }, { tokens: true }]) assert.deepEqual(await read(whole, args), whole);
+    assert.deepEqual(await read(whole, {}, false), whole, "authoring and reader contexts preserve literal source");
+    for (const html of ["{{shared}}" + shared, undefined, "<main>Different</main>"]) {
+      const other = { design: { format: "html", screens: [screens[0], { id: "other", html }] } };
+      assert.deepEqual(await read(other), JSON.parse(JSON.stringify(other)));
+    }
     const tokenRequest = { name: "emberfall", revision: 3, tokens: true };
     await projectDesignReadToolResult("read", tokenRequest, answer({}));
     assert.deepEqual([sent.at(-1).url, sent.at(-1).body], ["http://127.0.0.1:49152/agent/v1/designs/read", tokenRequest]);

@@ -1,4 +1,4 @@
-/** Serializes project Manager commands and journals mutations before execution. Stable request identity survives interrupted responses independently of the Manager's final prose. */
+/** Orders project Manager commands and journals mutations before execution. Stable request identity survives interrupted responses independently of the Manager's final prose. */
 import { agentSessionIdentity, canonicalize, nonIntegerPath, type AgentTaskBinding, type CanonicalValue, type JsonObject } from "../domain/index.js";
 import type { ManagerCommandAuthority, ManagerCommandRuntimeRequest, ManagerCommandTrace, ManagerGitUpstreamAuthority } from "./manager-context-bridge-service.js";
 import type { ManagerContextBridgeTurn, OperationalDiagnosticEvent } from "../ports/index.js";
@@ -23,9 +23,25 @@ export interface ManagerMcpDependencies {
     command: ManagerMcpCommand, args: Record<string, unknown>, sourceId: string) => Promise<JsonObject>;
 }
 
+/** Only first writes to different planning aggregates may share a turn's
+ * execution window. Every later mutation must wait for all three outcomes,
+ * including a slow failure or a replay of the same journal coordinate. */
+interface MutationGroup {
+  readonly before: Promise<void>;
+  readonly settled: Promise<void>;
+  readonly turnId: string | undefined;
+  readonly commands: readonly ManagerMcpCommand[];
+  readonly sources: readonly string[];
+}
+
+function initialWrite(command: ManagerMcpCommand, args: Record<string, unknown>): boolean {
+  return command === "plan_edit" ? args.expectedVersion === 0
+    : (command === "diagram_write" || command === "design_write") && args.expectedRevision === 0;
+}
+
 /** Each mutation is durable before execution and independent of the final prose reply. */
 export class ManagerMcpService {
-  readonly #runs = new Map<string, Promise<unknown>>();
+  readonly #runs = new Map<string, MutationGroup>();
   /** Retains the command journal and executor while keeping in-flight serialization local to this service. */
   constructor(private readonly dependencies: ManagerMcpDependencies) {}
 
@@ -83,8 +99,12 @@ export class ManagerMcpService {
       }
       const lane = authority.sessionKind === "human" ? `${authority.projectId}\0human` : authority.projectId;
       const previous = this.#runs.get(lane);
-      if (previous !== undefined) record({ severity: "info", code: "MANAGER_MCP_CALL_QUEUED", outcome: "started" });
-      const run = (previous ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      const turnId = authority.sessionKind !== "human" && initialWrite(command, args) ? authority.turnId : undefined;
+      const peers = turnId && previous?.turnId === turnId && !previous.commands.includes(command) &&
+        !previous.sources.includes(sourceId) ? previous : undefined;
+      if (previous && !peers) record({ severity: "info", code: "MANAGER_MCP_CALL_QUEUED", outcome: "started" });
+      const before = peers?.before ?? previous?.settled ?? Promise.resolve();
+      const run = before.then(async () => {
         record({ severity: "info", code: "MANAGER_MCP_CALL_STARTED", outcome: "started" });
         await authority.validate();
         const journalAuthority = { tenantId: authority.tenantId, projectId: authority.projectId,
@@ -135,9 +155,16 @@ export class ManagerMcpService {
         await this.dependencies.journal.complete(sourceId, journalAuthority, result);
         return completed(result);
       });
-      this.#runs.set(lane, run);
-      try { return await run; }
-      finally { if (this.#runs.get(lane) === run) this.#runs.delete(lane); }
+      // A failed write releases its place in the queue without hiding its error
+      // from the caller. A fast sibling cannot release a still-running group.
+      const own = run.then(() => undefined, () => undefined);
+      const group: MutationGroup = {
+        before, turnId, commands: [...(peers?.commands ?? []), command], sources: [...(peers?.sources ?? []), sourceId],
+        settled: peers ? Promise.all([peers.settled, own]).then(() => undefined) : own,
+      };
+      this.#runs.set(lane, group);
+      void group.settled.then(() => { if (this.#runs.get(lane) === group) this.#runs.delete(lane); });
+      return await run;
     } catch (error) {
       const failure = error as { statusCode?: unknown; orchestraReasonCode?: unknown };
       const statusCode = traceStatus(failure?.statusCode, 500);

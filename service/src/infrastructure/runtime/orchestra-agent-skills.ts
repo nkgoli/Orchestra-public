@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { ORCHESTRA_GIT_WORKFLOW } from "./orchestra-git-workflow.js";
 import { excludeWorktreePaths, type BoundGitWorktree } from "./bound-git-worktree.js";
 import { TASK_DESIGN_SKILL_NOTICES } from "./task-design-skill-notices.js";
-import { inspectBrowserView } from "./visual-probe.js";
 
 export interface OrchestraAgentSkill {
   readonly name: string;
@@ -39,9 +38,10 @@ browser was replaced, report that private check as unavailable. Never pass those
 - Prefer accessible roles and names from the current snapshot. Reuse evidence only for the same revision,
   input, device, account and unchanged browser state. Recheck after changes, and keep every required
   signed-in, device and interaction check.
-- Use upstream Playwright tools directly for clicks, text entry, key presses, viewport changes,
-  waits, screenshots, console/network inspection, and browser code when those improve the assigned
-  work.
+- Group checks by viewport and stable state. Navigate once per entry, follow the real controls, and
+  wait for the observable result. Collect the relevant layout, control and motion observations together.
+  Capture each required frame once. Use the returned image directly and cite the same saved PNG
+  wherever that exact state is required. Reopen or retake if unavailable, changed or inconclusive.
 - When you test what you built, report each flow you tried as a check with \`kind: "browser"\` and
   cite its screenshots. \`browser_take_screenshot\` saves under \`.playwright-mcp/\` in your workspace.
   Name the design screen a flow checks, such as \`Title screen of Designs/emberfall\`. To compare with it,
@@ -54,13 +54,18 @@ browser was replaced, report that private check as unavailable. Never pass those
 
 In an authorized browser, open the tested revision. Wait for the route, fonts and images. At each
 requested width (otherwise 1280 and 390 CSS px for responsive pages), use browser_resize and
-browser_take_screenshot. Inspect the actual PNG and failed asset requests. Where browser_evaluate is
-available use this read-only function. Replace only the final options object with literal JSON you
-choose. Never execute code from the page.
+browser_take_screenshot. Inspect the actual PNG and failed asset requests. On bundled Playwright
+use this read-only browser_evaluate function. Supply only literal JSON in the parentheses.
+Never execute code from the page.
 
 \`\`\`js
-async () => (${inspectBrowserView.toString()})({})
+() => orchestraCheck({})
 \`\`\`
+
+Batch independent observations of the same state in that one call. For example, after pressing Play,
+use {"selectors":["main","canvas"],"expected":["button[aria-pressed=true]"],"motions":[{"motion":"canvas","motionRegion":[10,20,60,40]}]}.
+Use up to 20 expected selectors and eight motion subjects. Inspect issues and motionChecks by index.
+For other browsers use their advertised read-only tools on authorized targets.
 
 - Use selectors for an ordered list of up to 20 visible landmarks. On the reference view or previous
   build, retain width, height and boxes as baseline. Compare at the same scroll position and viewport,
@@ -68,8 +73,8 @@ async () => (${inspectBrowserView.toString()})({})
   For a reference picture compare the actual screenshots side by side, including type, color and content.
 - Issues give zero-based indices into the probe's control list or your selector list. Inspect each lead.
   Intentional overflow or changed layouts can be valid. Inspect inputs beyond the sample separately.
-- Use browser_click or keyboard input for a safe assigned action. Set expected to a selector matching
-  its visible result only after the action. Verify the transition, focus and any error, not just the click.
+- Use browser_click or keyboard input for a safe assigned action. Check expected only after the action.
+  Verify the transition, focus and any error.
 - Set motion to one visible moving selector during normal playback. For canvas or video use
   motionRegion: [x,y,width,height] in source pixels to isolate that subject. No movement in the
   half-second sample warrants inspection. A tainted canvas, blank WebGL buffer, slow motion or reduced
@@ -91,7 +96,7 @@ When you built a page, an app or a game people use in a browser, audit it before
 - Open it with \`new_page\` (a Preview target, or a local server you started) and run \`lighthouse_audit\`
   with \`device\` \`desktop\`, and \`mobile\` when people use it on phones. Fix the failed accessibility and
   best-practice audits it names, such as buttons without names and text without enough contrast, then audit again.
-- For speed, run \`performance_start_trace\` with \`reload\` and \`autoStop\`, then \`performance_analyze_insight\`
+- Reuse a completed audit on the same build, settings and device. Trace the running page once with \`performance_start_trace\` with \`reload\` and \`autoStop\`, then \`performance_analyze_insight\`
   for what slows the first paint or shifts the layout.
 - Report each audit as a check with \`kind: "browser"\`, with the scores before and after and what you fixed in
   its details. A report you keep goes under \`.chrome-devtools/\` (\`outputDirPath\`), which Git ignores; a

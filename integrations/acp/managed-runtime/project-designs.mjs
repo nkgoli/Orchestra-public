@@ -210,12 +210,50 @@ function designToolTimeoutMs() {
   } catch { return 75_000; }
 }
 
+/** Encode a repeated scene only in the implementer's tool response. Limit the
+ * search to early element boundaries in the already bounded whole-design view.
+ * An exact common string is required. Never infer equivalence from rendered CSS. */
+function sharedDesignText(result, original) {
+  const design = result?.design;
+  const screens = design?.screens;
+  if (design?.format !== "html" || !Array.isArray(screens) || screens.length < 2 ||
+      "sharedHtml" in result || "note" in result ||
+      screens.some(s => typeof s?.html !== "string" || s.html.length < 512 || s.html.includes("{{shared}}"))) return original;
+  const first = screens[0].html;
+  let start = -1;
+  for (let tries = 0; tries < 16; tries++) {
+    start = first.indexOf("<", start + 1);
+    if (start < 0 || start > 2048 || start + 512 > first.length) break;
+    const prefix = first.slice(start, start + 512);
+    const offsets = screens.map(s => s.html.indexOf(prefix));
+    if (offsets.includes(-1)) continue;
+    let length = first.length - start;
+    for (let i = 1; i < screens.length; i++) {
+      let match = 512;
+      while (match < length && first[start + match] === screens[i].html[offsets[i] + match]) match++;
+      length = match;
+    }
+    const end = first.lastIndexOf(">", start + length - 1) + 1;
+    if (end - start < 512) continue;
+    const sharedHtml = first.slice(start, end);
+    const compact = JSON.stringify({ ...result, sharedHtml,
+      note: "Replace {{shared}} in each screen with sharedHtml verbatim. For inline markup read with expanded:true.",
+      design: { ...design, screens: screens.map(s => ({ ...s, html: s.html.replace(sharedHtml, "{{shared}}") })) } });
+    if (compact.length < original.length) return compact;
+  }
+  return original;
+}
+
 /** Read project designs or built-in design guidance through the current session. */
 export async function projectDesignReadToolResult(operation, input, options = {}) {
   try {
     const body = operation === "list" ? {} : operation === "skill" ? { skill: input.skill }
       : { ...named(input), ...(input.tokens === true ? { tokens: true } : {}) };
-    return { content: [{ type: "text", text: JSON.stringify(await designRequest(operation, body, options, 30_000)) }] };
+    const result = await designRequest(operation, body, options, 30_000);
+    const raw = JSON.stringify(result);
+    const text = options.compactScreens && operation === "read" && !input.screen && !input.tokens && !input.expanded
+      ? sharedDesignText(result, raw) : raw;
+    return { content: [{ type: "text", text }] };
   } catch (error) {
     return failure(error, "PROJECT_DESIGN_READ_FAILED");
   }

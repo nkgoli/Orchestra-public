@@ -1,14 +1,54 @@
-/** Browser-side measurement recipe, serialized into the on-demand skill. The service never opens a page or acts on it. */
-interface ProbeOptions {
-  readonly selectors?: string[];
-  readonly baseline?: { readonly width: number; readonly height: number; readonly boxes: readonly (number[] | null)[] };
-  readonly expected?: string;
-  readonly motion?: string;
+/** Browser-side measurement recipe for a single authorized bundled Playwright evaluation. */
+interface MotionTarget {
+  readonly motion: string;
   readonly motionRegion?: readonly [number, number, number, number];
 }
 
+interface ProbeOptions {
+  readonly selectors?: string[];
+  readonly baseline?: { readonly width: number; readonly height: number; readonly boxes: readonly (number[] | null)[] };
+  readonly expected?: string | readonly string[];
+  readonly motion?: string;
+  readonly motionRegion?: MotionTarget["motionRegion"];
+  readonly motions?: readonly MotionTarget[];
+}
+
+/** Expand only the page-level shortcut. Parse literals as JSON, never run caller code in the service. */
+export function expandBrowserProbe(source: string): string {
+  if (!/^\s*(?:async\s*)?\(\s*\)\s*=>\s*orchestraCheck\s*\(/u.test(source)) return source;
+  const invalid = () => { throw new Error("BROWSER_PROBE_INVALID"); };
+  if (source.length > 65_536) return invalid();
+  const literal = source.slice(source.indexOf("(", source.indexOf("orchestraCheck")) + 1).trim().replace(/;\s*$/u, "").trim();
+  if (!literal.endsWith(")")) return invalid();
+  let options: unknown;
+  try { options = JSON.parse(literal.slice(0, -1)); } catch { return invalid(); }
+  const record = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  const selector = (value: unknown) => typeof value === "string" && value.trim().length > 0 && value.length <= 512;
+  const list = (value: unknown) => Array.isArray(value) && value.length <= 20 && value.every(selector);
+  const region = (value: unknown) => value === undefined || Array.isArray(value) && value.length === 4 &&
+    value.every((v, index) => Number.isSafeInteger(v) && v >= (index < 2 ? 0 : 1));
+  if (!record(options) || Object.keys(options).some(k =>
+    !["selectors", "baseline", "expected", "motion", "motionRegion", "motions"].includes(k))) return invalid();
+  const { selectors, baseline, expected, motion, motionRegion, motions } = options;
+  if (selectors !== undefined && !list(selectors) ||
+      expected !== undefined && !selector(expected) && !list(expected) ||
+      motion !== undefined && !selector(motion) || motionRegion !== undefined && (motion === undefined || !region(motionRegion)) ||
+      motions !== undefined && (motion !== undefined || !Array.isArray(motions) || motions.length < 1 || motions.length > 8 ||
+        !motions.every(target => record(target) && Object.keys(target).every(k => k === "motion" || k === "motionRegion") &&
+          selector(target.motion) && region(target.motionRegion)))) return invalid();
+  if (baseline !== undefined) {
+    if (!record(baseline) || !Number.isSafeInteger(baseline.width) || !Number.isSafeInteger(baseline.height) ||
+        !Array.isArray(baseline.boxes) || baseline.boxes.length > 20 ||
+        !baseline.boxes.every(box => box === null || Array.isArray(box) && box.length === 4 && box.every(Number.isFinite))) return invalid();
+    // A previous full result is also a valid baseline. Only coordinates belong in the next call.
+    options.baseline = { width: baseline.width, height: baseline.height, boxes: baseline.boxes };
+  }
+  return "async () => (" + inspectBrowserView.toString() + ")(" + JSON.stringify(options) + ")";
+}
+
 /** Keep self-contained for Playwright browser_evaluate. Return geometry and indices only, no content or images. */
-export async function inspectBrowserView({ selectors = [], baseline, expected, motion, motionRegion }: ProbeOptions = {}) {
+export async function inspectBrowserView({ selectors = [], baseline, expected, motion, motionRegion, motions }: ProbeOptions = {}) {
   const width = innerWidth, height = innerHeight;
   const issues: string[] = [];
   const box = (e: Element | null) => {
@@ -45,7 +85,10 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
         x >= 0 && x < width && y >= 0 && y < height && !e.contains(document.elementFromPoint(x, y)))
       issues.push("covered-control:" + i);
   }
-  const boxes = selectors.slice(0, 20).map(selector => box(document.querySelector(selector)));
+  const find = (selector: string) => {
+    try { return document.querySelector(selector); } catch { return null; }
+  };
+  const boxes = selectors.slice(0, 20).map(selector => box(find(selector)));
   if (baseline && (width !== baseline.width || height !== baseline.height || baseline.boxes.length !== boxes.length))
     issues.push("incompatible-baseline");
   else boxes.forEach((current, i) => {
@@ -53,9 +96,15 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
     if (!current) issues.push("missing-target:" + i);
     else if (prior && current.some((v, j) => Math.abs(v - prior[j]!) > 3)) issues.push("geometry-change:" + i);
   });
-  if (expected && !box(document.querySelector(expected))) issues.push("expected-state-missing");
-  if (motion) {
-    const subject = document.querySelector(motion);
+  if (typeof expected === "string") {
+    if (expected && !box(find(expected))) issues.push("expected-state-missing");
+  } else expected?.forEach((selector, index) => {
+    if (!box(find(selector))) issues.push("expected-state-missing:" + index);
+  });
+  // Each subject gets its own sample buffer and outcome. All sample windows overlap.
+  const observeMotion = async ({ motion, motionRegion }: MotionTarget) => {
+    const issues: string[] = [];
+    const subject = find(motion);
     if (!subject || !box(subject)) issues.push("motion-subject-missing");
     else {
       // A canvas can move internally while its box stays fixed. Sample low-resolution pixels in memory only.
@@ -113,6 +162,14 @@ export async function inspectBrowserView({ selectors = [], baseline, expected, m
         issues.push("motion-unverified");
       }
     }
+    return issues;
+  };
+  if (motion) issues.push(...await observeMotion({ motion, ...(motionRegion && { motionRegion }) }));
+  const motionChecks = motions && await Promise.all(motions.map(async (target, index) =>
+    ({ index, issues: await observeMotion(target) })));
+  for (const check of motionChecks ?? []) {
+    for (const issue of check.issues) issues.push(issue + ":" + check.index);
   }
-  return { width, height, boxes, issues: issues.slice(0, 40), issueCount: issues.length };
+  return { width, height, boxes, issues: issues.slice(0, 40), issueCount: issues.length,
+    ...(motionChecks && { motionChecks }) };
 }

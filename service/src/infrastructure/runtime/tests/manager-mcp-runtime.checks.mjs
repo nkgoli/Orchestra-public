@@ -218,7 +218,7 @@ export async function verifyContract() {
       }, { projectId: "new", manager: { id: "lead", name: "Lead", role: "Manager" }, consultants: [] });
       assert.deepEqual(inventory().initialInventory, { tasks: 0, diagrams: 0, designs: 0, planVersion: 0 });
       const fresh = managerMcpPrompt({ ...input, preparedMcpOverview: JSON.stringify(inventory()) });
-      assert.match(fresh, /only to new builds.*one plan_edit batch.*After the plan exists.*active phase-0.*Wait for design evidence/u);
+      assert.match(fresh, /only to new builds.*one plan_edit batch.*active phase-0.*Wait for design evidence/u);
       assert.doesNotMatch(fresh, /check for existing work first/u);
       assert.match(fresh, /small single flow.*design_write.*one Task/u);
       assert.match(fresh, /longest authorized work.*active phase-0.*projectOutput asset design.*alongside screen design/u);
@@ -231,6 +231,10 @@ export async function verifyContract() {
       assert.match(standalone, /sourceAtSetup is historical.*delegate_work resolves the live base/u);
       assert.match(standalone, /ONE implementation Task.*projectOutput after planning.*inspected exports.*playtest/u);
       assert.match(standalone, /planning\.doneWhen.*unless state changed.*confirmed advancement/u);
+      assert.match(standalone, /plan_edit and diagram_write in parallel.*first tool batch.*design_write when ready.*Never hold the plan/u);
+      assert.match(standalone, /saved artifacts and no holds.*submitPlanning.*only on confirmed advancement/u);
+      assert.match(standalone, /design_screen_edit.*saved expectedRevision.*exact replacements/u);
+      assert.match(standalone, /repeated SVG details.*htmlParts:.*values:/u);
       assert.match(standalone, /custom look omit theme/u);
       assert.match(standalone, /Before the first save.*4\.5:1.*background and surface.*disappears in each state/u);
       assert.match(standalone, /Cite screen ids instead of copying markup/u);

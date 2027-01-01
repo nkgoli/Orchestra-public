@@ -420,6 +420,36 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("A planning handoff honors Guided, explicit stops and changes between receipts", async () => {
+    let mode = "guided";
+    const f = fixture({ readPhaseMode: async () => mode, afterStageSubmission: async (_project, plan, stageId) =>
+      (await f.plans.decideStage(human, { expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
+        decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "opening" })).state });
+    const ops = [{ op: "setGoal", goal: "Make a private game" },
+      { op: "addStage", id: "build", title: "Private game", doneWhen: ["The game opens"] }];
+    await f.call("plan_edit", { expectedVersion: 0, ops });
+    const opening = { expectedVersion: 1, ...fixtures.stageSubmission(), handoffStageId: "build" };
+    assert.equal((await f.call("submit_stage", opening)).code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+    assert.equal((await f.plans.read("tenant-1", "project-1")).version, 1);
+    mode = "oneShot";
+    const receipt = await f.call("submit_stage", opening, "open");
+    assert.equal(receipt.oneShotHandoff, true);
+    mode = "guided";
+    assert.deepEqual(await f.call("submit_stage", opening, "open"), receipt, "the earlier receipt survives a mode change");
+    const work = { ...roundOf(fixtures, "build", "private", { kind: "implementation", artifactPolicy: "projectOutput" }),
+      openingPlanVersion: receipt.plan.version };
+    assert.equal((await f.call("delegate_work", work)).code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+    assert.equal((await f.projectJira()).items.length, 0);
+    mode = "oneShot";
+    const held = fixture({ readPhaseMode: async () => mode });
+    await held.call("plan_edit", { expectedVersion: 0, ops: [...ops,
+      { op: "setGate", stageId: "phase-0", gate: "human", approvalBasis: "userRequestedStop" }] });
+    const review = await held.call("submit_stage", opening);
+    assert.equal(review.action, "stageSubmitted");
+    assert.equal(review.oneShotHandoff, undefined);
+    assert.equal((await held.projectJira()).items.length, 0);
+  });
+
   await assertContractCase("PM-104: One shot keeps an interactive private preview available without a phase stop", async () => {
     let modeReads = 0;
     const f = fixture({
@@ -449,13 +479,18 @@ export async function verifyContract() {
     const draft = await f.call("plan_edit", { expectedVersion: 0, ops: [goal, preview] });
     assert.equal(draft.action, "created");
     assert.equal(modeReads, 2, "one mode lookup per new request, none for command replay");
-    const plan = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission() });
+    const plan = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission(), handoffStageId: preview.id });
     assert.equal(plan.plan.activeStageId, preview.id);
+    assert.equal(plan.oneShotHandoff, true);
+    assert.equal(plan.plan.version, 3);
+    const stale = await f.call("delegate_work", { ...roundOf(fixtures, preview.id, "stale"), openingPlanVersion: 2 });
+    assert.equal(stale.code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
     const result = await f.call("submit_stage", { expectedVersion: plan.plan.version, ...fixtures.stageSubmission({
       stageId: preview.id, summary: "The game is playable in Review.", artifacts: ["index.html"],
       criteria: [{ criterion: preview.doneWhen[0], met: true, note: "Opened the private preview" }],
     }) });
     assert.equal(result.action, "stageApproved");
+    assert.equal(result.oneShotHandoff, undefined);
     const saved = await f.plans.read("tenant-1", "project-1");
     assert.equal(saved.review, undefined);
     assert.equal(saved.stages.at(-1).completion.byDefault, true);

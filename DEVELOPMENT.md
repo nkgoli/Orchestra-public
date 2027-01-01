@@ -139,6 +139,24 @@ To isolate startup delays, inspect `efficiency.manager` in each grade. The times
 
 Read `efficiency.reads` as a count of comparable tool events. The historical total includes searches, status checks and image links. Use `files` for recognized file requests with returned text, `statusPolls` for repeated status checks and `imageViews` for repeated image paths. A new render can overwrite a path. A repeated file read requires the same request and returned result as the previous observation of that request within the turn. The runtime keeps only a bounded history of digests in memory. Complex shell commands and missing tool results can leave reads unobserved. Some shell file reads fall outside the historical total, so the categories cannot be summed. Old or mixed traces show missing detail as null. The offline comparison requires measured activity in each category to report savings.
 
+### How to interpret the opening calls
+
+For a fresh, independent One shot build, the Manager can save a new plan, map and design in parallel. Subsequent mutations wait for all three saves. The [Manager bridge](integrations/acp/managed-runtime/manager-commands.mjs) accepts `submitPlanning` on `delegate_work` for one private `projectOutput` implementation. It submits the Manager's own evidence first, then dispatches the authored assignment only after automatic advancement to its active target. Both commands retain separate receipts under a single deadline. Reconcile an unknown result by its request ID. A changed plan, Guided mode, an unresolved decision or a missing receipt prevents the handoff.
+
+Compare the interval from the latest planning write to the first implementation slot as well as the shorter interval from the Phase 0 submission receipt. The latter excludes the time the model spends composing the assignment. Keep the original brief-to-slot measure for the user-visible wait.
+
+Small design corrections can use `design_screen_edit` with the exact saved `expectedRevision`, changed `tokens` or per-screen replacements in `screens`. For bundled creative catalogs, `mcp_tools` may use local JSON Pointers within one response. Request `expanded: true` for inline fields. Measure transport bytes separately from provider token reports.
+
+A corrected submission may reuse the last successful static playtest or image comparison only after rechecking the current binding and file bytes. An altered page, different attempt, changed comparison region, failed or incomplete observation, or server-backed playtest requires a new check. Compare browser launches only on equivalent corrections.
+
+### Check design reuse and browser observations
+
+The Manager can send literal HTML or SVG fragments in `design_write.htmlParts`. Reference each fragment by `{{part:id}}` in a screen or the shared scene. For repeated elements, put one `{{value}}` in the fragment and supply an ordered list of plain values. The service checks the expanded screens and stores normal independent revisions. Nested parts and unfilled slots fail validation. Implementation Tasks reading a complete design may receive a repeated span once as `sharedHtml`. Substitute it literally for `{{shared}}` or pass `expanded: true` to read the original markup.
+
+After the service build and browser runtime preparation, run `npm.cmd run check:visual-probe` for offline browser checks. An authorized page-level `browser_evaluate` on bundled Playwright can use `() => orchestraCheck({"expected":["main","button.active"],"motions":[{"motion":"canvas","motionRegion":[0,0,100,50]}]})`. Supply JSON literals. One call checks up to 20 expected targets and 8 motion regions. Each motion result carries its own index and issues. Compare against the same viewport and verify actual interactions separately.
+
+For offline replay, a passive root index can identify its immediate local destination when the two pages belong to the same verified submission. The destination needs its own checked bytes. The harness rejects ambiguous redirects and never transfers a playback result between pages.
+
 ### Compare saved benchmark results
 
 Use matching projects, providers, brief digests and approval settings. Supply at least three distinct run IDs per group on each side. Each file can hold one report or an array. Repeat either flag for more files.

@@ -20,6 +20,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ListToolsRequestSchema, CallToolRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { HttpMcpClient } from "../../../../dist/infrastructure/index.js";
+import { expandBrowserProbe } from "../../../../dist/infrastructure/runtime/visual-probe.js";
 import { McpConnectionService } from "../../../../dist/application/index.js";
 import { McpProjectBindings } from "../../../../dist/composition/sidecar/mcp-project-bindings.js";
 import { FakeEventStore, FakeMcpConnections } from "../../../../../testkit/src/index.mjs";
@@ -106,6 +107,70 @@ export async function verifyContract() {
       assert.equal(closes, starts, "closing during discovery cannot republish a transport");
     } finally {
       release.resolve();
+      await client.close();
+      await Promise.all(servers.map(server => server.close()));
+    }
+  });
+  await assertContractCase("FR-TOOL-001: expand read-only bundled browser probes once per request and preserve the actual observations", async () => {
+    const calls = [], servers = [], records = [];
+    const client = new HttpMcpClient({
+      diagnostics: { async record(entry) { records.push(entry); } },
+      fetch: async (url, init) => {
+        const server = new Server({ name: "Browser fixture", version: "1" }, { capabilities: { tools: {} } });
+        const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+        server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
+          { name: "browser_evaluate", description: "Evaluate JS", inputSchema: { type: "object" } },
+          { name: "browser_click", description: "Click", inputSchema: { type: "object" } },
+        ] }));
+        server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+          calls.push(params);
+          // Match the bundled Playwright TypeScript code echo while reporting changing observations.
+          const literal = JSON.stringify(params.arguments.function).slice(1, -1).replace(/\\"/gu, '"').replace(/'/gu, "\\'");
+          return { content: [{ type: "text", text: "### Result\nobservation " + calls.length +
+            "\n### Ran Playwright code\nawait page.evaluate('" + literal + "');\n### Page\nunchanged" }] };
+        });
+        await server.connect(transport);
+        servers.push(server);
+        return transport.handleRequest(new Request(url, init));
+      },
+    });
+    const binding = { id: "bundled:playwright", url: "http://127.0.0.1:9000/mcp", revision: 1, enabled: true };
+    const external = { ...binding, id: "external:playwright" };
+    const context = { projectId: "project:probe", runtimeSessionId: "agent:probe", configurationVersion: 1, correlationId: "correlation:probe" };
+    const run = (source, connection = binding, extra = {}, name = "browser_evaluate") =>
+      client.request(connection, context, "tools/call", { name, arguments: { function: source, ...extra } });
+    const options = { selectors: ["[data-private='probe']"], expected: ["button", "canvas"],
+      motions: [{ motion: "canvas", motionRegion: [0, 10, 20, 30] }, { motion: ".subject" }] };
+    const source = "() => orchestraCheck(" + JSON.stringify(options) + ")";
+    try {
+      const listing = await client.request(binding, context, "tools/list", {});
+      assert.match(listing.tools[0].description, /Evaluate JS.*orchestraCheck/u);
+      assert.equal(listing.tools[1].description, "Click");
+      const remote = await client.request(external, context, "tools/list", {});
+      assert.equal(remote.tools[0].description, "Evaluate JS");
+      for (const i of [1, 2]) {
+        const result = await run(source);
+        assert.equal(calls.length, i, "one fresh evaluation for the entire batch");
+        assert.equal(calls.at(-1).arguments.function, expandBrowserProbe(source));
+        assert.match(calls.at(-1).arguments.function, /motion-subject-missing/u);
+        assert.ok(calls.at(-1).arguments.function.endsWith("(" + JSON.stringify(options) + ")"));
+        assert.match(result.content[0].text, new RegExp("observation " + i + "[\\s\\S]+### Page\\nunchanged$"));
+        assert.doesNotMatch(result.content[0].text, /data-private|motion-subject-missing/u);
+      }
+      for (const raw of ["undefined", "{motion: 'button'}", "{}) || unsafe(", '{"motions":[]}', '{"motionRegion":[1,2,3,4]}',
+        '{"selectors":[3]}', '{"motion":"a","motions":[{"motion":"b"}]}', '{"baseline":{"boxes":[]}}',
+        '{"motions":[{"motion":"x","motionRegion":[1,2,3,-1]}]}', '{"__proto__":{}}',
+        JSON.stringify({ motions: Array(9).fill({ motion: "a" }) }), JSON.stringify({ expected: Array(21).fill("button") })]) {
+        assert.equal((await run("() => orchestraCheck(" + raw + ")")).isError, true);
+      }
+      assert.equal((await run(source, binding, { target: "button" })).isError, true);
+      assert.equal(calls.length, 2, "invalid JSON and unsupported options cannot reach the browser");
+      await run(source, external);
+      await run(source, binding, {}, "another_tool");
+      await run("() => document.title");
+      assert.deepEqual(calls.slice(2).map(call => call.arguments.function), [source, source, "() => document.title"]);
+      assert.doesNotMatch(JSON.stringify(records), /data-private|motion-subject-missing|document\.title/u);
+    } finally {
       await client.close();
       await Promise.all(servers.map(server => server.close()));
     }

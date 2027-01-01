@@ -107,7 +107,7 @@ export function visualChecks(task: ManagedWorkTaskContext, text: string): Visual
 /** The original assignment and targeted corrections use the same reporting rules. */
 export const VISUAL_GUIDANCE = 'For visual-* checks use kind:"browser", required:true and up to four PNG screenshots per check in checks[].files. ' +
   "Submit the HTML and runtime files together. Include the exact submitted path for the HTML page alongside the PNGs in every visual check. " +
-  "Use the orchestra-browser skill's read-only probe where supported and inspect the result. Fix in scope, rerun failed and affected checks only, keep valid evidence for unchanged views. " +
+  "Use the orchestra-browser skill's read-only probe where supported and inspect the result. In bundled Playwright batch compatible checks with browser_evaluate function () => orchestraCheck({}) per state. Reuse that state's PNG across matching checks. Fix in scope, rerun failed and affected checks only, keep valid evidence for unchanged views. " +
   "Keep private targets in bundled browsers. Report unavailable checks as blocked.";
 
 /** Header size and identical-byte checks catch inconsistent evidence. The owner still judges visual quality. */

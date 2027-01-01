@@ -1,6 +1,7 @@
 /** Score an isolated One shot run from the service's own Task records. Never interpret chat text as evidence. */
 import { createHash } from "node:crypto";
 import { replayAsset, replayDelivery } from "./harness-features.mjs";
+import { replayRedirect } from "./harness-replay-static.mjs";
 
 const digest = (bytes) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
 const scene = /^scene-mcp:v1:[a-f0-9]{64}$/u;
@@ -103,6 +104,7 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
   // Historical fixtures can select a supported replay without changing the recorded project identity.
   const scenario = test.browserScenario ?? test.id;
   const candidates = [];
+  let redirect;
   const gaps = new Set();
   const deliveries = run.receipts.filter((row) => row.policy === "projectOutput" || row.policy === "workspaceChanges");
   if (!run.phases?.length) gaps.add("missing-plan");
@@ -214,7 +216,14 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
         /<(?:body|script|canvas|main|html)\b/iu.test(bytes.toString("utf8"))
       ) {
         entryPoints++;
-        if (row.workKind !== "design") candidates.push({ row, bound, source, path, witnessed: playtested.has(path) });
+        if (row.workKind !== "design") {
+          const witnessed = playtested.has(path);
+          candidates.push({ row, bound, source, path, witnessed });
+          if (replay && !witnessed && candidates.length <= 2) {
+            const target = await replayRedirect(path, bytes);
+            if (target) redirect = { row, target };
+          }
+        }
         // A service-observed response on this exact page does not prove the user's full gameplay loop.
         if (playtested.has(path)) playtestProofs++;
       }
@@ -234,6 +243,11 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
   }
   if (!entryPoints) gaps.add("no-tested-page");
   if (test.blender && !sceneProofs) gaps.add("no-verified-blender-export");
+  // A root launcher and its checked destination are one product only within
+  // this exact receipt. Never transfer a playtest witness or choose among builds.
+  const destination = redirect && candidates.length === 2 && candidates.every(c => c.row === redirect.row && !c.witnessed)
+    ? candidates.find(c => c.path === redirect.target) : undefined;
+  const pages = gaps.size ? [] : destination ? [destination] : candidates;
   return {
     project: test.id,
     outcome: gaps.size ? "incomplete" : "delivery-verified",
@@ -253,7 +267,7 @@ export async function evaluateHarnessRun(test, run, readOutput, readSealedWorksp
     files,
     sceneProofs,
     playtestProofs,
-    ...(replay ? await replayDelivery(scenario, gaps.size ? [] : candidates, async (source, path, row) => {
+    ...(replay ? await replayDelivery(scenario, pages, async (source, path, row) => {
       const bytes = await readOutput(source, path);
       return bytes === null && source.commit && path.startsWith("output/") && candidates.some(c => c.row === row && c.witnessed)
         ? readSealedWorkspaceOutput?.(row, path, run.projectId) : bytes;
