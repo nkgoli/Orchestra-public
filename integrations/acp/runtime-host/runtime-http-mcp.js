@@ -260,7 +260,11 @@ export async function startRuntimeMcp({
     : Promise.resolve(unresolvedRecord(server.name, "configured"));
   const summary = servers.map((server) =>
     unresolvedRecord(server.name, isProbeCandidate(server.name) ? "discovering" : "configured"));
-  let discovery = Promise.all(servers.map(probe));
+  // Preserve the owned route's role-specific result separately so Muse need
+  // not wait for unrelated external servers or trust their tool names.
+  const orchestra = owned.find(server => server.name === "orchestra");
+  const orchestraCatalog = probe(orchestra);
+  let discovery = Promise.all(servers.map(server => server === orchestra ? orchestraCatalog : probe(server)));
   let refreshing;
   /**
    * Re-read an unavailable catalog once, within a short bound, before a new
@@ -284,6 +288,11 @@ export async function startRuntimeMcp({
   };
   return {
     servers,
+    /** Reuse this host's authenticated Orchestra catalog, never a similarly named external descriptor. */
+    async hasOrchestraTool(name) {
+      const catalog = await orchestraCatalog;
+      return !closed && servers.includes(orchestra) && catalog.state === "available" && catalog.discoveredToolNames.includes(name);
+    },
     /** Observation only; native turn cancellation retains ownership of stopping actual work. */
     traceStop(reasonCode) {
       if (!["MCP_TURN_STOPPED", "MCP_TURN_ENDED", "MCP_RUNTIME_SHUTDOWN"].includes(reasonCode)) return;

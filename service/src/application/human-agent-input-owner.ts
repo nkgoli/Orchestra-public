@@ -82,7 +82,7 @@ export class HumanAgentInputOwner {
           }
         }
       }
-      this.dependencies.queue.queue({ projectId: input.projectId, sourceMessageId: input.sourceId, trigger: "humanMessage", sessionKind: "human", content: input.content });
+      this.dependencies.queue.queue({ projectId: input.projectId, sourceMessageId: input.sourceId, trigger: "humanMessage", sessionKind: attention.sessionKind ?? "human", content: input.content });
     } catch (error) {
       await this.failed(input.projectId, input.sourceId).catch(() => undefined);
       throw error;

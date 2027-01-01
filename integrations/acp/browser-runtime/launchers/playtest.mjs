@@ -1,8 +1,9 @@
-/** Replay local static deliveries in a disposable Chromium context. All resources come from
- * already digest-checked report bytes. No agent-provided program runs on the worker's Node side. */
+/** Replay local static deliveries in disposable Chromium. Executables are receipt-bound.
+ * Optional passive display files may come from the same sealed commit. No delivered code runs in Node. */
+import { createHash } from "node:crypto";
 import { extname } from "node:path";
 import { probeFlow } from "./playtest-flows.mjs";
-import { probeScene } from "./playtest-scenes.mjs";
+import { observeRenderer, probeScene } from "./playtest-scenes.mjs";
 
 const ORIGIN = "https://orchestra-check.invalid";
 const types = new Map(Object.entries({
@@ -167,10 +168,79 @@ async function stablyCovered(page, target, position) {
   }
 }
 
+/** Recognize a single, flat GLB export only. Compare the actual vertex and index bytes
+ * of every part during sampling. A filename, a mesh count or a loaded URL cannot identify a group. */
+export function flatModelParts(bytes, baked = false) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 28 || bytes.readUInt32LE(0) !== 0x46546c67 ||
+      bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) return;
+  const size = bytes.readUInt32LE(12), bin = 28 + size;
+  if (!size || size % 4 || size > 512 * 1024 || bin > bytes.length ||
+      bytes.readUInt32LE(bin - 4) !== 0x004e4942 || bytes.readUInt32LE(bin - 8) !== bytes.length - bin) return;
+  let gltf;
+  try { gltf = JSON.parse(new TextDecoder("utf-8", { fatal:true }).decode(bytes.subarray(20, 20 + size))); }
+  catch { return; }
+  const roots = gltf?.scenes?.[0]?.nodes, length = gltf?.buffers?.[0]?.byteLength;
+  if (gltf?.asset?.version !== "2.0" || gltf.scenes?.length !== 1 || (gltf.scene ?? 0) !== 0 ||
+      !Array.isArray(roots) || roots.length < 2 || roots.length > 128 || !Array.isArray(gltf.nodes) || roots.length !== gltf.nodes.length ||
+      !Array.isArray(gltf.meshes) || !Array.isArray(gltf.accessors) || !Array.isArray(gltf.bufferViews) ||
+      !Array.isArray(gltf.buffers) || gltf.buffers.length !== 1 || gltf.buffers[0]?.uri !== undefined || !Number.isSafeInteger(length) ||
+      length <= 0 || bytes.length - bin - length < 0 || bytes.length - bin - length > 3) return;
+  const hash = createHash("sha256"), parts = [], seen = new Set();
+  let total = 0;
+  function add(accessorId, indices) {
+    if (!Number.isSafeInteger(accessorId)) return;
+    const accessor = gltf.accessors[accessorId];
+    if (!Number.isSafeInteger(accessor?.bufferView) || !Number.isInteger(accessor.componentType) || accessor.sparse || accessor.normalized ||
+        !Number.isSafeInteger(accessor.count) || accessor.count < 3) return;
+    const width = indices ? ({ 5121:1, 5123:2, 5125:4 })[accessor.componentType] : 12;
+    if (indices ? ![1,2,4].includes(width) || accessor.type !== "SCALAR" || accessor.count % 3 :
+        accessor.type !== "VEC3" || accessor.componentType !== 5126) return;
+    const view = gltf.bufferViews[accessor.bufferView];
+    if (view?.buffer !== 0 || view.byteStride !== undefined || view.extensions) return;
+    const start = view.byteOffset ?? 0, offset = accessor.byteOffset ?? 0, size = accessor.count * width;
+    if (![start, offset, view.byteLength].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        start + view.byteLength > length || offset + size > view.byteLength ||
+        (total += size) > 4 * 1024 * 1024) return;
+    const data = bytes.subarray(bin + start + offset, bin + start + offset + size);
+    hash.update(data);
+    return data;
+  }
+  for (const index of roots) {
+    if (!Number.isSafeInteger(index)) return;
+    const node = gltf.nodes[index], id = node?.extras?.orchestraId;
+    if (typeof id !== "string" || !/^[\w.-]{1,96}$/u.test(id) || seen.has(id) || node.children?.length ||
+        node.skin !== undefined || !Number.isSafeInteger(node.mesh) || node.extensions) return;
+    const primitives = gltf.meshes[node.mesh]?.primitives;
+    if (!Array.isArray(primitives) || primitives.length !== 1) return;
+    const primitive = primitives[0];
+    if (!primitive || (primitive.mode ?? 4) !== 4 || primitive.targets || primitive.extensions) return;
+    const positions = add(primitive.attributes?.POSITION, false), indices = add(primitive.indices, true);
+    if (!positions || !indices) return;
+    seen.add(id);
+    // Batching often bakes each part's translation into a vertex copy and
+    // drops its object ID. Match exact Float32 positions and triangle indices.
+    // Never approximate a rotated, nested, skinned or scaled GLB.
+    let batchHash;
+    if (baked) {
+      const shift = node.translation ?? [0,0,0];
+      if (node.rotation || node.matrix || node.scale || !Array.isArray(shift) ||
+          shift.length !== 3 || !shift.every(Number.isFinite)) return;
+      const translated = Buffer.from(positions);
+      for (let j=0; j<translated.length; j+=4) {
+        translated.writeFloatLE(translated.readFloatLE(j) + shift[(j/4)%3], j);
+        if (!Number.isFinite(translated.readFloatLE(j))) return;
+      }
+      batchHash = createHash("sha256").update(translated).update(indices).digest("hex");
+    }
+    parts.push({ id, positions:positions.length, indices:indices.length, ...(batchHash && {batchHash}) });
+  }
+  return { parts, total, hash:hash.digest("hex") };
+}
+
 /** Replay one safe input. A separate offline context follows the same timeline without the action. */
 async function trial(browser, files, entry, width, analysis, scenario) {
   const viewport = { width, height: width === 390 ? 844 : 760 };
-  const contexts = [], missing = new Set(), models = new Set();
+  const contexts = [], missing = new Set(), models = new Map();
   let external = false, error = false;
   const open = async () => {
     const context = await browser.newContext({ viewport, hasTouch: width === 390,
@@ -189,9 +259,10 @@ async function trial(browser, files, entry, width, analysis, scenario) {
         if(!url.pathname.endsWith("/favicon.ico")) missing.add(path);
         return route.abort();
       }
-      if (/\.glb$/iu.test(path) && file.length >= 20 && file.readUInt32LE(0) === 0x46546c67 &&
-          file.readUInt32LE(4) === 2 && file.readUInt32LE(8) === file.length) models.add(path);
-      return route.fulfill({body:file,headers,contentType:types.get(extname(path).toLowerCase()) ?? "application/json"});
+      await route.fulfill({body:file,headers,contentType:types.get(extname(path).toLowerCase()) ?? "application/json"});
+      if (!models.has(path) && /\.glb$/iu.test(path) && file.length >= 20 && file.readUInt32LE(0) === 0x46546c67 &&
+          file.readUInt32LE(4) === 2 && file.readUInt32LE(8) === file.length)
+        models.set(path, (scenario === "aquarium" || scenario === "koi") && models.size < 8 ? flatModelParts(file, scenario === "koi") : undefined);
     });
     const page=await context.newPage();
     context.on("page",p=>void p.close().catch(()=>{}));
@@ -202,6 +273,10 @@ async function trial(browser, files, entry, width, analysis, scenario) {
   };
   try {
     const page = await open();
+    if (scenario === "aquarium" || scenario === "koi") {
+      await page.clock.install();
+      await page.addInitScript(observeRenderer);
+    }
     // Dedicated scenarios measure their own expected outcomes and do not need a second replay.
     const idle = scenario ? undefined : await open();
     const pages = idle ? [page, idle] : [page];

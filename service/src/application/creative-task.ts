@@ -189,13 +189,13 @@ const scenarioRequirements: Record<BrowserScenario, readonly RegExp[]> = {
     /\b(?:three|3)[ -]treats?\b/iu, /\b(?:play again|replay|restart|start over)\b/iu],
   aquarium: [/\b(?:aquarium|tank)\b/iu, /\bfish\b/iu, /\bswim(?:s|ming)?\b/iu, /\bturtle\b/iu,
     /\blight(?:s|ing)?\b/iu, /\b(?:toggles?|on\s*(?:\/|and|then)\s*off)\b/iu],
-  koi: [/\bkoi\b/iu, /\bsora\b/iu, /\bminnows?\b/iu, /\b(?:pond|water)\b/iu,
+  koi: [/\bkoi\b/iu, /\bminnows?\b/iu, /\b(?:pond|water)\b/iu,
     /\b(?:tap(?:s|ping)?|click(?:s|ing)?)\b/iu, /\bfeed(?:s|ing)?\b/iu],
 };
 
 function browserScenario(assignment: string): BrowserScenario | undefined {
   const text = assignment.replace(/\s+/gu, " ");
-  if (/\b(?:no|skip|omit|without|instead of|do not)\s+(?:\w+\s+){0,2}(?:turtle|fish|puppy|treats|feedback|score|retry|replay|feeding|taps?|minnows|light)\b/iu.test(text)) return;
+  if (/\b(?:no|skip|omit|without|instead of|do not)\s+(?:\w+\s+){0,2}(?:turtle|fish|puppy|treats|feedback|score|retry|replay|feed(?:s|ing)?|taps?|koi|minnows?|light)\b/iu.test(text)) return;
   const matches = (Object.keys(scenarioRequirements) as BrowserScenario[]).filter(
     scenario => scenarioRequirements[scenario].every(requirement => requirement.test(text)));
   return matches.length === 1 ? matches[0] : undefined;
@@ -211,7 +211,7 @@ const featureRepair: Record<(typeof BROWSER_FEATURES)[BrowserScenario][number], 
   "aquarium-swim": "Check that the fish swims across the tank independently of the water animation.",
   "aquarium-turtle": "Make the turtle visible in the tank and check its framing.",
   "aquarium-light": "Make the light switch change the tank lighting both off and back on.",
-  "koi-school": "Check that Sora and the school of minnows are both visible.",
+  "koi-school": "Check that the koi and the school of minnows are both visible.",
   "koi-feed": "Show food at the point where the water was tapped.",
   "koi-approach": "Make the fish move toward the food. Compare their distance to it before and after feeding.",
 };

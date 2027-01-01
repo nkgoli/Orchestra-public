@@ -90,7 +90,7 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## 12. Automated regression laboratory
 
-- [ ] Collect repeated live samples for each project on multiple providers. Keep provider, brief and approval setting fixed within each comparison. Report missing or unsupported evidence. The [series runner](../scripts/harness-series.mjs) and [offline tests](../scripts/test/harness-series.test.mjs) enforce serial execution and stop on a failed run or missing cleanup confirmation.
+- [ ] Collect repeated live samples for each project on multiple providers. Keep provider, brief and approval setting fixed within each comparison. Report missing or unsupported evidence. The [series runner](../scripts/harness-series.mjs) and [offline tests](../scripts/test/harness-series.test.mjs) enforce serial execution. The default stops on any failure. Explicit collection mode can record a graded miss and move on after confirmed cleanup. Provider holds prevent further launches for that provider.
 - [x] Compare permission-adjusted time, reported tokens, repeated reads and owner repairs across matched runs. [Comparison tests](../scripts/test/harness-regression.test.mjs) and [read accounting](../scripts/test/acp-loop-fences.test.mjs)
 - [x] Run isolated projects serially from one brief each and grade saved submissions independently. [Harness](../app/src-tauri/scripts/benchmark-harness.mjs) and [grader tests](../scripts/test/harness-evaluation.test.mjs)
 - [x] Record separate grades for control responses and individual behaviors at desktop and phone widths. Distinguish passes, failures, unsupported cases and inconclusive evidence. [Grading](../scripts/harness-features.mjs) and [fixtures](../scripts/test/harness-features.test.mjs)
@@ -98,6 +98,50 @@ Implementation, live verification and measured targets are separate. Run the tra
 - [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
 
 ## Current local measurements
+
+### Current harness changes
+
+| Area | Behavior and evidence |
+| --- | --- |
+| Manager startup | A [typed opening One shot brief](../service/src/domain/agent-sessions.ts) goes straight to coordination. A [staffed project test](../service/src/composition/sidecar/tests/simple-team.checks.mjs) checks that the next message can use chat while the first turn is active. |
+| Background work | [Command polling](../scripts/test/acp-command-sessions.test.mjs) can return state and new output together. Local browser checks can reuse the Task Preview. |
+| Asset integration | [One shot eligibility](../service/src/application/tests/manager-mcp-lifecycle.checks.mjs) distinguishes a private review from a required one. [Output registration](../service/src/transport/tests/artifact-review-routes.checks.mjs) avoids a second custody read for unchanged model covers. |
+| Project knowledge | [Retrieval](../service/src/application/tests/project-memory-context.checks.mjs) matches words inside code identifiers. [Source selection](../service/src/infrastructure/runtime/task-source-brief.ts) keeps relevant, observed files within small context budgets. |
+| Interactive scenes | [Browser checks](../scripts/check-scene-probe.mjs) cover moving subjects, light controls and pond interactions at desktop and phone widths. Unobservable behavior stays unverified. |
+| Provider trials | [Series checks](../scripts/test/harness-series.test.mjs) keep failures and missing trials visible and prevent a second launch without cleanup. |
+| Pre-merge performance | [Offline limits](../scripts/check-harness-performance.mjs) run on pull requests, merge queues and standard verification. [Saved live comparisons](../DEVELOPMENT.md#compare-saved-benchmark-results) also check implementation start and the tool time breakdown when measured. |
+
+### Four-project One shot trials
+
+Four serial Codex rounds used the same four brief digests, one message per fresh project, project approval enabled and a 40-minute budget per attempt. No follow-ups were sent. The previous column uses the most recent retained four-project batch. New runs used a fresh service for each case. The last round includes the updated permission classifier, browser checks and shorter Task guidance. Earlier grades are unchanged. The average describes development runs across revisions. It is not a controlled estimate of the final build alone.
+
+| Measure | Previous batch | Four-round mean | Last round |
+| --- | ---: | ---: | ---: |
+| Verified deliveries | 2/4 | 11/16 overall | 3/4 |
+| Elapsed per four attempts | 104 min 19 s | 89 min 10 s | 91 min 56 s |
+| Mean time to first Task | 116.3 s | 91.6 s | 92.0 s |
+| Mean time to implementation | 470.7 s | 440.6 s | 462.7 s |
+| Estimated foreground tool time | 723.9 s | 537.4 s | 571.3 s |
+| Background only | 1,746.1 s | 1,361.4 s | 1,069.5 s |
+| Unresolved | 51.1 s | 46.3 s | 48.8 s |
+| Time with tools open | 2,521.2 s | 1,945.1 s | 1,689.5 s |
+| Reported tokens including cache reads | 38.66 M | 34.10 M | 36.65 M |
+| Repeated reads / observed reads | 14/198 | 50/713 overall | 12/158 |
+
+All 173 turns in the new Codex rounds had tool coverage. The per-attempt measurements include incomplete work. With tools open, other work can continue. First Task queue time was 7 to 10 ms. Most of the startup time preceded assignment. The earlier implementation measurement comes from its separate timing report.
+
+| Project | Earlier verified across builds | New verified | Live runs with every interaction confirmed | Last round |
+| --- | ---: | ---: | ---: | --- |
+| EZTest | 3/4 | 4/4 | 2/4 | Delivery verified, quiz interactions inconclusive |
+| Dog Walk | 2/4 | 4/4 | 3/4 | Movement, collection and replay passed |
+| Koi Pond | 2/5 | 1/4 | 0/4 | Both models attached privately, independent playtest missing |
+| Aquarium | 1/3 | 2/4 | 0/4 | Delivery verified, interaction replay unsupported |
+
+The [saved-grade comparison](../scripts/harness-regression.mjs) flagged a 15 percentage point drop in verified Koi deliveries. The other three overall verdicts were inconclusive. Only EZTest had three or more verified deliveries on each side. Its median elapsed time fell from 689.2 s to 658.1 s. Repeat reads remained near 7% of reads. Delivery time, memory and provider coverage targets remain open.
+
+The second Koi and Aquarium submissions were independently replayed before and after correcting the probes. The same files passed 4 of 12 interaction checks before and 12 of 12 afterward at desktop and phone widths combined. This did not replace missing live receipts. A third Koi attempt stopped on a false asset hold. The new rule distinguishes asking before a tool substitution or permission change from asking before using a model. The fourth attempt automatically attached both v1 models. Its shared fish meshes remained unconfirmed in the live run. A [batched mesh check](../scripts/test/scene-model-parts.test.mjs) subsequently confirmed all six interactions on that sealed build, up from zero. It requires each model part to match loaded geometry and the same instance transforms. This additional replay leaves the live regression open.
+
+Claude stopped at provider quota on two attempts. Three Muse attempts stopped at tool authorization. No provider timing comparison is possible from those attempts. Current [collection rules](../scripts/harness-series.mjs) skip further trials for a blocked provider once the fixture has closed.
 
 ### Regression follow-up
 

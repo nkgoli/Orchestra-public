@@ -22,6 +22,7 @@ export function settledMedia(tasks: readonly WorkItemState[], tenantId: string, 
     const revision = refs.length === 1 && /^artifact:project-output-revision:([a-f0-9]{32}|[a-f0-9]{64})$/u.exec(refs[0]!)?.[1];
     if (!revision) return [];
     const browserFiles = new Set(report.checks.flatMap(check => check.kind === "browser" ? check.files : []));
+    const delivered = new Set(report.files.map(file => file.path));
     const files = report.files.flatMap(file => {
       if (!file.path.startsWith("output/") || !/^sha256:[a-f0-9]{64}$/u.test(file.digest)) return [];
       const path = file.path.slice("output/".length);
@@ -29,13 +30,21 @@ export function settledMedia(tasks: readonly WorkItemState[], tenantId: string, 
       if (!kind || kind === "studio" || auxiliary.test(path)) return [];
       // Integration checks cite both screenshots and the media they exercised. Keep browser
       // evidence out of the library unless a separate, bound media check confirms the export.
+      const cited = [file.path];
       if (browserFiles.has(file.path)) {
-        if (kind === "image") return [];
-        const name = kind === "model3d" ? "creative-3d" : "creative-" + kind;
+        // Creative Art exports a PNG, vector source and recipe together. A standalone
+        // browser screenshot is not a delivery even if also cited by creative-art.
+        if (kind === "image") {
+          if (!/^art\/[^/]+\/art\.png$/u.test(path)) return [];
+          const base = file.path.slice(0, -4);
+          cited.push(base + ".svg", base + ".json");
+          if (!cited.every(p => delivered.has(p))) return [];
+        }
+        const name = kind === "model3d" ? "creative-3d" : kind === "image" ? "creative-art" : "creative-" + kind;
         if (!report.checks.some(check => check.name === name && check.kind !== "browser" && check.required &&
-            check.outcome === "passed" && submission.checkRefs.includes(check.referenceId) && check.files.includes(file.path))) return [];
+            check.outcome === "passed" && submission.checkRefs.includes(check.referenceId) && cited.every(p => check.files.includes(p)))) return [];
       }
-      return [{ path, kind, sha256: file.digest.slice(7) }];
+      return [{ path, kind, sha256: file.digest.slice(7), requiredSiblings: cited.slice(1).map(p => p.slice("output/".length)) }];
     });
     return files.length ? [{ task, submission, revision, files }] : [];
   }).sort((a, b) => b.submission.submittedAt.localeCompare(a.submission.submittedAt) || b.task.id.localeCompare(a.task.id))

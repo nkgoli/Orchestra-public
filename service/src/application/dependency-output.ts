@@ -111,20 +111,29 @@ function verifiedSource(source: WorkItemState, task: WorkItemState,
   // The registrar deduplicates identical media across submissions. Require an effective grant for each
   // registered digest, including an older source reused by this Task. An explicit rejection always wins.
   const media = settledMedia([source], tenantId, projectId, 1)[0];
-  const pending = new Set(media?.files.map(file => file.sha256));
+  const pending = new Map(media?.files.map(file => [file.path, file.sha256] as const));
   // A model or soundtrack still needs its grant when the owner also used it as browser evidence.
   for (const file of files) {
     const kind = reviewKind(file.path);
-    if (kind === "audio" || kind === "video" || kind === "model3d") pending.add(file.digest.slice(7));
+    if (kind === "audio" || kind === "video" || kind === "model3d") pending.set(file.path, file.digest.slice(7));
   }
   const cited = new Set(files.map(file => file.digest.slice(7)));
+  const granted = new Set<string>();
   for (const asset of snapshot.assets) {
     for (const entry of asset.revisions) {
       if (!cited.has(entry.sha256)) continue;
       if (asset.kind === "studio" || (asset.approvedRevision ?? asset.oneShotRevision) !== entry.revision) return;
-      pending.delete(entry.sha256);
+      granted.add(entry.sha256);
+      // The registrar stores a paired cover on its model or video, not as another asset.
+      // Accept only that exact path in that same sealed submission, never a lookalike
+      // from a different export. An explicit restriction above still blocks the handoff.
+      if (entry.thumbnail && (asset.kind === "model3d" || asset.kind === "video") &&
+          entry.workItemId === source.id && entry.submissionId === submission.id && entry.outputRevision === revision &&
+          pending.get(entry.path) === entry.sha256 && reviewKind(entry.thumbnail) === "image") {
+        pending.delete(entry.thumbnail);
+      }
     }
   }
-  if (pending.size) return;
+  for (const hash of pending.values()) if (!granted.has(hash)) return;
   return { workItemId: source.id, submissionId: submission.id, revision, files };
 }

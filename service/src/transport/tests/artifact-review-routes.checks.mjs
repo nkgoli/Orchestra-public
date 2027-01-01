@@ -383,10 +383,12 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   assert.equal(edited.approvedRevision, 1);
   // A required browser check cites the exports it exercised alongside the actual screenshots.
   const models = ["three-d/first/model.glb", "three-d/second/model.glb"];
+  const artwork = ["art/first/art.png", "art/first/art.json", "art/first/art.svg"];
   const integrated = await seed("integrated", {
     [models[0]]: triangle(undefined, "First"), [models[1]]: triangle(undefined, "Second"),
     "splash.ogg": "sound", "pond.mp4": "film", "mobile.png": "screenshot", "capture.mp4": "recording",
     "preview.glb": "auxiliary", "other.glb": "unbound", "unconfirmed.wav": "optional",
+    [artwork[0]]: "bitmap", [artwork[1]]: "{}", [artwork[2]]: "<svg/>", "art/second/art.png": "incomplete",
   });
   const submission = integrated.submissions[0];
   const check = (name, paths) => ({ name, required: true, outcome: "passed", files: paths.map(path => "output/" + path),
@@ -394,6 +396,7 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   submission.workReport.checks = [
     { ...check("creative-integration", []), kind: "browser", files: submission.workReport.files.map(file => file.path) },
     check("creative-3d", [...models, "preview.glb", "mobile.png"]),
+    check("creative-art", [...artwork, "mobile.png", "art/second/art.png"]),
     check("creative-audio", ["splash.ogg"]), check("creative-video", ["pond.mp4"]),
     { ...check("creative-audio", ["unconfirmed.wav"]), required: false },
   ];
@@ -403,9 +406,18 @@ async function checkVerifiedDeliveries({ events, clock, ids }) {
   await sync();
   await sync();
   const registeredMedia = (await library()).assets.filter(asset => asset.revisions[0].workItemId === integrated.id);
-  assert.deepEqual(registeredMedia.map(asset => asset.revisions[0].path), [...models, "splash.ogg", "pond.mp4"]);
+  assert.deepEqual(registeredMedia.map(asset => asset.revisions[0].path), [...models, "splash.ogg", "pond.mp4", artwork[0]]);
   assert.ok(registeredMedia.every(asset => asset.revisions[0].verifiedOutput && asset.approvedRevision === undefined));
   assert.ok(!reads.includes("clip.mp4"), "an evidence-only task cannot deliver media");
+
+  await seed("paired", { "paired.glb": triangle(undefined, "Paired"), "paired.png": "separate cover" });
+  const pairedReads = () => custody.observations.filter(row => row.operation === "revision" &&
+    digest("paired").startsWith(row.revision)).length;
+  await sync();
+  assert.equal(pairedReads(), 1);
+  assert.equal((await library()).assets.at(-1).revisions[0].thumbnail, "paired.png");
+  await sync();
+  assert.equal(pairedReads(), 1, "a paired cover never needs a second full-bundle check to rediscover it");
 
   // An oversized earlier receipt must not suppress later deliveries or create an unverified asset.
   const oversized = await seed("large", { "large.png": Buffer.from("large") });

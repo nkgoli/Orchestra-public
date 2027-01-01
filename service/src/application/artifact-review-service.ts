@@ -117,6 +117,11 @@ export class ArtifactReviewService {
     if (!deliveries.length) return;
     let state = await readArtifactReviews(events, tenantId, projectId);
     const known = registeredDigests(state.assets);
+    // A paired cover has no separate ledger digest. Once registered, avoid verifying
+    // that entire sealed Output again just to rediscover the same cover on each sync.
+    const registeredCovers = new Set(state.assets.flatMap(asset =>
+      asset.kind === "model3d" || asset.kind === "video" ? asset.revisions.flatMap(entry =>
+        entry.thumbnail ? [key({ ...entry, path: entry.thumbnail })] : []) : []));
     let manualReviewIds: ReadonlySet<string> | undefined;
     let remaining = PICKER_LIMIT;
     for (const delivery of deliveries) {
@@ -125,6 +130,7 @@ export class ArtifactReviewService {
       const manifest = await manifests.recordedRevision(projectId, revision).catch(skipUnavailable);
       if (!manifest?.revision.startsWith(revision)) continue;
       const ref = { workItemId: task.id, submissionId: submission.id, outputRevision: manifest.revision };
+      if (files.every(file => known.has(file.sha256) || registeredCovers.has(key({ ...ref, path: file.path })))) continue;
       // Verify custody once per submission. Read media serially, and never trust the report's digest alone.
       const output = await this.deps.outputs.read(tenantId, projectId, ref).catch(async (error: unknown) => {
         // A single out-of-budget seal cannot authorize any files or block later deliveries.
@@ -143,8 +149,8 @@ export class ArtifactReviewService {
         const thumbnail = companions(path, paths).thumbnail;
         if (thumbnail) covers.add(thumbnail);
       }
-      for (const { path, sha256 } of files) {
-        if (!paths.has(path) || covers.has(path) || known.has(sha256)) continue;
+      for (const { path, sha256, requiredSiblings } of files) {
+        if (!paths.has(path) || covers.has(path) || known.has(sha256) || !requiredSiblings.every(p => paths.has(p))) continue;
         if (remaining-- <= 0) return;
         const source = { ...ref, path };
         const media = await this.deps.readFile(projectId, output.root, source).catch(skipUnavailable);

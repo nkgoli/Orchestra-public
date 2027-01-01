@@ -1,6 +1,7 @@
 /** REQ-106/111/112: model-only working view; canonical receipts and guards stay full. */
 import { createHash } from "node:crypto";
 import { MANAGER_TASK_STOP_CONDITION } from "../../application/index.js";
+import { fitSourceBrief } from "./task-source-brief.js";
 import { briefLinkedTaskHandoff } from "./linked-task-handoff.js";
 import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../../ports/index.js";
 
@@ -179,8 +180,8 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
   // Optional source hints yield to the actual request, decisions and prior evidence.
   const sourceKnowledge = task.projectBaseline?.sourceKnowledge;
   if (sourceKnowledge) {
-    const withSources = { ...bootstrap, sourceKnowledge };
-    if (escapedBytes(withSources) <= contextByteLimit) return withSources;
+    const hints = fitSourceBrief(sourceKnowledge, value => escapedBytes({ ...bootstrap, sourceKnowledge: value }) <= contextByteLimit);
+    if (hints) return { ...bootstrap, sourceKnowledge: hints };
   }
   return bootstrap;
 }
@@ -200,8 +201,11 @@ export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLim
   const versioned = { ...brief, acceptedPlanVersion: task.projectBaseline.acceptedPlanContext?.version ?? null };
   // Replace hints even when their source was renamed, deleted or can no longer be observed.
   const sourceKnowledge = task.projectBaseline.sourceKnowledge ?? null;
-  const withSources = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge };
-  if (escapedBytes(withSources) <= contextByteLimit) return withSources;
+  if (sourceKnowledge) {
+    const hints = fitSourceBrief(sourceKnowledge, value =>
+      escapedBytes({ ...versioned, selectedMemoryHeads: heads, sourceKnowledge: value }) <= contextByteLimit);
+    if (hints) return { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: hints };
+  }
   const project = { section: "project", tool: "get_current_task_context" } as const;
   const refreshed = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: sourceKnowledge && project };
   if (escapedBytes(refreshed) <= contextByteLimit) return refreshed;

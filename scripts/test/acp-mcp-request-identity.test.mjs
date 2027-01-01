@@ -321,8 +321,14 @@ export const createOrchestraMcpServer = () => new McpServer({ name: "fixture", v
     const [first, duplicate] = await Promise.all([run("exec_command", input), run("exec_command", input)]);
     assert.equal(first.commandId, duplicate.commandId); assert.equal(processes.launches.length, 1);
     assert.equal((await run("poll_command", { commandId: first.commandId, waitMs: 0 })).state, "running");
-    processes.launches[0].output("build output"); processes.launches[0].complete();
-    assert.equal((await run("poll_command", { commandId: first.commandId })).state, "completed");
+    processes.launches[0].output("build output");
+    const observed = await run("poll_command", { commandId: first.commandId, offset: 0 });
+    assert.equal(observed.state, "running");
+    assert.equal(observed.log.text, "build output");
+    processes.launches[0].complete();
+    const finished = await run("poll_command", { commandId: first.commandId, offset: observed.log.nextOffset });
+    assert.equal(finished.state, "completed");
+    assert.equal(finished.log.text, "");
     assert.equal((await run("command_log", { commandId: first.commandId })).text, "build output");
     const pending = await run("exec_command", { ...input, requestKey: "cancel-owned" });
     await runtime.cancelCommands();
@@ -368,6 +374,8 @@ export function createOrchestraMcpServer() {
   try {
     const endpoint = runtime.servers.find((server) => server.name === "orchestra");
     const headers = Object.fromEntries(endpoint.headers.map(({ name, value }) => [name, value]));
+    assert.equal(await runtime.hasOrchestraTool("slow"), true);
+    assert.equal(await runtime.hasOrchestraTool("design_write"), false);
     const first = call(endpoint.url, headers, 1);
     const second = call(endpoint.url, headers, 1);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -383,6 +391,7 @@ export function createOrchestraMcpServer() {
   } finally {
     release();
     await runtime.close();
+    assert.equal(await runtime.hasOrchestraTool("slow"), false);
     await rm(root, { recursive: true, force: true });
     delete globalThis.__orchestraMcpGate;
   }

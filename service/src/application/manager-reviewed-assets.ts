@@ -21,14 +21,18 @@ export function verifiedRevision(asset: ReviewAsset): number | undefined {
 
 // Legacy plans carry asset decisions as prose. These checks can only withhold convenience, never grant approval.
 const assetTerms = /\b(?:assets?|artwork|media|models?|materials?|textures?|sounds?|music|audio|images?|videos?|sprites?|illustrations?|revisions?)\b/iu;
-const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait)\b/iu;
+const decisionTerms = /\b(?:unapproved|approv\w*|review\w*|confirm\w*|accept\w*|consent|sign[ -]?off|permission|hold|wait|ask (?:me )?before)\b/iu;
 
 // Review also names the private viewer. Disregard an invitation for feedback
 // only when there is no prerequisite, and still check the rest of the rule.
 const feedbackViewer = /\b(?:use|open|offer|provide|show|in|via|through) (?:the )?(?:private )?review(?: panel| view| screen)? (?:for|to (?:collect|gather|get|leave|give|share|provide)) (?:optional )?feedback\b/giu;
 // A privacy-only sentence can name the review alongside the playable build.
 // Match the entire sentence so "wait for review" and mixed restrictions still hold.
-const reviewPrivacy = /^keep (?:the )?review(?: and (?:the )?(?:playable )?(?:build|preview|game|demo))? private$/iu;
+function reviewPrivacy(part: string): boolean {
+  const subjects = /^keep (.+) private$/iu.exec(part)?.[1];
+  return !!subjects && subjects.split(/ and /iu).every(subject =>
+    /^(?:the )?(?:review|(?:playable )?(?:build|preview|game|demo))$/iu.test(subject));
+}
 const optionalReview = /\b(?:optional|non[- ]blocking|available for(?: private)?) review\b/giu;
 const reviewPrerequisite = /\b(?:before|until|unless|without|first|prior to|only after|must|mandatory|prerequisite|pending|await|(?:not |non[- ]?)optional|requir\w*)\b/iu;
 
@@ -42,6 +46,14 @@ const projectOperations = new Set([
 ]);
 
 function onlyProjectOperations(text: string): boolean {
+  // A request to ask before changing tools or obtaining new permissions
+  // concerns those operations alone. A mixed list must still hold the assets.
+  const ask = /^ask (?:me )?before (.+)$/iu.exec(text)?.[1];
+  if (ask) {
+    return ask.split(/, *(?:(?:and|or) )?| (?:and|or) /iu).every(action =>
+      projectOperations.has(action.toLowerCase()) ||
+      /^(?:a tool substitution|(?:changing|switching) tools|an action that (?:needs|requires) new permission)$/iu.test(action));
+  }
   const actions = text.replace(/^(?:no|never|do not|don['’]t) /iu, "")
     .replace(/ (?:requires?|needs?|without) (?:my |human |explicit )?(?:approval|permission|consent)$/iu, "");
   return actions.split(/, *(?:(?:and|or) )?| (?:and|or) /iu).every(action => projectOperations.has(action.toLowerCase()));
@@ -60,7 +72,7 @@ function requiresAssetReview(rule: string): boolean {
     "$1$2",
   );
   const parts = files.split(/[.!?;\n]/u).map(part => part.trim().replace(/\s+/gu, " "))
-    .filter(part => !onlyProjectOperations(part) && !reviewPrivacy.test(part));
+    .filter(part => !onlyProjectOperations(part) && !reviewPrivacy(part));
   const prerequisite = parts.some(part => reviewPrerequisite.test(part));
   return parts.some(text => {
     const part = prerequisite ? text : text.replace(feedbackViewer, "").replace(optionalReview, "");
@@ -218,6 +230,13 @@ export function pinReviewedAssets(snapshot: ReviewedAssetSnapshot, assignment: A
     if (eligible && !projectPath) {
       throw managerToolFailure("MANAGER_TOOL_ASSET_SELECTION_INVALID", 400,
         "This revision is available for private use. For local integration use an implementation Task with workspaceChanges in the project checkout, without publication or history rewriting. Keep publication separate. No Tasks were filed.");
+    }
+    // A newer verified export can arrive between review_assets and filing. Refuse stale
+    // bytes and let the Manager reselect explicitly without inventing an approval gate.
+    if (oneShot && asset.oneShotRevision !== undefined && asset.oneShotRevision > revision.revision &&
+        verifiedRevision(asset) === asset.oneShotRevision) {
+      throw managerToolFailure("MANAGER_TOOL_ASSET_SELECTION_INVALID", 409,
+        "The private revision has changed. No Tasks were filed. Read review_assets again and use the current oneShotRevision with a new requestId if it still meets the brief. Never silently replace a requested version.");
     }
     if (oneShot && !eligible) {
       throw managerToolFailure("MANAGER_TOOL_ASSET_APPROVAL_REQUIRED", 409,

@@ -24,6 +24,7 @@ function validate(row, seen) {
       typeof row.runId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(row.runId) ||
       !["delivery-verified", "incomplete"].includes(row.outcome) || row.messages !== 1 ||
       ![row.elapsedMs, row.permissionMs, row.firstTaskMs, row.timing?.toolWaitMs].every(duration) ||
+      (row.efficiency?.start?.toImplementationMs != null && !duration(row.efficiency.start.toImplementationMs)) ||
       ![row.efficiency?.usage?.totalTokens, row.efficiency?.reads?.observed, row.efficiency?.reads?.repeated].every(duration) ||
       (row.efficiency?.reads && !(row.efficiency.reads.repeated <= row.efficiency.reads.observed)) ||
       (row.featureResults !== undefined && !Array.isArray(row.featureResults))) throw new Error("INVALID_GRADE");
@@ -93,6 +94,16 @@ function compareEfficiency(group, read) {
     ? 100 * (baseline.median - candidate.median) / baseline.median : null };
 }
 
+// Only time fully reconciled turns. Older grades and partially profiled runs are never zero waits.
+export function toolTime(row, key) {
+  const detail = row.toolActivity;
+  if (detail?.partial !== false || !Number.isSafeInteger(row.turns) || detail.profiledTurns !== row.turns ||
+      detail.toolOpenMs !== row.timing?.toolWaitMs ||
+      ![detail.foregroundMs, detail.backgroundMs, detail.unresolvedMs].every(n => n !== undefined && duration(n)) ||
+      detail.foregroundMs + detail.backgroundMs + detail.unresolvedMs !== detail.toolOpenMs) return;
+  return detail[key];
+}
+
 function compareGroup(group) {
   const metrics = {
     completion: compareRate(group, row => delivered(row) ? "passed" : "failed"),
@@ -101,6 +112,17 @@ function compareGroup(group) {
     firstTaskMs: compareTime(group, row => row.firstTaskMs, policy.milestoneFloorMs),
     elapsedMs: compareTime(group, row => row.elapsedMs, policy.milestoneFloorMs),
   };
+  // Preserve legacy comparisons where neither build recorded a breakdown. Once present,
+  // any missing samples keep that dimension inconclusive, even when all other checks pass.
+  const reports = [...group.baseline, ...group.candidate];
+  if (reports.some(({ row }) => row.toolActivity !== undefined)) {
+    for (const key of ["foregroundMs", "backgroundMs", "unresolvedMs"]) {
+      metrics[key] = compareTime(group, row => toolTime(row, key), policy.waitFloorMs);
+    }
+  }
+  if (reports.some(({ row }) => row.efficiency?.start?.toImplementationMs !== undefined)) {
+    metrics.implementationMs = compareTime(group, row => row.efficiency?.start?.toImplementationMs ?? undefined, policy.milestoneFloorMs);
+  }
   // Include expected features absent from both sides so incomplete coverage cannot turn green.
   const ids = new Set(gradeInteractions(group.identity.project, []).featureResults.map(feature => feature.id));
   for (const row of [...group.baseline, ...group.candidate]) for (const id of row.features.keys()) ids.add(id);
@@ -112,14 +134,7 @@ function compareGroup(group) {
     totalTokens: compareEfficiency(group, row => row.efficiency?.usage?.totalTokens),
     repeatedReads: compareEfficiency(group, row => row.efficiency?.reads?.observed > 0 ? row.efficiency.reads.repeated : undefined),
     executionMs: compareEfficiency(group, row => row.elapsedMs - row.permissionMs),
-    // Missing or partial breakdowns are never zero-cost samples.
-    foregroundMs: compareEfficiency(group, row => {
-      const detail = row.toolActivity;
-      if (detail?.partial !== false || detail.profiledTurns !== row.turns || detail.toolOpenMs !== row.timing?.toolWaitMs ||
-          ![detail.foregroundMs, detail.backgroundMs, detail.unresolvedMs].every(duration) ||
-          detail.foregroundMs + detail.backgroundMs + detail.unresolvedMs !== detail.toolOpenMs) return;
-      return detail.foregroundMs;
-    }),
+    foregroundMs: compareEfficiency(group, row => toolTime(row, "foregroundMs")),
   };
   const checks = [...Object.values(metrics), { status: interactions }];
   // A cohort with no repair opportunities has no rate to regress. Never let
@@ -170,7 +185,13 @@ async function readGrades(paths) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const files = { type: "string", multiple: true };
-    const { values } = parseArgs({ options: { baseline: files, candidate: files } });
+    const { values } = parseArgs({ options: { baseline: files, candidate: files, "from-env": { type: "boolean" } } });
+    if (values["from-env"]) {
+      if (values.baseline || values.candidate || !process.env.ORCHESTRA_HARNESS_BASELINE || !process.env.ORCHESTRA_HARNESS_CANDIDATE)
+        throw new Error("MISSING_REPORTS");
+      values.baseline = [process.env.ORCHESTRA_HARNESS_BASELINE];
+      values.candidate = [process.env.ORCHESTRA_HARNESS_CANDIDATE];
+    }
     const result = compareHarnessRuns(await readGrades(values.baseline), await readGrades(values.candidate));
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     process.exitCode = { stable: 0, regression: 1, inconclusive: 2 }[result.status];

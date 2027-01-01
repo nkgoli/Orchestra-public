@@ -5,7 +5,7 @@ import type {
   CollaborationService,
 } from "../application/index.js";
 import { CollaborationServiceError } from "../application/index.js";
-import { ADJUSTABLE_LIMITS, ChannelInvariantError, isProjectJourneyKind, type ProjectJourneyKind } from "../domain/index.js";
+import { ADJUSTABLE_LIMITS, ChannelInvariantError, isOpeningBuild, isProjectJourneyKind, type ProjectJourneyKind } from "../domain/index.js";
 import { parseAgentMentions, parseHumanChatCommand, parseNewHumanChatCommand, type AgentMention, type HumanChatCommand } from "../domain/index.js";
 import { parseAgentInputIntent, parseProjectDesignFocus, parseProjectPreviewFocus, type ProjectDesignFocus, type ProjectPreviewFocus } from "../domain/index.js";
 import type { AgentInputIntent } from "@orchestra/schemas/wire";
@@ -48,6 +48,8 @@ export interface CollaborationRouteDependencies {
     readonly projectId: string;
     readonly channelId: string;
     readonly messageId: string;
+    /** Derived only from committed channel history. Clients cannot select a runtime session. */
+    readonly openingBrief?: true;
     readonly authorId: string;
     readonly authorKind: "human" | "agent";
     readonly content?: string;
@@ -161,6 +163,7 @@ export function registerCollaborationRoutes(
         projectId: identifier(body["projectId"]),
         channelId: channel.channelId,
         messageId: committed.messageId,
+        ...(isOpeningBuild(committed, channel.messages) ? { openingBrief: true as const } : {}),
         authorId: committed.authorId,
         authorKind: committed.authorKind,
         ...(committed.mentions === undefined ? {} : { mentions: committed.mentions }),

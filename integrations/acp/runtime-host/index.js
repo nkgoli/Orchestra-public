@@ -173,7 +173,16 @@ const catalogServerNames = () => new Set((httpMcp?.servers ?? []).map(({ name })
 process.env.ORCHESTRA_ACP_BLOCKED_MCP_SERVERS = JSON.stringify(blockedMcpServers(process.env).filter((name) => !catalogServerNames().has(name)));
 // ADR-314/470: project and Task sessions can use their configured bundled Playwright.
 // Check the live descriptor list because deferred discovery can populate it later.
-const publicCommentary = createManagedPublicCommentaryController(process.env, httpMcp?.servers);
+const publicCommentary = createManagedPublicCommentaryController(process.env, httpMcp?.servers, httpMcp && {
+  hasTool: httpMcp.hasOrchestraTool,
+  /** Match the actual ACP session, not the project or the most recently used agent. */
+  activeTurn(sessionId) {
+    if (shuttingDown) return undefined;
+    for (const [key, turn] of nativeTurns) {
+      if (sessions.get(key)?.handle.backendSessionId === sessionId) return turn;
+    }
+  },
+});
 let runtimeOwnedToolSummary = httpMcp?.summary ?? [];
 // Native discovery is asynchronous in V2. Only public counts cross this private process boundary;
 // ACP session admission never waits for discovery, and the first prompt has one advisory deadline.

@@ -306,7 +306,19 @@ export async function verifyContract() {
     assert.equal(reviewedAssetDetails(one, {}).assets[0].oneShotRevision, 1);
     assert.equal(reviewedAssetDetails(one, { assetId }).approved, false);
     assert.equal(raw.assets[0].oneShotRevision, undefined);
+    const next = { ...source, revision: 2, sha256: digest("new rain") };
+    const revised = { version: 4, assets: [{ ...asset, revisions: [source, next] }] };
+    const fresh = availableReviewAssets(revised, "oneShot");
+    assert.throws(() => pinReviewedAssets(fresh, local, args), {
+      orchestraReasonCode: "MANAGER_TOOL_ASSET_SELECTION_INVALID", orchestraInstruction: /review_assets.*oneShotRevision/,
+    });
+    assert.throws(() => pinReviewedAssets(availableReviewAssets(revised, "guided"), local, args),
+      /MANAGER_TOOL_ASSET_APPROVAL_REQUIRED/);
+    const latest = pinReviewedAssets(fresh, local, { reviewedAssets: [{ assetId, revision: 2 }] })[0];
+    assert.equal(latest.oneShot, true);
+    assert.equal(latest.sha256, next.sha256);
     const read = async () => ({ sha256: source.sha256, content: Buffer.from("rain") });
+    await assert.rejects(reviewedAssetInput(fresh, pin, read), /BINDING_INVALID/);
     assert.equal((await reviewedAssetInput(raw, pin, read)).model.toString(), "rain");
     const plan = { guardrails: [], decisions: [], stages: [] };
     for (const held of [
@@ -334,7 +346,8 @@ export async function verifyContract() {
 
   await assertContractCase("One shot can use an exact private selection from a large feedback library without approving it", async () => {
     const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
-    const plan = { guardrails: ["Use private Review for feedback on assets and the final playable aquarium."], decisions: [],
+    const plan = { guardrails: ["Use private Review for feedback on assets and the final playable aquarium.",
+      "Use original materials. Keep the preview private. Ask before a tool substitution or an action that needs new permission."], decisions: [],
       stages: [
         { id: "build", title: "The living aquarium", tasks: [] },
         { id: "polish", title: "Realism and private Review", after: ["build"], gate: "human", explicitReview: true,

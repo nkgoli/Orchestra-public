@@ -126,6 +126,16 @@ export function createAcpPermissionHandler({ publicCommentary, checkWorkspace, w
     };
     let permission;
     try {
+      const muse = publicCommentary?.musePermission?.(request);
+      if (muse !== undefined) {
+        const admission = await muse;
+        if (taskHelper || shellTool !== undefined || hasAdditionalPermissions(call)) {
+          return refuse("ACP_PERMISSION_MUSE_SCOPE", "cancel");
+        }
+        if (admission !== true) return refuse(admission, "cancel");
+        if (context.signal?.aborted) return refuse("ACP_PERMISSION_REQUEST_CANCELLED", "cancel");
+        return { outcome: "allow_once" };
+      }
       // A helper may ask about files in its private copy. No shell, network, MCP or additional permission grant.
       if (taskHelper && (shellTool !== undefined || hasAdditionalPermissions(call) || call?.rawInput?.server !== undefined ||
           !["read", "search", "edit", "move", "delete"].includes(request.inferredKind) ||
@@ -171,10 +181,56 @@ export function createAcpPermissionHandler({ publicCommentary, checkWorkspace, w
 }
 
 /** Use the Task bridge's implicit role without changing the retained execution identity. */
-export function createManagedPublicCommentaryController(environment, mcpServers) {
+export function createManagedPublicCommentaryController(environment, mcpServers, authority) {
   const role = environment.ORCHESTRA_AGENT_BRIDGE_ROLE ??
     (environment.ORCHESTRA_AGENT_BRIDGE_URL && environment.ORCHESTRA_AGENT_BRIDGE_TOKEN ? "consultant" : undefined);
-  return createPublicCommentaryController({ role, sessionKind: environment.ORCHESTRA_MANAGER_SESSION_KIND, mcpServers });
+  const sessionKind = environment.ORCHESTRA_MANAGER_SESSION_KIND;
+  const controller = createPublicCommentaryController({ role, sessionKind, mcpServers });
+  if (environment.ORCHESTRA_ACP_AGENT === "muse") {
+    controller.musePermission = request => museOrchestraPermission(request, role, sessionKind,
+      environment.ORCHESTRA_AGENT_BRIDGE_URL && environment.ORCHESTRA_AGENT_BRIDGE_TOKEN &&
+      mcpServers?.some(server => server.name === SERVER_NAME) ? authority : undefined);
+  }
+  return controller;
+}
+
+/** Muse ACP 0.12.1 copies the native approval subject into rawInput (src/main.rs:9650-9694).
+ * Only an exact, tool-only Orchestra subject can use this path. Titles never establish identity. */
+function museOrchestraPermission(request, role, sessionKind, authority) {
+  const raw = request.raw;
+  const call = raw?.toolCall;
+  const input = call?.rawInput;
+  const title = optionalText(call?.title);
+  const canonical = input?.toolName;
+  const claimsOrchestra = value => typeof value === "string" && /^(?:mcp__orchestra__|mcp\.orchestra\.|orchestra_)/u.test(value);
+  if (!claimsOrchestra(canonical) && !claimsOrchestra(title) && input?.server !== SERVER_NAME) return undefined;
+  const validId = value => typeof value === "string" && value.length <= 512 && value !== "?" && /^\S+$/u.test(value);
+  const name = typeof canonical === "string" ? /^mcp__orchestra__([a-z_]+)$/u.exec(canonical)?.[1] : undefined;
+  if (!authority || !["manager", "consultant"].includes(role)) return "ACP_PERMISSION_ROLE_POLICY";
+  if (!name || !validId(request.sessionId) || raw.sessionId !== request.sessionId || !validId(call.toolCallId))
+    return "ACP_PERMISSION_MUSE_IDENTITY";
+  if (!isRecord(input) || input.kind !== "tool" || Object.keys(input).some(key => !["kind", "toolName"].includes(key)))
+    return "ACP_PERMISSION_MUSE_SUBJECT";
+  if (call.title !== undefined && call.title !== canonical) return "ACP_PERMISSION_MUSE_TITLE";
+  if (request.inferredKind !== "other" || call.kind !== "other" || call.status !== "pending" ||
+      Object.keys(raw).some(key => !["sessionId", "toolCall", "options"].includes(key)) ||
+      Object.keys(call).some(key => !["toolCallId", "kind", "status", "title", "rawInput"].includes(key)))
+    return "ACP_PERMISSION_MUSE_CONTEXT";
+  if (orchestraToolName(undefined, { server: SERVER_NAME, tool: name }, role) !== name ||
+      (sessionKind === "human" && !HUMAN_TOOL_NAMES.has(name))) return "ACP_PERMISSION_ROLE_POLICY";
+
+  // ACPX otherwise falls back to a standing grant if a one-time option is absent.
+  const options = raw.options;
+  if (!Array.isArray(options) || options.some(option => !isRecord(option) || !validId(option.optionId) ||
+      !["allow_once", "allow_always", "reject_once", "reject_always"].includes(option.kind)) ||
+      new Set(options.map(option => option.optionId)).size !== options.length ||
+      options.filter(option => option.kind === "allow_once").length !== 1 ||
+      !options.some(option => option.kind === "allow_once" && option.optionId === "allow_once")) return "ACP_PERMISSION_MUSE_OPTIONS";
+
+  const owner = authority.activeTurn(request.sessionId);
+  if (!owner) return "ACP_PERMISSION_MUSE_SESSION";
+  return authority.hasTool(name).then(available => available !== true ? "ACP_PERMISSION_MUSE_CATALOG"
+    : authority.activeTurn(request.sessionId) === owner || "ACP_PERMISSION_MUSE_SESSION");
 }
 
 /**

@@ -6,6 +6,7 @@ import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } fro
 import type { ManagedWorkTaskContext, ManagerProjectContinuityContext } from "../../ports/index.js";
 import { MAX_SOURCE_BODY_BYTES } from "./project-corpus-workspace-source.js";
 import type { ProjectSourceInventory, SourceModule as Module } from "./project-source-inventory.js";
+import { visibleSourceModules } from "./task-source-brief.js";
 import { readSelectedWorkspaceFile } from "./workspace-snapshot-evidence.js";
 
 type SourceKnowledge = NonNullable<ManagerProjectContinuityContext["sourceKnowledge"]>;
@@ -28,8 +29,18 @@ function terms(text: string) {
 /** Prefer assigned files and matching symbols, then their direct dependencies
  * and consumers. Search terms can only reorder independently admitted paths. */
 function relevance(task: ManagedWorkTaskContext) {
-  const git = (task.executionContract ?? task.managerTask)?.git;
-  const query = terms([task.managerTask?.summary, task.outcomeRef, ...(task.executionContract?.acceptanceCriteria ?? [])].join(" ").slice(0, 4096));
+  const contract = task.executionContract ?? task.managerTask;
+  const git = contract?.git;
+  const query = terms([task.managerTask?.summary, task.outcomeRef, ...(contract?.acceptanceCriteria ?? [])].join(" ").slice(0, 4096));
+  // Previous submissions suggest where to look. They cannot add a path to the
+  // checkout or substitute a predecessor's digest for a fresh read.
+  const related = new Set<string>();
+  for (const item of task.projectBaseline?.linkedTaskHandoff?.items ?? []) {
+    if (!Array.isArray(item.reportedFiles)) continue;
+    for (const file of item.reportedFiles) {
+      if (file && typeof file === "object" && !Array.isArray(file) && typeof file.path === "string") related.add(file.path);
+    }
+  }
   const owned = git?.ownedPaths ?? [];
   const matches = (value: string) => [...terms(value)].filter(term => query.has(term)).length;
   const wantsIssues = ["limitations", "limitation", "unsupported", "todo", "fixme", "bug"].some(word => query.has(word));
@@ -51,7 +62,7 @@ function relevance(task: ManagedWorkTaskContext) {
         if ((scores.get(link.target) ?? 0) >= 4) adjacent.add(row.path);
       }
     }
-    const score = (path: string) => scores.get(path)! + (adjacent.has(path) ? 4 : 0);
+    const score = (path: string) => scores.get(path)! + (adjacent.has(path) ? 4 : 0) + (related.has(path) ? 4 : 0);
     return [...scores.keys()].sort((a, b) => score(b) - score(a) || a.localeCompare(b, "en"));
   }
   return { rank, matches };
@@ -157,11 +168,7 @@ function brief(fresh: ReadonlyMap<string, Module>, eligibleFiles: number, query:
       modules.pop();
     }
   }
-  const delivered = new Set(modules.map(entry => entry.path));
-  return modules.length ? { ...map, modules: modules.map(({ imports, ...item }) => {
-    const links = imports?.filter(link => delivered.has(link.target));
-    return links?.length ? { ...item, imports: links } : item;
-  }) } : undefined;
+  return modules.length ? { ...map, modules: visibleSourceModules(modules) } : undefined;
 }
 
 /** Refresh on local Task starts and follow-ups. Search the project beyond the

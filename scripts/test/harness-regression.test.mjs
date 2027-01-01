@@ -174,6 +174,18 @@ test("CLI reads individual reports or arrays and returns only safe diagnostics a
     assert.equal(result.stdout.includes(marker), false);
     assert.equal(result.stderr, "");
   }
+  // The standard verification path uses the environment so shell-sensitive file names are safe.
+  const environment = { ...process.env, ORCHESTRA_HARNESS_BASELINE: reference, ORCHESTRA_HARNESS_CANDIDATE: current };
+  const verify = () => spawnSync(process.execPath, [join(import.meta.dirname, "../harness-regression.mjs"),
+    "--from-env"], { encoding: "utf8", windowsHide: true, env: environment });
+  await writeFile(reference, JSON.stringify(baseline));
+  assert.equal(verify().status, 2);
+  await writeFile(current, JSON.stringify(rows));
+  assert.equal(verify().status, 0);
+  await writeFile(current, JSON.stringify(await candidates({ delay: 40_000 })));
+  assert.equal(verify().status, 1);
+  delete environment.ORCHESTRA_HARNESS_BASELINE;
+  assert.equal(verify().status, 2);
   await writeFile(current, marker);
   const invalid = run();
   assert.equal(invalid.status, 2);
@@ -196,6 +208,24 @@ test("token and identical read savings require complete verified cohorts, and li
   delete after[0].efficiency;
   assert.equal(compare().efficiency.totalTokens.savingsPercent, null);
   assert.equal(compare().efficiency.repeatedReads.savingsPercent, null);
+});
+
+test("a delayed implementation or hidden background slowdown fails even when total elapsed looks flat", async () => {
+  const timed = (rows, ms, backgroundMs) => rows.map(row => ({ ...row, turns: 2,
+    efficiency: { start: { toImplementationMs: ms } },
+    toolActivity: { partial: false, profiledTurns: 2, toolOpenMs: 10_000, unresolvedMs: 0,
+      foregroundMs: 10_000 - backgroundMs, backgroundMs } }));
+  const before = timed(baseline, 40_000, 3_000), after = timed(await candidates(), 52_000, 4_000);
+  const result = () => compareHarnessRuns(before, after).comparisons[0];
+  assert.equal(result().metrics.implementationMs.status, "regression");
+  assert.equal(result().metrics.backgroundMs.status, "regression");
+  assert.equal(result().metrics.toolWaitMs.status, "stable");
+  assert.equal(result().status, "regression");
+  after[0].efficiency.start.toImplementationMs = null;
+  after[0].toolActivity.partial = true;
+  assert.equal(result().status, "inconclusive");
+  after[0].efficiency.start.toImplementationMs = -1;
+  assert.throws(result, /INVALID_GRADE/u);
 });
 
 test("foreground comparisons require complete matching profiles on both sides", async () => {
