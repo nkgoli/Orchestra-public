@@ -394,7 +394,18 @@ test("efficiency excludes old activity, counts decisions before admission and pr
     event(70, "MANAGER_TURN_DISPATCHED"), event(80, "MANAGER_MCP_CALL_COMPLETED", "plan_edit"),
   ]), 20);
   assert.deepEqual(parallel.manager, { dispatchMs: 0, firstCallMs: 10, planMs: 10, mapMs: 30, designMs: 40, delegationMs: 20, turns: 2 });
-  assert.deepEqual(data.start, { toSlotMs: 70, toImplementationMs: null, queueMs: 5, beforeQueueMs: 65, managerCalls: 2, planRejections: 1, planArgumentRejections: 1, inventoryReads: 1 });
+  assert.equal(parallel.start.designSaves, 0);
+  const revised = measureEfficiency([
+    event(24, "MANAGER_MCP_CALL_COMPLETED", "design_write"),
+    event(26, "MANAGER_MCP_CALL_REJECTED", "design_write"),
+    event(28, "MANAGER_MCP_CALL_COMPLETED", "design_screen_edit"),
+    event(30, "TASK_ACTIVATION_SLOT_ACQUIRED"),
+    event(40, "MANAGER_MCP_CALL_COMPLETED", "design_write"),
+  ], 20);
+  assert.equal(revised.manager.designMs, 4);
+  assert.equal(revised.start.designSaves, 2);
+  assert.equal(revised.start.lastDesignMs, 8);
+  assert.deepEqual(data.start, { designSaves: 0, lastDesignMs: null, toSlotMs: 70, toImplementationMs: null, queueMs: 5, beforeQueueMs: 65, managerCalls: 2, planRejections: 1, planArgumentRejections: 1, inventoryReads: 1 });
   const slots = [[10, "build"], [30, "design"], [50, "test"], [80, "build"], [92, "build"]].map(([at, workItemId]) =>
     ({ ...event(at, "TASK_ACTIVATION_SLOT_ACQUIRED", "slot"), workItemId }));
   const reports = [{ id: "design", workKind: "design" }, { id: "test", workKind: "test" },
@@ -407,11 +418,31 @@ test("efficiency excludes old activity, counts decisions before admission and pr
   assert.equal(data.usage.totalTokens, 127);
   assert.equal(data.usage.secret, undefined);
   assert.equal(data.reads.rate, 0.25);
+  assert.equal(data.reads.files, null);
+  assert.equal(data.reads.statusPolls, null);
+  assert.equal(data.reads.imageViews, null);
   const empty = measureEfficiency([], 0);
   assert.equal(empty.mcp, null);
   assert.equal(empty.usage, null);
   assert.equal(empty.reads, null);
   assert.equal(empty.start.toSlotMs, null);
+});
+
+test("efficiency separates confirmed file reads, status polls and reused image paths without reclassifying legacy results", () => {
+  const row = counters => ({ code: "ACP_READ_COUNTS", observedAt: new Date(42).toISOString(),
+    counters: { observedReads: 2, repeatedReads: 1, ...counters } });
+  const detail = { observedFileReads: 3, repeatedFileReads: 1, observedStatusPolls: 2, repeatedStatusPolls: 1,
+    observedImageViews: 0, repeatedImagePaths: 0 };
+  assert.deepEqual(measureEfficiency([row(detail), row(detail)], 0).reads, {
+    turns: 2, observed: 4, repeated: 2, rate: 0.5, files: { observed: 6, repeated: 2, rate: 1 / 3 },
+    statusPolls: { observed: 4, repeated: 2, rate: 0.5 }, imageViews: { observed: 0, repeated: 0, rate: null },
+  });
+  const mixed = measureEfficiency([row(detail), row({})], 0).reads;
+  assert.deepEqual(mixed, { turns: 2, observed: 4, repeated: 2, rate: 0.5, files: null, statusPolls: null, imageViews: null });
+  const invalid = measureEfficiency([row({ ...detail, observedStatusPolls: 3, repeatedImagePaths: 1 })], 0).reads;
+  assert.equal(invalid.statusPolls, null);
+  assert.equal(invalid.imageViews, null);
+  assert.equal(invalid.files.observed, 3);
 });
 
 test("an account hold or blocked first handoff stops further briefs without treating a Task budget as a provider limit", () => {

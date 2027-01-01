@@ -24,10 +24,16 @@ function validate(row, seen) {
       typeof row.runId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(row.runId) ||
       !["delivery-verified", "incomplete"].includes(row.outcome) || row.messages !== 1 ||
       ![row.elapsedMs, row.permissionMs, row.firstTaskMs, row.timing?.toolWaitMs].every(duration) ||
+      (row.efficiency?.start?.toSlotMs != null && !duration(row.efficiency.start.toSlotMs)) ||
       (row.efficiency?.start?.toImplementationMs != null && !duration(row.efficiency.start.toImplementationMs)) ||
       ![row.efficiency?.usage?.totalTokens, row.efficiency?.reads?.observed, row.efficiency?.reads?.repeated].every(duration) ||
       (row.efficiency?.reads && !(row.efficiency.reads.repeated <= row.efficiency.reads.observed)) ||
       (row.featureResults !== undefined && !Array.isArray(row.featureResults))) throw new Error("INVALID_GRADE");
+  for (const kind of ["files", "statusPolls", "imageViews"]) {
+    const read = row.efficiency?.reads?.[kind];
+    if (read != null && (!Number.isSafeInteger(read.observed) || !Number.isSafeInteger(read.repeated) ||
+        read.repeated < 0 || read.observed < read.repeated)) throw new Error("INVALID_GRADE");
+  }
   if (seen.has(row.runId)) throw new Error("DUPLICATE_RUN");
   seen.add(row.runId);
   const features = new Map();
@@ -130,7 +136,17 @@ function compareGroup(group) {
   const interactions = verdict(features);
   const repairs = { baseline: summarizeRepairRuns(group.baseline.map(entry => entry.row.repairs)),
     candidate: summarizeRepairRuns(group.candidate.map(entry => entry.row.repairs)) };
+  // Skip a category when its tools were absent. A zero count of file operations
+  // gives no evidence about how often files were reread.
+  const repeats = kind => compareEfficiency(group, row => {
+    const reads = row.efficiency?.reads?.[kind];
+    return reads?.observed > 0 ? reads.repeated : undefined;
+  });
   const efficiency = {
+    firstSlotMs: compareEfficiency(group, row => row.efficiency?.start?.toSlotMs),
+    repeatedFileReads: repeats("files"),
+    repeatedStatusPolls: repeats("statusPolls"),
+    repeatedImagePaths: repeats("imageViews"),
     totalTokens: compareEfficiency(group, row => row.efficiency?.usage?.totalTokens),
     repeatedReads: compareEfficiency(group, row => row.efficiency?.reads?.observed > 0 ? row.efficiency.reads.repeated : undefined),
     executionMs: compareEfficiency(group, row => row.elapsedMs - row.permissionMs),

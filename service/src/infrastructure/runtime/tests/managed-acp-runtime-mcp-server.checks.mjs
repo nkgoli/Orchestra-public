@@ -214,8 +214,12 @@ export async function verifyContract() {
         if (role === "manager") {
           // A mind map's edges are spelled out where the Agent reads them, with an example Orchestra accepts.
           const drawing = tools.find(tool => tool.name === "diagram_write");
-          assert.match(drawing.description, /Every connection, a mind map's branches included, is an edge \{from, to\} between node ids\./u);
-          const diagram = drawing.inputSchema.properties.diagram;
+          assert.match(drawing.description, /every connection is an edge \{from, to\} between node ids\./u);
+          const [diagram, opening] = drawing.inputSchema.properties.diagram.anyOf;
+          assert.deepEqual([...opening.required].sort(), ["branches", "kind", "title"]);
+          assert.equal(opening.properties.kind.const, "mindmap");
+          assert.equal(opening.properties.branches.items.items.maxLength, 80);
+          assert.equal(opening.additionalProperties, false);
           assert.deepEqual([...diagram.required].sort(), ["edges", "kind", "nodes", "title"]);
           assert.match(diagram.properties.edges.description, /nodes have no children or parent fields\. Required; send \[\] when nothing connects\./u);
           assert.match(diagram.properties.edges.description, /In a mind map every node but the topic has exactly one edge, from its parent to it\./u);

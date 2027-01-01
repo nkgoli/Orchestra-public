@@ -17,11 +17,15 @@ export class RepeatedToolGuard {
   #recentReads = new Set();
   #observedReads = 0;
   #repeatedReads = 0;
+  #fileResults = new Map();
+  #imagePaths = new Set();
+  #detail = { observedFileReads: 0, repeatedFileReads: 0, observedStatusPolls: 0, repeatedStatusPolls: 0,
+    observedImageViews: 0, repeatedImagePaths: 0 };
 
   /** Aggregate confirmed identical request/result pairs within this turn.
    * The bounded history stays local and never changes cancellation decisions. */
   get readCounts() {
-    return { observedReads: this.#observedReads, repeatedReads: this.#repeatedReads };
+    return { observedReads: this.#observedReads, repeatedReads: this.#repeatedReads, ...this.#detail };
   }
 
   /** ADR-327: the person sets how many identical reads come before the warning (six by default). */
@@ -57,7 +61,8 @@ export class RepeatedToolGuard {
         if (this.#pending.size >= MAX_PENDING) this.#pending.delete(this.#pending.keys().next().value);
       }
       const prior = this.#pending.get(event.toolCallId);
-      this.#pending.set(event.toolCallId, observation(event, prior));
+      const sample = observation(event, prior);
+      this.#pending.set(event.toolCallId, { ...sample, file: fileObservation(event, prior?.file, sample) });
       return false;
     }
     if (this.#completed.has(event.toolCallId)) return false;
@@ -65,13 +70,37 @@ export class RepeatedToolGuard {
     this.#completed.add(event.toolCallId);
     const pending = this.#pending.get(event.toolCallId);
     this.#pending.delete(event.toolCallId);
-    const { category, tool, input, result, uncertain, poll } = observation(event, pending);
+    const sample = observation(event, pending);
+    const { category, tool, input, result, uncertain, poll } = sample;
     const identity = JSON.stringify([category, tool, input, result]);
     if (READ_CATEGORIES.has(category) && event.status === "completed" && input && result && !uncertain) {
       this.#observedReads++;
-      if (this.#recentReads.delete(identity)) this.#repeatedReads++;
+      const repeated = this.#recentReads.delete(identity);
+      if (repeated) this.#repeatedReads++;
+      if (poll) {
+        this.#detail.observedStatusPolls++;
+        if (repeated) this.#detail.repeatedStatusPolls++;
+      }
       if (this.#recentReads.size >= MAX_PENDING) this.#recentReads.delete(this.#recentReads.values().next().value);
       this.#recentReads.add(identity);
+    }
+    // These measurements never enter the loop guard. A repeated image path may
+    // contain a new render. A shell file read is still an execution for guard purposes.
+    const file = fileObservation(event, pending?.file, sample);
+    if (file?.image && event.status === "completed") {
+      this.#detail.observedImageViews++;
+      if (this.#imagePaths.delete(file.image)) this.#detail.repeatedImagePaths++;
+      if (this.#imagePaths.size >= MAX_PENDING) this.#imagePaths.delete(this.#imagePaths.values().next().value);
+      this.#imagePaths.add(file.image);
+    } else if (file?.request) {
+      const previous = this.#fileResults.get(file.request);
+      this.#fileResults.delete(file.request);
+      if (event.status === "completed" && file.output) {
+        this.#detail.observedFileReads++;
+        if (previous === file.output) this.#detail.repeatedFileReads++;
+        if (this.#fileResults.size >= MAX_PENDING) this.#fileResults.delete(this.#fileResults.keys().next().value);
+        this.#fileResults.set(file.request, file.output);
+      }
     }
     // Never cancel a running tool because the model is polling alongside it.
     if (this.#pending.size || this.#permissionWaits.size) {
@@ -173,4 +202,71 @@ function categoryOf(event) {
 function hasArguments(value) {
   return value !== null && value !== undefined &&
     (typeof value !== "object" || Object.keys(value).length > 0);
+}
+
+/** Recognize one literal file operand, never infer a read from an arbitrary command
+ * containing a filename. This deliberately misses complex pipelines and shell scripts. */
+function literalFileCommand(value) {
+  if (Array.isArray(value) && value.length <= 12 && value.every(item => typeof item === "string" && item.length <= 4096))
+    value = value.join(" ");
+  if (typeof value !== "string" || value.length > 4096 || /[\r\n;$&<>\x60(){}*?]/u.test(value)) return false;
+  const command = value.trim();
+  let body = command.replace(/^(?:[a-z]:[\\/\w.-]*[\\/])?(?:powershell|pwsh)(?:\.exe)?(?:\s+-(?:noprofile|noninteractive|nologo))*\s+-(?:command|c)\s+|^(?:\/bin\/)?(?:sh|bash|zsh)\s+-(?:lc|c)\s+/iu, "");
+  if (body !== command && /^(['"]).*\1$/u.test(body)) body = body.slice(1, -1);
+  const parts = body.split("|");
+  if (parts.length > 2 || (parts.length === 2 && !/^\s*Select-Object(?:\s+-(?:Skip|First|Last)\s+\d+)+\s*$/iu.test(parts[1]))) return false;
+  const read = parts[0].trim();
+  const operand = read.replace(/^Get-Content\s+(?:(?:-Raw|-LiteralPath|-Path|-(?:TotalCount|Tail)\s+\d+)\s+)*/iu, "")
+    .replace(/^(?:cat\s+(?:--\s+)?|(?:head|tail)\s+(?:-n\s+\d+\s+)?|sed\s+-n\s+['"]?\d+(?:,\d+)?p['"]?\s+)/u, "");
+  if (operand === read || operand.startsWith("-")) return false;
+  const quoted = /^(['"]).+\1$/u.test(operand);
+  const path = quoted ? operand.slice(1, -1) : operand;
+  return (quoted || !/\s/u.test(path)) && /^(?:[a-z]:[\\/])?[\w./\\ -]+$/iu.test(path);
+}
+
+/** ACPX can pass a Codex read as an exact location and title with no arguments.
+ * Only a returned text body establishes a comparable file result. Handle the
+ * separate path-only image notification without reading a file from disk. */
+function fileObservation(event, prior, sample) {
+  try {
+    if (sample.uncertain || sample.poll || ["search", "fetch"].includes(sample.category)) return;
+    const input = event.rawInput;
+    const name = event.toolName ?? event.name ?? input?.tool ?? event.title;
+    const path = event.locations?.length === 1 ? event.locations[0]?.path : undefined;
+    let request = prior?.request;
+    if (typeof path === "string" && path && sample.category === "read" && !input && event.title === "Read file '" + path + "'") {
+      request = digest(["location", path]);
+    } else if (hasArguments(input)) {
+      const args = input.arguments ?? input;
+      const file = args.file ?? args.path ?? args.file_path ?? args.filePath;
+      if (sample.category === "read" && typeof file === "string" && file && input.server === undefined &&
+          (name === "view_image" || (path === file && event.title === "View Image " + file)) &&
+          event.content?.some(block => block?.content?.type === "resource_link" && block.content.uri === file)) {
+        return { image: digest(file) };
+      }
+      const command = args.command ?? args.cmd;
+      if (sample.category === "read" && typeof file === "string" && file && command === undefined &&
+          (name === undefined || /^(?:tool\.)?(?:read|read_file)$/iu.test(name))) {
+        request = sample.input;
+      } else if ((input.server === undefined || input.server === "commands") &&
+          (["execute", "shell", "read"].includes(sample.category) || name === "exec_command") && literalFileCommand(command)) {
+        request = digest(["command", input]);
+      } else return;
+    }
+    if (!request) return prior;
+    const raw = event.rawOutput;
+    if ((raw?.exit_code ?? raw?.exitCode ?? 0) !== 0) return { request };
+    const text = typeof raw === "string" ? raw : raw?.formatted_output ?? raw?.stdout ?? raw?.output ?? raw?.text;
+    const hasText = (typeof text === "string" && text.length > 0) || event.content?.some(block => {
+      const part = block?.content ?? block;
+      return part?.type === "text" && typeof part.text === "string" && part.text.length > 0;
+    });
+    // Use the original digest for native reads. Terminal ids on shell startup
+    // are per execution and carry no content, so hash just the result frames.
+    const previous = prior?.request === request ? prior.output : undefined;
+    return { request, output: hasText ? sample.result ?? digest([previous, raw, event.content]) : previous };
+  } catch {
+    // Missing or uncomparable metadata cannot affect tool execution or loop detection.
+    return undefined;
+  }
 }

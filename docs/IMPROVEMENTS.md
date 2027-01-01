@@ -99,6 +99,29 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## Current local measurements
 
+### Startup and repeated file reads
+
+One new serial Codex round used the same four opening briefs, software rendering and project permissions. Each project received one message. All four Managers used the [compact mind map form](../service/src/application/tests/manager-diagram-tools.checks.mjs). Two used [shared HTML](../service/src/application/tests/manager-design-tools.checks.mjs) to describe multiple states. Saved screens and maps remain independently editable.
+
+| Measure | Previous round | New round |
+| --- | ---: | ---: |
+| Verified deliveries | 4/4 | 4/4 |
+| Mean time to first plan save | 13.6 s | 18.8 s |
+| Mean time to first map | 62.3 s | 18.9 s |
+| Mean time to first design | 62.4 s | 63.4 s |
+| Mean time to last design save before the first Task | 62.4 s | 68.3 s |
+| Mean time to first Task and implementation | 88.1 s | 93.0 s |
+| Combined delivery time | 52 min 49 s | 53 min 43 s |
+| Estimated foreground tool waits | 411.8 s | 317.0 s |
+| Reported tokens including cache reads | 16.52 M | 16.84 M |
+| Repeated / observed tool reads | 19/88 | 0/98 |
+
+The map arrived 69.6% sooner. Implementation started 5.5% later and delivery took 1.7% longer. The plan and map arrived together. The walking game needed a second design save to hide collected objects. The pond needed a text contrast correction. A [follow-up reminder](../service/src/infrastructure/runtime/manager-mcp-prompt.ts) asks the Manager to check these details before the first save. The live round predates that reminder.
+
+The [read measurements](../DEVELOPMENT.md#check-one-shot-delivery) separated 7 comparable file reads, 18 status polls and 53 image views in the new round. None repeated. Older reports lack this breakdown, and a new image can overwrite an old path. The change in the historical total cannot establish a reduction in repeated source reads. In a separate 32-file fixture, sharing the [current source observation with the handoff](../service/src/infrastructure/runtime/tests/manager-continuity-context.checks.mjs) reduced file opens from 64 to 32. Median combined preparation took 22.3 ms instead of 43.0 ms over ten alternating samples per path after two warm-ups. All 32 checks matched in both paths.
+
+The automated player passed the quiz and walking game. The pond controls were unsupported and the aquarium result was inconclusive. Independent software-rendered checks of the saved builds passed at desktop and emulated phone widths. The minnows moved, approached and fed. The aquarium fish swam, the turtle stayed visible, and toggling the light changed and restored the brightness. The original grades are unchanged.
+
 ### Manager startup and delivery
 
 One additional serial Codex round used the preceding four briefs, project grants and 40-minute budget. Each isolated project received one opening message and no coaching. The [opening inventory](../service/src/infrastructure/runtime/tests/manager-mcp-runtime.checks.mjs) and [plan receipt](../service/src/application/tests/manager-plan-tools.checks.mjs) let the Manager start from saved facts. A confirmed One shot decision returns to [the submitting turn](../service/src/composition/sidecar/tests/phase-spend.checks.mjs). [Recovery tests](../service/src/composition/sidecar/tests/human-wait-defaults.checks.mjs) cover a missing reply, an unrelated review and a human decision arriving first.

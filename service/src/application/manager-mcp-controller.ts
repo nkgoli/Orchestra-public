@@ -2,11 +2,11 @@
 import type { RegisteredProject, WorkItemState, JsonObject, ProjectJiraItem, ProjectJiraWorkList, ProjectJiraWorkListItem,
   ProjectPlanState, ProjectDiagramKind, AdjustableLimitsPort } from "../domain/index.js";
 import { DEFAULT_ADJUSTABLE_LIMITS } from "../domain/index.js";
-import { PROJECT_DIAGRAM_KINDS, ProjectDiagramError, parseProjectDiagramDocument, parseProjectDiagramName, projectDiagramShapes,
+import { PROJECT_DIAGRAM_KINDS, PROJECT_DIAGRAM_LIMITS, ProjectDiagramError, parseProjectDiagramDocument, parseProjectDiagramName, projectDiagramShapes,
   MAX_MANAGER_QUESTION_CHARS, MAX_MANAGER_QUESTION_CHOICE_CHARS } from "../domain/index.js";
 import type { ProjectDiagramService } from "./project-diagram-service.js";
 import { hasProjectDiagramDocument, projectDiagramOutline, projectDiagramSummary, projectDiagramView } from "./project-diagram-view.js";
-import { ProjectDesignError, ProjectDesignThemeFilterError, parseProjectDesignDocument, parseProjectDesignName, parseProjectDesignThemeFilter,
+import { PROJECT_DESIGN_HTML_LIMITS, PROJECT_DESIGN_LIMITS, ProjectDesignError, ProjectDesignThemeFilterError, parseProjectDesignDocument, parseProjectDesignName, parseProjectDesignThemeFilter,
   projectDesignTemplate, projectDesignTemplateDocument, projectDesignWarnings } from "../domain/index.js";
 import type { ProjectDesignService } from "./project-design-service.js";
 import { hasProjectDesignDocument, projectDesignEditReply, projectDesignOpenSlots, projectDesignOutline, projectDesignReadView, projectDesignRefusal, projectDesignSummary,
@@ -277,6 +277,31 @@ const STAGE_WORK_CODES: Readonly<Record<string, string>> = {
 
 /** ADR-315 diagram rejections keep their stable codes; a missing diagram and a stale revision get their HTTP meaning. */
 const DIAGRAM_CONFLICTS = new Set(["DIAGRAM_REVISION_CONFLICT", "DIAGRAM_IDEMPOTENCY_CONFLICT", "DIAGRAM_LIMIT_REACHED"]);
+
+/** Expand only the first revision of a shallow mind map. Keep labels under
+ * Manager control and validate the resulting graph exactly like a manual write.
+ * Later edits must retain explicit ids so existing Task references stay valid. */
+function managerDiagram(value: unknown, revision: number) {
+  if (!value || typeof value !== "object" || !("branches" in value)) return parseProjectDiagramDocument(value);
+  const { branches, ...input } = value;
+  if (revision !== 0 || !("kind" in input) || input.kind !== "mindmap" || !("title" in input) ||
+      "nodes" in input || "edges" in input || !Array.isArray(branches) || !branches.length) {
+    throw new ProjectDiagramError("DIAGRAM_INVALID");
+  }
+  const nodes: { id: string; label: unknown }[] = [{ id: "topic", label: input.title }];
+  const edges: { from: string; to: string }[] = [];
+  for (const row of branches) {
+    if (!Array.isArray(row) || !row.length) throw new ProjectDiagramError("DIAGRAM_NODES_INVALID");
+    if (nodes.length + row.length > PROJECT_DIAGRAM_LIMITS.nodes) throw new ProjectDiagramError("DIAGRAM_NODE_LIMIT");
+    const parent = "n" + nodes.length;
+    for (const [index, label] of row.entries()) {
+      const id = "n" + nodes.length;
+      nodes.push({ id, label });
+      edges.push({ from: index === 0 ? "topic" : parent, to: id });
+    }
+  }
+  return parseProjectDiagramDocument({ ...input, nodes, edges });
+}
 
 /** ADR-315: where the human sees each kind of diagram. ADR-405: a mind map is the flow's first step; the others are Plan mode's tabs. */
 const DIAGRAM_PLACES: Record<ProjectDiagramKind, string> = { flowchart: "in Plan mode, on the Flowchart tab", mindmap: "in the Mind map step",
@@ -700,7 +725,7 @@ export class ManagerMcpController {
         const result = await diagrams.remove({ name, expectedRevision: expectedRevision as number, idempotencyKey: sourceId }, diagramAuthority);
         return { status: "recorded", removed: `Diagrams/${name}`, revision: result.state.version };
       }
-      const document = parseProjectDiagramDocument(args.diagram);
+      const document = managerDiagram(args.diagram, expectedRevision as number);
       const result = await diagrams.save({ name, expectedRevision: expectedRevision as number, document, idempotencyKey: sourceId }, diagramAuthority);
       return { status: "recorded", diagram: projectDiagramSummary({ ...result.state, document }), cite: `Diagrams/${name}`,
         attention: `Tell the human that Diagrams/${name} is ${DIAGRAM_PLACES[document.kind]}. ` +
@@ -832,7 +857,7 @@ export class ManagerMcpController {
       const result = command === "design_screen_write"
         ? await designs.saveScreen({ name, baseRevision: revisionArgument as number, ...(args.screen === undefined ? {} : { screen: args.screen }),
           ...(args.css === undefined ? {} : { css: args.css }), idempotencyKey: sourceId }, designAuthority)
-        : await designs.save({ name, expectedRevision: revisionArgument as number, document: parseProjectDesignDocument(args.design), idempotencyKey: sourceId }, designAuthority);
+        : await designs.save({ name, expectedRevision: revisionArgument as number, document: parseManagerDesign(args.design, args.sharedHtml), idempotencyKey: sourceId }, designAuthority);
       if (!hasProjectDesignDocument(result.state)) throw new ProjectDesignError("DESIGN_NOT_FOUND");
       // ADR-389/ADR-490: links to screens not designed yet and words that will not read, reported and kept.
       const warnings = projectDesignWarnings(result.state.document);
@@ -1664,6 +1689,41 @@ function managerQuestionChoices(value: unknown): readonly string[] | undefined {
   });
   if (new Set(choices.map((choice) => choice.toLowerCase())).size !== choices.length) throw invalid();
   return choices;
+}
+
+/** The Manager may send the same scene once across HTML states. Expand only
+ * literal slots, before the ordinary markup, link and canonical size checks. */
+function parseManagerDesign(input: unknown, sharedHtml: unknown) {
+  if (sharedHtml === undefined) return parseProjectDesignDocument(input);
+  const marker = "{{shared}}";
+  const design = managerToolObject(input);
+  if (typeof sharedHtml !== "string" || !sharedHtml.trim() || sharedHtml.length > PROJECT_DESIGN_HTML_LIMITS.html ||
+      sharedHtml.includes(marker) || design.format !== "html" || !Array.isArray(design.screens) || design.screens.length > PROJECT_DESIGN_LIMITS.screens) {
+    throw new ProjectDesignError("DESIGN_HTML_INVALID", "sharedHtml requires an HTML design and nonempty markup up to 96 KiB without {{shared}}.");
+  }
+  const encoder = new TextEncoder();
+  const extra = encoder.encode(JSON.stringify(sharedHtml)).length - 2 - marker.length;
+  let bytes = encoder.encode(JSON.stringify(design)).length;
+  let uses = 0;
+  const screens = design.screens.map(value => {
+    const screen = managerToolObject(value);
+    const html = screen.html;
+    if (typeof html !== "string" || !html.includes(marker)) return screen;
+    if (html.indexOf(marker) !== html.lastIndexOf(marker)) {
+      throw new ProjectDesignError("DESIGN_HTML_INVALID", "Use {{shared}} at most once per screen.");
+    }
+    if (html.length + sharedHtml.length - marker.length > PROJECT_DESIGN_HTML_LIMITS.html) {
+      throw new ProjectDesignError("DESIGN_HTML_INVALID", "The expanded screen exceeds 96 KiB of markup.");
+    }
+    bytes += extra;
+    if (bytes > PROJECT_DESIGN_HTML_LIMITS.bytes) {
+      throw new ProjectDesignError("DESIGN_TOO_LARGE", "The expanded design exceeds 512 KiB. Move some screens to another design.");
+    }
+    uses++;
+    return { ...screen, html: html.replace(marker, () => sharedHtml) };
+  });
+  if (uses < 2) throw new ProjectDesignError("DESIGN_HTML_INVALID", "Use {{shared}} in at least two screens or omit sharedHtml.");
+  return parseProjectDesignDocument({ ...design, screens });
 }
 
 /** ADR-359: while one phase waits for the human, the other active phases outside review keep taking work. */

@@ -56,6 +56,32 @@ function fixture() {
 export async function verifyContract() {
   const fixtures = new FakeProjectDiagramFactory();
 
+  await assertContractCase("A compact opening map saves the same editable graph and checks as an explicit mind map", async () => {
+    const f = fixture();
+    const diagram = { kind: "mindmap", title: "Library", summary: "Borrow locally",
+      branches: [["Members", "Residents"], ["Loans", "Borrow", "Return"], ["Offline"]] };
+    const args = { name: "ideas", expectedRevision: 0, diagram };
+    const result = await f.call("diagram_write", args, "request-open");
+    assert.equal(result.status, "recorded");
+    assert.deepEqual(await f.call("diagram_write", args, "request-open"), result);
+    const { diagram: saved } = await f.call("diagram_read", { name: "ideas" });
+    assert.equal(saved.summary, diagram.summary);
+    assert.equal(saved.branches, undefined);
+    assert.deepEqual(saved.nodes.map(n => n.label), [diagram.title, ...diagram.branches.flat()]);
+    assert.deepEqual(saved.edges.map(e => [e.from, e.to]), [
+      ["topic", "n1"], ["n1", "n2"], ["topic", "n3"], ["n3", "n4"], ["n3", "n5"], ["topic", "n6"],
+    ]);
+    assert.ok(JSON.stringify(diagram).length < JSON.stringify({ ...diagram, branches: undefined,
+      nodes: saved.nodes, edges: saved.edges }).length / 2);
+    assert.equal((await f.call("diagram_write", { ...args, expectedRevision: 1 })).code, "DIAGRAM_INVALID");
+    for (const [bad, code] of [[{ branches: [[]] }, "DIAGRAM_NODES_INVALID"], [{ branches: [[" "]] }, "DIAGRAM_LABEL_INVALID"],
+      [{ kind: "flowchart" }, "DIAGRAM_INVALID"], [{ nodes: [] }, "DIAGRAM_INVALID"], [{ edges: [] }, "DIAGRAM_INVALID"],
+      [{ branches: [Array(79).fill("Idea"), ["Extra"]] }, "DIAGRAM_NODE_LIMIT"]]) {
+      assert.equal((await f.call("diagram_write", { ...args, name: "invalid", diagram: { ...diagram, ...bad } })).code, code);
+    }
+    assert.equal((await f.call("diagram_list", {})).diagrams.length, 1);
+  });
+
   await assertContractCase("UI-172/FR-TOOL-001: the Agent draws a flowchart, reads it back and changes it at its current revision", async () => {
     const f = fixture();
     const empty = await f.call("diagram_list", {});

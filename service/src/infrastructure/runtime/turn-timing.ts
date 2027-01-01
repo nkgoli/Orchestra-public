@@ -6,6 +6,13 @@ import type { OperationalDiagnosticEvent } from "../../ports/index.js";
 const durations = ["outputMs", "reasoningMs", "toolWaitMs", "permissionWaitMs", "quietMs"];
 const required = [...durations, "durationMs", "outputEvents", "reasoningEvents", "tools", "permissions"];
 const fields = new Set([...required, "firstOutputMs", "firstToolMs", "providerWaitMs", "firstActivityMs", "observedReads", "repeatedReads"]);
+const readDetails = [
+  ["observedFileReads", "repeatedFileReads"],
+  ["observedStatusPolls", "repeatedStatusPolls"],
+  ["observedImageViews", "repeatedImagePaths"],
+] as const;
+const readDetailFields = new Set<string>(readDetails.flat());
+type ReadCounts = { observedReads: number; repeatedReads: number } & Partial<Record<typeof readDetails[number][number], number>>;
 
 const activityFields = ["toolOpenMs", "foregroundMs", "backgroundMs", "unresolvedMs", "parallelMs",
   "unfinished", "oldestOpenMs", "peakTools", "backgroundCalls", "trackedCalls"] as const;
@@ -61,7 +68,7 @@ function readToolActivity(value: unknown, turn: Record<string, number>): ToolAct
 export type TurnTimingCallback = (timing: {
   toolActivity?: ToolActivity;
   durationMs: number;
-  readCounts?: { observedReads: number; repeatedReads: number };
+  readCounts?: ReadCounts;
   counters: Readonly<Record<string, number>>;
   reasonCode?: string;
   outcome: "succeeded" | "failed" | "cancelled";
@@ -75,7 +82,7 @@ export function observeTurnTiming(value: unknown, payload: Record<string, unknow
         !value || typeof value !== "object" || Array.isArray(value)) return;
     const numbers: Record<string, number> = {};
     for (const [key, count] of Object.entries(value)) {
-      if (key === "toolActivity") continue;
+      if (key === "toolActivity" || readDetailFields.has(key)) continue;
       if (!fields.has(key) || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return;
       numbers[key] = count;
     }
@@ -93,8 +100,21 @@ export function observeTurnTiming(value: unknown, payload: Record<string, unknow
     // Inconsistent optional detail never invalidates the original turn or read counters.
     const toolActivity = readToolActivity((value as Record<string, unknown>)["toolActivity"], numbers);
     const { observedReads, repeatedReads } = numbers;
-    const readCounts = observedReads !== undefined && repeatedReads !== undefined && observedReads >= repeatedReads
+    const readCounts: ReadCounts | undefined = observedReads !== undefined && repeatedReads !== undefined && observedReads >= repeatedReads
       ? { observedReads, repeatedReads } : undefined;
+    // File and image measurements can include shell and adapter operations outside
+    // the historical read categories. Only status polls are a subset of those reads.
+    if (readCounts) {
+      const detail = value as Record<string, unknown>;
+      for (const [total, repeats] of readDetails) {
+        const n = detail[total], r = detail[repeats];
+        if (!Object.hasOwn(detail, total) || !Object.hasOwn(detail, repeats) ||
+            typeof n !== "number" || typeof r !== "number" || !Number.isSafeInteger(n) || !Number.isSafeInteger(r) ||
+            n < r || r < 0 || (total === "observedStatusPolls" && (n > readCounts.observedReads || r > readCounts.repeatedReads))) continue;
+        readCounts[total] = n;
+        readCounts[repeats] = r;
+      }
+    }
     delete numbers["observedReads"];
     delete numbers["repeatedReads"];
     delete numbers["durationMs"];

@@ -305,6 +305,53 @@ export async function verifyContract() {
     assert.match(MANAGER_DESIGN_GUIDANCE, /its tokens the project's theme variables, built from its token file \(design_read with tokens: true\) with Style Dictionary/u);
   });
 
+  await assertContractCase("UI-175/FR-TOOL-001: shared scene markup expands once into independently editable, validated HTML screens", async () => {
+    const f = fixture();
+    const tools = new Map();
+    registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    const schema = tools.get("design_write").inputSchema.sharedHtml;
+    assert.equal(schema.safeParse(undefined).success, true);
+    assert.equal(schema.safeParse("x".repeat(98_305)).success, false);
+    const sharedHtml = "<p>Same scene, $$ price</p>";
+    const screens = [
+      { id: "day", title: "Day", html: '<main>{{shared}}<a href="screen:night">Dim</a></main>' },
+      { id: "night", title: "Night", html: '<main class="night">{{shared}}</main>' },
+      { id: "map", title: "Map", html: "<p>Map</p>" },
+    ];
+    const design = { format: "html", title: "Tank", screens, css: ".night { color: #fff; }" };
+    const args = { name: "tank", expectedRevision: 0, design, sharedHtml: schema.parse(sharedHtml) };
+    const saved = await f.call("design_write", args, "save-states");
+    assert.equal(saved.status, "recorded");
+    assert.deepEqual(await f.call("design_write", args, "save-states"), saved);
+    const read = async () => (await f.call("design_read", { name: args.name })).design;
+    const full = await read();
+    assert.equal(full.revision, 1);
+    assert.equal(full.sharedHtml, undefined);
+    assert.deepEqual(full.screens.map(screen => screen.html), [
+      '<main><p>Same scene, $$ price</p><a href="screen:night">Dim</a></main>',
+      '<main class="night"><p>Same scene, $$ price</p></main>', "<p>Map</p>",
+    ]);
+    const write = changes => f.call("design_write", { ...args, expectedRevision: 1, ...changes });
+    for (const invalid of [
+      { sharedHtml: "  " }, { sharedHtml: "<p>{{shared}}</p>" }, { sharedHtml: "<script>bad()</script>" },
+      { sharedHtml: "x".repeat(98_304) }, { design: fixtures.gameScreens() },
+      { design: { ...design, screens: [screens[0], screens[2]] } },
+      { design: { ...design, screens: [screens[0], { ...screens[1], html: "{{shared}}{{shared}}" }] } },
+    ]) {
+      const denied = await write(invalid);
+      assert.deepEqual([denied.status, denied.code], ["rejected", "DESIGN_HTML_INVALID"]);
+    }
+    // Every screen fits separately, but the expanded UTF-8 document is larger than 512 KiB.
+    const oversized = await write({ sharedHtml: "\u2600".repeat(60_000),
+      design: { ...design, screens: screens.map(s => ({ ...s, html: "<main>{{shared}}</main>" })) } });
+    assert.equal(oversized.code, "DESIGN_TOO_LARGE");
+    assert.deepEqual(await read(), full);
+    const edit = await f.call("design_screen_write", { name: args.name, baseRevision: 1,
+      screen: { ...screens[1], html: "<p>New night</p>" } });
+    assert.equal(edit.design.revision, 2);
+    assert.deepEqual((await read()).screens.map(s => s.html), [full.screens[0].html, "<p>New night</p>", "<p>Map</p>"]);
+  });
+
   await assertContractCase("ADR-404/UI-175/FR-TOOL-001: the Agent writes an HTML design, reads a screen's markup with the stylesheet, and writes the stylesheet against its read", async () => {
     const f = fixture();
     const written = await f.call("design_write", { name: "bakery", expectedRevision: 0, design: fixtures.htmlBakery() });

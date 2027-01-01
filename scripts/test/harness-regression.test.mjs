@@ -210,6 +210,23 @@ test("token and identical read savings require complete verified cohorts, and li
   assert.equal(compare().efficiency.repeatedReads.savingsPercent, null);
 });
 
+test("compare first slot and confirmed rereads separately from image paths and missing measurements", async () => {
+  const measured = (rows, toSlotMs, repeated) => rows.map(row => ({ ...row, efficiency: {
+    start: { toSlotMs }, reads: { observed: 8, repeated: 4, files: { observed: 5, repeated },
+      statusPolls: { observed: 0, repeated: 0 }, imageViews: { observed: 6, repeated: 3 } },
+  } }));
+  const before = measured(baseline, 40_000, 2), after = measured(await candidates(), 30_000, 1);
+  const compare = () => compareHarnessRuns(before, after).comparisons[0].efficiency;
+  assert.equal(compare().firstSlotMs.savingsPercent, 25);
+  assert.equal(compare().repeatedFileReads.savingsPercent, 50);
+  assert.equal(compare().repeatedStatusPolls.savingsPercent, null);
+  assert.equal(compare().repeatedImagePaths.savingsPercent, 0);
+  delete before[0].efficiency.reads.files;
+  assert.equal(compare().repeatedFileReads.savingsPercent, null);
+  after[1].efficiency.reads.files.repeated = 6;
+  assert.throws(compare, /INVALID_GRADE/u);
+});
+
 test("a delayed implementation or hidden background slowdown fails even when total elapsed looks flat", async () => {
   const timed = (rows, ms, backgroundMs) => rows.map(row => ({ ...row, turns: 2,
     efficiency: { start: { toImplementationMs: ms } },

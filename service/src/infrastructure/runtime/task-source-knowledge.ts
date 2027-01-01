@@ -65,7 +65,7 @@ function relevance(task: ManagedWorkTaskContext) {
     const score = (path: string) => scores.get(path)! + (adjacent.has(path) ? 4 : 0) + (related.has(path) ? 4 : 0);
     return [...scores.keys()].sort((a, b) => score(b) - score(a) || a.localeCompare(b, "en"));
   }
-  return { rank, matches };
+  return { rank, matches, related };
 }
 
 /** Resolve only unambiguous names in this checkout. The brief also requires a verified destination. */
@@ -176,7 +176,8 @@ function brief(fresh: ReadonlyMap<string, Module>, eligibleFiles: number, query:
  * Never emit a prior observation, even on timeout or a storage failure. */
 export async function observeSourceKnowledge(task: ManagedWorkTaskContext, root: string, paths: readonly string[],
   managedOutputRoot?: string, limits: AdjustableLimitsPort = DEFAULT_ADJUSTABLE_LIMITS,
-  inventory?: ProjectSourceInventory, current: () => boolean = () => true): Promise<SourceKnowledge | undefined> {
+  inventory?: ProjectSourceInventory, current: () => boolean = () => true,
+  onRelatedSource?: (path: string, digest: string, sizeBytes: number) => void): Promise<SourceKnowledge | undefined> {
   const maxRows = limits.value("memoryBriefRecords");
   const perFile = limits.value("repositoryCandidates");
   const allowed = new Set<string>();
@@ -204,8 +205,15 @@ export async function observeSourceKnowledge(task: ManagedWorkTaskContext, root:
     if (!bytes?.length) continue;
     remaining -= bytes.length;
     if (bytes.includes(0)) continue;
-    try { fresh.set(path, describe(path, bytes, allowed, perFile)); }
+    let item: Module;
+    try { item = describe(path, bytes, allowed, perFile); }
     catch { continue; }
+    fresh.set(path, item);
+    // Only this scan's successfully verified source files can inform a handoff.
+    // Output may be a separately authorized mount, even in the same checkout.
+    if (!signal.aborted && query.related.has(path) && !/^output\//iu.test(path)) {
+      onRelatedSource?.(path, item.digest, bytes.length);
+    }
   }
   // Old, unvisited rows can guide a later read but are never used as evidence.
   // Every visited row is replaced or removed, including unreadable and binary files.

@@ -232,6 +232,10 @@ export async function verifyContract() {
       assert.match(standalone, /ONE implementation Task.*projectOutput after planning.*inspected exports.*playtest/u);
       assert.match(standalone, /planning\.doneWhen.*unless state changed.*confirmed advancement/u);
       assert.match(standalone, /custom look omit theme/u);
+      assert.match(standalone, /Before the first save.*4\.5:1.*background and surface.*disappears in each state/u);
+      assert.match(standalone, /Cite screen ids instead of copying markup/u);
+      assert.match(standalone, /diagram_write at expectedRevision 0.*branches.*people, features and constraints/u);
+      assert.match(standalone, /sharedHtml.*\{\{shared\}\}.*shared CSS/u);
       for (const info of [{}, { sourceAtSetup: "empty" }, { sourceAtSetup: "empty", inputCount: 1 },
         { sourceAtSetup: "git", inputCount: 0 }, { sourceAtSetup: "files", inputCount: 0 },
         { sourceAtSetup: "empty", inputCount: 0, truncated: true }]) {

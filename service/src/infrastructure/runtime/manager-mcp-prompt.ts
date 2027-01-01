@@ -156,10 +156,11 @@ function openingWork(current: Record<string, unknown>): string {
   const newWorkspace = inventory && typeof inventory === "object" && "sourceAtSetup" in inventory &&
     inventory.sourceAtSetup === "empty" && "inputCount" in inventory && inventory.inputCount === 0;
   return (complete
-    ? "For a small single flow, save its finished design directly with design_write. Share CSS across states. For a custom look omit theme. Keep the build, tests and handoff in one Task. "
+    ? "For a small single flow, save its finished design directly with design_write. Draw the key view once. For repeated markup use top-level sharedHtml with {{shared}} in two or more screens and shared CSS for variations. " +
+      "Before the first save, check text contrast (4.5:1 on both background and surface) and verify what changes or disappears in each state. For a custom look omit theme. Keep the build, tests and handoff in one Task. "
     : "Honor assigned roles. A designated Designer owns the design. Check omitted roles before assigning work. ") +
     (complete && newWorkspace
-      ? "For one small self-contained private build needing no repository changes, prior assets or separate review, make the asset and app ONE implementation Task with artifactPolicy projectOutput after planning. New embedded models belong in that same build. The owner can overlap independent runtime and model work, then integrate the inspected exports and playtest the actual bundle. "
+      ? "For one small private build needing no repository edits, prior assets or separate review, make the asset and app ONE implementation Task with artifactPolicy projectOutput after planning. State each requirement once per artifact. Cite screen ids instead of copying markup. The owner can overlap runtime and model work, integrate the inspected exports and playtest the bundle. "
       : "") +
     "Only for independent design deliverables, start the longest authorized work on active phase-0 while preparing the map and remaining designs. " +
     "For example, when separate local models are required and their look is clear, delegate projectOutput asset design alongside screen design. " +
@@ -179,7 +180,7 @@ function oneShotGuidance(current: Record<string, unknown>): string[] {
   if (!plan || typeof plan !== "object" || !("accepted" in plan) || plan.accepted !== true) {
     if (current.initialInventory && !plan) {
       instructions.push("Use initialInventory for saved work, workspace origin and inputs. sourceAtSetup is historical, not current HEAD. Read only missing facts that affect this assignment. delegate_work resolves the live base. "
-        + "Apply the following planning steps only to new builds. For a clear standalone brief start with plan_edit, not a repository or catalog read. Save independent map and design in parallel where possible. "
+        + "Apply the following planning steps only to new builds. For a clear standalone brief start with plan_edit, not a repository or catalog read. Send independent planning calls together where possible. For a new shallow mind map use diagram_write at expectedRevision 0 with diagram {kind:'mindmap',title,branches:[[branch,leaf,...],...]}. Cover the people, features and constraints. "
         + "Use one plan_edit batch at expectedVersion 0. For a small single outcome use setGoal and addStage with id, title (32 characters) and doneWhen (array of up to 8 strings, 80 characters each). A planned addTask uses stageId, id, title and a single doneWhen string. After the plan exists, " + openingWork(current));
     } else {
       instructions.push("For a new product, check for existing work first.");

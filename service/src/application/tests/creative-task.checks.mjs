@@ -60,6 +60,7 @@ export async function verifyContract() {
       { component: "3d-creation", provider: "builtin", connectionId: "bundled:3d-creation" }]);
     const prompt = taskTools => taskEngineeringGuidance({ ...task, taskTools, engineering: { enabled: false } }).join("\n");
     assert.match(prompt(first), /TASK TOOLS.*mcp_tools.*mcp_call/u);
+    assert.match(prompt(first), /distinct filename.*unchanged captures.*Recheck changed files and uncertain results/u);
     assert.match(prompt(first), /scene_preview/u);
     settings.componentProviders = { "3d-creation": "custom" };
     assert.deepEqual((await guide()).at(-1), { component: "3d-creation", provider: "unavailable" });

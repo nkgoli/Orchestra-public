@@ -4,6 +4,7 @@ import { limitAmount, ownedPathsOverlap, type AdjustableLimitsPort, type JsonObj
 import type { LinkedTaskHandoffItem, ManagedWorkTaskContext, ManagerProjectContinuityContext, TaskPredecessorRelation } from "../../ports/index.js";
 import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
 import { captureSelectedWorkspaceEvidence } from "./workspace-snapshot-evidence.js";
+import { observeSourceKnowledge } from "./task-source-knowledge.js";
 
 type Handoff = NonNullable<ManagerProjectContinuityContext["linkedTaskHandoff"]>;
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -402,9 +403,36 @@ function isRecord(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type SourceRead = { digest: string; sizeBytes: number };
+
+/** Pair one local source scan with one handoff in the same preparation. Keep
+ * verified facts private to this checkout, never in the prompt or inventory.
+ * A skipped, failed or superseded scan falls back to independent observations. */
+export function taskFileObservations(root: string, input: Handoff) {
+  let fresh: { reads: ReadonlyMap<string, SourceRead>; current: () => boolean } | undefined;
+  const sourceKnowledge: typeof observeSourceKnowledge = async (task, checkout, paths, output, limits, inventory, current) => {
+    fresh = undefined;
+    const verified = new Map<string, SourceRead>();
+    const knowledge = await observeSourceKnowledge(task, checkout, paths, output, limits, inventory, current,
+      (path, digest, sizeBytes) => verified.set(path, { digest, sizeBytes }));
+    if (checkout === root && current?.() !== false) fresh = { reads: verified, current: current ?? (() => true) };
+    return knowledge;
+  };
+  const handoff = () => {
+    const reads = fresh?.current() ? fresh.reads : undefined;
+    fresh = undefined;
+    return refreshInputs(input, root, reads);
+  };
+  return { sourceKnowledge, handoff };
+}
+
 /** Reobserve only expressly declared inputs, once per path, in this turn's prepared checkout.
  * Never walk the workspace or carry a previous turn's positive observation through a read failure. */
 export async function observeHandoffInputs(handoff: Handoff, root: string): Promise<Handoff> {
+  return refreshInputs(handoff, root);
+}
+
+async function refreshInputs(handoff: Handoff, root: string, reads?: ReadonlyMap<string, SourceRead>): Promise<Handoff> {
   if (!handoff.items.some(item => Array.isArray(item.sourceInputs) || Array.isArray(item.reportedChecks) &&
       item.reportedChecks.some(check => isRecord(check) && isRecord(check.fileInputs)))) return handoff;
   const result = structuredClone(handoff);
@@ -417,9 +445,17 @@ export async function observeHandoffInputs(handoff: Handoff, root: string): Prom
     if (!seen.has(path)) {
       if (seen.size >= 64 || budget.signal.aborted || path.split(/[\\/]/u).some(part =>
         part.startsWith(".") || /^(?:node_modules|__pycache__|venv)$/iu.test(part))) return "unconfirmed";
-      // Missing, linked, unstable or oversized inputs cannot establish a match.
-      const snapshot = await captureSelectedWorkspaceEvidence(root, [path], undefined, budget).catch(() => undefined);
-      seen.set(path, snapshot?.files[0]?.digest);
+      const source = reads?.get(path);
+      if (source) {
+        // Reuse the verified digest, never the scan's independent byte allowance.
+        const fits = source.sizeBytes <= budget.remainingBytes;
+        if (fits) budget.remainingBytes -= source.sizeBytes;
+        seen.set(path, fits ? source.digest : undefined);
+      } else {
+        // Missing, linked, unstable or oversized inputs cannot establish a match.
+        const snapshot = await captureSelectedWorkspaceEvidence(root, [path], undefined, budget).catch(() => undefined);
+        seen.set(path, snapshot?.files[0]?.digest);
+      }
     }
     const digest = seen.get(path);
     return !digest ? "unconfirmed" : digest === file.digest ? "matched" : "changed";

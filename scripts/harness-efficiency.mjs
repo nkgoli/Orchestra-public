@@ -65,12 +65,22 @@ export function measureEfficiency(records, start, usage, receipts = []) {
   const build = after.find(row => row.code === "TASK_ACTIVATION_SLOT_ACQUIRED" && implementations.has(row.workItemId));
   const first = slot ? after.slice(0, after.indexOf(slot)) : after;
   const commands = first.filter(r => r.code === "MANAGER_MCP_CALL_COMPLETED" || r.code === "MANAGER_MCP_CALL_REJECTED");
+  const designSaves = commands.filter(r => r.code === "MANAGER_MCP_CALL_COMPLETED" &&
+    ["design_write", "design_from_template", "design_screen_write", "design_screen_edit"].includes(r.stage));
   const queued = slot?.counters?.queuedToSlotMs;
   const untilSlot = slot && Date.parse(slot.observedAt) - start;
   const reads = after.filter(r => r.code === "ACP_READ_COUNTS" && count(r.counters?.observedReads) &&
     count(r.counters.repeatedReads) && r.counters.repeatedReads <= r.counters.observedReads);
   const total = field => reads.reduce((sum, row) => sum + row.counters[field], 0);
   const observed = total("observedReads"), repeated = total("repeatedReads");
+  // Old and mixed traces cannot establish a zero. File reads may also arrive
+  // through shell execution, so these series do not partition the legacy total.
+  const readDetail = (n, r) => {
+    if (!reads.every(({ counters: c }) => count(c[n]) && count(c[r]) && c[n] >= c[r] &&
+      (n !== "observedStatusPolls" || (c[n] <= c.observedReads && c[r] <= c.repeatedReads)))) return null;
+    const observed = total(n), repeated = total(r);
+    return { observed, repeated, rate: observed ? repeated / observed : null };
+  };
   // Count a completed MCP request only at the transport. The proxy, host and
   // tool stream may all observe the same call. Concurrent durations overlap.
   const calls = after.filter(r => r.code === "MCP_REQUEST_FINISHED" && r.stage === "tools_call" && count(r.durationMs));
@@ -80,6 +90,10 @@ export function measureEfficiency(records, start, usage, receipts = []) {
     start: { toSlotMs: untilSlot ?? null, toImplementationMs: build ? Date.parse(build.observedAt) - start : null,
       queueMs: count(queued) ? queued : null,
       beforeQueueMs: count(queued) && queued <= untilSlot ? untilSlot - queued : null,
+      // A second save can be an intentional correction. Preserve the time of the
+      // first design above and expose just the work before the first Task here.
+      designSaves: designSaves.length,
+      lastDesignMs: designSaves.length ? Date.parse(designSaves.at(-1).observedAt) - start : null,
       managerCalls: commands.length, planRejections: commands.filter(r => r.stage === "plan_edit" && r.code === "MANAGER_MCP_CALL_REJECTED").length,
       // The gateway can reject a malformed field before Manager dispatch. Keep these separate from admitted calls.
       planArgumentRejections: first.filter(r => r.code === "AGENT_TOOL_CALL_FAILED" &&
@@ -88,7 +102,11 @@ export function measureEfficiency(records, start, usage, receipts = []) {
     mcp: calls.length ? { calls: calls.length, totalMs: calls.reduce((s, r) => s + r.durationMs, 0),
       slowCalls: calls.filter(r => r.durationMs >= 10_000).length,
       longestMs: calls.reduce((s, r) => Math.max(s, r.durationMs), 0) } : null,
-    reads: reads.length ? { turns: reads.length, observed, repeated, rate: observed ? repeated / observed : null } : null,
+    reads: reads.length ? { turns: reads.length, observed, repeated, rate: observed ? repeated / observed : null,
+      files: readDetail("observedFileReads", "repeatedFileReads"),
+      statusPolls: readDetail("observedStatusPolls", "repeatedStatusPolls"),
+      imageViews: readDetail("observedImageViews", "repeatedImagePaths"),
+    } : null,
     usage: usage?.requestCount > 0 && tokenKeys.every(key => count(usage[key])) && usage.totalTokens > 0
       ? Object.fromEntries(tokenKeys.map(key => [key, usage[key]])) : null,
   };

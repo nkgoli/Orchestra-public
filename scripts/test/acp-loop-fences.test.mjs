@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { acceptedTerminalReceipt, terminalRequestIdentity } from "../../integrations/acp/runtime-host/terminal-receipt.js";
 import { RepeatedToolGuard, MAX_REPEATED_READS } from "../../integrations/acp/runtime-host/repeated-tool-guard.js";
+import { TurnTiming } from "../../integrations/acp/runtime-host/turn-timing.js";
 import { ProviderConsumptionGuard, MAX_EXECUTION_PROVIDER_REQUESTS } from "../../integrations/acp/runtime-host/provider-consumption-guard.js";
 import { normalizedFailureCode, turnFailureRetryable } from "../../integrations/acp/runtime-host/turn-result.js";
 
@@ -228,5 +229,69 @@ test("read metrics count only matching completed input/output pairs and keep all
   run("3", "a", "before");
   run("4", "a", "changed");
   run("5", "a", undefined);
-  assert.deepEqual(guard.readCounts, { observedReads: 4, repeatedReads: 1 });
+  assert.deepEqual(guard.readCounts, { observedReads: 4, repeatedReads: 1,
+    observedFileReads: 4, repeatedFileReads: 1, observedStatusPolls: 0, repeatedStatusPolls: 0,
+    observedImageViews: 0, repeatedImagePaths: 0 });
+});
+
+test("Codex file locations and literal shell reads have separate metrics and never change the loop decision", () => {
+  const guard = new RepeatedToolGuard(2);
+  const timing = new TurnTiming(() => 0);
+  let calls = 0;
+  const read = (start, output, status = "completed") => {
+    const id = String(++calls);
+    for (const frame of [{ status: "in_progress", ...start }, { status, title: "tool call", rawOutput: output }]) {
+      assert.equal(guard.observe({ type: "tool_call", toolCallId: id, ...frame }), false);
+      timing.observe({ type: "tool_call", toolCallId: id, status: frame.status, ...guard.readCounts }, true);
+    }
+  };
+  const native = { kind: "read", title: "Read file 'private.ts'", locations: [{ path: "private.ts" }] };
+  const response = formatted_output => ({ formatted_output, exit_code: 0 });
+  read(native, response("old"));
+  read(native, response("new"));
+  read(native, response("old"));
+  read(native, response("old"));
+  read(native, response("old"), "failed");
+  read(native, response("old"));
+  read(native, undefined);
+  read({ ...native, locations: [{ path: "other" }] }, response("old"));
+  const shell = command => ({ kind: "execute", rawInput: { command, cwd: "private" },
+    content: [{ type: "terminal", terminalId: String(calls) }] });
+  const commands = ['powershell.exe -NoProfile -Command "Get-Content -Raw -LiteralPath private.ts"',
+    "Get-Content src/private.ts | Select-Object -Skip 1 -First 4", ["/bin/bash", "-lc", "cat private.ts"]];
+  for (const cmd of commands) {
+    read(shell(cmd), response("text"));
+    read(shell(cmd), response("text"));
+  }
+  for (const cmd of ["npm test", "Write-Output 'cat private.ts'", "Get-Content file | Set-Content x", "cat one; cat two",
+    "cat path >> other", "cat $(whoami)", "Get-Content env:SECRET", "rg private.ts", "Get-Content *.ts"]) read(shell(cmd), response("text"));
+  read(shell("cat private.ts"), { formatted_output: "failed", exit_code: 1 });
+  read(shell("cat private.ts"), { exit_code: 0 });
+  const expected = { observedReads: 0, repeatedReads: 0, observedFileReads: 11, repeatedFileReads: 4,
+    observedStatusPolls: 0, repeatedStatusPolls: 0, observedImageViews: 0, repeatedImagePaths: 0 };
+  assert.deepEqual(guard.readCounts, expected);
+  const measurements = timing.finish();
+  for (const key of Object.keys(expected)) assert.equal(measurements[key], expected[key]);
+  assert.doesNotMatch(JSON.stringify(measurements), /private|SECRET|\bold\b|[0-9a-f]{64}/u);
+});
+
+test("path-only image notices and status polls retain legacy totals without proving identical file content", () => {
+  const guard = new RepeatedToolGuard();
+  const call = (toolCallId, details) => guard.observe({ type: "tool_call", toolCallId, status: "completed", ...details });
+  const path = "private.png";
+  const image = { kind: "read", title: "View Image " + path, rawInput: { path }, locations: [{ path }],
+    content: [{ type: "content", content: { type: "resource_link", name: path, uri: path } }] };
+  call("view1", image);
+  call("view2", image);
+  call("view2", image);
+  const poll = { kind: "other", toolName: "mcp__orchestra__get_work", rawInput: { task: "private" } };
+  call("work1", { ...poll, rawOutput: { version: 1 } });
+  call("work2", { ...poll, rawOutput: { version: 1 } });
+  call("work3", { ...poll, rawOutput: { version: 2 } });
+  call("work4", poll);
+  call("search", { kind: "search", rawInput: { file: path }, rawOutput: "match" });
+  call("other", { kind: "read", title: "List files", rawInput: { path }, rawOutput: "entry" });
+  assert.deepEqual(guard.readCounts, { observedReads: 7, repeatedReads: 2,
+    observedFileReads: 0, repeatedFileReads: 0, observedStatusPolls: 3, repeatedStatusPolls: 1,
+    observedImageViews: 2, repeatedImagePaths: 1 });
 });

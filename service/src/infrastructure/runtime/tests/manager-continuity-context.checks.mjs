@@ -2,11 +2,13 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { link, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { link, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bindTaskWorkReport, parseTaskWorkReportInput } from "../../../../dist/domain/task-work-report.js";
-import { observeHandoffInputs, briefLinkedTaskHandoff, linkedTaskHandoff } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
+import { observeHandoffInputs, briefLinkedTaskHandoff, linkedTaskHandoff, taskFileObservations } from "../../../../dist/infrastructure/runtime/linked-task-handoff.js";
 import { observeSourceKnowledge } from "../../../../dist/infrastructure/runtime/task-source-knowledge.js";
 import { ProjectSourceInventory } from "../../../../dist/infrastructure/runtime/project-source-inventory.js";
 import { captureSelectedWorkspaceEvidence } from "../../../../dist/infrastructure/runtime/workspace-snapshot-evidence.js";
@@ -789,6 +791,64 @@ export async function verifyContract() {
     }
     current.version++;
     assert.equal(baseline(plan).acceptedPlanContext, undefined);
+  });
+
+  await assertContractCase("MEM-101: handoff and source hints share one fresh checkout read per preparation", async () => {
+    const { task } = taskInstructionFixture();
+    const root = await mkdtemp(join(tmpdir(), "orchestra-joined-inputs-"));
+    const file = join(root, "main.ts");
+    const original = "export function first() {}";
+    const digest = body => "sha256:" + createHash("sha256").update(body).digest("hex");
+    const reportedFiles = ["main.ts", "output/main.ts", "not-indexed.ts"].map(path => ({ path, digest: digest(original) }));
+    const handoff = { items: [{ reportedFiles, sourceInputs: reportedFiles.map(() => "unconfirmed"),
+      reportedChecks: [{ fileInputs: { 0: "unconfirmed" } }] }] };
+    const context = { ...task, projectBaseline: { ...task.projectBaseline, linkedTaskHandoff: handoff } };
+    const counts = new Map();
+    // Count only this fixture's streams. Leave the actual file reads, link
+    // checks, size bounds and cancellation in the production readers.
+    const open = fs.createReadStream;
+    try {
+      await mkdir(join(root, "output"));
+      for (const { path } of reportedFiles) await writeFile(join(root, path), original);
+      fs.createReadStream = (path, options) => {
+        if (typeof path === "string" && path.startsWith(root)) counts.set(path, (counts.get(path) ?? 0) + 1);
+        return open(path, options);
+      };
+      syncBuiltinESMExports();
+      const scan = async () => {
+        const pair = taskFileObservations(root, handoff);
+        const knowledge = await pair.sourceKnowledge(context, root, ["main.ts", "output/main.ts"]);
+        return { knowledge, row: (await pair.handoff()).items[0] };
+      };
+      const first = await scan();
+      assert.deepEqual(first.row.sourceInputs, ["matched", "matched", "matched"]);
+      assert.deepEqual(first.row.reportedChecks[0].fileInputs, { 0: "matched" });
+      assert.equal(counts.get(file), 1, "deterministic inputs and source history use the same verified read");
+      assert.equal(counts.get(join(root, "output", "main.ts")), 2, "Output never shares its source authorization");
+      assert.equal(counts.get(join(root, "not-indexed.ts")), 1, "the handoff still observes unindexed inputs");
+      assert.deepEqual(first.knowledge.modules.map(m => m.digest), [digest(original), digest(original)]);
+      const replacement = "export function later() {}";
+      await writeFile(file, replacement);
+      const next = await scan();
+      assert.equal(counts.get(file), 2);
+      assert.equal(next.knowledge.modules.find(m => m.path === "main.ts").digest, digest(replacement));
+      assert.equal(next.row.sourceInputs[0], "changed");
+      assert.equal(next.row.reportedChecks[0].fileInputs[0], "changed");
+      const other = taskFileObservations(root, handoff);
+      await other.sourceKnowledge(context, join(root, "output"), ["main.ts"]);
+      assert.equal((await other.handoff()).items[0].sourceInputs[0], "changed", "a different root cannot supply the digest");
+      const expired = taskFileObservations(root, handoff);
+      let current = true;
+      await expired.sourceKnowledge(context, root, ["main.ts"], undefined, undefined, undefined, () => current);
+      current = false;
+      await rm(file);
+      assert.equal((await expired.handoff()).items[0].sourceInputs[0], "unconfirmed");
+      assert.equal((await scan()).row.sourceInputs[0], "unconfirmed");
+    } finally {
+      fs.createReadStream = open;
+      syncBuiltinESMExports();
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   await assertContractCase("MEM-101: a later Task searches the persistent project inventory but receives only its own verified source", async () => {

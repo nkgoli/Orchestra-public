@@ -6,6 +6,11 @@ import { ToolActivity } from "./tool-activity.js";
 // gap is unknown in full, even when the next sample reports more reasoning.
 const MAX_SAMPLE_GAP_MS = 2_000;
 const MAX_OPEN_IDS = 1_024;
+const readDetails = [
+  ["observedFileReads", "repeatedFileReads"],
+  ["observedStatusPolls", "repeatedStatusPolls"],
+  ["observedImageViews", "repeatedImagePaths"],
+];
 
 /** Partition observed elapsed time, independent of watchdogs and provider usage.
  * Only numeric totals and allowlisted groups leave the observer. */
@@ -87,7 +92,18 @@ export class TurnTiming {
       const { observedReads, repeatedReads } = event;
       if (Number.isSafeInteger(observedReads) && Number.isSafeInteger(repeatedReads) &&
           observedReads >= (this.#counts.observedReads ?? 0) && repeatedReads >= (this.#counts.repeatedReads ?? 0) &&
-          repeatedReads <= observedReads) Object.assign(this.#counts, { observedReads, repeatedReads });
+          repeatedReads <= observedReads) {
+        Object.assign(this.#counts, { observedReads, repeatedReads });
+        // Keep older hosts distinguishable from a turn that truly had no file reads.
+        for (const [total, repeats] of readDetails) {
+          if (Number.isSafeInteger(event[total]) && Number.isSafeInteger(event[repeats]) &&
+              event[total] >= (this.#counts[total] ?? 0) && event[repeats] >= (this.#counts[repeats] ?? 0) &&
+              event[repeats] <= event[total]) {
+            this.#counts[total] = event[total];
+            this.#counts[repeats] = event[repeats];
+          }
+        }
+      }
       // A cancellation or commentary filter can suppress the public terminal.
       // Only close visible calls. A later public mirror must be idempotent.
       if (!terminal || !this.#tools.has(event.toolCallId)) return;

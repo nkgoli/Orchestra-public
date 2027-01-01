@@ -1636,6 +1636,16 @@ export async function verifyEventStreamReconnection() {
       assert.notEqual(records(toolActivity)[0].runtimeTurnId, rows[0].runtimeTurnId);
       assert.equal(rows[0].reasonCode, "SHELL_TOOL_TIMEOUT");
       assert.deepEqual(rows[1].counters, { observedReads: 2, repeatedReads: 1 });
+      const reads = { observedFileReads: 4, repeatedFileReads: 2, observedStatusPolls: 1, repeatedStatusPolls: 0,
+        observedImageViews: 1, repeatedImagePaths: 0 };
+      const extended = records(toolActivity, { ...legacy, ...reads });
+      assert.deepEqual(extended[1].counters, { ...rows[1].counters, ...reads });
+      assert.deepEqual(extended[0].counters, rows[0].counters);
+      for (const malformed of [{ observedFileReads: 1 }, { observedFileReads: 2, repeatedFileReads: 3 },
+        { observedStatusPolls: 3, repeatedStatusPolls: 0 }, { observedStatusPolls: 2, repeatedStatusPolls: 2 },
+        { observedImageViews: "private", repeatedImagePaths: 0 }]) {
+        assert.deepEqual(records(toolActivity, { ...legacy, ...malformed })[1].counters, rows[1].counters);
+      }
       assert.deepEqual(rows[2].counters, { toolOpenMs: 10, foregroundMs: 4, backgroundMs: 3, unresolvedMs: 3,
         parallelMs: 7, unfinished: 2, oldestOpenMs: 8, peakTools: 5, backgroundCalls: 1, trackedCalls: 6 });
       assert.deepEqual(rows[3].counters, { calls: 4, activeMs: 35, longestMs: 9, failed: 1, unfinished: 0, backgroundCalls: 0 });

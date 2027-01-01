@@ -871,7 +871,7 @@ export async function verifyContract() {
     assert.equal(instructionProtocol.afterNotificationReceipt, "continueUnlessCompleteOrBlocked");
     assert.doesNotMatch(prompt, /orchestra-agent task progress --summary|orchestra-agent task propose --summary/u);
     assert.match(prompt, /hidden reasoning/u);
-    assert.match(prompt, /efficient evidence-complete execution/u);
+    assert.match(prompt, /Batch reads.*Reuse unchanged files and guides.*Reuse passing checks only on matching inputs/u);
     assert.equal(instructionProtocol.artifactPolicy, "workspaceChanges");
     assert.equal(instructionProtocol.completionRequires, "taskEvidence");
     assert.match(prompt, /selected browser-automation provider for browser checks/u);

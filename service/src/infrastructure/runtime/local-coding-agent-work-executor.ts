@@ -97,7 +97,7 @@ import { unknownOutcomeNotice } from "./runtime-service-recovery-receipts.js";
 import { MAX_MANAGED_WORKSPACE_BYTES } from "./managed-workspace-limits.js";
 import { boundGitWorktree } from "./bound-git-worktree.js";
 import { WorkspaceSnapshotEvidenceBoundError } from "./workspace-snapshot-evidence.js";
-import { observeHandoffInputs } from "./linked-task-handoff.js";
+import { taskFileObservations } from "./linked-task-handoff.js";
 import { observeSourceKnowledge } from "./task-source-knowledge.js";
 import { ProjectSourceInventory } from "./project-source-inventory.js";
 import {
@@ -260,7 +260,7 @@ export class LocalCodingAgentWorkspacePool {
 
   /** Use the prepared Task's own tracked paths and staged Output manifest only.
    * Never search an ancestor repository or traverse the user's working directory. */
-  async sourceKnowledge(lease: LocalWorkspaceLease, task: ManagedWorkTaskContext) {
+  async sourceKnowledge(lease: LocalWorkspaceLease, task: ManagedWorkTaskContext, observe = observeSourceKnowledge) {
     if (this.load(lease.workItemId, lease.assignment) !== lease || task.scope.projectId !== lease.projectId ||
         task.workItemId !== lease.workItemId || task.findingsSources?.length ||
         task.executionContract?.remoteExecution || task.managerTask?.remoteExecution) return undefined;
@@ -286,7 +286,7 @@ export class LocalCodingAgentWorkspacePool {
       (lease.outputBinding === "staging" ? this.#stagingPath(lease.assignment.attemptId) : undefined);
     const inventory = new ProjectSourceInventory(this.#options.executionRoot, task.scope.tenantId, lease.projectId, git);
     const current = () => this.load(lease.workItemId, lease.assignment) === lease;
-    const result = await observeSourceKnowledge(task, lease.path, paths, output, limits, inventory, current);
+    const result = await observe(task, lease.path, paths, output, limits, inventory, current);
     return current() ? result : undefined;
   }
 
@@ -1946,13 +1946,14 @@ export class LocalCodingAgentWorkExecutor
     }
     const baseline = effectiveTaskContext.projectBaseline;
     if (baseline && input.recovery !== "reconnect") {
-      const linkedTaskHandoff = baseline.linkedTaskHandoff && await step("observeHandoffInputs", () =>
-        observeHandoffInputs(baseline.linkedTaskHandoff!, lease.path));
+      const observations = baseline.linkedTaskHandoff && taskFileObservations(lease.path, baseline.linkedTaskHandoff);
       // Optional hints never delay recovery or authorize work. Missing observations
       // retire the previous map even if this is a retained provider conversation.
       const sourceKnowledge = input.recovery === undefined && baseline.projectMemorySelection
-        ? await step("observeSourceKnowledge", () => this.#options.workspace.sourceKnowledge(lease, effectiveTaskContext)).catch(() => undefined)
+        ? await step("observeSourceKnowledge", () => this.#options.workspace.sourceKnowledge(lease, effectiveTaskContext,
+          observations?.sourceKnowledge)).catch(() => undefined)
         : undefined;
+      const linkedTaskHandoff = observations && await step("observeHandoffInputs", observations.handoff);
       if (linkedTaskHandoff !== baseline.linkedTaskHandoff || sourceKnowledge || baseline.sourceKnowledge) {
         const { sourceKnowledge: _stale, ...current } = baseline;
         const updated = { ...current, ...(linkedTaskHandoff ? { linkedTaskHandoff } : {}), ...(sourceKnowledge ? { sourceKnowledge } : {}) };
