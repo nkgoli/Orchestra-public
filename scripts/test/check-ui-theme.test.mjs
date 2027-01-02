@@ -311,13 +311,17 @@ const graphiteRoot = `:root {
   --o-focus: #52564f;
 }`;
 
-test("UI-157: desktop loads the Graphite sidebar and Paper reading styles after shared workspace rules", () => {
+test("UI-157: desktop palettes preserve the same chat typography and spacing", () => {
   const entry = readFileSync(new URL("../../app/src/main.tsx", import.meta.url), "utf8");
   assert.match(entry, /import "\.\/ui\/workspace-appearance\.css";\s*import "\.\/ui\/workspace-palettes\.css";/u);
   const palettes = readFileSync(new URL("../../app/src/ui/workspace-palettes.css", import.meta.url), "utf8");
   assert.match(palettes, /:root\[data-palette="graphite"\]\s*\{[^}]*--graphite-rail:\s*#242523;[^}]*\.factory-rail\s*\{\s*background:\s*var\(--graphite-rail\);/u);
   assert.match(palettes, /:root\[data-palette="paper"\]\s*\{[^}]*--o-reading-bg:\s*#fcfaf5;/u);
-  assert.match(palettes, /\.factory-message:not\(\.factory-message--human\) \.conversation-markdown\s*\{[^}]*var\(--o-font-reading\)/u);
+  const appearance = readFileSync(new URL("../../app/src/ui/workspace-appearance.css", import.meta.url), "utf8");
+  assert.match(appearance, /\.factory-message \.conversation-markdown\s*\{[^}]*font-family: var\(--o-font-text\);[^}]*font-size: var\(--o-type-chat\);[^}]*line-height: var\(--o-leading-chat\);/u);
+  assert.doesNotMatch(palettes, /(?:\.conversation-markdown|\.agent-work-narrative__visible-output pre)\s*\{[^}]*(?:font(?:-size|-family)?|line-height):/u);
+  assert.match(appearance, /\.factory-chat__timeline > li \+ li\s*\{\s*margin-top: 16px;/u);
+  assert.match(appearance, /\.factory-chat__timeline > li \+ \.factory-chat__timeline-item--delivery\s*\{\s*margin-top: 6px;/u);
 });
 
 test("Graphite defaults cannot be supplied by a swatch or another palette", () => {

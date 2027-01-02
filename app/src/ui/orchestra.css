@@ -66,6 +66,8 @@
   --o-type-caption: 11.5px;
   --o-type-ui: 13px;
   --o-type-body: 15px;
+  --o-type-chat: 14.5px;
+  --o-leading-chat: 1.52;
   --o-leading-ui: 1.4;
   --o-leading-body: 1.58;
 
@@ -4283,7 +4285,7 @@ button {
 .conversation-markdown ol,
 .conversation-markdown table,
 .conversation-markdown__code-block {
-  margin: 0.6em 0;
+  margin: var(--conversation-block-gap, 0.6em) 0;
 }
 
 .conversation-markdown h3,
@@ -4313,7 +4315,7 @@ button {
 }
 
 .conversation-markdown li + li {
-  margin-top: 0.35em;
+  margin-top: var(--conversation-item-gap, 0.35em);
 }
 
 @media (max-width: 720px) {
@@ -8985,36 +8987,35 @@ samp {
 }
 
 .agent-activity-rail--primary .agent-work-narrative__stream-entry + .agent-work-narrative__stream-entry {
-  margin-top: 24px;
+  margin-top: 8px;
   border-top: 0;
 }
 
 .agent-activity-rail--primary .agent-work-narrative__note,
 .agent-activity-rail--primary .agent-work-narrative__stream-entry.is-live .agent-work-narrative__note {
-  padding-bottom: 20px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--o-shell-line);
 }
 
 .agent-activity-rail--primary .agent-work-narrative__note > header {
-  gap: 9px;
-  margin-bottom: 6px;
-  padding: 13px 0 0;
+  gap: 8px;
+  margin-bottom: 4px;
+  padding: 6px 0 0;
 }
 
-.agent-activity-rail--primary .agent-work-narrative__note .conversation-markdown {
+/* Keep streaming text on the same type scale as the rendered conversation. */
+.agent-activity-rail--primary .agent-work-narrative__note .conversation-markdown,
+.agent-activity-rail--primary .agent-work-narrative__visible-output pre {
   padding: 0;
-  font-size: var(--o-type-body);
-  line-height: var(--o-leading-body);
+  font-family: var(--o-font-text);
+  font-size: var(--o-type-chat);
+  font-weight: 400;
+  line-height: var(--o-leading-chat);
+  letter-spacing: normal;
 }
 
 .agent-activity-rail--primary .agent-work-narrative__visible-output pre {
-  padding: 0;
   color: var(--o-ink);
-  font-family: var(--o-font-reading);
-  font-size: var(--o-type-body);
-  font-weight: 400;
-  line-height: var(--o-leading-body);
-  letter-spacing: -0.008em;
 }
 
 /* P10UITABSEAM-01/UI-159: tabs meet the panel; only the top corners are rounded. */

@@ -55,9 +55,9 @@ function agent(overrides: Partial<AgentActivityEntry>): AgentActivityEntry {
 }
 
 it("UI-157/NFR-MNT-001: factory-live-agents scenario", async () => {
-  await assertUICase("UI-157: visible narrative output uses the Live commentary reading face", () => {
+  await assertUICase("UI-157: streaming agent replies use the chat type scale", () => {
     expect(workspaceStyles).toMatch(
-      /\.agent-activity-rail--primary \.agent-work-narrative__visible-output pre \{[^}]*font-family: var\(--o-font-reading\);/u,
+      /\.agent-activity-rail--primary \.agent-work-narrative__visible-output pre \{[^}]*font-family: var\(--o-font-text\);[^}]*font-size: var\(--o-type-chat\);[^}]*line-height: var\(--o-leading-chat\);/u,
     );
   }, { before: [], after: [] });
   {

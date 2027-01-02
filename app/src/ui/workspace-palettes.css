@@ -65,7 +65,6 @@
     background: #f1f1ef;
     border-radius: 12px;
   }
-  & .factory-workspace .factory-message .conversation-markdown { font-size: 15px; line-height: 1.62; }
   & .factory-workspace .factory-chat__composer { border-radius: 14px; }
   & .factory-workspace .factory-chat__composer:not(:focus-within) {
     box-shadow: 0 2px 6px rgb(28 28 25 / 6%);
@@ -114,11 +113,6 @@
   --o-shell-line: var(--o-reading-line);
 
   & .factory-workspace .factory-message--human { background: #f1eadf; }
-  & .factory-workspace .factory-message:not(.factory-message--human) .conversation-markdown {
-    font: 17px/1.58 var(--o-font-reading);
-    color: var(--o-ink);
-  }
-  & .factory-workspace .factory-message header strong { font-size: 14px; }
   & .factory-workspace .factory-chat__composer:not(:focus-within) {
     box-shadow: 0 2px 4px rgb(81 49 24 / 3%), 0 6px 20px rgb(92 57 19 / 5%);
     border-color: #d8cebf;
@@ -206,12 +200,6 @@
     background: color-mix(in srgb, var(--status-ink) 12%, var(--o-surface));
     & strong { color: var(--status-ink); }
     & .agent-activity-card__pulse { background: var(--status-ink); }
-  }
-  & .agent-activity-rail--primary .agent-work-narrative__visible-output pre {
-    font-family: var(--o-font-text);
-    font-size: 15.5px;
-    line-height: 1.58;
-    letter-spacing: normal;
   }
   & .agent-work-narrative__note > header {
     font-size: 12px;

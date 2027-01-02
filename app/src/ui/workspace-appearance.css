@@ -35,8 +35,8 @@
   --o-ink-muted: var(--o-reading-muted);
   min-width: 0;
   max-width: var(--factory-chat-content-max-width);
-  margin: 8px 0 14px 42px;
-  border-radius: 14px;
+  margin: 0 0 6px 42px;
+  border-radius: 12px;
 }
 .factory-chat__timeline-item--delivery .git-changes-card__more { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 720px) {
@@ -59,14 +59,14 @@
   color: var(--o-reading-ink);
 }
 .factory-rail__project-brand {
-  min-height: 56px;
+  min-height: 46px;
   display: flex;
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
-  padding: 8px 12px;
+  padding: 5px 12px;
   border-bottom: 1px solid var(--o-reading-line);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .factory-rail__project-brand > svg { flex: none; color: var(--o-reading-muted); }
 /* ADR-328: the project's name is a quiet button that turns into a field to rename it; both reach into
@@ -126,11 +126,11 @@
   cursor: pointer;
 }
 .factory-workspace .factory-rail__agents,
-.factory-workspace .factory-rail__channels { flex: none; padding: 0 9px 15px; }
+.factory-workspace .factory-rail__channels { flex: none; padding: 0 9px 10px; }
 .factory-workspace .factory-rail__channels h2,
 .factory-workspace .factory-rail__agents > h2 {
   margin: 0;
-  padding: 8px 9px;
+  padding: 6px 9px;
   font-family: var(--o-font-text);
   font-size: 10.5px;
   font-weight: 650;
@@ -142,10 +142,10 @@
 .factory-workspace .factory-rail__agent-select,
 .factory-workspace .factory-rail__utility > button,
 .factory-workspace .factory-rail__utility > .factory-recents > button {
-  min-height: 34px;
-  gap: 10px;
+  min-height: 30px;
+  gap: 9px;
   margin-block: 1px;
-  padding: 5px 10px;
+  padding: 3px 10px;
   border-radius: 8px;
   font-size: 13px;
   color: var(--o-reading-ink);
@@ -202,7 +202,7 @@
   }
   .factory-workspace .factory-rail__channels [aria-keyshortcuts]:hover { border-color: var(--o-line-strong); }
   .factory-workspace .factory-rail__agents { border-block-start: 1px solid var(--o-reading-line); }
-  .factory-workspace .factory-rail:not([data-minimized]) .factory-rail__agent-select { min-height: 38px; }
+  .factory-workspace .factory-rail__agent-select { min-height: 32px; }
   .factory-workspace .factory-rail__agent-copy { flex: 1; }
 }
 .factory-workspace .factory-rail .factory-rail__agent-copy small { font-size: 11.5px; line-height: 1.3; }
@@ -253,8 +253,8 @@
   align-items: center;
   justify-content: flex-start;
   flex: 0 0 auto;
-  min-height: 56px;
-  padding: 6px var(--workspace-toolbar-gutter, 16px);
+  min-height: 46px;
+  padding: 4px var(--workspace-toolbar-gutter, 16px);
   border-bottom: 1px solid var(--o-reading-line);
   gap: 4px 16px;
   background: var(--o-reading-bg);
@@ -315,15 +315,17 @@
 .plan-dock__views .factory-chat__view-menu > div { right: 0; left: auto; }
 .factory-workspace .factory-chat { min-height: 0; }
 .factory-workspace .factory-chat__timeline {
-  padding: 24px max(var(--factory-chat-content-inline-gutter), calc((100% - var(--factory-chat-content-max-width)) / 2)) 28px;
+  padding: 16px max(var(--factory-chat-content-inline-gutter), calc((100% - var(--factory-chat-content-max-width)) / 2)) 20px;
 }
 .factory-workspace .factory-chat__timeline > li { width: 100%; max-width: var(--factory-chat-content-max-width); margin-inline: auto; }
-.factory-workspace .factory-chat__timeline > li + li { margin-top: 20px; }
-.factory-workspace .factory-chat__timeline > li.factory-chat__timeline-item--continuation { margin-top: 8px; }
-.factory-workspace .factory-message { gap: 12px; padding-block-start: 3px; }
-.factory-workspace .factory-message--team > div,
-.factory-workspace .factory-message--manager > div { padding-bottom: 2px; border-bottom: 0; }
-.factory-workspace .factory-message header { margin-bottom: 5px; }
+/* The timeline owns turn spacing. Keep a receipt with the reply that produced it. */
+.factory-workspace .factory-chat__timeline > li + li { margin-top: 16px; }
+.factory-workspace .factory-chat__timeline > li.factory-chat__timeline-item--continuation,
+.factory-workspace .factory-chat__timeline > li + .factory-chat__timeline-item--delivery { margin-top: 6px; }
+.factory-workspace .factory-chat__timeline > li.factory-chat__timeline-item--human { padding-block: 0; }
+.factory-workspace .factory-message--team { padding-block: 0; }
+.factory-workspace .factory-message--team > div { padding-bottom: 0; border-bottom: 0; }
+.factory-workspace .factory-message header { margin-bottom: 3px; }
 .factory-workspace .factory-message header strong { font-weight: 650; font-size: 13.5px; color: var(--o-reading-ink); }
 .factory-workspace .factory-message time { font-size: 11px; color: var(--o-reading-muted); }
 .factory-workspace .factory-message > div > p,
@@ -331,14 +333,16 @@
 .factory-workspace .agent-activity-rail--primary .conversation-markdown,
 :root[data-theme="dark"] .factory-workspace .factory-message .conversation-markdown {
   font-family: var(--o-font-text);
-  font-size: 15.5px;
-  line-height: 1.58;
+  font-size: var(--o-type-chat);
+  line-height: var(--o-leading-chat);
   letter-spacing: 0;
   color: var(--o-reading-ink);
+  --conversation-block-gap: .5em;
+  --conversation-item-gap: .2em;
 }
 .factory-workspace .factory-message--human,
 :root[data-theme="dark"] .factory-workspace .factory-message--human {
-  padding: 11px 16px;
+  padding: 9px 14px;
   border-radius: 16px 16px 4px 16px;
   border-color: transparent;
   background: color-mix(in srgb, var(--o-accent) 8%, var(--o-surface));
@@ -369,8 +373,8 @@
   grid-template-columns: 32px minmax(0, 1fr) auto 32px;
   align-items: end;
   width: min(var(--factory-chat-content-max-width), calc(100% - var(--factory-chat-content-inline-gutter) - var(--factory-chat-content-inline-gutter)));
-  margin: 8px auto 20px;
-  padding: 12px 12px 10px;
+  margin: 6px auto 16px;
+  padding: 10px 12px 8px;
   border: 1px solid color-mix(in srgb, var(--o-line-strong) 46%, var(--o-reading-line));
   border-radius: 18px;
   background: var(--o-surface);
@@ -416,7 +420,7 @@
 .factory-chat__context .chat-attachment-preview.is-preview-ready .chat-attachment-preview__remove { margin-right: 0; }
 .factory-workspace .factory-chat__composer .agent-mention-composer { grid-column: 1 / -1; grid-row: 3; }
 .factory-workspace .factory-chat__composer .agent-mention-composer textarea,
-.factory-workspace .factory-chat__composer .agent-mention-composer__overlay { min-height: 44px; padding: 3px 5px 8px; font-family: var(--o-font-text); font-size: 15px; }
+.factory-workspace .factory-chat__composer .agent-mention-composer__overlay { min-height: 40px; padding: 3px 5px 8px; font-family: var(--o-font-text); font-size: var(--o-type-chat); }
 .factory-workspace .factory-chat__composer .human-command-error { grid-column: 1 / -1; grid-row: 6; }
 .factory-workspace .factory-chat__redirect { grid-column: 3; grid-row: 4; align-self: center; margin-inline: 6px 10px; }
 .factory-workspace .factory-chat__composer .factory-chat__redirect button { font-weight: 500; border-radius: 16px; }
@@ -492,10 +496,12 @@ button.factory-message__design:hover { border-color: var(--o-focus); color: var(
   .factory-workspace .factory-rail__utility { padding: 4px 9px; }
   .workspace-toolbar { min-height: 42px; gap: 4px; }
   .workspace-toolbar__actions { margin-left: auto; }
-  .factory-workspace .factory-chat__timeline { padding-block: 18px; }
+  .factory-workspace .factory-chat__timeline { padding-block: 12px; }
   .factory-workspace .factory-chat__composer { margin-bottom: 10px; }
 }
 @media (pointer: coarse) {
+  .factory-workspace .factory-chat__composer .agent-mention-composer textarea,
+  .factory-workspace .factory-chat__composer .agent-mention-composer__overlay { min-height: 44px; font-size: 16px; }
   .workspace-toolbar__resume,
   .workspace-toolbar__actions > button,
   .workspace-toolbar .factory-chat__view-menu > summary,

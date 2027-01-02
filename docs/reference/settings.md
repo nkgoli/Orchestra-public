@@ -40,7 +40,7 @@ During **In progress** and **Using tools**, a dad joke changes every 12 seconds.
 Choose an **Editor theme**. The change applies immediately to all projects on this device and stays in place when you reopen Orchestra.
 
 - **Graphite** is the default. It pairs a charcoal sidebar with a white canvas and amber activity indicators. If you previously chose Light, you’ll see Graphite.
-- **Paper** uses a warm ivory canvas, clay accents and serif text for agent replies.
+- **Paper** uses a warm ivory canvas, clay accents and serif headings. Chat uses the same compact sans-serif text in every palette.
 - **Dark** uses a deep charcoal sidebar, slate panels and lilac selections. Blue highlights work in progress, green marks completed work, and amber calls out items that need attention.
 - **Match system** switches between Graphite and Dark when your device changes appearance.
 
